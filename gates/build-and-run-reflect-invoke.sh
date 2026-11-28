@@ -67,6 +67,8 @@
 # Type.InvokeMember binds methods, accessors, fields, default members and
 # constructors with .NET's flag checks and exceptions; a custom Binder, named
 # arguments, array-field indexing and a non-constant name refuse catchably.
+# MethodInvoker and ConstructorInvoker over a reflected constructor transpile
+# and refuse catchably.
 # Reflected IntPtr.Size and UIntPtr.Size agree with their direct getters.
 # Consolidated reflection-invocation gate. Merges the former reflect dynamic-use
 # subset gates into one multi-section program, transpiled once against the
@@ -2447,7 +2449,10 @@ gate_assert_text "$_CG_OUT/invoke-member-boundaries.dotnet.stdout" "$(printf '%s
     '== Type.InvokeMember AOT boundaries ==' \
     'custom binder ! NotImplementedException: The method or operation is not implemented.' \
     'named arguments = 2/b' 'array field get = 20' 'array field set = 99' 'non-constant name = 300' \
-    'Type.InvokeMember AOT boundaries end')"
+    'Type.InvokeMember AOT boundaries end' \
+    '== reflection invoker AOT boundaries ==' \
+    'method invoker over constructor = MethodInvoker' 'constructor invoker = ConstructorInvoker' \
+    'reflection invoker AOT boundaries end')"
 gate_assert_text "$_CG_OUT/invoke-member-boundaries.native.stdout" "$(printf '%s\n' \
     '== Type.InvokeMember AOT boundaries ==' \
     'custom binder ! PlatformNotSupportedException: a custom reflection Binder is not supported in AOT-compiled code (pass null / Type.DefaultBinder)' \
@@ -2455,7 +2460,11 @@ gate_assert_text "$_CG_OUT/invoke-member-boundaries.native.stdout" "$(printf '%s
     'array field get ! PlatformNotSupportedException: Type.InvokeMember: indexing an array field is not supported in AOT-compiled code' \
     'array field set ! PlatformNotSupportedException: Type.InvokeMember: indexing an array field is not supported in AOT-compiled code' \
     'non-constant name ! PlatformNotSupportedException: InvokeMemberSubset.OnlyDynamicHost::Int32 OnlyDynamic(Int32) in ReflectInvoke: reflection found this member but its body was not retained; fix: [Preserve] on the target, or link.xml <assembly fullname="ReflectInvoke"><type fullname="InvokeMemberSubset.OnlyDynamicHost"><method name="OnlyDynamic" /></type></assembly>' \
-    'Type.InvokeMember AOT boundaries end')"
+    'Type.InvokeMember AOT boundaries end' \
+    '== reflection invoker AOT boundaries ==' \
+    'method invoker over constructor ! PlatformNotSupportedException: System.Reflection.RuntimeConstructorInfo.get_Signature requires CoreCLR invocation state. Use ConstructorInfo.Invoke or MethodBase.Invoke instead.' \
+    'constructor invoker ! PlatformNotSupportedException: System.Reflection.RuntimeConstructorInfo.get_Signature requires CoreCLR invocation state. Use ConstructorInfo.Invoke or MethodBase.Invoke instead.' \
+    'reflection invoker AOT boundaries end')"
 # The non-constant name reports its site with the owner's remedy instead of retaining a body.
 awk -F '\t' 'index($3, "InvokeMemberSubset.Program+") == 1 && index($5, "System.Type.InvokeMember(") == 1 &&
         index($7, "<type fullname=\"InvokeMemberSubset.OnlyDynamicHost\" preserve=\"all\" />") {

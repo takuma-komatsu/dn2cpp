@@ -327,4 +327,14 @@ internal static class Program
             () => typeof(OnlyDynamicHost).InvokeMember(name, IM | PI, null, new OnlyDynamicHost(), new object[] { 3 }));
         Console.WriteLine("Type.InvokeMember AOT boundaries end");
     }
+
+    // A constructor selects both factories' RuntimeConstructorInfo branch on every runtime.
+    internal static void RunInvokerBoundaries()
+    {
+        Console.WriteLine("== reflection invoker AOT boundaries ==");
+        ConstructorInfo constructor = typeof(Target).GetConstructor(Type.EmptyTypes);
+        Show("method invoker over constructor", () => MethodInvoker.Create(constructor).GetType().Name);
+        Show("constructor invoker", () => ConstructorInvoker.Create(constructor).GetType().Name);
+        Console.WriteLine("reflection invoker AOT boundaries end");
+    }
 }

@@ -95,6 +95,7 @@ namespace ReflectInvoke
             if (args.Length > 1 && args[0] == "invoke-member-boundaries")
             {
                 InvokeMemberSubset.Program.RunBoundaries(args[1]);
+                InvokeMemberSubset.Program.RunInvokerBoundaries();
                 return;
             }
 
