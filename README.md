@@ -137,9 +137,10 @@ each is settled, and each refuses out loud rather than answering wrong:
   exception naming the type and the remedy, never a silently wrong answer.
 
 **On the Web there is more:** no threads (`Task.Run`, `Thread` and `Timer`
-throw), no HTTP transport (a browser has no socket layer), no real
-`FileStream` (the intercepted `File.*` subset works on MEMFS), and the GC
-is stop-the-world.
+throw), no HTTP transport (a browser has no socket layer), the filesystem
+(`File.*`, `Directory.*`, `FileInfo`, `DirectoryInfo`, `FileStream`,
+`RandomAccess`) runs on ephemeral in-memory MEMFS (gone when the page unloads;
+persist via Godot's `user://` and `FileAccess`), and the GC is stop-the-world.
 
 ### Preserving code from stripping
 

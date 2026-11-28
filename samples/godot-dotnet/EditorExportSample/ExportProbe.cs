@@ -1,5 +1,10 @@
 using System;
 using System.Diagnostics;
+#if GODOT_WEB
+using System.Collections.Generic;
+using System.IO;
+using Microsoft.Win32.SafeHandles;
+#endif
 #if GODOT_WEB || GODOT_WINDOWS
 using System.Runtime.InteropServices;
 #endif
@@ -61,10 +66,146 @@ public partial class ExportProbe : Node
 #if GODOT_WINDOWS
         Console.WriteLine($"DN2CPP_EXPORT_DEPENDENCY value={EditorExportDependencyValue() == 73}");
 #endif
+#if GODOT_WEB
+        ProbeFileSystem();
+#endif
         ProbeCsprng();
         ProbeInterop();
         _ = ProbeSignalAsync();
     }
+
+#if GODOT_WEB
+    // Exercises the MEMFS filesystem PAL end to end inside a Godot Web side module,
+    // where an unlinked libc or SystemNative_* symbol would throw at first call.
+    private static void ProbeFileSystem()
+    {
+        bool createDir = false;
+        bool writeBytes = false;
+        bool enumDir = false;
+        bool copyMoveReplace = false;
+        bool metadata = false;
+        bool symlink = false;
+        bool tempDir = false;
+        bool randomAccess = false;
+        bool deleteDir = false;
+
+        DirectoryInfo tempRoot = Directory.CreateTempSubdirectory("dn2cpp-web-fs-");
+        string root = tempRoot.FullName;
+        string metaFile = Path.Combine(root, "meta.dat");
+        try
+        {
+            tempDir = tempRoot.Exists;
+
+            string nested = Path.Combine(root, "sub", "deep");
+            DirectoryInfo deepInfo = Directory.CreateDirectory(nested);
+            DirectoryInfo deepAgain = Directory.CreateDirectory(nested);
+            createDir = deepInfo.Exists && deepInfo.Name == "deep" && deepAgain.Exists;
+
+            string fileA = Path.Combine(root, "a.txt");
+            string fileB = Path.Combine(nested, "b.bin");
+            File.WriteAllText(fileA, "web-alpha");
+            byte[] payload = new byte[] { 3, 1, 4, 1, 5 };
+            File.WriteAllBytes(fileB, payload);
+            byte[] readBack = File.ReadAllBytes(fileB);
+            writeBytes = File.ReadAllText(fileA) == "web-alpha"
+                && readBack.Length == payload.Length
+                && readBack[0] == 3
+                && readBack[4] == 5;
+
+            var enumFiles = new List<string>(Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories));
+            string[] allFiles = Directory.GetFiles(root, "*", SearchOption.AllDirectories);
+            string[] allDirs = Directory.GetDirectories(root, "*", SearchOption.AllDirectories);
+            string[] drives = Directory.GetLogicalDrives();
+            enumDir = enumFiles.Count == 2
+                && allFiles.Length == 2
+                && allDirs.Length == 2
+                && drives.Length == 1
+                && drives[0] == "/";
+
+            string copied = Path.Combine(root, "copy.txt");
+            string moved = Path.Combine(root, "move.txt");
+            string replDst = Path.Combine(root, "repl-dst.txt");
+            string replBak = Path.Combine(root, "repl-bak.txt");
+            File.Copy(fileA, copied);
+            File.Move(copied, moved);
+            File.WriteAllText(replDst, "old-val");
+            File.Replace(moved, replDst, replBak);
+            copyMoveReplace = !File.Exists(copied)
+                && !File.Exists(moved)
+                && File.ReadAllText(replDst) == "web-alpha"
+                && File.ReadAllText(replBak) == "old-val";
+
+            File.WriteAllBytes(metaFile, new byte[] { 7, 8, 9 });
+            File.SetAttributes(metaFile, File.GetAttributes(metaFile) | FileAttributes.ReadOnly);
+            bool roSet = (File.GetAttributes(metaFile) & FileAttributes.ReadOnly) != 0;
+            bool roBlocked = false;
+            try
+            {
+                using (var fs = new FileStream(metaFile, FileMode.Open, System.IO.FileAccess.Write))
+                {
+                }
+            }
+            catch (UnauthorizedAccessException)
+            {
+                roBlocked = true;
+            }
+            File.SetAttributes(metaFile, File.GetAttributes(metaFile) & ~FileAttributes.ReadOnly);
+            bool roCleared = (File.GetAttributes(metaFile) & FileAttributes.ReadOnly) == 0;
+            DateTime expectedMtime = new DateTime(2024, 6, 15, 12, 34, 56, DateTimeKind.Utc);
+            File.SetLastWriteTimeUtc(metaFile, expectedMtime);
+            bool mtimeOk = File.GetLastWriteTimeUtc(metaFile) == expectedMtime;
+            File.SetCreationTimeUtc(metaFile, new DateTime(2024, 6, 13, 8, 9, 10, DateTimeKind.Utc));
+            metadata = roSet && roBlocked && roCleared && mtimeOk;
+
+            string linkPath = Path.Combine(root, "link-a.txt");
+            File.CreateSymbolicLink(linkPath, "a.txt");
+            FileSystemInfo resolved = File.ResolveLinkTarget(linkPath, returnFinalTarget: true);
+            symlink = resolved is not null
+                && resolved.Name == "a.txt"
+                && File.ReadAllText(linkPath) == "web-alpha";
+
+            string vecPath = Path.Combine(root, "vec.bin");
+            using (SafeFileHandle fh = File.OpenHandle(vecPath, FileMode.Create, System.IO.FileAccess.ReadWrite))
+            {
+                ReadOnlyMemory<byte>[] writeSegs = new ReadOnlyMemory<byte>[]
+                {
+                    new byte[] { 10, 20 },
+                    new byte[] { 30, 40, 50 },
+                };
+                RandomAccess.Write(fh, writeSegs, 0);
+
+                byte[] part0 = new byte[3];
+                byte[] part1 = new byte[2];
+                Memory<byte>[] readSegs = new Memory<byte>[] { part0, part1 };
+                long readCount = RandomAccess.Read(fh, readSegs, 0);
+                randomAccess = readCount == 5
+                    && part0[0] == 10
+                    && part0[2] == 30
+                    && part1[1] == 50;
+            }
+
+            Directory.Delete(root, recursive: true);
+            deleteDir = !Directory.Exists(root);
+        }
+        finally
+        {
+            if (File.Exists(metaFile))
+            {
+                FileAttributes attrs = File.GetAttributes(metaFile);
+                if ((attrs & FileAttributes.ReadOnly) != 0)
+                {
+                    File.SetAttributes(metaFile, attrs & ~FileAttributes.ReadOnly);
+                }
+            }
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+
+        Console.WriteLine($"DN2CPP_EXPORT_FILESYSTEM createDir={createDir} writeBytes={writeBytes} enumDir={enumDir} copyMoveReplace={copyMoveReplace} metadata={metadata} symlink={symlink} tempDir={tempDir} randomAccess={randomAccess} deleteDir={deleteDir}");
+    }
+#endif
 
     // The Web-only direct call pins the exact native ABI that its POSIX-flavoured
     // BCL imports. The public calls prove each target's RandomNumberGenerator reaches

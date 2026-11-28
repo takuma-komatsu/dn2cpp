@@ -159,8 +159,11 @@ user identity, and the low-level monitor.
   must not be bound whole — the C runtime, whose aligned heap has to be the one
   the runtime frees with, or an API set with no import library of its own name —
   is admitted per entry point in `Compilation.IsRuntimeProvidedPInvokeEntry`.
-- **wasm defines 33.** They live in
-  `runtime/core/platform/wasm/dn2cpp_system_native_wasm.cpp`, in groups.
+- **wasm defines 65.** They live in
+  `runtime/core/platform/wasm/dn2cpp_system_native_wasm.cpp`, in groups,
+  alongside Darwin `libc` fallback entry points (`clonefile`,
+  `dn2cpp_setattrlist`, `dn2cpp_fsetattrlist`) so Web builds transpiled on
+  macOS against the OSX CoreLib resolve and fall back cleanly.
   The **non-file** entries are there each for their own reason:
   `SystemNative_GetCryptographicallySecureRandomBytes`, whose caller is not a
   P/Invoke at all; `SystemNative_SysLog` and `SystemNative_Write`, the sinks
@@ -180,28 +183,46 @@ user identity, and the low-level monitor.
   converters — ride in behind any of the others and behind every PAL failure the
   BCL turns into an exception, with `SystemNative_StrErrorR` formatting it.
 
-  The **file-I/O closure** runs against Emscripten's MEMFS: `FileStream`,
-  `SafeFileHandle` and the `File.*` surface all work, and the files are ephemeral
-  — they live in the page's memory and are gone when it unloads. It is not
-  optional coverage, because a game does not opt into it: `Trace` with a
-  `DefaultTraceListener` log file goes `File.AppendAllText` → `SafeFileHandle` →
-  the whole closure. Some entries degrade rather than fail where .NET treats
-  the call as a hint: `SystemNative_PosixFAdvise` is advisory, and
+  The **filesystem closure** runs against Emscripten's MEMFS: `Directory.*`,
+  `DirectoryInfo`, `File.*`, `FileInfo`, `FileStream`, `SafeFileHandle`, and
+  `RandomAccess` all work — including directory creation/deletion/enumeration,
+  metadata and timestamps, copy/rename/symlinks, vectored I/O, temp
+  files/directories, and special-folder lookup — and the files are ephemeral
+  (they live in the page's memory and are gone when it unloads). In-process
+  per-inode advisory locking (`SystemNative_FLock` and
+  `SystemNative_FileSystemSupportsLocking`) enforces `FileShare` and prevents
+  self-truncating `File.Copy`. Hard links are not supported by MEMFS:
+  `File.CreateHardLink` propagates MEMFS's `EMLINK`, while `SystemNative_Link`
+  is wired so CoreLib's internal `LinkOrCopyFile` (such as `File.Replace`)
+  falls back to `SystemNative_CopyFile`. Region locking via
+  `SystemNative_LockFileRegion` serves Linux-CoreLib builds on Emscripten's
+  single-process `fcntl(F_SETLK)`, whereas macOS-CoreLib throws
+  `PlatformNotSupportedException` in managed code before reaching the PAL. Some
+  entries degrade rather than fail where .NET treats the call as a hint or
+  handles `ENOTSUP`: `SystemNative_PosixFAdvise` is advisory,
   `SystemNative_FAllocate` does nothing and reports success because MEMFS has no
   size-preserving preallocation primitive — and a preallocation that changed the
-  file's LENGTH would make it read back as zeros nobody wrote. The non-blocking
-  transfers `SystemNative_ReadFromNonblocking` and `SystemNative_WriteToNonblocking`
-  report `EAGAIN` instead of waiting in `poll(2)` as their POSIX twins do: the
-  page's one thread cannot wait for readiness that nothing else can produce.
+  file's LENGTH would make it read back as zeros nobody wrote — `SystemNative_CopyFile`
+  uses a heap-backed read/write loop rather than `sendfile`, BSD hidden
+  flags report unsupported (`CanGetHiddenFlag`/`LChflagsCanSetHiddenFlag` return
+  zero; `LChflags`/`FChflags` return `ENOTSUP`), `SystemNative_SearchPath`
+  returns null as a soft miss, `SystemNative_GetAllMountPoints` reports `"/"`
+  for `Directory.GetLogicalDrives()`, and the Darwin `libc` fallbacks (`clonefile`,
+  `dn2cpp_setattrlist`, `dn2cpp_fsetattrlist`) return `ENOTSUP` so macOS CoreLib
+  falls back to `CopyFile` and `UTimensat`/`FUTimens`. The non-blocking
+  transfers `SystemNative_ReadFromNonblocking`, `SystemNative_WriteToNonblocking`,
+  `SystemNative_ReadV`, and `SystemNative_WriteV` report `EAGAIN` instead of
+  waiting in `poll(2)` as their POSIX twins do: the page's one thread cannot
+  wait for readiness that nothing else can produce.
 
-  What is still absent is absent for the ordinary reason — nothing here calls it.
-  Lowering a P/Invoke is target-neutral, so excluding the POSIX file excludes the
-  definition and leaves its caller; and absence means something weaker here than
-  in an executable link, because on a side module an undefined symbol is a wasm
-  IMPORT that throws only when first called. That is why the export gates assert
-  the drop-in's whole import closure rather than trusting the link, and why
-  `gates/build-and-run-wasm-console.sh`'s `PalSurface` bucket must keep REACHING
-  every entry this file defines.
+  What is still absent (process/signal/monitor/uname surfaces) is absent for the
+  ordinary reason — nothing here calls it. Lowering a P/Invoke is target-neutral,
+  so excluding the POSIX file excludes the definition and leaves its caller; and
+  absence means something weaker here than in an executable link, because on a
+  side module an undefined symbol is a wasm IMPORT that throws only when first
+  called. That is why the export gates assert the drop-in's whole import closure
+  rather than trusting the link, and why `gates/build-and-run-wasm-console.sh`'s
+  `PalSurface` bucket must keep REACHING every entry this file defines.
 
 So the first question of a port is not "how do I write these functions" but
 **"which CoreLib flavour will this target's programs be transpiled from, and what

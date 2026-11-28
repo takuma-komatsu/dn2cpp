@@ -12,13 +12,26 @@ namespace PalSurface
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
             CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
 
+            if (args.Length > 0 && args[0] == "wasm-selfcheck")
+            {
+                FileSystemPalSubset.Program.RunWasmSelfCheck();
+                return;
+            }
+
             NativeHeapPalSubset.Program.__GateEntry();
             StderrWritePalSubset.Program.__GateEntry();
             NetworkInterfacePalSubset.Program.__GateEntry();
             FileStreamPalSubset.Program.__GateEntry();
             if (args.Length > 0 && args[0] == "before-temp-file")
+            {
                 return;
+            }
             FileStreamPalSubset.Program.RunTempFile();
+            if (args.Length > 0 && args[0] == "before-filesystem-pal")
+            {
+                return;
+            }
+            FileSystemPalSubset.Program.RunFileSystem();
         }
     }
 }

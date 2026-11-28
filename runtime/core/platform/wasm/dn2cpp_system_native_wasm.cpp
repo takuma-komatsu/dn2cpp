@@ -1,75 +1,385 @@
-// dn2cpp_system_native_wasm.cpp — the slice of the .NET PAL (libSystem.Native)
-// surface that the Emscripten target needs.
+// dn2cpp_system_native_wasm.cpp — the Emscripten/MEMFS slice of the .NET PAL
+// (libSystem.Native) plus the Darwin libc fallback entry points reached when
+// a Web build is transpiled on a macOS host against the OSX CoreLib.
 //
-// platform/posix/dn2cpp_system_native.cpp is not part of the wasm build: most of
-// what it carries (process identity, directory enumeration, the Darwin bridges,
-// the low-level monitor) has no caller here, and the parts that do are gathered
-// below. The ABI is the managed one either way — Interop.Sys in
-// System.Private.CoreLib — so every struct layout, PAL flag and PAL error code
-// here must equal its POSIX twin exactly, and the bodies are that file's verbatim
-// wherever Emscripten's musl answers the same call.
+// platform/posix/dn2cpp_system_native.cpp is excluded from the wasm build
+// (process/signal/monitor/uname/Darwin-Foundation surfaces have no Emscripten
+// counterpart). The ABI is managed Interop.Sys in System.Private.CoreLib, so
+// every struct layout, PAL flag and PAL error code here must equal its POSIX
+// twin exactly; ILP32-sensitive layouts are asserted against sizeof(void*).
 //
-// The FILE-I/O closure is shipped, against MEMFS. FileStream, SafeFileHandle and
-// the whole File.* surface work; the files live in the page's memory and are gone
-// when it unloads. It is here because a game does not opt into it: Trace with a
-// DefaultTraceListener log file goes File.AppendAllText -> SafeFileHandle -> the
-// closure, and a Web export that omits it fails at the first log line.
+// The complete MEMFS filesystem closure is shipped: FileStream, SafeFileHandle,
+// RandomAccess, File.*, FileInfo, Directory.*, DirectoryInfo, symlinks,
+// temp directories, metadata/timestamps, vectored I/O, region locking, and
+// special-folder lookup all run against Emscripten's in-memory MEMFS (ephemeral
+// per page lifetime).
 //
-// The rest is not file I/O, and each entry is here for its own reason:
+// Non-file entries present for their own reach paths:
+//   * GetCryptographicallySecureRandomBytes: called directly by the portable
+//     crypto digest/random adapters as well as Guid.NewGuid / RNG.
+//   * GetTimestamp / GetLowResolutionTimestamp: Stopwatch.GetTimestamp and
+//     user MemberReference calls to Environment.TickCount64. Stopwatch.Frequency
+//     is a constant on this CoreLib, so GetTimestampResolution is omitted.
+//   * InterfaceNameToIndex: named IPv6 scope parser; returns 0 (not found)
+//     because a browser exposes no host network-interface namespace.
+//   * SysLog / Write: DebugProvider.WriteCore's debugger and stderr sinks.
+//   * Malloc / Free: C heap for BSTR allocators and in-CoreLib marshaller stubs.
+//   * Errno accessors, PAL/platform error tables, and StrErrorR.
 //
-//   * The CSPRNG has a caller that is not a P/Invoke at all and IS compiled on
-//     wasm: intrinsics/dn2cpp_openssl_crypto_digest.cpp's
-//     CryptoNative_GetRandomBytes forwards straight to it.
-//   * The two monotonic clocks are what Stopwatch.GetTimestamp and an ordinary
-//     user MemberReference to Environment.TickCount64 reach through their real
-//     BCL bodies. In-CoreLib MethodDefinition calls to TickCount64 can instead
-//     lower to dn2cpp_tickcount64. The engine's Time API is a separate surface.
-//   * InterfaceNameToIndex is the named IPv6-scope parser's platform query. A
-//     browser exposes no host network-interface namespace, so every name has the
-//     POSIX API's not-found answer (zero) rather than becoming an unresolved import.
-//   * SysLog and Write are DebugProvider.WriteCore's two sinks — the debugger arm
-//     and the stderr arm — so any game that logs reaches both. Write takes an fd,
-//     not a path: it is not part of the file-I/O closure.
-//   * Malloc/Free are the C heap. Marshal.{AllocHGlobal,FreeHGlobal} and the
-//     NativeMemory family are intercepted and never reach them, but the BSTR
-//     allocators and every marshaller stub that calls NativeMemory as an
-//     in-CoreLib MethodDefinition run the real body down to these two.
-//   * The errno accessors and the two PAL/platform error converters ride in behind
-//     any of them: a managed retry loop over a failing PAL call reads errno, and
-//     every ErrorInfo the BCL builds converts through the tables.
+// No GC bounce buffer is needed on read-like fills: Boehm on Emscripten runs
+// with GC_DISABLE_INCREMENTAL and no page-protection VDB, so nothing mprotects
+// heap pages.
 //
-// Only what a call site actually reaches is defined here. Stopwatch.Frequency is
-// a constant on this CoreLib, so the POSIX twin's timestamp-resolution entry does
-// not belong here.
-//
-// None of the read-like fills below bounce through scratch memory the way the
-// POSIX twin's do. That bounce exists because Boehm's incremental mode mprotects
-// heap pages, so a kernel store into a managed buffer returns EFAULT instead of
-// trapping into the collector. There is no page-protection VDB under Emscripten:
-// the collector is built GC_DISABLE_INCREMENTAL and nothing mprotects anything.
-//
-// It stayed invisible because of the shape of the two link models, not because
-// nothing reached it. In an EXECUTABLE link wasm-ld dead-strips the unreferenced
-// tail, and the wasm console gate's programs never touch a Guid or an RNG — so
-// the reference is stripped before it can be missed. A SIDE MODULE has no such
-// luck: an unresolved symbol there is not an error but a wasm IMPORT, and the
-// import is not diagnosed at dlopen either (emscripten's loader hands back a
-// valid handle and dlsym resolves) — it throws `TypeError: resolved is not a
-// function` out of the JS glue at the instant the function is first CALLED,
-// naming a wasm function index rather than the symbol. A real game reaches this
-// on Guid.NewGuid(), RandomNumberGenerator, hash seeding, Stopwatch, or
-// Environment.TickCount64.
+// On a wasm side module, an undefined PAL symbol becomes a wasm IMPORT rather
+// than a link error and throws `TypeError: resolved is not a function` at its
+// first call. The wasm-console executable gate and Web export import-closure
+// check keep this file's definitions bound to every emitted caller.
 
+#include <algorithm> // min
+#include <cerrno>    // EINTR, EINVAL, EIO, ENAMETOOLONG, ENOMEM, ENOSYS, ENOTSUP, EWOULDBLOCK
+#include <climits>   // IOV_MAX
+#include <cstddef>   // offsetof, ptrdiff_t
 #include <cstdint>
-#include <cstdio>   // fprintf — the SysLog stand-in
-#include <cstdlib>  // malloc / free
-#include <cstring>  // strerror_r
-#include <ctime>    // clock_gettime
-#include <cerrno>   // EINTR
-#include <fcntl.h>  // open, O_*, posix_fadvise
-#include <sys/file.h>   // flock
-#include <sys/stat.h>   // stat / fstat
-#include <unistd.h> // getentropy, write
+#include <cstdio>    // fprintf — the SysLog stand-in
+#include <cstdlib>   // malloc / free / realpath
+#include <cstring>   // memcpy / memset / strerror_r
+#include <ctime>     // clock_gettime
+#include <dirent.h>  // DIR, opendir / readdir / closedir
+#include <fcntl.h>   // open, O_*, fcntl, posix_fadvise, AT_*
+#include <new>       // nothrow
+#include <pwd.h>     // passwd, getpwuid_r
+#include <string>
+#include <sys/file.h>   // flock, LOCK_*
+#include <sys/stat.h>   // stat / lstat / fstat / mkdir / chmod / fchmod / utimensat / futimens
+#include <sys/uio.h>    // iovec, readv / writev
+#include <unistd.h>  // getentropy, read, write, pread, pwrite, link, symlink, readlink, rmdir, unlink, access, geteuid, getegid, getgroups, getcwd
+#include <vector>
+
+// Managed Interop.Sys.TimeSpec: two int64 fields regardless of target word size.
+struct Dn2CppPalTimeSpec
+{
+    int64_t tv_sec;
+    int64_t tv_nsec;
+};
+static_assert(sizeof(Dn2CppPalTimeSpec) == 16, "managed TimeSpec is 16 bytes");
+static_assert(offsetof(Dn2CppPalTimeSpec, tv_nsec) == 8, "TvNsec at 8");
+
+// ======================= Emscripten MEMFS bookkeeping ======================
+// Kept outside extern "C" because the helpers use C++ containers. All state is
+// process-lifetime (allocated once, never torn down at exit) so module unload
+// has no destructor ordering hazard on SIDE_MODULE=2.
+namespace
+{
+
+static_assert(sizeof(static_cast<struct dirent*>(nullptr)->d_name) - 1 == 255,
+              "dirent::d_name holds 255 bytes plus NUL");
+
+// Enforce POSIX NAME_MAX (255 bytes per path component) so directory enumeration
+// cannot truncate created names inside struct dirent::d_name.
+int dn2cpp_pal_check_name_max(const char* path)
+{
+    if (path == nullptr)
+        return 0;
+    const char* p = path;
+    while (*p != '\0')
+    {
+        while (*p == '/')
+            p++;
+        const char* start = p;
+        while (*p != '\0' && *p != '/')
+            p++;
+        if (static_cast<size_t>(p - start) > 255)
+        {
+            errno = ENAMETOOLONG;
+            return -1;
+        }
+    }
+    return 0;
+}
+
+// Emscripten's writeStat computes tv_sec = Math.floor(ms / 1000) and
+// tv_nsec = (ms % 1000) * 1e6, producing a negative tv_nsec for pre-1970
+// sub-second timestamps while tv_sec is already floored.
+void dn2cpp_pal_normalize_timespec(const struct timespec& ts, int64_t* secOut, int64_t* nsecOut)
+{
+    int64_t sec = static_cast<int64_t>(ts.tv_sec);
+    int64_t nsec = static_cast<int64_t>(ts.tv_nsec);
+    if (nsec < 0)
+        nsec += 1000000000LL;
+    *secOut = sec;
+    *nsecOut = nsec;
+}
+
+bool dn2cpp_pal_valid_timespec(const Dn2CppPalTimeSpec& ts)
+{
+    return (ts.tv_nsec >= 0 && ts.tv_nsec <= 999999999LL)
+        || ts.tv_nsec == UTIME_NOW
+        || ts.tv_nsec == UTIME_OMIT;
+}
+
+// Read the full UTF-8 symlink target. Grow while close to capacity so Emscripten's
+// UTF-8 boundary truncation in readlinkat cannot be mistaken for a complete read.
+int dn2cpp_pal_readlink_full(const char* path, std::string& out)
+{
+    if (path == nullptr)
+    {
+        errno = EFAULT;
+        return -1;
+    }
+    size_t cap = 256;
+    constexpr size_t kMaxCap = 1u << 20;
+    for (;;)
+    {
+        out.resize(cap);
+        ssize_t n = ::readlink(path, &out[0], cap);
+        if (n < 0)
+            return -1;
+        if (static_cast<size_t>(n) + 8 < cap || cap >= kMaxCap)
+        {
+            out.resize(static_cast<size_t>(n));
+            return 0;
+        }
+        cap *= 2;
+    }
+}
+
+struct Dn2CppPalFileLock
+{
+    int fd;
+    dev_t dev;
+    ino_t ino;
+    bool exclusive;
+};
+
+std::vector<Dn2CppPalFileLock>& dn2cpp_pal_file_locks()
+{
+    static auto* locks = new std::vector<Dn2CppPalFileLock>();
+    return *locks;
+}
+
+void dn2cpp_pal_release_lock_for_fd(int fd)
+{
+    auto& locks = dn2cpp_pal_file_locks();
+    for (size_t i = 0; i < locks.size(); )
+    {
+        if (locks[i].fd == fd)
+            locks.erase(locks.begin() + static_cast<std::ptrdiff_t>(i));
+        else
+            i++;
+    }
+}
+
+struct Dn2CppPalOpenFd
+{
+    int fd;
+    dev_t dev;
+    ino_t ino;
+    std::string absPath;
+    bool unlinked;
+};
+
+std::vector<Dn2CppPalOpenFd>& dn2cpp_pal_open_fds()
+{
+    static auto* fds = new std::vector<Dn2CppPalOpenFd>();
+    return *fds;
+}
+
+struct Dn2CppPalTimeOverlay
+{
+    dev_t dev;
+    ino_t ino;
+    bool hasAtime;
+    Dn2CppPalTimeSpec atime;
+    struct timespec baseAtime;
+    bool hasMtime;
+    Dn2CppPalTimeSpec mtime;
+    struct timespec baseMtime;
+};
+
+std::vector<Dn2CppPalTimeOverlay>& dn2cpp_pal_time_overlays()
+{
+    static auto* overlays = new std::vector<Dn2CppPalTimeOverlay>();
+    return *overlays;
+}
+
+void dn2cpp_pal_erase_time_overlay(dev_t dev, ino_t ino)
+{
+    auto& overlays = dn2cpp_pal_time_overlays();
+    for (size_t i = 0; i < overlays.size(); )
+    {
+        if (overlays[i].dev == dev && overlays[i].ino == ino)
+            overlays.erase(overlays.begin() + static_cast<std::ptrdiff_t>(i));
+        else
+            i++;
+    }
+}
+
+void dn2cpp_pal_invalidate_mtime_overlay_for_fd(int fd)
+{
+    auto& overlays = dn2cpp_pal_time_overlays();
+    if (overlays.empty())
+        return;
+    int savedErrno = errno;
+    struct stat st;
+    if (::fstat(fd, &st) == 0)
+    {
+        for (size_t i = 0; i < overlays.size(); i++)
+        {
+            auto& ov = overlays[i];
+            if (ov.dev != st.st_dev || ov.ino != st.st_ino)
+                continue;
+            ov.hasMtime = false;
+            if (!ov.hasAtime && !ov.hasMtime)
+                overlays.erase(overlays.begin() + static_cast<std::ptrdiff_t>(i));
+            break;
+        }
+    }
+    errno = savedErrno;
+}
+
+bool dn2cpp_pal_canonical_existing(const char* path, std::string& out)
+{
+    if (path == nullptr || path[0] == '\0')
+        return false;
+    char* resolved = ::realpath(path, nullptr);
+    if (resolved == nullptr)
+        return false;
+    // musl preserves an initial "//", which MEMFS resolves to the same root as "/".
+    out.assign(resolved[1] == '/' ? resolved + 1 : resolved);
+    std::free(resolved);
+    return true;
+}
+
+// Resolve a directory entry path by canonicalizing only its parent directory
+// so a symlink leaf is not followed.
+bool dn2cpp_pal_canonical_entry(const char* path, std::string& out)
+{
+    if (path == nullptr || path[0] == '\0')
+    {
+        errno = path == nullptr ? EFAULT : ENOENT;
+        return false;
+    }
+    std::string s(path);
+    while (s.size() > 1 && s.back() == '/')
+        s.pop_back();
+    if (s == "/")
+    {
+        out = "/";
+        return true;
+    }
+    size_t slash = s.rfind('/');
+    std::string parent;
+    std::string leaf;
+    if (slash == std::string::npos)
+    {
+        parent = ".";
+        leaf = s;
+    }
+    else if (slash == 0)
+    {
+        parent = "/";
+        leaf = s.substr(1);
+    }
+    else
+    {
+        parent = s.substr(0, slash);
+        leaf = s.substr(slash + 1);
+    }
+    if (!dn2cpp_pal_canonical_existing(parent.c_str(), out))
+        return false;
+    if (leaf == ".")
+        return true;
+    if (out.empty() || out.back() != '/')
+        out.push_back('/');
+    out.append(leaf);
+    return true;
+}
+
+bool dn2cpp_pal_is_descendant(const std::string& path, const std::string& parent)
+{
+    return path.size() > parent.size() && path.compare(0, parent.size(), parent) == 0
+        && (parent == "/" || path[parent.size()] == '/');
+}
+
+void dn2cpp_pal_forget_open_fd(int fd, bool retireUnlinkedOverlay)
+{
+    auto& fds = dn2cpp_pal_open_fds();
+    bool found = false;
+    bool wasUnlinked = false;
+    dev_t closedDev = 0;
+    ino_t closedIno = 0;
+    std::string closedPath;
+    for (size_t i = 0; i < fds.size(); )
+    {
+        if (fds[i].fd == fd)
+        {
+            found = true;
+            wasUnlinked = wasUnlinked || fds[i].unlinked;
+            closedDev = fds[i].dev;
+            closedIno = fds[i].ino;
+            closedPath = std::move(fds[i].absPath);
+            fds.erase(fds.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+        else
+        {
+            i++;
+        }
+    }
+    if (retireUnlinkedOverlay && found && !dn2cpp_pal_time_overlays().empty())
+    {
+        bool gone = wasUnlinked;
+        if (!gone)
+        {
+            struct stat st;
+            gone = (::lstat(closedPath.c_str(), &st) != 0
+                || st.st_dev != closedDev
+                || st.st_ino != closedIno);
+        }
+        if (gone)
+        {
+            bool stillOpen = false;
+            for (const auto& entry : fds)
+            {
+                if (entry.dev == closedDev && entry.ino == closedIno)
+                {
+                    stillOpen = true;
+                    break;
+                }
+            }
+            if (!stillOpen)
+                dn2cpp_pal_erase_time_overlay(closedDev, closedIno);
+        }
+    }
+}
+
+void dn2cpp_pal_track_open_fd(int fd, const char* path)
+{
+    dn2cpp_pal_forget_open_fd(fd, false);
+    struct stat st;
+    if (::fstat(fd, &st) != 0)
+        return;
+    std::string absPath;
+    if (!dn2cpp_pal_canonical_existing(path, absPath))
+        return;
+    dn2cpp_pal_open_fds().push_back(Dn2CppPalOpenFd{ fd, st.st_dev, st.st_ino, std::move(absPath), false });
+}
+
+struct Dn2CppWasmDirEntry
+{
+    std::string name;
+    int32_t inodeType;
+};
+
+// Snapshot directory entries at OpenDir time so enumeration survives both
+// directory renames and deletion of pending entries during iteration.
+struct Dn2CppWasmDir
+{
+    std::vector<Dn2CppWasmDirEntry> entries;
+    size_t index = 0;
+    int readErr = 0;
+};
+
+} // namespace
 
 extern "C" {
 
@@ -176,6 +486,8 @@ int32_t SystemNative_Write(intptr_t fd, const void* buffer, int32_t bufferSize)
     while ((n = ::write((int)fd, buffer, (size_t)bufferSize)) < 0 && errno == EINTR)
     {
     }
+    if (n > 0)
+        dn2cpp_pal_invalidate_mtime_overlay_for_fd((int)fd);
     return (int32_t)n;
 }
 
@@ -416,11 +728,17 @@ const char* SystemNative_StrErrorR(int32_t platformErrno, char* buffer, int32_t 
 
 // ======================= file I/O against MEMFS ============================
 
-// PAL OpenFlags (managed Interop.Sys.OpenFlags) → host O_* bits. The PAL side of
-// this mapping is platform-stable and the host side is musl's; the POSIX twin's
-// body verbatim.
+// PAL OpenFlags (managed Interop.Sys.OpenFlags) → host O_* bits. Undefined bits
+// and access mode 3 are rejected with EINVAL.
 intptr_t SystemNative_Open(const char* path, int32_t flags, int32_t mode)
 {
+    if ((flags & ~0x13F3) != 0 || (flags & 0x3) == 0x3)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    if (dn2cpp_pal_check_name_max(path) < 0)
+        return -1;
     int f;
     switch (flags & 0x3)
     {
@@ -434,9 +752,17 @@ intptr_t SystemNative_Open(const char* path, int32_t flags, int32_t mode)
     if (flags & 0x80) f |= O_TRUNC;
     if (flags & 0x100) f |= O_SYNC;
     if (flags & 0x200) f |= O_NOFOLLOW;
+    if ((flags & 0x60) == 0x60) f |= O_NOFOLLOW; // O_CREAT | O_EXCL must not follow a dangling symlink
+    if (flags & 0x1000) f |= O_DIRECTORY;
     int fd;
     while ((fd = ::open(path, f, (mode_t)mode)) < 0 && errno == EINTR)
     {
+    }
+    if (fd >= 0)
+    {
+        int savedErrno = errno;
+        dn2cpp_pal_track_open_fd(fd, path);
+        errno = savedErrno;
     }
     return fd;
 }
@@ -445,7 +771,12 @@ int32_t SystemNative_Close(intptr_t fd)
 {
     // No EINTR retry: POSIX leaves the fd state unspecified after EINTR and
     // retrying can close a recycled descriptor (the real PAL doesn't retry either).
-    return ::close((int)fd);
+    int r = ::close((int)fd);
+    int savedErrno = errno;
+    dn2cpp_pal_release_lock_for_fd((int)fd);
+    dn2cpp_pal_forget_open_fd((int)fd, true);
+    errno = savedErrno;
+    return r;
 }
 
 // How SafeFileHandle.IsAsync learns the mode of a descriptor it did not open itself.
@@ -466,8 +797,16 @@ int32_t SystemNative_FcntlGetIsNonBlocking(intptr_t fd, int32_t* isNonBlocking)
 
 intptr_t SystemNative_MksTemps(char* pathTemplate, int32_t suffixLength)
 {
+    if (dn2cpp_pal_check_name_max(pathTemplate) < 0)
+        return -1;
     int descriptor;
     do { descriptor = ::mkstemps(pathTemplate, suffixLength); } while (descriptor < 0 && errno == EINTR);
+    if (descriptor >= 0)
+    {
+        int savedErrno = errno;
+        dn2cpp_pal_track_open_fd(descriptor, pathTemplate);
+        errno = savedErrno;
+    }
     return descriptor;
 }
 
@@ -501,6 +840,8 @@ int32_t SystemNative_PWrite(intptr_t fd, const void* buffer, int32_t bufferSize,
            && errno == EINTR)
     {
     }
+    if (n > 0)
+        dn2cpp_pal_invalidate_mtime_overlay_for_fd((int)fd);
     return (int32_t)n;
 }
 
@@ -538,28 +879,116 @@ int32_t SystemNative_FTruncate(intptr_t fd, int64_t length)
     while ((r = ::ftruncate((int)fd, (off_t)length)) < 0 && errno == EINTR)
     {
     }
+    // Emscripten's ftruncate checks current mode bits rather than open flags; a newly
+    // created writable fd with read-only mode (e.g. File.Copy from a read-only source)
+    // already at `length` should treat the no-op truncate as success.
+    if (r < 0 && errno == EACCES)
+    {
+        int fl = ::fcntl((int)fd, F_GETFL);
+        struct stat st;
+        if (fl != -1 && (fl & O_ACCMODE) != O_RDONLY
+            && ::fstat((int)fd, &st) == 0
+            && S_ISREG(st.st_mode)
+            && st.st_size == (off_t)length)
+        {
+            r = 0;
+        }
+        else
+        {
+            errno = EACCES;
+        }
+    }
+    if (r == 0)
+        dn2cpp_pal_invalidate_mtime_overlay_for_fd((int)fd);
     return r;
 }
 
-// PAL LockOperations values equal the host LOCK_SH/EX/NB/UN (1/2/4/8). Emscripten
-// answers flock(2) by succeeding: one page is one process, so no lock it could
-// hand out is ever contended. The call is kept rather than stubbed here, so a
-// future MEMFS that does arbitrate reports through it.
+// In-process per-inode advisory lock table. Emscripten's ::flock is a no-op, so
+// enforcing BSD LOCK_SH/LOCK_EX/LOCK_UN here makes FileShare work and stops
+// File.Copy(path, samePath, overwrite: true) from truncating the source before copy.
+// On single-threaded wasm every conflict returns EWOULDBLOCK immediately.
 int32_t SystemNative_FLock(intptr_t fd, int32_t operation)
 {
+    static_assert(LOCK_SH == 1 && LOCK_EX == 2 && LOCK_NB == 4 && LOCK_UN == 8,
+                  "PAL LockOperations must match host LOCK_* constants");
+    int baseOp = operation & ~LOCK_NB;
+    if (baseOp != LOCK_SH && baseOp != LOCK_EX && baseOp != LOCK_UN)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+
+    struct stat st;
     int r;
-    while ((r = ::flock((int)fd, operation)) < 0 && errno == EINTR)
+    while ((r = ::fstat((int)fd, &st)) < 0 && errno == EINTR)
     {
     }
-    return r;
+    if (r != 0)
+        return -1;
+
+    if (baseOp == LOCK_UN)
+    {
+        dn2cpp_pal_release_lock_for_fd((int)fd);
+        return 0;
+    }
+
+    // Prune locks whose fd was closed directly via libc ::close.
+    auto& locks = dn2cpp_pal_file_locks();
+    int savedErrno = errno;
+    for (size_t i = 0; i < locks.size(); )
+    {
+        if (locks[i].fd != (int)fd)
+        {
+            struct stat otherSt;
+            if (::fstat(locks[i].fd, &otherSt) != 0
+                || otherSt.st_dev != locks[i].dev
+                || otherSt.st_ino != locks[i].ino)
+            {
+                locks.erase(locks.begin() + static_cast<std::ptrdiff_t>(i));
+                continue;
+            }
+        }
+        i++;
+    }
+    errno = savedErrno;
+
+    bool wantExclusive = (baseOp == LOCK_EX);
+    for (const auto& entry : locks)
+    {
+        if (entry.fd == (int)fd)
+            continue;
+        if (entry.dev == st.st_dev && entry.ino == st.st_ino)
+        {
+            if (wantExclusive || entry.exclusive)
+            {
+                errno = EWOULDBLOCK;
+                return -1;
+            }
+        }
+    }
+
+    for (auto& entry : locks)
+    {
+        if (entry.fd == (int)fd)
+        {
+            entry.dev = st.st_dev;
+            entry.ino = st.st_ino;
+            entry.exclusive = wantExclusive;
+            return 0;
+        }
+    }
+    locks.push_back(Dn2CppPalFileLock{ (int)fd, st.st_dev, st.st_ino, wantExclusive });
+    return 0;
 }
 
-// SafeFileHandle.CanLockTheFile's query. MEMFS arbitrates no lock (FLock above
-// succeeds without taking one), so report none and let the open skip the flock.
+// Report locking support so SafeFileHandle.Open takes SystemNative_FLock above
+// (and defers O_TRUNC until the exclusive lock succeeds).
 uint32_t SystemNative_FileSystemSupportsLocking(intptr_t fd, int32_t lockOperation, int32_t accessWrite)
 {
-    (void)fd; (void)lockOperation; (void)accessWrite;
-    return 0;
+    (void)fd;
+    (void)lockOperation;
+    (void)accessWrite;
+    return 1;
 }
 
 // Advisory readahead hint; the managed caller only debug-asserts success. Returns
@@ -590,10 +1019,8 @@ int32_t SystemNative_FAllocate(intptr_t fd, int64_t offset, int64_t length)
     return 0;
 }
 
-// Managed Interop.Sys.FileStatus, sequential layout. The fields through
-// UserFlags match CoreLib's struct; its trailing HardLinkCount is never
-// written. Mode is the RAW st_mode — the managed FileTypes constants
-// (S_IFMT/S_IFREG/…) match the POSIX octal values.
+// Managed Interop.Sys.FileStatus, sequential layout (120 bytes on .NET 11.0.0).
+// Mode is the raw st_mode — the managed FileTypes constants match POSIX octal values.
 struct Dn2CppPalFileStatus
 {
     int32_t Flags; // 1 = HasBirthTime
@@ -613,7 +1040,10 @@ struct Dn2CppPalFileStatus
     int64_t RDev;
     int64_t Ino;
     uint32_t UserFlags; // 0x8000 = hidden; MEMFS has no such attribute
+    int32_t HardLinkCount;
 };
+static_assert(offsetof(Dn2CppPalFileStatus, HardLinkCount) == 116, "HardLinkCount at 116");
+static_assert(sizeof(Dn2CppPalFileStatus) == 120, "managed FileStatus is 120 bytes");
 
 static void dn2cpp_pal_fill_status(const struct stat& st, Dn2CppPalFileStatus* out)
 {
@@ -624,16 +1054,49 @@ static void dn2cpp_pal_fill_status(const struct stat& st, Dn2CppPalFileStatus* o
     out->Dev = (int64_t)st.st_dev;
     out->RDev = (int64_t)st.st_rdev;
     out->Ino = (int64_t)st.st_ino;
-    out->ATime = st.st_atim.tv_sec;
-    out->ATimeNsec = st.st_atim.tv_nsec;
-    out->MTime = st.st_mtim.tv_sec;
-    out->MTimeNsec = st.st_mtim.tv_nsec;
-    out->CTime = st.st_ctim.tv_sec;
-    out->CTimeNsec = st.st_ctim.tv_nsec;
+    dn2cpp_pal_normalize_timespec(st.st_atim, &out->ATime, &out->ATimeNsec);
+    dn2cpp_pal_normalize_timespec(st.st_mtim, &out->MTime, &out->MTimeNsec);
+    dn2cpp_pal_normalize_timespec(st.st_ctim, &out->CTime, &out->CTimeNsec);
     out->BirthTime = 0;
     out->BirthTimeNsec = 0;
     out->Flags = 0; // no birth time
     out->UserFlags = 0;
+    out->HardLinkCount = (int32_t)st.st_nlink;
+
+    auto& overlays = dn2cpp_pal_time_overlays();
+    for (size_t i = 0; i < overlays.size(); i++)
+    {
+        auto& ov = overlays[i];
+        if (ov.dev != st.st_dev || ov.ino != st.st_ino)
+            continue;
+        if (ov.hasAtime)
+        {
+            if (st.st_atim.tv_sec == ov.baseAtime.tv_sec && st.st_atim.tv_nsec == ov.baseAtime.tv_nsec)
+            {
+                out->ATime = ov.atime.tv_sec;
+                out->ATimeNsec = ov.atime.tv_nsec;
+            }
+            else
+            {
+                ov.hasAtime = false;
+            }
+        }
+        if (ov.hasMtime)
+        {
+            if (st.st_mtim.tv_sec == ov.baseMtime.tv_sec && st.st_mtim.tv_nsec == ov.baseMtime.tv_nsec)
+            {
+                out->MTime = ov.mtime.tv_sec;
+                out->MTimeNsec = ov.mtime.tv_nsec;
+            }
+            else
+            {
+                ov.hasMtime = false;
+            }
+        }
+        if (!ov.hasAtime && !ov.hasMtime)
+            overlays.erase(overlays.begin() + static_cast<std::ptrdiff_t>(i));
+        break;
+    }
 }
 
 int32_t SystemNative_Stat(const char* path, Dn2CppPalFileStatus* output)
@@ -662,9 +1125,34 @@ int32_t SystemNative_FStat(intptr_t fd, Dn2CppPalFileStatus* output)
 
 int32_t SystemNative_Unlink(const char* path)
 {
+    struct stat targetSt;
+    bool hasTargetSt = false;
+    std::string targetCanon;
+    bool hasTargetCanon = false;
+    {
+        int savedErrno = errno;
+        if (path != nullptr && ::lstat(path, &targetSt) == 0)
+            hasTargetSt = true;
+        hasTargetCanon = dn2cpp_pal_canonical_entry(path, targetCanon);
+        errno = savedErrno;
+    }
     int r;
     while ((r = ::unlink(path)) < 0 && errno == EINTR)
     {
+    }
+    if (r == 0)
+    {
+        int savedErrno = errno;
+        auto& fds = dn2cpp_pal_open_fds();
+        for (auto& entry : fds)
+        {
+            if ((hasTargetSt && entry.dev == targetSt.st_dev && entry.ino == targetSt.st_ino)
+                || (hasTargetCanon && entry.absPath == targetCanon))
+            {
+                entry.unlinked = true;
+            }
+        }
+        errno = savedErrno;
     }
     return r;
 }
@@ -672,6 +1160,908 @@ int32_t SystemNative_Unlink(const char* path)
 char* SystemNative_GetCwd(char* buffer, int32_t bufferSize)
 {
     return ::getcwd(buffer, (size_t)bufferSize);
+}
+
+int32_t SystemNative_LStat(const char* path, Dn2CppPalFileStatus* output)
+{
+    struct stat st;
+    int r;
+    while ((r = ::lstat(path, &st)) < 0 && errno == EINTR)
+    {
+    }
+    if (r == 0)
+    {
+        dn2cpp_pal_fill_status(st, output);
+        // Emscripten reports JS UTF-16 code-unit length for symlink st_size; report
+        // the real UTF-8 byte length so CoreLib's ReadLink sizing and FileInfo.Length match.
+        if (S_ISLNK(st.st_mode))
+        {
+            int savedErrno = errno;
+            std::string target;
+            if (dn2cpp_pal_readlink_full(path, target) == 0)
+                output->Size = static_cast<int64_t>(target.size());
+            errno = savedErrno;
+        }
+    }
+    return r;
+}
+
+int32_t SystemNative_Rename(const char* oldPath, const char* newPath)
+{
+    if (dn2cpp_pal_check_name_max(oldPath) < 0 || dn2cpp_pal_check_name_max(newPath) < 0)
+        return -1;
+    std::string oldCanon;
+    std::string newCanon;
+    bool haveEntryPaths;
+    struct stat replacedSt;
+    bool hasReplaced = false;
+    {
+        int savedErrno = errno;
+        haveEntryPaths = dn2cpp_pal_canonical_entry(oldPath, oldCanon)
+            && dn2cpp_pal_canonical_entry(newPath, newCanon);
+        if (!haveEntryPaths)
+        {
+            int pathError = errno;
+            struct stat sourceSt;
+            if (oldPath == nullptr || ::lstat(oldPath, &sourceSt) != 0)
+                return -1;
+            if (S_ISDIR(sourceSt.st_mode))
+            {
+                errno = pathError;
+                return -1;
+            }
+        }
+        else if (dn2cpp_pal_is_descendant(newCanon, oldCanon))
+        {
+            // MEMFS's lexical check misses dot-prefixed descendants and symlinked parents.
+            // Reparenting the source below itself would detach the entire directory tree.
+            errno = EINVAL;
+            return -1;
+        }
+        if (newPath != nullptr && ::lstat(newPath, &replacedSt) == 0)
+            hasReplaced = true;
+        errno = savedErrno;
+    }
+    int32_t r = ::rename(oldPath, newPath);
+    if (r == 0)
+    {
+        int savedErrno = errno;
+        auto& fds = dn2cpp_pal_open_fds();
+        if (hasReplaced)
+        {
+            struct stat newSt;
+            bool sameInode = (newPath != nullptr && ::lstat(newPath, &newSt) == 0
+                && newSt.st_dev == replacedSt.st_dev && newSt.st_ino == replacedSt.st_ino);
+            if (!sameInode)
+            {
+                for (auto& entry : fds)
+                {
+                    if (entry.dev == replacedSt.st_dev && entry.ino == replacedSt.st_ino)
+                        entry.unlinked = true;
+                }
+            }
+        }
+        if (haveEntryPaths && oldCanon != newCanon)
+        {
+            for (auto& entry : fds)
+            {
+                if (entry.unlinked)
+                    continue;
+                if (entry.absPath == oldCanon)
+                {
+                    entry.absPath = newCanon;
+                }
+                else if (dn2cpp_pal_is_descendant(entry.absPath, oldCanon))
+                {
+                    std::string updated = (newCanon == "/")
+                        ? entry.absPath.substr(oldCanon.size())
+                        : newCanon + entry.absPath.substr(oldCanon.size());
+                    entry.absPath = std::move(updated);
+                }
+            }
+        }
+        errno = savedErrno;
+    }
+    return r;
+}
+
+// On MEMFS ::link returns -1 with EMLINK, from which CoreLib LinkOrCopyFile falls back to CopyFile.
+int32_t SystemNative_Link(const char* source, const char* linkTarget)
+{
+    if (dn2cpp_pal_check_name_max(linkTarget) < 0)
+        return -1;
+    int r;
+    while ((r = ::link(source, linkTarget)) < 0 && errno == EINTR)
+    {
+    }
+    return r;
+}
+
+int32_t SystemNative_SymLink(const char* target, const char* linkPath)
+{
+    if (dn2cpp_pal_check_name_max(linkPath) < 0)
+        return -1;
+    int r;
+    while ((r = ::symlink(target, linkPath)) < 0 && errno == EINTR)
+    {
+    }
+    return r;
+}
+
+int32_t SystemNative_ReadLink(const char* path, char* buffer, int32_t bufferSize)
+{
+    if (bufferSize < 0)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    if (bufferSize > 0 && buffer == nullptr)
+    {
+        errno = EFAULT;
+        return -1;
+    }
+    std::string target;
+    if (dn2cpp_pal_readlink_full(path, target) < 0)
+        return -1;
+    size_t copyLen = std::min(target.size(), static_cast<size_t>(bufferSize));
+    if (copyLen > 0)
+        std::memcpy(buffer, target.data(), copyLen);
+    return static_cast<int32_t>(copyLen);
+}
+
+int32_t SystemNative_UTimensat(const char* path, Dn2CppPalTimeSpec* times)
+{
+    struct timespec updatedTimes[2];
+    if (times != nullptr)
+    {
+        if (!dn2cpp_pal_valid_timespec(times[0]) || !dn2cpp_pal_valid_timespec(times[1]))
+        {
+            errno = EINVAL;
+            return -1;
+        }
+        updatedTimes[0].tv_sec = static_cast<time_t>(times[0].tv_sec);
+        updatedTimes[0].tv_nsec = static_cast<long>(times[0].tv_nsec);
+        updatedTimes[1].tv_sec = static_cast<time_t>(times[1].tv_sec);
+        updatedTimes[1].tv_nsec = static_cast<long>(times[1].tv_nsec);
+    }
+    int32_t result;
+    while ((result = ::utimensat(AT_FDCWD, path,
+                                 times == nullptr ? nullptr : updatedTimes,
+                                 AT_SYMLINK_NOFOLLOW)) < 0
+           && errno == EINTR)
+    {
+    }
+    if (result == 0)
+    {
+        int savedErrno = errno;
+        struct stat st;
+        if (path != nullptr && ::lstat(path, &st) == 0)
+            dn2cpp_pal_erase_time_overlay(st.st_dev, st.st_ino);
+        errno = savedErrno;
+    }
+    return result;
+}
+
+// Emscripten's ::futimens resolves stream.path (cached at open time), so calling it
+// after a rename or unlink would touch an unrelated replacement file or fail ENOENT.
+// Route live tracked handles through their verified current path via ::utimensat, and
+// fall back to an in-process per-inode timestamp overlay for unlinked/untracked fds.
+int32_t SystemNative_FUTimens(intptr_t fd, Dn2CppPalTimeSpec* times)
+{
+    struct stat fdSt;
+    int r;
+    while ((r = ::fstat((int)fd, &fdSt)) < 0 && errno == EINTR)
+    {
+    }
+    if (r < 0)
+        return -1;
+
+    struct timespec updatedTimes[2];
+    if (times != nullptr)
+    {
+        if (!dn2cpp_pal_valid_timespec(times[0]) || !dn2cpp_pal_valid_timespec(times[1]))
+        {
+            errno = EINVAL;
+            return -1;
+        }
+        updatedTimes[0].tv_sec = static_cast<time_t>(times[0].tv_sec);
+        updatedTimes[0].tv_nsec = static_cast<long>(times[0].tv_nsec);
+        updatedTimes[1].tv_sec = static_cast<time_t>(times[1].tv_sec);
+        updatedTimes[1].tv_nsec = static_cast<long>(times[1].tv_nsec);
+    }
+
+    auto& fds = dn2cpp_pal_open_fds();
+    for (auto& entry : fds)
+    {
+        if (entry.fd == (int)fd && entry.dev == fdSt.st_dev && entry.ino == fdSt.st_ino && !entry.unlinked)
+        {
+            struct stat pathSt;
+            if (::lstat(entry.absPath.c_str(), &pathSt) == 0
+                && pathSt.st_dev == fdSt.st_dev
+                && pathSt.st_ino == fdSt.st_ino)
+            {
+                int32_t res;
+                while ((res = ::utimensat(AT_FDCWD, entry.absPath.c_str(),
+                                          times == nullptr ? nullptr : updatedTimes,
+                                          AT_SYMLINK_NOFOLLOW)) < 0
+                       && errno == EINTR)
+                {
+                }
+                if (res == 0)
+                    dn2cpp_pal_erase_time_overlay(fdSt.st_dev, fdSt.st_ino);
+                return res;
+            }
+            entry.unlinked = true;
+            break;
+        }
+    }
+
+    Dn2CppPalTimeSpec nowSpec = {};
+    bool haveNow = false;
+    auto getNow = [&]() -> Dn2CppPalTimeSpec {
+        if (!haveNow)
+        {
+            struct timespec rt = {};
+            if (::clock_gettime(CLOCK_REALTIME, &rt) == 0)
+                dn2cpp_pal_normalize_timespec(rt, &nowSpec.tv_sec, &nowSpec.tv_nsec);
+            haveNow = true;
+        }
+        return nowSpec;
+    };
+
+    auto& overlays = dn2cpp_pal_time_overlays();
+    Dn2CppPalTimeOverlay* ov = nullptr;
+    for (auto& existing : overlays)
+    {
+        if (existing.dev == fdSt.st_dev && existing.ino == fdSt.st_ino)
+        {
+            ov = &existing;
+            break;
+        }
+    }
+    if (ov == nullptr)
+    {
+        overlays.push_back(Dn2CppPalTimeOverlay{
+            fdSt.st_dev, fdSt.st_ino, false, {}, {}, false, {}, {} });
+        ov = &overlays.back();
+    }
+
+    if (times == nullptr || times[0].tv_nsec == UTIME_NOW)
+    {
+        ov->hasAtime = true;
+        ov->atime = getNow();
+        ov->baseAtime = fdSt.st_atim;
+    }
+    else if (times[0].tv_nsec != UTIME_OMIT)
+    {
+        ov->hasAtime = true;
+        ov->atime = times[0];
+        ov->baseAtime = fdSt.st_atim;
+    }
+
+    if (times == nullptr || times[1].tv_nsec == UTIME_NOW)
+    {
+        ov->hasMtime = true;
+        ov->mtime = getNow();
+        ov->baseMtime = fdSt.st_mtim;
+    }
+    else if (times[1].tv_nsec != UTIME_OMIT)
+    {
+        ov->hasMtime = true;
+        ov->mtime = times[1];
+        ov->baseMtime = fdSt.st_mtim;
+    }
+
+    if (!ov->hasAtime && !ov->hasMtime)
+        dn2cpp_pal_erase_time_overlay(fdSt.st_dev, fdSt.st_ino);
+
+    return 0;
+}
+
+// Emscripten provides neither sendfile nor fcopyfile, and runtime targets enforce
+// -Werror=frame-larger-than=4096 (DN2CPP_MAX_STACK_FRAME). Prefer a 64 KiB heap
+// buffer and fall back to a small stack buffer if malloc fails so the copy never throws.
+int32_t SystemNative_CopyFile(intptr_t sourceFd, intptr_t destinationFd, int64_t sourceLength)
+{
+    int inFd = (int)sourceFd;
+    int outFd = (int)destinationFd;
+    (void)sourceLength;
+
+    struct stat inSt;
+    struct stat outSt;
+    int r;
+    while ((r = ::fstat(inFd, &inSt)) < 0 && errno == EINTR)
+    {
+    }
+    if (r != 0)
+        return -1;
+    while ((r = ::fstat(outFd, &outSt)) < 0 && errno == EINTR)
+    {
+    }
+    if (r != 0)
+        return -1;
+    if (inSt.st_dev == outSt.st_dev && inSt.st_ino == outSt.st_ino)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+
+    constexpr size_t kHeapBufSize = 65536;
+    uint8_t stackBuf[1024];
+    uint8_t* heapBuf = static_cast<uint8_t*>(std::malloc(kHeapBufSize));
+    uint8_t* buf = heapBuf != nullptr ? heapBuf : stackBuf;
+    size_t bufSize = heapBuf != nullptr ? kHeapBufSize : sizeof(stackBuf);
+
+    for (;;)
+    {
+        ssize_t n;
+        while ((n = ::read(inFd, buf, bufSize)) < 0 && errno == EINTR)
+        {
+        }
+        if (n < 0)
+        {
+            int saved = errno;
+            std::free(heapBuf);
+            errno = saved;
+            return -1;
+        }
+        if (n == 0)
+            break;
+
+        size_t off = 0;
+        while (off < (size_t)n)
+        {
+            ssize_t written;
+            while ((written = ::write(outFd, buf + off, (size_t)n - off)) < 0 && errno == EINTR)
+            {
+            }
+            if (written <= 0)
+            {
+                int saved = written == 0 ? EIO : errno;
+                std::free(heapBuf);
+                errno = saved;
+                return -1;
+            }
+            off += (size_t)written;
+        }
+    }
+    std::free(heapBuf);
+
+    Dn2CppPalFileStatus srcStatus = {};
+    dn2cpp_pal_fill_status(inSt, &srcStatus);
+    Dn2CppPalTimeSpec copyTimes[2];
+    copyTimes[0].tv_sec = srcStatus.ATime;
+    copyTimes[0].tv_nsec = srcStatus.ATimeNsec;
+    copyTimes[1].tv_sec = srcStatus.MTime;
+    copyTimes[1].tv_nsec = srcStatus.MTimeNsec;
+    if (SystemNative_FUTimens(destinationFd, copyTimes) != 0)
+        return -1;
+
+    while ((r = ::fchmod(outFd, inSt.st_mode & 0777)) < 0 && errno == EINTR)
+    {
+    }
+    if (r != 0)
+        return -1;
+
+    return 0;
+}
+
+// ======================= directories / metadata ============================
+
+// Managed Interop.Sys.DirectoryEntry (LayoutKind.Sequential). Asserted against
+// sizeof(void*) so the layout holds on ILP32 wasm32 (12 bytes) as well as LP64.
+struct Dn2CppPalDirectoryEntry
+{
+    const char* Name;
+    int32_t NameLength;
+    int32_t InodeType;
+};
+static_assert(offsetof(Dn2CppPalDirectoryEntry, NameLength) == sizeof(void*), "NameLength after Name");
+static_assert(offsetof(Dn2CppPalDirectoryEntry, InodeType) == sizeof(void*) + 4, "InodeType after NameLength");
+static_assert(sizeof(Dn2CppPalDirectoryEntry) == sizeof(void*) + 8, "DirectoryEntry has no tail padding");
+
+DIR* SystemNative_OpenDir(const char* path)
+{
+    if (dn2cpp_pal_check_name_max(path) < 0)
+        return nullptr;
+    DIR* raw;
+    while ((raw = ::opendir(path)) == nullptr && errno == EINTR)
+    {
+    }
+    if (raw == nullptr)
+        return nullptr;
+    auto* wd = new (std::nothrow) Dn2CppWasmDir();
+    if (wd == nullptr)
+    {
+        ::closedir(raw);
+        errno = ENOMEM;
+        return nullptr;
+    }
+    for (;;)
+    {
+        errno = 0;
+        struct dirent* entry = ::readdir(raw);
+        if (entry == nullptr)
+        {
+            wd->readErr = errno;
+            break;
+        }
+        wd->entries.push_back(Dn2CppWasmDirEntry{ entry->d_name, (int32_t)entry->d_type });
+    }
+    ::closedir(raw);
+    return reinterpret_cast<DIR*>(wd);
+}
+
+int32_t SystemNative_ReadDir(DIR* dir, Dn2CppPalDirectoryEntry* outputEntry)
+{
+    if (dir == nullptr)
+    {
+        std::memset(outputEntry, 0, sizeof(*outputEntry));
+        return EBADF;
+    }
+    auto* wd = reinterpret_cast<Dn2CppWasmDir*>(dir);
+    if (wd->index < wd->entries.size())
+    {
+        const auto& e = wd->entries[wd->index++];
+        outputEntry->Name = e.name.c_str();
+        outputEntry->NameLength = -1; // Emscripten musl has no d_namlen; managed side scans to NUL
+        outputEntry->InodeType = e.inodeType;
+        return 0;
+    }
+    std::memset(outputEntry, 0, sizeof(*outputEntry));
+    return wd->readErr != 0 ? wd->readErr : -1;
+}
+
+int32_t SystemNative_CloseDir(DIR* dir)
+{
+    if (dir == nullptr)
+    {
+        errno = EBADF;
+        return -1;
+    }
+    delete reinterpret_cast<Dn2CppWasmDir*>(dir);
+    return 0;
+}
+
+int32_t SystemNative_MkDir(const char* path, int32_t mode)
+{
+    if (dn2cpp_pal_check_name_max(path) < 0)
+        return -1;
+    int32_t result;
+    while ((result = ::mkdir(path, (mode_t)mode)) < 0 && errno == EINTR)
+    {
+    }
+    return result;
+}
+
+int32_t SystemNative_RmDir(const char* path)
+{
+    int32_t result;
+    while ((result = ::rmdir(path)) < 0 && errno == EINTR)
+    {
+    }
+    return result;
+}
+
+char* SystemNative_MkdTemp(char* pathTemplate)
+{
+    if (dn2cpp_pal_check_name_max(pathTemplate) < 0)
+        return nullptr;
+    return ::mkdtemp(pathTemplate);
+}
+
+int32_t SystemNative_ChMod(const char* path, int32_t mode)
+{
+    int32_t result;
+    while ((result = ::chmod(path, (mode_t)mode)) < 0 && errno == EINTR)
+    {
+    }
+    return result;
+}
+
+int32_t SystemNative_FChMod(intptr_t fd, int32_t mode)
+{
+    int32_t result;
+    while ((result = ::fchmod((int)fd, (mode_t)mode)) < 0 && errno == EINTR)
+    {
+    }
+    return result;
+}
+
+int32_t SystemNative_CanGetHiddenFlag(void)
+{
+    return 0;
+}
+
+int32_t SystemNative_LChflagsCanSetHiddenFlag(void)
+{
+    return 0;
+}
+
+int32_t SystemNative_LChflags(const char* path, uint32_t flags)
+{
+    (void)path;
+    (void)flags;
+    errno = ENOTSUP;
+    return -1;
+}
+
+int32_t SystemNative_FChflags(intptr_t fd, uint32_t flags)
+{
+    (void)fd;
+    (void)flags;
+    errno = ENOTSUP;
+    return -1;
+}
+
+uint32_t SystemNative_GetEUid(void)
+{
+    return ::geteuid();
+}
+
+uint32_t SystemNative_GetEGid(void)
+{
+    return ::getegid();
+}
+
+int32_t SystemNative_GetGroups(int32_t ngroups, uint32_t* groups)
+{
+    if (ngroups < 0)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    if (ngroups == 0)
+    {
+        int32_t r = ::getgroups(0, nullptr);
+        if (r >= 0)
+            return r;
+        // Emscripten's __syscall_getgroups32 rejects count < 1 with EINVAL while
+        // returning 1 for count >= 1; probe with a 1-element buffer to answer accurately.
+        if (errno == EINVAL)
+        {
+            gid_t single = 0;
+            r = ::getgroups(1, &single);
+            return r >= 0 ? r : 0;
+        }
+        if (errno == ENOSYS)
+            return 0;
+        return r;
+    }
+    if (groups == nullptr)
+    {
+        errno = EFAULT;
+        return -1;
+    }
+    int32_t r = ::getgroups(ngroups, reinterpret_cast<gid_t*>(groups));
+    if (r < 0 && errno == ENOSYS)
+        return 0;
+    return r;
+}
+
+// ======================= vectored I/O / region locking =====================
+
+// Layout-compatible with Interop.Sys.IOVector and struct iovec.
+struct Dn2CppIOVector
+{
+    uint8_t* base;
+    uintptr_t count;
+};
+static_assert(sizeof(Dn2CppIOVector) == sizeof(struct iovec)
+                  && offsetof(Dn2CppIOVector, base) == offsetof(struct iovec, iov_base)
+                  && offsetof(Dn2CppIOVector, count) == offsetof(struct iovec, iov_len),
+              "Interop.Sys.IOVector must match struct iovec");
+
+// Cap vector count at IOV_MAX and total byte length at INT32_MAX (SSIZE_MAX on wasm32)
+// so readv/writev cannot overflow ssize_t into a negative return value.
+static int dn2cpp_pal_allowed_vector_count(const Dn2CppIOVector* vs, int32_t vectorCount)
+{
+#if defined(IOV_MAX)
+    const int iovMax = IOV_MAX;
+#else
+    const int iovMax = 16;
+#endif
+    int allowed = vectorCount < iovMax ? static_cast<int>(vectorCount) : iovMax;
+    uint64_t total = 0;
+    for (int i = 0; i < allowed; i++)
+    {
+        uint64_t next = total + static_cast<uint64_t>(vs[i].count);
+        if (next > static_cast<uint64_t>(INT32_MAX))
+            return i;
+        total = next;
+    }
+    return allowed;
+}
+
+int64_t SystemNative_PReadV(intptr_t fd, void* vectors, int32_t vectorCount, int64_t fileOffset)
+{
+    if (vectorCount < 0)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    auto* vs = static_cast<Dn2CppIOVector*>(vectors);
+    int64_t total = 0;
+    for (int32_t i = 0; i < vectorCount; i++)
+    {
+        size_t chunk = vs[i].count > static_cast<uintptr_t>(INT32_MAX)
+            ? static_cast<size_t>(INT32_MAX)
+            : static_cast<size_t>(vs[i].count);
+        ssize_t n;
+        while ((n = ::pread((int)fd, vs[i].base, chunk,
+                            (off_t)(fileOffset + total))) < 0
+               && errno == EINTR)
+        {
+        }
+        if (n < 0)
+            return total > 0 ? total : (int64_t)n;
+        total += (int64_t)n;
+        if ((uintptr_t)n != vs[i].count)
+            break;
+    }
+    return total;
+}
+
+int64_t SystemNative_PWriteV(intptr_t fd, void* vectors, int32_t vectorCount, int64_t fileOffset)
+{
+    if (vectorCount < 0)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    auto* vs = static_cast<Dn2CppIOVector*>(vectors);
+    int64_t total = 0;
+    for (int32_t i = 0; i < vectorCount; i++)
+    {
+        size_t chunk = vs[i].count > static_cast<uintptr_t>(INT32_MAX)
+            ? static_cast<size_t>(INT32_MAX)
+            : static_cast<size_t>(vs[i].count);
+        ssize_t n;
+        while ((n = ::pwrite((int)fd, vs[i].base, chunk,
+                             (off_t)(fileOffset + total))) < 0
+               && errno == EINTR)
+        {
+        }
+        if (n < 0)
+        {
+            if (total > 0)
+            {
+                dn2cpp_pal_invalidate_mtime_overlay_for_fd((int)fd);
+                return total;
+            }
+            return (int64_t)n;
+        }
+        total += (int64_t)n;
+        if ((uintptr_t)n != vs[i].count)
+            break;
+    }
+    if (total > 0)
+        dn2cpp_pal_invalidate_mtime_overlay_for_fd((int)fd);
+    return total;
+}
+
+int64_t SystemNative_ReadV(intptr_t fd, void* vectors, int32_t vectorCount)
+{
+    if (vectorCount < 0)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    if (vectorCount == 0)
+        return 0;
+    auto* vs = static_cast<Dn2CppIOVector*>(vectors);
+    int allowed = dn2cpp_pal_allowed_vector_count(vs, vectorCount);
+    ssize_t n;
+    if (allowed == 0)
+    {
+        struct iovec single = { vs[0].base, static_cast<size_t>(INT32_MAX) };
+        while ((n = ::readv((int)fd, &single, 1)) < 0 && errno == EINTR)
+        {
+        }
+        return (int64_t)n;
+    }
+    while ((n = ::readv((int)fd, static_cast<struct iovec*>(vectors), allowed)) < 0
+           && errno == EINTR)
+    {
+    }
+    return (int64_t)n;
+}
+
+int64_t SystemNative_WriteV(intptr_t fd, void* vectors, int32_t vectorCount)
+{
+    if (vectorCount < 0)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    if (vectorCount == 0)
+        return 0;
+    auto* vs = static_cast<Dn2CppIOVector*>(vectors);
+    int allowed = dn2cpp_pal_allowed_vector_count(vs, vectorCount);
+    ssize_t n;
+    if (allowed == 0)
+    {
+        struct iovec single = { vs[0].base, static_cast<size_t>(INT32_MAX) };
+        while ((n = ::writev((int)fd, &single, 1)) < 0 && errno == EINTR)
+        {
+        }
+        if (n > 0)
+            dn2cpp_pal_invalidate_mtime_overlay_for_fd((int)fd);
+        return (int64_t)n;
+    }
+    while ((n = ::writev((int)fd, static_cast<struct iovec*>(vectors), allowed)) < 0
+           && errno == EINTR)
+    {
+    }
+    if (n > 0)
+        dn2cpp_pal_invalidate_mtime_overlay_for_fd((int)fd);
+    return (int64_t)n;
+}
+
+// PAL LockType (0 = F_RDLCK, 1 = F_WRLCK, 2 = F_UNLCK) -> host fcntl(F_SETLK).
+// Reached by Linux-CoreLib builds; macOS-CoreLib throws PlatformNotSupportedException
+// in managed code before calling here.
+int32_t SystemNative_LockFileRegion(intptr_t fd, int64_t offset, int64_t length, int16_t lockType)
+{
+    if (offset < 0 || length < 0)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    struct flock lockArgs = {};
+    switch (lockType)
+    {
+        case 0: lockArgs.l_type = F_RDLCK; break;
+        case 1: lockArgs.l_type = F_WRLCK; break;
+        case 2: lockArgs.l_type = F_UNLCK; break;
+        default:
+            errno = EINVAL;
+            return -1;
+    }
+    lockArgs.l_whence = SEEK_SET;
+    lockArgs.l_start = (off_t)offset;
+    lockArgs.l_len = (off_t)length;
+    int32_t result;
+    while ((result = ::fcntl((int)fd, F_SETLK, &lockArgs)) < 0 && errno == EINTR)
+    {
+    }
+    return result;
+}
+
+// ======================= access / user / special folders ===================
+
+int32_t SystemNative_Access(const char* path, int32_t mode)
+{
+    static_assert(F_OK == 0, "PAL F_OK must equal the host value");
+    static_assert(X_OK == 1, "PAL X_OK must equal the host value");
+    static_assert(W_OK == 2, "PAL W_OK must equal the host value");
+    static_assert(R_OK == 4, "PAL R_OK must equal the host value");
+    return ::access(path, mode);
+}
+
+// Managed Interop.Sys.Passwd (LayoutKind.Sequential). Asserted against sizeof(void*)
+// so the layout holds on ILP32 wasm32 (28 bytes) as well as LP64 (48 bytes).
+struct Dn2CppPalPasswd
+{
+    const char* Name;
+    const char* Password;
+    uint32_t UserId;
+    uint32_t GroupId;
+    const char* UserInfo;
+    const char* HomeDirectory;
+    const char* Shell;
+};
+static_assert(offsetof(Dn2CppPalPasswd, Name) == 0, "Name first");
+static_assert(offsetof(Dn2CppPalPasswd, Password) == sizeof(void*), "Password after Name");
+static_assert(offsetof(Dn2CppPalPasswd, UserId) == 2 * sizeof(void*), "UserId after Password");
+static_assert(offsetof(Dn2CppPalPasswd, GroupId) == 2 * sizeof(void*) + 4, "GroupId packs beside UserId");
+static_assert(offsetof(Dn2CppPalPasswd, UserInfo) == 2 * sizeof(void*) + 8, "UserInfo after the two uints");
+static_assert(offsetof(Dn2CppPalPasswd, HomeDirectory) == 3 * sizeof(void*) + 8, "HomeDirectory after UserInfo");
+static_assert(offsetof(Dn2CppPalPasswd, Shell) == 4 * sizeof(void*) + 8, "Shell last");
+static_assert(sizeof(Dn2CppPalPasswd) == 5 * sizeof(void*) + 8, "no tail padding");
+
+static int32_t dn2cpp_pal_convert_passwd(
+    int error, const struct passwd* nativePwd, const struct passwd* result, Dn2CppPalPasswd* pwd)
+{
+    if (error != 0)
+    {
+        std::memset(pwd, 0, sizeof(*pwd));
+        return error;
+    }
+    if (result == nullptr)
+    {
+        std::memset(pwd, 0, sizeof(*pwd));
+        return -1;
+    }
+    pwd->Name = nativePwd->pw_name;
+    pwd->Password = nativePwd->pw_passwd;
+    pwd->UserId = (uint32_t)nativePwd->pw_uid;
+    pwd->GroupId = (uint32_t)nativePwd->pw_gid;
+    pwd->UserInfo = nativePwd->pw_gecos;
+    pwd->HomeDirectory = nativePwd->pw_dir;
+    pwd->Shell = nativePwd->pw_shell;
+    return 0;
+}
+
+int32_t SystemNative_GetPwUidR(uint32_t uid, Dn2CppPalPasswd* pwd, char* buf, int32_t buflen)
+{
+    if (pwd == nullptr || buf == nullptr || buflen < 0)
+        return EINVAL;
+
+    struct passwd nativePwd;
+    struct passwd* result = nullptr;
+    int error;
+    while ((error = ::getpwuid_r((uid_t)uid, &nativePwd, buf, (size_t)buflen, &result)) == EINTR)
+    {
+    }
+    return dn2cpp_pal_convert_passwd(error, &nativePwd, result, pwd);
+}
+
+// macOS CoreLib soft-miss for Environment.GetSpecialFolder.
+const char* SystemNative_SearchPath(int32_t folderId)
+{
+    (void)folderId;
+    return nullptr;
+}
+
+// Emscripten MEMFS is rooted at "/"; report that single mount point so
+// Directory.GetLogicalDrives() links and resolves without an undefined import.
+int32_t SystemNative_GetAllMountPoints(void (*onFound)(void*, const char*), void* context)
+{
+    if (onFound != nullptr)
+        onFound(context, "/");
+    return 0;
+}
+
+// ======================= Darwin libc fallbacks =============================
+// Reached when a Web build is transpiled on macOS against the OSX CoreLib.
+// Returning ENOTSUP routes FileSystem.TryCloneFile to SystemNative_CopyFile
+// and FileStatus.SetCreationTime to UTimensat / FUTimens.
+
+int32_t clonefile(const char* src, const char* dst, int32_t flags)
+{
+    (void)src;
+    (void)dst;
+    (void)flags;
+    errno = ENOTSUP;
+    return -1;
+}
+
+struct Dn2CppLibcAttrList
+{
+    int32_t bitmapCount;
+    int32_t reserved;
+    uint32_t commonAttr;
+    uint32_t volAttr;
+    uint32_t dirAttr;
+    uint32_t fileAttr;
+    uint32_t forkAttr;
+};
+
+int32_t dn2cpp_setattrlist(
+    const char* path, Dn2CppLibcAttrList* attrList, void* attrBuf,
+    intptr_t attrBufSize, unsigned long options)
+{
+    (void)path;
+    (void)attrList;
+    (void)attrBuf;
+    (void)attrBufSize;
+    (void)options;
+    errno = ENOTSUP;
+    return -1;
+}
+
+int32_t dn2cpp_fsetattrlist(
+    int32_t fd, Dn2CppLibcAttrList* attrList, void* attrBuf,
+    intptr_t attrBufSize, unsigned long options)
+{
+    (void)fd;
+    (void)attrList;
+    (void)attrBuf;
+    (void)attrBufSize;
+    (void)options;
+    errno = ENOTSUP;
+    return -1;
 }
 
 } // extern "C"
