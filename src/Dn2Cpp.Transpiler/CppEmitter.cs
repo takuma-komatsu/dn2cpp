@@ -2272,6 +2272,40 @@ internal sealed partial class CppEmitter
             _parallelBodyPeak, 0, _parallelBodyEligible, _parallelBodySerial);
     }
 
+    // Keep this handler separate from the large body loop: MSVC /O2 can miss
+    // the handler when the try/catch lives inside that loop.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private void CompileCanonicalTrial(MethodInfo m, MethodCompiler mc)
+    {
+        try
+        {
+            mc.Compile();
+            _c.SharedTrialCompiled.Add(m);
+            _c.SharedCallEdges[m] = mc.SharedDirectCallees!;
+        }
+        catch (SharedBodyTaintException ex)
+        {
+            _c.SharedTaint[m] = ex.Kind;
+        }
+        // Must-escape (Compilation.IsMustEscape): never a taint, never a
+        // fallback — the same filter the measure-mode arm below carries.
+        // A canonical trial DOES mint instantiations nothing else in the
+        // run names (the emitter-invented SZArrayEnumerable<E> wrapper of
+        // an array-to-collection boundary, a delegate ctor resolved under
+        // the canonical context), so the bound can genuinely trip in here;
+        // recorded as a taint it would silently change which bodies get
+        // shared and keep feeding the overrun it bounds.
+        catch (NotSupportedException ex) when (!Compilation.IsMustEscape(ex))
+        {
+            // A placeholder-only gap (e.g. an intrinsic keyed on
+            // the concrete type): unshareable, users fall back.
+            _c.SharedTaint[m] = "unsupported";
+            if (EnvKnobs.BoolIsOne(EnvKnobs.SharedDump))
+                Console.WriteLine(
+                    $"dn2cpp: shared-generics unsupported {m.CppName}: {ex.Message}");
+        }
+    }
+
     /// <summary>Compiles every reachable, non-skipped method body to a fixpoint.
     /// Compiling a body can instantiate a generic the discovery scan never saw (a
     /// local/cast type), appending to <see cref="Compilation.Classes"/> and queuing it
@@ -2895,33 +2929,7 @@ internal sealed partial class CppEmitter
                                 };
                                 if (planning)
                                 {
-                                    try
-                                    {
-                                        mc.Compile();
-                                        _c.SharedTrialCompiled.Add(m);
-                                        _c.SharedCallEdges[m] = mc.SharedDirectCallees!;
-                                    }
-                                    catch (SharedBodyTaintException ex)
-                                    {
-                                        _c.SharedTaint[m] = ex.Kind;
-                                    }
-                                    // Must-escape (Compilation.IsMustEscape): never a taint, never a
-                                    // fallback — the same filter the measure-mode arm below carries.
-                                    // A canonical trial DOES mint instantiations nothing else in the
-                                    // run names (the emitter-invented SZArrayEnumerable<E> wrapper of
-                                    // an array-to-collection boundary, a delegate ctor resolved under
-                                    // the canonical context), so the bound can genuinely trip in here;
-                                    // recorded as a taint it would silently change which bodies get
-                                    // shared and keep feeding the overrun it bounds.
-                                    catch (NotSupportedException ex) when (!Compilation.IsMustEscape(ex))
-                                    {
-                                        // A placeholder-only gap (e.g. an intrinsic keyed on
-                                        // the concrete type): unshareable, users fall back.
-                                        _c.SharedTaint[m] = "unsupported";
-                                        if (EnvKnobs.BoolIsOne(EnvKnobs.SharedDump))
-                                            Console.WriteLine(
-                                                $"dn2cpp: shared-generics unsupported {m.CppName}: {ex.Message}");
-                                    }
+                                    CompileCanonicalTrial(m, mc);
                                 }
                                 else if (diagnostics is null)
                                 {
