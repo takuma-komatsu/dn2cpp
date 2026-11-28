@@ -509,6 +509,7 @@ internal sealed partial class AssemblyDiet : IDisposable
         MarkSignatureType(reference.FieldType, used: true);
         var field = ResolveMember(reference) as FieldDefinition;
         if (_passiveAttributeMetadataDepth == 0 && field is not null) ReplayPassiveBindings(field);
+        if (_passiveAttributeMetadataDepth == 0 && field is not null) MarkDynamicDependencies(field);
         if (field is null || !IsStripped(field.DeclaringType) || !_fields.Add(field)) return;
         MarkAttributes(field);
         MarkMarshal(field);

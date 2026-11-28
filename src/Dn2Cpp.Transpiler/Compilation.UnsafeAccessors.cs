@@ -16,6 +16,7 @@ internal sealed partial class Compilation
             // A native-owned layout need not contain the fields declared in the managed image.
             if (owner.IntrinsicCppName is not null || CoreIntrinsics.IsIntrinsicType(owner.FullName) || owner.IsDelegate) return;
             owner.EnsureMembers();
+            NoteDynamicDependencySource(owner, field);
             UnsafeAccessorTargets.Add(accessor, (null, owner.Fields.First(f => f.Handle == field)));
         }
         else

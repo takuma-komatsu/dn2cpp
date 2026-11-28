@@ -3,6 +3,11 @@ using Dn2Cpp.Scripting;
 
 namespace PreserveControlLib;
 
+public static class DependencyOnly
+{
+    public static int DependencyOnlyMethod() => 41;
+}
+
 public static class Live
 {
     public static string Value() => "preserve control";

@@ -17,6 +17,7 @@ internal sealed partial class Compilation
         NoteTypeContracts(method.DeclaringClass);
         if (method.Handle.IsNil)
             return;
+        NoteDynamicDependencySource(method.DeclaringClass, method.Handle);
         var signature = method.Signature;
         NoteTypeContracts(signature.ReturnType);
         foreach (var parameter in signature.ParameterTypes)
@@ -112,13 +113,15 @@ internal sealed partial class Compilation
 
     internal bool ApplyPendingMemberContracts()
     {
+        bool appliedDependencies = ApplyPendingDynamicDependencies();
         if (_pendingContractTypes.Count == 0 && _pendingGenericParameterContracts.Count == 0)
-            return false;
+            return appliedDependencies;
         while (_pendingContractTypes.Count > 0)
         {
             // A newly named specialization learns its projected base and interfaces
             // when its shape is completed. Only reachable uses enter this queue.
             var type = EnsureShape(_pendingContractTypes.Dequeue());
+            ApplyDynamicDependencyTemplates(type);
             if (type.GenericArity != 0)
                 NoteGenericParameterContracts(type.Module, type.Handle, type.Context.TypeArgs);
             if (type.BaseClass is { } parent)

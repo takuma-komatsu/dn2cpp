@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Reflection;
 
@@ -8,6 +9,12 @@ internal static class Program
 {
     private static readonly Type StrippedCtorType = typeof(PreserveControlLib.BodilessExternStrippedCtor);
 
+    [DynamicDependency("DependencyOnlyMethod()", "PreserveControlLib.DependencyOnly", "PreserveControlLib")]
+    [DynamicDependency("DependencyGeneric`1")]
+    [DynamicDependency("MissingDependencyAssembly()", "Missing.DependencyType", "MissingDependencyAssembly")]
+    [DynamicDependency("MissingDependencyType()", "Missing.DependencyType", "PreserveControlLib")]
+    [DynamicDependency("MissingDependencyMember()")]
+    [DynamicDependency((string)null)]
     private static void Main()
     {
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
@@ -45,6 +52,8 @@ internal static class Program
         CheckBodiless("generic", () => Activator.CreateInstance<PreserveControlLib.BodilessExternCtor>());
         Console.WriteLine("Activator constructor retention end");
     }
+
+    private static void DependencyGeneric<T>() { }
 
     private static void CheckBodiless(string label, Func<object> action)
     {

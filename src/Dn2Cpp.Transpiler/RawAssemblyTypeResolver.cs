@@ -57,6 +57,18 @@ internal sealed class RawAssemblyTypeResolver<TModule> where TModule : notnull
             || !_loadedAssemblyNames.ContainsKey("mscorlib") && ForwardsTo(assembly, ns, name, "mscorlib");
     }
 
+    // Documentation IDs spell nested types with dots, unlike serialized CLR names.
+    // Resolve the first type part before interpreting the remaining parts as nested.
+    public (TModule Module, TypeDefinitionHandle Type)? ResolveDocumentationType(TModule source, string assembly, string name,
+        Func<string, string, IEnumerable<(TModule Module, TypeDefinitionHandle Handle)>> candidates)
+    {
+        if (!name.Contains('+'))
+            for (int dot = name.IndexOf('.'); dot >= 0; dot = name.IndexOf('.', dot + 1))
+                if (ResolveNamed(source, assembly, name.Substring(0, dot) + name.Substring(dot).Replace('.', '+'), candidates) is { } nested)
+                    return nested;
+        return ResolveNamed(source, assembly, name, candidates);
+    }
+
     public (TModule Module, TypeDefinitionHandle Type)? ResolveNamed(TModule source, string? assembly, string fullName,
         Func<string, string, IEnumerable<(TModule Module, TypeDefinitionHandle Handle)>> candidates)
     {

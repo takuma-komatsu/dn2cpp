@@ -1714,6 +1714,15 @@ internal sealed partial class Compilation
             for (ClassInfo? lv = tmpl.BaseClass; lv is not null && ContainsCanonPlaceholder(lv); lv = lv.BaseClass)
                 if (GenericDefinitionKey(lv.Module, lv.Handle) is var levelName && !built.Contains(levelName))
                     CollectTemplateSelections(lv, levelName, asked);
+        if (_dynamicDependencyTemplates.Count > 0)
+        {
+            var visited = new HashSet<ClassInfo>();
+            foreach (var (_, tmpl) in RuntimeInstantiationTemplates.ToList())
+                for (ClassInfo? level = tmpl; level is not null && _runtimeTemplateLevels.Contains(level); level = level.BaseClass)
+                    if (visited.Add(level) && _dynamicDependencyTemplates.TryGetValue((level.Module, level.Handle), out var dependencies))
+                        foreach (var (mask, member) in dependencies)
+                            CollectDynamicDependencyTemplateRows(level, mask, member, asked);
+        }
         ReachAskedTemplateMembers(asked);
     }
 

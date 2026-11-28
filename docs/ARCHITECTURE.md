@@ -459,6 +459,17 @@ reflection through `GetType()` can use the selected members on the runtime type.
 A constant-name `GetNestedType` on a known owner applies the selected nested
 type's mask. For a closed nested type identified by a constant type name or a
 `typeof` token, `DeclaringType` exposes the members its declaring type requests.
+A `DynamicDependency` on an application or library constructor, method or
+field is followed only when its source is reached. Both the transpiler and
+ILDiet decode the attribute by namespace and name, including library-local
+definitions. A dependency selects a relative documentation signature on the
+declaring type or the specified target, or reuses the member-mask rules on
+that target. A selected nested type uses the full member-mask closure, and
+selected members keep their owners' reflection metadata even when tables are
+trimmed. Reading the attribute as metadata does not activate the dependency.
+Unresolved targets issue diagnostics without adding roots;
+framework annotations are outside this contract.
+
 Native tracing replaces the manifest generator for CoreLib's
 `System.Diagnostics.Tracing.EventSource`, so retention skips the mask declared
 on that type. Annotations declared on application event sources still apply.
