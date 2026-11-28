@@ -7,6 +7,7 @@ namespace ThrowingModuleInitializer;
 public static class Initializer
 {
     [ModuleInitializer]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     internal static void Init()
     {
         if (Environment.GetEnvironmentVariable("DN2CPP_THROW_MODULE_INITIALIZER") != "1")
