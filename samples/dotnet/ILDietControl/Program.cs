@@ -158,6 +158,7 @@ internal static class Program
         Report("type contract method lookup", () => listedNestedFoo + "/" + typeof(MethodLookupOwner).InvokeMember("Foo",
             BindingFlags.Public | BindingFlags.Instance | BindingFlags.InvokeMethod, null, new MethodLookupOwner(), null));
         GC.KeepAlive(new UnrelatedTypeContractTarget());
+        DynamicDependencySubset.Run();
     }
 
     private static object? ReadSize(ITypeContract target) =>

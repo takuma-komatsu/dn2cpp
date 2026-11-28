@@ -638,11 +638,9 @@ internal sealed partial class Compilation
         }
     }
 
-    private void ReachAccessedType(TypeDesc? type, AccessedMembers members)
-    {
-        if (members != AccessedMembers.None && AccessedTypeOwner(type, out bool inherited) is { } cls)
-            ReachAccessedMembers(cls, members, inherited);
-    }
+    private bool ReachAccessedType(TypeDesc? type, AccessedMembers members)
+        => members != AccessedMembers.None && AccessedTypeOwner(type, out bool inherited) is { } cls
+            && ReachAccessedMembers(cls, members, inherited);
 
     private ClassInfo? AccessedTypeOwner(TypeDesc? type, out bool inherited)
     {
@@ -675,20 +673,24 @@ internal sealed partial class Compilation
         LookupMemberKind.Constructor, LookupMemberKind.Method, LookupMemberKind.Field,
         LookupMemberKind.Property, LookupMemberKind.Event, LookupMemberKind.NestedType,
     };
-    private readonly HashSet<(ClassInfo, AccessedMembers, bool)> _accessedMembers = new();
+    private readonly Dictionary<(ClassInfo, AccessedMembers, bool), bool> _accessedMembers = new();
     private readonly HashSet<(Module, TypeDefinitionHandle)> _accessedGenericDefinitions = new();
     private readonly HashSet<(ClassInfo, MethodDefinitionHandle)> _accessedGenericMethods = new();
     private int _accessedMethodCursor;
 
-    private void ReachAccessedMembers(ClassInfo owner, AccessedMembers members, bool inheritedOwner = false)
+    private bool ReachAccessedMembers(ClassInfo owner, AccessedMembers members, bool inheritedOwner = false)
     {
-        if (ContainsCanonPlaceholder(owner) || ContainsGenericVar(owner)
-            || !_accessedMembers.Add((owner, members, inheritedOwner)))
-            return;
+        if (ContainsCanonPlaceholder(owner) || ContainsGenericVar(owner))
+            return false;
+        var key = (owner, members, inheritedOwner);
+        if (_accessedMembers.TryGetValue(key, out bool found))
+            return found;
+        _accessedMembers.Add(key, false);
         NoteReflectionMetadataOwner(owner);
         if ((members & AccessedMembers.Interfaces) != 0)
             foreach (var itf in ReflectedInterfaces(owner))
             {
+                found = true;
                 NoteTypeIdentityClosure(TypeDesc.MakeClass(itf), keepSeed: false);
                 if (members == AccessedMembers.All)
                     ReachAccessedMembers(itf, members);
@@ -700,6 +702,7 @@ internal sealed partial class Compilation
                 && !ReflectionLookupRules.MatchesAccessedMember(members, kind, LookupVisibility.NonPublic, inheritedOwner))
                 continue;
             var selected = SelectMembers(owner, kind, null, 0, null, -1, accessedMembers: members, inheritedOwner: inheritedOwner);
+            found |= selected.Count != 0;
             foreach (var row in NoteListedRows(selected))
             {
                 if (row.Type is { Kind: TypeKind.Class, Class: { } nested })
@@ -722,10 +725,13 @@ internal sealed partial class Compilation
                 && (members & AccessedMembers.PublicParameterlessConstructor) != 0)
             {
                 // Activator also constructs value types with an implicit default constructor.
+                found = true;
                 NoteReflectionBoxed(owner);
                 ReachCctor(owner);
             }
         }
+        _accessedMembers[key] = found;
+        return found;
     }
 
     private bool ReachAccessedMethodInstance(MethodInfo method)
@@ -766,6 +772,7 @@ internal sealed partial class Compilation
 
     private void ReachReflectedField(FieldInfo field, bool reads)
     {
+        NoteDynamicDependencySource(field.DeclaringClass, field.Handle);
         // Literal fields answer from metadata and never run a class initializer.
         if (field.IsLiteral) return;
         if (reads) NoteReflectionBoxed(field.Type);
@@ -1190,7 +1197,10 @@ internal sealed partial class Compilation
             NoteInterceptFtnTarget(target);
         ReachReflectedNetworkFrameworkImport(target);
         if (target.Rva == 0)
+        {
+            NoteDynamicDependencySource(cls, target.Handle);
             ReachUnsafeAccessor(target);
+        }
         if (CoreIntrinsics.BrDelegateCallable.Matches(target)
             || CoreIntrinsics.IsCoreClrGcMemoryQuery(target)
             || CoreIntrinsics.IsCoreClrFinalizerWorker(target)
@@ -1968,7 +1978,10 @@ internal sealed partial class Compilation
             }
             else if (na.Kind == CustomAttributeNamedArgumentKind.Field && na.Name is { } fn
                 && da.AttrClass.InstanceFieldOnBaseChain(fn) is { } f)
+            {
+                NoteDynamicDependencySource(f.DeclaringClass, f.Handle);
                 boxed = f.Type.IsObject;
+            }
             NoteAttrArg(na.Type, na.Value, boxed, true);
         }
     }
@@ -2033,7 +2046,8 @@ internal sealed partial class Compilation
                             continue;
                         servable ??= RuntimeTemplateMayServe(module, e.Definition);
                         // A known closed type with a member contract needs callable members of its own.
-                        if (servable == true && (admitted is null || TypeMemberContract(module, e.Definition) == AccessedMembers.None))
+                        if (servable == true && (admitted is null || TypeMemberContract(module, e.Definition) == AccessedMembers.None
+                                && !_dynamicDependencyTemplates.ContainsKey((module, e.Definition))))
                         {
                             SelectTemplate(app, site, module, e.Definition, report,
                                 "the program names no instantiation over these type arguments", tuple);
@@ -4838,7 +4852,8 @@ internal sealed partial class Compilation
     /// without the closed class itself lands in <paramref name="formed"/>.
     /// <paramref name="unknown"/> says why a name has no answer the model can name.</summary>
     private TypeDesc? ResolveParsedTypeName(global::Dn2Cpp.ReflectionTypeName name, Module caller, List<Module>? searched,
-        bool ignoreCase, out string? unknown, ReflectionApplication? app = null, RResolved? formed = null, int site = -1)
+        bool ignoreCase, out string? unknown, ReflectionApplication? app = null, RResolved? formed = null, int site = -1,
+        bool metadataType = false)
     {
         unknown = null;
         string top = name.TopLevelName;
@@ -4925,17 +4940,20 @@ internal sealed partial class Compilation
             var args = new TypeDesc[arity];
             for (int i = 0; i < arity; i++)
             {
-                var arg = ResolveParsedTypeName(name.GenericArguments[i], caller, null, false, out unknown, app, null, site);
+                var arg = ResolveParsedTypeName(name.GenericArguments[i], caller, null, false, out unknown, app, null, site, metadataType);
                 if (arg is null)
                     return null;
                 args[i] = arg;
             }
             if (!InstancesFor(defModule, handle).TryGetValue(args, out var instance))
             {
-                if (app is null || FormClosedType(app, site, defModule, handle, args,
-                        name.Modifiers.Length == 0 ? formed : null) is not { } made)
+                // An attribute's statically known type is not a runtime template request.
+                instance = metadataType && Phase is EmitPhase.Discovery or EmitPhase.LayoutClosure or EmitPhase.Planning
+                    ? StaticReflectionType(defModule, handle, args)
+                    : app is null ? null : FormClosedType(app, site, defModule, handle, args,
+                        name.Modifiers.Length == 0 ? formed : null);
+                if (instance is null)
                     return null;
-                instance = made;
             }
             type = TypeDesc.MakeClass(instance);
         }

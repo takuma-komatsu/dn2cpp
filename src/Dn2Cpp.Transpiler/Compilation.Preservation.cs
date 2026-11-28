@@ -373,6 +373,7 @@ internal sealed partial class Compilation
 
     private void PreserveField(FieldInfo field)
     {
+        NoteDynamicDependencySource(field.DeclaringClass, field.Handle);
         NoteForceEmit(field.DeclaringClass);
         NotePreservedType(field.Type);
         NoteReflectionBoxed(field.Type);

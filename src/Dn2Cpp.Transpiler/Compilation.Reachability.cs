@@ -289,6 +289,7 @@ internal sealed partial class Compilation
         }
         if (m.Rva == 0)
         {
+            NoteDynamicDependencySource(m.DeclaringClass, m.Handle);
             ReachUnsafeAccessor(m);
             return;
         }
@@ -2249,6 +2250,7 @@ internal sealed partial class Compilation
     {
         if (!_usedVirtualDecls.Add(decl))
             return;
+        NoteDynamicDependencySource(decl.DeclaringClass, decl.Handle);
         if (decl.Name is "GetCustomAttributesData" or "get_ConstructorArguments" or "get_IsCollectible" or "GetAttributeFlagsImpl"
             && RuntimeReflectionOverride(decl) is { } runtimeOverride)
         {
@@ -6312,6 +6314,18 @@ internal sealed partial class Compilation
                                 && _typeofOpenGenericDefSeen.Add(odn))
                                 _typeofOpenGenericDefNames.Add(odn);
                         }
+                        else if ((handle.Kind == HandleKind.FieldDefinition
+                                || handle.Kind == HandleKind.MemberReference
+                                && reader.GetMemberReference((MemberReferenceHandle)handle).GetKind() == MemberReferenceKind.Field)
+                            && ResolveFieldClass(m, handle) is { } fieldOwner)
+                        {
+                            string fieldName = handle.Kind == HandleKind.FieldDefinition
+                                ? reader.GetString(reader.GetFieldDefinition((FieldDefinitionHandle)handle).Name)
+                                : reader.GetString(reader.GetMemberReference((MemberReferenceHandle)handle).Name);
+                            if (IsUserModule(fieldOwner.Module)
+                                && EnsureShape(fieldOwner).Fields.FirstOrDefault(f => f.Name == fieldName) is { } field)
+                                NoteDynamicDependencySource(field.DeclaringClass, field.Handle);
+                        }
                         continue;
                     case ILOpCode.Castclass:
                     case ILOpCode.Isinst:
@@ -7072,7 +7086,10 @@ internal sealed partial class Compilation
                                 : reader.GetString(reader.GetFieldDefinition((FieldDefinitionHandle)handle).Name);
                             NoteTypeContracts(fc);
                             if (EnsureShape(fc).Fields.FirstOrDefault(f => f.Name == name) is { } field)
+                            {
                                 NoteTypeContracts(field.Type);
+                                NoteDynamicDependencySource(field.DeclaringClass, field.Handle);
+                            }
                             if (isStatic)
                                 ReachCctor(ReflectionStaticFieldOwner(fc, name));
                         }

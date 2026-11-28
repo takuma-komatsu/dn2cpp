@@ -477,6 +477,7 @@ internal sealed partial class AssemblyDiet
         {
             Require(method.DeclaringType, TypeState.Runtime);
             ApplyExecutableAttributeDelta(method);
+            MarkDynamicDependencies(method);
             if (!method.HasBody) return;
             var body = OriginalBodyDeps(method);
             PrepareExecutableBody(method, body);

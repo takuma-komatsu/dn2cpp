@@ -30,6 +30,7 @@
 # Annotated Type arguments retain callable library members through inherited and nested scopes.
 # Generic parameter annotations preserve the requested members of each concrete argument.
 # Type annotations keep reflected members on derived classes and interface implementations.
+# Reachable DynamicDependency attributes retain selected bodies and their trimmed metadata.
 # Conditional field signatures activate earlier, later and closed generic owners.
 # Local and captured interface arrays supply null defaults without a base type row.
 # Typed loads recover external enum zero defaults; untyped defaults stay unknown.
@@ -139,6 +140,19 @@ fi
 [ "$PROTOCOL_HASHES" = "$(shasum -a 256 "$OUT/.ildiet-request.xml" "$OUT/.ildiet-result.xml")" ] \
     || { echo "FAIL: protocol staging replaced a preexisting descriptor" >&2; exit 1; }
 printf '%s\n' "$transpile"
+for warning in "IL2034:.*DynamicDependency invalid attribute constructor or payload" \
+    "IL2035:.*DynamicDependency unresolved assembly 'MissingDependencyAssembly'" \
+    "IL2036:.*DynamicDependency unresolved type 'Missing[.]DependencyType'" \
+    "IL2037:.*DynamicDependency no member matches 'MissingDependencyMember[(][)]'"; do
+    [ "$(grep -Ec "$warning" <<<"$transpile")" -eq 1 ] \
+        || { echo "FAIL: missing or repeated DynamicDependency diagnostic: $warning" >&2; exit 1; }
+done
+if grep -Eq 'IL203[4-7]:.*DynamicDependency.*DependencyGeneric' <<<"$transpile"; then
+    echo 'FAIL: the single-backtick generic method did not resolve' >&2
+    exit 1
+fi
+grep -qw 'methtab_PreserveControlLib_DependencyOnly' "$OUT"/generated* \
+    || { echo 'FAIL: DynamicDependency did not retain the library reflection table' >&2; exit 1; }
 grep -q "NoSuchType" <<<"$transpile" \
     || { echo "FAIL: a missing type did not produce a warning naming the target" >&2; exit 1; }
 grep -q "NoSuch&Member" <<<"$transpile" \
@@ -158,7 +172,7 @@ for symbol in BuiltInMethod SameNameMethod DerivedMethod AssemblyAwareDerivedMet
         SignatureEventAddMarker SignatureEventRemoveMarker AssemblyOnlyTarget__ctor AttributeMembers__ctor \
         PreservedField InitializedField dginvoke_PreserveControlLib_PreservedDelegate \
         methtab_PreserveControlLib_PreservedDelegate SelectedChainLeaf FieldsModePayload \
-        ConditionalChainLeaf ConditionalEarlierMarker ConditionalLaterMarker ConditionalGenericMarker; do
+        ConditionalChainLeaf ConditionalEarlierMarker ConditionalLaterMarker ConditionalGenericMarker DependencyOnlyMethod; do
     grep -q "$symbol" "$OUT"/generated* \
         || { echo "FAIL: preserved body $symbol is absent from generated C++" >&2; exit 1; }
 done
@@ -531,7 +545,30 @@ gate_extra_asserts() {
     gate_output byte-witness "$native" --count 1 --policy crlf \
         'type contract base=17' 'type contract derived=23' 'type contract interface=31' \
         'type contract template=Int32' 'type contract declaring=declaring' 'type contract nested=selected' \
-        'type contract token=token' 'type contract method lookup=True/21'
+        'type contract token=token' 'type contract method lookup=True/21' \
+        'dynamic dependency=10/11/13/17/19/23' 'dynamic dependency nested/closed=29/31/37'
+    before="$out/dynamic-dependency-before.native"
+    (
+        unset DN2CPP_DYNAMIC_DEPENDENCY_METHOD
+        gate_capture_ok "$before" run_bounded "$out/ILDietControl$EXE_EXT"
+    )
+    gate_output select "$native" "$out/dynamic-dependency-prefix.stdout" --before 'dynamic dependency=10/11/13/17/19/23' --policy crlf
+    gate_output compare "$out/dynamic-dependency-prefix.stdout" "$before.stdout"
+    if [ "$(grep -hEo 'DynamicDependencySubset_Read_m[0-9]+' "$out"/generated*.cpp "$out"/generated.h | sort -u | wc -l)" -ne 1 ]; then
+        echo 'FAIL: DynamicDependency did not retain exactly the selected Read overload' >&2
+        return 1
+    fi
+    local witness
+    for witness in MaskGenericArg::GenericArgumentWitness MaskArrayElement::ArrayElementWitness MaskInterfaceTarget::InterfaceOwnerWitness; do
+        if ! grep -Eq "^// .*${witness}( |$)" "$out"/generated*.cpp "$out"/generated.h; then
+            echo "FAIL: DynamicDependency mask did not retain the type contract body: $witness" >&2
+            return 1
+        fi
+    done
+    if grep -Eqw '(DynamicDependencySubset|MaskByType|MaskByName)_Unused_m[0-9]+' "$out"/generated*.cpp "$out"/generated.h; then
+        echo 'FAIL: an inactive dependency or an unrequested private method retained a body' >&2
+        return 1
+    fi
     if grep -Eq '^// .*(UnrelatedTypeContractTarget::Code|Foo::NestedOnly)( |$)' "$out"/generated*.cpp "$out"/generated.h; then
         echo 'FAIL: a type annotation retained an unrelated method body' >&2
         return 1
@@ -539,9 +576,11 @@ gate_extra_asserts() {
 }
 # Construct(Type) activates attribute-carried types no analyzable site names; their
 # constructors are preserved explicitly.
+export DN2CPP_DYNAMIC_DEPENDENCY_METHOD=Read
 corelib_diff_gate ILDietControl -r "$DIET_LIB" --link-xml samples/dotnet/ILDietControl/keep-attribute-constructed.xml \
     --reflection-metadata 'ReflectInvoke.ReturnParameterAttributesSubset+NativeReturnRows=packed' \
     --reflection-metadata 'ReflectInvoke.ReturnParameterAttributesSubset+PackedReturnRows`1=native'
+unset DN2CPP_DYNAMIC_DEPENDENCY_METHOD
 unset -f gate_extra_asserts
 DIET_OUT="$_CG_OUT"
 DIET_APP="$_CG_APP"

@@ -177,6 +177,7 @@ internal sealed partial class AssemblyDiet
                 NoteCopiedListedOwner(owner);
                 Require(owner, TypeState.Metadata);
                 _fields.Add(field);
+                MarkDynamicDependencies(field);
                 MarkSignatureType(field.FieldType);
                 if (field.IsLiteral) continue;
                 QueueDemand(field.FieldType, Demand.Boxed);
