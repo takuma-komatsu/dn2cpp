@@ -86,7 +86,7 @@ for tool in em++ emcmake node; do
 done
 
 export WASM=1
-DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|readonly-raw-md-live-alias-wasm32|local-call-prefix+isolated|wasm-console-full:$DN2CPP_WASM_CONSOLE_FULL"
+DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|readonly-raw-md-live-alias-wasm32|local-call-prefix+isolated|filesystem-pal-v3|wasm-console-full:$DN2CPP_WASM_CONSOLE_FULL"
 DN2CPP_GATE_EXTRA_INPUTS="${DN2CPP_GATE_EXTRA_INPUTS:-} samples/dotnet/WasmConsole gates/_md-readonly-byrefs.sh gates/fixtures/md-readonly-byrefs/MdReadonlyByrefs.csproj gates/fixtures/md-readonly-byrefs/Program.cs gates/fixtures/md-readonly-byrefs/runtime-checks.cpp samples/dotnet/ArrayCore/ArrayCovariantStoreSubset.cs"
 # The combined image executes each original driver in its own process.
 wasm_console_diff_gate() {
@@ -168,9 +168,56 @@ gate_output prefix "$_CG_OUT/temp-native.stdout" "$_CG_OUT/temp-before.stdout" \
     --before '== temporary file PAL ==' --policy crlf
 gate_output witness "$_CG_OUT/temp-native.stdout" 'temporary file PAL end' --count any --policy crlf
 
+gate_capture_ok "$_CG_OUT/fs-before" run_bounded "${_WC_ORACLE[@]}" before-filesystem-pal
+gate_output prefix "$_CG_OUT/temp-native.stdout" "$_CG_OUT/fs-before.stdout" \
+    --before '== filesystem PAL ==' --policy crlf
+gate_output witness "$_CG_OUT/temp-native.stdout" '== filesystem PAL ==' \
+    'filesystem PAL end' --count 1 --policy crlf
+
+# Inspect the actual CoreLib passed to the transpiler rather than $DN2CPP_OS so
+# DN2CPP_CORELIB_CROSS (e.g., Linux CoreLib on macOS) selects the matching assertions.
+if LC_ALL=C grep -aqF "SystemNative_SearchPath" "$_CG_CORELIB"; then
+    _pal_corelib_flavor=macos
+else
+    _pal_corelib_flavor=linux
+fi
+
+# Wasm-only MEMFS self-check on the same compiled binary: symlinks (including
+# non-ASCII target and symlink-alias self-copy), ReadOnly denial, UserProfile,
+# pre-1970 timestamps, handle FUTimens across rename/unlink, renamed open
+# directory enumeration, NAME_MAX rejection, and FileStream.Lock.
+gate_capture_ok "$_CG_OUT/wasm-selfcheck" run_bounded "${_WC_NATIVE[@]}" wasm-selfcheck
+if [ "$_pal_corelib_flavor" = macos ]; then
+    _ws_lock=PlatformNotSupportedException
+else
+    _ws_lock=ok
+fi
+_ws_expected='== wasm filesystem self-check ==
+fileLinkTarget=target.txt
+fileResolved=target.txt
+fileContent=symlink-payload
+symlinkSelfCopy=IOException,preserved:True
+nonAsciiSymlink=len:3,targetOk:True,resolvedOk:True,content:meow
+dirLinkTarget=target-dir
+dirResolved=target-dir
+dirContent=dir-symlink-payload
+targetsSurvive=True
+readOnlyWrite=UnauthorizedAccessException
+userProfile=nonEmpty:True,rooted:True,exists:True
+logicalDrives=/
+pre1970=src:True,copied:True
+renameHandleTime=movedUpdated:True,replacementUntouched:True
+unlinkedHandleTime=True
+renamedOpenDir=original.txt
+overlongName=IOException
+lock='"$_ws_lock"'
+cleaned=True
+wasm filesystem self-check end'
+gate_assert_text "$_CG_OUT/wasm-selfcheck.stdout" "$_ws_expected"
+
 # Same reason as the clock assert above: the section's output is identical whether or
 # not it still reaches these, so only the emitted call set can say it does. The
-# file-I/O half is the whole MEMFS closure — a BCL refactor that routed one operation
+# filesystem half is the whole MEMFS closure — a BCL refactor that routed one operation
 # through a different PAL entry would leave the section green with the entry unlinked.
 for thunk in \
     dn2cpp_pinvoke_SystemNative_Malloc \
@@ -191,7 +238,37 @@ for thunk in \
     dn2cpp_pinvoke_SystemNative_FSync \
     dn2cpp_pinvoke_SystemNative_FStat \
     dn2cpp_pinvoke_SystemNative_Stat \
+    dn2cpp_pinvoke_SystemNative_LStat \
     dn2cpp_pinvoke_SystemNative_Unlink \
+    dn2cpp_pinvoke_SystemNative_Rename \
+    dn2cpp_pinvoke_SystemNative_Link \
+    dn2cpp_pinvoke_SystemNative_SymLink \
+    dn2cpp_pinvoke_SystemNative_ReadLink \
+    dn2cpp_pinvoke_SystemNative_CopyFile \
+    dn2cpp_pinvoke_SystemNative_OpenDir \
+    dn2cpp_pinvoke_SystemNative_ReadDir \
+    dn2cpp_pinvoke_SystemNative_CloseDir \
+    dn2cpp_pinvoke_SystemNative_MkDir \
+    dn2cpp_pinvoke_SystemNative_RmDir \
+    dn2cpp_pinvoke_SystemNative_GetAllMountPoints \
+    dn2cpp_pinvoke_SystemNative_MkdTemp \
+    dn2cpp_pinvoke_SystemNative_ChMod \
+    dn2cpp_pinvoke_SystemNative_FChMod \
+    dn2cpp_pinvoke_SystemNative_UTimensat \
+    dn2cpp_pinvoke_SystemNative_FUTimens \
+    dn2cpp_pinvoke_SystemNative_CanGetHiddenFlag \
+    dn2cpp_pinvoke_SystemNative_LChflagsCanSetHiddenFlag \
+    dn2cpp_pinvoke_SystemNative_LChflags \
+    dn2cpp_pinvoke_SystemNative_FChflags \
+    dn2cpp_pinvoke_SystemNative_GetEUid \
+    dn2cpp_pinvoke_SystemNative_GetEGid \
+    dn2cpp_pinvoke_SystemNative_GetGroups \
+    dn2cpp_pinvoke_SystemNative_PReadV \
+    dn2cpp_pinvoke_SystemNative_PWriteV \
+    dn2cpp_pinvoke_SystemNative_ReadV \
+    dn2cpp_pinvoke_SystemNative_WriteV \
+    dn2cpp_pinvoke_SystemNative_Access \
+    dn2cpp_pinvoke_SystemNative_GetPwUidR \
     dn2cpp_pinvoke_SystemNative_FLock \
     dn2cpp_pinvoke_SystemNative_FileSystemSupportsLocking \
     dn2cpp_pinvoke_SystemNative_FTruncate \
@@ -212,7 +289,28 @@ for thunk in \
         exit 1
     fi
 done
-echo "PAL reach OK: PalSurface still lowers the C heap, the stderr write and the MEMFS file closure to libSystem.Native"
+if [ "$_pal_corelib_flavor" = macos ]; then
+    _pal_flavor_thunks=(
+        dn2cpp_pinvoke_SystemNative_SearchPath
+        dn2cpp_pinvoke_clonefile
+        dn2cpp_pinvoke_dn2cpp_setattrlist
+        dn2cpp_pinvoke_dn2cpp_fsetattrlist
+    )
+else
+    _pal_flavor_thunks=(
+        dn2cpp_pinvoke_SystemNative_LockFileRegion
+    )
+fi
+for thunk in "${_pal_flavor_thunks[@]}"; do
+    if ! grep -qwE "${thunk}_[0-9a-f]{8}" "$_CG_OUT"/generated*; then
+        echo "FAIL: PalSurface no longer emits $thunk" >&2
+        echo "      The section still passes, but it stopped reaching this wasm PAL" >&2
+        echo "      entry, so a regression in it would be invisible. If the lowering" >&2
+        echo "      moved on purpose, move this assert with it." >&2
+        exit 1
+    fi
+done
+echo "PAL reach OK: PalSurface still lowers the C heap, the stderr write and the full MEMFS filesystem closure to libSystem.Native"
 
 }
 

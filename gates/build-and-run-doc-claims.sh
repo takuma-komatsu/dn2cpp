@@ -251,7 +251,7 @@ eq "docs/PORTING.md §2.1 'N of the M must answer truly'" \
 # still reaches has to be hand-added to the wasm file. Even a public MemberReference
 # may reach a real BCL body that an in-CoreLib MethodDefinition intrinsic bypasses.
 wasm_pal=runtime/core/platform/wasm/dn2cpp_system_native_wasm.cpp
-wasm_defs=$(grep -oE '^[a-z_0-9]+[a-z_0-9 *]* SystemNative_[A-Za-z_0-9]+\(' "$wasm_pal" \
+wasm_defs=$(grep -oE '^[A-Za-z_][A-Za-z_0-9 *]* SystemNative_[A-Za-z_0-9]+\(' "$wasm_pal" \
             | grep -oE 'SystemNative_[A-Za-z_0-9]+' | sort -u | grep -c .)
 porting_wasm=$(w2n "$(sed -nE '1s/.*wasm defines ([a-z0-9]+).*/\1/p' \
     <<<"$(grep -oE '\*\*wasm defines [a-z0-9]+\.\*\*' docs/PORTING.md)")")
