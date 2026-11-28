@@ -1901,6 +1901,9 @@ typed promise, including the exception and token of a canceled End.
 
 A reflected constructor handle has the CoreLib type `RuntimeConstructorInfo`.
 Its native payload identifies the declaring method row and the reflected owner.
+It has no CoreCLR invocation state: `MethodInvoker` and `ConstructorInvoker`
+over it raise `PlatformNotSupportedException`, while `ConstructorInfo.Invoke`
+remains supported.
 The handle and the pool scheduler take their TypeDef attributes, tokens and
 retained member rows from their defining CoreLib module. Application and
 reference assemblies can declare the same internal names with their own

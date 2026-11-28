@@ -652,6 +652,7 @@ internal static partial class CoreIntrinsics
             || IsCoreClrFinalizerWorker(mi)
             || IsCoreClrIntroducedMethodEnumeration(mi)
             || IsCoreClrMethodDescQuery(mi)
+            || IsRuntimeConstructorInvokerMember(mi)
             || IsCoreClrFieldDescOperation(mi)
             || IsCoreClrCanonicalTypeComparison(mi)
             || IsRuntimeTypeHandleAccessor(mi)
@@ -1476,7 +1477,7 @@ internal static partial class CoreIntrinsics
                 or "GetSlot" or "GetMethodDef" or "GetUtf8NameInternal" or "HasMethodInstantiation"
                 or "GetStubIfNeededInternal" or "GetMethodFromCanonical" or "IsGenericMethodDefinition"
                 or "IsTypicalMethodDefinition" or "GetGenericParameterCount" or "IsDynamicMethod"
-                or "GetResolver" or "IsConstructor" or "GetLoaderAllocatorInternal")
+                or "GetResolver" or "IsConstructor" or "GetLoaderAllocatorInternal" or "IsAsyncMethod")
             || !method.IsStatic || method.Rva != 0
             || (method.ImplAttributes & System.Reflection.MethodImplAttributes.InternalCall) == 0)
             return false;
@@ -1510,6 +1511,31 @@ internal static partial class CoreIntrinsics
             "GetResolver" => IsCoreLibMethodDescType(result, "System.Resolver"),
             "GetLoaderAllocatorInternal" => IsCoreLibMethodDescType(result, "System.Reflection.LoaderAllocator"),
             _ => result is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean }
+        };
+    }
+
+    // A native constructor handle replaces RuntimeConstructorInfo's managed storage,
+    // so the CoreCLR invokers' state members have no body to call.
+    internal static bool IsRuntimeConstructorInvokerMember(MethodInfo method)
+    {
+        if (method.DeclaringClass.FullName != "System.Reflection.RuntimeConstructorInfo"
+            || method.DeclaringClass.Module.AssemblyName != "System.Private.CoreLib"
+            || method.Name is not ("ComputeAndUpdateInvocationFlags" or "get_Signature" or "ThrowNoInvokeException")
+            || method.IsStatic || method.IsVirtual || method.Rva == 0 || method.PInvoke is not null
+            || (method.Attributes & (System.Reflection.MethodAttributes.MemberAccessMask
+                | System.Reflection.MethodAttributes.PinvokeImpl)) != System.Reflection.MethodAttributes.Assembly
+            || (method.ImplAttributes & (System.Reflection.MethodImplAttributes.CodeTypeMask
+                | System.Reflection.MethodImplAttributes.ManagedMask | System.Reflection.MethodImplAttributes.InternalCall)) != 0)
+            return false;
+        var signature = method.Signature;
+        if (!signature.Header.IsInstance || signature.GenericParameterCount != 0 || signature.ParameterTypes.Length != 0)
+            return false;
+        var result = signature.ReturnType;
+        return method.Name switch
+        {
+            "ComputeAndUpdateInvocationFlags" => IsCoreLibMethodDescType(result, "System.Reflection.InvocationFlags"),
+            "get_Signature" => IsCoreLibMethodDescType(result, "System.Signature"),
+            _ => result.IsVoid,
         };
     }
 

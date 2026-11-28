@@ -1281,7 +1281,8 @@ it does not come back as a ticket.
   A closed instantiation that satisfies its declared constraints still needs
   executable code in the image. A missing instantiation raises a catchable
   `PlatformNotSupportedException`. `System.Text.Json` avoids the boundary
-  through source-gen; reflection-based `Deserialize<T>` stays carved out.
+  through source-gen; reflection-based `Serialize` and `Deserialize<T>` stay
+  carved out.
   Open Type and MethodInfo compositions retain metadata identity and signature
   queries, but cannot allocate objects, invoke methods or bind delegates.
   The one class-side carve-in is the typeof-only runtime-instantiation

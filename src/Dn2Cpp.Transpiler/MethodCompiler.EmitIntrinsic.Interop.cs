@@ -1209,6 +1209,21 @@ internal sealed partial class MethodCompiler
             Push(CppTypes.KindOf(result), type, unused);
             return;
         }
+        if (CoreIntrinsics.IsRuntimeConstructorInvokerMember(callee))
+        {
+            Pop(); // receiver
+            Emit($"dn2cpp_throw_platform_not_supported(\"System.Reflection.RuntimeConstructorInfo.{callee.Name} requires CoreCLR invocation state. Use ConstructorInfo.Invoke or MethodBase.Invoke instead.\");");
+            var result = callee.Signature.ReturnType;
+            if (!result.IsVoid)
+            {
+                if (result.Class is { } value) Comp.NoteForceEmit(value);
+                string type = CppTypes.Of(result);
+                string unused = NewTemp(type);
+                Emit($"{unused} = {{}};"); // unreachable stack shape
+                Push(CppTypes.KindOf(result), type, unused);
+            }
+            return;
+        }
         if (CoreIntrinsics.IsCoreClrIntroducedMethodEnumeration(callee))
         {
             Pop();
