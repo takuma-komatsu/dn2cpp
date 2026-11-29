@@ -18,6 +18,11 @@ static partial class StrippingLevelValidation
 
     public static bool Run(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--create-framework-token-fixture")
+        {
+            CreateFrameworkTokenFixture(args[1]);
+            return true;
+        }
         if (args.Length == 4 && args[0] == "--create-stripping-intercept-fixture")
         {
             CreateRetainedIntercept(args[1], args[2], args[3]);
@@ -61,6 +66,47 @@ static partial class StrippingLevelValidation
             return true;
         }
         return false;
+    }
+
+    static void CreateFrameworkTokenFixture(string path)
+    {
+        using var app = AssemblyDefinition.CreateAssembly(new AssemblyNameDefinition("TokenConstructors", new Version(1, 0)),
+            "TokenConstructors", ModuleKind.Console);
+        var module = app.MainModule;
+        var owner = new TypeDefinition("TokenFixture", "Program", TypeAttributes.Public | TypeAttributes.Class,
+            module.ImportReference(typeof(object)));
+        module.Types.Add(owner);
+        MethodDefinition Static(string name)
+        {
+            var method = new MethodDefinition(name, MethodAttributes.Static, module.TypeSystem.Void);
+            owner.Methods.Add(method);
+            return method;
+        }
+
+        var readToken = Static("ReadToken");
+        var parameter = new GenericParameter("T", readToken);
+        readToken.GenericParameters.Add(parameter);
+        var token = readToken.Body.GetILProcessor();
+        token.Emit(OpCodes.Ldtoken, parameter);
+        token.Emit(OpCodes.Pop);
+        token.Emit(OpCodes.Ret);
+
+        var entry = Static("Main");
+        app.EntryPoint = entry;
+        var il = entry.Body.GetILProcessor();
+        var call = new GenericInstanceMethod(readToken);
+        call.GenericArguments.Add(module.ImportReference(typeof(Dictionary<string, uint>)));
+        il.Emit(OpCodes.Call, call);
+        il.Emit(OpCodes.Ldtoken, module.ImportReference(typeof(Queue<>)));
+        il.Emit(OpCodes.Pop);
+        // A closed instance appears in an actual call signature, not a type token.
+        var signatureOnly = Static("SignatureOnly");
+        signatureOnly.Parameters.Add(new ParameterDefinition(module.ImportReference(typeof(Queue<uint>))));
+        signatureOnly.Body.GetILProcessor().Emit(OpCodes.Ret);
+        il.Emit(OpCodes.Ldnull);
+        il.Emit(OpCodes.Call, signatureOnly);
+        il.Emit(OpCodes.Ret);
+        app.Write(path, new WriterParameters { Timestamp = 0, DeterministicMvid = true });
     }
 
     static void Create(string directory, bool retainedEquality)
