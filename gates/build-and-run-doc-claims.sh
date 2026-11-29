@@ -437,7 +437,7 @@ echo "== 8/15 docs/EDITOR-EXPORT-DESIGN.md — release assets, bundle layout, AB
 # lane metadata and is absent from both sides for the same reason.
 EED=docs/EDITOR-EXPORT-DESIGN.md
 doc_pkg=$(md_col "$EED" '| asset | script |' 2 | tr -d '`' | sort -u)
-tree_pkg=$(grep -lE 'cat > "\$OUT[A-Z_]*/[a-z-]+\.metadata"' dist/package-*.sh | sort -u)
+tree_pkg=$(grep -lE 'cat > ?"\$(OUT|WORK)[A-Z_]*/[a-z-]+\.metadata"' dist/package-*.sh | sort -u)
 set_eq "$EED §11 asset table vs the lane packagers" \
        "named by the table" "$doc_pkg" "writing a lane metadata" "$tree_pkg"
 
@@ -532,7 +532,7 @@ tpl_lanes=$(grep -oE '<!--lane:!?[a-z0-9-]+-->' "$TPL" | sed -E 's/^<!--lane:!?/
 known_lanes=$(sed -nE 's/^LANES_KNOWN="(.*)"$/\1/p' "$RG" | tr ' ' '\n' | sort -u)
 unknown_lanes=$(comm -23 <(printf '%s\n' "$tpl_lanes") <(printf '%s\n' "$known_lanes") | tr '\n' ' ')
 eq "$TPL lane markers absent from LANES_KNOWN" "none" "${unknown_lanes:-none}"
-public_lanes=$(printf '%s\n' editor-windows macos web | sort -u)
+public_lanes=$(printf '%s\n' editor-linux editor-windows macos web | sort -u)
 set_eq "$TPL lane markers used by the simplified notes" "the template" "$tpl_lanes" \
        "the public contract" "$public_lanes"
 

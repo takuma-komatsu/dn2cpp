@@ -1,0 +1,116 @@
+name: Package Ubuntu editor
+
+on:
+  pull_request:
+    paths:
+      - dist/package-editor-linux.sh
+      - .github/workflows/package-editor-ubuntu.yml
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version, e.g. 4.7.2-dn2cpp.4.0"
+        required: true
+        type: string
+      fork_commit:
+        description: "Full godot-dn2cpp commit SHA from the macOS handoff"
+        required: true
+        type: string
+      dn2cpp_commit:
+        description: "Full dn2cpp commit SHA from editor-macos.metadata"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CONFIG: Release
+      CC: clang
+      CXX: clang++
+      JOBS: "2"
+      CMAKE_BUILD_PARALLEL_LEVEL: "2"
+      DOTNET_NOLOGO: "1"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.dn2cpp_commit || github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      # A dispatch runs at a branch tip; the editor must embed the commit the
+      # macOS lane pinned.
+      - name: Verify the pinned dn2cpp commit
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          DN2CPP_COMMIT: ${{ inputs.dn2cpp_commit }}
+        run: |
+          set -euo pipefail
+          [[ "$DN2CPP_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          [ "$(git rev-parse HEAD)" = "$DN2CPP_COMMIT" ]
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned .NET SDK
+        run: python gates/setup-culture-reference.py --profile ci
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang binutils pkg-config ninja-build cmake unzip \
+            libx11-dev libxcursor-dev libxinerama-dev libxi-dev libxrandr-dev \
+            libgl1-mesa-dev libglu1-mesa-dev libasound2-dev libpulse-dev libudev-dev \
+            libwayland-dev libxkbcommon-dev
+          python -m pip install 'scons==4.10.1'
+          scons --version
+      - name: Check out the pinned fork
+        env:
+          FORK_COMMIT: ${{ inputs.fork_commit }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$FORK_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          fi
+          fork="$RUNNER_TEMP/godot-dn2cpp"
+          git clone --single-branch --branch dn2cpp/main \
+            https://github.com/takuma-komatsu/godot-dn2cpp.git "$fork"
+          FORK_COMMIT="${FORK_COMMIT:-$(git -C "$fork" rev-parse HEAD)}"
+          git -C "$fork" merge-base --is-ancestor "$FORK_COMMIT" HEAD
+          git -C "$fork" checkout --detach "$FORK_COMMIT"
+          echo "DN2CPP_GODOT_FORK_CLONE=$fork" >>"$GITHUB_ENV"
+      - name: Build and verify the Ubuntu editor package
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            VERSION="$(awk -F' *= *' '/^major/{a=$2} /^minor/{b=$2} /^patch/{c=$2} END{printf "%d.%d.%d-dn2cpp.0.0",a,b,c}' "$DN2CPP_GODOT_FORK_CLONE/version.py")"
+          fi
+          # _common.sh chdirs relative to its caller, which is a temporary
+          # script here. Keep that cd out of the build steps.
+          (source gates/_common.sh; release_version_split "$VERSION")
+          bash gates/setup-buildtools.sh
+          bash gates/setup-emsdk.sh
+          bash gates/selfhost-emit.sh
+          bash gates/setup-godot-fork.sh
+          bash dist/package-editor-linux.sh --version "$VERSION" --dn2cpp-commit "$(git rev-parse HEAD)"
+      - name: Store release inputs without publishing
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: editor-linux-${{ github.sha }}
+          path: |
+            artifacts/release/editor-linux.metadata
+            artifacts/release/Godot-*-linux-x86_64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+      - name: Store packaging diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: editor-linux-logs-${{ github.sha }}
+          path: artifacts/release/*.log
+          if-no-files-found: ignore

@@ -241,13 +241,14 @@ lane_asset_name() {
     case "$1" in
         editor-macos)   printf 'Godot-%s-macos-arm64.zip\n' "$V" ;;
         editor-windows) printf 'Godot-%s-windows-x86_64.zip\n' "$V" ;;
+        editor-linux)   printf 'Godot-%s-linux-x86_64.tar.gz\n' "$V" ;;
         web)            printf 'godot-%s-web-templates.zip\n' "$V" ;;
         macos)          printf 'Godot-%s-macos-template.zip\n' "$V" ;;
     esac
 }
 # The keys are the lane table's own demand (dist/release-github.sh, lane_row):
 # section 2 requires every one of them non-empty before an agreement is asked.
-for lane in editor-macos editor-windows web macos; do
+for lane in editor-macos editor-windows editor-linux web macos; do
     asset="$(lane_asset_name "$lane")"
     if [ "$lane" = web ]; then
         # Web is likewise a nested pair; release validation checks its exact
@@ -273,7 +274,10 @@ PY
                 printf 'fork_commit=%s\nbase_pin=%s\nengine_provenance=stub engine\n' "$FORK_SHA" "$BASE_SHA"
                 printf 'editor_version_string=4.7.1.stable.mono\ndn2cpp_commit=%s\n' "$DN2_SHA"
                 printf 'toolchain_content_hash=stubhash\ncorelib_framework=10.0.0\n'
-                printf 'prebuilt_axes=host\ncmake_version=0.0.0\nninja_version=0.0.0\nnode_version=0.0.0\n' ;;
+                printf 'prebuilt_axes=host\ncmake_version=0.0.0\nninja_version=0.0.0\nnode_version=0.0.0\n'
+                if [ "$lane" = editor-linux ]; then
+                    printf 'emcc=stub emcc 6.0.5-git (abcdef)\n'
+                fi ;;
             web)
                 printf 'flavor=stock\nengine_provenance=stub engine\nemcc=stub emcc 6.0.5-git (abcdef)\nemsdk_version=6.0.5\n'
                 printf 'release_template=%s\nrelease_template_sha256=%s\n' "$WEB_RELEASE_NAME" "$WEB_RELEASE_SHA"
@@ -283,7 +287,7 @@ PY
         esac
     } > "$PRISTINE/$lane.metadata"
 done
-( cd "$PRISTINE" && for lane in editor-macos editor-windows web macos; do
+( cd "$PRISTINE" && for lane in editor-macos editor-windows editor-linux web macos; do
     asset="$(lane_asset_name "$lane")"
     sha="$(shasum -a 256 "$asset")"
     printf '%s  %s\n' "${sha%% *}" "$asset"
@@ -307,7 +311,7 @@ rel_reset() { rm -rf "$REL"; cp -R "$PRISTINE" "$REL"; }
 rel_try() {
     REL_OUT="$(PATH="$STUB:$PATH" bash dist/release-github.sh --dry-run \
         --version "$V" --prev-version 4.7.1-dn2cpp.3 --out "$REL" \
-        --lane editor-macos --lane editor-windows --lane web --lane macos 2>&1)" \
+        --lane editor-macos --lane editor-windows --lane editor-linux --lane web --lane macos 2>&1)" \
         && REL_RC=0 || REL_RC=$?
 }
 
@@ -329,7 +333,7 @@ REL_OUT="$(PATH="$STUB:$PATH" bash dist/release-github.sh --dry-run \
     --version "$V" --prev-version 4.7.1-dn2cpp.3 --out "$REL" \
     --lane windows 2>&1)" && REL_RC=0 || REL_RC=$?
 refused "the retired Windows template lane" "$REL_RC" "$REL_OUT" \
-    "unknown lane 'windows'" "editor-macos editor-windows web macos"
+    "unknown lane 'windows'" "editor-macos editor-windows editor-linux web macos"
 
 wrong_inner_sha=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 printf 'unexpected archive entry\n' > "$WORK/unexpected.txt"
@@ -428,9 +432,10 @@ refused "two .NET SDKs" "$REL_RC" "$REL_OUT" \
 
 # ── 5/5 uploaded lanes and the simplified public notes ───────────────────────
 # This fixture reaches the read-only GitHub view and renderer. git supplies the
-# two repository identities the release script asks about; gh serves one draft,
-# its asset digests and its body. Any command outside that read-only vocabulary
-# is a gate failure, so --dry-run cannot accidentally mutate external state.
+# two repository identities the release script asks about; gh serves one
+# release, a draft unless the arm sets FULL_DRAFT, with its asset digests and
+# its body. Any command outside that read-only vocabulary is a gate failure, so
+# --dry-run cannot accidentally mutate external state.
 echo "== 5/5 dist/release-github.sh — uploaded lanes and public-note bindings =="
 FULL_STUB="$WORK/full-stub"
 FULL_FORK_ROOT="$WORK/full-fork-root"
@@ -494,7 +499,7 @@ if [ "$1 $2" != "release view" ]; then
     exit 1
 fi
 case " $* " in
-    *' --json isDraft '*) printf 'true\n' ;;
+    *' --json isDraft '*) printf '%s\n' "$TEST_RELEASE_DRAFT" ;;
     *' --json assets '*)
         while IFS= read -r row; do
             hash="${row%%  *}"
@@ -534,18 +539,32 @@ full_reset() {
     rm -f "$REL/$(lane_asset_name macos)"
     public_body_write
     FULL_BAD_DIGEST=
+    FULL_DRAFT=true
+    FULL_LANES=(--uploaded-lane editor-macos --uploaded-lane editor-windows
+                --lane editor-linux --uploaded-lane web --uploaded-lane macos)
+}
+
+# full_without_linux — a release whose lanes, metadata and checksum rows are
+# the four other than editor-linux.
+full_without_linux() {
+    local asset
+    asset="$(lane_asset_name editor-linux)"
+    rm -f "$REL/editor-linux.metadata" "$REL/$asset"
+    awk -v n="$asset" '$2 != n' "$REL/SHA256SUMS.txt" > "$REL/SHA256SUMS.txt.new"
+    mv -f "$REL/SHA256SUMS.txt.new" "$REL/SHA256SUMS.txt"
+    FULL_LANES=(--uploaded-lane editor-macos --uploaded-lane editor-windows
+                --uploaded-lane web --uploaded-lane macos)
 }
 
 full_try() {
     FULL_OUT="$(TEST_FORK_DIR="$FULL_FORK" TEST_FORK_SHA="$FORK_SHA" \
         TEST_DN2_SHA="$DN2_SHA" TEST_RELEASE_DIR="$REL" \
         TEST_RELEASE_BODY="$FULL_BODY" TEST_BAD_DIGEST_ASSET="$FULL_BAD_DIGEST" \
+        TEST_RELEASE_DRAFT="$FULL_DRAFT" \
         DN2CPP_GODOT_FORK_ROOT="$FULL_FORK_ROOT" \
         DN2CPP_GODOT_FORK_CLONE="$FULL_FORK" PATH="$FULL_STUB:$PATH" \
         bash dist/release-github.sh --dry-run --version "$V" \
-        --prev-version 4.7.1-dn2cpp.3 --out "$REL" \
-        --uploaded-lane editor-macos --uploaded-lane editor-windows \
-        --uploaded-lane web --uploaded-lane macos 2>&1)" \
+        --prev-version 4.7.1-dn2cpp.3 --out "$REL" "${FULL_LANES[@]}" "$@" 2>&1)" \
         && FULL_RC=0 || FULL_RC=$?
 }
 
@@ -561,7 +580,7 @@ meta_set "$REL/editor-macos.metadata" prebuilt_axes macos-axes
 meta_set "$REL/editor-windows.metadata" prebuilt_axes windows-axes
 full_try
 if [ "$FULL_RC" -eq 0 ] && [[ "$FULL_OUT" == *"every precondition passed"* ]] \
-        && [[ "$FULL_OUT" == *"3 row(s) checked against the files here, 1 against the release's digests"* ]]; then
+        && [[ "$FULL_OUT" == *"4 row(s) checked against the files here, 1 against the release's digests"* ]]; then
     ok "an uploaded draft regenerates notes without body witnesses for internal metadata"
 else
     bad "the simplified uploaded draft did not regenerate: rc=$FULL_RC"
@@ -579,6 +598,39 @@ if [ -z "$render_faults" ]; then
     ok "rendered notes contain no placeholders, lane markers, asset table or trailing blockquote"
 else
     bad "rendered notes retain removed or unrendered material:$render_faults"
+fi
+
+full_reset
+meta_set "$REL/editor-linux.metadata" emcc 'different emcc'
+full_try --publish
+refused "a Linux editor with a different Web compiler" "$FULL_RC" "$FULL_OUT" "disagree on emcc"
+
+full_reset
+full_try --publish
+if [ "$FULL_RC" -eq 0 ] && [[ "$FULL_OUT" == *"every precondition passed"* ]] \
+        && grep -qF 'Ubuntu 24.04 LTS' "$REL/RELEASE-NOTES.md"; then
+    ok "the five-lane release includes the Linux asset and its download instructions"
+else
+    bad "the complete five-lane dry-run could not publish: rc=$FULL_RC"
+    printf '%s\n' "$FULL_OUT" | sed 's/^/        | /' >&2
+fi
+
+full_reset
+full_without_linux
+full_try --publish
+refused "a draft release publishes only with every lane" "$FULL_RC" "$FULL_OUT" \
+    "cannot publish without required lane 'editor-linux'"
+
+full_reset
+full_without_linux
+FULL_DRAFT=false
+full_try --publish
+if [ "$FULL_RC" -eq 0 ] && [[ "$FULL_OUT" == *"every precondition passed"* ]] \
+        && [[ "$FULL_OUT" == *"carries only the active lanes' assets"* ]]; then
+    ok "a published release republishes with the lanes it already carries"
+else
+    bad "a published four-lane release could not be republished: rc=$FULL_RC"
+    printf '%s\n' "$FULL_OUT" | sed 's/^/        | /' >&2
 fi
 
 full_reset

@@ -2,14 +2,15 @@
 
 原本は英語版 `docs/RELEASE.md`。食い違ったら英語版が正しい。
 
-上から順に実行すれば、macOS と Windows の 2 ホストで 1 本のリリースが完成する。
+macOS でドラフトを作り、Ubuntu で Linux エディタを作成し、Windows で全 5 レーンを検証してから公開する。
 
 同じ手順を 1 コマンドずつの形でまとめるなら、事前条件が揃った後に
 
 ```bash
 cd <DEV>
 ./dist/release-run.sh macos   --version "$V" --prev-version "$PREV" [--repo "$REPO"] [--out "$OUT"]
-./dist/release-run.sh windows --version "$V" --prev-version "$PREV" [--repo "$REPO"] [--out "$OUT"]
+./dist/release-run.sh linux   --version "$V" --prev-version "$PREV" [--repo "$REPO"] [--out "$OUT"]
+./dist/release-run.sh windows --version "$V" --prev-version "$PREV" --linux-out "$LINUX_OUT" [--repo "$REPO"] [--out "$OUT"]
 ```
 
 `--dry-run-only` でも setup・build・package と `release-github --dry-run` までは
@@ -21,11 +22,14 @@ macOS レーンだけを検証する場合は単独で実行する:
 ./dist/release-run.sh macos --version "$V" --prev-version "$PREV" --dry-run-only
 ```
 
-Windows 版は macOS の通常フローが作成した draft と handoff が既にあることが前提。
-macOS の dry-only 版に続けて実行する手順ではない:
+Ubuntu 版と Windows 版は macOS の通常フローが作成した draft と handoff が前提で、Ubuntu 版は Windows が handoff を落とす前に走らせる。Ubuntu 24.04 x86_64 で macOS がパッケージした `dn2cpp_commit` と `fork_commit`（どちらも `editor-macos.metadata` にある）をチェックアウトし、上記の Linux 版を実行する。どちらかのツリーが別のコミットにあれば拒否される。出力の `editor-linux.metadata` と `Godot-$V-linux-x86_64.tar.gz` を Windows ホストの 1 つのディレクトリに移し、そのディレクトリを `--linux-out` に指定する。Linux 版はアップロードも公開もしない。Windows 版はこの 2 ファイルを取り込み、共有の `SHA256SUMS.txt` にその行を足してから以下の検査を走らせる。手作業での同じ手順がフェーズ L と C-3b。
+
+Ubuntu 24.04 のマシンが無ければ、GitHub Actions の **Package Ubuntu editor** を `version` と、`editor-macos.metadata` から写した `dn2cpp_commit` と `fork_commit` を指定して実行する。GitHub はワークフローとその入力を実行時に選んだブランチから読むので、`main` から実行する。ワークフローはその dn2cpp コミットを自分でチェックアウトするので、`main` がそのコミットより進んでいてよい。2 ファイルは Actions アーティファクトに保存され、何も公開しない。ダウンロードしたディレクトリを `--linux-out` に指定する。ローカルビルドには [Godot の Linux ビルド依存](https://docs.godotengine.org/en/stable/engine_details/development/compiling/compiling_for_linuxbsd.html) が要る。
+
+公開なしで検証する場合:
 
 ```bash
-./dist/release-run.sh windows --version "$V" --prev-version "$PREV" --dry-run-only
+./dist/release-run.sh windows --version "$V" --prev-version "$PREV" --linux-out "$LINUX_OUT" --dry-run-only
 ```
 
 handoff を残すため、Windows の dry-only 版は `release-github` に `--publish` を
@@ -47,11 +51,13 @@ handoff を残すため、Windows の dry-only 版は `release-github` に `--pu
 | ホスト | 担当レーン | 必須 |
 |---|---|---|
 | macOS（Apple Silicon） | `editor-macos` / `web` / `macos` | Xcode Command Line Tools、Xcode（iOS 軸）、Android NDK、本物の python3（Xcode 同梱のスタブは不可）、`gh`（認証済み） |
+| Ubuntu 24.04 LTS（x86_64） | `editor-linux` | Godot の Linux ビルド依存、Clang、CMake と Ninja、macOS と同じ .NET SDK、Python 3 と SCons、binutils、`gh`（認証済み） |
 | Windows（x86_64） | `editor-windows` | Visual Studio の C++ ワークロード、Android NDK、ホストの Python 3、`gh`（認証済み） |
 
-- **順序は固定**（macOS → Windows）。理由は §B の冒頭。
-- レーン名は 4 つで固定（`editor-macos` `editor-windows` `web` `macos`）。
-  `dist/release-github.sh` のレーン表がその唯一の定義。
+- **順序は固定**（macOS → Ubuntu → Windows）。新規または draft のリリースでは、
+  `dist/release-github.sh --publish` に全 5 レーンが必要。公開済みのリリースは
+  公開時のレーンのまま —— それより少なく名指すと、どのレーンも宣言しない
+  アセットが載っていることになり、`--publish` が拒否する。
 - **シェルは普段のもので構わない**（macOS は zsh のままで通る）。Windows だけは
   Git Bash / MSYS が前提。macOS で python3 の版が問われるのは Web エクスポート
   ゲート（`gates/build-and-run-godot-editor-export-web.sh` ほか）の中だけで、
@@ -75,12 +81,12 @@ handoff を残すため、Windows の dry-only 版は `release-github` に `--pu
 旧形式 `<godot のバージョン>-dn2cpp.<n>` で公開済みのリリースはそのまま残るが、
 スクリプトが受け付けるのは新形式だけ。
 
-以降のコマンドは、両ホストでこの変数を置いてから実行する:
+以降のコマンドは、各ホストでこの変数を置いてから実行する:
 
 ```bash
 V=<godot のバージョン>-dn2cpp.<X>.<Y>      # 例: 4.7.1-dn2cpp.3.1 の形
 PREV=<1 つ前のリリース>                # ノートの見出しに出る。旧形式でもよい
-REPO=takuma-komatsu/godot-dn2cpp      # --repo の既定値。変えるなら両ホストで揃える
+REPO=takuma-komatsu/godot-dn2cpp      # --repo の既定値。変えるなら全ホストで揃える
 ```
 
 `artifacts/toolchain/dn2cpp-toolchain-<n>-…` の `<n>` はツールチェーンバンドルの
@@ -104,12 +110,12 @@ macOS（Apple Silicon）で、**セットアップ済み・ビルドキャッシ
 | `dist/smoke-test.sh` | 約 1 分 |
 | `dist/release-github.sh --dry-run` | 約 10 秒 |
 
-**2 ホストを同じ日に走らせる必要はないが、その間に両リポジトリの `main` /
+**各ホストを同じ日に走らせる必要はないが、その間に両リポジトリの `main` /
 `dn2cpp/main` を進めてはいけない**（§0-C）。
 
 ---
 
-## フェーズ 0: 事前確認（両ホスト共通）
+## フェーズ 0: 事前確認（全ホスト共通）
 
 ### 0-A. 両リポジトリの状態
 
@@ -121,10 +127,10 @@ macOS（Apple Silicon）で、**セットアップ済み・ビルドキャッシ
 git -C <FORK> fetch --tags --prune --prune-tags --force origin
 git -C <FORK> checkout dn2cpp/main
 git -C <FORK> status --porcelain --untracked-files=no    # → 空であること
-git -C <FORK> rev-parse HEAD                             # ← 控える（両ホストで一致必須）
+git -C <FORK> rev-parse HEAD                             # ← 控える（全ホストで一致必須）
 git -C <FORK> merge-base --is-ancestor HEAD origin/dn2cpp/main && echo pushed
 
-# dn2cpp — 1 番目のホストは main、2 番目は 1 番目が使ったコミット（下記）
+# dn2cpp — macOS は main、他のホストは macOS が使ったコミット（下記）
 git -C <DEV> fetch origin
 git -C <DEV> checkout main
 git -C <DEV> status --porcelain --untracked-files=all    # → 空であること
@@ -146,8 +152,9 @@ git -C <DEV> merge-base --is-ancestor HEAD origin/main && echo pushed
 
 ### 0-B. ゲートが green か
 
-リリースはゲートを走らせない。`dist/package-editor-*.sh` の `--smoke` が
-エディタエクスポートの 2 ゲートを流すだけで、それ以外は一切検証しない。
+リリースはゲートを走らせない。`dist/package-editor-*.sh` の smoke が
+エディタエクスポートのゲート（Linux はデスクトップの 1 本だけ）を流すだけで、
+それ以外は一切検証しない。
 **`gates/pre-merge.sh` が green な `main` からリリースを切ること。**
 
 例外はリリーススクリプト自身の拒否で、こちらは通常のスイート内の
@@ -155,9 +162,9 @@ git -C <DEV> merge-base --is-ancestor HEAD origin/main && echo pushed
 各拒否を発火させ、終了コードだけでなく remedy の文言まで照合する。つまり
 スイートが green なら、本ファイル末尾の表にある文言は実際に出てくるものと同じ。
 
-### 0-C. 両ホストが同じコミットにいること
+### 0-C. 全ホストが同じコミットにいること
 
-- **フォークのコミット**は `dist/release-github.sh` が強制する。両エディタの
+- **フォークのコミット**は `dist/release-github.sh` が強制する。全エディタの
   `fork_commit` が一致し、かつタグを張るコミットと一致していなければ die。
 - **`engine_provenance` / `base_pin` / `corelib_framework`** も全レーン一致を
   強制される（`.NET SDK` のバージョン違いは `corelib_framework` で落ちる）。
@@ -166,20 +173,20 @@ git -C <DEV> merge-base --is-ancestor HEAD origin/main && echo pushed
   clean でなければ拒否する —— 束はワーキングツリーから作られるので、`HEAD` を
   読むだけのスタンプは作られてもいないものを名指してしまう。その上で
   `dist/release-github.sh` が `engine_provenance` と同じ機構でレーン間の一致を
-  要求する。だから **2 番目のホストは `main` の先端では
-  なく、1 番目のホストが使ったコミットをチェックアウトする**:
+  要求する。だから **Ubuntu と Windows は `main` の先端では
+  なく、macOS が使ったコミットをチェックアウトする**:
 
   ```bash
   git -C <DEV> checkout "$(sed -n 's/^dn2cpp_commit=//p' artifacts/release/editor-macos.metadata)"
   ```
 
   引き渡された metadata がその値の唯一の出所。**`main` を追うと 2 つの経路で
-  壊れる** —— 1 番目のホストがリリースを切ったあとに `main` が進んでいれば
+  壊れる** —— macOS がレーンを切ったあとに `main` が進んでいれば
   レーン間の不一致で die し、その進んだ分がまだ push されて
   いなければ「`origin/main` に含まれない」で die する。
 - **リリースノートは、最後に走ったホストの `dist/release-notes-template.md`
   で全文が再レンダリングされる。**しかもノートは `docs/EDITOR-GUIDE.ja.md` を
-  *そのホストの* dn2cpp `HEAD` で固定してリンクする。どちらかが両ホストで
+  *そのホストの* dn2cpp `HEAD` で固定してリンクする。どちらかがホスト間で
   違えば、後から走ったホストの版が読者の見るものになる。これがホスト間で
   コミットを揃える実務上の最大の理由。
 
@@ -201,7 +208,7 @@ mv artifacts/release artifacts/release-<旧バージョン>
 ### 0-E. dn2cpp だけが更新されたリリース
 
 フォークがまったく動いていないことがある — 同じエディタの中身のトランスパイラ
-だけが新しいリリースだ。**それでも全レーン・両ホストを回す。**理由は 2 つ:
+だけが新しいリリースだ。**それでも全レーン・全ホストを回す。**理由は 2 つ:
 
 - バージョンはすべてのアセット名の一部なので、前リリースのファイルは流用でき
   ない（§A-5）。
@@ -226,7 +233,7 @@ mv artifacts/release artifacts/release-<旧バージョン>
 |---|---|
 | `gates/selfhost-emit.sh` の再ベイク | `src/` が動いた — それがこのリリースの定義そのもの |
 | テンプレート 2 レーンの再パッケージ | 名前と `release_version` のため。中身は前バージョンとバイト一致でありうる |
-| エディタ 2 レーンの再パッケージ（smoke 込み） | 変わったのはトランスパイラ本体なので、smoke *こそ*リリースの中身 |
+| エディタ全レーンの再パッケージ（smoke 込み） | 変わったのはトランスパイラ本体なので、smoke *こそ*リリースの中身 |
 | `artifacts/release` の退避（§0-D） | 他のリリースと同じ |
 | `dist/release-notes-template.md` の手書き更新 | `--prev-version` が束縛するのは見出しのバージョンだけ。箇条書き本文と compare URL は手書きのままで、古くなっても何も検出しない（*リリースノート*） |
 | 引き渡し（§B） | Windows エディタも他と同じ 1 レーン |
@@ -295,7 +302,7 @@ cat artifacts/selfhost-fullcli/dn2cpp.src-hash
 バイナリを再利用する。エンジン C++ に差分があると scons ビルドに入る
 （長い。バックグラウンドで走らせる）。
 
-ログの `engine hash:` を控える。**両ホストでこの値が一致しないと、
+ログの `engine hash:` を控える。**ホスト間でこの値が一致しないと、
 `engine_provenance` の照合で必ず die する**（1 リリース = 1 エンジンのソース）。
 
 このログには MSBuild の出力がホストのロケールで混ざる。**ログを機械判定に
@@ -327,10 +334,10 @@ cat artifacts/selfhost-fullcli/dn2cpp.src-hash
     2>&1 | tee /tmp/pkg-editor-macos.log
 ```
 
-- **`--dn2cpp-commit` は、両エディタを切る元のコミットをこのホストが名指す
+- **`--dn2cpp-commit` は、全エディタを切る元のコミットをこのホストが名指す
   ためのもの。**必須で、ツリーがそのコミットでない場合も、未コミットの作業が
-  ある場合も拒否される（コンパイラが読む以上、untracked も含む）。Windows 側は
-  この値をこのレーンの metadata から取る（§C-3）。
+  ある場合も拒否される（コンパイラが読む以上、untracked も含む）。Ubuntu と
+  Windows はこの値をこのレーンの metadata から取る（§L-2、§C-3）。
 
 - **順序は強制。** `dist/package-editor-macos.sh` の smoke は、
   `<out>/godot-$V-web-templates.zip` とその `.provenance` を
@@ -396,9 +403,10 @@ Web の outer zip に入るのは `godot_web_release.zip` と
 
 - **`--publish` を付けない。** draft のまま Windows に渡す。draft は
   「アセットが途中までしか載っていない状態が誰にも見えない」唯一の状態。
-- **`SHA256SUMS.txt` を 3 行のまま置く。** Windows エディタの行を先回りして
-  足すと、行集合とアクティブレーンの照合で die する
-  （"rows for no active lane"）。残り 1 行は Windows エディタのパッケージャが自分で足す。
+- **`SHA256SUMS.txt` を 3 行のまま置く。** Windows や Linux のエディタの行を
+  先回りして足すと、行集合とアクティブレーンの照合で die する
+  （"rows for no active lane"）。Windows エディタの行はそのパッケージャが自分で
+  足し、Linux の行は C-3b で足す。
 - タグはここで作られて push される。以後の再実行では「既に origin にある」と
   報告してタグには触らない。
 - **次に引き渡し用の tarball をこの draft に載せる**（§B）。載っている間
@@ -409,14 +417,16 @@ Web の outer zip に入るのは `godot_web_release.zip` と
 ## フェーズ B: 引き渡し
 
 Windows ホストへ渡すのは、`artifacts/release/` の **6 ファイル**と、フォーク
-ルートの **`web_emcc.txt`** の計 7 点。draft リリースに 1 つの tarball
-`internal-handoff-$V-macos-to-windows.tgz` として添付して運ぶ。点数は検査
-される —— `get` はアーカイブのメンバ一覧がちょうどこの 7 点であることを要求する。
+ルートの **`web_emcc.txt`** と **`web_emcc_debug.txt`** の計 8 点。draft リリースに
+1 つの tarball `internal-handoff-$V-macos-to-windows.tgz` として添付して運ぶ。
+点数は検査される —— `get` はアーカイブのメンバ一覧がちょうどこの 8 点であることを要求する。
+Ubuntu も同じ `get` を走らせ（L-1）、`editor-macos.metadata` の 2 つのコミットだけを
+読む。
 
 | 渡すもの | なぜ |
 |---|---|
 | `editor-macos.metadata` `web.metadata` `macos.metadata` | `--uploaded-lane` はメタデータを**ローカルの `<out>/<lane>.metadata` から読む**。全スキーマを引き続き必須とし、公開 Provenance は draft 本文と照合し、該当する整合性・レーン間一致検査も維持するので、手で書き直してはいけない |
-| `SHA256SUMS.txt`（3 行） | Windows エディタのパッケージャが 1 行を追記する。全 4 行を最終的なアクティブレーンのアセット集合と照合する |
+| `SHA256SUMS.txt`（3 行） | Windows エディタのパッケージャ（C-3）と Linux の取り込み（C-3b）がそれぞれ 1 行を追記する。全 5 行を最終的なアセット集合と照合する |
 | `godot-$V-web-templates.zip` | 実体が要る。Windows エディタの smoke が展開し、異なる Release / Debug の内側テンプレートで 1 回ずつエクスポートするため |
 | `godot-$V-web-templates.zip.provenance` | 同 smoke がペアのエンジン provenance を読む。無い場合は `web.metadata` から導出されるが、その場合ハッシュ一致が必須 |
 | フォークルートの `web_emcc.txt` | `dist/package-editor-windows.sh` の smoke が smoke-root へコピーする必須ファイルの 1 つで、無ければ `the fork root has no web_emcc.txt` で die する。**書くのは `gates/setup-godot-fork-web.sh` だけ**で、Windows はそれを走らせない（C-1）ので macOS 側のものを置くしかない |
@@ -444,10 +454,12 @@ Windows ホストへ渡すのは、`artifacts/release/` の **6 ファイル**�
   バイトは GitHub が配信している digest と、公開 Provenance は draft 本文と、
   それぞれ照合する。metadata の全スキーマは引き続き必須で、該当する整合性・
   レーン間一致検査も通常どおり走る。
-- **これが 2 ホストの順序が固定である理由。** 逆順にすると、Windows ホストに
-  macOS のアセット実体を置かなければならなくなる。
+- **これがホストの順序が固定である理由。** 逆順にすると、Windows ホストに
+  macOS のアセット実体を置かなければならなくなる。Ubuntu が間に入るのは、
+  Windows が公開前に落とす（C-4）handoff を Ubuntu が読み、Ubuntu の出力を
+  Windows が読むから。
 
-配置（Windows 側）:
+配置（Ubuntu と Windows）:
 
 ```bash
 ./dist/release-handoff.sh get --version "$V"
@@ -460,11 +472,73 @@ Windows ホストへ渡すのは、`artifacts/release/` の **6 ファイル**�
   拒否する。**その行は後続のパッケージング実行が足したものであり、引き渡しの
   3 行版で上書きすると黙って巻き戻る。
 
-この経路の前提は `$REPO` に対して認証済みの `gh` だけで、それは両ホストが
+この経路の前提は `$REPO` に対して認証済みの `gh` だけで、それは全ホストが
 どのみち必要とするもの（§0）。手で運ぶものも、書き写す値も無い。
 
-Windows 側も、前回リリースの資産が `artifacts/release/` に残っていれば先に
-退避する（§0-D）。
+Ubuntu 側と Windows 側も、前回リリースの資産が `artifacts/release/` に残って
+いれば先に退避する（§0-D）。
+
+---
+
+## フェーズ L: Ubuntu ホスト
+
+Ubuntu 24.04 LTS x86_64 が、macOS の draft ができた後、Windows が handoff を
+落とす（C-4）前に `editor-linux` レーンを切る。パッケージャはそれ以外のホストを
+拒否する。このフェーズはアップロードも公開もしない。冒頭の Actions ワークフローで
+代替できる。
+
+### L-0. Ubuntu 固有の前提
+
+- **Godot の Linux ビルド依存、Python 3、SCons。** `gates/setup-godot-fork.sh` が
+  scons ビルドに入りうるため。
+- **Clang。** 以下のすべての手順で C / C++ コンパイラとして export する。Linux の CI
+  がネイティブ CLI とランタイムをビルドするコンパイラに揃えるため。
+- **`PATH` 上の CMake と Ninja。** ネイティブビルドに使う。Godot の依存一覧には
+  含まれず、`gates/setup-buildtools.sh` はエディタ同梱用のコピーを置くだけ。
+- **binutils。** パッケージャが `readelf` で各 ELF ファイルの glibc 要件を読む。
+- **.NET SDK は macOS 側と同じバージョン。** `corelib_framework` の一致検査のため。
+- 必須の prebuilt 軸は `host` + `web-wasm32`。
+
+### L-1. 引き渡しを受け取り、2 つのコミットを確認する
+
+```bash
+cd <DEV>
+export CC=clang CXX=clang++
+./dist/release-handoff.sh get --version "$V"
+grep -E '^(dn2cpp_commit|fork_commit)=' artifacts/release/editor-macos.metadata
+git rev-parse HEAD              # → dn2cpp_commit
+git -C <FORK> rev-parse HEAD    # → fork_commit
+```
+
+違うものがあれば、先に進む前にそのコミットをチェックアウトする（§0-C）。
+パッケージャは `dn2cpp_commit` でない dn2cpp ツリーを拒否するが、フォークを
+`fork_commit` と照合するものはこのホストに無い。フォークの食い違いが表面化する
+のは C-5、つまりビルドをすべて終えた後になる。
+
+### L-2. セットアップと Linux エディタのパッケージ
+
+```bash
+./gates/setup-buildtools.sh
+./gates/setup-emsdk.sh
+./gates/selfhost-emit.sh
+./gates/setup-godot-fork.sh 2>&1 | tee /tmp/setup-godot-fork.log
+./dist/package-editor-linux.sh --version "$V" --dn2cpp-commit \
+    "$(sed -n 's/^dn2cpp_commit=//p' artifacts/release/editor-macos.metadata)" \
+    2>&1 | tee /tmp/pkg-editor-linux.log
+```
+
+- `engine hash:` が macOS 側で控えた値と一致すること（C-1 と同じ）。
+- パッケージャは、追跡ファイルに未コミットの変更があるフォークと、マネージド
+  アセンブリのソース以下に未追跡ファイルがあるフォークを拒否する。
+- パッケージャは自分のアーカイブを展開し、Ubuntu 24.04 より新しい glibc を要求する
+  x86_64 の ELF ファイルがあれば拒否し、展開したエディタとテンプレートで
+  `gates/build-and-run-godot-editor-export.sh` を走らせる。
+- 末尾は `OK: .../Godot-$V-linux-x86_64.tar.gz`。`SHA256SUMS.txt` には触らない。
+  その行は Windows 側で足す（C-3b）。
+
+`artifacts/release/editor-linux.metadata` と
+`artifacts/release/Godot-$V-linux-x86_64.tar.gz` を Windows ホストの 1 つの
+ディレクトリに移す。C-3b はそれを `$LINUX_OUT` として読む。
 
 ---
 
@@ -558,6 +632,29 @@ grep '^fork_commit=' artifacts/release/editor-windows.metadata   # macOS 側と�
 wc -l < artifacts/release/SHA256SUMS.txt                          # → 4
 ```
 
+### C-3b. Linux エディタを取り込む
+
+`$LINUX_OUT` は L-2 の 2 ファイルを置いたディレクトリ。
+
+```bash
+LINUX_ASSET="Godot-$V-linux-x86_64.tar.gz"
+grep -E '^(release_version|asset|asset_sha256)=' "$LINUX_OUT/editor-linux.metadata"
+shasum -a 256 "$LINUX_OUT/$LINUX_ASSET"     # → 上の asset_sha256
+cp "$LINUX_OUT/editor-linux.metadata" "$LINUX_OUT/$LINUX_ASSET" artifacts/release/
+awk -v asset="$LINUX_ASSET" 'substr($0, index($0, "  ") + 2) != asset' \
+    artifacts/release/SHA256SUMS.txt > artifacts/release/SHA256SUMS.linux.tmp
+printf '%s  %s\n' "$(sed -n 's/^asset_sha256=//p' artifacts/release/editor-linux.metadata)" \
+    "$LINUX_ASSET" >> artifacts/release/SHA256SUMS.linux.tmp
+mv -f artifacts/release/SHA256SUMS.linux.tmp artifacts/release/SHA256SUMS.txt
+wc -l < artifacts/release/SHA256SUMS.txt    # → 5
+```
+
+- `release_version` が `$V`、`asset` が `$LINUX_ASSET` で、計算したハッシュが
+  `asset_sha256` と一致すること。違えば止めて 2 ファイルを移し直す。metadata は
+  手で直さない。
+- `$LINUX_OUT` が `artifacts/release` そのものなら `cp` は飛ばす。
+- `awk` が同じアセットの既存行を落とすので、やり直しても 5 行のまま。
+
 ### C-4. 引き渡しアセットを落とす
 
 ```bash
@@ -571,7 +668,7 @@ wc -l < artifacts/release/SHA256SUMS.txt                          # → 4
 
 ```bash
 ./dist/release-github.sh --version "$V" --prev-version "$PREV" \
-  --lane editor-windows \
+  --lane editor-windows --lane editor-linux \
   --uploaded-lane editor-macos --uploaded-lane web --uploaded-lane macos \
   --publish --dry-run
 ```
@@ -579,7 +676,7 @@ wc -l < artifacts/release/SHA256SUMS.txt                          # → 4
 - **ここでの `--publish` は無害で、「レーン外のアセットがあれば拒否」の
   リハーサルになる。** C-4 の忘れが本番の公開ではなくここで表面化する。
 - `--uploaded-lane` は「そのレーンを active にする」+「アセットは既にリリース上に
-  ある」の 2 つを意味する。**4 レーンすべてを名指すこと。**
+  ある」の 2 つを意味する。**全 5 レーンを指定すること。**
 - 各 uploaded レーンについて
   `on the release as ..., digest and published notes agree` が出ること。
 - 公開されるノートをレンダリングするのはこのホスト。`--dry-run` でも本文は
@@ -590,7 +687,7 @@ wc -l < artifacts/release/SHA256SUMS.txt                          # → 4
 
 ```bash
 ./dist/release-github.sh --version "$V" --prev-version "$PREV" \
-  --lane editor-windows \
+  --lane editor-windows --lane editor-linux \
   --uploaded-lane editor-macos --uploaded-lane web --uploaded-lane macos \
   --publish 2>&1 | tee /tmp/release-windows.log
 ```
@@ -609,7 +706,7 @@ gh release view "$V" --repo "$REPO" --json isDraft,targetCommitish,assets \
 ```
 
 - `isDraft: false`
-- アセットは 5 点（エディタ 2 + テンプレート 2 + `SHA256SUMS.txt`）。今はこれが
+- アセットは 6 点（エディタ 3 + テンプレート 2 + `SHA256SUMS.txt`）。今はこれが
   `--publish` の強制した内容でもあり、単にこちらが確認するだけのものではない
 - `targetCommitish` がタグを張ったフォークのコミット
 
@@ -636,7 +733,7 @@ gh release view "$V" --repo "$REPO" --json body --jq .body \
 
 最後に、実際にダウンロードして展開できることを 1 度だけ確認する:
 `SHA256SUMS.txt` の照合 → macOS なら `xattr -dr com.apple.quarantine`、
-Windows なら zip のブロック解除。
+Windows なら zip のブロック解除、Linux なら `tar -xzf`。
 
 ---
 
@@ -700,8 +797,8 @@ Windows なら zip のブロック解除。
 | `--version base X != the fork's version.py (Y)` | フォークのチェックアウトが別のベース |
 | `lanes 'A' and 'B' disagree on engine_provenance` | 2 ホストのエンジンのソースが違う。片方をビルドし直す |
 | `... disagree on corelib_framework` | 2 ホストの .NET SDK が違う |
-| `... disagree on dn2cpp_commit` | 2 番目のホストが別のコミットからパッケージした。1 番目のホストのコミットを `--dn2cpp-commit` に渡して切り直す（§C-3） |
-| `--dn2cpp-commit names X, but this tree is at Y` | X をチェックアウトする。Windows では X は引き渡しの `editor-macos.metadata` にある値 |
+| `... disagree on dn2cpp_commit` | 後続のホストが別のコミットからパッケージした。macOS のコミットを `--dn2cpp-commit` に渡して切り直す（§L-2、§C-3） |
+| `--dn2cpp-commit names X, but this tree is at Y` | X をチェックアウトする。Ubuntu と Windows では X は引き渡しの `editor-macos.metadata` にある値 |
 | `the working tree is not X — it carries changes of its own` | commit / stash / 削除のいずれか。untracked も対象 —— 追跡ファイルと同じように束へ入るため |
 | `the packaged X editor was built from A, but the tag would name B` | パッケージ時と現在のフォーク HEAD が違う。ビルドし直すか `--commit A` |
 | `is not reachable from origin/...` | push していない。フォークまたは dn2cpp を push する |
@@ -720,7 +817,7 @@ Windows なら zip のブロック解除。
 | `put` が拒否: リリースが draft ではない | 既に公開済み。引き渡すものは残っていない |
 | `get` が拒否: リリースに引き渡しアセットが無い | macOS 側で `put` していないか、既に `drop` した |
 | `get` が拒否: ダウンロードした tarball が配信中の digest と一致しない | 壊れたダウンロード。やり直す |
-| `get` が拒否: 手元の `SHA256SUMS.txt` に引き渡しに無い行がある | Windows のパッケージングが既に後続行を足している。引き渡しの方が古く、工程はもう先（C-3） |
+| `get` が拒否: 手元の `SHA256SUMS.txt` に引き渡しに無い行がある | Windows のパッケージングか Linux の取り込みが既に後続行を足している。引き渡しの方が古く、工程はもう先（C-3、C-3b） |
 
 **紛らわしいが失敗ではないログ:**
 
@@ -734,10 +831,11 @@ Windows なら zip のブロック解除。
 ガードは無いので、リポジトリ外のスクリプトから source すると die せず、
 別のディレクトリをルートと信じたまま静かに走る。
 
-**アセットを触らずノート本文だけ直したいとき:** 全 4 レーンを
-`--uploaded-lane` で宣言して再実行する。アップロード対象が空になり、
-`SHA256SUMS.txt` の再アップロードとノートの再レンダリングだけが走る。
-metadata 4 本と 4 行の `SHA256SUMS.txt` が手元に揃っていることが条件。
+**アセットを触らずノート本文だけ直したいとき:** そのリリースが持つ全レーン
+（この手順で切ったリリースなら 5 レーン）を `--uploaded-lane` で宣言して再実行
+する。アップロード対象が空になり、`SHA256SUMS.txt` の再アップロードとノートの
+再レンダリングだけが走る。それらのレーンの metadata と、ちょうどそれらの行を
+持つ `SHA256SUMS.txt` が手元に揃っていることが条件。
 
 ---
 
@@ -753,7 +851,7 @@ metadata 4 本と 4 行の `SHA256SUMS.txt` が手元に揃っていることが
    しない。**やり直すときは常に全レーンを名指す。
 3. **macOS 側で `--publish` しない。** draft のまま渡す。引き渡しアセットが
    載っている間は機構的にも拒否されるが、それは C-4 で落とすまでの間だけ。
-4. **macOS 側で `SHA256SUMS.txt` に Windows エディタの行を加えない。**
+4. **macOS 側で `SHA256SUMS.txt` に Windows や Linux のエディタの行を加えない。**
 5. **`--uploaded-lane` 用の metadata を手で書かない。** パッケージしたホストの
    ものをそのままコピーする。必須キーの集合はバージョンをまたいで増えるので
    （`node_version` はある版で追加された）、**古い metadata を手直しして新しい

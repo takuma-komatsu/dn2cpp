@@ -17,6 +17,12 @@ dn2cpp バックエンド入り Godot エディタのインストール、動作
 shasum -a 256 <ダウンロードしたファイル名>
 ```
 
+Linux では次を実行します。
+
+```
+sha256sum <ダウンロードしたファイル名>
+```
+
 Windows には `shasum` がないため、PowerShell でダウンロードしたファイルごとに次を実行します。
 
 ```
@@ -63,6 +69,19 @@ Godot-dn2cpp.console.exe
 
 展開先の `RELEASE.txt` に、このビルドの識別情報（`release`、`fork_commit`、`engine_provenance`、`toolchain_content_hash`、`editor_version_string`）が記載されています。バグ報告は <https://github.com/takuma-komatsu/dn2cpp/issues> へ、このファイルの内容をそのまま貼り付けてください。
 
+### Linux エディタ
+
+ダウンロードした Linux エディタのアーカイブを展開し、`Godot-dn2cpp/Godot-dn2cpp` を実行してください。
+
+```
+tar -xzf <ダウンロードした Linux エディタの tar.gz>
+./Godot-dn2cpp/Godot-dn2cpp
+```
+
+> エディタは隣にある `GodotSharp/` を使い、Linux 向けのエクスポートは `templates/` のテンプレートを使います（[Linux へのエクスポート](#linux-へのエクスポート)を参照）。別の場所へ移動する場合はフォルダごと移動してください。
+
+展開先の `RELEASE.txt` に、このビルドの識別情報（リリース名、フォークと dn2cpp のコミット）が記載されています。バグ報告は <https://github.com/takuma-komatsu/dn2cpp/issues> へ、このファイルの内容をそのまま貼り付けてください。
+
 ## 動作要件
 
 以下はすべて**エクスポートを実行するマシン**の要件です。エクスポートしたゲームの実行環境には、いずれも必要ありません。
@@ -71,6 +90,7 @@ Godot-dn2cpp.console.exe
 
 - **macOS 13.3 以降 / Apple Silicon（arm64）。** universal ビルドも x86_64 ビルドもありません。
 - **Windows 10 / 11 の x86_64。** arm64 ビルドはありません。
+- **Ubuntu 24.04 LTS 以降の x86_64。** arm64 ビルドはありません。アーカイブ内のバイナリが要求する glibc は 2.39 までですが、Ubuntu 以外のディストリビューションでの動作は確認していません。
 
 ### エクスポート先ごとに必要なもの
 
@@ -100,6 +120,19 @@ Node.js の列が無いのは、`emcc` がリンクのたびに起動する **No
 ※ ビルドは MSVC で行いますが、必要なのはインストールされていることだけです。ビルド環境はエディタが自分で探して取り込むため、特別なシェルから起動する必要はありません。下の[Windows と Visual Studio](#windows-と-visual-studio)を参照してください。
 Node.js の列が無いのは、`emcc` がリンクのたびに起動する **Node.js** を同梱の Emscripten SDK が内側に持っているためです。
 このホストから macOS・iOS・Linux へはエクスポートできません。
+
+**Linux（x86_64）ホスト**
+
+| エクスポート先 | .NET SDK | `clang++` または `g++` | Python 3.10 以降 | Android NDK・JDK | エクスポートテンプレート |
+|---|:-:|:-:|:-:|:-:|---|
+| Linux | ● | ● | — | — | 本リリース同梱※1 |
+| Web | ● | — | ●※2 | — | 本リリース同梱 |
+| Android | ● | — | — | ● | Godot 公式 |
+
+※1 Linux エディタのアーカイブ内の `templates/linux_template.x86_64` を、プリセットの **カスタムテンプレート → リリース** に指定します（[Linux へのエクスポート](#linux-へのエクスポート)を参照）。
+※2 リンク時に起動する `emcc` は Python で動きますが、Linux エディタが同梱する Emscripten SDK は Python を持っていないため、PATH 上の `python3` を使います。Ubuntu 24.04 の `python3` で要件を満たします。
+Node.js の列が無いのは、`emcc` がリンクのたびに起動する **Node.js** を同梱の Emscripten SDK が内側に持っているためです。
+このホストから macOS・iOS・Windows へはエクスポートできません。
 
 ### エディタに同梱されているもの
 
@@ -139,6 +172,7 @@ Incremental GC に対応するターゲットでは、dn2cpp を選ぶと **`dot
 下に挙げていないターゲットは、**標準の Godot .NET エクスポートテンプレート**をそのまま使います。使うのはリリース名 `<godot version>-dn2cpp.<X>.<Y>` の `<godot version>` に対応する upstream のバージョンで、通常どおりインストールしてください。
 
 - **Web** — upstream は C# に対応した Web テンプレートを配布しておらず、また配布できないため、Web のリリース用・デバッグ用エクスポートテンプレートが必要です。
+- **Linux** — Linux エディタのアーカイブに同梱の `templates/linux_template.x86_64` を、リリース用のカスタムテンプレートとして使います。詳細は下の[Linux へのエクスポート](#linux-へのエクスポート)を参照してください。
 - **macOS** — macOS エクスポートテンプレートの zip が必要です。これは upstream のテンプレート*そのもの*で、universal バイナリから arm64 アーキテクチャのみを抽出したものです。エクスポータがアーキテクチャを名前で探すためです。詳細は下の[macOS へのエクスポート](#macos-へのエクスポート)を参照してください。
 
 ## Windows へのエクスポート
@@ -147,7 +181,7 @@ Incremental GC に対応するターゲットでは、dn2cpp を選ぶと **`dot
 
 エクスポートしたゲームは **VC++ 再頒布パッケージを必要としません**。ランタイムは静的 CRT でリンクされます。
 
-Windows ホストからエクスポートできるのは **Windows / Android / Web** だけです。macOS へのエクスポートはエラーになります。iOS は Apple SDK の検証に失敗し、「Xcode をインストールしてください」という、Windows 上では意味を成さないメッセージが表示されます。Linux はまだ対応していません。
+Windows ホストからエクスポートできるのは **Windows / Android / Web** だけです。macOS と Linux へのエクスポートはエラーになります。iOS は Apple SDK の検証に失敗し、「Xcode をインストールしてください」という、Windows 上では意味を成さないメッセージが表示されます。
 
 ## macOS へのエクスポート
 
@@ -161,6 +195,12 @@ Windows ホストからエクスポートできるのは **Windows / Android / W
    ```
 
 既定値の `universal` のままにすると、エクスポートはこの設定名を示すエラーで失敗します。`universal` は 2 つのアーキテクチャを選ぶ指定であり、バックエンドが対応できるのは 1 つだからです。
+
+## Linux へのエクスポート
+
+Linux へのエクスポートは Linux エディタで行います。バックエンドはホストの C++ コンパイラ（PATH 上の `clang++` または `g++`）でゲームをコンパイルし、クロスコンパイルはできません。そのため Linux のプリセットのアーキテクチャ（`binary_format/architecture`）は、既定値の `x86_64` のままにしてください。
+
+プリセットの **カスタムテンプレート → リリース** に、エディタのアーカイブに同梱の `templates/linux_template.x86_64` を指定します。デバッグ用のテンプレートは同梱していないため、エクスポート時はダイアログの **Export With Debug**（デバッグ付きエクスポート）のチェックを外してください。既定ではオンになっており、そのままではデバッグ用テンプレートを探して失敗します。
 
 ## Web へのエクスポート
 
@@ -187,7 +227,7 @@ Web のプリセットで:
 
 ## Android へのエクスポート
 
-Godot 公式の Android エクスポートテンプレートに加えて、次の 2 つを用意する必要があります。
+Godot 公式の Android エクスポートテンプレートと、Godot の Android エクスポート自体が要求する Android SDK（エディタ設定 `export/android/android_sdk_path`）に加えて、次の 2 つを用意する必要があります。
 
 - **NDK** — 環境変数 `ANDROID_NDK_ROOT` か `ANDROID_NDK_HOME` を参照します。どちらも設定されていない場合は、エディタ設定 `export/android/android_sdk_path` 配下の `ndk/` から探します。
 - **JDK** — エディタ設定 `export/android/java_sdk_path` に指定してください。**`PATH` の `java` は Godot が参照しません。**
@@ -211,7 +251,7 @@ Windows でこのメッセージが出る場合は、Visual Studio の C++ ワ�
 - macOS エディタは **notarize されておらず**（上の[インストール](#インストール)を参照）、**arm64 のみ**です。エクスポートされる macOS ゲームも同様で、universal ビルドも Intel ビルドも無く、クロスコンパイルもできません。
 - Windows エディタは **x86_64 のみ**で**未署名**です。arm64 ビルドはありません。
 - **Windows ゲームのエクスポートには MSVC が必要**なため、その場合のみ Visual Studio の C++ ワークロードが要ります。Web と Android へのエクスポートは対象外です（[動作要件](#動作要件)を参照）。
-- **Linux エディタは配布していません。** バックエンドは Linux をホストとしてもターゲットとしても扱うので、フォークを自分でビルドすればエクスポートできます。
+- Linux エディタは **x86_64 のみ**で、**Ubuntu 24.04 LTS** を最低対応とします。同梱する Linux 向けエクスポートテンプレートはリリース用だけで、デバッグ用はありません（上の[インストール](#インストール)を参照）。
 - 同梱の prebuilt ランタイムキャッシュは、パッケージしたホストのツールチェーンをキーにしています。clang や NDK が異なるマシンでは、そのターゲットへの初回エクスポート時にランタイムをソースからビルドします（一度だけ遅くなりますが、結果はバイト単位で同一です）。Web 軸だけは例外です。そのツールチェーンはバンドルに同梱されているため、どのマシンでも同じキーになります。
 
 ## ライセンス
