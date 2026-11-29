@@ -18,6 +18,11 @@ namespace FileSystemEnumCore
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
             CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
 
+            if (args[0] == "write-broken-pipe")
+            {
+                FileIoSubset.Program.RunBrokenPipe();
+                return;
+            }
             string root = args[0];
             CreateFixture(root);
             DirectoryEnumerateSubset.Program.__GateEntry(root);
@@ -34,6 +39,7 @@ namespace FileSystemEnumCore
             FileIoPathValidationSubset.Program.RunFileDotComponents(root);
             if (args.Length > 1 && args[1] == "before-unicode-file-names") return;
             FileIoPathValidationSubset.Program.RunUnicodeFileNames(root);
+            if (args.Length > 1 && args[1] == "write-failure") FileIoSubset.Program.RunWriteFailure();
         }
 
         // Known tree the enumeration sections walk:

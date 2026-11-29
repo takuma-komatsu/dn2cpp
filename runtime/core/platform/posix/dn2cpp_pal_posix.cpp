@@ -8,6 +8,7 @@
 #include "platform/dn2cpp_pal.h"
 #include "platform/dn2cpp_locale_id.h"
 #include "platform/dn2cpp_console_errors.h"
+#include "dn2cpp_file_write_posix.h"
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
@@ -734,7 +735,7 @@ intptr_t dn2cpp_pal_console_stream_open(int32_t stream)
         dn2cpp_console_throw_errno(errno);
 #ifdef F_SETNOSIGPIPE
     // Darwin can deliver pipe signals after write returns; suppress them at the fd.
-    if (fcntl(handle, F_SETNOSIGPIPE, 1) < 0)
+    if (dn2cpp_console_set_no_sigpipe(stream, handle) < 0)
     {
         int error = errno;
         close(handle);

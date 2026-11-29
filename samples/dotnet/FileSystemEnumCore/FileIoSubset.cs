@@ -14,6 +14,25 @@ namespace FileIoSubset;
 
 internal static class Program
 {
+    internal static void RunBrokenPipe()
+    {
+        // The gate closes stderr's reader after one byte. The payload exceeds the pipe capacity.
+        try { File.WriteAllBytes("/dev/fd/2", new byte[2 * 1024 * 1024]); Console.WriteLine("write pipe=noexc"); }
+        catch (IOException ex) { Console.WriteLine($"write pipe={ex.GetType().Name}"); }
+    }
+
+    internal static void RunWriteFailure()
+    {
+        const string full = "/dev/full";
+        Console.WriteLine("-- System.IO.File write failure --");
+        try { File.WriteAllText(full, "x"); Console.WriteLine("write text=noexc"); }
+        catch (IOException ex) { Console.WriteLine($"write text={ex.GetType().Name}"); }
+        try { File.WriteAllBytes(full, new byte[1]); Console.WriteLine("write bytes=noexc"); }
+        catch (IOException ex) { Console.WriteLine($"write bytes={ex.GetType().Name}"); }
+        try { File.WriteAllBytes(full, new byte[64 * 1024]); Console.WriteLine("write large bytes=noexc"); }
+        catch (IOException ex) { Console.WriteLine($"write large bytes={ex.GetType().Name}"); }
+    }
+
     internal static void __GateEntry(string dir)
     {
         Console.WriteLine("-- System.IO.File --");
