@@ -11,10 +11,14 @@
 
 #include "dn2cpp_core.h"
 #include "platform/dn2cpp_pal.h" // getcwd/unlink/chdir/stat-kind/getenv via the PAL seam
+#ifdef DN2CPP_POSIX_FILE_WRITE
+#include "platform/posix/dn2cpp_file_write_posix.h"
+#endif
 
 #include <string>     // UTF-16 lexical paths and UTF-8 OS inputs
 #include <vector>     // Path.GetFullPath segment stack / Path.Combine buffer
 #include <cstring>    // std::memcpy / std::strlen
+#include <memory>     // Close the stream if encoding or writing throws.
 #include <cstdio>     // File read/write (fopen/fread/fwrite/fclose)
 #include <cerrno>     // errno / ENOENT / EACCES / EISDIR (preserved across the PAL fs calls)
 #if defined(_WIN32)
@@ -664,23 +668,59 @@ Dn2CppArrayN* dn2cpp_file_read_all_bytes(Dn2CppString* path, const Dn2CppTypeInf
     return arr;
 }
 
+using Dn2CppFile = std::unique_ptr<FILE, decltype(&std::fclose)>;
+
+static Dn2CppFile dn2cpp_file_open_write(Dn2CppString* path)
+{
+    Dn2CppFile fp(dn2cpp_file_fopen(path, true), std::fclose);
+    if (fp == nullptr) dn2cpp_file_throw_open_failure(errno, path);
+    return fp;
+}
+
+#ifndef DN2CPP_POSIX_FILE_WRITE
+static int dn2cpp_file_write_bytes(FILE* fp, const void* data, size_t count)
+{
+    errno = 0;
+    size_t written = std::fwrite(data, 1, count, fp);
+    int err = errno;
+    if (written != count || std::ferror(fp))
+        return err != 0 ? err : EIO;
+    // A concurrent fflush(nullptr) can leave a sticky error with no buffered bytes.
+    errno = 0;
+    int flushed = std::fflush(fp);
+    err = errno;
+    if (flushed != 0 || std::ferror(fp))
+        return err != 0 ? err : EIO;
+    return 0;
+}
+#endif
+
+static void dn2cpp_file_write_and_close(Dn2CppFile& fp, Dn2CppString* path, const void* data, size_t count)
+{
+    int err = count != 0 ? dn2cpp_file_write_bytes(fp.get(), data, count) : 0;
+    errno = 0;
+    if (std::fclose(fp.release()) != 0 && err == 0)
+        err = errno != 0 ? errno : EIO;
+    if (err != 0)
+        dn2cpp_file_throw_open_failure(err, path);
+}
+
 void dn2cpp_file_write_all_text(Dn2CppString* path, Dn2CppString* contents)
 {
     dn2cpp_file_open_path(path);
-    FILE* fp = dn2cpp_file_fopen(path, true);
-    if (fp == nullptr) dn2cpp_file_throw_open_failure(errno, path);
+    Dn2CppFile fp = dn2cpp_file_open_write(path);
     // .NET: UTF-8, no BOM. null contents writes an empty file.
+    std::string utf8;
     if (contents != nullptr && contents->length > 0)
     {
         int32_t n = dn2cpp_string_to_utf8(contents, nullptr, 0);
         if (n > 0)
         {
-            std::string u(static_cast<size_t>(n), '\0');
-            dn2cpp_string_to_utf8(contents, u.data(), n);
-            std::fwrite(u.data(), 1, static_cast<size_t>(n), fp);
+            utf8.resize(static_cast<size_t>(n));
+            dn2cpp_string_to_utf8(contents, utf8.data(), n);
         }
     }
-    std::fclose(fp);
+    dn2cpp_file_write_and_close(fp, path, utf8.data(), utf8.size());
 }
 
 void dn2cpp_file_write_all_bytes(Dn2CppString* path, Dn2CppArrayN* bytes)
@@ -688,11 +728,8 @@ void dn2cpp_file_write_all_bytes(Dn2CppString* path, Dn2CppArrayN* bytes)
     // .NET checks the bytes before the path.
     if (bytes == nullptr) dn2cpp_throw_argument_null_param("bytes");
     dn2cpp_file_open_path(path);
-    FILE* fp = dn2cpp_file_fopen(path, true);
-    if (fp == nullptr) dn2cpp_file_throw_open_failure(errno, path);
-    if (bytes->length > 0)
-        std::fwrite(bytes->data, 1, static_cast<size_t>(bytes->length), fp);
-    std::fclose(fp);
+    Dn2CppFile fp = dn2cpp_file_open_write(path);
+    dn2cpp_file_write_and_close(fp, path, bytes->data, static_cast<size_t>(bytes->length));
 }
 
 // ─── System.Environment + System.IO.Directory ──────────────────────────────

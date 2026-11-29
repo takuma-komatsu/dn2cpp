@@ -2,6 +2,11 @@
 #include <cstdio>
 #include <fcntl.h>
 #include <unistd.h>
+#ifdef F_SETNOSIGPIPE
+#include "platform/posix/dn2cpp_file_write_posix.h"
+#include <cerrno>
+#include <thread>
+#endif
 
 const Dn2CppMetadataBlock dn2cpp_metadata_blocks[] = { {} };
 const std::size_t dn2cpp_metadata_block_count = 0;
@@ -30,6 +35,36 @@ bool dn2cpp_object_disposed_exception_store(Dn2CppObject*, Dn2CppString*) { retu
 const Dn2CppRuntimeTemplate* const dn2cpp_runtime_templates = nullptr;
 const int32_t dn2cpp_runtime_template_count = 0;
 
+#ifdef F_SETNOSIGPIPE
+static bool console_keeps_pipe_protection()
+{
+    int ends[2];
+    int saved = dup(STDERR_FILENO);
+    if (saved < 0 || pipe(ends) < 0 || dup2(ends[1], STDERR_FILENO) < 0)
+        return false;
+    close(ends[1]);
+
+    int handle = -1;
+    std::thread reader([&] {
+        char first;
+        ssize_t count;
+        do { count = read(ends[0], &first, 1); } while (count < 0 && errno == EINTR);
+        if (count == 1)
+            handle = static_cast<int>(dn2cpp_console_stream_open(STDERR_FILENO));
+        close(ends[0]);
+    });
+    // The write cannot finish before the console wrapper claims the same pipe.
+    static char payload[128 * 1024];
+    int error = dn2cpp_file_write_bytes(stderr, payload, sizeof(payload));
+    int restored = dup2(saved, STDERR_FILENO);
+    close(saved);
+    reader.join();
+    bool protected_pipe = handle >= 0 && fcntl(handle, F_GETNOSIGPIPE) > 0;
+    if (handle >= 0) close(handle);
+    return error == EPIPE && restored >= 0 && protected_pipe;
+}
+#endif
+
 int main()
 {
     for (int stream = 0; stream < 3; stream++)
@@ -48,6 +83,13 @@ int main()
             return 1;
         }
     }
+#ifdef F_SETNOSIGPIPE
+    if (!console_keeps_pipe_protection())
+    {
+        std::fputs("file writes must preserve console pipe protection\n", stderr);
+        return 1;
+    }
+#endif
     std::puts("standard handle lifetime end");
     dn2cpp_main_exit(0);
     return 0;

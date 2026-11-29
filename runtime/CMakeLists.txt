@@ -933,6 +933,10 @@ else()
         # semantics apply unchanged: the ~180 KB of anchors is pulled in only because
         # dn2cpp_http2_stream.cpp's object references the symbol.
         ${DN2CPP_CA_BUNDLE_SRC})
+    if("${DN2CPP_ROOT}/runtime/core/platform/posix/dn2cpp_file_write_posix.cpp" IN_LIST DN2CPP_PLATFORM_SRCS)
+        set_property(SOURCE "${DN2CPP_ROOT}/runtime/core/intrinsics/dn2cpp_system_io.cpp"
+            APPEND PROPERTY COMPILE_DEFINITIONS DN2CPP_POSIX_FILE_WRITE)
+    endif()
     _dn2cpp_compile_options_warn(dn2cpp_runtime)
     _dn2cpp_stack_frame_limit(dn2cpp_runtime)
     target_include_directories(dn2cpp_runtime PUBLIC

@@ -13,6 +13,7 @@
 # File, Path, Directory and Environment path arguments cover empty/NUL names,
 # exception parameters, bytes-before-path order and current-directory truncation.
 # Managed full paths preserve UTF-16 and precede the OS file operation.
+# Whole-file writes report a full device and a disconnected pipe.
 #
 # The sample takes a scratch directory as args[0] and builds a known tree in
 # it. The native build and real .NET get SEPARATE fresh mktemp directories and
@@ -22,11 +23,35 @@
 # printing). CoreLib only: the whole enumeration stack lives there.
 source "$(dirname "$0")/_common.sh"
 unset DN2CPP_BEFORE_IO_VALIDATION
-DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|before-managed-path|before-file-dot-components|before-unicode-file-names"
+DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|before-managed-path|before-file-dot-components|before-unicode-file-names|write-broken-pipe"
 
 # The sample takes a scratch directory as args[0]; @SCRATCH@ hands each side
 # its own fresh mktemp dir (see the wrapper feature block in _common.sh).
 export DN2CPP_GATE_RUN_ARGS='@SCRATCH@'
+if [ "$DN2CPP_OS" = linux ]; then
+    [ -c /dev/full ] || { echo 'FAIL: /dev/full is not a character device' >&2; exit 1; }
+    DN2CPP_GATE_RUN_ARGS+=' write-failure'
+fi
+
+check_broken_pipe() {
+    gate_python_exec - "$@" <<'PY'
+import signal
+import subprocess
+import sys
+
+signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGPIPE})
+for command in (["dotnet", sys.argv[2]], [sys.argv[1]]):
+    with subprocess.Popen(command + ["write-broken-pipe"], stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, bufsize=0) as writer:
+        first = writer.stderr.read(1)
+        writer.stderr.close()
+        output = writer.stdout.read()
+        status = writer.wait()
+    if (first, output, status) != (b"\0", b"write pipe=IOException\n", 0):
+        sys.exit(f"{command}: first byte={first!r}, stdout={output!r}, status={status}")
+PY
+}
+
 gate_extra_asserts() {
     local out="$1"
     local output before_scratch before prefix line trailing_error
@@ -97,8 +122,19 @@ gate_extra_asserts() {
         gate_output byte-witness "$output" "$line" --count any --policy crlf \
             || { echo "FAIL: Unicode file witness missing: $line" >&2; return 1; }
     done
+    if [ "$DN2CPP_OS" = linux ]; then
+        gate_output byte-witness "$output" --count 1 --policy crlf \
+            'write text=IOException' 'write bytes=IOException' 'write large bytes=IOException' || return 1
+        before_scratch=$(mktemp -d artifacts/io-before.XXXXXX)
+        gate_capture_ok "$out/assert-before-write-failure" run_bounded dotnet "$_CG_APP" "$before_scratch"
+        rm -rf "$before_scratch"
+        prefix="$out/prefix-System.IO-write-failure.stdout"
+        gate_output select "$output" "$prefix" --before '-- System.IO.File write failure --' --policy crlf
+        gate_output compare "$prefix" "$out/assert-before-write-failure.stdout" || return $?
+    fi
     if [ "$DN2CPP_OS" != windows ]; then
         gate_output byte-witness "$output" 'deleted cwd file exists=False directory exists=False' --count any --policy crlf || return 1
+        run_bounded check_broken_pipe "./$out/FileSystemEnumCore$EXE_EXT" "$_CG_APP" || return 1
     fi
 }
 corelib_diff_gate FileSystemEnumCore
