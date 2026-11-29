@@ -475,6 +475,22 @@ trimmed. Reading the attribute as metadata does not activate the dependency.
 Unresolved targets issue diagnostics without adding roots;
 framework annotations are outside this contract.
 
+The input assembly and reachable libraries outside the target framework activate
+their `ILLink.Descriptors.xml` manifest resource. Its direct type and namespace
+selectors refer to the containing assembly. An explicit assembly selector matches
+a loaded assembly's simple name case-insensitively. Type selectors use full names
+and follow type forwarders. Method signatures use ILLink's spelling for array
+bounds and custom modifiers. An exact namespace selector keeps its types and
+their nested types. Without an ILLink feature setting, an element with a feature
+condition applies only when it specifies `featuredefault="true"`.
+
+ILDiet records each active descriptor's resolved targets under its owning
+assembly. Replaying those targets preserves their full names and requires the
+owner to be reachable. A selected target in another assembly can activate that
+assembly's descriptor in turn. Raw compilation applies the same rule to the
+embedded resources. External `link.xml` retains its own schema and feature
+switches.
+
 Native tracing replaces the manifest generator for CoreLib's
 `System.Diagnostics.Tracing.EventSource`, so retention skips the mask declared
 on that type. Annotations declared on application event sources still apply.

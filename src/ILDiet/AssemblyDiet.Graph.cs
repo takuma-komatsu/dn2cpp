@@ -143,6 +143,9 @@ internal sealed partial class AssemblyDiet
     private void Require(TypeDefinition type, TypeState state)
     {
         CheckMutable();
+        // Every module gets a metadata shell, including unused references.
+        if (_dormantEmbeddedOwners.Count != 0 && type.Name != "<Module>" && state != TypeState.None)
+            NoteEmbeddedOwnerUse(type.Module);
         if ((state & TypeState.Runtime) != 0)
         {
             NoteMediumType(type);
@@ -175,6 +178,7 @@ internal sealed partial class AssemblyDiet
     private void Require(MethodDefinition method, MethodState state)
     {
         CheckMutable();
+        if (state != MethodState.None) NoteEmbeddedOwnerUse(method.Module);
         if ((state & MethodState.Body) != 0)
         {
             NoteMediumMethod(method);
@@ -297,7 +301,8 @@ internal sealed partial class AssemblyDiet
                 }
                 else if (work.Argument is { } argument) ApplyDemand(argument, work.Demands);
             }
-            bool pending = ApplyOriginalModels();
+            bool pending = ActivateEmbeddedDescriptors();
+            pending |= ApplyOriginalModels();
             pending |= ApplyAttributeInventory();
             pending |= ApplyAttributeMetadataClosure();
             pending |= ApplyCopiedLayouts();

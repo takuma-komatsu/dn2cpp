@@ -2,6 +2,7 @@
 """Pin definition scans, bounded fallback and atomic immutable publications."""
 from preserve_profile import FULL, select_cases, full_witness
 from pathlib import Path
+import base64
 import os
 import subprocess
 import sys
@@ -76,6 +77,22 @@ def preservation_contract(published):
     return path.read_bytes()
 
 
+def copied_preservation(rewritten):
+    # A copied input still contains every constructor recorded in the original snapshot.
+    stripped_selected_default_ctor = 0x400000
+    marker = b"<!--dn2cpp-type-names-v2:"
+    rules, comment = rewritten.split(marker)
+    encoded, trailing = comment.split(b"-->")
+    rows = base64.b64decode(encoded, validate=True).split(b"\n")
+    for i, row in enumerate(rows):
+        if row.startswith(b"I\t"):
+            owner, flags = row.rsplit(b"\t", 1)
+            bits = int(flags, 16)
+            if bits & stripped_selected_default_ctor:
+                rows[i] = owner + b"\t" + f"{bits & ~stripped_selected_default_ctor:x}".encode("ascii")
+    return rules + marker + base64.b64encode(b"\n".join(rows)) + b"-->" + trailing
+
+
 originals = {}
 original_relations = {}
 for callers in (2, 40):
@@ -144,6 +161,7 @@ for knobs in ({}, {"DN2CPP_MAX_GENERIC_DEPTH": "1", "DN2CPP_MAX_INSTANTIATIONS":
     assert payload(repeated) == first_payload and result.stdout == first_result.stdout, "environment knobs changed ILDiet output or counters"
 print("graph-validation=deterministic-generation,manifest,counters,environment-independent", flush=True)
 
+expected_copy = copied_preservation(first_payload["preservation.xml"])
 for mode in ("standalone", "protocol"):
     output = directory / ("budget-" + mode)
     if mode == "standalone":
@@ -160,7 +178,7 @@ for mode in ("standalone", "protocol"):
     expected = {"GraphApp.dll": original / "GraphApp.dll", "GraphLib.dll": original / "GraphLib.dll", corelib.name: corelib}
     for filename, source in expected.items():
         assert (published / filename).read_bytes() == source.read_bytes(), "budget fallback changed " + filename
-    assert preservation_contract(published) == first_payload["preservation.xml"], "copy fallback changed the original preservation contract"
+    assert preservation_contract(published) == expected_copy, "copy fallback changed the original preservation contract"
 
 bad_link = directory / "invalid-link.xml"
 bad_link.write_text("<linker><assembly", encoding="utf-8")

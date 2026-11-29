@@ -29,6 +29,16 @@ internal sealed partial class AssemblyDiet : IDisposable
     private readonly ClosedMetadataResolver _metadataResolver;
     private readonly Dictionary<TypeDefinition, PreservePolicy> _policyTypes = new();
     private readonly Dictionary<TypeDefinition, PreservePolicy> _exportPolicyTypes = new();
+    private PreservationReader _preservationReader = null!;
+    private HashSet<int> _dormantEmbeddedOwners = new();
+    private readonly SortedSet<int> _pendingEmbeddedOwners = new();
+    private sealed class EmbeddedPolicy
+    {
+        internal readonly Dictionary<TypeDefinition, PreservePolicy> Policies = new();
+        internal required HashSet<int> WholeAssemblies;
+        internal PreservationReader.EmbeddedDiagnostics? Diagnostics;
+    }
+    private readonly SortedDictionary<int, EmbeddedPolicy> _embeddedPolicies = new();
     private readonly HashSet<TypeDefinition> _types = new();
     private readonly HashSet<TypeDefinition> _runtimeTypes = new();
     private readonly HashSet<MethodDefinition> _methods = new();
@@ -58,7 +68,7 @@ internal sealed partial class AssemblyDiet : IDisposable
     internal void Run(string? resultPath)
     {
         Load();
-        ReadPolicies();
+        var mixedMode = ReadPolicies();
         ValidateCuts();
         ValidateRoots();
         ConfigureBackendPolicy();
@@ -91,6 +101,14 @@ internal sealed partial class AssemblyDiet : IDisposable
         }
         _frozen = true;
         CheckModelActivationFreeze();
+        foreach (var group in _embeddedPolicies.Values)
+            foreach (int index in group.WholeAssemblies)
+            {
+                var assembly = _assemblies[index];
+                mixedMode.Remove(assembly);
+                assembly.Copy = true;
+            }
+        if (mixedMode.Count != 0) throw UnsupportedMixedMode(mixedMode[0]);
         _originalPreservationText = EffectivePreservation();
         var plan = BuildPlan();
         FailPoint("plan");
@@ -172,30 +190,108 @@ internal sealed partial class AssemblyDiet : IDisposable
         || name.StartsWith("System.", StringComparison.Ordinal)
         || name.StartsWith("Microsoft.", StringComparison.Ordinal);
 
-    private void ReadPolicies()
+    private List<DietAssembly> ReadPolicies()
     {
         var modules = _assemblies.Select(a => new PreservationModule
         {
-            Index = a.Index, AssemblyName = a.Assembly.Name.Name, Reader = a.PE.GetMetadataReader(),
+            Index = a.Index, AssemblyName = a.Assembly.Name.Name, Reader = a.PE.GetMetadataReader(), PE = a.PE,
+            OriginalPath = a.Path, IsTargetFramework = a.IsTargetFramework,
         }).ToList();
-        var reader = new PreservationReader(modules, _request.ProjectRoots, _request.LinkXml, _request.Features);
-        foreach (var (key, policy) in reader.Read())
+        _preservationReader = new PreservationReader(modules, _request.ProjectRoots, _request.LinkXml, _request.Features);
+        foreach (var (key, policy) in _preservationReader.Read())
         {
             var type = (TypeDefinition)_assemblies[key.Module].Assembly.MainModule.LookupToken(MetadataTokens.GetToken(key.Type));
             _policyTypes.Add(type, policy);
-            if (type.HasGenericParameters && (policy.Kind != PreservationReader.PreserveKind.None
-                || policy.Fields.Count != 0 || policy.Methods.Count != 0 || policy.Properties.Count != 0 || policy.Events.Count != 0))
-                _modelHasGenericPolicy = true;
+            if (type.HasGenericParameters && policy.HasUnconditional) _modelHasGenericPolicy = true;
         }
         foreach (var pair in _policyTypes) _exportPolicyTypes.Add(pair.Key, pair.Value);
-        foreach (int index in reader.PreservedAssemblies)
-        {
-            _assemblies[index].PreserveAll = true;
+        foreach (int index in _preservationReader.PreservedAssemblies)
             _assemblies[index].Copy = true;
-        }
+        _dormantEmbeddedOwners = _preservationReader.EmbeddedOwners();
+        if (_dormantEmbeddedOwners.Remove(0)) AddEmbeddedPolicies(0, beforeSeeding: true);
+        var mixedMode = new List<DietAssembly>();
         foreach (var assembly in _assemblies)
             if (!assembly.Copy && (assembly.Assembly.MainModule.Attributes & ModuleAttributes.ILOnly) == 0)
-                throw new NotSupportedException("mixed-mode assemblies are not supported: " + assembly.Path);
+            {
+                if (_dormantEmbeddedOwners.Count == 0) throw UnsupportedMixedMode(assembly);
+                // A later descriptor can require the original bytes. Trace the
+                // assembly as a copy and verify that directive even on fallback.
+                assembly.Copy = true;
+                mixedMode.Add(assembly);
+            }
+        return mixedMode;
+    }
+
+    private static NotSupportedException UnsupportedMixedMode(DietAssembly assembly) =>
+        new("mixed-mode assemblies are not supported: " + assembly.Path);
+
+    private void NoteEmbeddedOwnerUse(ModuleDefinition module)
+    {
+        if (_dormantEmbeddedOwners.Count == 0)
+            return;
+        int index = _byModule[module].Index;
+        if (_dormantEmbeddedOwners.Remove(index))
+            _pendingEmbeddedOwners.Add(index);
+    }
+
+    private bool ActivateEmbeddedDescriptors()
+    {
+        if (_pendingEmbeddedOwners.Count == 0)
+            return false;
+        while (_pendingEmbeddedOwners.Count != 0)
+        {
+            int owner = _pendingEmbeddedOwners.Min;
+            _pendingEmbeddedOwners.Remove(owner);
+            AddEmbeddedPolicies(owner, beforeSeeding: false);
+        }
+        return true;
+    }
+
+    private void AddEmbeddedPolicies(int owner, bool beforeSeeding)
+    {
+        var diagnostics = beforeSeeding ? null : new PreservationReader.EmbeddedDiagnostics();
+        var resolved = _preservationReader.ReadEmbeddedDescriptor(owner, out var wholeAssemblies, diagnostics);
+        var group = new EmbeddedPolicy { WholeAssemblies = wholeAssemblies, Diagnostics = diagnostics };
+        foreach (var (key, policy) in resolved)
+        {
+            var type = (TypeDefinition)_assemblies[key.Module].Assembly.MainModule.LookupToken(MetadataTokens.GetToken(key.Type));
+            group.Policies.Add(type, policy);
+            if (_policyTypes.TryGetValue(type, out var previous))
+            {
+                // Both source policies are exported under their original owner.
+                var merged = new PreservePolicy();
+                merged.Include(previous);
+                merged.Include(policy);
+                _policyTypes[type] = merged;
+            }
+            else
+                _policyTypes.Add(type, policy);
+            if (type.HasGenericParameters && policy.HasUnconditional)
+                _modelHasGenericPolicy = true;
+        }
+        _embeddedPolicies.Add(owner, group);
+        foreach (int index in wholeAssemblies)
+        {
+            var assembly = _assemblies[index];
+            if (beforeSeeding)
+                assembly.Copy = true;
+            else if (!assembly.Copy)
+                // The output is copied at freeze. Trace every dependency of its
+                // original bodies before committing to those original bytes.
+                foreach (var type in assembly.Assembly.MainModule.Types) KeepAll(type);
+        }
+        if (beforeSeeding) return;
+        foreach (var (type, policy) in group.Policies)
+        {
+            if (type.HasGenericParameters) EnsureOriginalModels();
+            ApplyPolicy(type, policy, false);
+            if (policy.HasConditional && (_conditional.Contains(type) || _independentMetadataTypes.Contains(type)))
+            {
+                KeepOriginalModelSources(type);
+                _conditional.Add(type);
+                ApplyPolicy(type, policy, true);
+            }
+        }
     }
 
     private void ValidateCuts()
@@ -717,7 +813,6 @@ internal sealed class DietAssembly
     internal required PEReader PE;
     internal required bool Copy;
     internal bool IsTargetFramework;
-    internal bool PreserveAll;
     internal bool RegistryRewritten;
 }
 

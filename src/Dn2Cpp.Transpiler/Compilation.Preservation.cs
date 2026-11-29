@@ -8,8 +8,13 @@ internal sealed partial class Compilation
 {
     private readonly IReadOnlyList<string> _projectRoots;
     private readonly IReadOnlyList<string> _linkXmlFiles;
+    private readonly bool _hasEffectiveILDietPreservation;
     private readonly HashSet<string> _linkFeatures;
     private Dictionary<(int Module, TypeDefinitionHandle Type), PreservePolicy> _preservePolicies = new();
+    private PreservationReader _preservationReader = null!;
+    private HashSet<int> _dormantEmbeddedOwners = new();
+    private readonly SortedSet<int> _pendingEmbeddedOwners = new();
+    private readonly HashSet<ClassInfo> _embeddedOwnerShapes = new();
     private readonly HashSet<ClassInfo> _explicitReflectionKeep = new();
     private readonly HashSet<ClassInfo> _activatedConditionalPolicies = new();
     private bool _preservationSeedingActive;
@@ -82,29 +87,117 @@ internal sealed partial class Compilation
 
     private void DiscoverPreservationPolicies()
     {
-        var modules = new List<PreservationModule>();
-        foreach (var module in Modules)
-            modules.Add(new PreservationModule { Index = module.Index, AssemblyName = module.AssemblyName, Reader = module.Reader });
-        _preservePolicies = new PreservationReader(modules, _projectRoots, _linkXmlFiles,
-            _linkFeatures.ToArray()).Read();
-        foreach (var entry in _preservePolicies)
+        var modules = Modules.Select(module => new PreservationModule
         {
-            var policy = entry.Value;
-            if (policy.ConditionalKind != PreserveKind.None
-                || policy.ConditionalFields.Count > 0 || policy.ConditionalMethods.Count > 0
-                || policy.ConditionalProperties.Count > 0 || policy.ConditionalEvents.Count > 0)
-                _conditionalPreserveDefinitions.Add(entry.Key);
+            Index = module.Index, AssemblyName = module.AssemblyName, Reader = module.Reader, PE = module.PE,
+            OriginalPath = OriginalAssemblyPaths[module.Index], IsTargetFramework = module.IsTargetFramework,
+        }).ToList();
+        _preservationReader = new PreservationReader(modules, _projectRoots, _linkXmlFiles, _linkFeatures.ToArray())
+        {
+            EffectiveLinkXmlPath = EffectivePreservationPath(),
+        };
+        _preservePolicies = _preservationReader.Read();
+        _dormantEmbeddedOwners = _preservationReader.EmbeddedOwners();
+        NoteEmbeddedOwnerUse(AppModule.Index);
+        foreach (var (key, policy) in _preservePolicies)
+        {
+            if (policy.HasUnconditional) NoteEmbeddedOwnerUse(key.Module);
+            if (policy.HasConditional) _conditionalPreserveDefinitions.Add(key);
         }
+    }
+
+    private string? EffectivePreservationPath()
+    {
+        if (_hasEffectiveILDietPreservation)
+            return Path.GetFullPath(_linkXmlFiles[0]);
+        // An explicit replay of an ILDiet generation uses the same resolved
+        // selectors as the integrated driver. Other link.xml inputs stay independent.
+        string adjacent = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(Modules[0].Path))!, "preservation.xml");
+        foreach (string path in _linkXmlFiles)
+            if (string.Equals(Path.GetFullPath(path), adjacent, Path.DirectorySeparatorChar == '\\'
+                    ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+                && TryPreservationTypeNames()?.TryGet(AppModule.AssemblyName, out _) == true)
+                return adjacent;
+        return null;
+    }
+
+    private void NoteEmbeddedOwnerUse(int module)
+    {
+        if (_dormantEmbeddedOwners.Count != 0 && _dormantEmbeddedOwners.Remove(module))
+            _pendingEmbeddedOwners.Add(module);
+    }
+
+    private void NoteEmbeddedClassUse(ClassInfo cls)
+    {
+        if (_dormantEmbeddedOwners.Count == 0)
+            return;
+        NoteEmbeddedOwnerUse(cls.Module.Index);
+        if (!cls.ShapeReady || !_embeddedOwnerShapes.Add(cls))
+            return;
+        foreach (var argument in cls.Context.TypeArgs) NoteEmbeddedTypeUse(argument);
+        if (cls.BaseClass is { } parent) NoteEmbeddedClassUse(parent);
+        foreach (var itf in cls.Interfaces) NoteEmbeddedClassUse(itf);
+    }
+
+    private void NoteEmbeddedTypeUse(TypeDesc type)
+    {
+        if (_dormantEmbeddedOwners.Count == 0)
+            return;
+        if (type.Class is { } cls) NoteEmbeddedClassUse(cls);
+        if (type.TemplateModule is { } module) NoteEmbeddedOwnerUse(module.Index);
+        if (type.Element is { } element) NoteEmbeddedTypeUse(element);
+        if (type.GenericArgs is { } arguments)
+            foreach (var argument in arguments) NoteEmbeddedTypeUse(argument);
+        if (type.FunctionSignature is { } function)
+            foreach (var part in function.Types) NoteEmbeddedTypeUse(part);
+    }
+
+    private bool ActivateEmbeddedPreservationPolicies()
+    {
+        if (!_preservationSeedingActive || _pendingEmbeddedOwners.Count == 0)
+            return false;
+        var changed = new HashSet<(int Module, TypeDefinitionHandle Type)>();
+        while (_pendingEmbeddedOwners.Count != 0)
+        {
+            int owner = _pendingEmbeddedOwners.Min;
+            _pendingEmbeddedOwners.Remove(owner);
+            foreach (var (key, policy) in _preservationReader.ReadEmbeddedDescriptor(owner, out _))
+            {
+                if (_preservePolicies.TryGetValue(key, out var previous))
+                    previous.Include(policy);
+                else
+                    _preservePolicies.Add(key, policy);
+                if (policy.HasUnconditional) NoteEmbeddedOwnerUse(key.Module);
+                if (policy.HasConditional && _conditionalPreserveDefinitions.Add(key))
+                    _conditionalPreserveClassCursor = 0;
+                changed.Add(key);
+            }
+        }
+        if (changed.Count == 0)
+            return false;
+        foreach (var cls in Classes.ToList())
+            if (cls.ShapeReady && changed.Contains((cls.Module.Index, cls.Handle)))
+                ApplyPreservationAfterShape(cls);
+        ReachPreservedStrippedGvmCases();
+        return true;
     }
 
     private void SeedPreservedMembers()
     {
         _preservationSeedingActive = true;
+        if (_dormantEmbeddedOwners.Count != 0)
+            foreach (var cls in _contractTypes.Concat(ReferencedTypes))
+                NoteEmbeddedClassUse(cls);
         foreach (var cls in Classes.ToList())
+        {
+            if (_reflectionRoots.Count != 0 && _dormantEmbeddedOwners.Contains(cls.Module.Index)
+                && ReflectionRootMatching(cls) is not null)
+                NoteEmbeddedClassUse(cls);
             if (cls.MembersReady)
                 ApplyPreservation(cls);
             else if (cls.ShapeReady)
                 ApplyPreservationAfterShape(cls);
+        }
     }
 
     private void ApplyPreservation(ClassInfo cls)
@@ -273,7 +366,8 @@ internal sealed partial class Compilation
         {
             var cls = Classes[_conditionalPreserveClassCursor++];
             _conditionalPreserveVisits++;
-            if (!_conditionalPreserveDefinitions.Contains((cls.Module.Index, cls.Handle)))
+            if (!_conditionalPreserveDefinitions.Contains((cls.Module.Index, cls.Handle))
+                || _conditionalPreserveOrdinals.ContainsKey(cls))
                 continue;
             int ordinal = _conditionalPreserveClasses.Count;
             _conditionalPreserveClasses.Add(cls);
@@ -312,6 +406,7 @@ internal sealed partial class Compilation
 
     private void NoteConditionalPreservationUse(ClassInfo cls)
     {
+        NoteEmbeddedClassUse(cls);
         if (_conditionalPreserveOrdinals.TryGetValue(cls, out int ordinal)
             && !_activatedConditionalPolicies.Contains(cls))
         {

@@ -6266,6 +6266,10 @@ internal sealed partial class Compilation
                     continue;
                 var handle = SRME.EntityHandle(insn.Token);
                 NoteMediumOperand(module, handle, m.Context);
+                if (_dormantEmbeddedOwners.Count != 0
+                    && handle.Kind is HandleKind.TypeDefinition or HandleKind.TypeReference or HandleKind.TypeSpecification
+                    && ResolveTypeTokenForScan(module, handle, m.Context) is { } descriptorType)
+                    NoteEmbeddedTypeUse(descriptorType);
                 if (handle.Kind == HandleKind.MethodSpecification && ContainsInvalidInitializers())
                     foreach (var argument in reader.GetMethodSpecification((MethodSpecificationHandle)handle)
                         .DecodeSignature(SigProvider, m.Context))

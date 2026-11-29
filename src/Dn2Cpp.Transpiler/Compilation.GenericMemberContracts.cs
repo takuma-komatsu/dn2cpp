@@ -30,7 +30,10 @@ internal sealed partial class Compilation
     private void NoteTypeContracts(ClassInfo type)
     {
         if (!type.Handle.IsNil && _contractTypes.Add(type))
+        {
+            NoteEmbeddedOwnerUse(type.Module.Index);
             _pendingContractTypes.Enqueue(type);
+        }
     }
 
     private void NoteDeclaringTypeContracts(ClassInfo nested)
@@ -102,6 +105,7 @@ internal sealed partial class Compilation
 
     private void NoteTypeContracts(TypeDesc type)
     {
+        if (type.TemplateModule is { } module) NoteEmbeddedOwnerUse(module.Index);
         if (type.Class is { } cls)
             NoteTypeContracts(cls);
         else if (type.FunctionSignature is { } function)

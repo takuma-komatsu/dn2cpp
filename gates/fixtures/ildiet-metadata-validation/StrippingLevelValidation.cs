@@ -415,6 +415,25 @@ static partial class StrippingLevelValidation
         Method(am.Types.Single(t => t.Name == "<Module>"), ".cctor", am.ImportReference(voidType));
         Method(program, ".cctor", am.ImportReference(voidType));
         var writer = new WriterParameters { Timestamp = 0, DeterministicMvid = true };
+        if (retainedEquality)
+        {
+            // Only Medium retains Used.Signature and reaches the descriptor's owner.
+            const string name = "Microsoft.DescriptorOwner";
+            using var owner = AssemblyDefinition.CreateAssembly(new AssemblyNameDefinition(name, new Version(1, 0)),
+                name, ModuleKind.Dll);
+            var module = owner.MainModule;
+            var token = new TypeDefinition("MediumFixture", "DescriptorOwner", TypeAttributes.Public, module.ImportReference(obj));
+            module.Types.Add(token);
+            signature.Body.Instructions.Insert(0, Instruction.Create(OpCodes.Ldtoken, lm.ImportReference(token)));
+            signature.Body.Instructions.Insert(1, Instruction.Create(OpCodes.Pop));
+            Method(Type("EmbeddedOnly"), "Marker", voidType);
+            module.Resources.Add(new EmbeddedResource("ILLink.Descriptors.xml", ManifestResourceAttributes.Private, """
+                <linker><assembly fullname="MediumLib">
+                  <type fullname="MediumFixture.EmbeddedOnly"><method name="Marker" /></type>
+                </assembly></linker>
+                """u8.ToArray()));
+            owner.Write(Path.Combine(directory, name + ".dll"), writer);
+        }
         core.Write(Path.Combine(directory, "System.Private.CoreLib.dll"), writer);
         library.Write(Path.Combine(directory, "MediumLib.dll"), writer);
         app.Write(Path.Combine(directory, "MediumApp.dll"), writer);
@@ -760,6 +779,9 @@ static partial class StrippingLevelValidation
         var compilationType = assembly.GetType("Dn2Cpp.Compilation", throwOnError: true)!;
         string[] paths = { Path.Combine(directory, "MediumApp.dll"), Path.Combine(directory, "MediumLib.dll"),
             Path.Combine(directory, "System.Private.CoreLib.dll") };
+        string descriptorOwner = Path.Combine(directory, "Microsoft.DescriptorOwner.dll");
+        bool hasDescriptorOwner = File.Exists(descriptorOwner);
+        if (hasDescriptorOwner) paths = [.. paths, descriptorOwner];
         object compilation;
         try { compilation = compilationType.GetMethod("Create", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, new[] { paths, options })!; }
         catch (System.Reflection.TargetInvocationException e) when (e.InnerException is not null) { throw e.InnerException; }
@@ -768,6 +790,8 @@ static partial class StrippingLevelValidation
         var reachable = ((IEnumerable)Read(compilation, "Reachable")).Cast<object>().ToArray();
         string Owner(object method) => (string)Read(Read(method, "DeclaringClass"), "FullName");
         bool Body(string type, string method) => reachable.Any(m => Owner(m) == type && (string)Read(m, "Name") == method);
+        Require(Body("MediumFixture.EmbeddedOnly", "Marker") == (hasDescriptorOwner && medium),
+            "cross-assembly descriptor did not follow its owner's reachability");
         Require(Body("MediumFixture.Used", ".ctor") == medium, "core lost private constructor policy");
         Require(Body("MediumFixture.PreservedOnly", ".ctor") == medium && Body("MediumFixture.PreservedOnly", "Marker") == medium,
             "core field-only preservation did not activate type-wide policy");

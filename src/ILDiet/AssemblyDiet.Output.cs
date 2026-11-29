@@ -220,16 +220,37 @@ internal sealed partial class AssemblyDiet
     private string EffectivePreservation()
     {
         var text = new StringBuilder("<linker>\n");
+        WritePreservationPolicies(text, _exportPolicyTypes, _preservationReader.PreservedAssemblies, embedded: false);
+        foreach (var (owner, group) in _embeddedPolicies)
+        {
+            text.Append("  <embedded owner=\"").Append(Xml(_assemblies[owner].Assembly.Name.Name)).Append('"');
+            if (group.Diagnostics?.Error is { } error) text.Append(" error=\"").Append(Xml(error)).Append('"');
+            text.Append(">\n");
+            if (group.Diagnostics is { } diagnostics)
+                foreach (string warning in diagnostics.Warnings)
+                    text.Append("    <warning message=\"").Append(Xml(warning)).Append("\" />\n");
+            WritePreservationPolicies(text, group.Policies, group.WholeAssemblies, embedded: true);
+            text.Append("  </embedded>\n");
+        }
+        if (_fallback != "none" && (_pendingEmbeddedOwners.Count != 0 || _dormantEmbeddedOwners.Count != 0))
+            text.Append("  <embedded fallback=\"true\" />\n");
+        return text.Append("</linker>\n").ToString();
+    }
+
+    private void WritePreservationPolicies(StringBuilder text, Dictionary<TypeDefinition, PreservePolicy> policies,
+        HashSet<int> wholeAssemblies, bool embedded)
+    {
         foreach (var assembly in _assemblies)
         {
-            if (assembly.PreserveAll)
+            if (wholeAssemblies.Contains(assembly.Index))
             {
                 text.Append("  <assembly fullname=\"").Append(Xml(assembly.Assembly.Name.Name))
                     .Append("\" preserve=\"all\" />\n");
                 continue;
             }
+            var reader = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(assembly.PE);
             var types = new StringBuilder();
-            foreach (var pair in _exportPolicyTypes.Where(p => p.Key.Module == assembly.Assembly.MainModule)
+            foreach (var pair in policies.Where(p => p.Key.Module == assembly.Assembly.MainModule)
                          .OrderBy(p => p.Key.MetadataToken.ToInt32()))
             {
                 var type = pair.Key;
@@ -245,6 +266,12 @@ internal sealed partial class AssemblyDiet
                     var selectedProperties = conditional ? policy.ConditionalProperties : policy.Properties;
                     var selectedEvents = conditional ? policy.ConditionalEvents : policy.Events;
                     var members = new StringBuilder();
+                    void WriteMember(IMemberDefinition member, string tag, string signature, string? accessors = null)
+                    {
+                        string? definition = embedded ? PreservationReader.EffectiveMemberDefinition(reader,
+                            SRME.EntityHandle(member.MetadataToken.ToInt32()), member.Name) : null;
+                        Member(members, tag, signature, accessors, definition);
+                    }
                     bool KeptMethod(MethodDefinition? method) => method is not null
                         && ((kind & PreserveKind.Methods) != 0
                             || ((kind & PreserveKind.DefaultConstructor) != 0 && IsRuntimeInstanceCtor(method)
@@ -252,12 +279,12 @@ internal sealed partial class AssemblyDiet
                             || selectedMethods.Contains(SRME.MethodDefinitionHandle((int)method.MetadataToken.RID)));
                     foreach (var method in type.Methods)
                         if (KeptMethod(method))
-                            Member(members, "method", SignatureType(method.ReturnType) + " " + method.Name
+                            WriteMember(method, "method", SignatureType(method.ReturnType) + " " + method.Name
                                 + "(" + string.Join(",", method.Parameters.Select(p => SignatureType(p.ParameterType))) + ")");
                     foreach (var field in type.Fields)
                         if ((kind & PreserveKind.Fields) != 0
                             || selectedFields.Contains(SRME.FieldDefinitionHandle((int)field.MetadataToken.RID)))
-                            Member(members, "field", SignatureType(field.FieldType) + " " + field.Name);
+                            WriteMember(field, "field", SignatureType(field.FieldType) + " " + field.Name);
                     foreach (var property in type.Properties)
                         if (selectedProperties.Contains(SRME.PropertyDefinitionHandle((int)property.MetadataToken.RID)))
                         {
@@ -272,11 +299,11 @@ internal sealed partial class AssemblyDiet
                             else throw new InvalidOperationException("Preserved property selects no accessor: " + property.FullName);
                             // A missing accessor selector preserves the row without
                             // inventing executable preservation for the other side.
-                            Member(members, "property", SignatureType(property.PropertyType) + " " + property.Name, accessors);
+                            WriteMember(property, "property", SignatureType(property.PropertyType) + " " + property.Name, accessors);
                         }
                     foreach (var item in type.Events)
                         if (selectedEvents.Contains(SRME.EventDefinitionHandle((int)item.MetadataToken.RID)))
-                            Member(members, "event", SignatureType(item.EventType) + " " + item.Name);
+                            WriteMember(item, "event", SignatureType(item.EventType) + " " + item.Name);
                     if (kind == PreserveKind.None && members.Length == 0) continue;
                     types.Append("    <type fullname=\"").Append(Xml(type.FullName.Replace('/', '+')))
                         .Append("\" preserve=\"nothing\"");
@@ -288,7 +315,6 @@ internal sealed partial class AssemblyDiet
             text.Append("  <assembly fullname=\"").Append(Xml(assembly.Assembly.Name.Name))
                 .Append("\" preserve=\"nothing\">\n").Append(types).Append("  </assembly>\n");
         }
-        return text.Append("</linker>\n").ToString();
     }
 
     private static string SignatureType(TypeReference type) => type switch
@@ -307,10 +333,11 @@ internal sealed partial class AssemblyDiet
         _ => type.FullName.Replace('/', '+'),
     };
 
-    private static void Member(StringBuilder text, string kind, string signature, string? accessors = null)
+    private static void Member(StringBuilder text, string kind, string signature, string? accessors, string? definition)
     {
         text.Append("      <").Append(kind).Append(" signature=\"").Append(Xml(signature)).Append('"');
         if (accessors is not null) text.Append(" accessors=\"").Append(accessors).Append('"');
+        if (definition is not null) text.Append(" definition=\"").Append(Xml(definition)).Append('"');
         text.Append(" />\n");
     }
 

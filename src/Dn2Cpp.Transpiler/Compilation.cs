@@ -546,6 +546,7 @@ internal sealed partial class Compilation
         ConfigureReflectionMetadata(options.ReflectionMetadataFormats);
         _projectRoots = options.ProjectRoots;
         _linkXmlFiles = options.LinkXmlFiles;
+        _hasEffectiveILDietPreservation = options.ILDietAssemblyModes.Count != 0;
         _cutMethodsValidated = options.CutMethodsValidated;
         _linkFeatures = new HashSet<string>(options.LinkFeatures, StringComparer.Ordinal);
         _noManifestResources = new HashSet<string>(
@@ -1030,6 +1031,9 @@ internal sealed partial class Compilation
     {
         switch (type.Kind)
         {
+            case TypeKind.Template:
+                NoteEmbeddedOwnerUse(type.TemplateModule!.Index);
+                break;
             case TypeKind.Class:
                 if (keepSeed)
                     NoteReferencedType(type.Class!);
@@ -6057,6 +6061,8 @@ internal sealed partial class Compilation
             if (ReachPendingBackendDemands())
                 progress = true;
             if (ApplyPendingMemberContracts())
+                progress = true;
+            if (ActivateEmbeddedPreservationPolicies())
                 progress = true;
             if (ActivateConditionalPreservationPolicies())
                 progress = true;

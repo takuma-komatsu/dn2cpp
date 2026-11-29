@@ -163,6 +163,19 @@ internal static class TargetFrameworkAssets
             || FileVersion(reader, definition) is { } version && version == asset.String("fileVersion");
     }
 
+    // Flat deployments can omit the pack catalogue. These framework identities
+    // ship preservation rules for their runtime implementation.
+    internal static bool IsRuntimeDescriptorAssembly(string name, MetadataReader reader, AssemblyDefinition identity)
+    {
+        ulong expected = name switch
+        {
+            "System.Linq" or "Microsoft.CSharp" => 0xb03f5f7f11d50a3aUL,
+            "Microsoft.Extensions.Caching.Abstractions" => 0xadb9793829ddae60UL,
+            _ => 0,
+        };
+        return expected != 0 && identity.Culture.IsNil && PublicKeyToken(reader, identity) == expected;
+    }
+
     internal static ulong PublicKeyToken(MetadataReader reader, AssemblyDefinition definition)
     {
         byte[] key = reader.GetBlobBytes(definition.PublicKey);

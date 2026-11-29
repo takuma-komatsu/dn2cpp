@@ -11,7 +11,11 @@
   <ItemGroup>
     <Compile Remove="accessorless-indexer/**/*.cs" />
     <Compile Include="../../../src/Dn2Cpp.Transpiler/ILDietRootPolicy.cs" Link="ILDietRootPolicy.cs" />
+    <Compile Include="../../../src/Dn2Cpp.Transpiler/RawTypeIdentity.cs" Link="RawTypeIdentity.cs" />
+    <Compile Include="../../../src/Dn2Cpp.Transpiler/TargetFrameworkAssets.cs" Link="TargetFrameworkAssets.cs" />
     <Compile Include="../../../src/Dn2Cpp.Transpiler/PreservationReader.cs" Link="PreservationReader.cs" />
+    <Compile Include="../../../src/Dn2Cpp.Transpiler/PreservationReader.EmbeddedDescriptors.cs" Link="PreservationReader.EmbeddedDescriptors.cs" />
+    <Compile Include="../../../src/Dn2Cpp.Transpiler/RawAssemblyTypeResolver.cs" Link="RawAssemblyTypeResolver.cs" />
     <Compile Include="../../../src/Dn2Cpp.Transpiler/ReflectionApis.cs" Link="ReflectionApis.cs" />
   </ItemGroup>
 </Project>
