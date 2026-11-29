@@ -62,6 +62,7 @@ internal sealed class Module
     public required string AssemblyName;
     public required string Path;
     public bool IsTargetFramework;
+    public bool IsILDietRewritten;
     /// <summary>The compilation this module belongs to; a <see cref="ClassInfo"/> reaches it
     /// through here to decode its own members on demand. A field rather than a static for the
     /// same reason <see cref="TemplateDescs"/> is: the transpiler builds more than one
@@ -608,7 +609,8 @@ internal sealed partial class Compilation
                      ? assemblyPaths : loadSet.Paths)
             // ILDiet validates the original assembly identities and order before
             // substitution; the flat generation directory grants no provenance.
-            LoadModule(path, loadSet.TargetFrameworkIndexes.Contains(Modules.Count));
+            LoadModule(path, loadSet.TargetFrameworkIndexes.Contains(Modules.Count),
+                _hasEffectiveILDietPreservation && options.ILDietAssemblyModes[Modules.Count].Mode == "rewritten");
         // Runs after EVERY load path above (explicit -r, the auto-ref closure, the
         // injected default refs): a --no-manifest-resources naming an injected shim
         // or a closure-loaded BCL assembly is legitimate, so the name set to
@@ -861,7 +863,7 @@ internal sealed partial class Compilation
     /// became large-object garbage at exactly the moment the heap is otherwise empty.
     /// <c>AsImmutableArray</c> hands over the array the read just produced, which
     /// nothing else references.</para></summary>
-    private Module LoadModule(string path, bool isTargetFramework)
+    private Module LoadModule(string path, bool isTargetFramework, bool isILDietRewritten)
     {
         var pe = new PEReader(ImmutableCollectionsMarshal.AsImmutableArray(File.ReadAllBytes(path)));
         var reader = pe.GetMetadataReader();
@@ -873,6 +875,7 @@ internal sealed partial class Compilation
             AssemblyName = reader.GetString(reader.GetAssemblyDefinition().Name),
             Path = path,
             IsTargetFramework = isTargetFramework,
+            IsILDietRewritten = isILDietRewritten,
             Owner = this,
         };
         Modules.Add(module);

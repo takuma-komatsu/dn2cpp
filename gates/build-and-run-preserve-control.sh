@@ -665,6 +665,9 @@ done
 
 echo "== Basic High/Medium retention and inert initializers =="
 build_gate_proj gates/fixtures/ildiet-metadata-validation/MetadataValidation.csproj
+gate_python gates/fixtures/ildiet-metadata-validation/framework_token_admission.py \
+    "gates/fixtures/ildiet-metadata-validation/bin/$CONFIG/$TFM/MetadataValidation.dll" \
+    "$CLI_DLL" "$installed_corelib" "artifacts/stripping-level-tests-$CONFIG/framework-token-constructors"
 stripping_profile_args=()
 stripping_modes=full
 if preserve_full; then

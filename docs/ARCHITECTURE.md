@@ -186,6 +186,14 @@ Medium queue. `--reflection-root` remains a metadata-only request under both
 levels; it needs an independent static or executable preservation edge to admit
 bodies. Runtime-only targets still require explicit preservation.
 
+In Low and Medium, a live type token in application or library IL can also
+retain the public parameterless constructor of the concrete framework class
+it names, with a callable reflection row. This covers a closed generic type
+passed through opaque library storage. Open types, framework-internal tokens
+and mere signature references do not trigger this rule. The rule does not
+recurse through type arguments or members, and does not add late demands to
+framework assemblies rewritten by ILDiet.
+
 The transpiler reaches Medium-only bodies like any other body. Medium retention
 schedules no initializer at startup: the startup pass runs the same module
 initializers under both levels, and every other initializer runs at its first

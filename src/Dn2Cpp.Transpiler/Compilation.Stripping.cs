@@ -293,6 +293,21 @@ internal sealed partial class Compilation
         }
     }
 
+    private void RetainFrameworkTokenConstructor(Module source, TypeDesc? type)
+    {
+        // A Type passed through opaque library storage can later construct the
+        // concrete class named here. A rewritten framework image cannot supply
+        // bodies from this late demand unless ILDiet independently retained them.
+        if (!_strippingLevel.UsesTypeWideRetention() || source.IsTargetFramework
+            || type is not { Kind: TypeKind.Class, Class: { } owner }
+            || !owner.Module.IsTargetFramework || owner.Module.IsILDietRewritten
+            || ContainsGenericVar(owner) || ContainsCanonPlaceholder(owner)
+            || EnsureShape(owner) is not { IsAbstract: false, IsInterface: false,
+                IsValueType: false, IsDelegate: false, IntrinsicCppName: null })
+            return;
+        ReachAccessedMembers(owner, System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicParameterlessConstructor);
+    }
+
     private void SeedLowInputTypes()
     {
         if (_strippingLevel != StrippingLevel.Low || AppModule.IsTargetFramework)

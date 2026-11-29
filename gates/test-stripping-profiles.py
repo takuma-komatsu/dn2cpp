@@ -58,6 +58,7 @@ check(section_start < preserve.index("    exit 0", section_start), "basic Medium
 stubs = r'''
 set -euo pipefail
 CONFIG=Debug TFM=net11.0 ILD_DLL=ildiet CLI_BIN=cli CLI_DLL=cli/dn2cpp.dll EXE_EXT= _CG_CORELIB=corelib
+installed_corelib=installed-corelib.dll
 build_gate_proj() { :; }
 gate_python() { printf 'DRIVER:%s:%s\n' "$DN2CPP_PRESERVE_CONTROL_FULL" "$*"; }
 compile_console() { printf 'NATIVE:%s\n' "$1"; mkdir -p "$1"; }
@@ -76,11 +77,13 @@ with tempfile.TemporaryDirectory(prefix="dn2cpp-stripping-profile-test-") as tem
         check(set(actual) == expected and len(actual) == len(expected), (value, actual, expected))
         commands = [line.split(":", 2)[1:] for line in result.stdout.splitlines() if line.startswith("DRIVER:")]
         drivers = [(mode, Path(args.split()[0]).name) for mode, args in commands]
-        expected_drivers = [(value, "check-stripping.py")]
+        expected_drivers = [(value, "framework_token_admission.py"), (value, "check-stripping.py")]
         if value == "1":
             expected_drivers.append(("0", "check-graph.py"))
         check(drivers == expected_drivers, (value, commands))
-        check(("--representative" in commands[0][1].split()) == (value == "0"), commands)
+        check(commands[0][1].split()[-2:] == ["installed-corelib.dll",
+              "artifacts/stripping-level-tests-Debug/framework-token-constructors"], commands)
+        check(("--representative" in commands[1][1].split()) == (value == "0"), commands)
 
 premerge = (GATES / "pre-merge.sh").read_text(encoding="utf-8")
 force_start = premerge.index("# Full matrices are explicit development checks,")
