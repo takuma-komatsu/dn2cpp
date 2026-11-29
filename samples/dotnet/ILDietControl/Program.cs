@@ -134,7 +134,7 @@ internal static class Program
         Report("ordinary field", () => new OrdinaryFieldView().Read(customer));
         Report("mixed field", () => view.ReadMixed(
             Environment.GetEnvironmentVariable("DN2CPP_READ_UNPROVED_FIELD") == "1", customer));
-        unprovedField = typeof(UnprovedFieldCustomer);
+        StoreUnprovedField(typeof(UnprovedFieldCustomer));
         if (Environment.GetEnvironmentVariable("DN2CPP_READ_UNPROVED_FIELD") == "1")
             Report("unproved annotated field", () => ReadUnprovedField(new UnprovedFieldCustomer()));
 
@@ -159,6 +159,9 @@ internal static class Program
             BindingFlags.Public | BindingFlags.Instance | BindingFlags.InvokeMethod, null, new MethodLookupOwner(), null));
         GC.KeepAlive(new UnrelatedTypeContractTarget());
         DynamicDependencySubset.Run();
+        if (Environment.GetEnvironmentVariable("DN2CPP_BEFORE_TYPE_STORAGE_CONTRACTS") == "1")
+            return;
+        Report("type storage contracts", TypeStorageContracts.Run);
     }
 
     private static object? ReadSize(ITypeContract target) =>
@@ -192,6 +195,7 @@ internal static class Program
 
     [DynamicallyAccessedMembers(MemberTypes.PublicProperties)]
     private static Type unprovedField = null!;
+    private static void StoreUnprovedField(Type type) => unprovedField = type;
     private static object? ReadUnprovedField(object target) =>
         unprovedField.InvokeMember("FieldRetentionWitness", BindingFlags.GetProperty, null, target, null);
 

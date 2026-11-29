@@ -433,7 +433,7 @@ fi
 echo "== IL dispatch, initialization, layout and type-token reflection construction retain .NET behavior after stripping =="
 DIET_LIB="samples/dotnet/ILDietControlLib/bin/$CONFIG/$TFM/ILDietControlLib.dll"
 gate_extra_asserts() {
-    local out="$1" native before prefix
+    local out="$1" native before prefix axis capture
     native="${out:-${_CG_OUT:-artifacts/preserve-control-observations}}/check-native-3.stdout"
     gate_capture_ok "${native%.stdout}" run_bounded "$out/ILDietControl$EXE_EXT" || return $?
     before="${out:-${_CG_OUT:-artifacts/preserve-control-observations}}/check-before-4.stdout"
@@ -512,7 +512,7 @@ gate_extra_asserts() {
         END { exit !(annotated == 1 && condition == 1 && ordinary == 1 && unchanged == 1 && unproved == 1 && uncertain == 1 && mixed == 1 && conservative == 1) }
     ' "$field_report" || { echo 'FAIL: annotated and ordinary field diagnostics did not distinguish storage contracts' >&2; return 1; }
     if grep -Eq '^// .*UnprovedFieldCustomer::get_FieldRetentionWitness( |$)' "$out"/generated*.cpp; then
-        echo 'FAIL: merely storing a type in an annotated field retained a body' >&2
+        echo 'FAIL: storing an unknown Type parameter retained a body' >&2
         return 1
     fi
     DN2CPP_READ_UNPROVED_FIELD=1 gate_capture_ok "$out/unproved-field.native" run_bounded "$out/ILDietControl$EXE_EXT"
@@ -550,10 +550,27 @@ gate_extra_asserts() {
     before="$out/dynamic-dependency-before.native"
     (
         unset DN2CPP_DYNAMIC_DEPENDENCY_METHOD
-        gate_capture_ok "$before" run_bounded "$out/ILDietControl$EXE_EXT"
+        DN2CPP_BEFORE_TYPE_STORAGE_CONTRACTS=1 gate_capture_ok "$before" run_bounded "$out/ILDietControl$EXE_EXT"
     )
     gate_output select "$native" "$out/dynamic-dependency-prefix.stdout" --before 'dynamic dependency=10/11/13/17/19/23' --policy crlf
     gate_output compare "$out/dynamic-dependency-prefix.stdout" "$before.stdout"
+    for axis in native oracle; do
+        capture="$out/$axis.stdout"
+        before="$out/type-storage-before.$axis"
+        if [ "$axis" = native ]; then
+            DN2CPP_BEFORE_TYPE_STORAGE_CONTRACTS=1 gate_capture_ok "$before" run_bounded "$out/ILDietControl$EXE_EXT" || return $?
+        else
+            DN2CPP_BEFORE_TYPE_STORAGE_CONTRACTS=1 gate_capture_ok "$before" run_bounded dotnet "$_CG_APP" || return $?
+        fi
+        gate_output select "$capture" "$out/type-storage-prefix.$axis.stdout" \
+            --before 'type storage contracts=11/13/17/19/23/29/31/37/41' --policy crlf || return $?
+        gate_output compare "$out/type-storage-prefix.$axis.stdout" "$before.stdout" || return $?
+        gate_output byte-witness "$capture" --count 1 --policy crlf 'type storage contracts=11/13/17/19/23/29/31/37/41' || return $?
+    done
+    if grep -Eq '^// .*Explicit(Getter|Setter|Field)Target::\.ctor( |$)' "$out"/generated*.cpp "$out"/generated.h; then
+        echo 'FAIL: a property annotation overrode the explicit accessor or backing-field mask' >&2
+        return 1
+    fi
     if [ "$(grep -hEo 'DynamicDependencySubset_Read_m[0-9]+' "$out"/generated*.cpp "$out"/generated.h | sort -u | wc -l)" -ne 1 ]; then
         echo 'FAIL: DynamicDependency did not retain exactly the selected Read overload' >&2
         return 1
