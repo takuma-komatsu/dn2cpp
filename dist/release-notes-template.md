@@ -6,10 +6,11 @@
 
 ## 前回リリース（@@PREV_VERSION@@）からの変更
 
-- Godot フォークのエクスポートプリセットに Compress Metadata（メタデータ圧縮）オプションを追加し、デフォルトで有効化しました（[godot-dn2cpp PR #16](https://github.com/takuma-komatsu/godot-dn2cpp/pull/16)）
-- [PR #129](https://github.com/takuma-komatsu/dn2cpp/pull/129) で、リフレクションメタデータの圧縮（packed 形式）に対応し、バイナリサイズを削減しました。到達可能な typeof の対象を自動判定で非圧縮（native 形式）として維持するほか、NoCompressMetadata 属性や CLI オプション（`--reflection-metadata <type>=native|packed`、`--no-metadata-compression`）による型ごとの保存形式の制御をサポートしました
+- **Ubuntu 24.04 LTS（x86_64）向けエディタ**を初めて配布します。
+- エクスポート設定を拡充しました。ストリップレベルを選択でき、Web では初期メモリを指定できます。
+- **.NET 11** に対応し、標準ライブラリとリフレクションの互換性を改善しました。
 
-全コミットは <https://github.com/takuma-komatsu/dn2cpp/compare/2bba0475a7ad27d598a17419851b2469885f69b8...@@DOCS_REF@@> を参照してください。
+全コミットは <https://github.com/takuma-komatsu/dn2cpp/compare/8b5d5667edb3a6f5ffe0b039bed5836e5a92fd30...@@DOCS_REF@@> を参照してください。
 
 ## ダウンロード
 
