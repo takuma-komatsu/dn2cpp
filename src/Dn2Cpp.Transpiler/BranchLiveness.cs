@@ -117,6 +117,7 @@ internal sealed partial class BranchLiveness
         // brfalse when false.
         Dictionary<int, bool>? verdicts = null;
         List<(int Start, int Branch)>? windows = null; // instruction INDICES
+        HashSet<int>? targets = null;
         var binder = CoreLibBinderTrace.ClassifyGuardCaller(method, body);
         for (int i = 0; i + 1 < insns.Count; i++)
         {
@@ -135,7 +136,10 @@ internal sealed partial class BranchLiveness
             }
             if (foldedConst(insns[i].Token) is bool c)
             {
-                (verdicts ??= new())[insns[i + 1].Offset] = isTrue == c;
+                // Another edge into the conditional can supply a different operand.
+                targets ??= NonFallthroughEntries(insns, body);
+                if (!targets.Contains(insns[i + 1].Offset))
+                    (verdicts ??= new())[insns[i + 1].Offset] = isTrue == c;
                 continue;
             }
             // Type-identity window. Cheapest test outermost: opcode shape (free), then the
@@ -170,7 +174,7 @@ internal sealed partial class BranchLiveness
         HashSet<int>? windowBranches = null;
         if (windows is not null)
         {
-            var targets = NonFallthroughEntries(insns, body);
+            targets ??= NonFallthroughEntries(insns, body);
             foreach (var (start, branch) in windows)
             {
                 bool enteredMidWindow = false;

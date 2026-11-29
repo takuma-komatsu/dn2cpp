@@ -1278,7 +1278,7 @@ internal sealed partial class Compilation
             || CoreIntrinsics.IsGuardedVectorAs(target)
             || CoreIntrinsics.IsVectorManagedForwarder(target)
             || CoreIntrinsics.IsMemberNotFoundExceptionFactory(target)
-            || target.Rva != 0 && cls.IntrinsicCppName is null)
+            || target.FeatureGuardValue is not null || target.Rva != 0 && cls.IntrinsicCppName is null)
             Reach(target);
         if (target.IsVirtual && !target.IsStatic && (CarriesReflectedSlots(cls) || CoreIntrinsics.IsNullableTypeQueryBase(target)
             || CoreIntrinsics.IsModuleAttributeDataSlot(target) || CoreIntrinsics.IsAttributeArgumentsSlot(target)

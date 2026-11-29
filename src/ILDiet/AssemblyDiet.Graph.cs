@@ -484,6 +484,12 @@ internal sealed partial class AssemblyDiet
             ApplyExecutableAttributeDelta(method);
             MarkDynamicDependencies(method);
             if (!method.HasBody) return;
+            if (_dynamicCodeGuards.Contains(method))
+            {
+                // Preserve the physical operands of the original IL. The native getter returns false.
+                KeepCutMethod(method);
+                return;
+            }
             var body = OriginalBodyDeps(method);
             PrepareExecutableBody(method, body);
             ApplyBodyDeps(method, body);

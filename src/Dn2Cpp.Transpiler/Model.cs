@@ -438,6 +438,7 @@ internal sealed class MethodInfo
     public required string Name;
     public required MethodDefinitionHandle Handle;
     public Module Module = null!; // owning assembly (for token resolution)
+    public bool? FeatureGuardValue => Handle.IsNil ? null : Module.FeatureGuardValue(Handle);
 
     /// <summary>The decoded parameter and return types — decoded on the first read, not at
     /// construction. Decoding a signature is the most expensive thing the model does, and it

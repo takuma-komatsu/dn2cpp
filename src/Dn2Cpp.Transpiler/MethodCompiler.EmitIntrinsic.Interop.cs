@@ -1886,13 +1886,16 @@ internal sealed partial class MethodCompiler
     /// from both reachability and emission by <see cref="BranchLiveness"/>.</summary>
     private bool TryEmitConstFoldedGetter(MethodInfo callee)
     {
-        if (CoreIntrinsics.ConstFoldedGetter(callee.DeclaringClass.FullName, callee.Name) is bool value)
+        if (CoreIntrinsics.ConstFoldedGetterValue(callee) is bool value)
         {
-            Push(StackKind.I4, "int32_t", value ? "1" : "0");
+            EmitFoldedBoolean(value);
             return true;
         }
         return false;
     }
+
+    private void EmitFoldedBoolean(bool value) =>
+        Push(StackKind.I4, "int32_t", value ? "1" : "0");
 
     /// <summary>Const-folded string-returning calls (the oracle and the reasoning are on
     /// <see cref="CoreIntrinsics.ConstFoldedStringCall"/>): the arguments are discarded and

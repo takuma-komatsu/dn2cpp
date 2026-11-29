@@ -38,6 +38,12 @@ internal sealed partial class Compilation
         ValidateSimdAlignmentBody(m);
         CoreIntrinsics.ValidateConcreteVectorReduction(m);
         CoreIntrinsics.ValidateVectorAsCallable(m);
+        // Reflection and explicit roots can reach the getter without a direct call.
+        if (m.FeatureGuardValue is not null)
+        {
+            NoteInterceptFtnTarget(m);
+            return;
+        }
         if (CoreIntrinsics.IsVectorManagedForwarder(m)) _intrinsicTypeTranspiled.Add(m);
         if (CoreIntrinsics.IsGuardedVectorAs(m))
         {

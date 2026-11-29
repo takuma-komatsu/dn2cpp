@@ -53,6 +53,7 @@ internal sealed partial class AssemblyDiet : IDisposable
     private readonly Dictionary<ModuleDefinition, ReflectionSummarizer> _summarizers = new();
     private readonly Dictionary<ModuleDefinition, DietAssembly> _byModule = new();
     private readonly HashSet<MethodDefinition> _cutMethods = new();
+    private readonly HashSet<MethodDefinition> _dynamicCodeGuards = new();
     private readonly Dictionary<Mono.Cecil.MemberReference, IMemberDefinition?> _resolved = new();
     private readonly HashSet<ModuleDefinition> _traversedCopies = new();
     private bool _cutsValidated = true;
@@ -173,6 +174,8 @@ internal sealed partial class AssemblyDiet : IDisposable
             };
             _assemblies.Add(item);
             _byModule.Add(definition.MainModule, item);
+            foreach (var getter in FeatureGuardMetadata.DynamicCodeGetters(reader))
+                _dynamicCodeGuards.Add((MethodDefinition)definition.MainModule.LookupToken(MetadataTokens.GetToken(getter)));
             _resolver.Add(definition);
         }
         foreach (string name in _request.SkipAssemblies)
