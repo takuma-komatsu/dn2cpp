@@ -3109,7 +3109,7 @@ internal static partial class CoreIntrinsics
     /// the call site pushes the constant, so the edge must not exist.</summary>
     public static readonly MethodDefIntercept MdConstFoldedGetter = new(
         InterceptCutKind.Cut, InterceptEmitArm.ConstFoldedGetter,
-        extra: static mi => ConstFoldedGetter(mi.DeclaringClass.FullName, mi.Name) is not null);
+        extra: static mi => ConstFoldedGetterValue(mi) is not null);
 
     /// <summary>Const-folded string-returning calls
     /// (<see cref="ConstFoldedStringCall"/>): the call site pushes the constant, so the

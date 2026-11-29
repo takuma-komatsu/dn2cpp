@@ -475,6 +475,15 @@ trimmed. Reading the attribute as metadata does not activate the dependency.
 Unresolved targets issue diagnostics without adding roots;
 framework annotations are outside this contract.
 
+A static, getter-only `bool` property without index parameters folds to
+`false` when annotated with `[FeatureGuard(typeof(RequiresDynamicCodeAttribute))]`.
+A `FeatureSwitchDefinitionAttribute` on the same property gives the named
+switch precedence, so the getter keeps its implementation.
+The annotation and its type argument match by namespace and name, including
+compatibility definitions in libraries. Reachability and C++ emission use the
+same verdict when a call to the getter directly controls a branch, including
+calls across assemblies.
+
 The input assembly and reachable libraries outside the target framework activate
 their `ILLink.Descriptors.xml` manifest resource. Its direct type and namespace
 selectors refer to the containing assembly. An explicit assembly selector matches

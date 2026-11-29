@@ -2,6 +2,7 @@ extern alias metadataAlias;
 
 using System;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 
 namespace MultiAssembly
 {
@@ -261,6 +262,10 @@ namespace MultiAssembly
             if (args.Length != 0 && args[0] == "before-closed-types")
                 return 0;
             AssemblyScopeSubset.RunClosedGenerics();
+            int expected = RuntimeFeature.IsDynamicCodeSupported ? 43 : 17;
+            int appValue = MiniBcl.FeatureGuards.CanGenerateCode ? MiniBcl.FeatureGuards.GenerateValue(42) : 17;
+            Console.WriteLine("feature-guard=" + (appValue == expected) + "/"
+                + (MiniBcl.FeatureGuards.LibraryValue() == expected) + "/" + MiniBcl.FeatureGuards.CanInspectMembers);
 
             return 0;
         }

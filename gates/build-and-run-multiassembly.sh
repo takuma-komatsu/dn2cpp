@@ -15,6 +15,7 @@
 # explicit storage selectors, even when assemblies declare the same full name.
 # Attribute storage policies resolve external ancestry and assembly scopes without
 # adding retention roots, including when ILDiet removes unreachable code.
+# Dynamic-code feature guards prune calls within the library and across assemblies.
 # Same-name application and library types keep the defining assembly in calls,
 # layouts, array elements and reflected signatures.
 source "$(dirname "$0")/_common.sh"
@@ -63,6 +64,7 @@ oracle_out=artifacts/multiasm-oracle
 gate_capture_ok "$oracle_out/full" run_bounded dotnet "$app"
 gate_capture_ok "$oracle_out/before-type-scope" run_bounded dotnet "$app" before-type-scope
 gate_capture_ok "$oracle_out/before-closed-types" run_bounded dotnet "$app" before-closed-types
+gate_output witness "$oracle_out/full.stdout" 'feature-guard=True/True/True' --policy crlf
 for scope_line in 'assembly-type-scope-begin' 'bodies=application/library' \
     'layouts=17/29/9000000000' 'tests=True/False/False/True/True/False' \
     'signature=True/True/True/True' 'scope-overloads=18/31/20/33' \
@@ -127,6 +129,10 @@ policy_layout() {
     fi
 }
 for out in artifacts/multiasm artifacts/multiasm-inference; do
+    if grep -Eqw 'FeatureGuards_GenerateValue_m[0-9]+' "$out"/generated*.cpp "$out/generated.h"; then
+        echo "FAIL: $out retained the call guarded by RequiresDynamicCodeAttribute" >&2
+        exit 1
+    fi
     shared_definition_layout "$out" record 1
     shared_definition_layout "$out" native 2
     metadata_section_parity "$out"

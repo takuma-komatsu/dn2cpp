@@ -535,6 +535,8 @@ internal sealed partial class Compilation
                 RejectBareVectorAsReference(module, (MemberReferenceHandle)handle, ctx);
                 var mr = module.Reader.GetMemberReference((MemberReferenceHandle)handle);
                 string mrName = module.Reader.GetString(mr.Name);
+                if (FeatureGuardReferenceValue(module, mr, mrName) is not null)
+                    return null;
                 if (mr.Parent.Kind == HandleKind.TypeSpecification)
                 {
                     var parent = module.Reader.GetTypeSpecification((TypeSpecificationHandle)mr.Parent).DecodeSignature(SigProvider, ctx);
@@ -2895,6 +2897,17 @@ internal sealed partial class Compilation
         _ => null,
     };
 
+    private readonly HashSet<string> _featureGuardGetterNames = new(StringComparer.Ordinal);
+
+    // MemberRefs have no property attributes. Bind their owner (including a generic
+    // TypeSpec) to the definition without instantiating the type while testing liveness.
+    internal bool? FeatureGuardReferenceValue(Module module, MemberReference reference, string name) =>
+        _featureGuardGetterNames.Contains(name)
+        && FeatureGuardMetadata.IsStaticBooleanSignature(module.Reader, reference.Signature)
+        && TypeDefinitionOf(module, reference.Parent) is { } owner
+        && owner.Module.FeatureGuardGetters.TryGetValue((owner.Handle, name), out var getter)
+            ? owner.Module.FeatureGuardValue(getter) : null;
+
     /// <summary>The folded compile-time constant for a call token targeting a
     /// const-folded getter (see <see cref="CoreIntrinsics.ConstFoldedGetter"/>),
     /// or null for any other call. Works on raw metadata only — it must
@@ -2918,6 +2931,8 @@ internal sealed partial class Compilation
                     && MethodDefParentTypeName(module, h) is { } declType
                     && CoreIntrinsics.ConstFoldedGetter(declType, name) is { } folded)
                     return folded;
+                if (module.FeatureGuardValue(h) is { } guard)
+                    return guard;
                 // Only an exact CoreLib definition grants this capability verdict;
                 // a namesake MemberRef cannot prune code before its declaration binds.
                 if (name == "get_SystemSupportsLeapSeconds"
@@ -2928,11 +2943,14 @@ internal sealed partial class Compilation
             case HandleKind.MemberReference:
             {
                 var h = (MemberReferenceHandle)handle;
-                string name = module.Reader.GetString(module.Reader.GetMemberReference(h).Name);
+                var reference = module.Reader.GetMemberReference(h);
+                string name = module.Reader.GetString(reference.Name);
                 if (CoreIntrinsics.IsConstFoldedGetterName(name)
                     && MemberRefParentTypeName(module, h) is { } declType
                     && CoreIntrinsics.ConstFoldedGetter(declType, name) is { } folded)
                     return folded;
+                if (FeatureGuardReferenceValue(module, reference, name) is { } guard)
+                    return guard;
                 return name == "get_IsSupported" ? PlatformIsaGetterFold(module, handle) : null;
             }
             default:

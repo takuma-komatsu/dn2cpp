@@ -32,6 +32,7 @@
     <Compile Include="../Dn2Cpp.Transpiler/ReflectionApis.cs" Link="ReflectionApis.cs" />
     <Compile Include="../Dn2Cpp.Transpiler/ReflectionSummary.cs" Link="ReflectionSummary.cs" />
     <Compile Include="../Dn2Cpp.Transpiler/DynamicDependencyMetadata.cs" Link="DynamicDependencyMetadata.cs" />
+    <Compile Include="../Dn2Cpp.Transpiler/FeatureGuardMetadata.cs" Link="FeatureGuardMetadata.cs" />
     <Compile Include="../Dn2Cpp.Transpiler/DynamicDependencySignatures.cs" Link="DynamicDependencySignatures.cs" />
     <Compile Include="../Dn2Cpp.Transpiler/RawAssemblyTypeResolver.cs" Link="RawAssemblyTypeResolver.cs" />
     <Compile Include="../Dn2Cpp.Transpiler/ScalarNumericLeafContract.cs" Link="ScalarNumericLeafContract.cs" />

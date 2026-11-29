@@ -1119,6 +1119,11 @@ internal sealed partial class MethodCompiler
                 _c.RejectBareVectorAsReference(_module, (MemberReferenceHandle)handle, _method.Context);
                 var mr = _reader.GetMemberReference((MemberReferenceHandle)handle);
                 string mrName = _reader.GetString(mr.Name);
+                if (_c.FeatureGuardReferenceValue(_module, mr, mrName) is { } guard)
+                {
+                    EmitFoldedBoolean(guard);
+                    return;
+                }
                 if (isCallvirt && CoreIntrinsics.IsExternalNullableTypeQuery(_module, mr)
                     && _c.ResolveTypeRef(_module, (TypeReferenceHandle)mr.Parent) is null)
                 {
@@ -1508,7 +1513,8 @@ internal sealed partial class MethodCompiler
                     // This post-resolution MethodDef-row reference IS the emit
                     // mouth of the MemberRef ConstFolded row (MrConstFoldedGetter
                     // cuts; the two rows share the arm id and the predicate).
-                    if (TryEmitMethodDefIntercept(CoreIntrinsics.MdConstFoldedGetter, real))
+                    if (CoreIntrinsics.ConstFoldedGetter(real.DeclaringClass.FullName, real.Name) is not null
+                        && TryEmitMethodDefIntercept(CoreIntrinsics.MdConstFoldedGetter, real))
                         return;
                     // A platform-ISA facade member referenced cross-assembly (an app's
                     // Sse2.Add / Lzcnt.X64.LeadingZeroCount / AdvSimd.IsSupported). This

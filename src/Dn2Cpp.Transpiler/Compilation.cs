@@ -72,6 +72,11 @@ internal sealed class Module
     public readonly Dictionary<MethodDefinitionHandle, MethodInfo> MethodMap = new();
     public readonly HashSet<TypeDefinitionHandle> GenericTemplates = new();
     public readonly HashSet<MethodDefinitionHandle> GenericMethodTemplates = new();
+    public readonly Dictionary<MethodDefinitionHandle, bool> FeatureGuardValues = new();
+    public readonly Dictionary<(TypeDefinitionHandle Owner, string Name), MethodDefinitionHandle> FeatureGuardGetters = new();
+
+    public bool? FeatureGuardValue(MethodDefinitionHandle getter) =>
+        FeatureGuardValues.TryGetValue(getter, out bool value) ? value : null;
 
     /// <summary>Interned open-generic-definition descriptors, keyed by the template's
     /// TypeDef. Filled on demand by <see cref="TypeDesc.MakeTemplate"/>; see the
@@ -872,6 +877,16 @@ internal sealed partial class Compilation
         };
         Modules.Add(module);
         _byReader[reader] = module;
+        foreach (var getter in FeatureGuardMetadata.DynamicCodeGetters(reader))
+        {
+            var definition = reader.GetMethodDefinition(getter);
+            string name = reader.GetString(definition.Name);
+            var owner = definition.GetDeclaringType();
+            string type = RawSignatureProvider.TypeDefinitionName(reader, owner);
+            module.FeatureGuardValues[getter] = CoreIntrinsics.ConstFoldedGetter(type, name) ?? false;
+            module.FeatureGuardGetters[(owner, name)] = getter;
+            _featureGuardGetterNames.Add(name);
+        }
         // A runaway --auto-ref closure (LoadReferenceClosure walks assembly references
         // to a fixpoint) is caught here, before a byte of it is decoded. The guard
         // samples, so force this one: the loop runs once per assembly, not once per
@@ -6679,7 +6694,7 @@ internal sealed partial class Compilation
     /// same import.</summary>
     public bool LowersToPInvoke(MethodInfo m)
     {
-        if (m.Rva != 0 || m.PInvoke is null)
+        if (m.Rva != 0 || m.PInvoke is null || m.FeatureGuardValue is not null)
             return false;
 
         // User/library imports are the dynamic-loading surface. Framework imports
