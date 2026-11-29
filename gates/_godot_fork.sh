@@ -606,13 +606,55 @@ godot_fork_web_template_assert() {
     echo "ok: godot.side.wasm present (dlink), main module exports __cpp_exception"
 }
 
-# godot_fork_web_export_template_assert TEMPLATE OTHER OUT_DIR LABEL — prove
-# that a Web export selected exactly TEMPLATE for both engine modules. Godot
-# renames godot.wasm/godot.side.wasm to <basename>.wasm/.side.wasm without
+# godot_fork_wasm_initial_memory_assert TEMPLATE PATCHED PAGES LABEL — prove
+# PATCHED is TEMPLATE with only its defined memory's minimum set to PAGES: the
+# header and every other section byte-identical and in order, the memory's
+# count, flags and maximum unchanged. Deliberately not the dn2cpp reader it
+# checks.
+godot_fork_wasm_initial_memory_assert() {
+    node - "$@" <<'JS'
+const fs = require('fs');
+const [, , templatePath, patchedPath, pagesText, label] = process.argv;
+const fail = msg => { console.error(`FAIL: ${label}: ${msg}`); process.exit(1); };
+const leb = (b, p) => { let r = 0, s = 0, x; do { x = b[p.i++]; r += (x & 0x7f) * 2 ** s; s += 7; } while (x & 0x80); return r; };
+const sections = buf => {
+    const out = [], p = { i: 8 };
+    while (p.i < buf.length) {
+        const start = p.i, id = buf[p.i++], size = leb(buf, p);
+        out.push({ id, raw: buf.subarray(start, p.i + size), body: buf.subarray(p.i, p.i + size) });
+        p.i += size;
+    }
+    return out;
+};
+const memory = body => {
+    const p = { i: 0 }, count = leb(body, p), flags = body[p.i++], min = leb(body, p);
+    const max = flags & 1 ? leb(body, p) : null;
+    return { count, flags, min, max, trailing: body.length - p.i };
+};
+const a = fs.readFileSync(templatePath), b = fs.readFileSync(patchedPath);
+if (!a.subarray(0, 8).equals(b.subarray(0, 8))) fail('the wasm header differs from the template');
+const sa = sections(a), sb = sections(b);
+if (sa.map(s => s.id).join() !== sb.map(s => s.id).join()) fail('the section order differs from the template');
+const mems = sa.flatMap((s, k) => s.id === 5 ? [k] : []);
+if (mems.length !== 1) fail('the template has no single memory section');
+sa.forEach((s, k) => { if (s.id !== 5 && !s.raw.equals(sb[k].raw)) fail(`section ${s.id} at index ${k} differs from the template`); });
+const t = memory(sa[mems[0]].body), m = memory(sb[mems[0]].body);
+if (m.count !== 1 || m.trailing !== 0 || m.flags !== t.flags || m.max !== t.max)
+    fail(`memory limits changed beyond the minimum: ${JSON.stringify(t)} -> ${JSON.stringify(m)}`);
+if (m.min !== Number(pagesText)) fail(`memory minimum is ${m.min} pages, expected ${pagesText}`);
+console.log(`${label}: memory minimum ${t.min} -> ${m.min} pages, maximum ${t.max} unchanged, every other byte matches the template`);
+JS
+}
+
+# godot_fork_web_export_template_assert TEMPLATE OTHER OUT_DIR LABEL [PAGES] —
+# prove that a Web export selected exactly TEMPLATE for both engine modules.
+# Godot renames godot.wasm/godot.side.wasm to <basename>.wasm/.side.wasm without
 # rewriting them, so byte equality is the strongest available selection proof.
 # OTHER is the opposite configuration and supplies the non-vacuity control.
+# PAGES marks an export whose preset overrides the initial memory: its main wasm
+# must then match TEMPLATE except for a memory minimum of PAGES.
 godot_fork_web_export_template_assert() {
-    local template="$1" other="$2" out_dir="$3" label="$4" tmp base
+    local template="$1" other="$2" out_dir="$3" label="$4" memory_pages="${5:-}" tmp base
     tmp="$(mktemp -d)"
     base="$(basename "$(first_line "$(find "$out_dir" -maxdepth 1 -name '*.html' -type f -print)")" .html)"
     if [ -z "$base" ] || [ ! -f "$out_dir/$base.wasm" ] || [ ! -f "$out_dir/$base.side.wasm" ]; then
@@ -624,11 +666,19 @@ godot_fork_web_export_template_assert() {
     unzip -qp "$template" godot.side.wasm > "$tmp/selected.side.wasm"
     unzip -qp "$other" godot.wasm > "$tmp/other.wasm"
     unzip -qp "$other" godot.side.wasm > "$tmp/other.side.wasm"
-    cmp -s "$out_dir/$base.wasm" "$tmp/selected.wasm" || {
-        echo "FAIL: $label export's main wasm is not byte-identical to $template" >&2
-        rm -rf "$tmp"
-        return 1
-    }
+    if [ -n "$memory_pages" ]; then
+        godot_fork_wasm_initial_memory_assert "$tmp/selected.wasm" "$out_dir/$base.wasm" \
+            "$memory_pages" "$label export's main wasm against $template" || {
+            rm -rf "$tmp"
+            return 1
+        }
+    else
+        cmp -s "$out_dir/$base.wasm" "$tmp/selected.wasm" || {
+            echo "FAIL: $label export's main wasm is not byte-identical to $template" >&2
+            rm -rf "$tmp"
+            return 1
+        }
+    fi
     cmp -s "$out_dir/$base.side.wasm" "$tmp/selected.side.wasm" || {
         echo "FAIL: $label export's side wasm is not byte-identical to $template" >&2
         rm -rf "$tmp"

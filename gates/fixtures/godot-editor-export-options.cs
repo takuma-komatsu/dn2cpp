@@ -44,6 +44,34 @@ foreach (string platform in OS.PlatformFeatureMap.Keys)
         probe.Preset["dotnet/export_backend"] = backend;
         Check(probe._GetExportOptionVisibility(editor, strippingKey) == (backend == 2), platform + " stripping visibility");
     }
+    const string overrideMemoryKey = "dotnet/dn2cpp/override_initial_memory";
+    const string initialMemoryKey = "dotnet/dn2cpp/initial_memory_mb";
+    var memoryDefinitions = definitions
+        .Where(item => (string)((Godot.Collections.Dictionary)item["option"])["name"] is overrideMemoryKey or initialMemoryKey)
+        .ToDictionary(item => (string)((Godot.Collections.Dictionary)item["option"])["name"]);
+    Check(memoryDefinitions.Count == (platform == "web" ? 2 : 0), platform + " initial-memory options are Web-only");
+    if (platform == "web")
+    {
+        var overrideDefinition = memoryDefinitions[overrideMemoryKey];
+        var memoryDefinition = memoryDefinitions[initialMemoryKey];
+        var memoryOption = (Godot.Collections.Dictionary)memoryDefinition["option"];
+        Check((int)((Godot.Collections.Dictionary)overrideDefinition["option"])["type"] == (int)Variant.Type.Bool
+            && !(bool)overrideDefinition["default_value"] && (bool)overrideDefinition["update_visibility"],
+            "initial-memory override defaults off and refreshes visibility");
+        Check((int)memoryOption["type"] == (int)Variant.Type.Int && (int)memoryDefinition["default_value"] == 64
+            && (int)memoryOption["hint"] == (int)PropertyHint.Range && (string)memoryOption["hint_string"] == "32,2048",
+            "initial memory value option");
+        foreach (int backend in new[] { 0, 1, 2 })
+        foreach (bool? enabled in values)
+        {
+            probe.Preset.Clear();
+            probe.Preset["dotnet/export_backend"] = backend;
+            if (enabled.HasValue) probe.Preset[overrideMemoryKey] = enabled.Value;
+            Check(probe._GetExportOptionVisibility(editor, overrideMemoryKey) == (backend == 2), "initial-memory override visibility");
+            Check(probe._GetExportOptionVisibility(editor, initialMemoryKey) == (backend == 2 && enabled == true),
+                "initial memory value visible only with the override");
+        }
+    }
     foreach (bool? reflection in values)
     foreach (bool? classes in values)
     foreach (bool? shared in values)
@@ -247,7 +275,7 @@ static class FixtureOS
 namespace Godot
 {
     sealed class EditorExportPlatform(string name) { public string GetOsName() => name; }
-    enum PropertyHint { Enum, GlobalFile, None }
+    enum PropertyHint { Enum, GlobalFile, None, Range }
     readonly struct Variant(object? value)
     {
         public enum Type { Nil, Bool, Int, String, PackedStringArray }

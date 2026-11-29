@@ -1157,6 +1157,28 @@ has no native symbol table to strip here. `SIDE_MODULE=2` and its dead-code
 elimination remain enabled; only names for the functions that survive the link
 are retained.
 
+### Initial memory
+
+Web presets using the dn2cpp backend also offer the boolean
+`dotnet/dn2cpp/override_initial_memory`, default `false`, and, shown only while
+it is enabled, `dotnet/dn2cpp/initial_memory_mb`, in MiB as Emscripten counts
+memory. Disabled, including for presets without the keys, the export leaves the
+template's main module untouched and the page starts with the template's own
+initial memory. Enabled, `_ExportEnd` runs
+`dn2cpp --set-wasm-initial-memory <basename>.wasm <MiB>` on the exported main
+module before the import-closure check, and a refusal fails the export.
+
+The template's main module defines its memory, and its glue adopts the
+instance's exported memory, so the memory section's minimum is the entire
+initial size. The command rewrites only that field and keeps every other byte;
+a value equal to the current minimum leaves the file byte-identical. It accepts
+values from the main module's own declared initial size to its declared
+maximum. The editor's slider spans the distributed templates' range, and the
+command checks a custom template against its own limits. A main module that
+imports its memory, or defines a shared or 64-bit one, is refused. The maximum
+never changes, so runtime memory growth is unaffected, and side modules, which
+import their memory, are never touched.
+
 ### Upgrading a project that exported for Web before the GC change
 
 The exporter no longer forces `-DDN2CPP_USE_GC=OFF` for Web; Web takes the CMake
