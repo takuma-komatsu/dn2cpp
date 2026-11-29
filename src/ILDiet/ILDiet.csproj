@@ -20,9 +20,11 @@
     <Compile Include="../Dn2Cpp.Transpiler/UnsafeAccessorBinding.cs" Link="UnsafeAccessorBinding.cs" />
     <Compile Include="../Dn2Cpp.Transpiler/RawAsyncAdoption.cs" Link="RawAsyncAdoption.cs" />
     <Compile Include="../Dn2Cpp.Transpiler/PreservationReader.cs" Link="PreservationReader.cs" />
+    <Compile Include="../Dn2Cpp.Transpiler/PreservationReader.EmbeddedDescriptors.cs" Link="PreservationReader.EmbeddedDescriptors.cs" />
     <Compile Include="../Dn2Cpp.Transpiler/EnvKnobs.cs" Link="EnvKnobs.cs" />
     <Compile Include="../Dn2Cpp.Transpiler/StableHash.cs" Link="StableHash.cs" />
     <Compile Include="../Dn2Cpp.Transpiler/ILDietProtocol.cs" Link="ILDietProtocol.cs" />
+    <Compile Include="../Dn2Cpp.Transpiler/RawTypeIdentity.cs" Link="RawTypeIdentity.cs" />
     <Compile Include="../Dn2Cpp.Transpiler/StrippingLevel.cs" Link="StrippingLevel.cs" />
     <Compile Include="../Dn2Cpp.Transpiler/TargetFrameworkAssets.cs" Link="TargetFrameworkAssets.cs" />
     <Compile Include="../Dn2Cpp.Transpiler/TypeNameSnapshot.cs" Link="TypeNameSnapshot.cs" />

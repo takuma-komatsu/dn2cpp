@@ -1,0 +1,23 @@
+<linker>
+  <type fullname="EmbeddedDescriptorTarget">
+    <method signature="System.Int32 DescriptorOnly()" feature="Test.UseDescriptor" featurevalue="false" featuredefault="true" />
+    <method name="DescriptorDisabled" feature="Test.UseDescriptor" featurevalue="true" />
+  </type>
+  <type fullname="PreserveControlLib.TypeTarget">
+    <!-- <method name="NotKeptByTypeAttribute" /> -->
+  </type>
+  <type fullname="PreserveControlLib.ConditionalUnused" preserve="methods" required=" false " />
+  <type fullname="PreserveControlLib.DescriptorIndexers">
+    <property signature="System.Int32 Item" accessors="get;" />
+  </type>
+  <namespace fullname="EmbeddedDescriptorFixture" />
+  <assembly fullname="pReSeRvEcOnTrOl">
+    <type fullname="PreserveControl.EmbeddedAppTarget">
+      <method name="DescriptorCrossAssembly" />
+    </type>
+    <type fullname="PreserveControlLib.EmbeddedDescriptorTarget">
+      <method signature="System.Int32 DescriptorMatrix(System.Int32[0...,0...])" />
+      <method signature="System.Void modreq(System.Runtime.CompilerServices.IsExternalInit) set_DescriptorValue(System.Int32)" />
+    </type>
+  </assembly>
+</linker>

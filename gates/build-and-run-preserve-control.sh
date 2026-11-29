@@ -5,6 +5,8 @@
 # Full mode also exercises the isolated routing, preprocessing and Low input-root variants.
 # Managed DLL stripping and explicit preservation: unreachable metadata is removed,
 # while PreserveAttribute and merged Unity-format link.xml keep selected bodies.
+# Embedded descriptors select full type names and ILLink signatures through type forwarders.
+# Listing overloaded indexers keeps both property rows and the getter selected by the descriptor.
 # An indexer selected through a nonexistent accessor fails signature validation.
 # ILDietControl also checks Array.Initialize constructors reached through method groups
 # and application constructors/types selected at run time. Lookup-only members
@@ -172,14 +174,15 @@ for symbol in BuiltInMethod SameNameMethod DerivedMethod AssemblyAwareDerivedMet
         SignatureEventAddMarker SignatureEventRemoveMarker AssemblyOnlyTarget__ctor AttributeMembers__ctor \
         PreservedField InitializedField dginvoke_PreserveControlLib_PreservedDelegate \
         methtab_PreserveControlLib_PreservedDelegate SelectedChainLeaf FieldsModePayload \
-        ConditionalChainLeaf ConditionalEarlierMarker ConditionalLaterMarker ConditionalGenericMarker DependencyOnlyMethod; do
+        ConditionalChainLeaf ConditionalEarlierMarker ConditionalLaterMarker ConditionalGenericMarker DependencyOnlyMethod \
+        DescriptorOnly DescriptorNamespace DescriptorCrossAssembly DescriptorMatrix set_DescriptorValue IntIndexMarker; do
     grep -q "$symbol" "$OUT"/generated* \
         || { echo "FAIL: preserved body $symbol is absent from generated C++" >&2; exit 1; }
 done
 for symbol in DroppedMethod NotKeptByTypeAttribute SignatureNoArgMarker set_XmlProperty \
         SreMethod ConditionalUnusedMarker SignaturePropertySetMarker \
         AssemblyMethodNotKept NonDerivedMethod ConditionalUnusedChainLeaf \
-        NotSelected FieldsModeMethodDrop IgnoreIfUnreferencedMethod; do
+        NotSelected FieldsModeMethodDrop IgnoreIfUnreferencedMethod DescriptorDisabled StringIndexMarker; do
     if grep -Fq "_${symbol}_" "$OUT"/generated*; then
         echo "FAIL: unselected body $symbol survived stripping" >&2
         exit 1
@@ -221,9 +224,13 @@ grep -Fxq 'method PreserveControlLib.AttributeMembers::BuiltInMethod' <<<"$strip
 # A constant-name lookup that runs nothing keeps the row it selects without its body.
 gate_capture_ok "$OUT/method-stubs" dotnet exec "$PROBE" --method-stubs \
     "$(ildiet_generation "$OUT/ildiet")/PreserveControlLib.dll" \
-    PreserveControlLib.AttributeMembers::DroppedMethod PreserveControlLib.BodilessExternCtor::.ctor
+    PreserveControlLib.AttributeMembers::DroppedMethod PreserveControlLib.BodilessExternCtor::.ctor \
+    EmbeddedDescriptorTarget::DescriptorOnly PreserveControlLib.EmbeddedDescriptorTarget::DescriptorOnly
 gate_assert_text "$OUT/method-stubs.stdout" \
-    $'PreserveControlLib.AttributeMembers::DroppedMethod stub=True\nPreserveControlLib.BodilessExternCtor::.ctor bodyless'
+    'PreserveControlLib.AttributeMembers::DroppedMethod stub=True
+PreserveControlLib.BodilessExternCtor::.ctor bodyless
+EmbeddedDescriptorTarget::DescriptorOnly stub=False
+PreserveControlLib.EmbeddedDescriptorTarget::DescriptorOnly stub=True'
 grep -Fxq 'type PreserveControl.UnusedAppType' <<<"$original_app" \
     || { echo "FAIL: original unused-public application fixture is missing" >&2; exit 1; }
 if grep -Fxq 'type PreserveControl.UnusedAppType' <<<"$stripped_app"; then
@@ -409,6 +416,10 @@ else
     native="$OUT/preserve-check.stdout"
     gate_capture_ok "${native%.stdout}" run_bounded "./$OUT/$PROJECT$EXE_EXT"
     gate_output compare "$native" gates/expected/preserve-control.txt --policy crlf
+    gate_capture_ok "$OUT/embedded-clr" run_bounded dotnet "$APP" DescriptorOnly
+    gate_capture_ok "$OUT/embedded-native" run_bounded "./$OUT/$PROJECT$EXE_EXT" DescriptorOnly
+    gate_assert_text "$OUT/embedded-clr.stdout" $'embedded-descriptor=47\nembedded-lookup=DescriptorOnly\nembedded-indexers=2'
+    gate_output compare "$OUT/embedded-native.stdout" "$OUT/embedded-clr.stdout" --policy crlf
     before="${out:-${_CG_OUT:-artifacts/preserve-control-observations}}/check-before-1.stdout"
     DN2CPP_BEFORE_PRESERVED_BOXES=1 gate_capture_ok "${before%.stdout}" run_bounded "./$OUT/$PROJECT"
     prefix="$native.before"

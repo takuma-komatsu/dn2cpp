@@ -2,7 +2,6 @@ using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
-using SRME = System.Reflection.Metadata.Ecma335.MetadataTokens;
 
 namespace Dn2Cpp;
 
@@ -45,8 +44,8 @@ internal sealed class ILDietRootPolicy
                 var type = reader.GetTypeDefinition(handle);
                 var row = new TypeRow
                 {
-                    Identity = TypeIdentity(reader, handle, assembly),
-                    Base = TypeIdentity(reader, type.BaseType, assembly),
+                    Identity = RawTypeIdentity.FromType(reader, handle, assembly),
+                    Base = RawTypeIdentity.FromType(reader, type.BaseType, assembly),
                     PublicApp = i == 0 && (type.Attributes & TypeAttributes.VisibilityMask)
                         is TypeAttributes.Public or TypeAttributes.NestedPublic,
                 };
@@ -55,7 +54,7 @@ internal sealed class ILDietRootPolicy
             }
             foreach (var handle in reader.ExportedTypes)
             {
-                var target = ExportedIdentity(reader, handle, assembly);
+                var target = RawTypeIdentity.FromExport(reader, handle, assembly);
                 forwarders.TryAdd((assembly, target.Name), target);
             }
         }
@@ -77,69 +76,5 @@ internal sealed class ILDietRootPolicy
             if (preserve)
                 yield return (row.Identity.Assembly, row.Identity.Name);
         }
-    }
-
-    private static (string Assembly, string Name) TypeIdentity(
-        MetadataReader reader, EntityHandle handle, string assembly)
-    {
-        if (handle.IsNil)
-            return ("", "");
-        if (handle.Kind == HandleKind.TypeDefinition)
-        {
-            var type = reader.GetTypeDefinition((TypeDefinitionHandle)handle);
-            string name = reader.GetString(type.Name);
-            var parent = type.GetDeclaringType();
-            if (!parent.IsNil)
-                return (assembly, TypeIdentity(reader, parent, assembly).Name + "+" + name);
-            string ns = reader.GetString(type.Namespace);
-            return (assembly, ns.Length == 0 ? name : ns + "." + name);
-        }
-        if (handle.Kind == HandleKind.TypeReference)
-        {
-            var type = reader.GetTypeReference((TypeReferenceHandle)handle);
-            string name = reader.GetString(type.Name);
-            if (type.ResolutionScope.Kind == HandleKind.TypeReference)
-            {
-                var parent = TypeIdentity(reader, type.ResolutionScope, assembly);
-                return (parent.Assembly, parent.Name + "+" + name);
-            }
-            if (type.ResolutionScope.Kind == HandleKind.AssemblyReference)
-                assembly = reader.GetString(reader.GetAssemblyReference(
-                    (AssemblyReferenceHandle)type.ResolutionScope).Name);
-            string ns = reader.GetString(type.Namespace);
-            return (assembly, ns.Length == 0 ? name : ns + "." + name);
-        }
-        if (handle.Kind == HandleKind.TypeSpecification)
-        {
-            var blob = reader.GetBlobReader(reader.GetTypeSpecification((TypeSpecificationHandle)handle).Signature);
-            if (blob.ReadSignatureTypeCode() != SignatureTypeCode.GenericTypeInstance)
-                return ("", "");
-            blob.ReadSignatureTypeCode();
-            int coded = blob.ReadCompressedInteger();
-            EntityHandle definition = (coded & 3) switch
-            {
-                0 => SRME.TypeDefinitionHandle(coded >> 2),
-                1 => SRME.TypeReferenceHandle(coded >> 2),
-                _ => default,
-            };
-            return TypeIdentity(reader, definition, assembly);
-        }
-        return ("", "");
-    }
-
-    private static (string Assembly, string Name) ExportedIdentity(
-        MetadataReader reader, ExportedTypeHandle handle, string assembly)
-    {
-        var type = reader.GetExportedType(handle);
-        string name = reader.GetString(type.Name);
-        if (type.Implementation.Kind == HandleKind.ExportedType)
-        {
-            var parent = ExportedIdentity(reader, (ExportedTypeHandle)type.Implementation, assembly);
-            return (parent.Assembly, parent.Name + "+" + name);
-        }
-        if (type.Implementation.Kind == HandleKind.AssemblyReference)
-            assembly = reader.GetString(reader.GetAssemblyReference((AssemblyReferenceHandle)type.Implementation).Name);
-        string ns = reader.GetString(type.Namespace);
-        return (assembly, ns.Length == 0 ? name : ns + "." + name);
     }
 }

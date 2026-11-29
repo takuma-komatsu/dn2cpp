@@ -235,7 +235,8 @@ check_core(retained_equality, "medium")
 for mode in modes:
     output = directory / ("emission-retained-equality-" + mode)
     arguments = [retained_equality / "MediumApp.dll", "-r", retained_equality / "MediumLib.dll", "-r",
-                 retained_equality / "System.Private.CoreLib.dll", "--link-xml", retained_equality / "link.xml",
+                 retained_equality / "System.Private.CoreLib.dll", "-r", retained_equality / "Microsoft.DescriptorOwner.dll",
+                 "--link-xml", retained_equality / "link.xml",
                  "--reflection-root", "MediumFixture.MetadataOnly", "--trim-reflection",
                  "--no-metadata-compression", "--no-shared-generics", "--stripping-level", "medium", "-o", output]
     if mode == "raw":
@@ -254,6 +255,9 @@ for mode in modes:
     arguments[arguments.index(output)] = high
     run(cli, *arguments)
     high_text = "\n".join(content.decode("utf-8") for content in emitted_files(high).values())
+    descriptor_body = re.compile(r"\bEmbeddedOnly_Marker_\w+\([^;]*?\)\s*\{")
+    assert descriptor_body.search(text) and not descriptor_body.search(high_text), \
+        "the embedded descriptor must follow its owner's reachability across assemblies"
     assert startup_pass(text) == startup_pass(high_text), \
         "retained equality demand changed the startup pass: " + repr(startup_pass(text))
 

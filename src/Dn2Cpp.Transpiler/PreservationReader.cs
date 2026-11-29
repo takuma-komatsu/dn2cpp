@@ -1,8 +1,10 @@
 using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
+using System.Text.RegularExpressions;
 
 namespace Dn2Cpp;
 
-internal sealed class PreservationReader
+internal sealed partial class PreservationReader
 {
     internal const int ReflectionRouteMintedWalksPerDefinition = 32;
 
@@ -32,6 +34,26 @@ internal sealed class PreservationReader
         public readonly HashSet<MethodDefinitionHandle> ConditionalMethods = new();
         public readonly HashSet<PropertyDefinitionHandle> ConditionalProperties = new();
         public readonly HashSet<EventDefinitionHandle> ConditionalEvents = new();
+
+        internal bool HasUnconditional => Kind != PreserveKind.None || Fields.Count != 0 || Methods.Count != 0
+            || Properties.Count != 0 || Events.Count != 0;
+
+        internal bool HasConditional => ConditionalKind != PreserveKind.None || ConditionalFields.Count != 0
+            || ConditionalMethods.Count != 0 || ConditionalProperties.Count != 0 || ConditionalEvents.Count != 0;
+
+        internal void Include(PreservePolicy other)
+        {
+            Kind |= other.Kind;
+            ConditionalKind |= other.ConditionalKind;
+            Fields.UnionWith(other.Fields);
+            Methods.UnionWith(other.Methods);
+            Properties.UnionWith(other.Properties);
+            Events.UnionWith(other.Events);
+            ConditionalFields.UnionWith(other.ConditionalFields);
+            ConditionalMethods.UnionWith(other.ConditionalMethods);
+            ConditionalProperties.UnionWith(other.ConditionalProperties);
+            ConditionalEvents.UnionWith(other.ConditionalEvents);
+        }
     }
 
     private readonly IReadOnlyList<string> _projectRoots;
@@ -94,7 +116,12 @@ internal sealed class PreservationReader
             }
         }
         foreach (string path in FindLinkFiles(_projectRoots).Concat(_linkXmlFiles).Distinct(StringComparer.Ordinal))
-            ApplyLinkDocument(path, LinkXml.Parse(path));
+        {
+            var root = LinkXml.Parse(path);
+            if (IsEffectiveLinkXml(path))
+                ReadEffectiveEmbeddedGroups(root, path);
+            ApplyLinkDocument(path, root);
+        }
     }
 
     private static void AddAccessors(PreservePolicy policy, PropertyAccessors accessors)
@@ -281,11 +308,12 @@ internal sealed class PreservationReader
         }
     }
 
-    private void ApplyLinkDocument(string path, LinkNode root)
+    private void ApplyLinkDocument(string path, LinkNode root, bool embeddedGroup = false)
     {
         if (root.Name != "linker")
             throw LinkError(path, "root element must be <linker>");
-        ValidateLinkSchema(root, path);
+        bool effective = IsEffectiveLinkXml(path);
+        ValidateLinkSchema(root, path, effective);
         RequireOnly(root, path, Array.Empty<string>());
         foreach (var assembly in root.Children)
         {
@@ -302,7 +330,8 @@ internal sealed class PreservationReader
             string assemblyName = Required(assembly, path, "fullname");
             int comma = assemblyName.IndexOf(',');
             string assemblyPattern = comma < 0 ? assemblyName : assemblyName.Substring(0, comma).Trim();
-            var modules = Modules.Where(m => Wildcard(assemblyPattern, m.AssemblyName)).ToList();
+            var modules = Modules.Where(m => effective ? m.AssemblyName == assemblyName
+                : Wildcard(assemblyPattern, m.AssemblyName)).ToList();
             if (modules.Count == 0)
             {
                 if (!BoolAttr(assembly, path, "ignoreIfMissing", false))
@@ -320,14 +349,15 @@ internal sealed class PreservationReader
                 if (assemblyKind == PreserveKind.All) PreservedAssemblies.Add(module.Index);
                 if (assemblyKind != PreserveKind.None)
                     foreach (var tdh in module.Reader.TypeDefinitions)
-                        Policy(module, tdh).Kind |= assemblyKind;
+                        if (!embeddedGroup || !module.Reader.StringComparer.Equals(module.Reader.GetTypeDefinition(tdh).Name, "<Module>"))
+                            Policy(module, tdh).Kind |= assemblyKind;
                 foreach (var type in assembly.Children)
-                    ApplyLinkType(path, module, type);
+                    ApplyLinkType(path, module, type, effective: effective);
             }
         }
     }
 
-    private static void ValidateLinkSchema(LinkNode root, string path)
+    private static void ValidateLinkSchema(LinkNode root, string path, bool effective)
     {
         RequireOnly(root, path, Array.Empty<string>());
         foreach (var assembly in root.Children)
@@ -358,8 +388,7 @@ internal sealed class PreservationReader
                 {
                     if (member.Name is not ("field" or "method" or "property" or "event"))
                         throw LinkError(path, $"unknown <{member.Name}> under <type>");
-                    RequireOnly(member, path,
-                        new[] { "name", "fullname", "signature", "accessors", "feature" });
+                    RequireMemberAttributes(member, path, effective);
                     int selectors = (member.Attr("name") is null ? 0 : 1)
                         + (member.Attr("fullname") is null ? 0 : 1)
                         + (member.Attr("signature") is null ? 0 : 1);
@@ -376,6 +405,13 @@ internal sealed class PreservationReader
                 }
             }
         }
+    }
+
+    private static void RequireMemberAttributes(LinkNode member, string path, bool effective)
+    {
+        RequireOnly(member, path, effective
+            ? new[] { "name", "fullname", "signature", "accessors", "feature", "definition" }
+            : new[] { "name", "fullname", "signature", "accessors", "feature" });
     }
 
     private bool IsLinkAssemblyReferenced(PreservationModule target)
@@ -397,7 +433,8 @@ internal sealed class PreservationReader
         return false;
     }
 
-    private void ApplyLinkType(string path, PreservationModule module, LinkNode type)
+    private void ApplyLinkType(string path, PreservationModule module, LinkNode type, bool embedded = false,
+        bool effective = false)
     {
         if (type.Name != "type")
             throw LinkError(path, $"unknown <{type.Name}> under <assembly>");
@@ -409,22 +446,43 @@ internal sealed class PreservationReader
         int typeSelectors = (type.Attr("fullname") is null ? 0 : 1) + (type.Attr("name") is null ? 0 : 1);
         if (typeSelectors != 1) throw LinkError(path, "<type> requires exactly one of fullname or name");
         string pattern = type.Attr("fullname") ?? type.Attr("name")!;
-        pattern = pattern.Replace('/', '+');
-        var matches = new List<TypeDefinitionHandle>();
+        string reflectionPattern = pattern.Replace('/', '+');
+        Regex? embeddedWildcard = null;
+        if (embedded && pattern.Contains('*'))
+        {
+            try
+            {
+                embeddedWildcard = new Regex(pattern.Replace(".", @"\.").Replace("*", "(.*)"), RegexOptions.CultureInvariant);
+            }
+            catch (RegexParseException error) { throw LinkError(path, error.Message); }
+        }
+        bool MatchesType(string name)
+        {
+            if (embedded)
+            {
+                string cecilName = name.Replace('+', '/');
+                return embeddedWildcard is null ? cecilName == pattern : embeddedWildcard.IsMatch(cecilName);
+            }
+            return effective ? name == reflectionPattern : Wildcard(reflectionPattern, name);
+        }
+        var matches = new List<(PreservationModule Module, TypeDefinitionHandle Type)>();
         foreach (var tdh in module.Reader.TypeDefinitions)
         {
             string name = RawReflectionTypeName(module.Reader, tdh);
-            if (Wildcard(pattern, name) || Wildcard(pattern, module.Reader.GetString(module.Reader.GetTypeDefinition(tdh).Name)))
-                matches.Add(tdh);
+            if (MatchesType(name) || !effective && !embedded
+                && Wildcard(reflectionPattern, module.Reader.GetString(module.Reader.GetTypeDefinition(tdh).Name)))
+                matches.Add((module, tdh));
         }
+        if (embedded && (matches.Count == 0 || embeddedWildcard is not null))
+            AddForwardedDescriptorTypes(module, MatchesType, matches);
         if (matches.Count == 0)
         {
             Warn(path, $"type '{pattern}' was not found in assembly '{module.AssemblyName}'");
             return;
         }
-        foreach (var tdh in matches)
+        foreach (var (target, tdh) in matches)
         {
-            var policy = Policy(module, tdh);
+            var policy = Policy(target, tdh);
             bool conditional = !BoolAttr(type, path, "required", true);
             PreserveKind kind = ParsePreserve(type, path,
                 type.Children.Count == 0 ? PreserveKind.All : PreserveKind.Type,
@@ -432,16 +490,16 @@ internal sealed class PreservationReader
             if (conditional) policy.ConditionalKind |= kind;
             else policy.Kind |= kind;
             foreach (var member in type.Children)
-                ApplyLinkMember(path, module, tdh, policy, member, conditional);
+                ApplyLinkMember(path, target, tdh, policy, member, conditional, embedded, effective);
         }
     }
 
     private void ApplyLinkMember(string path, PreservationModule module, TypeDefinitionHandle tdh,
-        PreservePolicy policy, LinkNode member, bool conditional)
+        PreservePolicy policy, LinkNode member, bool conditional, bool embedded, bool effective)
     {
         if (member.Name is not ("field" or "method" or "property" or "event"))
             throw LinkError(path, $"unknown <{member.Name}> under <type>");
-        RequireOnly(member, path, new[] { "name", "fullname", "signature", "accessors", "feature" });
+        RequireMemberAttributes(member, path, effective);
         ValidateFeature(member, path);
         if (member.Name != "property" && member.Attr("accessors") is not null)
             throw LinkError(path, $"accessors is not valid on <{member.Name}>");
@@ -456,18 +514,37 @@ internal sealed class PreservationReader
         string simpleSelector = MemberSelectorName(selector);
         string declaringName = RawReflectionTypeName(module.Reader, tdh);
         bool bySignature = member.Attr("signature") is not null;
+        string? definition = member.Attr("definition");
         var fields = conditional ? policy.ConditionalFields : policy.Fields;
         var methods = conditional ? policy.ConditionalMethods : policy.Methods;
         var properties = conditional ? policy.ConditionalProperties : policy.Properties;
         var events = conditional ? policy.ConditionalEvents : policy.Events;
         int hit = 0;
+        bool Matches(EntityHandle handle, string name)
+        {
+            if (definition is not null)
+                return definition.StartsWith(name + " ", StringComparison.Ordinal)
+                    && EffectiveMemberDefinition(module.Reader, handle, name) == definition;
+            if (!bySignature)
+                return embedded ? name == selector
+                    : Wildcard(simpleSelector, name) || Wildcard(selector, declaringName + "::" + name);
+            if (embedded)
+                return hit == 0 && EmbeddedSignatureMatches(module.Reader, tdh, handle, name, selector);
+            return handle.Kind switch
+            {
+                HandleKind.FieldDefinition => FieldSignatureMatches(module, (FieldDefinitionHandle)handle, selector),
+                HandleKind.MethodDefinition => MethodSignatureMatches(module, (MethodDefinitionHandle)handle, selector),
+                HandleKind.PropertyDefinition => PropertySignatureMatches(module, tdh, (PropertyDefinitionHandle)handle, selector),
+                HandleKind.EventDefinition => EventSignatureMatches(module, tdh, (EventDefinitionHandle)handle, selector),
+                _ => false,
+            };
+        }
         if (member.Name == "field")
         {
             foreach (var h in td.GetFields())
             {
                 string name = module.Reader.GetString(module.Reader.GetFieldDefinition(h).Name);
-                if (bySignature ? FieldSignatureMatches(module, h, selector)
-                    : Wildcard(simpleSelector, name) || Wildcard(selector, declaringName + "::" + name))
+                if (Matches(h, name))
                 { fields.Add(h); hit++; }
             }
         }
@@ -477,8 +554,7 @@ internal sealed class PreservationReader
             {
                 var md = module.Reader.GetMethodDefinition(h);
                 string name = module.Reader.GetString(md.Name);
-                if (bySignature ? MethodSignatureMatches(module, h, selector)
-                    : Wildcard(simpleSelector, name) || Wildcard(selector, declaringName + "::" + name))
+                if (Matches(h, name))
                 { methods.Add(h); hit++; }
             }
         }
@@ -490,22 +566,29 @@ internal sealed class PreservationReader
                 {
                     var def = module.Reader.GetPropertyDefinition(h);
                     string name = module.Reader.GetString(def.Name);
-                    if (bySignature ? !PropertySignatureMatches(module, tdh, h, selector)
-                        : !Wildcard(simpleSelector, name) && !Wildcard(selector, declaringName + "::" + name)) continue;
-                    AddSelectedAccessors(methods, def.GetAccessors(), member.Attr("accessors"), path);
+                    if (!Matches(h, name)) continue;
+                    hit++;
+                    if (definition is null)
+                    {
+                        bool selected = AddSelectedAccessors(methods, def.GetAccessors(), member.Attr("accessors"), path);
+                        if (embedded && !selected) continue;
+                        AddBackingField(module, td, fields, name);
+                    }
                     properties.Add(h);
-                    AddBackingField(module, td, fields, module.Reader.GetString(def.Name)); hit++;
                 }
             else
                 foreach (var h in td.GetEvents())
                 {
                     var def = module.Reader.GetEventDefinition(h);
                     string name = module.Reader.GetString(def.Name);
-                    if (bySignature ? !EventSignatureMatches(module, tdh, h, selector)
-                        : !Wildcard(simpleSelector, name) && !Wildcard(selector, declaringName + "::" + name)) continue;
-                    AddSelectedAccessors(methods, def.GetAccessors(), member.Attr("accessors"), path);
+                    if (!Matches(h, name)) continue;
                     events.Add(h);
-                    AddBackingField(module, td, fields, module.Reader.GetString(def.Name)); hit++;
+                    if (definition is null)
+                    {
+                        AddSelectedAccessors(methods, def.GetAccessors(), member.Attr("accessors"), path);
+                        AddBackingField(module, td, fields, name);
+                    }
+                    hit++;
                 }
         }
         else
@@ -604,18 +687,21 @@ internal sealed class PreservationReader
         if (module.Reader.GetString(ed.Name) != name) return false;
         try
         {
-            string eventType = ed.Type.Kind switch
-            {
-                HandleKind.TypeDefinition => RawSignatureProvider.TypeDefinitionName(module.Reader, (TypeDefinitionHandle)ed.Type),
-                HandleKind.TypeReference => RawSignatureProvider.TypeReferenceName(module.Reader, (TypeReferenceHandle)ed.Type),
-                HandleKind.TypeSpecification => module.Reader.GetTypeSpecification((TypeSpecificationHandle)ed.Type)
-                    .DecodeSignature(RawSignatureProvider.Instance, null),
-                _ => "?",
-            };
+            string eventType = RawEventType(module.Reader, ed.Type, RawSignatureProvider.Instance);
             return TypeNameMatches(NamedGenericParameters(module.Reader, declaring, null, eventType), type);
         }
         catch (Exception e) when (!IsMustEscape(e)) { return false; }
     }
+
+    private static string RawEventType(MetadataReader reader, EntityHandle type, RawSignatureProvider provider) =>
+        type.Kind switch
+        {
+            HandleKind.TypeDefinition => provider.GetTypeFromDefinition(reader, (TypeDefinitionHandle)type, 0),
+            HandleKind.TypeReference => provider.GetTypeFromReference(reader, (TypeReferenceHandle)type, 0),
+            HandleKind.TypeSpecification => reader.GetTypeSpecification((TypeSpecificationHandle)type)
+                .DecodeSignature(provider, null),
+            _ => "?",
+        };
 
     private static (string Type, string Name) SignatureMember(string selector)
     {
@@ -649,13 +735,16 @@ internal sealed class PreservationReader
         return value;
     }
 
-    private static void AddSelectedAccessors(HashSet<MethodDefinitionHandle> methods, PropertyAccessors a,
+    private static bool AddSelectedAccessors(HashSet<MethodDefinitionHandle> methods, PropertyAccessors a,
         string? value, string path)
     {
         string selected = value ?? "all";
         if (selected is not ("all" or "get" or "set")) throw LinkError(path, $"invalid accessors='{selected}'");
-        if (selected is "all" or "get" && !a.Getter.IsNil) methods.Add(a.Getter);
-        if (selected is "all" or "set" && !a.Setter.IsNil) methods.Add(a.Setter);
+        bool getter = selected is "all" or "get" && !a.Getter.IsNil;
+        bool setter = selected is "all" or "set" && !a.Setter.IsNil;
+        if (getter) methods.Add(a.Getter);
+        if (setter) methods.Add(a.Setter);
+        return getter || setter;
     }
 
     private static void AddSelectedAccessors(HashSet<MethodDefinitionHandle> methods, EventAccessors a,
@@ -742,15 +831,29 @@ internal sealed class PreservationReader
     }
 
     private static NotSupportedException LinkError(string path, string message) =>
-        new($"{path}: link.xml: {message}");
+        new($"{LinkOrigin(path)}: {message}");
+
+    private static string LinkOrigin(string path) =>
+        path.EndsWith(":" + DescriptorResource, StringComparison.Ordinal) ? path : path + ": link.xml";
 
     private bool _warnings = true;
-    private void Warn(string path, string message)
+    private List<string>? _embeddedWarnings;
+    private void Warn(string path, string message) => EmitWarning($"{LinkOrigin(path)}: {message}");
+
+    private void EmitWarning(string message)
     {
-        if (_warnings) Console.Error.WriteLine($"warning: {path}: link.xml: {message}");
+        if (!_warnings) return;
+        if (_embeddedWarnings is null)
+            Console.Error.WriteLine("warning: " + message);
+        else
+            _embeddedWarnings.Add(message);
     }
 
     private readonly IReadOnlyList<string> _linkXmlFiles;
+    internal string? EffectiveLinkXmlPath { get; init; }
+    private bool IsEffectiveLinkXml(string path) => EffectiveLinkXmlPath is not null
+        && string.Equals(Path.GetFullPath(path), EffectiveLinkXmlPath, Path.DirectorySeparatorChar == '\\'
+            ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
     private readonly IReadOnlyList<PreservationModule> Modules;
     private PreservationModule AppModule => Modules[0];
 
@@ -814,6 +917,9 @@ internal sealed class PreservationModule
     internal required int Index;
     internal required string AssemblyName;
     internal required MetadataReader Reader;
+    internal required PEReader PE;
+    internal required string OriginalPath;
+    internal bool IsTargetFramework;
 }
 
 internal sealed class LinkNode
@@ -821,24 +927,65 @@ internal sealed class LinkNode
     public required string Name;
     public readonly Dictionary<string, string> Attributes = new(StringComparer.Ordinal);
     public readonly List<LinkNode> Children = new();
+    public bool HasComment;
+    public bool HasChildNodes => HasComment || Children.Count != 0;
     public string? Attr(string name) => Attributes.TryGetValue(name, out var value) ? value : null;
 }
 
 internal sealed class RawSignatureProvider : ISignatureTypeProvider<string, object?>
 {
-    public static readonly RawSignatureProvider Instance = new();
+    private enum Format { Unity, ILLink, Definition }
+    public static readonly RawSignatureProvider Instance = new(Format.Unity);
+    internal static readonly RawSignatureProvider ILLink = new(Format.ILLink);
+    internal static readonly RawSignatureProvider Definition = new(Format.Definition);
+    private readonly Format _format;
+
+    private RawSignatureProvider(Format format) { _format = format; }
 
     public string GetPrimitiveType(PrimitiveTypeCode typeCode) => "System." + typeCode;
     public string GetTypeFromDefinition(MetadataReader reader, TypeDefinitionHandle handle, byte rawTypeKind) =>
-        TypeDefinitionName(reader, handle);
+        _format == Format.Definition ? ScopedType(reader, handle) : TypeDefinitionName(reader, handle,
+            _format == Format.ILLink ? '/' : '+');
     public string GetTypeFromReference(MetadataReader reader, TypeReferenceHandle handle, byte rawTypeKind) =>
-        TypeReferenceName(reader, handle);
+        _format == Format.Definition ? ScopedType(reader, handle) : TypeReferenceName(reader, handle,
+            _format == Format.ILLink ? '/' : '+');
+    private static string ScopedType(MetadataReader reader, EntityHandle handle)
+    {
+        var type = RawTypeIdentity.FromType(reader, handle, reader.GetString(reader.GetAssemblyDefinition().Name));
+        return "[" + type.Assembly + "]" + type.Name;
+    }
     public string GetSZArrayType(string elementType) => elementType + "[]";
-    public string GetArrayType(string elementType, ArrayShape shape) =>
-        elementType + "[" + new string(',', shape.Rank - 1) + "]";
+    public string GetArrayType(string elementType, ArrayShape shape)
+    {
+        if (_format == Format.Definition)
+            return elementType + "[" + shape.Rank + ";" + string.Join(",", shape.LowerBounds) + ";"
+                + string.Join(",", shape.Sizes) + "]";
+        if (_format == Format.Unity || shape.LowerBounds.Length == 0)
+            return elementType + "[" + new string(',', shape.Rank - 1) + "]";
+        var dimensions = new string[shape.Rank];
+        for (int i = 0; i < shape.LowerBounds.Length; i++)
+        {
+            int lower = shape.LowerBounds[i];
+            dimensions[i] = lower.ToString(System.Globalization.CultureInfo.InvariantCulture) + "...";
+            if (i < shape.Sizes.Length)
+                dimensions[i] += (lower + shape.Sizes[i] - 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        return elementType + "[" + string.Join(",", dimensions) + "]";
+    }
     public string GetByReferenceType(string elementType) => elementType + "&";
     public string GetPointerType(string elementType) => elementType + "*";
-    public string GetFunctionPointerType(MethodSignature<string> signature) => "method*";
+    public string GetFunctionPointerType(MethodSignature<string> signature)
+    {
+        if (_format == Format.Unity) return "method*";
+        if (_format == Format.Definition) return "method " + DefinitionSignature(signature);
+        var parameters = signature.ParameterTypes.ToArray();
+        if (signature.RequiredParameterCount < parameters.Length)
+            parameters[signature.RequiredParameterCount] = "...," + parameters[signature.RequiredParameterCount];
+        return "method " + signature.ReturnType + " *(" + string.Join(",", parameters) + ")";
+    }
+    internal static string DefinitionSignature(MethodSignature<string> signature) =>
+        signature.Header.RawValue + "/" + signature.GenericParameterCount + "/" + signature.RequiredParameterCount
+        + " " + signature.ReturnType + "(" + string.Join(",", signature.ParameterTypes) + ")";
     public string GetGenericInstantiation(string genericType,
         System.Collections.Immutable.ImmutableArray<string> typeArguments)
     {
@@ -852,13 +999,14 @@ internal sealed class RawSignatureProvider : ISignatureTypeProvider<string, obje
     }
     public string GetGenericMethodParameter(object? genericContext, int index) => "!!" + index;
     public string GetGenericTypeParameter(object? genericContext, int index) => "!" + index;
-    public string GetModifiedType(string modifier, string unmodifiedType, bool isRequired) => unmodifiedType;
+    public string GetModifiedType(string modifier, string unmodifiedType, bool isRequired) => _format != Format.Unity
+        ? unmodifiedType + (isRequired ? " modreq(" : " modopt(") + modifier + ")" : unmodifiedType;
     public string GetPinnedType(string elementType) => elementType;
     public string GetTypeFromSpecification(MetadataReader reader, object? genericContext,
         TypeSpecificationHandle handle, byte rawTypeKind) =>
         reader.GetTypeSpecification(handle).DecodeSignature(this, genericContext);
 
-    public static string TypeDefinitionName(MetadataReader reader, TypeDefinitionHandle handle)
+    public static string TypeDefinitionName(MetadataReader reader, TypeDefinitionHandle handle, char nestedSeparator = '+')
     {
         var td = reader.GetTypeDefinition(handle);
         string name = reader.GetString(td.Name);
@@ -866,19 +1014,19 @@ internal sealed class RawSignatureProvider : ISignatureTypeProvider<string, obje
         while (!declaring.IsNil)
         {
             td = reader.GetTypeDefinition(declaring);
-            name = reader.GetString(td.Name) + "+" + name;
+            name = reader.GetString(td.Name) + nestedSeparator + name;
             declaring = td.GetDeclaringType();
         }
         string ns = reader.GetString(td.Namespace);
         return string.IsNullOrEmpty(ns) ? name : ns + "." + name;
     }
 
-    public static string TypeReferenceName(MetadataReader reader, TypeReferenceHandle handle)
+    public static string TypeReferenceName(MetadataReader reader, TypeReferenceHandle handle, char nestedSeparator = '+')
     {
         var tr = reader.GetTypeReference(handle);
         string name = reader.GetString(tr.Name);
         if (tr.ResolutionScope.Kind == HandleKind.TypeReference)
-            return TypeReferenceName(reader, (TypeReferenceHandle)tr.ResolutionScope) + "+" + name;
+            return TypeReferenceName(reader, (TypeReferenceHandle)tr.ResolutionScope, nestedSeparator) + nestedSeparator + name;
         string ns = reader.GetString(tr.Namespace);
         return string.IsNullOrEmpty(ns) ? name : ns + "." + name;
     }
@@ -890,9 +1038,11 @@ internal static class LinkXml
     public static LinkNode Parse(string path)
     {
         using var reader = File.OpenText(path);
-        var parser = new Parser(path, reader);
-        return parser.Parse();
+        return Parse(path, reader, int.MaxValue);
     }
+
+    internal static LinkNode Parse(string path, TextReader reader, int maxDepth) =>
+        new Parser(path, reader, maxDepth).Parse();
 
     private sealed class Parser
     {
@@ -900,8 +1050,14 @@ internal static class LinkXml
         private readonly TextReader _reader;
         private readonly List<int> _look = new();
         private int _offset;
+        private readonly int _maxDepth;
 
-        public Parser(string path, TextReader reader) { _path = path; _reader = reader; }
+        public Parser(string path, TextReader reader, int maxDepth)
+        {
+            _path = path;
+            _reader = reader;
+            _maxDepth = maxDepth;
+        }
 
         public LinkNode Parse()
         {
@@ -912,14 +1068,15 @@ internal static class LinkXml
                 Declaration();
             }
             SkipMisc();
-            var root = Element();
+            var root = Element(0);
             SkipMisc();
             if (!End) Fail("content after root element");
             return root;
         }
 
-        private LinkNode Element()
+        private LinkNode Element(int depth)
         {
+            if (depth >= _maxDepth) Fail("XML element nesting limit exceeded");
             Expect('<');
             if (Peek('!')) Fail("DTD and declarations are not supported");
             var node = new LinkNode { Name = Name() };
@@ -945,14 +1102,14 @@ internal static class LinkXml
             }
             while (true)
             {
-                if (Take("<!--")) { SkipComment(); continue; }
+                if (Take("<!--")) { SkipComment(); node.HasComment = true; continue; }
                 if (Take("</"))
                 {
                     string close = Name(); SkipSpace(); Expect('>');
                     if (close != node.Name) Fail($"closing </{close}> does not match <{node.Name}>");
                     return node;
                 }
-                if (Peek('<')) { node.Children.Add(Element()); continue; }
+                if (Peek('<')) { node.Children.Add(Element(depth + 1)); continue; }
                 var content = new System.Text.StringBuilder();
                 while (!End && Peek() != '<') content.Append((char)Read());
                 if (!string.IsNullOrWhiteSpace(Entities(content.ToString())))

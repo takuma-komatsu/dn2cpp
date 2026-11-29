@@ -404,7 +404,8 @@ static partial class GraphProjectionValidation
                 run.Body.Instructions.Add(Instruction.Create(OpCodes.Castclass, Core("Type"))); Construct(run);
                 calls.Add(symbolic ? Bound(run, owner) : run);
             }
-        foreach (var (suffix, flags) in new[] { ("Default", 0), ("Public", 16) })
+        const int publicInstance = (int)(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+        foreach (var (suffix, flags) in new[] { ("Default", 0), ("Public", publicInstance) })
         {
             var payload = Type("ActivatorFlags" + suffix); Constructor(payload, true);
             var run = Method(driver, "ActivateFlags" + suffix); run.Body.Instructions.Clear(); TypeValue(run, payload);

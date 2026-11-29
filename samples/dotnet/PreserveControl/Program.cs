@@ -3,6 +3,8 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Reflection;
 
+[assembly: System.Runtime.CompilerServices.TypeForwardedTo(typeof(PreserveControlLib.EmbeddedDescriptorTarget))]
+
 namespace PreserveControl;
 
 internal static class Program
@@ -15,10 +17,19 @@ internal static class Program
     [DynamicDependency("MissingDependencyType()", "Missing.DependencyType", "PreserveControlLib")]
     [DynamicDependency("MissingDependencyMember()")]
     [DynamicDependency((string)null)]
-    private static void Main()
+    private static void Main(string[] args)
     {
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
+        if (args.Length == 1)
+        {
+            var method = typeof(global::EmbeddedDescriptorTarget).GetMethod(args[0]);
+            Console.WriteLine("embedded-descriptor=" + method?.Invoke(null, null));
+            var lookup = typeof(PreserveControlLib.EmbeddedDescriptorTarget).GetMethod("DescriptorOnly");
+            Console.WriteLine("embedded-lookup=" + lookup?.Name);
+            Console.WriteLine("embedded-indexers=" + typeof(PreserveControlLib.DescriptorIndexers).GetProperties().Length);
+            return;
+        }
         Console.WriteLine(PreserveControlLib.Live.Value());
         Console.WriteLine(typeof(PreserveControlLib.Outer.Nested<int>).Name);
         Console.WriteLine(typeof(PreserveControlLib.ConditionalUsed).Name);
@@ -144,4 +155,9 @@ internal static class Program
 public static class UnusedAppType
 {
     public static void UnusedAppMethod() => Console.WriteLine("unused-app");
+}
+
+public static class EmbeddedAppTarget
+{
+    public static int DescriptorCrossAssembly() => 50;
 }

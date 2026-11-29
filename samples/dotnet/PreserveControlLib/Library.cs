@@ -267,7 +267,7 @@ public sealed class PreservedWrites
     private static ref PreservedLent Lend() => ref Lent[0];
 }
 
-public sealed class UnusedType
+public static class UnusedType
 {
     public static void UnusedMethod() => Console.WriteLine("unused-type");
 }
