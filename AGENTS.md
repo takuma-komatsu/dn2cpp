@@ -10,9 +10,10 @@ for open work.
 
 Read and follow [docs/BUGFIX-WORKFLOW.md](docs/BUGFIX-WORKFLOW.md) for every
 repository task; the user does not need to name it. It defines the default
-change workflow through investigation, implementation, verification, independent
-review and fixes, commit, push, and a concise PR, including the reviewer models
-and reasoning effort. Apply it to documentation and configuration changes too.
+change workflow through investigation, implementation, verification, review and
+fixes, commit, push, and a concise PR, including when independent review and
+specific reviewer models and reasoning effort are required. Apply it to
+documentation and configuration changes too.
 Respect the requested scope: read-only tasks remain read-only, and merge or
 continuous backlog work requires an instruction authorizing that scope.
 

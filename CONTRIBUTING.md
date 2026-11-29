@@ -7,8 +7,8 @@ discussed.
 
 Follow [the default workflow](docs/BUGFIX-WORKFLOW.md) for all repository work,
 including documentation and configuration changes. It defines task scope,
-independent review and fixes before PR delivery, commit preparation, and concise
-PR descriptions. Requests do not need to name the workflow to activate it.
+review requirements and fixes before PR delivery, commit preparation, and
+concise PR descriptions. Requests do not need to name the workflow to activate it.
 
 ## What CI can and cannot say
 
