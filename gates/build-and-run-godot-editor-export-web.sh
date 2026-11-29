@@ -32,6 +32,13 @@
 # binary and the node oracle are diffed on this page's own artifacts, including
 # a control pairing whose unsatisfied set is non-empty by construction.
 #
+# The keep_symbols export also carries the preset's initial-memory override:
+# its main module must match the template except for the memory minimum, and
+# the next export, with the override off, must match it byte for byte. Section
+# 6 pins `dn2cpp --set-wasm-initial-memory` on copies of the template's main
+# module. The browser runs without the override, so startup keeps fitting in
+# the template's own initial memory, which cannot grow while modules preload.
+#
 # Requires the artifacts of gates/setup-godot-fork.sh AND gates/setup-godot-fork-web.sh
 # (the Web template: upstream ships no C#-capable one), plus emcc, node, a python
 # new enough for emcc to launch, and a headless Chrome. Skips (exit 77) when any
@@ -107,23 +114,23 @@ while i < len(b):
 PY
 }
 
-# Set the C# export plugin's Web-only symbol option without depending on its
-# position among the other plugin options. The staged preset starts without the
-# key so the first export also proves the declared default.
-set_web_keep_symbols() {
-    local value="$1" tmp
+# Set one of the C# export plugin's Web-only dn2cpp options without depending on
+# its position among the other plugin options. The staged preset starts without
+# these keys so the first export also proves the declared defaults.
+set_web_dn2cpp_option() {
+    local key="dotnet/dn2cpp/$1" value="$2" tmp
     tmp="$(mktemp)"
-    awk -v value="$value" '
+    awk -v key="$key" -v value="$value" '
         /^\[preset\./ { inweb = ($0 ~ /^\[preset\.3[.\]]/) }
-        inweb && /^dotnet\/dn2cpp\/keep_symbols=/ {
-            print "dotnet/dn2cpp/keep_symbols=" value
+        inweb && index($0, key "=") == 1 {
+            print key "=" value
             found = 1
             next
         }
         inweb && /^dotnet\/export_backend=/ {
             print
             if (!found) {
-                print "dotnet/dn2cpp/keep_symbols=" value
+                print key "=" value
                 found = 1
             }
             next
@@ -132,7 +139,7 @@ set_web_keep_symbols() {
         END { if (!found) exit 1 }
     ' "$PROJ/export_presets.cfg" > "$tmp" || {
         rm -f "$tmp"
-        echo "FAIL: could not set dotnet/dn2cpp/keep_symbols in the Web preset" >&2
+        echo "FAIL: could not set $key in the Web preset" >&2
         exit 1
     }
     mv "$tmp" "$PROJ/export_presets.cfg"
@@ -374,7 +381,9 @@ if grep -qx 'custom:name' "$OUT/default-sections.txt"; then
     exit 1
 fi
 
-set_web_keep_symbols true
+set_web_dn2cpp_option keep_symbols true
+set_web_dn2cpp_option override_initial_memory true
+set_web_dn2cpp_option initial_memory_mb 128
 SYMBOL_WEBDIR="$PWD/$OUT/web-symbols"
 rm -rf "$SYMBOL_WEBDIR"
 mkdir -p "$SYMBOL_WEBDIR"
@@ -403,8 +412,11 @@ grep -qE 'ExportProbe__Ready_m[0-9]+' "$OUT/symbol-names.txt" || {
         "$OUT/symbol-names.txt" >&2
     exit 1
 }
+godot_fork_web_export_template_assert "$FORK_ROOT/web_template.zip" \
+    "$FORK_ROOT/web_template_debug.zip" "$SYMBOL_WEBDIR" "keep_symbols Release" 2048
 
-set_web_keep_symbols false
+set_web_dn2cpp_option keep_symbols false
+set_web_dn2cpp_option override_initial_memory false
 rm -rf "$WEBDIR"
 mkdir -p "$WEBDIR"
 if ! godot_export_step 2400 "$OUT/export-symbols-off.log" "$WEBDIR/index.html" \
@@ -651,6 +663,36 @@ for bad in truncated badversion; do
         cat "$FIX/$bad.err" >&2; exit 1; }
 done
 echo "checker fixtures OK: lexical glue traps, env tag, --peer-module, malformed-input exit 2"
+# (i) `dn2cpp --set-wasm-initial-memory` on copies of this page's template
+#     modules. An accepted size rewrites only the memory minimum (checked by
+#     the independent reader in _godot_fork.sh); repeating it writes nothing;
+#     sizes outside the module's own range and a module that imports its
+#     memory are refused with exit 2 and the file untouched.
+MEMFIX="$WDIFF/initial-memory"
+mkdir -p "$MEMFIX"
+cp "$WEBDIR/index.wasm" "$MEMFIX/main.wasm"
+cs_rc=0
+"$SELFHOST_BIN" --set-wasm-initial-memory "$MEMFIX/main.wasm" 64 > "$MEMFIX/set.out" || cs_rc=$?
+[ "$cs_rc" -eq 0 ] || { echo "FAIL: --set-wasm-initial-memory exited $cs_rc on 64 MiB (expected 0)" >&2; exit 1; }
+godot_fork_wasm_initial_memory_assert "$WEBDIR/index.wasm" "$MEMFIX/main.wasm" 1024 \
+    "--set-wasm-initial-memory 64 MiB" || exit 1
+cp "$MEMFIX/main.wasm" "$MEMFIX/main-64.wasm"
+for spec in "main.wasm 64 0 main-64.wasm" "main.wasm 1 2 main-64.wasm" \
+    "main.wasm 2049 2 main-64.wasm" "side.wasm 64 2 side.wasm"; do
+    read -r file mib want ref <<<"$spec"
+    [ "$file" = side.wasm ] && cp "$WEBDIR/index.side.wasm" "$MEMFIX/side.wasm"
+    cs_rc=0
+    "$SELFHOST_BIN" --set-wasm-initial-memory "$MEMFIX/$file" "$mib" \
+        > "$MEMFIX/case.out" 2> "$MEMFIX/case.err" || cs_rc=$?
+    reference="$MEMFIX/$ref"
+    [ "$file" = side.wasm ] && reference="$WEBDIR/index.side.wasm"
+    [ "$cs_rc" -eq "$want" ] && { [ "$want" -eq 0 ] || grep -q "^error:" "$MEMFIX/case.err"; } \
+        && cmp -s "$MEMFIX/$file" "$reference" || {
+        echo "FAIL: --set-wasm-initial-memory $file $mib exited $cs_rc (expected $want) or changed the file" >&2
+        cat "$MEMFIX/case.err" >&2; exit 1; }
+done
+rm -f "$MEMFIX/side.wasm"
+echo "initial-memory fixtures OK: accepted size rewrites only the minimum; same size, out-of-range sizes and an imported memory leave the file untouched"
 
 DEBUG_WEBDIR="$PWD/$OUT/web-debug"
 rm -rf "$DEBUG_WEBDIR"
