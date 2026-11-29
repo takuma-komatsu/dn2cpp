@@ -2,14 +2,15 @@
 
 A Japanese translation of this file is `docs/RELEASE.ja.md`; this file is the original.
 
-Run it top to bottom and two hosts — macOS and Windows — produce one release.
+Run it in this order: macOS creates the draft, Ubuntu cuts the Linux editor, and Windows verifies and publishes all five lanes.
 
 Or use the wrapper for the same flow:
 
 ```bash
 cd <DEV>
 ./dist/release-run.sh macos   --version "$V" --prev-version "$PREV" [--repo "$REPO"] [--out "$OUT"]
-./dist/release-run.sh windows --version "$V" --prev-version "$PREV" [--repo "$REPO"] [--out "$OUT"]
+./dist/release-run.sh linux   --version "$V" --prev-version "$PREV" [--repo "$REPO"] [--out "$OUT"]
+./dist/release-run.sh windows --version "$V" --prev-version "$PREV" --linux-out "$LINUX_OUT" [--repo "$REPO"] [--out "$OUT"]
 ```
 
 `--dry-run-only` still runs setup, build, packaging, and
@@ -21,11 +22,14 @@ Run the macOS form by itself to validate the macOS lanes:
 ./dist/release-run.sh macos --version "$V" --prev-version "$PREV" --dry-run-only
 ```
 
-The Windows form requires the draft and handoff produced by a normal macOS run;
-it is not the next step after the macOS dry-only form:
+Both the Ubuntu and Windows forms require the draft and handoff produced by a normal macOS run, and Ubuntu runs before Windows drops the handoff. On Ubuntu 24.04 x86_64, check out the `dn2cpp_commit` and `fork_commit` that macOS packaged from (both are in `editor-macos.metadata`), then run the Linux form above; it refuses either tree at another commit. Transfer `editor-linux.metadata` and `Godot-$V-linux-x86_64.tar.gz` from its output to a directory on the Windows host and pass that directory as `--linux-out`. The Linux form never uploads or publishes. The Windows form imports that pair and adds its row to the shared `SHA256SUMS.txt` before running the checks below; Phase L and C-3b are the same steps by hand.
+
+Without an Ubuntu 24.04 machine, dispatch **Package Ubuntu editor** in GitHub Actions with `version`, plus `dn2cpp_commit` and `fork_commit` copied from `editor-macos.metadata`. Dispatch it from `main`, since GitHub reads the workflow and its inputs from the dispatched branch; it checks out that dn2cpp commit itself, so `main` may be ahead of it. It stores the two files as an Actions artifact without publishing anything. Download them and pass their directory as `--linux-out`. A local build needs [Godot's Linux build dependencies](https://docs.godotengine.org/en/stable/engine_details/development/compiling/compiling_for_linuxbsd.html).
+
+For a no-publication rehearsal:
 
 ```bash
-./dist/release-run.sh windows --version "$V" --prev-version "$PREV" --dry-run-only
+./dist/release-run.sh windows --version "$V" --prev-version "$PREV" --linux-out "$LINUX_OUT" --dry-run-only
 ```
 
 To preserve the handoff, Windows dry-only does not pass `--publish` to
@@ -47,11 +51,13 @@ way is `docs/EDITOR-EXPORT-DESIGN.md` §11 and is not repeated here.
 | host | lanes it bakes | required |
 |---|---|---|
 | macOS (Apple Silicon) | `editor-macos` / `web` / `macos` | Xcode Command Line Tools, Xcode (iOS axes), Android NDK, a real python3, `gh` (authenticated) |
+| Ubuntu 24.04 LTS (x86_64) | `editor-linux` | Godot's Linux build dependencies, Clang, CMake + Ninja, the same .NET SDK as macOS, Python 3 + SCons, binutils, `gh` (authenticated) |
 | Windows (x86_64) | `editor-windows` | Visual Studio's C++ workload, Android NDK, a host Python 3, `gh` (authenticated) |
 
-- **The order is fixed** (macOS → Windows). The reason opens §B.
-- There are exactly four lane names (`editor-macos` `editor-windows` `web`
-  `macos`); the lane table in `dist/release-github.sh` is their only definition.
+- **The order is fixed** (macOS → Ubuntu → Windows). For a new or draft
+  release, `dist/release-github.sh --publish` requires all five lanes. A
+  published release keeps the lanes it shipped with: naming fewer leaves an
+  attached asset that no lane declares, which `--publish` refuses.
 - **Use your normal shell** — plain zsh works on macOS. Only Windows assumes
   Git Bash / MSYS. The python3 version matters on macOS only inside the Web
   export gates (`gates/build-and-run-godot-editor-export-web.sh` and friends),
@@ -75,12 +81,12 @@ additionally require `<godot version>` to match the fork's `version.py`.
 Releases published under the old `<godot version>-dn2cpp.<n>` form stay where
 they are; the scripts accept the new form only.
 
-Every command below assumes these variables, set on both hosts:
+Every command below assumes these variables, set on every host:
 
 ```bash
 V=<godot version>-dn2cpp.<X>.<Y>      # e.g. 4.7.1-dn2cpp.3.1
 PREV=<the release this one follows>   # the notes' heading; may be the old form
-REPO=takuma-komatsu/godot-dn2cpp      # the --repo default; if you change it, change it on both hosts
+REPO=takuma-komatsu/godot-dn2cpp      # the --repo default; if you change it, change it on every host
 ```
 
 The `<n>` in an `artifacts/toolchain/dn2cpp-toolchain-<n>-…` path is the
@@ -104,12 +110,12 @@ alone is 1–2 hours**.
 | `dist/smoke-test.sh` | ~1 min |
 | `dist/release-github.sh --dry-run` | ~10s |
 
-**The two hosts need not run on the same day, but neither repository's `main` /
+**The hosts need not run on the same day, but neither repository's `main` /
 `dn2cpp/main` may move in between** (§0-C).
 
 ---
 
-## Phase 0: preconditions (both hosts)
+## Phase 0: preconditions (every host)
 
 ### 0-A. State of both repositories
 
@@ -122,10 +128,10 @@ you.**
 git -C <FORK> fetch --tags --prune --prune-tags --force origin
 git -C <FORK> checkout dn2cpp/main
 git -C <FORK> status --porcelain --untracked-files=no    # → must be empty
-git -C <FORK> rev-parse HEAD                             # ← note it; both hosts must match
+git -C <FORK> rev-parse HEAD                             # ← note it; every host must match
 git -C <FORK> merge-base --is-ancestor HEAD origin/dn2cpp/main && echo pushed
 
-# dn2cpp — main on the first host; on the second, the commit the first one used (below)
+# dn2cpp — main on macOS; on the other hosts, the commit macOS used (below)
 git -C <DEV> fetch origin
 git -C <DEV> checkout main
 git -C <DEV> status --porcelain --untracked-files=all    # → must be empty
@@ -149,9 +155,10 @@ git -C <DEV> merge-base --is-ancestor HEAD origin/main && echo pushed
 
 ### 0-B. Are the gates green
 
-A release runs no gates. `--smoke` in `dist/package-editor-*.sh` runs the two
-editor-export gates and nothing else is verified. **Cut a release from a `main`
-on which `gates/pre-merge.sh` is green.**
+A release runs no gates. The smoke in `dist/package-editor-*.sh` runs the
+editor-export gates (the desktop one alone on Linux) and nothing else is
+verified. **Cut a release from a `main` on which `gates/pre-merge.sh` is
+green.**
 
 The release scripts' own refusals are the exception, and they are exercised by
 `gates/build-and-run-release-preconditions.sh` in the ordinary suite: it drives
@@ -159,9 +166,9 @@ them over synthetic metadata and asserts the remedy text, not just the exit
 status. So a green suite says the messages in the table at the bottom of this
 file are the ones you will actually see.
 
-### 0-C. Both hosts on the same commit
+### 0-C. Every host on the same commit
 
-- **The fork commit** is enforced by `dist/release-github.sh`: both editors'
+- **The fork commit** is enforced by `dist/release-github.sh`: every editor's
   `fork_commit` must agree with each other and with the commit the tag lands on,
   or it dies.
 - **`engine_provenance`, `base_pin` and `corelib_framework`** are likewise
@@ -172,22 +179,22 @@ file are the ones you will actually see.
   commit and is clean — the bundle is built from the working tree, so a stamp
   taken off `HEAD` alone would name something that was never built.
   `dist/release-github.sh` then demands the lanes agree on it, exactly as it
-  does for `engine_provenance`. So **the second host checks out the commit the
-  first host used, not the tip of `main`**:
+  does for `engine_provenance`. So **Ubuntu and Windows check out the commit
+  macOS used, not the tip of `main`**:
 
   ```bash
   git -C <DEV> checkout "$(sed -n 's/^dn2cpp_commit=//p' artifacts/release/editor-macos.metadata)"
   ```
 
   The handed-over metadata is that value's only source. **Following `main`
-  breaks in two ways**: if `main` moved after the first host cut its lanes, the
+  breaks in two ways**: if `main` moved after macOS cut its lanes, the
   cut dies on the disagreement; and if the move is not pushed yet, it dies as
   not contained in `origin/main`.
 - **The release notes are re-rendered in full from the `dist/release-notes-template.md`
   of whichever host ran last**, and they link `docs/EDITOR-GUIDE.ja.md` at *that*
   host's dn2cpp `HEAD`. If either differs between hosts, the later host's version
-  is what readers get. This is the strongest practical reason to keep the two
-  hosts on one commit.
+  is what readers get. This is the strongest practical reason to keep every
+  host on one commit.
 
 ### 0-D. Move the previous release's artifacts aside (**first move of a new version**)
 
@@ -208,7 +215,7 @@ files out of `--out`.**
 ### 0-E. A release in which only dn2cpp moved
 
 The fork may not have moved at all — a new transpiler inside the same editor.
-**It is still every lane and both hosts.** Two reasons:
+**It is still every lane and every host.** Two reasons:
 
 - The version is part of every asset name, so the previous release's files
   cannot be reused (§A-5).
@@ -234,7 +241,7 @@ What does not drop out:
 |---|---|
 | `gates/selfhost-emit.sh` re-bake | `src/` moved — that is what this release is |
 | both template lanes re-packaged | for the name and for `release_version`; the contents may be byte-identical to the previous version's |
-| both editor lanes re-packaged, smoke included | the transpiler is the thing that changed, so the smoke *is* the release |
+| every editor lane re-packaged, smoke included | the transpiler is the thing that changed, so the smoke *is* the release |
 | moving `artifacts/release` aside (§0-D) | as in any other release |
 | editing `dist/release-notes-template.md` by hand | `--prev-version` binds the version in the heading; the bullet list and the compare URL stay hand-written, and a stale one is detected by nothing (*The release notes*) |
 | the handoff (§B) | the Windows editor is a lane like any other |
@@ -303,7 +310,7 @@ If the engine sources are identical to the base commit it reuses the pristine
 clone's prebuilt binaries. A difference in the engine C++ drops into a scons
 build — long; run it in the background.
 
-Note the `engine hash:` from the log. **If the two hosts disagree on it, the
+Note the `engine hash:` from the log. **If the hosts disagree on it, the
 `engine_provenance` check kills the release** — one release, one engine tree.
 
 That log interleaves MSBuild output in the host's locale. **Do not assume
@@ -337,10 +344,10 @@ English if you parse it mechanically.**
     2>&1 | tee /tmp/pkg-editor-macos.log
 ```
 
-- **`--dn2cpp-commit` is this host naming the commit both editors are cut from.**
+- **`--dn2cpp-commit` is this host naming the commit every editor is cut from.**
   It is required, and the run refuses a tree that is not it or that carries
   uncommitted work — including untracked files, which the compiler reads too.
-  Windows takes the value from this lane's metadata (§C-3).
+  Ubuntu and Windows take the value from this lane's metadata (§L-2, §C-3).
 
 - **The order is enforced.** The smoke in `dist/package-editor-macos.sh` reads
   `<out>/godot-$V-web-templates.zip` and its `.provenance` **as release
@@ -408,9 +415,10 @@ line that fails is the cause.
 
 - **Do not pass `--publish`.** Hand it to Windows as a draft — a draft is the
   only state in which a half-populated asset list is invisible to everyone else.
-- **Leave `SHA256SUMS.txt` at 3 rows.** Adding the Windows editor's row ahead of
-  time dies on the row-set / active-lane check (`rows for no active lane`). The
-  Windows editor packager adds its row itself.
+- **Leave `SHA256SUMS.txt` at 3 rows.** Adding the Windows or Linux editor's
+  row ahead of time dies on the row-set / active-lane check
+  (`rows for no active lane`). The Windows editor packager adds its row itself,
+  and C-3b adds the Linux one.
 - The tag is created and pushed here. Later runs report it as already on origin
   and leave it alone.
 - **The handoff tarball goes onto this draft next** (§B). `--publish` refuses
@@ -421,15 +429,16 @@ line that fails is the cause.
 ## Phase B: the handoff
 
 The Windows host gets **six files** from `artifacts/release/` plus
-**`web_emcc.txt`** from the fork root — seven items, travelling as one tarball
-attached to the draft release, `internal-handoff-$V-macos-to-windows.tgz`. The
-count is checked: `get` requires the archive's member list to be exactly those
-seven.
+**`web_emcc.txt`** and **`web_emcc_debug.txt`** from the fork root — eight
+items, travelling as one tarball attached to the draft release,
+`internal-handoff-$V-macos-to-windows.tgz`. The count is checked: `get` requires
+the archive's member list to be exactly those eight. Ubuntu runs the same `get` (L-1) and reads only the two commits in
+`editor-macos.metadata`.
 
 | item | why |
 |---|---|
 | `editor-macos.metadata` `web.metadata` `macos.metadata` | `--uploaded-lane` reads metadata **from the local `<out>/<lane>.metadata`**; the full schema remains required, public provenance is checked against the draft body, and applicable integrity and cross-lane checks still run — never rewrite these by hand |
-| `SHA256SUMS.txt` (3 rows) | the Windows editor packager appends one row; all four rows are checked against the final active-lane asset set |
+| `SHA256SUMS.txt` (3 rows) | the Windows packager (C-3) and the Linux import (C-3b) each add one row; all five rows are checked against the final asset set |
 | `godot-$V-web-templates.zip` | needed in the flesh: the Windows editor's smoke unpacks it and exports once with each of the distinct Release and Debug inner templates |
 | `godot-$V-web-templates.zip.provenance` | that same smoke reads the pair's engine provenance from it; without it the value is derived from `web.metadata`, and then the hashes must agree |
 | `web_emcc.txt` from the fork root | one of the files `dist/package-editor-windows.sh`'s smoke copies into the smoke root; absent, it dies with `the fork root has no web_emcc.txt`. **Only `gates/setup-godot-fork-web.sh` writes it**, and Windows does not run that (C-1), so the macOS copy is the only source |
@@ -459,9 +468,11 @@ On the producing side (macOS):
   the full metadata schema remains required, and applicable integrity and
   cross-lane checks still run.
 - **This is why the host order is fixed.** Reversed, the Windows host would need
-  the macOS assets themselves on disk.
+  the macOS assets themselves on disk. Ubuntu runs in between because it reads
+  the handoff, which Windows drops before publishing (C-4), and Windows reads
+  Ubuntu's output.
 
-Placing them (Windows side):
+Placing them (Ubuntu and Windows):
 
 ```bash
 ./dist/release-handoff.sh get --version "$V"
@@ -475,11 +486,77 @@ Placing them (Windows side):
   handoff's three-row copy over it would revert it in silence.
 
 The route's only prerequisite is a `gh` authenticated against `$REPO`, which
-both hosts need anyway (§0), so nothing is carried by hand and no value is
+every host needs anyway (§0), so nothing is carried by hand and no value is
 transcribed.
 
 If the previous release's artifacts are still in `artifacts/release/` on the
-Windows side, move them aside first too (§0-D).
+Ubuntu or Windows side, move them aside first too (§0-D).
+
+---
+
+## Phase L: the Ubuntu host
+
+Ubuntu 24.04 LTS x86_64 cuts the `editor-linux` lane after the macOS draft
+exists and before Windows drops the handoff (C-4). The packager refuses any
+other host. Nothing in this phase uploads or publishes; the Actions workflow
+in the introduction can replace it.
+
+### L-0. Ubuntu-specific prerequisites
+
+- **Godot's Linux build dependencies, Python 3 and SCons**, for the scons build
+  `gates/setup-godot-fork.sh` can drop into.
+- **Clang**, exported as the C and C++ compiler for every step below. It
+  matches the compiler the Linux CI builds the native CLI and runtime with.
+- **CMake and Ninja** on `PATH`, for the native builds. Godot's dependency list
+  omits them, and `gates/setup-buildtools.sh` only stages copies for the editor
+  bundle.
+- **binutils**: the packager reads every ELF file's glibc requirements with
+  `readelf`.
+- **The same .NET SDK version as macOS**, for the `corelib_framework` agreement
+  check.
+- The required prebuilt axes are `host` + `web-wasm32`.
+
+### L-1. Receive the handoff and confirm both commits
+
+```bash
+cd <DEV>
+export CC=clang CXX=clang++
+./dist/release-handoff.sh get --version "$V"
+grep -E '^(dn2cpp_commit|fork_commit)=' artifacts/release/editor-macos.metadata
+git rev-parse HEAD              # → dn2cpp_commit
+git -C <FORK> rev-parse HEAD    # → fork_commit
+```
+
+Check out any commit that differs (§0-C) before going on. The packager refuses
+a dn2cpp tree that is not `dn2cpp_commit`, but nothing on this host compares the
+fork with `fork_commit`; a wrong fork surfaces only at C-5, after the whole
+build.
+
+### L-2. Setup and package the Linux editor
+
+```bash
+./gates/setup-buildtools.sh
+./gates/setup-emsdk.sh
+./gates/selfhost-emit.sh
+./gates/setup-godot-fork.sh 2>&1 | tee /tmp/setup-godot-fork.log
+./dist/package-editor-linux.sh --version "$V" --dn2cpp-commit \
+    "$(sed -n 's/^dn2cpp_commit=//p' artifacts/release/editor-macos.metadata)" \
+    2>&1 | tee /tmp/pkg-editor-linux.log
+```
+
+- `engine hash:` must equal the value noted on macOS, as in C-1.
+- The packager refuses a fork with uncommitted changes to tracked files or with
+  untracked files under the managed-assembly sources.
+- The packager unpacks its own archive, refuses any x86_64 ELF file that needs a
+  glibc newer than Ubuntu 24.04's, and runs
+  `gates/build-and-run-godot-editor-export.sh` with the unpacked editor and
+  template.
+- It ends with `OK: .../Godot-$V-linux-x86_64.tar.gz` and leaves
+  `SHA256SUMS.txt` alone; the row is added on Windows (C-3b).
+
+Transfer `artifacts/release/editor-linux.metadata` and
+`artifacts/release/Godot-$V-linux-x86_64.tar.gz` to one directory on the
+Windows host. C-3b reads it as `$LINUX_OUT`.
 
 ---
 
@@ -575,6 +652,30 @@ grep '^fork_commit=' artifacts/release/editor-windows.metadata   # same SHA as m
 wc -l < artifacts/release/SHA256SUMS.txt                          # → 4
 ```
 
+### C-3b. Import the Linux editor
+
+`$LINUX_OUT` is the directory holding the two files from L-2.
+
+```bash
+LINUX_ASSET="Godot-$V-linux-x86_64.tar.gz"
+grep -E '^(release_version|asset|asset_sha256)=' "$LINUX_OUT/editor-linux.metadata"
+shasum -a 256 "$LINUX_OUT/$LINUX_ASSET"     # → the asset_sha256 above
+cp "$LINUX_OUT/editor-linux.metadata" "$LINUX_OUT/$LINUX_ASSET" artifacts/release/
+awk -v asset="$LINUX_ASSET" 'substr($0, index($0, "  ") + 2) != asset' \
+    artifacts/release/SHA256SUMS.txt > artifacts/release/SHA256SUMS.linux.tmp
+printf '%s  %s\n' "$(sed -n 's/^asset_sha256=//p' artifacts/release/editor-linux.metadata)" \
+    "$LINUX_ASSET" >> artifacts/release/SHA256SUMS.linux.tmp
+mv -f artifacts/release/SHA256SUMS.linux.tmp artifacts/release/SHA256SUMS.txt
+wc -l < artifacts/release/SHA256SUMS.txt    # → 5
+```
+
+- `release_version` must be `$V`, `asset` must be `$LINUX_ASSET`, and the
+  computed hash must equal `asset_sha256`. Otherwise stop and transfer the pair
+  again; never edit the metadata.
+- Skip the `cp` when `$LINUX_OUT` is `artifacts/release` itself.
+- The `awk` drops an earlier row for the same asset, so a re-run still leaves
+  five rows.
+
 ### C-4. Drop the handoff asset
 
 ```bash
@@ -588,7 +689,7 @@ Idempotent — it prints a line and exits 0 when the asset is not there.
 
 ```bash
 ./dist/release-github.sh --version "$V" --prev-version "$PREV" \
-  --lane editor-windows \
+  --lane editor-windows --lane editor-linux \
   --uploaded-lane editor-macos --uploaded-lane web --uploaded-lane macos \
   --publish --dry-run
 ```
@@ -597,7 +698,7 @@ Idempotent — it prints a line and exits 0 when the asset is not there.
   the lanes" refusal**, so a forgotten C-4 surfaces here instead of at the real
   publish.
 - `--uploaded-lane` means two things: make that lane active, and its asset is
-  already on the release. **Name all four lanes.**
+  already on the release. **Name all five lanes.**
 - Every uploaded lane must report
   `on the release as ..., digest and published notes agree`.
 - This host renders the notes that get published, so read the rendered body and
@@ -608,7 +709,7 @@ Idempotent — it prints a line and exits 0 when the asset is not there.
 
 ```bash
 ./dist/release-github.sh --version "$V" --prev-version "$PREV" \
-  --lane editor-windows \
+  --lane editor-windows --lane editor-linux \
   --uploaded-lane editor-macos --uploaded-lane web --uploaded-lane macos \
   --publish 2>&1 | tee /tmp/release-windows.log
 ```
@@ -628,7 +729,7 @@ gh release view "$V" --repo "$REPO" --json isDraft,targetCommitish,assets \
 ```
 
 - `isDraft: false`
-- five assets (2 editors + 2 templates + `SHA256SUMS.txt`) — now what `--publish`
+- six assets (3 editors + 2 templates + `SHA256SUMS.txt`) — now what `--publish`
   enforced, not only what you are checking
 - `targetCommitish` is the fork commit the tag landed on
 
@@ -654,7 +755,8 @@ rules `gates/build-and-run-doc-claims.sh` checks them against are an
 approximation, so open the verification link and look.
 
 Finally, download and unpack it once for real: verify against `SHA256SUMS.txt`,
-then `xattr -dr com.apple.quarantine` on macOS, or unblock the zip on Windows.
+then `xattr -dr com.apple.quarantine` on macOS, unblock the zip on Windows, or
+`tar -xzf` on Linux.
 
 ---
 
@@ -724,8 +826,8 @@ There is nothing to argue about when accounts of the state disagree.
 | `--version base X != the fork's version.py (Y)` | the fork is checked out at a different base |
 | `lanes 'A' and 'B' disagree on engine_provenance` | the two hosts have different engine trees; re-bake one |
 | `... disagree on corelib_framework` | the two hosts have different .NET SDKs |
-| `... disagree on dn2cpp_commit` | the second host packaged from another commit; re-run its editor packager with `--dn2cpp-commit` naming the first host's (§C-3) |
-| `--dn2cpp-commit names X, but this tree is at Y` | check X out. On Windows, X is the value the handoff carried in `editor-macos.metadata` |
+| `... disagree on dn2cpp_commit` | a later host packaged from another commit; re-run its editor packager with `--dn2cpp-commit` naming macOS's (§L-2, §C-3) |
+| `--dn2cpp-commit names X, but this tree is at Y` | check X out. On Ubuntu and Windows, X is the value the handoff carried in `editor-macos.metadata` |
 | `the working tree is not X — it carries changes of its own` | commit, stash or delete them. Untracked files count: they reach the bundle as surely as tracked ones |
 | `the packaged X editor was built from A, but the tag would name B` | the fork HEAD moved since packaging; re-bake, or pass `--commit A` |
 | `is not reachable from origin/...` | not pushed; push the fork or dn2cpp |
@@ -744,7 +846,7 @@ There is nothing to argue about when accounts of the state disagree.
 | `put` refuses: the release is not a draft | it is already published; there is nothing left to hand over |
 | `get` refuses: the release carries no handoff asset | `put` was not run on macOS, or `drop` already ran |
 | `get` refuses: the downloaded tarball does not match the served digest | a corrupt download; re-run it |
-| `get` refuses: local `SHA256SUMS.txt` carries rows the handoff does not | a Windows packaging run already appended a later row. The handoff is stale — you are past it (C-3) |
+| `get` refuses: local `SHA256SUMS.txt` carries rows the handoff does not | a Windows packaging run or the Linux import already appended a later row. The handoff is stale — you are past it (C-3, C-3b) |
 
 **Log lines that look like failures and are not:**
 
@@ -758,10 +860,11 @@ repository root from `BASH_SOURCE[1]` — its caller — and nothing validates t
 result, so a script outside the repository that sources it does not die: it runs
 on quietly believing some other directory is the root.
 
-**To fix only the notes body, touching no asset:** re-run with all four lanes
-declared as `--uploaded-lane`. Nothing is left to upload, and only the
-`SHA256SUMS.txt` re-upload and the notes re-render happen. It requires the four
-metadata files and the four-row `SHA256SUMS.txt` to be present locally.
+**To fix only the notes body, touching no asset:** re-run with every lane the
+release carries declared as `--uploaded-lane` — all five for a release cut by
+this procedure. Nothing is left to upload, and only the `SHA256SUMS.txt`
+re-upload and the notes re-render happen. It requires those lanes' metadata
+files and a `SHA256SUMS.txt` holding exactly their rows to be present locally.
 
 ---
 
@@ -778,7 +881,7 @@ metadata files and the four-row `SHA256SUMS.txt` to be present locally.
 3. **Do not `--publish` from macOS.** Hand it over as a draft. While the handoff
    asset is attached `--publish` refuses mechanically — but only until C-4 drops
    it.
-4. **Do not add the Windows editor row to `SHA256SUMS.txt` on macOS.**
+4. **Do not add the Windows or Linux editor row to `SHA256SUMS.txt` on macOS.**
 5. **Do not hand-write metadata for `--uploaded-lane`.** Copy the packaging
    host's verbatim. The required key set grows across versions (`node_version`
    was added in one), so **an old metadata file cannot be edited into claiming a

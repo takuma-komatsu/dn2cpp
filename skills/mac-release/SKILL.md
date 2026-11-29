@@ -188,7 +188,7 @@ gh release view "$V" --repo "$REPO" --json body --jq .body
 Require isDraft: true, the fork commit as targetCommitish, four initial assets
 (three lane assets plus SHA256SUMS.txt), and a body without @@ or <!--. Confirm
 the body has the same four-section structure and two guide links as the dry
-run. Do not publish from Mac and do not add a Windows checksum row.
+run. Do not publish from Mac and do not add a Windows or Linux checksum row.
 
 ## Phase B: mandatory Windows handoff
 
@@ -199,10 +199,11 @@ Run this immediately after creating the draft:
 ~~~
 
 Require the uploaded asset
-internal-handoff-$V-macos-to-windows.tgz. Its exact seven members are the
+internal-handoff-$V-macos-to-windows.tgz. Its exact eight members are the
 three metadata files, the three-row SHA256SUMS.txt, the Web template bundle and
-provenance, and web_emcc.txt from FORK_ROOT. Keep the tarball outside
-artifacts/release; it is an internal transport asset, not a release lane.
+provenance, and web_emcc.txt and web_emcc_debug.txt from FORK_ROOT. Keep the
+tarball outside artifacts/release; it is an internal transport asset, not a
+release lane.
 
 Compare the digest printed by put with the digest GitHub serves:
 
@@ -224,16 +225,17 @@ internal-handoff-$V-macos-to-windows.tgz and isDraft: true. If it is missing,
 rerun put and verify again; put is intentionally repeatable. Never finish the
 Mac phase based only on a successful local packaging log.
 
-Give Windows this fixed continuation:
+Give both hosts this continuation. Ubuntu 24.04 x86_64 builds the Linux
+editor first. Without an Ubuntu machine, dispatch **Package Ubuntu editor**
+in Actions with `version`, plus `dn2cpp_commit` and `fork_commit` copied from
+editor-macos.metadata. Transfer `editor-linux.metadata` and
+`Godot-$V-linux-x86_64.tar.gz` to one directory on Windows:
 
 ~~~
-./dist/release-handoff.sh get --repo "$REPO" --version "$V"
-# Check out the dn2cpp_commit from artifacts/release/editor-macos.metadata.
-# Run Windows Phase C from docs/RELEASE.md.
-./dist/package-editor-windows.sh --version "$V" --dn2cpp-commit \
-    "$(sed -n 's/^dn2cpp_commit=//p' artifacts/release/editor-macos.metadata)"
-./dist/release-handoff.sh drop --repo "$REPO" --version "$V"
-./dist/release-github.sh --repo "$REPO" --version "$V" --prev-version "$PREV" --lane editor-windows --uploaded-lane editor-macos --uploaded-lane web --uploaded-lane macos --publish
+# Ubuntu: same dn2cpp and fork commits as macOS.
+./dist/release-run.sh linux --repo "$REPO" --version "$V" --prev-version "$PREV"
+# Windows: point LINUX_OUT at the two transferred files.
+./dist/release-run.sh windows --repo "$REPO" --version "$V" --prev-version "$PREV" --linux-out "$LINUX_OUT"
 ~~~
 
 Windows must run drop before publishing and must not run

@@ -1,6 +1,6 @@
 ---
 name: windows-release
-description: Run and verify the dn2cpp Windows-side Godot editor release workflow, including macOS handoff retrieval, pinned toolchain setup, self-host rebuild, Windows editor packaging with matching installed official .NET templates, smoke tests, draft cleanup, four-lane publication, and post-publish checks. Use when finishing a Godot editor release on Windows, rebuilding Windows release artifacts, or diagnosing handoff, MSVC, emcc, prebuilt-axis, checksum, or publish failures.
+description: Run and verify the dn2cpp Windows-side Godot editor release workflow, including macOS handoff retrieval, pinned toolchain setup, self-host rebuild, Windows editor packaging with matching installed official .NET templates, smoke tests, draft cleanup, five-lane publication, and post-publish checks. Use when finishing a Godot editor release on Windows, rebuilding Windows release artifacts, or diagnosing handoff, MSVC, emcc, prebuilt-axis, checksum, or publish failures.
 ---
 
 # Windows Release Workflow
@@ -74,7 +74,7 @@ fi
 ```
 
 Get the handoff from the draft release. It verifies the GitHub-served digest
-and the archive's exact seven members; never reconstruct metadata by hand.
+and the archive's exact eight members; never reconstruct metadata by hand.
 
 ```bash
 ./dist/release-handoff.sh get --repo "$REPO" --version "$V"
@@ -194,7 +194,9 @@ identity of the matching installed official release/debug pair, and compares
 the exported executables with those template binaries. Check the metadata and
 checksum row; never edit them manually.
 
-## Phase C-4/C-5: remove transport and rehearse publication
+## Phase C-4/C-5: verify Linux handoff and rehearse publication
+
+`dist/release-run.sh windows --version "$V" --prev-version "$PREV" --linux-out "$LINUX_OUT" --repo "$REPO"` replaces the whole manual Windows phase from its start: it gets the handoff, packages the editor, imports the Ubuntu archive and metadata, verifies all five lanes, and only then drops the draft handoff and publishes. For a rehearsal add `--dry-run-only`. It cannot continue a manual C-3, because its handoff `get` refuses once C-3 has added the Windows row to `SHA256SUMS.txt`; after a manual C-3, continue by hand with `docs/RELEASE.md` C-3b and the steps below.
 
 Remove the internal handoff before any publish attempt:
 
@@ -202,7 +204,7 @@ Remove the internal handoff before any publish attempt:
 ./dist/release-handoff.sh drop --repo "$REPO" --version "$V"
 ```
 
-Run the complete four-lane dry run. Naming only the Windows lane would drop
+Run the complete five-lane dry run. Naming only the Windows lane would drop
 the other lanes from the rendered notes and checksum claims.
 
 ```bash
@@ -210,7 +212,7 @@ the other lanes from the rendered notes and checksum claims.
     --repo "$REPO" \
     --version "$V" \
     --prev-version "$PREV" \
-    --lane editor-windows \
+    --lane editor-windows --lane editor-linux \
     --uploaded-lane editor-macos \
     --uploaded-lane web \
     --uploaded-lane macos \
@@ -238,7 +240,7 @@ Repeat the exact dry-run lane set without `--dry-run`:
     --repo "$REPO" \
     --version "$V" \
     --prev-version "$PREV" \
-    --lane editor-windows \
+    --lane editor-windows --lane editor-linux \
     --uploaded-lane editor-macos \
     --uploaded-lane web \
     --uploaded-lane macos \
@@ -253,8 +255,8 @@ gh release view "$V" --repo "$REPO" --json isDraft,targetCommitish,assets \
 gh release view "$V" --repo "$REPO" --json body --jq .body
 ```
 
-Require `isDraft: false`, the fork commit as `targetCommitish`, exactly five
-assets (two editors, two template archives, and `SHA256SUMS.txt`), no internal handoff,
+Require `isDraft: false`, the fork commit as `targetCommitish`, exactly six
+assets (three editors, two template archives, and `SHA256SUMS.txt`), no internal handoff,
 and no `@@` or `<!--` markers. Check both guide URLs in the body at the fixed
 dn2cpp commit, including that the verification fragment names an existing
 heading, then download and verify the release once if the host is also the
@@ -270,5 +272,5 @@ consumer.
 - Never run `setup-godot-fork-web.sh` on Windows or hand-copy metadata from
   the Mac host.
 - If publication fails after the package succeeds, leave the release as a
-  draft and rerun the complete four-lane command; never rerun with a subset.
+  draft and rerun the complete five-lane command; never rerun with a subset.
 - Do not delete or recreate a tag or release to work around a validation error.

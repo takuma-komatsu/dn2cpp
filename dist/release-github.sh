@@ -37,8 +37,8 @@
 #                           the git/gh commands instead of running them
 #     -h | --help
 #
-# The lanes are editor-macos, editor-windows, web and macos; given none, the set
-# is editor-macos, web and macos — a macOS host's whole cut.
+# The lanes are editor-macos, editor-windows, editor-linux, web and macos;
+# given none, the set is editor-macos, web and macos — a macOS host's whole cut.
 #
 # The release is a DRAFT unless --publish: assets are uploaded one at a time and
 # a draft is the only state in which a half-uploaded release is not visible.
@@ -93,11 +93,11 @@ die() { echo "error: $*" >&2; exit 1; }
 # value no longer belongs in the public body. The row is what holds lane name =
 # metadata file name = notes placeholder suffix together; adding a lane is
 # adding a row here and, only when it has public prose, a block in the template.
-LANES_KNOWN="editor-macos editor-windows web macos"
+LANES_KNOWN="editor-macos editor-windows editor-linux web macos"
 
-# editor_row SUFFIX — both editors carry the same keys. Their only remaining
-# public binding is the shared dn2cpp commit; the named suffixes still make the
-# two host rows explicit to the template-contract check.
+# editor_row SUFFIX — the keys every editor lane carries. Their one public
+# binding is the dn2cpp commit they share; the suffix names each host's row to
+# the template-contract check.
 editor_row() {
     printf 'editor|%s|%s\n' \
         "release_version asset asset_sha256 fork_commit base_pin engine_provenance editor_version_string dn2cpp_commit toolchain_content_hash corelib_framework prebuilt_axes cmake_version ninja_version node_version" \
@@ -108,6 +108,10 @@ lane_row() {
     case "$1" in
         editor-macos)   editor_row _MACOS ;;
         editor-windows) editor_row _WINDOWS ;;
+        editor-linux)
+            local row
+            row="$(editor_row _LINUX)"
+            printf '%s emcc|%s\n' "${row%|*}" "${row##*|}" ;;
         web)   printf 'template|%s|%s\n' \
                    "release_version asset asset_sha256 flavor engine_provenance emcc emsdk_version release_template release_template_sha256 debug_template debug_template_sha256" \
                    "EMCC:emcc EMSDK_VERSION:emsdk_version" ;;
@@ -354,11 +358,13 @@ BASE_PIN="$(lane_agree base_pin \
 [ -n "$ENGINE_PROVENANCE" ] || die "no active lane carries engine_provenance, which the notes publish unconditionally"
 [ -n "$BASE_PIN" ] || die "no active lane carries base_pin, which the release integrity checks require"
 echo "-- engine_provenance: $ENGINE_PROVENANCE (every lane that has one agrees)"
+# Linux's bundled SDK must link against the already cut Web templates.
+lane_agree emcc "Rebuild the Linux editor using the same emcc as the Web templates" >/dev/null
 
 # The editors are prerequisites for the same .NET SDK, so two spellings of it
 # would put one of them under a requirement it does not have.
 CORELIB_FRAMEWORK="$(lane_agree corelib_framework \
-    "Both editors are built against one SDK; re-package the stale one")"
+    "Every editor is built against one SDK; re-package the stale one")"
 
 # One release names ONE dn2cpp, for the reason it names one engine: an editor is
 # its export toolchain, and two toolchains built from different commits are two
@@ -532,9 +538,10 @@ done
 
 # ── 7. The release as GitHub holds it, and the lanes already on it ────────────
 # Read here rather than at upload time: whether the release exists decides
-# create-vs-edit, whether it is a draft decides the upload order, and an
-# --uploaded-lane is checked against its assets and its notes. All of it is
-# read-only, so --dry-run runs it too rather than guessing.
+# create-vs-edit, whether it is a draft decides the upload order and the lanes
+# --publish requires, and an --uploaded-lane is checked against its assets and
+# its notes. All of it is read-only, so --dry-run runs it too rather than
+# guessing.
 RELEASE_EXISTS=0
 REL_IS_DRAFT=true
 rel_assets=
@@ -543,6 +550,15 @@ if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
     REL_IS_DRAFT="$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq '.isDraft')"
     rel_assets="$(gh release view "$TAG" --repo "$REPO" --json assets \
         --jq '.assets[] | "\(.name)\t\(.digest)"')"
+fi
+# A published release keeps the asset set it went public with (section 7b).
+if [ "$PUBLISH" -eq 1 ] && [ "$REL_IS_DRAFT" = true ]; then
+    for lane in $LANES_KNOWN; do
+        case " $ACTIVE_LANES " in
+            *" $lane "*) ;;
+            *) die "cannot publish without required lane '$lane'" ;;
+        esac
+    done
 fi
 
 # --uploaded-lane subtracts exactly two things: the upload, and the demand that

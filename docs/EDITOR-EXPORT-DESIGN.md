@@ -922,9 +922,11 @@ exporter.
   `PROPERTY_USAGE_STORAGE` on macOS alone, so it is settable only by editing
   `export_presets.cfg`. lipo of two dn2cpp builds into a universal game remains
   future work.
-- **No Linux editor is packaged.** The backend serves Linux as host and as
-  target, and `gates/setup-godot-fork.sh` builds a Linux fork editor, but `dist/`
-  has no `package-editor-linux.sh` — a Linux user builds the fork themselves.
+- **The Linux editor is x86_64 only, with Ubuntu 24.04 LTS as its floor.**
+  `dist/package-editor-linux.sh` builds on that release alone and refuses any
+  x86_64 ELF file in the archive that needs a glibc newer than its 2.39. The
+  archive carries only the Release desktop template, which a Linux preset names
+  as its custom Release template.
 - **macOS hardened runtime** — the shipped `.app` is ad-hoc signed with the
   hardened runtime *off*, so a first launch needs the quarantine attribute
   cleared. Notarizing means turning it on, and that is the point at which the
@@ -1210,6 +1212,7 @@ a `*.metadata` file beside it:
 |-------|--------|
 | the macOS editor `.app`, zipped | `dist/package-editor-macos.sh` |
 | the Windows editor (x86_64), zipped | `dist/package-editor-windows.sh` |
+| the Linux editor (x86_64), as a `tar.gz` | `dist/package-editor-linux.sh` |
 | the Web release/debug export templates, bundled | `dist/package-web-template.sh` |
 | the macOS arm64 export template, zipped | `dist/package-macos-template.sh` |
 
@@ -1288,6 +1291,11 @@ metadata without requiring a public-body witness.
 - **A Windows layout carries `ref-posix/`, and the package checks for it.** Every
   cross-compiled export from a Windows host — Android, Web — is transpiled
   against the POSIX flavour of the CoreLib closure, which no macOS layout needs.
+- **The Linux package is a `tar.gz`** because it must keep the executable modes
+  of the editor, the template and `dn2cpp`; the packager unpacks its own
+  archive, re-checks those modes, and runs the desktop export gate against the
+  unpacked tree. Entry order, mtimes and owners are normalized and gzip omits
+  its timestamp, so the asset is a function of the staged tree.
 - **The engine fingerprint must not depend on the host that measured it.** One
   release names one engine tree, so the untracked leg of
   `godot_fork_engine_hash` hashes file by file: fed through `xargs`, an empty
@@ -1298,11 +1306,13 @@ metadata without requiring a public-body witness.
   checked for its stock flavor and non-negotiable flags; the Release and Debug
   archives must carry matching emcc/provenance and different hashes before they
   can become the one public bundle.
-- **Cut the Web template pair before either editor.** Each selected template is
+- **Cut the Web template pair before any editor.** Each selected template is
   the wasm main module and the drop-in the editor's bundled SDK compiles is a
   side module of it, so `dist/package-editor-macos.sh` refuses a bundle whose
   `emcc_version` is not the one the templates are stamped with — re-bake with
-  `FORCE=1 gates/setup-godot-fork-web.sh` and re-cut when they disagree.
+  `FORCE=1 gates/setup-godot-fork-web.sh` and re-cut when they disagree. The
+  Linux editor records its bundle's version as `emcc` in its metadata, and
+  `dist/release-github.sh` refuses it unless `web.metadata` agrees.
 - **Web needs fork-built templates.** Web enables the mono module and dynamic
   loader for wasm32. Desktop and mobile exports can use stock Godot .NET
   templates of the same version, though the setup cache still stamps every
