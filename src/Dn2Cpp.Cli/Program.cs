@@ -8,6 +8,9 @@ string checkWasmSide = "";
 string checkWasmMain = "";
 string? checkWasmGlue = null;
 var checkWasmPeers = new List<string>();
+bool setWasmMemory = false;
+string setWasmMemoryMain = "";
+string setWasmMemoryMiB = "";
 bool printRuntimeDir = false;
 string extensionApiPath = "";
 string input = "";
@@ -77,6 +80,21 @@ for (int i = 0; i < args.Length; i++)
         checkWasmMain = args[++i];
         if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
             checkWasmGlue = args[++i];
+    }
+    else if (args[i] == "--set-wasm-initial-memory")
+    {
+        // Rewrite an exported Web page's main module to start with <MiB> of
+        // linear memory (WasmSymbols.SetInitialMemory). Exit 0 = rewritten or
+        // already that size (a one-line report on stdout); 2 = refused or
+        // unreadable, the file untouched (an `error:` line on stderr).
+        setWasmMemory = true;
+        if (i + 2 >= args.Length)
+        {
+            Console.Error.WriteLine("error: --set-wasm-initial-memory expects <main.wasm> <MiB>");
+            return 2;
+        }
+        setWasmMemoryMain = args[++i];
+        setWasmMemoryMiB = args[++i];
     }
     else if (args[i] == "--peer-module" && i + 1 < args.Length)
     {
@@ -510,11 +528,34 @@ if (checkWasmPeers.Count > 0 && !checkWasmImports)
     Console.Error.WriteLine("error: --peer-module is only meaningful with --check-wasm-imports");
     return 1;
 }
+if (setWasmMemory && checkWasmImports)
+{
+    Console.Error.WriteLine("error: --set-wasm-initial-memory and --check-wasm-imports are separate runs");
+    return 2;
+}
 if (checkWasmImports)
 {
     try
     {
         return WasmSymbols.PrintUnsatisfied(checkWasmSide, checkWasmMain, checkWasmGlue, checkWasmPeers) == 0 ? 0 : 3;
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"error: {ex.Message}");
+        return 2;
+    }
+}
+if (setWasmMemory)
+{
+    if (!int.TryParse(setWasmMemoryMiB, out int mib) || mib <= 0)
+    {
+        Console.Error.WriteLine($"error: --set-wasm-initial-memory expects a positive integer MiB, got '{setWasmMemoryMiB}'");
+        return 2;
+    }
+    try
+    {
+        Console.Write(WasmSymbols.SetInitialMemory(setWasmMemoryMain, mib) + "\n");
+        return 0;
     }
     catch (Exception ex)
     {
@@ -556,7 +597,7 @@ if (generateBindings)
 
 if (string.IsNullOrEmpty(input))
 {
-    Console.Error.WriteLine("Usage: dn2cpp <assembly.dll> [-o <output-dir>] [-r <ref.dll>] [--no-default-ref <DnZlib|DnBrotli|DnHttp>] [--direct-pinvoke <module[!entrypoint]|*>] [--auto-ref] [--stripping-level <high|medium|low>] [--no-ildiet] [--ildiet-output <dir>] [--ildiet-skip-assembly <name>] [--ildiet-arg <argument>] [--link-xml <file>] [--project-root <dir>] [--link-feature <com|sre|remoting>] [--jobs <n>] [--fp-mode <strict|precise>] [--no-shared-generics] [--obfuscate] [--shadow-stack] [--no-metadata-compression] [--reflection-metadata <type>=native|packed] [--trim-reflection] [--reflection-root <Type.Full.Name>] [--no-manifest-resources <Assembly>] [--manifest-resource-root <manifest.name>] [--trim-godot-classes] [--godot-class-root <Godot.Full.Name>] [--max-heap-mb <n>] [--verbose] [--dump-isa-surface <file>] [--gdextension [--godot-api <extension_api.json>]] [--dotnet-module] [--hotupdate-base] [--emit-patch <patch.dll> --base-abi <base-abi.json> [--patch-version <n>] [--patch-stackcode]] [--generate-bindings <extension_api.json>] [--check-wasm-imports <side.wasm> <main.wasm> [<main.js>] [--peer-module <peer.wasm>]...] [--print-runtime-dir]");
+    Console.Error.WriteLine("Usage: dn2cpp <assembly.dll> [-o <output-dir>] [-r <ref.dll>] [--no-default-ref <DnZlib|DnBrotli|DnHttp>] [--direct-pinvoke <module[!entrypoint]|*>] [--auto-ref] [--stripping-level <high|medium|low>] [--no-ildiet] [--ildiet-output <dir>] [--ildiet-skip-assembly <name>] [--ildiet-arg <argument>] [--link-xml <file>] [--project-root <dir>] [--link-feature <com|sre|remoting>] [--jobs <n>] [--fp-mode <strict|precise>] [--no-shared-generics] [--obfuscate] [--shadow-stack] [--no-metadata-compression] [--reflection-metadata <type>=native|packed] [--trim-reflection] [--reflection-root <Type.Full.Name>] [--no-manifest-resources <Assembly>] [--manifest-resource-root <manifest.name>] [--trim-godot-classes] [--godot-class-root <Godot.Full.Name>] [--max-heap-mb <n>] [--verbose] [--dump-isa-surface <file>] [--gdextension [--godot-api <extension_api.json>]] [--dotnet-module] [--hotupdate-base] [--emit-patch <patch.dll> --base-abi <base-abi.json> [--patch-version <n>] [--patch-stackcode]] [--generate-bindings <extension_api.json>] [--check-wasm-imports <side.wasm> <main.wasm> [<main.js>] [--peer-module <peer.wasm>]...] [--set-wasm-initial-memory <main.wasm> <MiB>] [--print-runtime-dir]");
     return 1;
 }
 

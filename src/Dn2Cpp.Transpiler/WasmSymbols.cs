@@ -8,6 +8,9 @@
 // `gates/_wasm_symbols.js unsatisfied` (the gate-side oracle; a differential gate
 // diffs the two outputs literally, so ordering and line format must match it) — plus
 // --peer-module, which the oracle deliberately lacks.
+//
+// The same section reader also rewrites a main module's initial memory size
+// (SetInitialMemory) after a Web export.
 
 using System.Text;
 
@@ -145,13 +148,11 @@ public static class WasmSymbols
     // not run"), never read as "no imports found" — that is the fail-open this
     // guards. The .js oracle keeps its looser walk; the differential gate only
     // ever feeds both tools well-formed linker output.
-    private static WasmModuleInfo Parse(string path)
+    private static WasmModuleInfo Parse(string path) => Parse(File.ReadAllBytes(path), path);
+
+    private static WasmModuleInfo Parse(byte[] buf, string path)
     {
-        byte[] buf = File.ReadAllBytes(path);
-        if (buf.Length < 8 || buf[0] != 0x00 || buf[1] != 0x61 || buf[2] != 0x73 || buf[3] != 0x6d)
-            throw new NotSupportedException($"{path} is not a wasm binary (no \\0asm magic)");
-        if (buf[4] != 0x01 || buf[5] != 0x00 || buf[6] != 0x00 || buf[7] != 0x00)
-            throw new NotSupportedException($"{path} is not a version-1 wasm binary");
+        CheckHeader(buf, path);
         var m = new WasmModuleInfo();
         int p = 8; // magic + version
         int importStart = -1, importEnd = -1, exportStart = -1, exportEnd = -1;
@@ -231,6 +232,130 @@ public static class WasmSymbols
             }
         }
         return m;
+    }
+
+    private const uint Wasm32PageLimit = 65536;
+    private const uint PagesPerMiB = 16;
+
+    /// <summary>Sets the initial size of the memory MAIN defines to
+    /// <paramref name="mib"/> MiB and returns a one-line report. Only the memory
+    /// section changes: the Emscripten glue takes its memory from the instance's
+    /// export, so the module's own limits are the whole initial size. The request
+    /// must lie within the module's declared initial..maximum — the linker sized
+    /// the minimum to its static data and stack, and the maximum bounds growth.
+    /// A module that imports its memory, or defines other than exactly one plain
+    /// wasm32 memory, is refused: its size is decided elsewhere. Throws
+    /// <see cref="NotSupportedException"/> on any refusal, leaving the file
+    /// untouched; an unchanged size leaves it byte-identical.</summary>
+    public static string SetInitialMemory(string path, int mib)
+    {
+        byte[] buf = File.ReadAllBytes(path);
+        bool importsMemory = false;
+        foreach (WasmImport im in Parse(buf, path).Imports)
+            importsMemory |= im.Kind == 2;
+        int memStart = -1, memEnd = -1, memHeader = -1, p = 8;
+        while (p < buf.Length)
+        {
+            int header = p;
+            byte id = buf[p++];
+            int size = (int)ReadU32(buf, ref p, buf.Length, path);
+            int end = p + size;
+            if (id == 5)
+            {
+                if (memHeader >= 0)
+                    throw new NotSupportedException($"{path}: more than one memory section");
+                memHeader = header;
+                memStart = p;
+                memEnd = end;
+            }
+            p = end;
+        }
+
+        const string refusal = "this template cannot take an initial-memory override";
+        if (importsMemory)
+            throw new NotSupportedException($"{path} imports its memory, so its initial size is set by whoever provides it; {refusal}");
+        if (memHeader < 0)
+            throw new NotSupportedException($"{path} defines no memory; {refusal}");
+        p = memStart;
+        uint count = ReadU32(buf, ref p, memEnd, path);
+        if (count != 1)
+            throw new NotSupportedException($"{path} defines {count} memories, not one; {refusal}");
+        byte flags = ReadByte(buf, ref p, memEnd, path);
+        // Bit 0 is "has maximum"; shared (threads), memory64 and any later
+        // flag change what the limits mean.
+        if ((flags & ~1) != 0)
+            throw new NotSupportedException($"{path} defines a shared or 64-bit memory (limits flags {flags}); {refusal}");
+        int minStart = p;
+        uint min = ReadU32(buf, ref p, memEnd, path);
+        int minEnd = p;
+        uint max = (flags & 1) != 0 ? ReadU32(buf, ref p, memEnd, path) : Wasm32PageLimit;
+        if (p != memEnd)
+            throw new NotSupportedException($"{path}: memory section has {memEnd - p} trailing bytes");
+        max = Math.Min(max, Wasm32PageLimit);
+
+        long pages = (long)mib * PagesPerMiB;
+        uint lowMiB = (min + PagesPerMiB - 1) / PagesPerMiB;
+        uint highMiB = max / PagesPerMiB;
+        if (mib <= 0 || pages < min || pages > max)
+            throw new NotSupportedException(
+                $"initial memory {mib} MiB is outside what {path} accepts: {lowMiB}..{highMiB} MiB " +
+                $"(its declared initial {min} and maximum {max} 64 KiB pages)");
+        if (pages == min)
+            return $"initial memory {mib} MiB ({min} pages) unchanged";
+
+        byte[] minLeb = EncodeU32((uint)pages);
+        int bodyLength = (memEnd - memStart) - (minEnd - minStart) + minLeb.Length;
+        byte[] sizeLeb = EncodeU32((uint)bodyLength);
+        int outLength = memHeader + 1 + sizeLeb.Length + bodyLength + (buf.Length - memEnd);
+        var output = new byte[outLength];
+        int o = 0;
+        Array.Copy(buf, 0, output, o, memHeader);
+        o += memHeader;
+        output[o++] = 5;
+        Array.Copy(sizeLeb, 0, output, o, sizeLeb.Length);
+        o += sizeLeb.Length;
+        Array.Copy(buf, memStart, output, o, minStart - memStart);
+        o += minStart - memStart;
+        Array.Copy(minLeb, 0, output, o, minLeb.Length);
+        o += minLeb.Length;
+        Array.Copy(buf, minEnd, output, o, buf.Length - minEnd);
+
+        // A failed write must not leave a half-written module where the page
+        // loads it.
+        string temp = path + ".dn2cpp-tmp";
+        try
+        {
+            File.WriteAllBytes(temp, output);
+            File.Move(temp, path, true);
+        }
+        finally
+        {
+            if (File.Exists(temp))
+                File.Delete(temp);
+        }
+        return $"initial memory {min} -> {pages} pages ({mib} MiB), maximum {max} pages";
+    }
+
+    private static byte[] EncodeU32(uint value)
+    {
+        var bytes = new List<byte>();
+        do
+        {
+            byte b = (byte)(value & 0x7f);
+            value >>= 7;
+            if (value != 0)
+                b |= 0x80;
+            bytes.Add(b);
+        } while (value != 0);
+        return bytes.ToArray();
+    }
+
+    private static void CheckHeader(byte[] buf, string path)
+    {
+        if (buf.Length < 8 || buf[0] != 0x00 || buf[1] != 0x61 || buf[2] != 0x73 || buf[3] != 0x6d)
+            throw new NotSupportedException($"{path} is not a wasm binary (no \\0asm magic)");
+        if (buf[4] != 0x01 || buf[5] != 0x00 || buf[6] != 0x00 || buf[7] != 0x00)
+            throw new NotSupportedException($"{path} is not a version-1 wasm binary");
     }
 
     private static byte ReadByte(byte[] buf, ref int p, int end, string path)
