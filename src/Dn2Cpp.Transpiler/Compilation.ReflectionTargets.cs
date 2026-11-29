@@ -573,7 +573,7 @@ internal sealed partial class Compilation
     {
         if (summary.Sites.Length == 0)
         {
-            ApplyAnnotatedTypeArguments(m, summary, liveness);
+            ApplyTypeContracts(m, summary, liveness);
             return;
         }
         var app = new ReflectionApplication
@@ -594,12 +594,12 @@ internal sealed partial class Compilation
                 // A member that does not decode is not reflectively reachable either.
             }
         }
-        ApplyAnnotatedTypeArguments(m, summary, liveness);
+        ApplyTypeContracts(m, summary, liveness);
     }
 
-    private void ApplyAnnotatedTypeArguments(MethodInfo method, ReflectionSummary summary, BranchLiveness? liveness)
+    private void ApplyTypeContracts(MethodInfo method, ReflectionSummary summary, BranchLiveness? liveness)
     {
-        if (summary.TypeArgumentSites.Length == 0) return;
+        if (summary.TypeArgumentSites.Length == 0 && summary.TypeWrites.Length == 0) return;
         var app = new ReflectionApplication
         {
             Method = method, Summary = summary, Canonical = ContextIsCanonical(method.Context),
@@ -617,6 +617,29 @@ internal sealed partial class Compilation
                 // An unresolved declaration supplies no parameter contract.
             }
         }
+        foreach (var site in summary.TypeWrites)
+        {
+            if (liveness is not null && !liveness.LiveAt(site.Offset))
+                continue;
+            try
+            {
+                var members = site.FieldToken == 0
+                    ? GetReflectionSummarizer(method.Module).ReturnMembers(method.Handle)
+                    : FieldWriteMembers(method, site.FieldToken);
+                ApplyAccessedValue(app, site.Value, members);
+            }
+            catch (NotSupportedException e) when (!IsMustEscape(e))
+            {
+                // An unresolved declaration supplies no storage contract.
+            }
+        }
+    }
+
+    private AccessedMembers FieldWriteMembers(MethodInfo method, int token)
+    {
+        var (owner, field) = RgctxResolveField(method.Module, SRME.EntityHandle(token), method.Context, method.DeclaringClass);
+        return field.Handle.IsNil ? AccessedMembers.None
+            : GetReflectionSummarizer(owner.Module).FieldMembers(field.Handle);
     }
 
     private void ApplyAnnotatedTypeArgument(ReflectionApplication app, RTypeArgumentSite argument)
@@ -626,9 +649,14 @@ internal sealed partial class Compilation
         if (callee is null || callee.Handle.IsNil)
             return;
         var members = GetReflectionSummarizer(callee.Module).GetDynamicallyAccessedMemberTypes(callee.Handle, argument.Parameter);
+        ApplyAccessedValue(app, argument.Argument, members);
+    }
+
+    private void ApplyAccessedValue(ReflectionApplication app, RValue value, AccessedMembers members)
+    {
         if (members == AccessedMembers.None)
             return;
-        foreach (var entity in Resolve(app, argument.Argument).Items)
+        foreach (var entity in Resolve(app, value).Items)
         {
             if (entity.Inherited)
                 continue;

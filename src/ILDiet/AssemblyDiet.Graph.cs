@@ -531,9 +531,16 @@ internal sealed partial class AssemblyDiet
         // summary is null too, so null cannot serve as the preparation flag.
         if (result.ReflectionPrepared) return;
         result.ReflectionPrepared = true;
-        bool reflection = false;
+        bool reflection = _byModule.ContainsKey(method.Module) && ReturnMemberDemand(method) != Demand.None;
         foreach (var operand in result.Operands)
         {
+            if (reflection) break;
+            if (operand.Op is Code.Stfld or Code.Stsfld && operand.Operand is FieldReference field
+                && FieldMemberDemand(field) != Demand.None)
+            {
+                reflection = true;
+                break;
+            }
             if (operand.Operand is not MethodReference target) continue;
             if (ClassifyReflectionTarget(target) is { Kind: not ReflectionOpKind.Transfer })
             {

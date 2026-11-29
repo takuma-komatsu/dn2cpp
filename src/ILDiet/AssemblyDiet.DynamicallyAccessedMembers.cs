@@ -81,6 +81,25 @@ internal sealed partial class AssemblyDiet
         return (Demand)((ulong)(uint)members << AccessedMembersShift);
     }
 
+    private Demand ReturnMemberDemand(MethodDefinition method)
+    {
+        if (method.ReturnType.FullName != "System.Type")
+            return Demand.None;
+        var members = GetReflectionSummarizer(method.Module).ReturnMembers(
+            MetadataTokens.MethodDefinitionHandle((int)method.MetadataToken.RID));
+        return (Demand)((ulong)(uint)members << AccessedMembersShift);
+    }
+
+    private Demand FieldMemberDemand(FieldReference reference)
+    {
+        if (reference.FieldType.FullName != "System.Type"
+            || ResolveMember(reference) is not FieldDefinition field || !_byModule.ContainsKey(field.Module))
+            return Demand.None;
+        var members = GetReflectionSummarizer(field.Module).FieldMembers(
+            MetadataTokens.FieldDefinitionHandle((int)field.MetadataToken.RID));
+        return (Demand)((ulong)(uint)members << AccessedMembersShift);
+    }
+
     private void MarkAttributeAccessedMembers(CustomAttributeArgument argument, Demand demand)
     {
         if (demand == Demand.None || argument.Value is not TypeReference type || !IsClosedAttributeType(type)) return;

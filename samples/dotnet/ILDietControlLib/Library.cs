@@ -254,3 +254,9 @@ public struct AnnotatedValue
     static AnnotatedValue() => Label = "initialized value";
     public override string ToString() => Label;
 }
+
+public static class TypeContractStorage
+{
+    [System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicMethods)]
+    public static System.Type Static = null!;
+}

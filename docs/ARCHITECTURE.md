@@ -421,10 +421,15 @@ overloads, the construction site supplies the constructor demand using the
 binding flags and argument count. ILDiet retains the definitions and bodies
 needed by the transpiler. Both match the attribute by namespace and name, including
 compatibility definitions in libraries. Unknown type arguments add no roots.
-Reading an annotated Type field does not prove its stored value reached a
-member mask. Execution diagnostics for a member obtained from that field
-keep the warning and point to the store's contract instead of asserting that
-the method body was stripped.
+The same selection applies to a statically known closed type returned from
+an annotated method or stored in an annotated field. A Type property annotation
+supplies the getter return and setter value contracts and applies to stores to
+its compiler-generated backing field. Like ILLink, an explicit nonempty mask
+on any of those slots takes precedence over the property mask. A value not
+resolved at the write site adds no roots. Reading an annotated Type field does
+not prove its stored value reached a member mask. Execution diagnostics for a
+member obtained from that field keep the warning and point to the store's
+contract instead of asserting that the method body was stripped.
 The mask selects constructors, methods, fields, properties, events, nested
 types and implemented interfaces with ILLink's visibility and inheritance
 rules. `PublicParameterlessConstructor` selects only the public default

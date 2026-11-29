@@ -1639,6 +1639,15 @@ internal sealed partial class AssemblyDiet
                 RegisterSelectedAttributeSite(caller, summary, site);
         ApplySelectedAttributeSites(metadataOnly: true);
         _summaryValues.Clear();
+        foreach (var site in summary.TypeWrites)
+        {
+            Spend();
+            var demand = site.FieldToken == 0 ? ReturnMemberDemand(caller)
+                : SummaryToken(caller, site.FieldToken) is FieldReference field ? FieldMemberDemand(field) : Demand.None;
+            if (demand == Demand.None) continue;
+            foreach (var type in SummaryValueOf(caller, summary, site.Value).Types)
+                QueueDemand(type, demand);
+        }
         foreach (var site in summary.TypeArgumentSites)
         {
             Spend();

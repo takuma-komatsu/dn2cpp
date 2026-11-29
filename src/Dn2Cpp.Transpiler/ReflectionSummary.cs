@@ -201,6 +201,8 @@ internal readonly struct RSite
     }
 }
 
+internal readonly record struct RTypeWriteSite(int Offset, int FieldToken, RValue Value);
+
 internal readonly record struct RTypeArgumentSite(int Offset, int Token, int Parameter, RValue Argument);
 
 internal sealed class RTerm
@@ -251,6 +253,8 @@ internal sealed class ReflectionSummary
     public (int Offset, RValue Types)[] ArraySearchSites = Array.Empty<(int, RValue)>();
     /// <summary>Known values passed to explicit Type parameters, in IL order.</summary>
     public RTypeArgumentSite[] TypeArgumentSites = Array.Empty<RTypeArgumentSite>();
+    // A zero token denotes a return, not a store.
+    public RTypeWriteSite[] TypeWrites = Array.Empty<RTypeWriteSite>();
     public RUnknown[] Unknowns = Array.Empty<RUnknown>();
     /// <summary>Whether the body held a site and was interpreted.</summary>
     public bool Interpreted;
@@ -750,6 +754,15 @@ internal sealed class ReflectionSummarizer
     // Keyed by the root TypeDef of a nest.
     private readonly Dictionary<int, FieldTable> _tables = new();
     private int _tableDepth;
+    private readonly Dictionary<int, bool> _typeStores = new();
+    private readonly Dictionary<TypeDefinitionHandle, PropertyContracts> _propertyContracts = new();
+    private sealed class PropertyContracts
+    {
+        public static readonly PropertyContracts Empty = new();
+        public readonly Dictionary<MethodDefinitionHandle, DynamicallyAccessedMemberTypes> Getters = new();
+        public readonly Dictionary<MethodDefinitionHandle, (int Parameter, DynamicallyAccessedMemberTypes Members)> Setters = new();
+        public readonly Dictionary<FieldDefinitionHandle, DynamicallyAccessedMemberTypes> Fields = new();
+    }
 
     public ReflectionSummarizer(MetadataReader reader, PEReader pe, ReflectionCoreContracts? contracts = null)
     {
@@ -758,17 +771,112 @@ internal sealed class ReflectionSummarizer
         _contracts = contracts;
     }
 
-    internal DynamicallyAccessedMemberTypes GetDynamicallyAccessedMemberTypes(MethodDefinitionHandle method, int parameter) =>
-        _contracts?.GetDynamicallyAccessedMemberTypes(Reader, method, parameter) ?? DynamicallyAccessedMemberTypes.None;
+    internal DynamicallyAccessedMemberTypes GetDynamicallyAccessedMemberTypes(MethodDefinitionHandle method, int parameter)
+    {
+        var members = _contracts?.GetDynamicallyAccessedMemberTypes(Reader, method, parameter)
+            ?? DynamicallyAccessedMemberTypes.None;
+        // Like ILLink, propagate the property mask only into otherwise unannotated slots.
+        if (members == DynamicallyAccessedMemberTypes.None
+            && Properties(Reader.GetMethodDefinition(method).GetDeclaringType()).Setters.TryGetValue(method, out var setter)
+            && setter.Parameter == parameter)
+            members = setter.Members;
+        return members;
+    }
+
+    internal DynamicallyAccessedMemberTypes ReturnMembers(MethodDefinitionHandle method)
+    {
+        var row = Reader.GetMethodDefinition(method);
+        var members = DynamicallyAccessedMemberTypes.None;
+        foreach (var h in row.GetParameters())
+        {
+            var parameter = Reader.GetParameter(h);
+            if (parameter.SequenceNumber != 0) break;
+            members = ReflectionCoreContracts.ReadAccessedMembers(Reader, parameter.GetCustomAttributes());
+        }
+        if (members == DynamicallyAccessedMemberTypes.None)
+            members = Properties(row.GetDeclaringType()).Getters.GetValueOrDefault(method);
+        return members != DynamicallyAccessedMemberTypes.None
+            && row.DecodeSignature(RawSignatureProvider.Instance, null).ReturnType == "System.Type"
+            ? members : DynamicallyAccessedMemberTypes.None;
+    }
+
+    internal DynamicallyAccessedMemberTypes FieldMembers(FieldDefinitionHandle handle)
+    {
+        var field = Reader.GetFieldDefinition(handle);
+        var members = ReflectionCoreContracts.ReadAccessedMembers(Reader, field.GetCustomAttributes());
+        if (members == DynamicallyAccessedMemberTypes.None)
+            members = Properties(field.GetDeclaringType()).Fields.GetValueOrDefault(handle);
+        return members != DynamicallyAccessedMemberTypes.None
+            && field.DecodeSignature(RawSignatureProvider.Instance, null) == "System.Type"
+            ? members : DynamicallyAccessedMemberTypes.None;
+    }
+
+    private PropertyContracts Properties(TypeDefinitionHandle owner)
+    {
+        if (_propertyContracts.TryGetValue(owner, out var contracts))
+            return contracts;
+        PropertyContracts? found = null;
+        var type = Reader.GetTypeDefinition(owner);
+        foreach (var h in type.GetProperties())
+        {
+            var property = Reader.GetPropertyDefinition(h);
+            var members = ReflectionCoreContracts.ReadAccessedMembers(Reader, property.GetCustomAttributes());
+            if (members == DynamicallyAccessedMemberTypes.None) continue;
+            var signature = property.DecodeSignature(RawSignatureProvider.Instance, null);
+            if (signature.ReturnType != "System.Type") continue;
+            var accessors = property.GetAccessors();
+            found ??= new PropertyContracts();
+            if (!accessors.Getter.IsNil)
+                found.Getters[accessors.Getter] = found.Getters.GetValueOrDefault(accessors.Getter) | members;
+            if (!accessors.Setter.IsNil)
+                found.Setters[accessors.Setter] = (signature.ParameterTypes.Length,
+                    found.Setters.GetValueOrDefault(accessors.Setter).Members | members);
+            if (signature.ParameterTypes.Length != 0) continue;
+            string backingName = "<" + Reader.GetString(property.Name) + ">k__BackingField";
+            foreach (var fieldHandle in type.GetFields())
+            {
+                var field = Reader.GetFieldDefinition(fieldHandle);
+                if (!Reader.StringComparer.Equals(field.Name, backingName)
+                    || ((field.Attributes & System.Reflection.FieldAttributes.Static) == 0) != signature.Header.IsInstance
+                    || !IsCompilerGenerated(field.GetCustomAttributes()))
+                    continue;
+                found.Fields[fieldHandle] = found.Fields.GetValueOrDefault(fieldHandle) | members;
+            }
+        }
+        contracts = found ?? PropertyContracts.Empty;
+        _propertyContracts.Add(owner, contracts);
+        return contracts;
+    }
+
+    internal bool TracksStore(int token)
+    {
+        if (_typeStores.TryGetValue(token, out bool tracks))
+            return tracks;
+        var handle = SRME.EntityHandle(token);
+        if (handle.Kind == HandleKind.FieldDefinition)
+            tracks = FieldMembers((FieldDefinitionHandle)handle) != DynamicallyAccessedMemberTypes.None;
+        else if (handle.Kind == HandleKind.MemberReference)
+            tracks = Reader.GetMemberReference((MemberReferenceHandle)handle)
+                .DecodeFieldSignature(RawSignatureProvider.Instance, null) == "System.Type";
+        _typeStores.Add(token, tracks);
+        return tracks;
+    }
 
     /// <summary>Summarizes <paramref name="method"/>, whose decoded body is
     /// <paramref name="code"/>. Never throws on well-formed metadata.</summary>
     public ReflectionSummary Summarize(MethodDefinitionHandle method, MethodBodyBlock body, List<Instruction> code)
     {
         List<int>? sites = null;
+        bool annotatedReturn = ReturnMembers(method) != DynamicallyAccessedMemberTypes.None;
         for (int i = 0; i < code.Count; i++)
         {
             var op = code[i].OpCode;
+            if (op == ILOpCode.Ret && annotatedReturn
+                || op is ILOpCode.Stfld or ILOpCode.Stsfld && TracksStore(code[i].Token))
+            {
+                (sites ??= new List<int>()).Add(i);
+                continue;
+            }
             if (op is not (ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Newobj or ILOpCode.Ldftn
                 or ILOpCode.Ldvirtftn))
                 continue;
@@ -779,7 +887,7 @@ internal sealed class ReflectionSummarizer
         }
         if (sites is null)
             return ReflectionSummary.Empty;
-        return new SummaryInterpreter(this, method, body, code, sites, null).Run();
+        return new SummaryInterpreter(this, method, body, code, sites, null, annotatedReturn).Run();
     }
 
     internal sealed class CallInfo
@@ -994,9 +1102,11 @@ internal sealed class ReflectionSummarizer
         return result;
     }
 
-    private bool IsCompilerGenerated(TypeDefinition type)
+    private bool IsCompilerGenerated(TypeDefinition type) => IsCompilerGenerated(type.GetCustomAttributes());
+
+    private bool IsCompilerGenerated(CustomAttributeHandleCollection attributes)
     {
-        foreach (var handle in type.GetCustomAttributes())
+        foreach (var handle in attributes)
         {
             var ctor = Reader.GetCustomAttribute(handle).Constructor;
             string name = "";
@@ -1546,6 +1656,8 @@ internal sealed class SummaryInterpreter
     private Dictionary<int, RSite> _recorded = new();
     private Dictionary<int, RValue> _arraySearchTypes = new();
     private Dictionary<int, RValue[]>? _typeArguments;
+    private Dictionary<int, RValue>? _typeWrites;
+    private readonly bool _annotatedReturn;
     private Dictionary<string, RValue> _fieldReads = new();
     private bool _budget, _stackShape, _newEscape, _heapChanged;
     private int _visits, _reruns, _null = -1;
@@ -1556,13 +1668,14 @@ internal sealed class SummaryInterpreter
     private HashSet<(int Site, long Slot)> _written = new();
 
     internal SummaryInterpreter(ReflectionSummarizer summarizer, MethodDefinitionHandle method, MethodBodyBlock body,
-        List<Instruction> code, List<int> siteIndexes, FieldSink? sink)
+        List<Instruction> code, List<int> siteIndexes, FieldSink? sink, bool annotatedReturn = false)
     {
         _s = summarizer;
         _r = summarizer.Reader;
         _code = code;
         _siteIndexes = siteIndexes;
         _sink = sink;
+        _annotatedReturn = annotatedReturn;
         int n = code.Count;
         bool hasNewArray = false;
         _offsets = new int[n];
@@ -1779,6 +1892,7 @@ internal sealed class SummaryInterpreter
         _recorded = new Dictionary<int, RSite>();
         _arraySearchTypes = new Dictionary<int, RValue>();
         _typeArguments = null;
+        _typeWrites = null;
         _fieldReads = new Dictionary<string, RValue>();
         _sink?.Clear();
         _newEscape = false;
@@ -2048,7 +2162,11 @@ internal sealed class SummaryInterpreter
                 break;
             case ILOpCode.Ret:
                 if (_stack.Count > 0)
-                    Escape(Pop());
+                {
+                    var value = Pop();
+                    if (_annotatedReturn) RecordTypeWrite(i, value);
+                    Escape(value);
+                }
                 return Flow.Stop;
             case ILOpCode.Throw:
                 Pop();
@@ -2193,6 +2311,7 @@ internal sealed class SummaryInterpreter
             {
                 var value = Pop();
                 Pop();
+                if (_sink is null && _s.TracksStore(insn.Token)) RecordTypeWrite(i, value);
                 StoreField(insn.Token, value);
                 break;
             }
@@ -2203,8 +2322,12 @@ internal sealed class SummaryInterpreter
                 Push(Unknown(UnknownReason.StaticField, insn.Token));
                 break;
             case ILOpCode.Stsfld:
-                StoreField(insn.Token, Pop());
+            {
+                var value = Pop();
+                if (_sink is null && _s.TracksStore(insn.Token)) RecordTypeWrite(i, value);
+                StoreField(insn.Token, value);
                 break;
+            }
             case ILOpCode.Newarr:
                 Push(NewArray(insn.Offset, Pop(), insn.Token));
                 break;
@@ -2803,15 +2926,31 @@ internal sealed class SummaryInterpreter
             _typeArguments?.Remove(i);
     }
 
+    private void RecordTypeWrite(int i, RValue value)
+    {
+        if (value.Count > 0)
+            (_typeWrites ??= new Dictionary<int, RValue>())[i] = Snapshot(value);
+        else
+            _typeWrites?.Remove(i);
+    }
+
     private ReflectionSummary Build()
     {
         var sites = new List<RSite>();
         var arraySites = new List<(int Offset, RValue Types)>();
         List<RTypeArgumentSite>? typeArgumentSites = null;
+        List<RTypeWriteSite>? typeWrites = null;
         for (int k = 0; k < _siteIndexes.Count; k++)
         {
             int i = _siteIndexes[k];
             var insn = _code[i];
+            if (insn.OpCode is ILOpCode.Stfld or ILOpCode.Stsfld or ILOpCode.Ret)
+            {
+                if (!_budget && !_stackShape && _typeWrites is not null && _typeWrites.TryGetValue(i, out var value))
+                    (typeWrites ??= new List<RTypeWriteSite>()).Add(new RTypeWriteSite(
+                        insn.Offset, insn.OpCode == ILOpCode.Ret ? 0 : insn.Token, value));
+                continue;
+            }
             var call = _s.Call(insn.Token)!;
             if (!_budget && !_stackShape && _typeArguments is not null && _typeArguments.TryGetValue(i, out var typesAtCall))
                 for (int parameter = 0; parameter < typesAtCall.Length; parameter++)
@@ -2844,6 +2983,7 @@ internal sealed class SummaryInterpreter
         {
             Terms = Terms.ToArray(), Sites = sites.ToArray(), ArraySearchSites = arraySites.ToArray(),
             TypeArgumentSites = typeArgumentSites?.ToArray() ?? Array.Empty<RTypeArgumentSite>(),
+            TypeWrites = typeWrites?.ToArray() ?? Array.Empty<RTypeWriteSite>(),
             Unknowns = _unknowns.ToArray(), Interpreted = true,
             OverBudget = _budget, StackShapeMismatch = _stackShape, BlockVisits = _visits, Reruns = _reruns,
         };
