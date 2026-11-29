@@ -74,7 +74,7 @@ def input_context(command):
         raise ValueError('command must start with dotnet exec <compiler.dll> <input.dll>')
     unsupported = {'--project-root', '--hotupdate-base', '--hotupdate-refs', '--gdextension',
                    '--dotnet-module', '--emit-patch', '--generate-bindings', '--check-wasm-imports',
-                   '--ildiet-output', '--dump-isa-surface'}
+                   '--set-wasm-initial-memory', '--ildiet-output', '--dump-isa-surface'}
     for token in command[4:]:
         if token in unsupported:
             raise ValueError('measurement runner does not bind the external inputs/output or backend scope of ' + token)

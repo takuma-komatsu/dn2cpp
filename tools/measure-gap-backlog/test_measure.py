@@ -254,7 +254,7 @@ class MeasureTests(unittest.TestCase):
         command = self.make_command(self.root / 'a')
         for flag in ('--project-root', '--hotupdate-base', '--hotupdate-refs', '--gdextension',
                      '--dotnet-module', '--emit-patch', '--generate-bindings', '--check-wasm-imports',
-                     '--ildiet-output', '--dump-isa-surface'):
+                     '--set-wasm-initial-memory', '--ildiet-output', '--dump-isa-surface'):
             with self.subTest(flag=flag), self.assertRaises(ValueError):
                 measure.input_context(command + [flag, str(self.root)])
 
