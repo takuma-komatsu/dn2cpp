@@ -43,7 +43,7 @@ static partial class StrippingLevelValidation
         }
         if (args.Length == 4 && args[0] == "--check-stripping-core")
         {
-            CheckCore(args[1], args[2], args[3].StartsWith("medium", StringComparison.Ordinal), args[3] != "medium-direct");
+            CheckCore(args[1], args[2], args[3]);
             Console.WriteLine("stripping-core=" + args[3]);
             return true;
         }
@@ -807,7 +807,7 @@ static partial class StrippingLevelValidation
             "metadata-only root became executable");
     }
 
-    static void CheckCore(string assemblyPath, string directory, bool medium, bool metadataRoot)
+    static void CheckCore(string assemblyPath, string directory, string mode)
     {
         var assembly = System.Reflection.Assembly.LoadFrom(Path.GetFullPath(assemblyPath));
         var optionsType = assembly.GetType("Dn2Cpp.TranspileOptions", throwOnError: true)!;
@@ -819,7 +819,8 @@ static partial class StrippingLevelValidation
         string descriptor = Path.Combine(directory, "link.xml");
         if (!File.Exists(descriptor)) descriptor = Path.Combine(directory, "preservation.xml");
         optionsType.GetProperty("LinkXmlFiles")!.SetValue(options, new[] { descriptor });
-        if (metadataRoot) optionsType.GetProperty("ReflectionRoots")!.SetValue(options, new[] { "MediumFixture.MetadataOnly" });
+        if (mode != "medium-direct") optionsType.GetProperty("ReflectionRoots")!.SetValue(options, new[] { "MediumFixture.MetadataOnly" });
+        bool medium = mode.StartsWith("medium", StringComparison.Ordinal);
         var level = assembly.GetType("Dn2Cpp.StrippingLevel", throwOnError: true)!;
         optionsType.GetProperty("StrippingLevel")!.SetValue(options, Enum.Parse(level, medium ? "Medium" : "High"));
         var compilationType = assembly.GetType("Dn2Cpp.Compilation", throwOnError: true)!;
@@ -828,6 +829,15 @@ static partial class StrippingLevelValidation
         string descriptorOwner = Path.Combine(directory, "Microsoft.DescriptorOwner.dll");
         bool hasDescriptorOwner = File.Exists(descriptorOwner);
         if (hasDescriptorOwner) paths = [.. paths, descriptorOwner];
+        bool memberLevelReference = mode == "medium-member-level-reference";
+        if (memberLevelReference)
+        {
+            var resolved = optionsType.GetProperty("ResolvedLoadSet", BindingFlags.NonPublic | BindingFlags.Instance)!;
+            var resolve = resolved.PropertyType.GetMethod("Resolve", BindingFlags.NonPublic | BindingFlags.Static)!;
+            var loadSet = resolve.Invoke(null, [paths, options, false])!;
+            ((ISet<string>)Read(loadSet, "BackendMemberLevelReferences")).Add("MediumLib");
+            resolved.SetValue(options, loadSet);
+        }
         object compilation;
         try { compilation = compilationType.GetMethod("Create", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, new[] { paths, options })!; }
         catch (System.Reflection.TargetInvocationException e) when (e.InnerException is not null) { throw e.InnerException; }
@@ -836,6 +846,12 @@ static partial class StrippingLevelValidation
         var reachable = ((IEnumerable)Read(compilation, "Reachable")).Cast<object>().ToArray();
         string Owner(object method) => (string)Read(Read(method, "DeclaringClass"), "FullName");
         bool Body(string type, string method) => reachable.Any(m => Owner(m) == type && (string)Read(m, "Name") == method);
+        if (memberLevelReference)
+        {
+            Require(!Body("MediumFixture.Used", ".ctor"), "Medium retained an unused constructor on a member-level reference");
+            Require(Body("MediumFixture.DebugDirectProxy", "Marker"), "member-level reference lost a direct call");
+            return;
+        }
         Require(Body("MediumFixture.EmbeddedOnly", "Marker") == (hasDescriptorOwner && medium),
             "cross-assembly descriptor did not follow its owner's reachability");
         Require(Body("MediumFixture.Used", ".ctor") == medium, "core lost private constructor policy");

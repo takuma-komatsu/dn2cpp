@@ -35,6 +35,8 @@ internal static class ILDietPreprocessor
         text.Append(">\n");
         for (int i = 1; i < paths.Count; i++)
             Element(text, "reference", "path", Path.GetFullPath(paths[i]));
+        foreach (string assembly in loadSet.BackendMemberLevelReferences.OrderBy(name => name, StringComparer.Ordinal))
+            Element(text, "memberLevelReference", "assembly", assembly);
         foreach (string assembly in options.ILDietSkipAssemblies)
             Element(text, "skipAssembly", "name", assembly);
         foreach (string path in options.LinkXmlFiles)

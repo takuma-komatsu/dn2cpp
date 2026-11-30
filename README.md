@@ -177,8 +177,8 @@ are unused with `--no-ildiet`.
 `--stripping-level high` is the default member-level policy. Select
 `--stripping-level medium` to retain all declared members of each statically
 referenced type, including non-public constructors, methods, fields and property
-or event accessors, together with their reflection metadata. The policy applies
-to application, library, BCL and GodotSharp assemblies alike. It follows calls,
+or event accessors, together with their reflection metadata, subject to the
+assembly exceptions below. The policy follows calls,
 construction, type tokens, signatures, field/property/event types, base types,
 interfaces, generic arguments and constraints, and attribute types and type-valued
 arguments. The same rule follows dependencies of retained members until no new
@@ -190,8 +190,9 @@ reference boundaries.
 Medium applies in ILDiet and C++ generation; `--no-ildiet` only bypasses the DLL
 rewrite and leaves the selected level active. Verified BCL assemblies from the
 selected .NET 11 runtime pack or packaged target refs use High's member-level
-retention even under Medium. Application, library and backend types, and
-unverified inputs, keep Medium's type-wide policy. Known closed generic types retain
+retention even under Medium. The Godot .NET-module backend also uses member-level
+retention for its GodotSharp reference in Medium. Other application and library
+inputs keep the type-wide policy. Known closed generic types retain
 their members; an open definition does not generate arbitrary specializations.
 Types or generic arguments known only at runtime still need explicit roots or
 preservation. Medium composes with `link.xml`, `[Preserve]`, reflection roots and
@@ -202,8 +203,9 @@ unsupported APIs or substantially increase generated code; it does not broaden
 the supported runtime API surface.
 
 `--stripping-level low` also roots every declared type in the primary input
-assembly, including types without a static use. Dependencies still follow
-Medium's rules, including member-level retention for verified BCL assemblies.
+assembly, including types without a static use. Verified BCL references still
+use member-level retention, but the GodotSharp Medium exception does not apply:
+Low keeps declared members of statically used GodotSharp types.
 Open generic definitions retain their identity without generating arbitrary
 closed specializations. Low does not run retained initializers early and works
 with or without ILDiet.
@@ -255,8 +257,9 @@ attributes unchanged.
 Godot export presets offer **Stripping Level** at
 `dotnet/dn2cpp/stripping_level`: **High** (default, value `0`), **Medium**
 (`1`), or **Low** (`2`). The choice is independent of **IL Pre-stripping**.
-Low roots types in the primary game assembly; references still follow Medium's
-rules. Select Low with a toolchain bundle that supports `--stripping-level low`,
+Medium strips unused GodotSharp members individually. Low roots types in the
+primary game assembly and keeps the type-wide rule for GodotSharp. Select Low
+with a toolchain bundle that supports `--stripping-level low`,
 including its matching ILDiet companion. Rebuild and reinstall an older bundle
 before using Low. A `--stripping-level` in project or preset extra arguments
 must match the preset; matching pairs are deduplicated and a conflict reports an

@@ -10,6 +10,7 @@ internal sealed class AssemblyLoadSet
     internal readonly List<string> Paths = new();
     internal string? CoreLibPath { get; private set; }
     internal HashSet<int> TargetFrameworkIndexes { get; private set; } = new();
+    internal HashSet<string> BackendMemberLevelReferences { get; } = new(StringComparer.Ordinal);
     internal readonly Dictionary<string, Compilation.DefaultRefOutcome> DefaultRefStatus =
         new(StringComparer.OrdinalIgnoreCase);
 
@@ -72,6 +73,13 @@ internal sealed class AssemblyLoadSet
         }
         if (options.StrippingLevel.UsesTypeWideRetention())
             result.TargetFrameworkIndexes = TargetFrameworkAssets.Classify(result.Paths);
+        if (options.StrippingLevel == StrippingLevel.Medium && options.Backend is { } backend)
+            for (int i = 1; i < result._assemblies.Count; i++)
+            {
+                string name = result._assemblies[i].Name;
+                if (backend.KeepsMediumReferenceMembersIndividually(name))
+                    result.BackendMemberLevelReferences.Add(name);
+            }
         return result;
     }
 

@@ -31,9 +31,11 @@ member-level retention instead. `low` adds primary input type definitions to
 the same root queue without copying the assembly wholesale or rooting its
 reference assemblies.
 The compiler and ILDiet classify original inputs together, not by their names or
-by whether their files are copied. Application, third-party, backend and
-unverified assemblies keep the type-wide rule. Copied files retain the existing
-intrinsic and cut traversal boundaries.
+by whether their files are copied. In Medium, a backend may also nominate
+loaded references with `memberLevelReference` request clauses, independently of
+BCL provenance. The .NET-module backend nominates GodotSharp. Low retains the
+type-wide rule for backend references. Other non-BCL inputs keep the type-wide
+rule. Copied files retain the existing intrinsic and cut traversal boundaries.
 DLL rewriting and the stripping level are independent options.
 
 Medium use comes from executable method owners and signatures, body type and
