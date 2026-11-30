@@ -393,10 +393,17 @@ gate_skip() {
     exit "$GATE_SKIP_RC"
 }
 
-# gate_partial REASON — the gate runs and passes with one coverage SECTION
-# unavailable. Cached as partial; a failure under DN2CPP_REQUIRE_ALL=1.
+# gate_partial [--cri-android-device] REASON records an unavailable section.
+# Pre-merge permits the CRI playback section to be partial with an empty adb list.
 gate_partial() {
-    if [ "${DN2CPP_REQUIRE_ALL:-0}" = "1" ]; then
+    local allow_missing_device=0
+    if [ "${1:-}" = --cri-android-device ]; then
+        shift
+        if [ "${DN2CPP_GATE_SCRIPT##*/}" = build-and-run-cri-android.sh ]; then
+            allow_missing_device="${DN2CPP_ALLOW_MISSING_CRI_ANDROID_DEVICE:-0}"
+        fi
+    fi
+    if [ "${DN2CPP_REQUIRE_ALL:-0}" = "1" ] && [ "$allow_missing_device" != 1 ]; then
         printf 'FAIL: coverage section skipped, and DN2CPP_REQUIRE_ALL=1 demands every section run: %s\n' "$*" >&2
         exit 1
     fi
@@ -406,8 +413,7 @@ gate_partial() {
     printf 'PARTIAL: %s\n' "$*"
 }
 
-# gate_expected_partial REASON — a permanent, declared partial; the only way a
-# DN2CPP_REQUIRE_ALL=1 run stays green with a non-asserting section. The hole
+# gate_expected_partial REASON declares a permanent partial. The hole
 # must be STRUCTURAL (an absent NDK is not) and the reason must NAME the gate
 # asserting that surface for real. Own variable: it cannot launder a partial.
 gate_expected_partial() {
@@ -2051,21 +2057,28 @@ android_ensure_adb() {
     return 0
 }
 
-# android_first_device — echo the serial of the first device adb reports as
-# fully booted, or nothing. NEVER fails: a simple assignment carries its
-# substitution's exit status, so under `set -e` a box without adb would kill the
-# gate instead of recording "no device". The \r strip is not optional either —
-# adb on Windows writes CRLF, so the state column reads "device\r".
-android_first_device() {
-    command -v adb >/dev/null 2>&1 || return 0
-    # Drain, then take the first line off the captured string: an `awk … exit`
-    # would quit mid-stream, SIGPIPE the `tr` behind it, and pipefail would then
-    # report failure on a box that DOES have a device attached.
-    local devs
-    devs=$(adb devices 2>/dev/null | LC_ALL=C tr -d '\r' | awk 'NR>1 && $2=="device" {print $1}')
-    # `if`, not `[ -n … ] &&`: a trailing `&&` that fails becomes the function's
-    # status, and this must still return 0 with no device attached.
-    if [ -n "$devs" ]; then printf '%s\n' "${devs%%$'\n'*}"; fi
+# An empty adb inventory permits a host-only run even when a serial is configured.
+# An attached device must be ready and match any requested serial.
+android_device_serial() {
+    local listing
+    listing=$(adb devices) || { echo 'FAIL: adb devices could not list Android devices' >&2; return 1; }
+    # Numeric serials such as 01 and 1 must compare as strings in awk.
+    LC_ALL=C ADB_WANTED_SERIAL="${1:-}" awk '
+        BEGIN { wanted = ":" ENVIRON["ADB_WANTED_SERIAL"] }
+        { sub(/\r$/, "") }
+        NR > 1 && NF {
+            attached = 1
+            if ($2 == "device" && (wanted == ":" || (":" $1) == wanted)) {
+                print $1
+                ready = 1
+                exit
+            }
+        }
+        END { if (attached && !ready) exit 1 }
+    ' <<< "$listing" || {
+        printf 'FAIL: no ready adb device%s in this inventory:\n%s\n' "${1:+ matching $1}" "$listing" >&2
+        return 1
+    }
 }
 
 # Legacy string adapters only. New observations use gate_capture/gate_output;

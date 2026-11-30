@@ -382,18 +382,25 @@ _ver="$(godot_template_version_dir "$FORK_EDITOR" || true)"
 ANDROID_TEMPLATE="$(godot_user_data_dir)/export_templates/$_ver/android_debug.apk"
 SDK_OK=no
 android_sdk_root >/dev/null && SDK_OK=yes
-android_ensure_adb || true
-SERIAL="${DN2CPP_ANDROID_SERIAL:-$(android_first_device)}"
+cri_android_select_device() {
+    ADB_OK=no
+    SERIAL=""
+    if android_ensure_adb; then
+        ADB_OK=yes
+        SERIAL="$(android_device_serial "${DN2CPP_ANDROID_SERIAL:-}")" || return 1
+    fi
+}
+cri_android_select_device
+cache_device="$ADB_OK:$SERIAL"
 
 # Cache: keyed on the transpile surface just emitted into $GEN plus every input
 # the later sections consume — the fork context (pins, editor, GodotTools
 # content), the NDK, the stock template, the CRI package artifacts, the
 # self-hosted CLI the export toolchain packages, the runtime sources the drop-in
-# compiles against, and the sample tree the pck packs. A partial (missing
-# export stack / no device) is recorded as partial and re-run live under
-# DN2CPP_REQUIRE_ALL=1, like every gate.
+# compiles against, and the sample tree the pck packs. Attaching a device
+# invalidates a host-only result.
 if gate_cache_check "$GEN" \
-    "cri-android|$(godot_fork_ctx)|ndk=$ANDROID_NDK_ROOT|ndkver=$(file_text "$ANDROID_NDK_ROOT/source.properties" 2)|tmpl=$(file_sig "$ANDROID_TEMPLATE")|sdk=$SDK_OK|java=$JAVA_OK|editorjdk=$EDITOR_JDK_OK|device=${SERIAL:-none}|cri=$CRI_ATOM_VERSION|crimanaged=$(file_sig "$CRI_MANAGED_ANDROID")|crinative=$(file_sig "${CRI_NATIVE_SOS[0]}")+$(file_sig "${CRI_NATIVE_SOS[1]}")+$(file_sig "${CRI_NATIVE_SOS[2]}")" \
+    "cri-android|$(godot_fork_ctx)|ndk=$ANDROID_NDK_ROOT|ndkver=$(file_text "$ANDROID_NDK_ROOT/source.properties" 2)|tmpl=$(file_sig "$ANDROID_TEMPLATE")|sdk=$SDK_OK|java=$JAVA_OK|editorjdk=$EDITOR_JDK_OK|device=$cache_device|allow-missing-device=${DN2CPP_ALLOW_MISSING_CRI_ANDROID_DEVICE:-0}|cri=$CRI_ATOM_VERSION|crimanaged=$(file_sig "$CRI_MANAGED_ANDROID")|crinative=$(file_sig "${CRI_NATIVE_SOS[0]}")+$(file_sig "${CRI_NATIVE_SOS[1]}")+$(file_sig "${CRI_NATIVE_SOS[2]}")" \
     "$SELFHOST_BIN" \
     dist/package-toolchain.sh \
     runtime \
@@ -553,21 +560,19 @@ fi
 echo "APK OK: drop-in + 3 CRI libraries in lib/arm64-v8a/, data in pck, no .NET runtime"
 
 # ── The device tail: install, run, assert logcat markers ──────────────────────
-# The one part no build artifact can stand in for: CRI's audio engine actually
-# initializing and rendering on real Android. Needs an attached adb device; its
-# absence is a PARTIAL (everything above ran and asserted).
-android_ensure_adb || true
-SERIAL="${DN2CPP_ANDROID_SERIAL:-$(android_first_device)}"
-if [ -z "$SERIAL" ]; then
-    gate_partial "no adb device attached — the on-device run was skipped"
-    # The concurrent-restage tripwire is NOT part of the device tail and must not
-    # ride out with it: stage_editor_toolchain has already run and the export has
-    # consumed the shared $FORK_GODOTSHARP/Dn2Cpp tree, so it is live and
-    # load-bearing by this point. Dropping it here shrank a section the partial's
-    # reason does not even mention; both editor-export siblings call it
-    # unconditionally before gate_cache_commit.
+cri_android_finish() {
     assert_editor_toolchain_current "$FORK_GODOTSHARP"
-    gate_cache_commit
+    # A device attached or detached during export belongs to a different cache key.
+    if [ "$ADB_OK:$SERIAL" = "$cache_device" ]; then gate_cache_commit; fi
+}
+cri_android_select_device
+if [ -z "$SERIAL" ]; then
+    if [ "$ADB_OK" = yes ]; then
+        gate_partial --cri-android-device "cri-android playback: skipped (no adb device attached)"
+    else
+        gate_partial "Android SDK platform-tools adb is unavailable — the on-device run was skipped"
+    fi
+    cri_android_finish
     echo "OK"
     exit 0
 fi
@@ -672,6 +677,5 @@ adb -s "$SERIAL" uninstall "$PKG" >/dev/null 2>&1 \
     || echo "warning: adb uninstall $PKG failed (already removed?)"
 echo "device run OK: booted, CRI initialized, cue reached Playing, no errors"
 
-assert_editor_toolchain_current "$FORK_GODOTSHARP"
-gate_cache_commit
+cri_android_finish
 echo "OK"

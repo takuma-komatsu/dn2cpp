@@ -403,6 +403,36 @@ PY
             eval "$(sed -n '/^strip_cr_win() {/,/^}/p; /^assert_output() {/,/^}/p; /^assert_exit_code() {/,/^}/p' gates/_common.sh)"
             eval "$(sed -n '/^wrapper_transpiler=/,/^echo "OK (ordinary wrapper failure/p' gates/build-and-run-transpiler-limits.sh)"
             ;;
+        cri-android-*)
+            eval "$(sed -n '/^android_device_serial() {/,/^}/p; /^gate_partial() {/,/^}/p; /^gate_cache_commit() {/,/^}/p' gates/_common.sh)"
+            DN2CPP_REQUIRE_ALL=1
+            DN2CPP_ALLOW_MISSING_CRI_ANDROID_DEVICE=1
+            [ "$scenario" != cri-android-required ] || unset DN2CPP_ALLOW_MISSING_CRI_ANDROID_DEVICE
+            DN2CPP_ANDROID_SERIAL=1
+            DN2CPP_GATE_SCRIPT=gates/build-and-run-cri-android.sh
+            _GATE_CACHE_FILE="$fixture/committed" _GATE_CACHE_HASH=fixture-key
+            OUT="$fixture" APK=fixture.apk FORK_GODOTSHARP=fixture
+            android_ensure_adb() { return 0; }
+            assert_editor_toolchain_current() { echo 'toolchain checked'; }
+            adb() {
+                if [ "$1" = devices ]; then
+                    printf 'List of devices attached\r\n'
+                    case "$scenario/$phase" in
+                        cri-android-adb-error/*) return 1 ;;
+                        cri-android-other/*) printf '01\tdevice\r\n' ;;
+                        cri-android-attach/playback|cri-android-detach/cache) printf '01\tdevice\r\n1\tdevice\r\n' ;;
+                    esac
+                    printf '\r\n'
+                elif [ "$3" = install ]; then
+                    echo "install attempted on $2"
+                    return 1
+                fi
+            }
+            phase=cache
+            eval "$(sed -n '/^cri_android_select_device() {/,/^cache_device=/p' "$DN2CPP_GATE_SCRIPT")"
+            phase=playback
+            eval "$(sed -n '/^# ── The device tail:/,$p' "$DN2CPP_GATE_SCRIPT")"
+            ;;
         capture)
             fixture_command() { printf 'a\0b\n\n'; printf 'error\r\n\n' >&2; return 7; }
             gate_capture "$fixture/captured" fixture_command
@@ -846,3 +876,19 @@ PY
 printf 'OK: Windows status-4 retry policy\n'
 run_case 0 corelib-selection
 printf 'OK: pinned CoreLib gate selection\n'
+run_case 0 cri-android-empty
+grep -Fxq 'PARTIAL: cri-android playback: skipped (no adb device attached)' "$fixture/case.stdout"
+grep -Fxq 'toolchain checked' "$fixture/case.stdout"
+grep -Fxq 'status:partial' "$fixture/committed"
+run_case 1 cri-android-required
+grep -Fq 'DN2CPP_REQUIRE_ALL=1 demands every section run' "$fixture/case.stderr"
+run_case 0 cri-android-detach
+grep -Fxq 'PARTIAL: cri-android playback: skipped (no adb device attached)' "$fixture/case.stdout"
+grep -Fxq 'toolchain checked' "$fixture/case.stdout"
+test ! -f "$fixture/committed"
+run_case 1 cri-android-adb-error
+run_case 1 cri-android-other
+grep -Fq 'no ready adb device matching 1' "$fixture/case.stderr"
+run_case 1 cri-android-attach
+grep -Fxq 'install attempted on 1' "$fixture/install.log"
+printf 'OK: CRI Android playback selection and strict device failures\n'
