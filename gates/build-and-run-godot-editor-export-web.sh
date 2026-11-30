@@ -196,7 +196,7 @@ godot_fork_template_check "$FORK_ROOT/web_template_debug.zip" "Debug Web export 
 # refreshes that binary.
 mkdir -p "$OUT"
 if gate_cache_check "$OUT" \
-    "godot-editor-export-web|trim-reflection=default-on|trim-godot-classes=default-on|shared-generics=default-on|wasm-optimization=2,3,2|$(godot_fork_ctx)|tmpl=$(file_sig "$FORK_ROOT/web_template.zip")|tmpl_debug=$(file_sig "$FORK_ROOT/web_template_debug.zip")|emcc=$(file_text "$FORK_ROOT/web_emcc.txt")|emcc_debug=$(file_text "$FORK_ROOT/web_emcc_debug.txt")|emsdk=$(file_text "$FORK_GODOTSHARP/Dn2Cpp/emsdk/.emsdk-stamp")" \
+    "godot-editor-export-web|trim-reflection=default-on|trim-godot-classes=default-on|shared-generics=default-on|wasm-optimization=2,1,2|$(godot_fork_ctx)|tmpl=$(file_sig "$FORK_ROOT/web_template.zip")|tmpl_debug=$(file_sig "$FORK_ROOT/web_template_debug.zip")|emcc=$(file_text "$FORK_ROOT/web_emcc.txt")|emcc_debug=$(file_text "$FORK_ROOT/web_emcc_debug.txt")|emsdk=$(file_text "$FORK_GODOTSHARP/Dn2Cpp/emsdk/.emsdk-stamp")" \
     "$SELFHOST_BIN" \
     dist/package-toolchain.sh \
     "$SAMPLE" \
@@ -392,7 +392,7 @@ if grep -qx 'custom:name' "$OUT/default-sections.txt"; then
 fi
 
 set_web_dn2cpp_option keep_symbols true
-set_web_dn2cpp_option wasm_optimization_level 3
+set_web_dn2cpp_option wasm_optimization_level 1
 set_web_dn2cpp_option override_initial_memory true
 set_web_dn2cpp_option initial_memory_mb 128
 SYMBOL_WEBDIR="$PWD/$OUT/web-symbols"
@@ -410,7 +410,7 @@ grep -qxF 'DN2CPP_APP_LINK_FLAGS:STRING=-sASSERTIONS=0 -g2' "$LINK_CACHE" || {
     grep '^DN2CPP_APP_LINK_FLAGS' "$LINK_CACHE" >&2 || true
     exit 1
 }
-assert_wasm_optimization_level 3
+assert_wasm_optimization_level 1
 SYMBOL_DROPIN="$SYMBOL_WEBDIR/$PROJECT_NAME.so"
 node gates/_wasm_symbols.js sections "$SYMBOL_DROPIN" > "$OUT/symbol-sections.txt"
 grep -qx 'custom:name' "$OUT/symbol-sections.txt" || {
@@ -451,7 +451,7 @@ if grep -qx 'custom:name' "$OUT/final-sections.txt"; then
     exit 1
 fi
 echo "Web diagnostic symbols OK: false -> true -> false reused one CMake slot; project flags survived and -g2 did not"
-echo "Web wasm optimization OK: default O2 -> O3 -> O2 reused one CMake slot and retained the GC passes"
+echo "Web wasm optimization OK: default O2 -> O1 -> O2 reused one CMake slot and retained the GC passes"
 
 echo "== 6/9 Asserting the artifacts =="
 DROPIN="$WEBDIR/$PROJECT_NAME.so"
