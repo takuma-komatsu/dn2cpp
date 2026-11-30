@@ -3,11 +3,9 @@ using System.Globalization;
 using System.Threading;
 using Godot;
 
-// Drives the RefCounted lifetime battery synchronously in _Ready, printing one
-// exactly-once marker per scenario for the gate to assert. Every Variant temp
-// holding an Object is disposed explicitly: an undisposed one owns an engine
-// reference until its Disposer finalizes, which would make the strong/weak swap
-// points nondeterministic.
+// Every Variant temporary holding an Object owns an engine reference until
+// disposal. Dispose each explicitly so the strong/weak swaps occur at the
+// points the lifetime markers check.
 public partial class LifetimeProbe : Node
 {
     private const int StressCount = 1000;
@@ -37,6 +35,10 @@ public partial class LifetimeProbe : Node
     // conservative collector does not guarantee.
     private static MyResource[] _stress;
 
+    private ulong _releasedBindingId;
+    private bool _bindingAlive;
+    private bool _bindingIdentity;
+
     private const int ShutdownCount = 48;
     private static Texture2D[] _shutdownTextures;
     private static ShutdownWitness[] _shutdownWitnesses;
@@ -59,10 +61,7 @@ public partial class LifetimeProbe : Node
         SwapIdentity();
         SwapReleasePopulation();
         EngineReleaseFinalizes();
-        BindingRoundtrip();
-        DisposeFlows();
-        StressLoop();
-        GD.Print("DN2CPP_DM_RC_DONE");
+        ReleaseBinding();
     }
 
     private void ShutdownReady()
@@ -89,7 +88,16 @@ public partial class LifetimeProbe : Node
     public override void _Process(double delta)
     {
         if (string.IsNullOrEmpty(_shutdownMode))
+        {
+            if (_releasedBindingId != 0)
+            {
+                CheckBindingRelease();
+                DisposeFlows();
+                StressLoop();
+                GD.Print("DN2CPP_DM_RC_DONE");
+            }
             return;
+        }
         _shutdownFrames++;
         if (_shutdownFrames == 3)
         {
@@ -363,20 +371,28 @@ public partial class LifetimeProbe : Node
         return ReferenceEquals(a, b);
     }
 
-    private void BindingRoundtrip()
+    private void ReleaseBinding()
     {
-        ulong id = CreateBindingHeld();
+        _releasedBindingId = CreateBindingHeld();
         CollectAndDrain(); // binding wrapper must survive: engine still references the native side
-        bool alive = IsInstanceIdValid(id);
-        bool identity = BindingIdentity();
+        _bindingAlive = IsInstanceIdValid(_releasedBindingId);
+        _bindingIdentity = BindingIdentity();
         RemoveMeta("binding_res");
+    }
+
+    // Collect from a fresh engine callback. The conservative GC can see stale
+    // wrapper pointers in the _Ready invocation that released this binding.
+    private void CheckBindingRelease()
+    {
+        ulong id = _releasedBindingId;
+        _releasedBindingId = 0;
         bool freed = false;
         for (int i = 0; i < 64 && !freed; i++)
         {
             CollectAndDrain(); // wrapper dies -> finalizer drops the unsafe ref -> native freed
             freed = !IsInstanceIdValid(id);
         }
-        GD.Print($"DN2CPP_DM_RC_BINDING alive={alive} identity={identity} freed={freed}");
+        GD.Print($"DN2CPP_DM_RC_BINDING alive={_bindingAlive} identity={_bindingIdentity} freed={freed}");
     }
 
     private void DisposeFlows()
