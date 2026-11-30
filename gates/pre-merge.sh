@@ -34,7 +34,8 @@
 #
 #   - REQUIRE_ALL, because "all selected gates passed" must mean they *ran*.
 #     CRI SDK absence alone permits a selected gate skip, counted separately.
-#     With an installed SDK, CRI failures and missing prerequisites stay red.
+#     With the SDK installed, cri-android may report partial playback coverage
+#     after verifying its APK if adb lists no devices.
 #     Without REQUIRE_ALL a missing prerequisite reports green over a hole, which is
 #     the shape that let the mono-module lane ship red on `main` for a week.
 #   - GATE_CACHE=0, because the cache key is Release-flavoured: a Debug run over
@@ -681,6 +682,7 @@ premerge_argv() {
         "DN2CPP_VECTOR_FULL=0"
         "DN2CPP_DEFAULT_CULTURE_FULL=0"
         "DN2CPP_ALLOW_MISSING_CRI_SDK=1"
+        "DN2CPP_ALLOW_MISSING_CRI_ANDROID_DEVICE=1"
         "DN2CPP_GATE_CACHE=0"
         "SKIP_GODOT=$SKIP_GODOT"
         "SKIP_XCODE=$SKIP_XCODE"
@@ -1007,7 +1009,8 @@ if [ "${DN2CPP_PREMERGE_SELFTEST:-0}" = "1" ]; then
     premerge_argv Debug /tmp/x-dbg
     ARGV_DBG="${PREMERGE_ARGV[*]}"
 
-    for tok in "CONFIG=Release" "LOGDIR=/tmp/x-rel" "DN2CPP_REQUIRE_ALL=1" "DN2CPP_ALLOW_MISSING_CRI_SDK=1" "DN2CPP_GATE_CACHE=0" "gates/run-all-gates.sh"; do
+    for tok in "CONFIG=Release" "LOGDIR=/tmp/x-rel" "DN2CPP_REQUIRE_ALL=1" "DN2CPP_ALLOW_MISSING_CRI_SDK=1" \
+        "DN2CPP_ALLOW_MISSING_CRI_ANDROID_DEVICE=1" "DN2CPP_GATE_CACHE=0" "gates/run-all-gates.sh"; do
         case "$ARGV_REL" in
             *"$tok"*) st_ok "Release argv carries $tok" ;;
             *)        st_bad "Release argv is missing $tok: $ARGV_REL" ;;
@@ -1120,7 +1123,8 @@ esac
 CRISTRICT
     for scenario in skip partial; do
         cri_rc=0
-        DN2CPP_REQUIRE_ALL=1 DN2CPP_ALLOW_MISSING_CRI_SDK=1 DN2CPP_CRI_NUGET_ROOT="$ST_CRI/absent" \
+        DN2CPP_REQUIRE_ALL=1 DN2CPP_ALLOW_MISSING_CRI_SDK=1 DN2CPP_ALLOW_MISSING_CRI_ANDROID_DEVICE=1 \
+            DN2CPP_CRI_NUGET_ROOT="$ST_CRI/absent" \
             bash "$ST_CRI/gates/strict.sh" "$scenario" >"$ST_CRI/out" 2>&1 || cri_rc=$?
         if [ "$cri_rc" = 1 ]; then st_ok "CRI exception preserves strict $scenario";
         else st_bad "CRI exception allowed $scenario (exit $cri_rc)"; fi
@@ -1186,6 +1190,9 @@ if [ "${DN2CPP_STUB_CRI_RUNNER:-0}" = 1 ]; then
         else
             printf '%s 1 ran\n' "$name" >> "$LOGDIR/_timings.txt"
             printf 'stub CRI executed\n' > "$LOGDIR/$name.log"
+            if [ "$name" = cri-android ] && [ "$CONFIG" = Debug ]; then
+                echo 'PARTIAL: cri-android playback: skipped (no adb device attached)' >> "$LOGDIR/$name.log"
+            fi
         fi
     done
 fi
@@ -1463,10 +1470,14 @@ GFSTUB
         "$ST_TMP/e2e-cri-sdk-absent-nongodot/_receipt.txt"; then
         st_ok "CRI absent: non-Godot receipt includes the console-wasm skip"
     else st_bad "CRI absent: non-Godot receipt omits the console-wasm skip"; fi
-    DN2CPP_STUB_CRI_RUNNER=1 e2e cri-sdk-present 0 0 0 "Debug,"
+    DN2CPP_STUB_CRI_RUNNER=1 e2e cri-sdk-present 0 0 0 "Release,Debug," --both-configs
     if grep -q '5/5 gates ran and passed, 0 optional CRI skips' "$ST_TMP/e2e-cri-sdk-present/_out.txt"; then
         st_ok "CRI present: every gate executes"
     else st_bad "CRI present: gates did not execute"; fi
+    if [ "$(grep 'cri-android playback:' "$ST_TMP/e2e-cri-sdk-present/_receipt.txt")" \
+        = 'Debug: cri-android playback: skipped (no adb device attached)' ]; then
+        st_ok "CRI Android: receipt identifies the configuration without device playback"
+    else st_bad "CRI Android: receipt misstates device playback coverage"; fi
     DN2CPP_STUB_CRI_RUNNER=1 DN2CPP_STUB_CRI_FAIL=cri-web \
         e2e cri-sdk-present-error 1 0 1 "Debug,"
     DN2CPP_STUB_CRI_RUNNER=1 DN2CPP_STUB_CRI_FORCE_SKIP=1 \
@@ -3037,6 +3048,14 @@ if [ "$OVERALL" -eq 0 ]; then
         printf 'forkweb: %s\n' "$FORK_WEB_NOTE"
         printf 'runs:    %s\n' "$RESULTS"
         [ "$OPTIONAL_CRI_SKIP_COUNT" -eq 0 ] || printf 'optional CRI skips:\n%s' "$OPTIONAL_CRI_SKIPS"
+        if [ "$SKIP_GODOT" != 1 ]; then
+            for cfg in $CONFIGS; do
+                cri_log="$LOGROOT/$(printf '%s' "$cfg" | tr 'A-Z' 'a-z')/cri-android.log"
+                if [ -f "$cri_log" ]; then
+                    LC_ALL=C sed -n "s/^PARTIAL: \(cri-android playback: skipped .*\)/$cfg: \1/p" "$cri_log"
+                fi
+            done
+        fi
         printf 'elapsed: %ss\n' "$ELAPSED"
         # What the green was produced over. A reader who was not there cannot
         # otherwise tell that the selected suites ran against build dirs this tree

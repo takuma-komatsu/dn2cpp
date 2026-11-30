@@ -92,10 +92,14 @@ include them even when Xcode is unavailable. The receipt lists each excluded
 gate, and excluded gates are not counted as passed. Pre-merge provisions the
 Emscripten SDK itself (`gates/setup-emsdk.sh`); a host missing another required
 prerequisite still runs to completion, and uncovered surfaces are reported
-red at the verdict. The proprietary CRI SDK is optional: when absent, CRI gates are
-reported as skips and their Web templates are not prepared. With the SDK
-installed, CRI gates run under the same strict checks as the rest of the suite;
-failures, missing other prerequisites and incomplete coverage remain red.
+red at the verdict. When the proprietary CRI SDK is absent, pre-merge records
+the CRI gates as skipped and prepares only the stock Web templates. With the
+SDK installed, `cri-android` must build and verify the APK. If `adb devices`
+lists no devices, the receipt records on-device playback as skipped for that
+configuration. With a device attached, installation and playback checks must
+pass. Set `DN2CPP_ANDROID_SERIAL` to select a particular device. Standalone
+strict runs (`DN2CPP_REQUIRE_ALL=1`) also require playback unless they set
+`DN2CPP_ALLOW_MISSING_CRI_ANDROID_DEVICE=1`, as pre-merge does.
 
 Hosted smoke CI alone is not permission to merge.
 

@@ -72,7 +72,9 @@ dotnet run --project src/Dn2Cpp.Cli -- <assembly.dll> --auto-ref [-r <ref.dll>] 
   build path; use the individual gate wrappers.
 - `gate_skip` is the only prerequisite opt-out; a skip is not a pass.
   `gate_expected_partial` is only for a permanent structural limit and must name
-  the gate that covers the omitted surface. See `gates/_common.sh`.
+  the gate that covers the omitted surface. Pre-merge accepts a `cri-android`
+  partial after successful APK checks when `adb devices` lists no devices.
+  See `gates/_common.sh`.
 - Run Debug gates when changing shared generics, canonicalization, or emission.
 - Pre-merge excludes the four Xcode gates when Xcode is unavailable. On a host
   with Xcode they remain strict; `--skip-xcode` explicitly omits them and
