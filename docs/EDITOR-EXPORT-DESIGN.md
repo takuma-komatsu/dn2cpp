@@ -1142,6 +1142,17 @@ through `dotnet/dn2cpp/extra_transpile_args`, as does forced method removal thro
 into explicit resource removal, supply keep rules for resources needed by
 dynamic lookups.
 
+Web presets expose `dotnet/dn2cpp/wasm_optimization_level` as O1, O2 and O3,
+defaulting to O2, including when the key is absent. It controls wasm-opt's
+optimization after GC pointer spilling; C++ compilation keeps its own settings.
+The exporter passes `DN2CPP_WASM_OPTIMIZATION_LEVEL` on every Web configure so a
+later default export resets a previously selected level in the persistent CMake
+cache. CMake accepts only `1`, `2` or `3` and defaults to `2` for direct builds.
+Every level retains `--flatten`, `--spill-pointers` and the side-module
+`local-cse` exclusion.
+The selected toolchain bundle must support `DN2CPP_WASM_OPTIMIZATION_LEVEL`;
+updating the editor alone does not update a separately configured toolchain.
+
 Web diagnostic symbols are a separate, link-only lever. The Web export option
 `dotnet/dn2cpp/keep_symbols` defaults to `false`; when enabled,
 `Dn2CppExporter.BuildDropIn` appends `-g2` to `DN2CPP_APP_LINK_FLAGS`, after any

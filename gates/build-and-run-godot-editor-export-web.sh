@@ -196,7 +196,7 @@ godot_fork_template_check "$FORK_ROOT/web_template_debug.zip" "Debug Web export 
 # refreshes that binary.
 mkdir -p "$OUT"
 if gate_cache_check "$OUT" \
-    "godot-editor-export-web|trim-reflection=default-on|trim-godot-classes=default-on|shared-generics=default-on|$(godot_fork_ctx)|tmpl=$(file_sig "$FORK_ROOT/web_template.zip")|tmpl_debug=$(file_sig "$FORK_ROOT/web_template_debug.zip")|emcc=$(file_text "$FORK_ROOT/web_emcc.txt")|emcc_debug=$(file_text "$FORK_ROOT/web_emcc_debug.txt")|emsdk=$(file_text "$FORK_GODOTSHARP/Dn2Cpp/emsdk/.emsdk-stamp")" \
+    "godot-editor-export-web|trim-reflection=default-on|trim-godot-classes=default-on|shared-generics=default-on|wasm-optimization=2,3,2|$(godot_fork_ctx)|tmpl=$(file_sig "$FORK_ROOT/web_template.zip")|tmpl_debug=$(file_sig "$FORK_ROOT/web_template_debug.zip")|emcc=$(file_text "$FORK_ROOT/web_emcc.txt")|emcc_debug=$(file_text "$FORK_ROOT/web_emcc_debug.txt")|emsdk=$(file_text "$FORK_GODOTSHARP/Dn2Cpp/emsdk/.emsdk-stamp")" \
     "$SELFHOST_BIN" \
     dist/package-toolchain.sh \
     "$SAMPLE" \
@@ -368,6 +368,16 @@ LINK_CACHE="$(first_line "$(find "$PROJ/.godot/mono/dn2cpp/build" -path '*/web-E
     echo "FAIL: no persistent Web CMakeCache.txt after the first export" >&2
     exit 1
 }
+assert_wasm_optimization_level() {
+    local level="$1"
+    grep -qxF "DN2CPP_WASM_OPTIMIZATION_LEVEL:STRING=$level" "$LINK_CACHE" \
+        && grep -qF -- "-sBINARYEN_EXTRA_PASSES=--flatten,--spill-pointers,-O$level,--skip-pass=local-cse" \
+            "${LINK_CACHE%/*}/build.ninja" || {
+        echo "FAIL: Web optimization O$level did not reach the persistent cache and postspill link flags" >&2
+        exit 1
+    }
+}
+assert_wasm_optimization_level 2
 BASE_LINK_FLAGS='DN2CPP_APP_LINK_FLAGS:STRING=-sASSERTIONS=0'
 grep -qxF -- "$BASE_LINK_FLAGS" "$LINK_CACHE" || {
     echo "FAIL: default keep_symbols export did not preserve only the project link flags" >&2
@@ -382,6 +392,7 @@ if grep -qx 'custom:name' "$OUT/default-sections.txt"; then
 fi
 
 set_web_dn2cpp_option keep_symbols true
+set_web_dn2cpp_option wasm_optimization_level 3
 set_web_dn2cpp_option override_initial_memory true
 set_web_dn2cpp_option initial_memory_mb 128
 SYMBOL_WEBDIR="$PWD/$OUT/web-symbols"
@@ -399,6 +410,7 @@ grep -qxF 'DN2CPP_APP_LINK_FLAGS:STRING=-sASSERTIONS=0 -g2' "$LINK_CACHE" || {
     grep '^DN2CPP_APP_LINK_FLAGS' "$LINK_CACHE" >&2 || true
     exit 1
 }
+assert_wasm_optimization_level 3
 SYMBOL_DROPIN="$SYMBOL_WEBDIR/$PROJECT_NAME.so"
 node gates/_wasm_symbols.js sections "$SYMBOL_DROPIN" > "$OUT/symbol-sections.txt"
 grep -qx 'custom:name' "$OUT/symbol-sections.txt" || {
@@ -416,6 +428,7 @@ godot_fork_web_export_template_assert "$FORK_ROOT/web_template.zip" \
     "$FORK_ROOT/web_template_debug.zip" "$SYMBOL_WEBDIR" "keep_symbols Release" 2048
 
 set_web_dn2cpp_option keep_symbols false
+set_web_dn2cpp_option wasm_optimization_level 2
 set_web_dn2cpp_option override_initial_memory false
 rm -rf "$WEBDIR"
 mkdir -p "$WEBDIR"
@@ -431,12 +444,14 @@ grep -qxF -- "$BASE_LINK_FLAGS" "$LINK_CACHE" || {
     grep '^DN2CPP_APP_LINK_FLAGS' "$LINK_CACHE" >&2 || true
     exit 1
 }
+assert_wasm_optimization_level 2
 node gates/_wasm_symbols.js sections "$WEBDIR/$PROJECT_NAME.so" > "$OUT/final-sections.txt"
 if grep -qx 'custom:name' "$OUT/final-sections.txt"; then
     echo "FAIL: false after true left the wasm name section in the rebuilt drop-in" >&2
     exit 1
 fi
 echo "Web diagnostic symbols OK: false -> true -> false reused one CMake slot; project flags survived and -g2 did not"
+echo "Web wasm optimization OK: default O2 -> O3 -> O2 reused one CMake slot and retained the GC passes"
 
 echo "== 6/9 Asserting the artifacts =="
 DROPIN="$WEBDIR/$PROJECT_NAME.so"
