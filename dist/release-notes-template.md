@@ -6,11 +6,10 @@
 
 ## 前回リリース（@@PREV_VERSION@@）からの変更
 
-- **Ubuntu 24.04 LTS（x86_64）向けエディタ**を初めて配布します。
-- エクスポート設定を拡充しました。ストリップレベルを選択でき、Web では初期メモリを指定できます。
-- **.NET 11** に対応し、標準ライブラリとリフレクションの互換性を改善しました。
+- **Medium のストリッピングで GodotSharp の未使用メンバーを削減**し、C# ゲームの出力サイズを抑えます。Low と High の設定は変更していません。
+- **Web エクスポート時の Wasm 最適化レベル**をプリセットから選択できます。
 
-全コミットは <https://github.com/takuma-komatsu/dn2cpp/compare/8b5d5667edb3a6f5ffe0b039bed5836e5a92fd30...@@DOCS_REF@@> を参照してください。
+全コミットは <https://github.com/takuma-komatsu/dn2cpp/compare/e8acbfdf8e326b54b008b150a33ac23064cae67d...@@DOCS_REF@@> を参照してください。
 
 ## ダウンロード
 
