@@ -215,7 +215,7 @@ fi
 # would leave this gate uncached on every fresh clone.
 mkdir -p "$OUT"
 if gate_cache_check "$OUT" \
-    "godot-editor-export|trim-reflection,trim-godot-classes,shared-generics:unset,on,off,mixed,extra|il-prestripping:unset,off,on,extra-no-ildiet|declang=${DN2CPP_DECLANG_COMPILER:-disabled}|declang-sig=$(if [ -n "${DN2CPP_DECLANG_COMPILER:-}" ]; then file_sig "$DN2CPP_DECLANG_COMPILER"; else echo disabled; fi)|os=$DN2CPP_OS|$(godot_fork_ctx)|tmpl=$(file_sig "$DESKTOP_TEMPLATE")|tmpl-debug=$DEBUG_TEMPLATE_SIG" \
+    "godot-editor-export|trim-reflection,trim-godot-classes,shared-generics:unset,on,off,mixed,extra|il-prestripping:unset,off,on,extra-no-ildiet|wasm-optimization:unset,1,2,3,invalid|declang=${DN2CPP_DECLANG_COMPILER:-disabled}|declang-sig=$(if [ -n "${DN2CPP_DECLANG_COMPILER:-}" ]; then file_sig "$DN2CPP_DECLANG_COMPILER"; else echo disabled; fi)|os=$DN2CPP_OS|$(godot_fork_ctx)|tmpl=$(file_sig "$DESKTOP_TEMPLATE")|tmpl-debug=$DEBUG_TEMPLATE_SIG" \
     "$SELFHOST_BIN" \
     dist/package-toolchain.sh \
     "$SAMPLE" \

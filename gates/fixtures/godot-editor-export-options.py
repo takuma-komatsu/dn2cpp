@@ -31,9 +31,14 @@ read_options = plugin[read_start:read_end]
 # real export invokes, with the same resolved options.
 assert re.search(r'BuildDropIn\([^;]+ilPrestripping, optimizationOptions,\s+extraTranspileArgs, extraILDietArgs\);', plugin)
 assert re.search(r'Transpile\(publishOutputDir, assemblyName, ilDir, genDir, ilPrestripping, optimizationOptions,\s+extraTranspileArgs, extraILDietArgs\);', exporter)
+wasm_configure = re.search(
+    r'            if \(targetsWeb\)\s*\{\s*(?://[^\n]*\n\s*)*'
+    r'optimizationOptions\.AppendWasmConfigureArguments\(configureArgs\);', exporter)
+assert wasm_configure, 'Web configure must receive the resolved optimization level'
 
 fixture = pathlib.Path(__file__).with_suffix('.cs').read_text(encoding='utf-8')
-for marker, source in [('OPTIONS', options), ('VISIBILITY', visibility), ('TRANSPILE', transpile), ('READ_OPTIONS', read_options)]:
+for marker, source in [('OPTIONS', options), ('VISIBILITY', visibility), ('TRANSPILE', transpile),
+                       ('READ_OPTIONS', read_options), ('WASM_CONFIGURE', wasm_configure.group(0) + '\n            }')]:
     fixture = fixture.replace('// INSERT_' + marker, source)
 output.mkdir(parents=True, exist_ok=True)
 (output / 'Program.cs').write_text(fixture, encoding='utf-8')

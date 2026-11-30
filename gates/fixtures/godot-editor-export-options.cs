@@ -200,6 +200,66 @@ foreach (string platform in OS.PlatformFeatureMap.Keys)
 }
 Console.WriteLine($"PASS: preset CLI argument defaults, visibility, ordering and literal tokens ({additionalArgumentRuns} cases)");
 
+const string wasmOptimizationKey = "dotnet/dn2cpp/wasm_optimization_level";
+int wasmOptimizationRuns = 0;
+ProjectSettings.Extra = [];
+foreach (string platform in OS.PlatformFeatureMap.Keys)
+{
+    var editor = new EditorExportPlatform(platform);
+    var probe = new ExportProbe(platform, work);
+    var definitions = probe._GetExportOptions(editor)
+        .Where(item => (string)((Godot.Collections.Dictionary)item["option"])["name"] == wasmOptimizationKey).ToArray();
+    Check(definitions.Length == (platform == "web" ? 1 : 0), platform + " wasm optimization is Web-only");
+    if (platform != "web")
+    {
+        probe.Preset[wasmOptimizationKey] = 0;
+        Check(probe.Configure().Length == 0, platform + " ignores the Web-only optimization level");
+        wasmOptimizationRuns++;
+        continue;
+    }
+
+    var option = (Godot.Collections.Dictionary)definitions[0]["option"];
+    Check((int)definitions[0]["default_value"] == 2 && (int)option["type"] == (int)Variant.Type.Int,
+        "wasm optimization defaults to O2");
+    Check((int)option["hint"] == (int)PropertyHint.Enum && (string)option["hint_string"] == "O1:1,O2:2,O3:3",
+        "wasm optimization choices");
+    foreach (int backend in new[] { 0, 1, 2 })
+    {
+        probe.Preset["dotnet/export_backend"] = backend;
+        Check(probe._GetExportOptionVisibility(editor, wasmOptimizationKey) == (backend == 2), "wasm optimization visibility");
+    }
+
+    probe.Preset.Clear();
+    string[] transpileArguments = probe.Generate();
+    foreach (long? level in new long?[] { null, 1, 2, 3 })
+    {
+        probe.Preset.Clear();
+        if (level.HasValue) probe.Preset[wasmOptimizationKey] = level.Value;
+        Check(probe.Configure().SequenceEqual(new[] { "-DDN2CPP_WASM_OPTIMIZATION_LEVEL=" + (level ?? 2) }),
+            "selected or missing wasm optimization level reaches configure");
+        Check(probe.Generate().SequenceEqual(transpileArguments), "wasm optimization leaves transpile arguments unchanged");
+        wasmOptimizationRuns++;
+    }
+    probe.Preset.Remove(wasmOptimizationKey);
+    Check(probe.Configure().SequenceEqual(new[] { "-DDN2CPP_WASM_OPTIMIZATION_LEVEL=2" }),
+        "default configure overwrites the previously selected level");
+    wasmOptimizationRuns++;
+    foreach (long invalid in new long[] { -1, 0, 4, 4_294_967_298 })
+    {
+        probe.Preset[wasmOptimizationKey] = invalid;
+        ExpectInvalid(() => probe.Configure(), "Wasm Optimization Level");
+        wasmOptimizationRuns++;
+    }
+    probe.Preset[wasmOptimizationKey] = true;
+    ExpectInvalid(() => probe.Configure(), "Wasm Optimization Level");
+    wasmOptimizationRuns++;
+}
+var defaultWasmArguments = new List<string>();
+new Dn2CppOptimizationOptions(_ => null).AppendWasmConfigureArguments(defaultWasmArguments);
+Check(defaultWasmArguments.SequenceEqual(new[] { "-DDN2CPP_WASM_OPTIMIZATION_LEVEL=2" }), "default optimization options use O2");
+wasmOptimizationRuns++;
+Console.WriteLine($"PASS: Web wasm optimization defaults, visibility, validation and configure arguments ({wasmOptimizationRuns} cases)");
+
 static void CheckStripping(string[] arguments, string level)
 {
     Check(arguments.Count(value => value == "--stripping-level") == 1, "one stripping-level argument");
@@ -238,10 +298,20 @@ sealed class ExportProbe(string platform, string work)
     private void RunTool(string tool, List<string> arguments, string step) => _arguments = arguments.ToArray();
     public string[] Generate()
     {
+        string platform = _godotPlatform;
         // INSERT_READ_OPTIONS
         Transpile(work, "Game", Path.Combine(work, "il"), Path.Combine(work, "generated"), ilPrestripping, optimizationOptions,
             extraTranspileArgs, extraILDietArgs);
         return _arguments;
+    }
+    public string[] Configure()
+    {
+        string platform = _godotPlatform;
+        // INSERT_READ_OPTIONS
+        bool targetsWeb = platform == OS.Platforms.Web;
+        var configureArgs = new List<string>();
+        // INSERT_WASM_CONFIGURE
+        return configureArgs.ToArray();
     }
     // INSERT_OPTIONS
     // INSERT_VISIBILITY
@@ -290,7 +360,12 @@ namespace Godot
         public bool AsBool() => (bool)value!;
         public string[] AsStringArray() => (string[])value!;
         public static explicit operator int(Variant variant) => unchecked((int)(long)variant);
-        public static explicit operator long(Variant variant) => variant.Value is long wide ? wide : (int)variant.Value!;
+        public static explicit operator long(Variant variant) => variant.Value switch
+        {
+            long wide => wide,
+            bool boolean => boolean ? 1 : 0,
+            _ => (int)variant.Value!,
+        };
         private object? Value => value;
     }
     static class GD { public static void Print(string message) { } }

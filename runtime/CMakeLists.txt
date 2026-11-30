@@ -222,6 +222,13 @@ if(EMSCRIPTEN)
             "module would be emitted. Use cmake < 4.2.0 or >= 4.3.3.")
     endif()
 
+    set(DN2CPP_WASM_OPTIMIZATION_LEVEL "2" CACHE STRING
+        "wasm-opt optimization level after conservative-GC pointer spilling")
+    set_property(CACHE DN2CPP_WASM_OPTIMIZATION_LEVEL PROPERTY STRINGS "1" "2" "3")
+    if(NOT "${DN2CPP_WASM_OPTIMIZATION_LEVEL}" MATCHES "^[123]$")
+        message(FATAL_ERROR "DN2CPP_WASM_OPTIMIZATION_LEVEL must be 1, 2 or 3.")
+    endif()
+
     add_compile_options(-fwasm-exceptions)
     add_link_options(-fwasm-exceptions)
     if(DN2CPP_USE_GC)
@@ -229,7 +236,7 @@ if(EMSCRIPTEN)
         # liveness: the wasm operand stack is invisible to conservative GC.
         # Reoptimize after spilling to remove flattening overhead while retaining
         # the collector-visible stores. Directory scope covers every wasm target.
-        set(_dn2cpp_wasm_gc_passes "--flatten,--spill-pointers,-O3")
+        set(_dn2cpp_wasm_gc_passes "--flatten,--spill-pointers,-O${DN2CPP_WASM_OPTIMIZATION_LEVEL}")
         if(DN2CPP_SHARED OR DN2CPP_DOTNET_MODULE)
             # Side-module relocation initializers trigger quadratic LocalCSE effect scans.
             string(APPEND _dn2cpp_wasm_gc_passes ",--skip-pass=local-cse")
