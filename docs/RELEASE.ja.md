@@ -119,6 +119,12 @@ macOS（Apple Silicon）で、**セットアップ済み・ビルドキャッシ
 
 ### 0-A. 両リポジトリの状態
 
+macOS で新しいリリースの `V` と `PREV` を決めたら、`origin/main` の先端と一致する
+クリーンな dn2cpp の `main` で、`dist/release-notes-template.md` の今回の変更点の
+箇条書きと比較 URL を更新する。直接 push の権限を持つリリース担当者が、その差分だけを
+`main` にコミットし、`git push origin main` を実行する。この push に PR 作成・PR の CI 待ち・
+pre-merge の実行は不要。ガイドの編集やテンプレートの形式変更などは通常の PR 手順で取り込む。
+
 `dist/release-github.sh` は、リモートに無いコミットを名指すリリースを拒否する。
 **push はこの手順の前提であって、スクリプトはやってくれない。**
 
@@ -155,7 +161,8 @@ git -C <DEV> merge-base --is-ancestor HEAD origin/main && echo pushed
 リリースはゲートを走らせない。`dist/package-editor-*.sh` の smoke が
 エディタエクスポートのゲート（Linux はデスクトップの 1 本だけ）を流すだけで、
 それ以外は一切検証しない。
-**`gates/pre-merge.sh` が green な `main` からリリースを切ること。**
+**パッケージング前に、リリースノートを含む dn2cpp のリリース対象コミットで
+`gates/pre-merge.sh` が成功したことを確認する。**
 
 例外はリリーススクリプト自身の拒否で、こちらは通常のスイート内の
 `gates/build-and-run-release-preconditions.sh` が実行している —— 合成 metadata で
@@ -190,7 +197,7 @@ git -C <DEV> merge-base --is-ancestor HEAD origin/main && echo pushed
   違えば、後から走ったホストの版が読者の見るものになる。これがホスト間で
   コミットを揃える実務上の最大の理由。
 
-### 0-D. 前回リリースの資産を退避する（**新バージョンの第一手**）
+### 0-D. 前回リリースの資産を退避する
 
 `dist/release-github.sh` は `SHA256SUMS.txt` の**行集合とアクティブレーンの
 アセット集合が両方向で一致する**ことを要求する。一方、各パッケージャは
@@ -761,12 +768,10 @@ Windows なら zip のブロック解除、Linux なら `tar -xzf`。
   切るときではない。**リリースごとに変わる同梱ツールの具体的なバージョンは
   ガイドに置かない。公開 Provenance から省いた値も、レーン metadata と成果物内の
   記録には残る。
-- `@@DOCS_REF@@` はリリースを切る時点のこのリポジトリの `HEAD`。だから
-  **ガイドを直したら commit して push してから切る。**さもないと
-  `dist/release-github.sh` が die する —— その sha が `origin/main` から
-  辿れない（読者の最初のクリックが 404 になる）か、ガイドに未コミットの変更が
-  ある（その sha はその変更を持たない）かで。どちらも read-only の検査なので
-  `--dry-run` でも実走する。
+- `@@DOCS_REF@@` はリリースを切る時点のこのリポジトリの `HEAD`。リリースに
+  必要なガイド変更は通常の PR で取り込んでから、対象コミットを固定する（§0-C）。
+  `dist/release-github.sh` は `--dry-run` でも、`origin/main` から `HEAD` を
+  辿れることと、ガイドに未コミットの変更がないことを検査する。
 - **GitHub は段落内の単一改行を改行として描画する。**したがってテンプレートは
   **1 段落 = 1 行**で書く。折り返すと公開本文が改行だらけになる。
 - metadata の必須キーと公開本文の binding は別の契約。レーン表は、本文に出さない
@@ -802,8 +807,8 @@ Windows なら zip のブロック解除、Linux なら `tar -xzf`。
 | `the working tree is not X — it carries changes of its own` | commit / stash / 削除のいずれか。untracked も対象 —— 追跡ファイルと同じように束へ入るため |
 | `the packaged X editor was built from A, but the tag would name B` | パッケージ時と現在のフォーク HEAD が違う。ビルドし直すか `--commit A` |
 | `is not reachable from origin/...` | push していない。フォークまたは dn2cpp を push する |
-| `HEAD (...) is not reachable from the dn2cpp origin/...` | ノートがガイドをリンクするコミットが未 push。上の行はレーンの `dn2cpp_commit` の話で、こちらは作業中の `HEAD`。`git push origin main` |
-| `... has uncommitted changes, and the notes would link ...` | ガイドを先に commit して push する。検査対象はガイド 1 ファイルだけなので、無関係な作業中の変更は原因ではない |
+| `HEAD (...) is not reachable from the dn2cpp origin/...` | ノートは作業中の `HEAD` のガイドにリンクする。§0-A で push 済みの dn2cpp のリリース対象コミットを使う。 |
+| `... has uncommitted changes, and the notes would link ...` | 固定したコミットのクリーンなチェックアウトを使う。ガイド変更がリリースに必要なら PR をマージし、そのコミットを全ホストの対象としてフェーズ 0 から再開する。 |
 | `the guide the notes link is missing: ...` | フォークではなく dn2cpp のチェックアウトで実行する。あるいは `dist/release-github.sh` の `GUIDE=` を直さずにガイドを rename した（過去の全リリースのリンクも 404 になる） |
 | `SHA256SUMS.txt does not describe exactly the active lanes' assets` | `rows for no active lane` なら前バージョンの資産が `--out` に残っている（§0-D）。それ以外はレーンの名指し忘れか、先回りして足した行 |
 | `the notes on release ... do not mention KEY=...` | 手元の metadata の公開 Provenance が公開中のノートと食い違う。**手で直さず**、パッケージしたホストからコピーし直す |
