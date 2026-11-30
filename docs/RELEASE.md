@@ -119,6 +119,14 @@ alone is 1–2 hours**.
 
 ### 0-A. State of both repositories
 
+When choosing `V` and `PREV` for a new release on macOS, start from a clean
+dn2cpp `main` at the tip of `origin/main`. Update the change bullets and compare
+URL for that version in `dist/release-notes-template.md`. Commit just those
+edits on `main` and run `git push origin main` using an account authorized to
+push directly. This push needs no PR, PR CI wait or pre-merge run. Other
+changes, including guide edits and template format changes, follow the usual PR
+workflow.
+
 `dist/release-github.sh` refuses a release that names a commit the remote does
 not have. **Pushing is a precondition of this procedure; no script does it for
 you.**
@@ -157,8 +165,8 @@ git -C <DEV> merge-base --is-ancestor HEAD origin/main && echo pushed
 
 A release runs no gates. The smoke in `dist/package-editor-*.sh` runs the
 editor-export gates (the desktop one alone on Linux) and nothing else is
-verified. **Cut a release from a `main` on which `gates/pre-merge.sh` is
-green.**
+verified. **Before packaging, confirm that `gates/pre-merge.sh` passed for
+the exact dn2cpp commit containing the release notes.**
 
 The release scripts' own refusals are the exception, and they are exercised by
 `gates/build-and-run-release-preconditions.sh` in the ordinary suite: it drives
@@ -196,7 +204,7 @@ file are the ones you will actually see.
   is what readers get. This is the strongest practical reason to keep every
   host on one commit.
 
-### 0-D. Move the previous release's artifacts aside (**first move of a new version**)
+### 0-D. Move the previous release's artifacts aside
 
 `dist/release-github.sh` requires the row set of `SHA256SUMS.txt` and the asset
 set of the active lanes to match **in both directions**. Each packager, however,
@@ -786,12 +794,10 @@ then `xattr -dr com.apple.quarantine` on macOS, unblock the zip on Windows, or
   change, not when a release is cut.** Per-release tool versions do not belong
   there. Concrete bundled-tool versions omitted from public provenance remain
   available in the lane metadata and packaged records.
-- `@@DOCS_REF@@` is this repository's `HEAD` at the moment of the cut, so
-  **commit and push a guide edit before cutting.** `dist/release-github.sh`
-  otherwise dies — on the sha not being reachable from `origin/main`, whose
-  readers' first click would 404, or on the guide having uncommitted changes,
-  which that sha does not carry. Both checks are read-only and run under
-  `--dry-run`.
+- `@@DOCS_REF@@` is this repository's `HEAD` at the moment of the cut. Merge
+  guide edits needed for the release through the usual PR workflow before
+  pinning that commit (§0-C). Even under `--dry-run`, `dist/release-github.sh`
+  checks that `origin/main` contains `HEAD` and that the guide is clean.
 - **GitHub renders a single newline inside a paragraph as a line break.** So the
   template is written **one paragraph per line**. Wrap it and the published body
   fills with line breaks.
@@ -831,8 +837,8 @@ There is nothing to argue about when accounts of the state disagree.
 | `the working tree is not X — it carries changes of its own` | commit, stash or delete them. Untracked files count: they reach the bundle as surely as tracked ones |
 | `the packaged X editor was built from A, but the tag would name B` | the fork HEAD moved since packaging; re-bake, or pass `--commit A` |
 | `is not reachable from origin/...` | not pushed; push the fork or dn2cpp |
-| `HEAD (...) is not reachable from the dn2cpp origin/...` | the commit the notes would link the guide at is unpushed. Distinct from the row above, which is about a lane's `dn2cpp_commit`: this one is your working `HEAD`. `git push origin main` |
-| `... has uncommitted changes, and the notes would link ...` | commit and push the guide first. Only the guide is checked, so unrelated work in progress is not the cause |
+| `HEAD (...) is not reachable from the dn2cpp origin/...` | The notes link the guide at the working `HEAD`. Use the pushed dn2cpp release commit from §0-A. |
+| `... has uncommitted changes, and the notes would link ...` | Use a clean checkout of the pinned commit. If the release needs the guide edit, merge its PR and restart Phase 0 with the resulting commit on all hosts. |
 | `the guide the notes link is missing: ...` | run from the dn2cpp checkout, not the fork's; or the guide was renamed without renaming `GUIDE=` in `dist/release-github.sh`, which would 404 every past release's links too |
 | `SHA256SUMS.txt does not describe exactly the active lanes' assets` | `rows for no active lane` means the previous version's artifacts are still in `--out` (§0-D). Otherwise you forgot to name a lane, or added a row ahead of time |
 | `the notes on release ... do not mention KEY=...` | the local metadata's public provenance disagrees with the published notes. **Do not fix it by hand** — re-copy it from the packaging host |

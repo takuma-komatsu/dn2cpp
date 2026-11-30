@@ -45,15 +45,18 @@ PREV='REPLACE_WITH_PREVIOUS_RELEASE_VERSION'
 REPO='takuma-komatsu/godot-dn2cpp'
 ~~~
 
-Replace both placeholders before running anything. Before the confirmed
-pre-merge run, update dist/release-notes-template.md's hand-written change
-bullets and compare URL for this release. Commit and push that change, and
-commit and push any required docs/EDITOR-GUIDE.ja.md change. The merge-gate
-confirmation must refer to this exact dn2cpp HEAD; --prev-version supplies the
-heading version, but it does not update the bullets or compare URL.
-
-Confirm both values from the fork's tags/releases. Never infer them from a
+Replace both placeholders using the fork's tags/releases. Never infer them from a
 stale artifact directory and never use the same value for both.
+
+For a new version, start from a clean dn2cpp `main` matching `origin/main`.
+Update the release's change bullets and compare URL in
+`dist/release-notes-template.md`. The heading comes from `--prev-version`.
+Commit only those edits on `main` and run `git push origin main` with an account
+authorized to push directly. This push needs no PR, PR CI wait or pre-merge run.
+Use the usual PR workflow for all other changes, including edits to
+`docs/EDITOR-GUIDE.ja.md`.
+Before packaging, confirm the merge gate passed for the exact dn2cpp HEAD
+containing the notes.
 
 Inspect both repositories:
 
@@ -75,8 +78,7 @@ echo "fork_root=$FORK_ROOT"
 echo "fork=$FORK"
 ~~~
 
-Require empty status output and successful ancestry checks. Push intended
-commits before continuing; no release script pushes them. Run gh auth status
+Require empty status output and successful ancestry checks. Run gh auth status
 in the same permission context that will run the release and handoff commands.
 If authentication works only in an approved/escalated shell, use that context
 for all GitHub calls and for scripts that write the fork cache.
@@ -168,8 +170,8 @@ blockquote; and exactly two fixed guide links (the guide root and its
 download-verification section). The Mac-only draft must retain the short
 warning that no Windows editor is included. If this fails, rerun the packager
 that produced the odd metadata without changing the committed tree. If the
-committed source or template needs correction, restart Phase 0: commit and push
-it, reconfirm the merge gate for the new HEAD, rerun Phase A, and then repeat
+committed source or template needs correction, follow Phase 0 to land the
+change, reconfirm the merge gate for the new HEAD, rerun Phase A, and repeat
 the dry run. Do not edit rendered notes to bypass a check.
 
 Create the draft without --publish:

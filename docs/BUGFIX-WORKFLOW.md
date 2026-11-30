@@ -10,7 +10,7 @@ refactor、テスト、文書・設定の変更、調査、レビューを含み
 範囲を限定した場合はその指示を優先し、質問・調査・レビューだけの依頼から
 変更や PR 作成を始めない。依頼範囲外の作業へ広げない。
 
-単発の変更依頼は PR 作成または更新までで完了する。merge はユーザーが
+単発の変更依頼は通常、PR 作成または更新までで完了する。merge はユーザーが
 依頼した場合に行い、継続的な Issue 対応はその開始を依頼された場合だけ
 行う。すでに許可された範囲の通常操作について確認を繰り返さない。
 
@@ -21,11 +21,16 @@ merge に必要な検証は [CONTRIBUTING.md](../CONTRIBUTING.md) に従う。
 ## 着手と対象
 
 変更作業の開始時は作業ツリーの状態を確認し、既存の作業を保持する。
-新規の変更は最新の main を基点に作業ブランチを用意し、既存 PR の続きは
+通常の新規変更は最新の main を基点に作業ブランチを用意し、既存 PR の続きは
 そのブランチで進める。無関係な変更を差分や commit に混ぜない。
 AGENTS.md、CONTRIBUTING.md、[README.md](../README.md)、
 [ARCHITECTURE.md](ARCHITECTURE.md) を実際に読む。Claude は
 [CLAUDE.md](../CLAUDE.md) の import も読む。
+
+godot-dn2cpp のリリースバージョンを決める際は、`dist/release-notes-template.md` の
+その版の変更点と比較 URL だけを dn2cpp の `main` に直接 commit し、`origin/main` に
+push する。この更新の取り込みには PR や pre-merge は不要。リリース時の検証は
+[リリース手順](RELEASE.ja.md) に従う。
 
 依頼から問題、範囲、受け入れ条件、検証方法を確認する。対象 Issue があれば
 本文と関連する Issue・PR を読み、不足する情報を対象 Issue に追記する。
