@@ -178,6 +178,9 @@ internal sealed partial class AssemblyDiet : IDisposable
                 _dynamicCodeGuards.Add((MethodDefinition)definition.MainModule.LookupToken(MetadataTokens.GetToken(getter)));
             _resolver.Add(definition);
         }
+        foreach (string name in _request.BackendMemberLevelReferences)
+            if (!_assemblies.Skip(1).Any(a => a.Assembly.Name.Name == name))
+                throw new NotSupportedException("member-level reference assembly was not found: " + name);
         foreach (string name in _request.SkipAssemblies)
         {
             var assembly = _assemblies.SingleOrDefault(a => name.Length != 0 && a.Assembly.Name.Name == name)

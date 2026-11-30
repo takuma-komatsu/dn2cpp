@@ -327,3 +327,28 @@ for name in ("pinvoke-libs.txt", "pinvoke-symbols.txt"):
     assert "globalization" not in listed and "qcall" not in listed and "closehandle" not in listed, (name, listed)
 print("stripping-medium-imports=buffer-move-shape-refused,unavailable-imports-unbound")
 print("stripping-debugger-proxies=identity-only,open-definition,named-target,independent-roots,assembly-identity;modes=" + ",".join(modes))
+
+request = ET.parse(directory / "medium-request.xml")
+root = request.getroot()
+output = directory / "member-level-reference"
+root.set("output", str(output))
+ET.SubElement(root, "memberLevelReference", assembly="MediumLib")
+request_path = directory / "member-level-reference.xml"
+request.write(request_path, encoding="utf-8", xml_declaration=True)
+run(companion, "--request", request_path)
+result, published = manifest(output)
+assert result.get("fallback") == "none"
+assert result.get("contract") == contract_digest(root) != contracts["medium"], "reference policy missing from contract"
+# The same library checked under Medium above must now satisfy High's body and preservation checks.
+run(probe, "--check-stripping-fixture", published, "high")
+
+del root.attrib["frameworkAssets"]
+for level in ("high", "low"):
+    root.set("strippingLevel", level)
+    invalid_path = directory / (level + "-member-level-reference.xml")
+    request.write(invalid_path, encoding="utf-8", xml_declaration=True)
+    rejected = run(companion, "--request", invalid_path, success=False)
+    assert "memberLevelReference requires Medium stripping" in rejected.stderr
+print("stripping-member-level-reference=medium-only,member-bodies,explicit-preservation,contract")
+check_core(original, "medium-member-level-reference")
+print("stripping-member-level-reference=raw-emission-reachability")

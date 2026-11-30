@@ -59,7 +59,7 @@ def framed_hash(values):
 
 def contract_digest(request):
     kinds = {"root", "reflectionRoot", "rewriteAssembly", "skipAssembly", "typeRoot", "methodRoot", "conditionalMembers",
-             "suppressDefaultSeeds", "registrationAttribute", "constructorRegistry", "cut", "feature"}
+             "suppressDefaultSeeds", "registrationAttribute", "constructorRegistry", "memberLevelReference", "cut", "feature"}
     clauses = []
     for child in request:
         if child.tag in kinds:

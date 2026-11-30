@@ -62,6 +62,8 @@ internal sealed class Module
     public required string AssemblyName;
     public required string Path;
     public bool IsTargetFramework;
+    public bool BackendMemberLevelRetention;
+    public bool ExcludesTypeWideRetention => IsTargetFramework || BackendMemberLevelRetention;
     public bool IsILDietRewritten;
     /// <summary>The compilation this module belongs to; a <see cref="ClassInfo"/> reaches it
     /// through here to decode its own members on demand. A field rather than a static for the
@@ -610,6 +612,7 @@ internal sealed partial class Compilation
             // ILDiet validates the original assembly identities and order before
             // substitution; the flat generation directory grants no provenance.
             LoadModule(path, loadSet.TargetFrameworkIndexes.Contains(Modules.Count),
+                loadSet.BackendMemberLevelReferences,
                 _hasEffectiveILDietPreservation && options.ILDietAssemblyModes[Modules.Count].Mode == "rewritten");
         // Runs after EVERY load path above (explicit -r, the auto-ref closure, the
         // injected default refs): a --no-manifest-resources naming an injected shim
@@ -863,7 +866,8 @@ internal sealed partial class Compilation
     /// became large-object garbage at exactly the moment the heap is otherwise empty.
     /// <c>AsImmutableArray</c> hands over the array the read just produced, which
     /// nothing else references.</para></summary>
-    private Module LoadModule(string path, bool isTargetFramework, bool isILDietRewritten)
+    private Module LoadModule(string path, bool isTargetFramework,
+        IReadOnlySet<string> backendMemberLevelReferences, bool isILDietRewritten)
     {
         var pe = new PEReader(ImmutableCollectionsMarshal.AsImmutableArray(File.ReadAllBytes(path)));
         var reader = pe.GetMetadataReader();
@@ -875,6 +879,8 @@ internal sealed partial class Compilation
             AssemblyName = reader.GetString(reader.GetAssemblyDefinition().Name),
             Path = path,
             IsTargetFramework = isTargetFramework,
+            BackendMemberLevelRetention = Modules.Count != 0 && backendMemberLevelReferences.Contains(
+                reader.GetString(reader.GetAssemblyDefinition().Name)),
             IsILDietRewritten = isILDietRewritten,
             Owner = this,
         };

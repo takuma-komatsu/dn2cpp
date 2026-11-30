@@ -12,6 +12,11 @@ internal interface IEmitBackend
     /// transpiler model exists.</summary>
     void ConfigureILDiet(ILDietRootPolicy policy, IReadOnlyList<string> paths, TranspileOptions options) { }
 
+    /// <summary>References that keep member-level reachability under Medium for
+    /// this backend. This does not confer framework provenance or change any
+    /// other preservation policy.</summary>
+    bool KeepsMediumReferenceMembersIndividually(string assemblyName) => false;
+
     /// <summary>Checks the companion's publication contract without changing emission.</summary>
     void ValidateILDiet(TranspileOptions options)
     {

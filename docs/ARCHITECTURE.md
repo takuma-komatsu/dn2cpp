@@ -83,10 +83,13 @@ runtime catalogue and managed identity/version. A packaged ref directory carries
 starts with the selected CoreLib and checks each original loaded member. A
 framework-like name or a copied ILDiet reference is not authority. Integrated
 ILDiet verifies the original membership before pruning; the compiler retains it
-across the validated projection. Application, third-party, backend and unverified
-inputs keep Medium's type-wide policy, including a flattened manual replay without
-original pack provenance. Low uses the same queue but seeds every declared
-type in the primary input assembly, unless it is verified BCL. The reference
+across the validated projection. A backend may separately nominate loaded
+references for member-level retention in Medium; the Godot .NET-module backend
+does so for GodotSharp. The ILDiet request carries those references as part of
+the retention contract. This does not confer framework provenance or alter
+backend/explicit roots. Other inputs without verified pack provenance keep the
+type-wide policy. Low does not apply the backend exemption and seeds every
+declared type in the primary input assembly, unless it is verified BCL. The reference
 list does not become a blanket root, and an open generic definition root keeps
 its identity without choosing type arguments.
 Normal calls, runtime and virtual dispatch, and explicit preservation still
