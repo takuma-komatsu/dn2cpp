@@ -18,9 +18,8 @@
 # self-host/fork/template inputs, retains strict uncached suites in selected configs,
 # and records the excluded gates in its verdict and receipt. A passing default
 # Debug run is sufficient to merge a PR that changes no Godot-specific files.
-# Coding agents may run this scope autonomously for any change. Godot-specific
-# changes require a human-run Godot-inclusive pre-merge; see AGENTS.md for the
-# file scope. This script does not classify the PR's changed files.
+# Godot-specific changes require a passing Godot-inclusive run. See AGENTS.md
+# for the file scope. This script does not classify the PR's changed files.
 #
 # WHAT IT RUNS, AND WHY EXACTLY THIS. One harness, the inputs the suites cannot
 # run without, and the selected full suites, in this order:

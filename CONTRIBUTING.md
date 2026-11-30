@@ -81,11 +81,10 @@ provisioning or tests begin. The default manual mode is `suite`; pull
 request, push and scheduled runs never select `premerge-debug`. The manual pre-merge
 uploads its setup evidence, exact source identity, full log root and receipt
 when produced, including failure logs. Hosted time or disk exhaustion is not a
-pass. Its non-Godot receipt does not replace human Godot-inclusive verification
-for Godot-specific changes.
+pass. Its receipt covers only the non-Godot gates.
 
-The Godot-inclusive merge gate — `./gates/pre-merge.sh` — does not run in
-hosted smoke CI. A human runs it on a provisioned desktop host. Xcode-dependent
+Run the Godot-inclusive merge gate (`./gates/pre-merge.sh`) on a provisioned
+desktop host. Hosted smoke CI omits this gate. Xcode-dependent
 gates are excluded automatically when Xcode is unavailable, allowing Windows
 and Linux hosts to complete the merge check. On a host with Xcode they remain
 strict. Use `--skip-xcode` to exclude them explicitly, or `--require-xcode` to
@@ -100,7 +99,7 @@ failures, missing other prerequisites and incomplete coverage remain red.
 
 Hosted smoke CI alone is not permission to merge.
 
-Running this much locally is enough:
+A local run for a non-Godot change can check the samples and the merge gate.
 
 ```bash
 ./gates/build-and-run-sample.sh          # console: C# → IL → C++ → native
@@ -117,8 +116,7 @@ by host selection or `--skip-xcode` are outside the selected suite. CultureInfoA
 is likewise outside the default selection unless `--with-culture` is supplied.
 
 For a PR that changes no Godot-specific files, a passing default Debug
-`./gates/pre-merge.sh --skip-godot` is sufficient to merge. Coding agents may
-run this strict non-Godot check autonomously for any change. It omits the Godot
+`./gates/pre-merge.sh --skip-godot` is sufficient to merge. It omits the Godot
 phase and its self-host/fork/template preparation; missing prerequisites still
 fail the selected gates except for CRI SDK absence in the console-wasm gate,
 and caching stays disabled. Its receipt records the
@@ -128,9 +126,10 @@ with `--both-configs` to check both configurations.
 Godot-specific files are the Godot backends, shim and runtimes in the module
 map, plus Godot-only samples, gates, helpers, packaging and documentation.
 Shared runners and general verification infrastructure are not Godot-specific;
-`AGENTS.md` defines the scope. A PR that changes Godot-specific files still
-requires a human-run Godot-inclusive merge gate. Selecting `--skip-godot` does
-not classify a PR's changed files.
+`AGENTS.md` defines the scope. A PR that changes Godot-specific files requires
+a passing Godot-inclusive merge gate. Coding agents may run either scope
+autonomously for any change. Selecting `--skip-godot` does not classify a
+PR's changed files.
 
 **A skip is not a pass.** A gate whose optional prerequisite is absent opts out
 via `gate_skip` (`gates/_common.sh`) and is counted and reported **separately**

@@ -59,12 +59,11 @@ dotnet run --project src/Dn2Cpp.Cli -- <assembly.dll> --auto-ref [-r <ref.dll>] 
 ```
 
 - During development, run the individual gates relevant to the change. Coding
-  agents may also run `./gates/pre-merge.sh --skip-godot` autonomously for any
-  change. Its default Debug run is sufficient to merge a PR that changes no
-  Godot-specific files. PRs that change Godot-specific files require a human to
-  run Godot-inclusive `./gates/pre-merge.sh` before merge. Coding agents must not
-  run Godot-inclusive pre-merge or invoke `./gates/run-all-gates.sh` directly,
-  including with skip flags.
+  agents may run `./gates/pre-merge.sh` autonomously with or without Godot for
+  any change. PRs that change Godot-specific files require a passing
+  Godot-inclusive run before merge. For other PRs, a passing default Debug
+  `./gates/pre-merge.sh --skip-godot` is sufficient. Coding agents must not
+  invoke `./gates/run-all-gates.sh` directly, including with skip flags.
 - Godot-specific files include `src/Dn2Cpp.Godot/`, `src/Dn2Cpp.DotnetModule/`,
   `src/GodotSharpShim/`, `runtime/godot/`, `runtime/dotnetmodule/`, and Godot-only
   samples, gates, helpers, packaging and documentation wherever they live.
