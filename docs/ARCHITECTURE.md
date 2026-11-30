@@ -2745,10 +2745,9 @@ alias the original storage and reference stores retain their GC barriers.
 ## 6. Verification gates
 
 A PR that changes no Godot-specific files may merge after the strict non-Godot
-pre-merge check passes in default Debug. Coding agents may run that check
-autonomously for any change. Godot-specific changes require a human-run
-Godot-inclusive pre-merge check; `AGENTS.md` defines the file scope. The
-parallel runner provides smoke checks separately:
+pre-merge check passes in default Debug. Godot-specific changes require a
+passing Godot-inclusive pre-merge check. `AGENTS.md` defines the file scope.
+The parallel runner provides smoke checks separately.
 
 ```bash
 ./gates/run-all-gates.sh               # all gates (pre-build once → parallel; Godot chained)
