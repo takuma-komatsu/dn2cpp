@@ -157,6 +157,7 @@ internal sealed partial class MethodCompiler : IEvalStack
     private readonly Dictionary<int, List<CatchGroup>> _catchGroupEndsAt = new();
     private readonly Dictionary<int, List<(int TryStart, int TryEnd)>> _tryOpensAt = new();
     private int _tempCounter;
+    private string? _builderFormatScope;
     private bool _unreachable;
     // Folded-guard branch liveness for this body (null: everything live). The
     // reachability scanner computed the identical pass, so the offsets skipped
@@ -3325,6 +3326,13 @@ internal sealed partial class MethodCompiler : IEvalStack
                 var val = Pop();
                 TaintPoisonedTypeEscape(val);
                 var obj = Pop();
+                if (cls.IntrinsicCppName == "Dn2CppStringBuilder*" && fld.Name == "m_ChunkLength")
+                {
+                    string receiver = Cast(obj, "Dn2CppStringBuilder*");
+                    _builderFormatScope ??= NewTemp("Dn2CppSbFormatScope");
+                    Emit($"{_builderFormatScope}.commit(dn2cpp_null_check({receiver}), {val.Expr});");
+                    break;
+                }
                 // Store with the member's declared spelling — the owner's erased
                 // type when the declaring class shares its struct layout.
                 string storeType = LayoutFieldType(cls, fld);

@@ -2394,6 +2394,10 @@ inline constexpr const char* DN2CPP_SR_THREAD_ALREADY_STARTED = "ThreadState_Alr
 inline constexpr const char* DN2CPP_SR_THREAD_WRONG_THREAD_START = "InvalidOperation_ThreadWrongThreadStart";
 inline constexpr const char* DN2CPP_SR_START_INDEX_LARGER_THAN_LENGTH = "ArgumentOutOfRange_StartIndexLargerThanLength";
 inline constexpr const char* DN2CPP_SR_INDEX_LENGTH = "ArgumentOutOfRange_IndexLength";
+inline constexpr const char* DN2CPP_SR_CAPACITY = "ArgumentOutOfRange_Capacity";
+inline constexpr const char* DN2CPP_SR_SMALL_CAPACITY = "ArgumentOutOfRange_SmallCapacity";
+inline constexpr const char* DN2CPP_SR_LENGTH_GREATER_THAN_CAPACITY = "ArgumentOutOfRange_LengthGreaterThanCapacity";
+inline constexpr const char* DN2CPP_SR_EMPTY_SPAN = "Arg_EmptySpan";
 inline constexpr const char* DN2CPP_SR_INVALID_OFF_LEN = "Argument_InvalidOffLen";
 inline constexpr const char* DN2CPP_SR_OFFSET_OUT = "ArgumentOutOfRange_OffsetOut";
 inline constexpr const char* DN2CPP_SR_LONGER_THAN_SRC_STRING = "Arg_LongerThanSrcString";
@@ -2435,6 +2439,7 @@ inline constexpr const char* DN2CPP_SR_MUST_BE_STRING = "Arg_MustBeString";
 inline constexpr const char* DN2CPP_SR_ENUM_AND_OBJECT_MUST_BE_SAME_TYPE = "Arg_EnumAndObjectMustBeSameType";
 inline constexpr const char* DN2CPP_SR_ENUM_UNDERLYING_AND_OBJECT_MUST_BE_SAME_TYPE = "Arg_EnumUnderlyingTypeAndObjectMustBeSameType";
 inline constexpr const char* DN2CPP_SR_UNKNOWN_ENUM_TYPE = "InvalidOperation_UnknownEnumType";
+inline constexpr const char* DN2CPP_SR_CONCURRENT_OPERATIONS = "InvalidOperation_ConcurrentOperationsNotSupported";
 inline constexpr const char* DN2CPP_SR_COUNT = "ArgumentOutOfRange_Count";
 inline constexpr const char* DN2CPP_SR_END_INDEX_START_INDEX = "ArgumentOutOfRange_EndIndexStartIndex";
 inline constexpr const char* DN2CPP_SR_INDEX_MUST_BE_LESS = "ArgumentOutOfRange_IndexMustBeLess";
@@ -9346,25 +9351,46 @@ Dn2CppString* dn2cpp_isb_copy_to_string(const Dn2CppISB* h);
 // as an intrinsic rather than transpiling the real chunked corelib type (whose
 // Append reaches Buffer.Memmove/InternalCall). ToString copies (does not reset),
 // and the mutating members return the builder for fluent chaining.
+struct Dn2CppSbChunk;
 struct Dn2CppStringBuilder : Dn2CppObject
 {
     char16_t* buf;
     int32_t length;
     int32_t capacity;
+    int32_t maxCapacity;
+    int32_t bufferSize;
+    Dn2CppSbChunk* previousChunks;
+    int32_t previousCount;
+    int32_t previousSlots;
+};
+// TryFormat borrows the current chunk and can reenter the same builder.
+struct Dn2CppSbFormatScope
+{
+    Dn2CppSbFormatScope* previous = nullptr;
+    Dn2CppStringBuilder* builder = nullptr;
+    char16_t* buffer = nullptr;
+    int32_t start = 0;
+    int32_t available = 0;
+    bool retained = false;
+
+    char16_t* borrow(Dn2CppStringBuilder* sb);
+    void commit(Dn2CppStringBuilder* sb, int32_t newLength);
+    ~Dn2CppSbFormatScope();
 };
 extern const Dn2CppTypeInfo dn2cpp_stringbuilder_type;
 Dn2CppStringBuilder* dn2cpp_sb_new();
-// Capacity-aware ctors: new(int) and new(string, int). The Capacity is .NET's
-// initial buffer size — new(0)/new() -> 16, new(n>0) -> n, new(str) -> max(16,
-// len), new(str, n) -> max(n, len). Modeled because a P/Invoke StringBuilder
-// passes sb.Capacity as the native buffer length.
+// P/Invoke exposes the managed Capacity as the native buffer length.
 Dn2CppStringBuilder* dn2cpp_sb_new_cap(int32_t capacity);
+Dn2CppStringBuilder* dn2cpp_sb_new_bounded(int32_t capacity, int32_t maxCapacity);
 Dn2CppStringBuilder* dn2cpp_sb_new_str(Dn2CppString* s);
 Dn2CppStringBuilder* dn2cpp_sb_new_str_cap(Dn2CppString* s, int32_t capacity);
+Dn2CppStringBuilder* dn2cpp_sb_new_str_range(Dn2CppString* value, int32_t startIndex, int32_t length, int32_t capacity);
+Dn2CppStringBuilder* dn2cpp_sb_move_chunks(Dn2CppStringBuilder* source);
 Dn2CppStringBuilder* dn2cpp_sb_append_str(Dn2CppStringBuilder* sb, Dn2CppString* s);
 Dn2CppStringBuilder* dn2cpp_sb_append_str_range(Dn2CppStringBuilder* sb, Dn2CppString* value,
                                             int32_t startIndex, int32_t count);
 Dn2CppStringBuilder* dn2cpp_sb_append_char(Dn2CppStringBuilder* sb, char16_t c);
+Dn2CppStringBuilder* dn2cpp_sb_append_repeat(Dn2CppStringBuilder* sb, char16_t value, int32_t repeatCount);
 // Appends Environment.NewLine ("\r\n" on Windows, "\n" elsewhere) — used by the
 // AppendLine() family instead of a single append_char('\n'), so StringBuilder's
 // line terminator matches Console.WriteLine's on every platform.
@@ -9372,19 +9398,27 @@ Dn2CppStringBuilder* dn2cpp_sb_append_newline(Dn2CppStringBuilder* sb);
 Dn2CppString* dn2cpp_sb_tostring(Dn2CppStringBuilder* sb);
 int32_t dn2cpp_sb_length(Dn2CppStringBuilder* sb);
 int32_t dn2cpp_sb_capacity(Dn2CppStringBuilder* sb);
+void dn2cpp_sb_set_capacity(Dn2CppStringBuilder* sb, int32_t value);
+bool dn2cpp_sb_equals_chars(Dn2CppStringBuilder* sb, const char16_t* data, int32_t length);
+bool dn2cpp_sb_equals(Dn2CppStringBuilder* sb, Dn2CppStringBuilder* other);
 // StringBuilder.CopyTo(int sourceIndex, char[] destination, int destinationIndex,
 // int count): destination validation precedes the count's sign and source window.
 void dn2cpp_sb_copy_to(Dn2CppStringBuilder* sb, int32_t sourceIndex, Dn2CppArrayN* dest,
                        int32_t destinationIndex, int32_t count);
+void dn2cpp_sb_copy_to_span(Dn2CppStringBuilder* sb, int32_t sourceIndex, char16_t* dest,
+                            int32_t destLength, int32_t count);
 Dn2CppStringBuilder* dn2cpp_sb_clear(Dn2CppStringBuilder* sb);
 // Insert (string/char at index), Remove (count chars at start) and Replace
 // (char or string, all occurrences) over the growable UTF-16 buffer; validation
 // failures throw the catchable managed exception the BCL member specifies.
 Dn2CppStringBuilder* dn2cpp_sb_insert_str(Dn2CppStringBuilder* sb, int32_t index, Dn2CppString* value);
+Dn2CppStringBuilder* dn2cpp_sb_insert_chars(Dn2CppStringBuilder* sb, int32_t index, const char16_t* chars, int32_t length);
 Dn2CppStringBuilder* dn2cpp_sb_insert_char(Dn2CppStringBuilder* sb, int32_t index, char16_t c);
 Dn2CppStringBuilder* dn2cpp_sb_remove(Dn2CppStringBuilder* sb, int32_t start, int32_t count);
 Dn2CppStringBuilder* dn2cpp_sb_replace_char(Dn2CppStringBuilder* sb, char16_t oldc, char16_t newc);
 Dn2CppStringBuilder* dn2cpp_sb_replace_str(Dn2CppStringBuilder* sb, Dn2CppString* oldValue, Dn2CppString* newValue);
+Dn2CppStringBuilder* dn2cpp_sb_replace_chars(Dn2CppStringBuilder* sb, const char16_t* oldValue, int32_t oldLength,
+    const char16_t* newValue, int32_t newLength, int32_t startIndex, int32_t count);
 // The remaining StringBuilder surface: range Replace (a match must lie fully
 // inside [startIndex, startIndex + count)), raw char-run / char[]-slice /
 // StringBuilder Appends, repeated Insert, the Length setter (a grow zero-pads),

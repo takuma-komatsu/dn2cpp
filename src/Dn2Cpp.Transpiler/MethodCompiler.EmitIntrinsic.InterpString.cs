@@ -156,62 +156,6 @@ internal sealed partial class MethodCompiler
                 return true;
             }
 
-            // ---- StringBuilder.AppendInterpolatedStringHandler ----
-            // The handler the C# compiler lowers `sb.Append($"...")` through. It is
-            // modeled as the underlying StringBuilder pointer (CoreIntrinsics nested map):
-            // the handler local is a `Dn2CppStringBuilder*`, so `self` (its address) is a
-            // `Dn2CppStringBuilder**`. The ctor captures the builder; AppendLiteral / the
-            // non-generic AppendFormatted overloads append straight to it. The generic
-            // AppendFormatted<T> is handled in TranslateGenericIntrinsic. The dispatch key
-            // is the enclosing-qualified nested name (NestedDispatchName).
-            case ("System.Text.StringBuilder+AppendInterpolatedStringHandler", ".ctor"):
-            {
-                //.ctor(int literalLength, int formattedCount, StringBuilder sb
-                // [, IFormatProvider provider]). Capture the builder; the counts and
-                // provider are advisory (we own a growable buffer + InvariantCulture).
-                for (int i = sig.ParameterTypes.Length - 1; i >= 3; i--)
-                    Pop(); // provider
-                string sbArg = Cast(Pop(), "Dn2CppStringBuilder*"); // the StringBuilder
-                Pop(); // formattedCount
-                Pop(); // literalLength
-                var self = Pop(); // address of the handler local
-                Emit($"*((Dn2CppStringBuilder**)({self.Expr})) = {sbArg};");
-                return true;
-            }
-            case ("System.Text.StringBuilder+AppendInterpolatedStringHandler", "AppendLiteral"):
-            {
-                var s = Pop();
-                var self = Pop();
-                Emit($"dn2cpp_sb_append_str(dn2cpp_null_check(*((Dn2CppStringBuilder**)({self.Expr}))), {Cast(s, "Dn2CppString*")});");
-                return true;
-            }
-            // Non-generic AppendFormatted(string [, int alignment, string format]) — a
-            // string hole. The format specifier is ignored for a string (no standard
-            // specifiers); the alignment, if present, pads via a throwaway DISH.
-            case ("System.Text.StringBuilder+AppendInterpolatedStringHandler", "AppendFormatted")
-                when sig.ParameterTypes.Length >= 1 && sig.ParameterTypes[0].IsString:
-            {
-                string alignExpr = "0";
-                for (int i = sig.ParameterTypes.Length - 1; i >= 1; i--)
-                {
-                    var arg = Pop();
-                    if (!sig.ParameterTypes[i].IsString) // the int alignment param
-                        alignExpr = arg.Expr;
-                }
-                string s = Cast(Pop(), "Dn2CppString*");
-                var self = Pop();
-                if (alignExpr == "0")
-                    Emit($"dn2cpp_sb_append_str(dn2cpp_null_check(*((Dn2CppStringBuilder**)({self.Expr}))), {s});");
-                else
-                {
-                    string isb = NewTemp("Dn2CppISB");
-                    Emit($"{isb} = dn2cpp_isb_new(0, 1);");
-                    Emit($"dn2cpp_isb_append_aligned(&{isb}, {s}, {alignExpr});");
-                    Emit($"dn2cpp_sb_append_str(dn2cpp_null_check(*((Dn2CppStringBuilder**)({self.Expr}))), dn2cpp_isb_to_string(&{isb}));");
-                }
-                return true;
-            }
-
             // Unsafe.{Copy,Init}Block[Unaligned] — the non-generic block memory ops (the
             // generic Unsafe.* live in TryUnsafeIntrinsic). The real BCL bodies are
             // literally `cpblk`/`initblk`, but Unsafe is an intrinsic type so the body is

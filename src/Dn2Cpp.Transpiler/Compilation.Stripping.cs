@@ -833,6 +833,11 @@ internal sealed partial class Compilation
         foreach (var intercept in CoreIntrinsics.BoundedIntercepts)
             if (intercept.Matches(fullName, name))
                 return false;
+        if (fullName == "System.Text.StringBuilder")
+            return module.AssemblyName == "System.Private.CoreLib" && (method.Attributes & MethodAttributes.Static) == 0
+                && CoreIntrinsicTypeMaps.IsStringBuilderManagedName(name)
+                && CoreIntrinsicTypeMaps.IsStringBuilderManagedDefinition(name, method.GetGenericParameters().Count,
+                    method.DecodeSignature(RawSignatureProvider.Instance, null).ParameterTypes.ToArray());
         if (CoreIntrinsics.IsIntrinsicType(fullName)
             || CoreIntrinsicTypeMaps.IntrinsicGenericCppType(fullName, primitiveElement: false) is not null)
             return CoreIntrinsicTypeMaps.IsRealBodyGeneric(fullName, name)

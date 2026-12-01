@@ -3765,17 +3765,15 @@ internal static partial class CoreIntrinsics
         InterceptCutKind.Cut, InterceptEmitArm.GenericIntrinsic,
         typeGate: "System.GC", nameGate: "AllocateUninitializedArray");
 
-    /// <summary>StringBuilder.AppendInterpolatedStringHandler.AppendFormatted&lt;T&gt;
-    /// (and its AppendFormattedWithTempSpace&lt;T&gt; helper) — the handler is modeled
-    /// as the underlying StringBuilder and this formats T straight into it. Its real
-    /// body reaches Enum.TryFormatUnconstrained → the RuntimeType/EnumInfo/Number-format
-    /// cascade; cutting this edge is the core of that cascade's collapse. The bare
-    /// nested name is what MethodSpecParentTypeName returns here (the TypeRef carries no
-    /// namespace).</summary>
-    public static readonly NameKeyedIntercept MsAppendInterpolatedFormatted = new(
+    // The fast path is real IL over the native builder's writable chunk. The fallback
+    // formats into independent scratch space while a potentially reentrant formatter runs.
+    public static readonly NameKeyedIntercept MsBuilderFormatWithTempSpace = new(
         InterceptCutKind.Cut, InterceptEmitArm.GenericIntrinsic,
-        typeGate: "AppendInterpolatedStringHandler",
-        extra: static (_, n) => n is "AppendFormatted" or "AppendFormattedWithTempSpace");
+        typeGate: "AppendInterpolatedStringHandler", nameGate: "AppendFormattedWithTempSpace");
+
+    public static readonly NameKeyedIntercept MsEnumTryFormatUnconstrained = new(
+        InterceptCutKind.Cut, InterceptEmitArm.GenericIntrinsic,
+        typeGate: "System.Enum", nameGate: "TryFormatUnconstrained");
 
     /// <summary>INumberBase&lt;T&gt;.CreateTruncating/CreateChecked/CreateSaturating
     /// &lt;TOther&gt; on a concrete integer primitive: a pure numeric cast. The real
@@ -3821,7 +3819,8 @@ internal static partial class CoreIntrinsics
         MsMarshalGenerics,
         MsActivatorCreateInstance,
         MsGcAllocateUninitializedArray,
-        MsAppendInterpolatedFormatted,
+        MsBuilderFormatWithTempSpace,
+        MsEnumTryFormatUnconstrained,
         MsCreateConversion,
         MsInt128CreateConversion,
     ];

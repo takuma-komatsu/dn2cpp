@@ -378,5 +378,71 @@ namespace StringBuilderMoreSubset
             StateFault("array insert fault after GC", insertSaved);
             Console.WriteLine("StringBuilder collection faults end");
         }
+
+        internal static unsafe void RunBufferOverloads()
+        {
+            Console.WriteLine("== StringBuilder public overloads ==");
+            var text = new StringBuilder("-abab-", 1, 4, 8);
+            char* pair = stackalloc char[2];
+            pair[0] = 'x';
+            pair[1] = 'y';
+            text.Append("!pq!".AsMemory(1, 2)).Append(pair, 2).Insert(2, "-I-".AsSpan(1, 1));
+            text.Replace("ab".AsSpan(), "Q".AsSpan(), 2, 3).Replace("xy".AsSpan(), "-".AsSpan());
+            char[] copy = ".....".ToCharArray();
+            text.CopyTo(2, copy.AsSpan(1, 3), 3);
+            Console.WriteLine("span edits=" + text.ToString() + "/" + new string(copy));
+            E("short copy span", () => text.CopyTo(0, copy.AsSpan(2, 1), 2));
+
+            var bounded = new StringBuilder(2, 5).Append("ab");
+            bounded.Capacity = 4;
+            Console.WriteLine("bounded=" + bounded.Capacity + "/" + bounded.MaxCapacity);
+            Console.WriteLine("equals=" + bounded.Equals(new StringBuilder("ab", 12)) + "/"
+                + bounded.Equals("-ab-".AsSpan(1, 2)) + "/" + bounded.Equals((StringBuilder)null));
+            E("capacity below length", () => bounded.Capacity = 1);
+            E("bounded append", () => bounded.Append("cdef"));
+            var moved = StringBuilder.MoveChunks(bounded);
+            Console.WriteLine("moved=" + moved.ToString() + "/" + moved.Capacity + "/" + moved.MaxCapacity
+                + " source=" + bounded.Length + "/" + bounded.Capacity + "/" + bounded.MaxCapacity);
+            bounded.Append('s');
+            moved.Append('m');
+            Console.WriteLine("independent builders=" + bounded.ToString() + "/" + moved.ToString());
+
+            var smile = new Rune(0x1f642);
+            var scalars = new StringBuilder().Append(smile).Insert(0, new Rune('a')).Append('\ud800');
+            scalars.Replace(smile, new Rune('Y'), 1, 2).Replace(new Rune('a'), smile);
+            Console.WriteLine("rune access=" + scalars.GetRuneAt(0).Value + "/"
+                + scalars.TryGetRuneAt(1, out Rune low) + "/" + low.Value);
+            E("invalid rune", () => scalars.GetRuneAt(3));
+            string decoded = "";
+            foreach (Rune rune in scalars.EnumerateRunes())
+                decoded += "/" + rune.Value;
+            Console.WriteLine("enumerated runes=" + decoded);
+        }
+
+        internal static void RunInsertCapacity()
+        {
+            Console.WriteLine("== StringBuilder end insertion capacity ==");
+            string value = new string('a', 33);
+            foreach (int capacity in new[] { 32, 64 })
+            {
+                var builder = new StringBuilder(capacity).Append(value);
+                string before = builder.Length + "/" + builder.Capacity;
+                builder.Insert(builder.Length, 'x');
+                Console.WriteLine("initial capacity " + capacity + ": " + before + " -> "
+                    + builder.Length + "/" + builder.Capacity);
+            }
+
+            var bounded = new StringBuilder(32, 64).Append(value);
+            bounded.Insert(bounded.Length, 'x');
+            E("bounded append after insert", () => bounded.Append('z', 31));
+            Console.WriteLine("bounded length/capacity=" + bounded.Length + "/" + bounded.Capacity);
+
+            var inserted = new StringBuilder(2).Append("ab").Insert(0, "x");
+            long beforeRemove = GC.GetAllocatedBytesForCurrentThread();
+            inserted.Remove(0, inserted.Length);
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - beforeRemove;
+            Console.WriteLine("full remove after insert: length=" + inserted.Length
+                + " capacity=" + inserted.Capacity + " allocated=" + allocated);
+        }
     }
 }

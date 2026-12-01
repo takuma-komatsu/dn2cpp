@@ -818,12 +818,7 @@ internal sealed partial class MethodCompiler
                 // Compilation.ResolveCallTarget.
                 if (TryEmitMethodDefIntercept(CoreIntrinsics.MdPlatformIsa, callee))
                     return;
-                // A nested intrinsic type (e.g. StringBuilder.AppendInterpolatedStringHandler,
-                // reached intra-corelib from DecoderExceptionFallbackBuffer.Throw via a
-                // MethodDefinition): its bare FullName is not a top-level intrinsic key, so
-                // route on the enclosing-qualified dispatch name, matching the MemberReference
-                // path (TranslateIntrinsic). Without this its .ctor / AppendLiteral fall through
-                // to EmitManagedCall and name a struct/method that is never emitted.
+                // A nested intrinsic type's bare name needs its enclosing type for dispatch.
                 // The same route carries an adopted third-party async task type reached
                 // WITHIN its own assembly: IntrinsicDispatchName maps it to its BCL
                 // key, which is never its own FullName, so this guard admits it.
@@ -1052,13 +1047,7 @@ internal sealed partial class MethodCompiler
                         // helpers above — the real body stays in the tree, which costs a
                         // transpiled body and cannot cost a link error.
                         || (pn == "System.Reflection.CustomAttributeExtensions" && mname == "GetCustomAttributes")
-                        // StringBuilder.AppendInterpolatedStringHandler.AppendFormatted<T>
-                        // (the `sb.Append($"...{value}...")` runtime-formatted hole). The
-                        // handler is modeled as the underlying StringBuilder; this generic
-                        // method formats T and appends straight to it. Its real body reaches
-                        // Enum.TryFormatUnconstrained -> the EnumInfo/Number-format cascade, so
-                        // it is lowered inline.
-                        || CoreIntrinsics.MsAppendInterpolatedFormatted.Matches(pn, mname)
+                        || CoreIntrinsics.IsBuilderFormattingSpec(Module, ms, pn, mname)
                         // GC.AllocateUninitializedArray<T>(length [, pinned]) -> new T[length].
                         // "Uninitialized" is only a zero-fill optimization; a zero-init array is
                         // always a valid result. The real worker reflects on typeof(T).TypeHandle
@@ -3663,7 +3652,7 @@ internal sealed partial class MethodCompiler
         _c.AdoptedAsyncKey(cls) ?? NestedIntrinsicDispatchName(cls);
 
     /// <summary>The dispatch key of an intrinsic class by its own identity only. A nested
-    /// intrinsic (e.g. StringBuilder.AppendInterpolatedStringHandler) decodes to a bare
+    /// intrinsic (e.g. StringBuilder.ChunkEnumerator) decodes to a bare
     /// simple FullName that collides with other nested types and is not what the
     /// (declType, name) switch keys on, so resolve its enclosing type from metadata and
     /// return the enclosing-qualified name (<see cref="CoreIntrinsics.NestedDispatchName"/>).

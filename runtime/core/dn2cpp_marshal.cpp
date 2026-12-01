@@ -1136,6 +1136,7 @@ void dn2cpp_pinvoke_sb_from_buffer(Dn2CppStringBuilder* sb, void* buf, int32_t u
     // wrote more than Capacity chars (it should not), so Capacity stays put, exactly
     // as real .NET leaves it.
     sb->length = 0;
+    sb->previousCount = 0;
     dn2cpp_sb_append_str(sb, s);
 }
 

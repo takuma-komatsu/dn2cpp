@@ -707,8 +707,11 @@ internal sealed partial class Compilation
         "dn2cpp_sb_new",            // ctor family (+ _cap/_str/_str_cap)
         "dn2cpp_sb_append_",        // every append routes through the growing ensure
         "dn2cpp_sb_insert_",
-        "dn2cpp_sb_replace_str",    // + _range: a longer replacement grows the buffer
+        "dn2cpp_sb_replace_str",
+        "dn2cpp_sb_replace_chars(",
         "dn2cpp_sb_ensure_capacity(",
+        "dn2cpp_sb_set_capacity(",
+        "dn2cpp_sb_move_chunks(",
         "dn2cpp_sb_set_length(",    // growing past capacity reallocates
         "dn2cpp_sb_tostring(",
         "dn2cpp_sb_char_arr_str(",
