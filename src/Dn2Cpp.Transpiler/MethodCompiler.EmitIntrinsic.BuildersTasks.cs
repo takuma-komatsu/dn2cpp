@@ -143,6 +143,12 @@ internal sealed partial class MethodCompiler
                     "ThreadPool work-item overload is not modeled");
 
             // ---- System.Text.StringBuilder ----
+            case ("System.Text.StringBuilder", "EnumerateRunes" or "GetRuneAt" or "TryGetRuneAt"):
+            case ("System.Text.StringBuilder", "Append" or "Replace")
+                when sig.ParameterTypes.Length >= 1 && IsStringRune(sig.ParameterTypes[0]):
+            case ("System.Text.StringBuilder", "Insert")
+                when sig.ParameterTypes.Length == 2 && IsStringRune(sig.ParameterTypes[1]):
+                return EmitStringBuilderManagedBody(name, sig);
             case ("System.Text.StringBuilder", "GetObjectData"
                 or "System.Runtime.Serialization.ISerializable.GetObjectData")
                 when sig.ParameterTypes.Length == 2:
@@ -159,7 +165,7 @@ internal sealed partial class MethodCompiler
                 string builder = PopBuilderReceiver();
                 Emit($"if ({info} == nullptr) dn2cpp_throw_argument_null_param(\"info\");");
                 Emit($"{DirectCall(addInt, new List<string>
-                    { info, Literals.GetOrAdd("m_MaxCapacity"), "2147483647" })};");
+                    { info, Literals.GetOrAdd("m_MaxCapacity"), $"({builder})->maxCapacity" })};");
                 Emit($"{DirectCall(addInt, new List<string>
                     { info, Literals.GetOrAdd("Capacity"), $"dn2cpp_sb_capacity({builder})" })};");
                 Emit($"{DirectCall(addObject, new List<string>
@@ -168,52 +174,55 @@ internal sealed partial class MethodCompiler
                     { info, Literals.GetOrAdd("m_currentThread"), "0" })};");
                 return true;
             }
-            // Append(ref AppendInterpolatedStringHandler) — the overload `sb.Append($"...")`
-            // binds to. The handler is modeled as the underlying StringBuilder pointer and
-            // already appended every literal/hole to it during construction,
-            // so this just pops the handler ref and returns the receiver (fluent).
-            case ("System.Text.StringBuilder", "Append")
-                when sig.ParameterTypes is [{ Kind: TypeKind.ByRef, Element: { Kind: TypeKind.Class, Class.IntrinsicCppName: "Dn2CppStringBuilder*" } }]:
+            // The managed handler has already appended its literals and formatted holes.
+            case ("System.Text.StringBuilder", "Append" or "AppendLine")
+                when sig.ParameterTypes.Length is 1 or 2
+                    && sig.ParameterTypes[^1] is { Kind: TypeKind.ByRef, Element.Class.Name: "AppendInterpolatedStringHandler" }:
             {
-                Pop(); // the handler ref (its contents are already in the builder)
+                Pop();
+                if (sig.ParameterTypes.Length == 2)
+                    Pop();
                 string sb = PopBuilderReceiver();
-                Push(StackKind.Ref, "Dn2CppStringBuilder*", sb);
+                Push(StackKind.Ref, "Dn2CppStringBuilder*", name == "AppendLine" ? $"dn2cpp_sb_append_newline({sb})" : sb);
                 return true;
             }
-            // Append(IFormatProvider, ref AppendInterpolatedStringHandler) — the culture-aware
-            // overload `sb.Append(provider, $"...")`. Like the handler-only form the handler
-            // already appended every literal/hole during construction (formatting them
-            // invariantly), so the provider is redundant. Args push left-to-right (receiver,
-            // provider, handler-ref), so pop order is handler-ref, provider, receiver. The
-            // second-parameter byref-to-handler shape makes this disjoint from the
-            // Append(char, int) sibling below.
-            case ("System.Text.StringBuilder", "Append")
-                when sig.ParameterTypes is [
-                    { },
-                    { Kind: TypeKind.ByRef, Element: { Kind: TypeKind.Class, Class.IntrinsicCppName: "Dn2CppStringBuilder*" } }]:
+            case ("System.Text.StringBuilder", "get_RemainingCurrentChunk"):
             {
-                Pop(); // the handler ref
-                Pop(); // the IFormatProvider (dn2cpp formats the holes invariantly at construction)
-                string sb = PopBuilderReceiver();
-                Push(StackKind.Ref, "Dn2CppStringBuilder*", sb);
+                string builder = PopBuilderReceiver();
+                string type = CppTypes.Of(sig.ReturnType);
+                string span = NewTemp(type);
+                _builderFormatScope ??= NewTemp("Dn2CppSbFormatScope");
+                Emit($"{span}.f__reference = {_builderFormatScope}.borrow({builder});");
+                Emit($"{span}.f__length = {_builderFormatScope}.available;");
+                Push(StackKind.Struct, type, span);
                 return true;
             }
-            // Append(ReadOnlySpan<char>/Span<char>) — materialize the span's
-            // window as a string and append it (the builder stores strings).
+            case ("System.Text.StringBuilder", "Append")
+                when sig.ParameterTypes is [{ Class.FullName: "System.ReadOnlyMemory_Char" }]:
+                return EmitStringBuilderManagedBody(name, sig);
             case ("System.Text.StringBuilder", "Append")
                 when sig.ParameterTypes is [{ } spt0] && IsCharSpan(spt0):
             {
-                var sp = Pop();
-                string sbsp = PopBuilderReceiver();
-                string sptmp = NewTemp(CppTypes.Of(sig.ParameterTypes[0]));
-                Emit($"{sptmp} = {sp.Expr};");
+                string span = PopSpanTemp(spt0);
+                string sb = PopBuilderReceiver();
                 Push(StackKind.Ref, "Dn2CppStringBuilder*",
-                    $"dn2cpp_sb_append_str({sbsp}, dn2cpp_string_from_chars((const char16_t*){sptmp}.f__reference, {sptmp}.f__length))");
+                    $"dn2cpp_sb_append_chars({sb}, (const char16_t*){span}.f__reference, {span}.f__length)");
                 return true;
             }
-            // Append(char, int repeatCount) — the run-of-one-char overload
-            // (e.g. the "[,,]" array-rank suffix a type-name formatter
-            // builds). Loop the single-char append after checking repeatCount.
+            case ("System.Text.StringBuilder", "Append")
+                when sig.ParameterTypes is [{ Kind: TypeKind.Pointer or TypeKind.ByRef, Element.Primitive: PrimitiveTypeCode.Char },
+                    { Primitive: PrimitiveTypeCode.Int32 }]:
+            {
+                var count = Pop();
+                var value = Pop();
+                string sb = PopBuilderReceiver();
+                string call = $"dn2cpp_sb_append_chars({sb}, (const char16_t*)({value.Expr}), {count.Expr})";
+                if (sig.ReturnType.IsVoid)
+                    Emit(call + ";");
+                else
+                    Push(StackKind.Ref, "Dn2CppStringBuilder*", call);
+                return true;
+            }
             case ("System.Text.StringBuilder", "Append")
                 when sig.ParameterTypes is [
                     { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Char },
@@ -226,11 +235,7 @@ internal sealed partial class MethodCompiler
                 Emit($"{charValue} = (char16_t)({ch.Expr});");
                 Emit($"{count} = {Cast(n, "int32_t")};");
                 string sbr = PopBuilderReceiver();
-                string tmp = NewTemp("Dn2CppStringBuilder*");
-                Emit($"{tmp} = {sbr};");
-                Emit($"if ({count} < 0) dn2cpp_throw_argument_out_of_range_value(DN2CPP_SR_MUST_BE_NON_NEGATIVE, \"repeatCount\", {count});");
-                Emit($"for (int32_t __rep = 0; __rep < {count}; __rep++) dn2cpp_sb_append_char({tmp}, {charValue});");
-                Push(StackKind.Ref, "Dn2CppStringBuilder*", tmp);
+                Push(StackKind.Ref, "Dn2CppStringBuilder*", $"dn2cpp_sb_append_repeat({sbr}, {charValue}, {count})");
                 return true;
             }
             // Append(char[]) — a null array appends nothing (probe-confirmed);
@@ -333,6 +338,8 @@ internal sealed partial class MethodCompiler
                 Push(StackKind.Ref, "Dn2CppStringBuilder*", call);
                 return true;
             }
+            case ("System.Text.StringBuilder", "AppendFormat") when IsCompositeFormatOverload(sig):
+                return EmitStringBuilderManagedBody(name, sig);
             // AppendFormat(format, object...) — compose via the string.Format
             // helper, then append (fluent). BuildStringFormatExpr pops the format +
             // args, leaving the receiver on top.
@@ -375,7 +382,7 @@ internal sealed partial class MethodCompiler
             {
                 var values = Pop();
                 var sep = Pop();
-                EmitAppendJoin(elem, values, sep, Pop());
+                EmitArrayAppendJoin(elem, values, sep, Pop());
                 return true;
             }
             // The params spans expose the same partial prefix on formatting failure.
@@ -392,17 +399,6 @@ internal sealed partial class MethodCompiler
                 Emit($"    dn2cpp_sb_append_str({sb}, dn2cpp_object_tostring(((Dn2CppObject* const*){sp}.f__reference)[{index}]));");
                 Emit("}");
                 Push(StackKind.Ref, "Dn2CppStringBuilder*", sb);
-                return true;
-            }
-            // AppendLine(ref AppendInterpolatedStringHandler) — `sb.AppendLine($"...")`.
-            // The handler already appended its content; just add the trailing newline
-            // and return the builder.
-            case ("System.Text.StringBuilder", "AppendLine")
-                when sig.ParameterTypes is [{ Kind: TypeKind.ByRef, Element: { Kind: TypeKind.Class, Class.IntrinsicCppName: "Dn2CppStringBuilder*" } }]:
-            {
-                Pop(); // the handler ref (its contents are already in the builder)
-                string sb = PopBuilderReceiver();
-                Push(StackKind.Ref, "Dn2CppStringBuilder*", $"dn2cpp_sb_append_newline({sb})");
                 return true;
             }
             case ("System.Text.StringBuilder", "AppendLine")
@@ -456,6 +452,35 @@ internal sealed partial class MethodCompiler
                      $"{Cast(destIndex, "int32_t")}, {Cast(count, "int32_t")});");
                 return true;
             }
+            case ("System.Text.StringBuilder", "CopyTo")
+                when sig.ParameterTypes is [_, var spanType, _] && IsCharSpan(spanType):
+            {
+                var count = Pop();
+                string span = PopSpanTemp(spanType);
+                var index = Pop();
+                string sb = PopBuilderReceiver();
+                Emit($"dn2cpp_sb_copy_to_span({sb}, {index.Expr}, (char16_t*){span}.f__reference, {span}.f__length, {count.Expr});");
+                return true;
+            }
+            case ("System.Text.StringBuilder", "Equals")
+                when sig.ParameterTypes is [{ Class.FullName: "System.Text.StringBuilder" }]:
+            {
+                string other = Cast(Pop(), "Dn2CppStringBuilder*");
+                string sb = PopBuilderReceiver();
+                Push(StackKind.I4, "int32_t", $"dn2cpp_sb_equals({sb}, {other})");
+                return true;
+            }
+            case ("System.Text.StringBuilder", "Equals")
+                when sig.ParameterTypes is [var spanType] && IsCharSpan(spanType):
+            {
+                string span = PopSpanTemp(spanType);
+                string sb = PopBuilderReceiver();
+                Push(StackKind.I4, "int32_t", $"dn2cpp_sb_equals_chars({sb}, (const char16_t*){span}.f__reference, {span}.f__length)");
+                return true;
+            }
+            case ("System.Text.StringBuilder", "MoveChunks") when !sig.Header.IsInstance:
+                Push(StackKind.Ref, "Dn2CppStringBuilder*", $"dn2cpp_sb_move_chunks({Cast(Pop(), "Dn2CppStringBuilder*")})");
+                return true;
             // GetChunks() + the ChunkEnumerator members: the runtime StringBuilder
             // is contiguous, so enumeration yields one chunk — a snapshot string
             // wrapped in a real ReadOnlyMemory<char> (its transpiled Span getter
@@ -515,6 +540,19 @@ internal sealed partial class MethodCompiler
                 Push(StackKind.I4, "int32_t", $"dn2cpp_sb_capacity({sb})");
                 return true;
             }
+            case ("System.Text.StringBuilder", "get_MaxCapacity"):
+            {
+                string sb = PopBuilderReceiver();
+                Push(StackKind.I4, "int32_t", $"({sb})->maxCapacity");
+                return true;
+            }
+            case ("System.Text.StringBuilder", "set_Capacity"):
+            {
+                var capacity = Pop();
+                string sb = PopBuilderReceiver();
+                Emit($"dn2cpp_sb_set_capacity({sb}, {capacity.Expr});");
+                return true;
+            }
             case ("System.Text.StringBuilder", "Clear"):
             {
                 string sb = PopBuilderReceiver();
@@ -533,8 +571,7 @@ internal sealed partial class MethodCompiler
                 string at = NewTemp("Dn2CppArrayN*");
                 Emit($"{at} = (Dn2CppArrayN*)({arr.Expr});");
                 Push(StackKind.Ref, "Dn2CppStringBuilder*",
-                    $"dn2cpp_sb_insert_str({sb}, {index.Expr}, {at} != nullptr "
-                    + $"? dn2cpp_string_from_chars((const char16_t*){at}->data, {at}->length) : (Dn2CppString*)nullptr)");
+                    $"dn2cpp_sb_insert_char_arr({sb}, {index.Expr}, {at}, 0, {at} == nullptr ? 0 : {at}->length)");
                 return true;
             }
             // Insert validates the index before its array slice.
@@ -568,6 +605,16 @@ internal sealed partial class MethodCompiler
                     $"dn2cpp_sb_insert_str_count({sb}, {index.Expr}, {Cast(val, "Dn2CppString*")}, {cnt.Expr})");
                 return true;
             }
+            case ("System.Text.StringBuilder", "Insert")
+                when sig.ParameterTypes is [_, var spanType] && IsCharSpan(spanType):
+            {
+                string span = PopSpanTemp(spanType);
+                var index = Pop();
+                string sb = PopBuilderReceiver();
+                Push(StackKind.Ref, "Dn2CppStringBuilder*",
+                    $"dn2cpp_sb_insert_chars({sb}, {index.Expr}, (const char16_t*){span}.f__reference, {span}.f__length)");
+                return true;
+            }
             // Insert(index, value): char inserts directly, every other value type is
             // formatted to a string first (mirroring Append; sub-int integers arrive
             // int32-widened and share the int formatting).
@@ -581,37 +628,44 @@ internal sealed partial class MethodCompiler
                     string value = NewTemp("Dn2CppObject*");
                     Emit($"{value} = {Cast(arg, "Dn2CppObject*")};");
                     Push(StackKind.Ref, "Dn2CppStringBuilder*",
-                        $"({value} == nullptr ? {sb} : dn2cpp_sb_insert_str({sb}, {index.Expr}, dn2cpp_object_tostring({value})))");
+                        $"({value} == nullptr ? {sb} : dn2cpp_sb_insert_str_count({sb}, {index.Expr}, dn2cpp_object_tostring({value}), 1))");
                     return true;
                 }
-                string call = sig.ParameterTypes[1] switch
+                if (sig.ParameterTypes[1].Primitive == PrimitiveTypeCode.Char)
                 {
-                    { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Char }
-                        => $"dn2cpp_sb_insert_char({sb}, {index.Expr}, (char16_t)({arg.Expr}))",
-                    { IsString: true }
-                        => $"dn2cpp_sb_insert_str({sb}, {index.Expr}, {Cast(arg, "Dn2CppString*")})",
-                    // uint/ulong must format unsigned (see the Append arm above).
+                    Push(StackKind.Ref, "Dn2CppStringBuilder*", $"dn2cpp_sb_insert_char({sb}, {index.Expr}, (char16_t)({arg.Expr}))");
+                    return true;
+                }
+                if (sig.ParameterTypes[1].IsString)
+                {
+                    Push(StackKind.Ref, "Dn2CppStringBuilder*", $"dn2cpp_sb_insert_str({sb}, {index.Expr}, {Cast(arg, "Dn2CppString*")})");
+                    return true;
+                }
+                // Scalar overloads insert one formatted value and use the
+                // repeat overload's OutOfMemoryException at MaxCapacity.
+                string formatted = sig.ParameterTypes[1] switch
+                {
                     { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.UInt32 }
-                        => $"dn2cpp_sb_insert_str({sb}, {index.Expr}, dn2cpp_format_uint((uint64_t)(uint32_t)({arg.Expr}), 4, nullptr))",
+                        => $"dn2cpp_format_uint((uint64_t)(uint32_t)({arg.Expr}), 4, nullptr)",
                     { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.UInt64 }
-                        => $"dn2cpp_sb_insert_str({sb}, {index.Expr}, dn2cpp_format_uint((uint64_t)({arg.Expr}), 8, nullptr))",
+                        => $"dn2cpp_format_uint((uint64_t)({arg.Expr}), 8, nullptr)",
                     { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Int32
                         or PrimitiveTypeCode.SByte or PrimitiveTypeCode.Byte
                         or PrimitiveTypeCode.Int16 or PrimitiveTypeCode.UInt16 }
-                        => $"dn2cpp_sb_insert_str({sb}, {index.Expr}, dn2cpp_int_to_string({arg.Expr}))",
+                        => $"dn2cpp_int_to_string({arg.Expr})",
                     { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Int64 }
-                        => $"dn2cpp_sb_insert_str({sb}, {index.Expr}, dn2cpp_long_to_string({arg.Expr}))",
+                        => $"dn2cpp_long_to_string({arg.Expr})",
                     { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Double }
-                        => $"dn2cpp_sb_insert_str({sb}, {index.Expr}, dn2cpp_double_to_string({arg.Expr}))",
+                        => $"dn2cpp_double_to_string({arg.Expr})",
                     { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Single }
-                        => $"dn2cpp_sb_insert_str({sb}, {index.Expr}, dn2cpp_float_to_string((float)({arg.Expr})))",
+                        => $"dn2cpp_float_to_string((float)({arg.Expr}))",
                     { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean }
-                        => $"dn2cpp_sb_insert_str({sb}, {index.Expr}, dn2cpp_bool_to_string({arg.Expr}))",
+                        => $"dn2cpp_bool_to_string({arg.Expr})",
                     _ when IsDecimal(sig.ParameterTypes[1])
-                        => $"dn2cpp_sb_insert_str({sb}, {index.Expr}, dn2cpp_decimal_to_string({DecVal(arg)}))",
-                    _ => $"dn2cpp_sb_insert_str({sb}, {index.Expr}, dn2cpp_object_tostring({Cast(arg, "Dn2CppObject*")}))",
+                        => $"dn2cpp_decimal_to_string({DecVal(arg)})",
+                    _ => throw new NotSupportedException("Unsupported StringBuilder.Insert value type " + sig.ParameterTypes[1]),
                 };
-                Push(StackKind.Ref, "Dn2CppStringBuilder*", call);
+                Push(StackKind.Ref, "Dn2CppStringBuilder*", $"dn2cpp_sb_insert_str_count({sb}, {index.Expr}, {formatted}, 1)");
                 return true;
             }
             // Remove(startIndex, length).
@@ -627,6 +681,22 @@ internal sealed partial class MethodCompiler
             // Replace(char, char) and Replace(string, string), all occurrences, plus
             // the (oldValue, newValue, startIndex, count) range forms (a string match
             // must lie fully inside the range).
+            case ("System.Text.StringBuilder", "Replace")
+                when sig.ParameterTypes is [var oldType, var newType, ..] && IsCharSpan(oldType) && IsCharSpan(newType):
+            {
+                bool hasRange = sig.ParameterTypes.Length == 4;
+                string count = hasRange ? Pop().Expr : "";
+                string start = hasRange ? Pop().Expr : "0";
+                string newValue = PopSpanTemp(newType);
+                string oldValue = PopSpanTemp(oldType);
+                string sb = PopBuilderReceiver();
+                if (!hasRange)
+                    count = $"dn2cpp_sb_length({sb})";
+                Push(StackKind.Ref, "Dn2CppStringBuilder*", $"dn2cpp_sb_replace_chars({sb}, " +
+                    $"(const char16_t*){oldValue}.f__reference, {oldValue}.f__length, " +
+                    $"(const char16_t*){newValue}.f__reference, {newValue}.f__length, {start}, {count})");
+                return true;
+            }
             case ("System.Text.StringBuilder", "Replace")
                 when sig.ParameterTypes is [{ IsString: true }, { IsString: true }]:
             {
@@ -1648,6 +1718,20 @@ internal sealed partial class MethodCompiler
         string value = scheduler is { } s ? Cast(s, "Dn2CppObject*") : "dn2cpp_taskscheduler_current()";
         string queue = TaskSchedulerQueueArgument(parameters);
         return $"{{ {value}, {queue}, {TaskTypeInfo(taskType)} }}";
+    }
+
+    // These CoreLib bodies operate through other mapped members and never access the chunk fields.
+    private bool EmitStringBuilderManagedBody(string name, MethodSignature<TypeDesc> sig)
+    {
+        var parameters = sig.ParameterTypes;
+        var body = Comp.ReachIntrinsicMethod("System.Text.StringBuilder", name,
+            m => !m.IsStatic && Compilation.SameParameterTypes(m.Signature, sig));
+        var args = new string[parameters.Length + 1];
+        for (int i = parameters.Length - 1; i >= 0; i--)
+            args[i + 1] = Cast(Pop(), CppTypes.Of(parameters[i]));
+        args[0] = PopBuilderReceiver();
+        EmitCallResult(body, DirectCall(body, args));
+        return true;
     }
 
     // Callvirt faults after argument evaluation and before the helper validates them.

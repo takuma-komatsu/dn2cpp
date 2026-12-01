@@ -659,11 +659,43 @@ internal static class CoreIntrinsicTypeMaps
         "System.Array" => name is "Find" or "FindLast" or "FindAll" or "FindIndex" or "FindLastIndex"
             or "Exists" or "TrueForAll" or "ConvertAll" or "ForEach" or "AsReadOnly",
         "System.Delegate" => name == "EnumerateInvocationList",
+        "System.Text.StringBuilder" => name is "AppendFormat" or "AppendJoin" or "AppendJoinCore",
         _ => false,
     };
 
     public static bool IsStringSequenceJoin(string declType, string name) =>
         declType == "System.String" && name is "Join" or "Concat" or "JoinCore";
+
+    public static bool IsStringBuilderManagedName(string name) =>
+        name is "Append" or "Insert" or "Replace" or "GetRuneAt" or "TryGetRuneAt" or "EnumerateRunes"
+        || IsRealBodyGeneric("System.Text.StringBuilder", name);
+
+    // Original-definition analysis sees generic parameter positions, before substitution.
+    public static bool IsStringBuilderManagedDefinition(string name, int genericArity, string[] parameters)
+    {
+        const string rune = "System.Text.Rune";
+        const string provider = "System.IFormatProvider";
+        const string format = "System.Text.CompositeFormat";
+        const string objects = "System.ReadOnlySpan`1<System.Object>";
+        const string sequence = "System.Collections.Generic.IEnumerable`1<!!0>";
+        return (name, genericArity) switch
+        {
+            ("Append", 0) => parameters is [rune or "System.ReadOnlyMemory`1<System.Char>"],
+            ("Insert", 0) => parameters is ["System.Int32", rune],
+            ("Replace", 0) => parameters is [rune, rune] or [rune, rune, "System.Int32", "System.Int32"],
+            ("GetRuneAt", 0) => parameters is ["System.Int32"],
+            ("TryGetRuneAt", 0) => parameters is ["System.Int32", "System.Text.Rune&"],
+            ("EnumerateRunes", 0) => parameters.Length == 0,
+            ("AppendJoin", 1) => parameters is ["System.Char" or "System.String", sequence],
+            ("AppendJoinCore", 1) => parameters is ["System.Char&", "System.Int32", sequence],
+            ("AppendFormat", 0) => parameters is [provider, format, "System.Object[]" or objects],
+            ("AppendFormat", 1) => parameters is [provider, format, "!!0"],
+            ("AppendFormat", 2) => parameters is [provider, format, "!!0", "!!1"],
+            ("AppendFormat", 3) => parameters is [provider, format, "!!0", "!!1", "!!2"]
+                or [provider, format, "!!0", "!!1", "!!2", objects],
+            _ => false,
+        };
+    }
 
     public static bool IsTaskFactoryApmName(string name) =>
         name is "FromAsync" or "FromAsyncImpl" or "FromAsyncCoreLogic" or "CheckFromAsyncOptions";
@@ -819,14 +851,6 @@ internal static class CoreIntrinsicTypeMaps
         // Lock.Scope: the ref struct EnterScope() returns and the `lock` body's finally
         // disposes. Both calls are intercepted, so it carries no state — a 0-byte struct.
         [("System.Threading.Lock", "Scope")] = "Dn2CppLockScope",
-        // StringBuilder.AppendInterpolatedStringHandler: the handler the C# compiler
-        // lowers `sb.Append($"...")` through (distinct from the top-level
-        // DefaultInterpolatedStringHandler). Its real generic AppendFormatted<T> reaches
-        // Enum.TryFormatUnconstrained -> the RuntimeType/EnumInfo/Number-format cascade,
-        // so we model the handler as the underlying StringBuilder pointer itself: ctor
-        // captures the StringBuilder, AppendLiteral/AppendFormatted append straight to it,
-        // and StringBuilder.Append(ref handler) is then a no-op returning the builder.
-        [("System.Text.StringBuilder", "AppendInterpolatedStringHandler")] = "Dn2CppStringBuilder*",
         // StringBuilder.ChunkEnumerator (sb.GetChunks() / foreach chunk): the
         // runtime StringBuilder is one contiguous buffer, so the enumerator
         // yields exactly one chunk — a snapshot string wrapped in a real

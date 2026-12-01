@@ -780,11 +780,7 @@ internal sealed partial class MethodCompiler
     /// <summary>Formats one interpolated-string hole value <paramref name="val"/> of
     /// static type <paramref name="t"/> into a <c>Dn2CppString*</c> C++ expression,
     /// honoring the <c>:fmt</c> specifier carried by <paramref name="formatExpr"/>
-    /// (a <c>Dn2CppString*</c> or <c>nullptr</c>). Shared by the
-    /// DefaultInterpolatedStringHandler and StringBuilder.AppendInterpolatedStringHandler
-    /// generic <c>AppendFormatted&lt;T&gt;</c> paths so enum / primitive / value-type /
-    /// reference holes format identically regardless of which handler the C# compiler
-    /// chose. Emits temps for the enum lookup as needed.</summary>
+    /// (a <c>Dn2CppString*</c> or <c>nullptr</c>). Emits temps for the enum lookup as needed.</summary>
     private string FormatInterpolationHole(TypeDesc t, StackEntry val, string formatExpr)
     {
         if (t.IsString)

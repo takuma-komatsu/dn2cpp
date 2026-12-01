@@ -189,7 +189,7 @@ internal sealed partial class Compilation
                 // the name table — while the emit route's MethodDefinition arm
                 // (MethodCompiler.TranslateCall) also intercepts on
                 // ClassInfo.IntrinsicCppName, which additionally catches a nested
-                // intrinsic (StringBuilder.AppendInterpolatedStringHandler) and an
+                // intrinsic (StringBuilder.ChunkEnumerator) and an
                 // adopted async task type. So the cut is NARROWER than the route:
                 // route-without-cut, the safe direction of the intercept invariant
                 // (AGENTS.md — bloat, never a link error). And here it is not even
@@ -455,13 +455,7 @@ internal sealed partial class Compilation
                         // table; their real bodies route through the reflection metadata
                         // stack (ArrayPool/EventSource/Calli), so they are NOT an edge.
                         || CoreIntrinsics.MsEnumStatics.Matches(pn, msName)
-                        // StringBuilder.AppendInterpolatedStringHandler.AppendFormatted<T>
-                        // (and its AppendFormattedWithTempSpace<T> helper) is lowered inline
-                        // — its real body reaches Enum.TryFormatUnconstrained ->
-                        // the RuntimeType/EnumInfo/Number-format cascade, so it must NOT be a
-                        // reachability edge. Cutting this edge is the core of the cascade
-                        // collapse.
-                        || CoreIntrinsics.MsAppendInterpolatedFormatted.Matches(pn, msName)
+                        || CoreIntrinsics.IsBuilderFormattingSpec(module, ms, pn, msName)
                         // Activator.CreateInstance<T>() is lowered inline to `new T()`;
                         // its real body reflects, so it is not an edge — the
                         // scan reaches T's ctor + allocated type instead (see below).
@@ -636,12 +630,7 @@ internal sealed partial class Compilation
                 // mints the closed generics the signature names; see AGENTS.md).
                 MethodSignature<TypeDesc>? mrSig = null;
                 MethodSignature<TypeDesc> Sig() => mrSig ??= mr.DecodeMethodSignature(SigProvider, GenericContext.Empty);
-                // A member on an intrinsic-mapped nested type whose bare full name isn't in
-                // s_intrinsicTypes — notably StringBuilder.AppendInterpolatedStringHandler
-                // (its ctor / AppendLiteral / non-generic AppendFormatted overloads). The
-                // handler is modeled as the underlying StringBuilder pointer and every member
-                // is lowered inline, so its IL is never transpiled (same shape
-                // as the Lock.Scope cut). Resolve the TypeRef parent and check IntrinsicCppName.
+                // Resolve the TypeRef parent to recognize nested intrinsic types such as Lock.Scope.
                 // The same resolve-and-test also cuts every member of a platform-ISA facade
                 // referenced cross-assembly (an app's Sse2.Add, Lzcnt.X64.LeadingZeroCount,
                 // AdvSimd.IsSupported): the MemberRef arm has no MethodInfo for the

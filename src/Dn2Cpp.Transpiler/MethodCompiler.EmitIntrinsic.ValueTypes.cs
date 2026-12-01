@@ -2242,6 +2242,11 @@ internal sealed partial class MethodCompiler
     /// Exception operand is the inner exception the sink's constructor receives.</summary>
     private void EmitThrowHelperSink(string name, MethodSignature<TypeDesc> sig)
     {
+        if (name == "ThrowFormatIndexOutOfRange" && sig.ParameterTypes.Length == 0)
+        {
+            Emit("dn2cpp_throw_sr0(&dn2cpp_format_exception_type, DN2CPP_SR_FORMAT_INDEX_OUT_OF_RANGE);");
+            return;
+        }
         int n = sig.ParameterTypes.Length;
         var popped = new StackEntry[n];
         for (int i = n - 1; i >= 0; i--)

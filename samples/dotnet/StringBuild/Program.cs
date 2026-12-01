@@ -51,6 +51,13 @@ namespace StringBuild
             if (args.Length > 0 && args[0] == "before-managed-format-provider")
                 return;
             HeaderlessFormatProviderSubset.Program.Run();
+            if (args.Length > 0 && args[0] == "before-builder-public-overloads")
+                return;
+            StringBuilderMoreSubset.Program.RunBufferOverloads();
+            AppendJoinSubset.Program.RunValueElements();
+            StringBuilderNullReceiverSubset.Program.RunReentrantFormatter();
+            CompositeFormatSubset.Program.RunBuilderFormats();
+            StringBuilderMoreSubset.Program.RunInsertCapacity();
         }
     }
 }

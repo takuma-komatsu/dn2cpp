@@ -344,8 +344,7 @@ internal sealed partial class Compilation
             && !_intrinsicTypeTranspiled.Contains(m))
             return;
         // An intrinsic-mapped type whose bare full name isn't in s_intrinsicTypes —
-        // a nested intrinsic value type (Lock.Scope, or the StringBuilder interpolated
-        // -string handler), or an adopted async task type. Except for an explicitly
+        // a nested intrinsic value type such as Lock.Scope, or an adopted async task type. Except for an explicitly
         // selected real body, its members are not edges even on the alloc/vtable
         // path. This guard is also what makes ResolveCallTarget's
         // MethodDefinition arm sound with only the name-table test: a call edge that
@@ -2987,7 +2986,7 @@ internal sealed partial class Compilation
         return undecided;
     }
 
-    private static bool SameParameterTypes(MethodSignature<TypeDesc> a, MethodSignature<TypeDesc> b)
+    internal static bool SameParameterTypes(MethodSignature<TypeDesc> a, MethodSignature<TypeDesc> b)
     {
         if (a.ParameterTypes.Length != b.ParameterTypes.Length)
             return false;
@@ -3700,6 +3699,18 @@ internal sealed partial class Compilation
         Reach(factory);
         DrainReachability();
         return factory;
+    }
+
+    internal MethodInfo StringBuilderFormatWithTempSpace(TypeDesc valueType)
+    {
+        var (module, handle) = RequireShimType("Dn2Cpp.Runtime", "StringBuilderFormat",
+            "StringBuilder interpolation with a temporary buffer")[0];
+        var methods = module.Reader.GetTypeDefinition(handle).GetMethods();
+        var template = methods.Single(h => module.Reader.StringComparer.Equals(module.Reader.GetMethodDefinition(h).Name, "Append"));
+        var method = InstantiateMethodOnClass(module.ClassMap[handle], module, template, new[] { valueType });
+        Reach(method);
+        DrainReachability();
+        return method;
     }
 
     internal MethodInfo SingleJoinHelper()
@@ -6824,23 +6835,14 @@ internal sealed partial class Compilation
                         if (handle.Kind == HandleKind.MethodSpecification)
                         {
                             var fms = module.Reader.GetMethodSpecification((MethodSpecificationHandle)handle);
-                            if (MethodSpecParentTypeName(module, fms) == "AppendInterpolatedStringHandler"
-                                && MethodSpecMethodName(module, fms) is "AppendFormatted" or "AppendFormattedWithTempSpace"
-                                && FindClassByFullName("System.ISpanFormattable") is { } spanFormattable)
-                                NoteTypeIdentityClosure(new TypeDesc { Kind = TypeKind.Class, Class = spanFormattable });
                             if (MethodSpecParentTypeName(module, fms) == "System.Math"
                                 && MethodSpecMethodName(module, fms) == "ThrowMinMaxException"
                                 && fms.DecodeSignature(SigProvider, m.Context).ToArray() is
                                     [{ Kind: TypeKind.Class, Class: { IsValueType: true } bound }]
                                 && EffectiveToString(bound) is { } boundToString)
                                 Reach(boundToString);
-                            // Both interpolated-string handlers — the top-level
-                            // DefaultInterpolatedStringHandler and the StringBuilder nested
-                            // AppendInterpolatedStringHandler (bare name) —
-                            // format a value-type hole via the struct's ToString override.
-                            if (MethodSpecParentTypeName(module, fms) is "System.Runtime.CompilerServices.DefaultInterpolatedStringHandler"
-                                    or "AppendInterpolatedStringHandler"
-                                && MethodSpecMethodName(module, fms) is "AppendFormatted" or "AppendFormattedWithTempSpace"
+                            if (MethodSpecParentTypeName(module, fms) == "System.Runtime.CompilerServices.DefaultInterpolatedStringHandler"
+                                && MethodSpecMethodName(module, fms) == "AppendFormatted"
                                 && fms.DecodeSignature(SigProvider, m.Context).ToArray() is [{ Kind: TypeKind.Class, Class: { IsValueType: true } fc }, ..])
                             {
                                 if (EffectiveToString(fc) is { } fts)

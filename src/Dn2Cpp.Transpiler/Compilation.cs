@@ -3963,6 +3963,8 @@ internal sealed partial class Compilation
     // Its span-formattable branch instead uses an interpolated handler with a captured provider.
     internal bool UsesRealBodyGeneric(string owner, string name, TypeDesc[] arguments)
     {
+        if (arguments.Length == 0)
+            return false;
         if (!CoreIntrinsicTypeMaps.IsStringSequenceJoin(owner, name))
             return CoreIntrinsics.IsRealBodyGeneric(owner, name);
         if (arguments is not [{ Kind: TypeKind.Class, Class: { } value }]

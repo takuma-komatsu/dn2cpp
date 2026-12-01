@@ -5,6 +5,27 @@ namespace Dn2Cpp;
 
 internal static partial class CoreIntrinsics
 {
+    internal static bool IsBuilderFormattingSpec(Module module, MethodSpecification spec, string owner, string name)
+    {
+        bool temporary = MsBuilderFormatWithTempSpace.Matches(owner, name);
+        if ((!temporary && !MsEnumTryFormatUnconstrained.Matches(owner, name))
+            || module.AssemblyName != "System.Private.CoreLib" || spec.Method.Kind != HandleKind.MethodDefinition)
+            return false;
+        var reader = module.Reader;
+        var method = reader.GetMethodDefinition((MethodDefinitionHandle)spec.Method);
+        var type = reader.GetTypeDefinition(method.GetDeclaringType());
+        if (temporary)
+        {
+            if (type.GetDeclaringType().IsNil || !reader.StringComparer.Equals(type.Name, "AppendInterpolatedStringHandler"))
+                return false;
+            var parent = reader.GetTypeDefinition(type.GetDeclaringType());
+            return parent.GetDeclaringType().IsNil && reader.StringComparer.Equals(parent.Namespace, "System.Text")
+                && reader.StringComparer.Equals(parent.Name, "StringBuilder");
+        }
+        return type.GetDeclaringType().IsNil && reader.StringComparer.Equals(type.Namespace, "System")
+            && reader.StringComparer.Equals(type.Name, "Enum");
+    }
+
     internal static bool IsInterpolationStaticHelperName(string name) =>
         name is "HasCustomFormatter" or "GetDefaultLength";
 

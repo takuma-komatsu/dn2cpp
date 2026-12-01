@@ -223,6 +223,7 @@ internal sealed partial class MethodCompiler
 
         (string Type, string Field, string Storage)? native = (cls.FullName, fld.Name) switch
         {
+            ("System.Text.StringBuilder", "m_ChunkLength") => ("Dn2CppStringBuilder", "length", "int32_t"),
             ("System.Decimal", "_flags") => ("Dn2CppDecimal", "_flags", "int32_t"),
             ("System.Decimal", "_hi32") => ("Dn2CppDecimal", "_hi32", "uint32_t"),
             ("System.Decimal", "_lo64") => ("Dn2CppDecimal", "_lo64", "uint64_t"),
@@ -382,16 +383,15 @@ internal sealed partial class MethodCompiler
     }
 
     /// <summary>Emits the interface-enumeration loop appending each formatted element
-    /// to a fresh builder or <paramref name="target"/> and returns its temp.
+    /// to a fresh builder and returns its temp.
     /// Returns null when the element type or enumeration interfaces are unsupported.
     /// <paramref name="sepStr"/> null ⇒ no separator (<c>Concat</c>).</summary>
-    private string? EmitEnumerationToSb(StackEntry src, TypeDesc elem, string? sepStr, string? target = null)
+    private string? EmitEnumerationToSb(StackEntry src, TypeDesc elem, string? sepStr)
     {
         if (_c.EnumerationDispatch(elem) is not { } ed || !CanFormatElement(elem))
             return null;
-        string sb = target ?? NewTemp("Dn2CppStringBuilder*");
-        if (target is null)
-            Emit($"{sb} = dn2cpp_sb_new();");
+        string sb = NewTemp("Dn2CppStringBuilder*");
+        Emit($"{sb} = dn2cpp_sb_new();");
         string first = sepStr is null ? "" : NewTemp("int32_t");
         if (sepStr is not null)
             Emit($"{first} = 1;");
@@ -400,7 +400,6 @@ internal sealed partial class MethodCompiler
             Emit($"    dn2cpp_sb_append_str({sb}, {FormatElement(elem, cur)});");
         }, () =>
         {
-            // AppendJoin exposes the separator even when the next Current throws.
             if (sepStr is not null)
             {
                 Emit($"    if (!{first}) dn2cpp_sb_append_str({sb}, {sepStr});");

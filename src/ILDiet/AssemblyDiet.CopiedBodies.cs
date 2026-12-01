@@ -561,6 +561,11 @@ internal sealed partial class AssemblyDiet
             || IsCopiedCancellationInvoke(method, owner)
             || IsCopiedKnownConstant(method, owner) || IsCopiedVectorManagedThrowHelper(method, owner))
             traverse = true;
+        else if (owner == "System.Text.StringBuilder" && method.Module.Assembly?.Name.Name == "System.Private.CoreLib"
+            && method.HasThis && method.HasBody && CoreIntrinsicTypeMaps.IsStringBuilderManagedName(method.Name)
+            && CoreIntrinsicTypeMaps.IsStringBuilderManagedDefinition(method.Name, method.GenericParameters.Count,
+                method.Parameters.Select(p => RawTypeName(p.ParameterType)).ToArray()))
+            traverse = true;
         else if (owner is ("System.Threading.Tasks.TaskFactory" or "System.Threading.Tasks.TaskFactory`1")
             && method.Module.Assembly?.Name.Name == "System.Private.CoreLib"
             && CoreIntrinsicTypeMaps.IsTaskFactoryApmName(method.Name)

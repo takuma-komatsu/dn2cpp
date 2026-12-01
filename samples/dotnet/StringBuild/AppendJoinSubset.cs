@@ -10,6 +10,19 @@ namespace AppendJoinSubset
     // AppendJoin<T>(sep, IEnumerable<T>) forms over arrays and a List<T>.
     internal static class Program
     {
+        private readonly struct JoinValue(int value)
+        {
+            public override string ToString() => value == 0 ? throw new FormatException() : "v" + value;
+        }
+
+        internal static void RunValueElements()
+        {
+            var result = new StringBuilder().AppendJoin('|', new decimal?[] { null, 1.5m, null });
+            var values = new List<JoinValue> { new JoinValue(1), default };
+            try { result.AppendJoin("::", values); }
+            catch (FormatException) { Console.WriteLine("value join=" + result.ToString()); }
+        }
+
         internal static void Run()
         {
             // string separator + object[] / string[]

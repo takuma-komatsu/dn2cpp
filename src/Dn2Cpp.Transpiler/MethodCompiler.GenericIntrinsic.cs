@@ -575,6 +575,31 @@ internal sealed partial class MethodCompiler
         // Enum reflection-lite: the generic statics lowered inline from the
         // per-enum (name, value) table — enums are int32 here, so values are int
         // constants and names are string literals.
+        if (CoreIntrinsics.MsEnumTryFormatUnconstrained.Matches(declType, name))
+        {
+            var param = MethodSpecSig(msh, methodArgs).ParameterTypes;
+            string fmt = PopSpanTemp(param[3]);
+            var written = Pop();
+            string dest = PopSpanTemp(param[1]);
+            var value = Pop();
+            var type = methodArgs[0];
+            TaintIfCanonical(type, "enum-tryformat");
+            if (type.Class is not { IsEnum: true })
+            {
+                Emit("dn2cpp_throw_argument_msg(\"Type provided must be an Enum.\");");
+                Push(StackKind.I4, "int32_t", "0");
+                return;
+            }
+            Comp.NoteTypeIdentityClosure(type);
+            string ti = TypeInfoExpr(type) ?? throw new InvalidOperationException("Enum has no type identity");
+            string ct = CppTypes.Of(type);
+            string raw = NewTemp(ct);
+            Emit($"{raw} = {Cast(value, ct)};");
+            Push(StackKind.I4, "int32_t", $"dn2cpp_enum_box_try_format(dn2cpp_box({ti}, &{raw}, sizeof({ct})), "
+                + $"{{{dest}.f__reference, {dest}.f__length}}, {Cast(written, "int32_t*")}, "
+                + $"{{{fmt}.f__reference, {fmt}.f__length}}, nullptr)");
+            return;
+        }
         if (declType == "System.Enum")
         {
             TranslateEnumReflection(name, msh, methodArgs);
@@ -1617,7 +1642,7 @@ internal sealed partial class MethodCompiler
             // has no body to call and each instantiation compiles its own.
             foreach (var arg in methodArgs)
                 TaintIfCanonical(arg, "real-body");
-            EmitManagedCall(Comp.ReachIntrinsicTypeMethodSpec(_module, msh, Method.Context), isCallvirt: false);
+            EmitManagedCall(Comp.ReachIntrinsicTypeMethodSpec(_module, msh, Method.Context), _callIsVirtual);
             return;
         }
 
@@ -1628,15 +1653,6 @@ internal sealed partial class MethodCompiler
         if (declType == "System.String" && name == "Join")
         {
             EmitStringJoinGeneric(methodArgs[0]);
-            return;
-        }
-
-        // Append directly so enumeration or formatting failures preserve the prefix.
-        if (declType == "System.Text.StringBuilder" && name == "AppendJoin")
-        {
-            var values = Pop();
-            var sep = Pop();
-            EmitAppendJoin(methodArgs[0], values, sep, Pop());
             return;
         }
 
@@ -1821,65 +1837,24 @@ internal sealed partial class MethodCompiler
             return;
         }
 
-        // StringBuilder.AppendInterpolatedStringHandler.AppendFormatted<T> /
-        // AppendFormattedWithTempSpace<T> — the runtime-formatted hole of
-        // `sb.Append($"...{value}...")`. The handler is modeled as the underlying
-        // StringBuilder pointer (CoreIntrinsics nested map), so format T with the same
-        // logic as the DefaultInterpolatedStringHandler hole (FormatInterpolationHole)
-        // and append the result straight to the builder. Cutting the real generic body
-        // (Compilation.ResolveCallTarget) collapses the Enum.TryFormatUnconstrained ->
-        // EnumInfo/Number-format cascade. The `,N` alignment is honored
-        // by spilling into a DISH and padding; in practice these holes carry no alignment.
-        if (declType == "AppendInterpolatedStringHandler"
-            && name is "AppendFormatted" or "AppendFormattedWithTempSpace")
+        if (CoreIntrinsics.MsBuilderFormatWithTempSpace.Matches(declType, name))
         {
-            // Layout mirrors the DISH overloads: T then optional (int alignment) and/or
-            // (string format), with WithTempSpace always carrying the 3-arg shape.
-            var pts = MethodSpecSig(msh, methodArgs).ParameterTypes;
-            string formatExpr = "nullptr";
-            string alignExpr = "0";
-            if (pts.Length == 3)
+            var valueType = methodArgs[0];
+            TaintIfCanonical(valueType, "builder-format");
+            var argFormat = Pop();
+            var alignment = Pop();
+            var value = Pop();
+            var handler = Pop();
+            var owner = Comp.ResolveMethodSpec(Module, msh, Method.Context).DeclaringClass.EnsureMembers();
+            var builder = owner.Fields.Single(f => f.Name == "_stringBuilder");
+            var provider = owner.Fields.Single(f => f.Name == "_provider");
+            var body = Comp.StringBuilderFormatWithTempSpace(valueType);
+            var args = new List<string>
             {
-                formatExpr = Cast(Pop(), "Dn2CppString*"); // format (string)
-                alignExpr = Pop().Expr;                    // alignment (int)
-            }
-            else if (pts.Length == 2)
-            {
-                if (pts[1].IsString)
-                    formatExpr = Cast(Pop(), "Dn2CppString*");
-                else
-                    alignExpr = Pop().Expr;
-            }
-            var val = Pop();
-            var self = Pop(); // managed pointer to the handler local (a Dn2CppStringBuilder*)
-            var t = methodArgs[0];
-            string builder = $"*((Dn2CppStringBuilder**)({self.Expr}))";
-            string present = "true";
-            if (CppTypes.KindOf(t) == StackKind.Ref)
-                present = $"{Cast(val, "Dn2CppObject*")} != nullptr";
-            else if (NullableLayout(t) is (_, var hasValue, _))
-                present = $"({Cast(val, CppTypes.Of(t))}).{hasValue}";
-            // A null generic hole leaves the builder untouched unless alignment pads it.
-            Emit($"if (({present}) || {alignExpr} != 0) {{");
-            string spanFormattable = BuilderHoleSpanFormattable(t, val);
-            // An unaligned span formatter reads the builder's current chunk first.
-            Emit($"if ({alignExpr} == 0 && {builder} == nullptr && ({present}) && ({spanFormattable})) dn2cpp_null_check({builder});");
-            string valStr = NewTemp("Dn2CppString*");
-            string formatted = FormatInterpolationHole(t, val, formatExpr);
-            Emit($"{valStr} = {formatted};");
-            // The handler local holds the StringBuilder pointer; `self` is its address.
-            // For a 0 alignment we append directly; a non-zero alignment pads through a
-            // throwaway DISH (the BCL pads the value before appending — same result).
-            if (alignExpr == "0")
-                Emit($"dn2cpp_sb_append_str(dn2cpp_null_check({builder}), {valStr});");
-            else
-            {
-                string isb = NewTemp("Dn2CppISB");
-                Emit($"{isb} = dn2cpp_isb_new(0, 1);");
-                Emit($"dn2cpp_isb_append_aligned(&{isb}, {valStr}, {alignExpr});");
-                Emit($"dn2cpp_sb_append_str(dn2cpp_null_check({builder}), dn2cpp_isb_to_string(&{isb}));");
-            }
-            Emit("}");
+                FieldAccess(owner, builder, handler), CoerceTo(value, valueType, CppTypes.Of(valueType)),
+                alignment.Expr, Cast(argFormat, "Dn2CppString*"), FieldAccess(owner, provider, handler)
+            };
+            Emit($"{DirectCall(body, args)};");
             return;
         }
 
@@ -2586,58 +2561,24 @@ internal sealed partial class MethodCompiler
         TaintIfCanonAnyValue(t, "join");
     }
 
-    /// <summary>AppendJoin updates its receiver before Current/ToString/Dispose can
-    /// throw. Lists enumerate through their version-checked cursor.</summary>
-    private void EmitAppendJoin(TypeDesc elem, StackEntry values, StackEntry separator, StackEntry receiver)
+    private void EmitArrayAppendJoin(TypeDesc elem, StackEntry values, StackEntry separator, StackEntry receiver)
     {
-        RequireSequenceFormatter(elem);
         string sb = AppendJoinReceiver(receiver);
-        string src = NewTemp(values.CppType);
-        Emit($"{src} = {Cast(values, values.CppType)};");
-        Emit($"if ({src} == nullptr) dn2cpp_throw_argument_null_param(\"values\");");
+        string array = NewTemp(ArrayCppPtr(elem));
+        Emit($"{array} = {Cast(values, ArrayCppPtr(elem))};");
+        Emit($"if ({array} == nullptr) dn2cpp_throw_argument_null_param(\"values\");");
         if (!values.KnownNull)
         {
-            values = values with { Expr = src };
             string sep = AppendJoinSeparator(separator);
-            if (!CanFormatElement(elem)
-                || (!values.CppType.StartsWith("Dn2CppArray") && _c.EnumerationDispatch(elem) is null))
-                throw new NotSupportedException($"{Method.DeclaringClass.FullName}.{Method.Name}: AppendJoin<{elem}> element type is not supported");
-            if (values.CppType.StartsWith("Dn2CppArray"))
-                EmitArrayAppendJoin(values, elem, sb, sep);
-            else if (MayBeArray(values))
-            {
-                Emit($"if ((((Dn2CppObject*){src})->type->flags & DN2CPP_TF_ARRAY) != 0) {{");
-                EmitArrayAppendJoin(values, elem, sb, sep);
-                Emit("} else {");
-                EmitEnumerationToSb(values, elem, sep, sb);
-                Emit("}");
-            }
-            else
-                EmitEnumerationToSb(values, elem, sep, sb);
+            string index = NewTemp("int32_t");
+            string current = NewTemp(CppTypes.Of(elem));
+            Emit($"for ({index} = 0; {index} < {array}->length; ++{index}) {{");
+            Emit($"    if ({index} != 0) dn2cpp_sb_append_str({sb}, {sep});");
+            Emit($"    {current} = {ArrayElemLoad(elem, array, index)};");
+            Emit($"    dn2cpp_sb_append_str({sb}, {FormatElement(elem, current)});");
+            Emit("}");
         }
         Push(StackKind.Ref, "Dn2CppStringBuilder*", sb);
-    }
-
-    private string BuilderHoleSpanFormattable(TypeDesc t, StackEntry value)
-    {
-        var itf = _c.FindClassByFullName("System.ISpanFormattable")
-            ?? throw new NotSupportedException("StringBuilder interpolation requires System.ISpanFormattable");
-        if (CppTypes.KindOf(t) == StackKind.Ref)
-        {
-            string ti = TypeInfoExpr(new TypeDesc { Kind = TypeKind.Class, Class = itf })
-                ?? throw new InvalidOperationException("ISpanFormattable has no type identity");
-            return $"dn2cpp_isinst({Cast(value, "Dn2CppObject*")}, {ti}) != nullptr";
-        }
-        if (NullableLayout(t) is (var underlying, _, _))
-            t = underlying;
-        TaintIfCanonical(t, "builder-span-formatter");
-        var cls = t.Class ?? (t.Kind == TypeKind.Primitive
-            ? _c.FindClassByFullName("System." + t.Primitive)
-            : null);
-        if (cls is null)
-            return "false";
-        _c.EnsureCompleted(cls);
-        return _c.ImplementsInterface(cls, itf) ? "true" : "false";
     }
 
     private string AppendJoinReceiver(StackEntry receiver)
@@ -2656,19 +2597,6 @@ internal sealed partial class MethodCompiler
         string sep = NewTemp("Dn2CppString*");
         Emit($"{sep} = dn2cpp_char_to_string((char16_t)({separator.Expr}));");
         return sep;
-    }
-
-    private void EmitArrayAppendJoin(StackEntry values, TypeDesc elem, string sb, string sep)
-    {
-        string array = NewTemp(ArrayCppPtr(elem));
-        Emit($"{array} = {Cast(values, ArrayCppPtr(elem))};");
-        string index = NewTemp("int32_t");
-        string current = NewTemp(CppTypes.Of(elem));
-        Emit($"for ({index} = 0; {index} < {array}->length; ++{index}) {{");
-        Emit($"    if ({index} != 0) dn2cpp_sb_append_str({sb}, {sep});");
-        Emit($"    {current} = {ArrayElemLoad(elem, array, index)};");
-        Emit($"    dn2cpp_sb_append_str({sb}, {FormatElement(elem, current)});");
-        Emit("}");
     }
 
 }

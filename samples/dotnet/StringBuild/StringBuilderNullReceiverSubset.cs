@@ -211,14 +211,28 @@ internal static class Program
         }
     }
 
-    private sealed class SpanValue : ISpanFormattable
+    internal static void RunReentrantFormatter()
+    {
+        var builder = new StringBuilder(4).Append('a');
+        builder.AppendLine(null, $"{new SpanValue(builder)}");
+        Console.WriteLine("reentrant formatting=" + builder.ToString().Replace("\0", "\\0").Replace(Environment.NewLine, "|"));
+    }
+
+    private sealed class SpanValue(StringBuilder builder = null) : ISpanFormattable
     {
         public override string ToString() => throw new InvalidOperationException();
         public string ToString(string format, IFormatProvider provider) => throw new InvalidOperationException();
         public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider provider)
         {
-            charsWritten = 0;
-            throw new InvalidOperationException();
+            if (builder is null)
+            {
+                charsWritten = 0;
+                throw new InvalidOperationException();
+            }
+            builder.Append('z', 4);
+            destination[0] = 'X';
+            charsWritten = 1;
+            return true;
         }
     }
 

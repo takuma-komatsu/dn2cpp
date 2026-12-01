@@ -651,6 +651,7 @@ internal sealed partial class MethodCompiler
             // Retained mapped bodies use the callable declaration's receiver ABI,
             // not an emitted managed struct layout.
             string receiverType = CoreIntrinsics.IsScalarNumericLeaf(callee)
+                || callee.DeclaringClass.FullName == "System.Text.StringBuilder"
                 || CoreIntrinsics.IsTaskFactoryApmBody(callee)
                 || CoreIntrinsics.IsTaskLifecycle(callee)
                 || CoreIntrinsics.IsDateTimeCultureManagedBody(callee)
@@ -1474,38 +1475,44 @@ internal sealed partial class MethodCompiler
                 ? _reader.GetMemberReference((MemberReferenceHandle)handle)
                     .DecodeMethodSignature(_c.SigProvider, _method.Context).ParameterTypes
                 : ResolveMethodDef((MethodDefinitionHandle)handle).Signature.ParameterTypes;
-            // Capacity is.NET's initial buffer size, which a P/Invoke StringBuilder
-            // passes as the native buffer length, so seed it precisely:
-            // new=16, new(int n)=n, new(string)=max(16,len), new(string,int)=that cap.
-            if (sbParams is [{ IsString: true }])
+            if (sbParams.Length == 0)
+            {
+                Push(StackKind.Ref, "Dn2CppStringBuilder*", "dn2cpp_sb_new()");
+            }
+            else if (sbParams is [{ IsString: true }])
             {
                 string s = Cast(Pop(), "Dn2CppString*");
                 Push(StackKind.Ref, "Dn2CppStringBuilder*", $"dn2cpp_sb_new_str({s})");
             }
-            else if (sbParams is [{ IsString: true }, _])
+            else if (sbParams is [{ IsString: true }, { Primitive: PrimitiveTypeCode.Int32 }])
             {
                 // new(string value, int capacity)
                 string cap = Cast(Pop(), "int32_t");
                 string s = Cast(Pop(), "Dn2CppString*");
                 Push(StackKind.Ref, "Dn2CppStringBuilder*", $"dn2cpp_sb_new_str_cap({s}, {cap})");
             }
-            else if (sbParams.Length >= 1 && !sbParams[0].IsString)
+            else if (sbParams is [{ IsString: true }, _, _, _])
             {
-                // new(int capacity) / new(int capacity, int maxCapacity) — maxCapacity
-                // is ignored (the buffer grows as needed; it caps nothing here).
-                for (int i = sbParams.Length - 1; i >= 1; i--)
-                    Pop();
+                string cap = Cast(Pop(), "int32_t");
+                string length = Cast(Pop(), "int32_t");
+                string start = Cast(Pop(), "int32_t");
+                string value = Cast(Pop(), "Dn2CppString*");
+                Push(StackKind.Ref, "Dn2CppStringBuilder*", $"dn2cpp_sb_new_str_range({value}, {start}, {length}, {cap})");
+            }
+            else if (sbParams is [{ Primitive: PrimitiveTypeCode.Int32 }])
+            {
                 string cap = Cast(Pop(), "int32_t");
                 Push(StackKind.Ref, "Dn2CppStringBuilder*", $"dn2cpp_sb_new_cap({cap})");
             }
+            else if (sbParams is [{ Primitive: PrimitiveTypeCode.Int32 }, { Primitive: PrimitiveTypeCode.Int32 }])
+            {
+                string max = Cast(Pop(), "int32_t");
+                string cap = Cast(Pop(), "int32_t");
+                Push(StackKind.Ref, "Dn2CppStringBuilder*", $"dn2cpp_sb_new_bounded({cap}, {max})");
+            }
             else
             {
-                // new — and the rare substring overload new(string, int, int, int),
-                // whose start/length slice is a carve-out (lowers to an empty
-                // builder, like the parameterless form).
-                for (int i = 0; i < sbParams.Length; i++)
-                    Pop();
-                Push(StackKind.Ref, "Dn2CppStringBuilder*", "dn2cpp_sb_new()");
+                throw new NotSupportedException("Unsupported StringBuilder constructor");
             }
             return;
         }
@@ -1704,30 +1711,6 @@ internal sealed partial class MethodCompiler
             var literalLength = Pop();
             Push(StackKind.Struct, "Dn2CppISB",
                 $"dn2cpp_isb_new({literalLength.Expr}, {formattedCount.Expr})");
-            return;
-        }
-        // new StringBuilder.AppendInterpolatedStringHandler(int literalLength,
-        // int formattedCount, StringBuilder sb [, IFormatProvider]) — the value-type
-        // newobj form (the common `ldloca + call.ctor` form is handled in EmitIntrinsic).
-        // The handler is modeled as the underlying StringBuilder pointer, so the value it
-        // pushes IS the builder; the counts/provider are advisory. BOTH names must be
-        // matched or the widened token-kind gate is dead: NewobjTypeName answers the bare
-        // nested name for the MemberRef mouth (its TypeRef carries no namespace) and the
-        // enclosing-qualified nested dispatch name for the MethodDef mouth. The handler is
-        // intrinsic-mapped by the NESTED key ("System.Text.StringBuilder",
-        // "AppendInterpolatedStringHandler"), so the cut that obliges the route is
-        // Compilation.Reach's IntrinsicCppName guard, not the s_intrinsicTypes name table.
-        if (NewobjTypeName(handle) is "AppendInterpolatedStringHandler"
-                or "System.Text.StringBuilder+AppendInterpolatedStringHandler"
-            && handle.Kind is HandleKind.MemberReference or HandleKind.MethodDefinition)
-        {
-            var hsig = DecodeCtorSignature(handle);
-            for (int i = hsig.ParameterTypes.Length - 1; i >= 3; i--)
-                Pop(); // provider
-            string sbArg = Cast(Pop(), "Dn2CppStringBuilder*"); // the StringBuilder
-            Pop(); // formattedCount
-            Pop(); // literalLength
-            Push(StackKind.Struct, "Dn2CppStringBuilder*", sbArg);
             return;
         }
         // new object — a bare allocation (commonly a `lock` sentinel). Object is

@@ -10,12 +10,13 @@
 # CopyTo preserves destination-first fault fields and unchecked room arithmetic.
 # StringBuilder.Remove and Replace preserve named faults and validation order.
 # StringBuilder.Length, EnsureCapacity and indexer preserve distinct fault fields.
-# StringBuilder.Insert preserves named index/count faults and count-first validation.
+# StringBuilder.Insert preserves named index/count faults, count-first validation and end insertion capacity.
 # Array Insert validates its index before the slice; Append validates slice signs first.
 # StringBuilder range Append preserves value faults and zero-count shortcuts.
 # Former gates: string-format, stringbuilder, stringbuilder-edit.
 # String.Format preserves argument precedence and reports argument-list index faults.
 # Composite formatting consumes managed number providers only for numeric specifiers.
+# StringBuilder covers buffer transfers, rune edits, and provider-aware interpolation and composite formatting.
 source "$(dirname "$0")/_common.sh"
 source "$(dirname "$0")/_headerless-reference-identity.sh"
 DN2CPP_GATE_EXTRA_INPUTS="${DN2CPP_GATE_EXTRA_INPUTS:-} gates/_headerless-reference-identity.sh"
@@ -249,6 +250,23 @@ gate_extra_asserts() {
     done
 
     headerless_format_provider_asserts "$out"
+
+    gate_capture_ok "$out/before-builder-public-overloads" run_bounded dotnet "$_CG_APP" before-builder-public-overloads
+    gate_output prefix "$native" "$out/before-builder-public-overloads.stdout" \
+        --before '== StringBuilder public overloads ==' --policy crlf
+    gate_output witness "$native" 'span edits=abIQpq-/.IQp.' 'moved=ab/4/5 source=0/0/5' \
+        'rune access=128578/False/0' 'enumerated runes=/128578/89/65533' 'value join=|1.5|v1::' \
+        'reentrant formatting=aXzzz\0|' 'provider line=[  1,5]|True' 'builder formats=1,5/43/765/21/21' \
+        'custom line=>!  2:null| bc|' 'partial composite=>[2:x]' \
+        'StringBuilder public overloads end' --count 1 --policy crlf
+
+    gate_output select "$out/oracle.stdout" "$out/before-end-insertion.stdout" \
+        --through 'StringBuilder public overloads end' --policy crlf
+    gate_output prefix "$native" "$out/before-end-insertion.stdout" \
+        --before '== StringBuilder end insertion capacity ==' --policy crlf
+    gate_output witness "$native" 'initial capacity 32: 33/64 -> 34/64' 'initial capacity 64: 33/64 -> 34/65' \
+        'bounded append after insert: ArgumentOutOfRangeException' 'bounded length/capacity=34/64' \
+        'full remove after insert: length=0 capacity=16 allocated=0' --count 1 --policy crlf
 }
 
 corelib_diff_gate StringBuild

@@ -14,6 +14,48 @@ namespace CompositeFormatSubset
     // different message (its TYPE does match, and is asserted below).
     internal static class Program
     {
+        private sealed class BuilderFormatter : IFormatProvider, ICustomFormatter
+        {
+            internal StringBuilder Builder { get; } = new StringBuilder(">");
+
+            public object GetFormat(Type type) => type == typeof(ICustomFormatter) ? this : null;
+
+            public string Format(string format, object arg, IFormatProvider provider)
+            {
+                if (format == "fail")
+                    throw new FormatException();
+                return Builder.Length + ":" + (arg ?? "null");
+            }
+        }
+
+        internal static void RunBuilderFormats()
+        {
+            var french = CultureInfo.GetCultureInfo("fr-FR");
+            var line = new StringBuilder();
+            bool same = ReferenceEquals(line, line.AppendLine(french, $"[{1.5,5:F1}]"));
+            Console.WriteLine("provider line=" + line.ToString().Replace(Environment.NewLine, "|") + same);
+
+            var formatted = new StringBuilder();
+            var pair = CompositeFormat.Parse("/{1}{0}");
+            var numbers = new object[] { 1, 2 };
+            formatted.AppendFormat(french, CompositeFormat.Parse("{0:F1}"), 1.5)
+                .AppendFormat(null, pair, 3, 4)
+                .AppendFormat(null, CompositeFormat.Parse("/{2}{1}{0}"), 5, 6, 7)
+                .AppendFormat(null, pair, numbers)
+                .AppendFormat(null, pair, (ReadOnlySpan<object>)numbers);
+            try { formatted.AppendFormat(null, pair, 1); }
+            catch (FormatException) { Console.WriteLine("builder formats=" + formatted.ToString()); }
+
+            var formatter = new BuilderFormatter();
+            var observed = formatter.Builder;
+            observed.AppendLine(formatter, $"!{(object)null,8:X}|{"abc".AsSpan(1),3}");
+            Console.WriteLine("custom line=" + observed.ToString().Replace(Environment.NewLine, "|"));
+            observed.Clear().Append('>');
+            try { observed.AppendFormat(formatter, CompositeFormat.Parse("[{0}]{1:fail}"), "x", "y"); }
+            catch (FormatException) { Console.WriteLine("partial composite=" + observed.ToString()); }
+            Console.WriteLine("StringBuilder public overloads end");
+        }
+
         internal static void Run()
         {
             // The same template parsed once, formatted many ways.
