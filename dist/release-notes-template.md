@@ -6,10 +6,10 @@
 
 ## 前回リリース（@@PREV_VERSION@@）からの変更
 
-- **Medium のストリッピングで GodotSharp の未使用メンバーを削減**し、C# ゲームの出力サイズを抑えます。Low と High の設定は変更していません。
-- **Web エクスポート時の Wasm 最適化レベル**をプリセットから選択できます。
+- **.NET 11 の `StringBuilder` 公開 API に対応**しました。補間文字列、複合書式、`Rune`、ジェネリックな `AppendJoin` などをサポートします。
+- `Insert` 後の `Capacity` と、容量制限付きの `Append` の挙動を .NET に合わせました。
 
-全コミットは <https://github.com/takuma-komatsu/dn2cpp/compare/e8acbfdf8e326b54b008b150a33ac23064cae67d...@@DOCS_REF@@> を参照してください。
+全コミットは <https://github.com/takuma-komatsu/dn2cpp/compare/e5ba7fa595072b3a24a990744dee4c43cde6dd2e...@@DOCS_REF@@> を参照してください。
 
 ## ダウンロード
 
