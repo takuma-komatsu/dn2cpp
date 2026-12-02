@@ -234,6 +234,13 @@ internal enum InterceptEmitArm
     /// descriptor funnels, so this arm has no case in either and routing a row
     /// through one hits its throwing default.</para></summary>
     GenericIntrinsic,
+    /// <summary>A SIMD vector min/max whose only callers are accelerated paths left
+    /// dead by the folded <c>IsHardwareAccelerated</c> —
+    /// <c>MethodCompiler.EmitZeroVectorFold</c> yields a zero vector.
+    ///
+    /// <para>DOCUMENTARY: a direct call reaches it from <c>EmitManagedCall</c> after
+    /// the MethodSpecification mouth resolves the token.</para></summary>
+    ZeroVectorFold,
     /// <summary>An integer primitive's TryFormat reached through a constrained or
     /// boxed dispatch — <c>MethodCompiler.TryEmitValueConstrained</c>, which routes
     /// it back to the concrete integer type's <c>EmitIntrinsic</c> TryFormat case.
@@ -3732,11 +3739,9 @@ internal static partial class CoreIntrinsics
 
     // ---- MethodSpecification-arm rows ----
     //
-    // The rows below are the member sets BOTH MethodSpec chains ask. Three member sets
+    // The rows below are the member sets BOTH MethodSpec chains ask. Two member sets
     // are deliberately NOT rows, because their two sides are asymmetric — each stays
     // written out at its call site naming its counterpart:
-    //   * VectorMath.Min/Max            — reach-only cut; the route is EmitManagedCall's
-    //                                     dead-zero-vector fold, not TranslateGenericIntrinsic.
     //   * MemoryMarshal span helpers    — emit-only route; the cut rides IsIntrinsicType.
     //   * CustomAttributeExtensions
     //       .GetCustomAttributes        — emit-only route (route-without-cut = bloat, never
@@ -3861,6 +3866,14 @@ internal static partial class CoreIntrinsics
         extra: static (dt, n) =>
             n == "CreateTruncating" && dt is "System.Int128" or "System.UInt128");
 
+    /// <summary>VectorMath.Min/Max over a SIMD vector. Its body dispatches the
+    /// ISimdVector comparison InternalCalls of the SIMD carve-out, so the call is cut
+    /// and folded to a zero vector after the MethodSpecification mouth resolves it.</summary>
+    public static readonly NameKeyedIntercept MsVectorMathMinMax = new(
+        InterceptCutKind.Cut, InterceptEmitArm.ZeroVectorFold,
+        typeGate: "System.Runtime.Intrinsics.VectorMath",
+        extra: static (_, n) => n is "Min" or "Max");
+
     /// <summary>Every MethodSpecification-arm row — a REGISTRY, not a chain: order
     /// carries no meaning, each asker references the rows it needs at its own chain
     /// position (same contract as <see cref="MethodDefIntercepts"/>).</summary>
@@ -3876,6 +3889,7 @@ internal static partial class CoreIntrinsics
         MsEnumTryFormatUnconstrained,
         MsCreateConversion,
         MsInt128CreateConversion,
+        MsVectorMathMinMax,
     ];
 
     // ---- The constrained/virtual asker pair ----
