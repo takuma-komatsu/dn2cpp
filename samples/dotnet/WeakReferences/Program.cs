@@ -11,6 +11,8 @@ namespace WeakReferences
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
             CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
 
+            if (args.Length > 0 && GcArraySettingsSubset.Checks.TryRun(args[0]))
+                return;
             if (args.Length > 0 && args[0] == "local-call")
             {
                 LocalCallArgumentSubset.Program.__GateEntry();

@@ -1478,6 +1478,33 @@ internal sealed partial class MethodCompiler
     /// </list></summary>
     private bool TryEmitGcMemmoveMarshalPrimitive(MethodInfo callee)
     {
+        if (CoreIntrinsics.IsCoreClrGcSettingsLeaf(callee))
+        {
+            // These are fixed compatibility values, not controls for Boehm's
+            // independently configured collection mode. Only idempotent writes succeed.
+            const string batch = "0";
+            const string defaultLoh = "1";
+            switch (callee.Name)
+            {
+                case "get_IsServerGC":
+                    Push(StackKind.I4, "bool", "false");
+                    return true;
+                case "GetGCLatencyMode":
+                    Push(StackKind.I4, "int32_t", batch);
+                    return true;
+                case "SetGCLatencyMode":
+                    Emit($"if ({Cast(Pop(), "int32_t")} != {batch}) dn2cpp_throw_platform_not_supported(\"System.Runtime.GCSettings.LatencyMode: Boehm does not support changing latency mode.\");");
+                    Push(StackKind.I4, "int32_t", "0"); // SetLatencyModeStatus.Succeeded
+                    return true;
+                case "GetLOHCompactionMode":
+                    Push(StackKind.I4, "int32_t", defaultLoh);
+                    return true;
+                case "SetLOHCompactionMode":
+                    Emit($"if ({Cast(Pop(), "int32_t")} != {defaultLoh}) dn2cpp_throw_platform_not_supported(\"System.Runtime.GCSettings.LargeObjectHeapCompactionMode: Boehm does not compact objects.\");");
+                    return true;
+            }
+        }
+
         switch (callee.DeclaringClass.FullName, callee.Name)
         {
             case ("System.GC", "RunFinalizers") when CoreIntrinsics.IsCoreClrFinalizerWorker(callee):

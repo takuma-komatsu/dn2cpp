@@ -65,6 +65,7 @@
 # Runtime argument messages keep earlier generated operands live across later allocations.
 # IL locals survive collection after LLVM folds them into pending wasm operands.
 source "$(dirname "$0")/_common.sh"
+source "$(dirname "$0")/_gc-array-settings.sh"
 
 case "${DN2CPP_WASM_CONSOLE_FULL:-0}" in
     0|1) DN2CPP_WASM_CONSOLE_FULL=${DN2CPP_WASM_CONSOLE_FULL:-0} ;;
@@ -118,6 +119,11 @@ gate_output witness "$_CG_OUT/argument-roots.stdout" '== Collected runtime argum
     'Collected runtime argument operands end' --count 1 --policy crlf
 wasm_console_diff_gate NestedFinallySubset
 wasm_console_diff_gate WeakReferences
+if [ "$DN2CPP_WASM_CONSOLE_FULL" = 1 ]; then
+    gc_array_settings_asserts "$_CG_OUT" "$_CG_APP" node "$_CG_OUT/WeakReferences.js" || return 1
+else
+    gc_array_settings_asserts "$_CG_OUT" "$_CG_APP" node "$_CG_OUT/WasmConsole.js" WeakReferences || return 1
+fi
 DN2CPP_BEFORE_LOCAL_CALL=1 gate_capture_ok "$_CG_OUT/before-local" run_bounded "${_WC_ORACLE[@]}"
 gate_capture_ok "$_CG_OUT/local-oracle" run_bounded "${_WC_ORACLE[@]}" local-call
 # Earlier stress sections can leave conservative roots even when spilling is broken.

@@ -176,11 +176,11 @@ internal sealed partial class MethodCompiler
             && TryUnsafeIntrinsic(name, methodArgs))
             return;
 
-        // GC.AllocateUninitializedArray<T>(int length [, bool pinned]) -> new T[length].
+        // Both GC array APIs can use ordinary SZ arrays in a non-moving collector.
         // The trailing `pinned` flag (when present) is ignored — dn2cpp's GC arrays are
         // already stable. The result is zero-initialized, which is a valid "uninitialized"
         // array; only the fill optimization is dropped.
-        if (declType == "System.GC" && name == "AllocateUninitializedArray")
+        if (CoreIntrinsics.MsGcAllocateArray.Matches(declType, name))
         {
             var csig = MethodSpecSig(msh, methodArgs);
             if (csig.ParameterTypes.Length == 2)

@@ -968,7 +968,7 @@ for label, extra, status in (("ok", {}, 0), ("failure", {"FAKE_PREPARE_FAIL": "1
 selfhost = source("selfhost-prim-subset").replace(
     'source "$(dirname "$0")/_delegate-callable-bodies.sh"',
     (GATES / "_delegate-callable-bodies.sh").read_text(encoding="utf-8"), 1)
-for helper in ("_gc-collector-contracts.sh", "_gen2-gate.sh"):
+for helper in ("_gc-collector-contracts.sh", "_gc-array-settings.sh", "_gen2-gate.sh"):
     selfhost = selfhost.replace('source "$(dirname "$0")/' + helper + '"',
                                 (GATES / helper).read_text(encoding="utf-8"), 1)
 signature_helper = (GATES / "_delegate-signatures.sh").read_text(encoding="utf-8")
@@ -1141,6 +1141,12 @@ gate_capture() {
             if [ "${FAKE_RUNTIME_TAINT:-}" != tail ] || [[ "$prefix" != */native ]]; then
                 printf '%s\n' 'Known constant public searches end' >> "$prefix.stdout"
             fi ;;
+        */gc-array-oracle|*/gc-array-native)
+            printf '%s\n' 'gc-array:False:OverflowException' 'gc-array:True:OverflowException' \
+                'gc-latency-invalid:value' 'gc-loh-invalid:value' 'GC array and setting validation end' > "$prefix.stdout" ;;
+        */gc-settings-native)
+            printf '%s\n' 'gc-latency-change:PlatformNotSupportedException' 'gc-loh-compact:PlatformNotSupportedException' \
+                'GC settings Boehm contract end' > "$prefix.stdout" ;;
         */gc-prefix) primitive_stdout > "$prefix.stdout" ;;
         */runtime-prefix) gc_stdout > "$prefix.stdout" ;;
         */buffer-fixture)
@@ -1384,6 +1390,9 @@ for label, extra, expected in (
     check(sum(" delegate-callable before-virtual-delegates" in line for line in captures) == 2, captures)
     check("COMMIT" in calls and any(" --delegate-signatures " in line for line in captures), calls)
     check(any(line.endswith(f"{target}/SelfHostPrimSubset gc-native-boundary") for line in captures), captures)
+    check(any(line.endswith(f"{target}/app/SelfHostPrimSubset.dll gc-array") for line in captures), captures)
+    check(any(line.endswith(f"{target}/SelfHostPrimSubset gc-array") for line in captures), captures)
+    check(any(line.endswith(f"{target}/SelfHostPrimSubset gc-settings-native") for line in captures), captures)
     check(any(line.endswith(f"{target}/app/SelfHostPrimSubset.dll before-gc-contracts") for line in captures), captures)
     check(any("--buffer-reference-moves " in line and f"{target}/app/SelfHostPrimSubset.dll " in line
               for line in captures), captures)
@@ -1467,6 +1476,8 @@ for label, extra in (
         ("gen2-register-emit", {"FAKE_EMIT_FAIL": "/patch-register"}),
         ("gen2-stack-emit", {"FAKE_EMIT_FAIL": "/patch-stack"}),
         ("gen2-codec-bytes", {"FAKE_ASSERT_FAIL": "/native-register.stdout artifacts/"}),
+        ("gc-array-parity", {"FAKE_GC_TAINT": "/gc-array-native"}),
+        ("gc-settings-boundary", {"FAKE_GC_TAINT": "/gc-settings-native"}),
         ("gen2-codec-status", {"FAKE_ASSERT_FAIL": "/native-register.status"}),
         ("gen2-minimal-emit", {"FAKE_EMIT_FAIL": "/minimal"}),
         ("gen2-minimal-bit", {"FAKE_MINIMAL_FAIL": "bit"}),

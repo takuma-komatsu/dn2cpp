@@ -12,6 +12,8 @@ internal static class Program
     {
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
+        if (args.Length > 0 && GcArraySettingsSubset.Checks.TryRun(args[0]))
+            return;
         if (args.Length > 0 && (args[0] == "runtime-type-routes" || args[0] == "native-boundary"))
         {
             RuntimeTypeIsPointerSubset.IsPointerChecks.RunArtifact(args);

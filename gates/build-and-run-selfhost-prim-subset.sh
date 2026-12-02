@@ -87,6 +87,7 @@ source "$(dirname "$0")/_common.sh"
 prepare_cli
 source "$(dirname "$0")/_delegate-callable-bodies.sh"
 source "$(dirname "$0")/_gc-collector-contracts.sh"
+source "$(dirname "$0")/_gc-array-settings.sh"
 source "$(dirname "$0")/_gen2-gate.sh"
 DN2CPP_GATE_EXTRA_INPUTS="$DN2CPP_GATE_EXTRA_INPUTS gates/fixtures/ldftn-local/RuntimeTypeIsPointerFixture.cs gates/fixtures/ldftn-local/RuntimeFieldHandleFixture.cs"
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|runtime-type-routes:aggregate,public-wrapper-oracle,fieldhandle-boundary"
@@ -136,6 +137,7 @@ gate_extra_asserts() {
     delegate_callable_asserts "$out"
     delegate_callable_retained_only "$out"
     gc_collector_asserts "$out"
+    gc_array_settings_asserts "$out" "$_CG_APP" "$out/SelfHostPrimSubset$EXE_EXT" || return 1
     gen2_retained_boundary_gate "$out/gen2-retained"
     # Private call, calli, virtual, address and reflection routes share this
     # image, but run separately so the ordinary transcript is unchanged.
