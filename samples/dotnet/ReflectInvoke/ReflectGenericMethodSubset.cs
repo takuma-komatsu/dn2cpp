@@ -1385,4 +1385,36 @@ namespace ReflectInvoke
                 + " invoke=" + ReferenceEquals(closed.Invoke(null, new[] { value }), value));
         }
     }
+
+    // Outside ReflectGenericMethodSubset: ReflectInvoke's metadata orders this namespace
+    // after the methods whose tokens its transcript prints.
+    static class InitializerWitness { internal static bool Ran; }
+
+    class InitializedHolder<T> : ConstraintRoot
+    {
+        static InitializedHolder() { InitializerWitness.Ran = true; }
+    }
+
+    class InitializerConstraintOwner<T> where T : ConstraintRoot
+    {
+        public static void Initialized<U>() where U : InitializedHolder<int> { }
+        public static void RuntimeInitialized<U>() where U : EqualityComparer<ConstraintRoot> { }
+    }
+
+    // An image without this instantiation's initializer refuses rather than skips it;
+    // the runtime owns an intrinsic instantiation's statics.
+    internal static class ConstraintInitializers
+    {
+        internal static void Run()
+        {
+            Type initialized = typeof(InitializerConstraintOwner<ConstraintRoot>).GetMethod("Initialized")!.GetGenericArguments()[0].GetGenericParameterConstraints()[0];
+            Type runtimeInitialized = typeof(InitializerConstraintOwner<ConstraintRoot>).GetMethod("RuntimeInitialized")!.GetGenericArguments()[0].GetGenericParameterConstraints()[0];
+            bool refused = false, runtimeRefused = false;
+            try { RuntimeHelpers.RunClassConstructor(initialized.TypeHandle); }
+            catch (PlatformNotSupportedException) { refused = true; }
+            try { RuntimeHelpers.RunClassConstructor(runtimeInitialized.TypeHandle); }
+            catch (PlatformNotSupportedException) { runtimeRefused = true; }
+            Console.WriteLine("constraint closed initializer: " + (InitializerWitness.Ran != refused) + "/" + !runtimeRefused);
+        }
+    }
 }

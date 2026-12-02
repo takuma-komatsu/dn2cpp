@@ -1197,6 +1197,13 @@ internal sealed partial class MethodCompiler
             Push(CppTypes.KindOf(result), type, unused);
             return;
         }
+        if (CoreIntrinsics.IsCoreClrJitCounter(callee))
+        {
+            // Ahead-of-time compilation performs no JIT work in this process or thread.
+            Pop();
+            Push(StackKind.I8, "int64_t", "0LL");
+            return;
+        }
         if (CoreIntrinsics.IsCoreClrMethodDescQuery(callee))
         {
             for (int i = 0; i < callee.Signature.ParameterTypes.Length; i++) Pop();

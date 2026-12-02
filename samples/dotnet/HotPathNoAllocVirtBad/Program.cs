@@ -87,6 +87,9 @@ namespace HotPathNoAllocVirtBad
         [HotPath(NoAlloc = true)]
         private static bool EqualAssemblies(Assembly left, Assembly right) => left == right;
 
+        [HotPath(NoAlloc = true)]
+        private static void RunInitializer(RuntimeTypeHandle type) => RuntimeHelpers.RunClassConstructor(type);
+
         private static void Main(string[] args)
         {
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
@@ -99,6 +102,7 @@ namespace HotPathNoAllocVirtBad
             Console.WriteLine(SearchLast(new object[] { new Key() }, new Key()));
             var assembly = (AllocatingAssembly)RuntimeHelpers.GetUninitializedObject(typeof(AllocatingAssembly));
             Console.WriteLine(EqualAssemblies(assembly, typeof(Program).Assembly));
+            RunInitializer(typeof(Key).TypeHandle);
         }
     }
 }

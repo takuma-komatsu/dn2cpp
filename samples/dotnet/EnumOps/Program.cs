@@ -53,6 +53,7 @@ namespace EnumOps
                 return;
             EnumLookupSubset.ValueLookup.Run();
             EnumSpanFormatSubset.Program.RunFormatDelegate();
+            EnumCctorRuntimeTypeSubset.Program.RunRuntimeHandles();
         }
     }
 }

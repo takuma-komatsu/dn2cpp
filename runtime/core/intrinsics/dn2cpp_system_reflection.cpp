@@ -5256,6 +5256,30 @@ void dn2cpp_throw_target_invocation(Dn2CppObject* inner)
         kDn2CppUnretainedMember, "method", name);
 }
 
+void dn2cpp_run_class_constructor(const Dn2CppTypeInfo* ti)
+{
+    if (ti == nullptr)
+        dn2cpp_throw_argument_param(DN2CPP_SR_HANDLE_NOT_INITIALIZED, "type");
+    if (dn2cpp_type_contains_generic_parameters(ti))
+        return;
+    const auto reflection = ti->reflection();
+    if (reflection.ensureInitializer != nullptr)
+    {
+        dn2cpp_run_initializer(reflection.ensureInitializer);
+        return;
+    }
+    // Runtime-owned statics and trimmed member tables never decide this.
+    if ((reflection.activation & DN2CPP_TA_UNRETAINED_CCTOR) == 0)
+        return;
+    if (reflection.initializer != nullptr)
+        dn2cpp_throw_invoke_unavailable(reflection.initializer, ti);
+    const std::string subject = dn2cpp_unretained_subject(ti, ".cctor");
+    // A runtime or metadata-only instantiation has no initializer of its own.
+    if ((ti->flags & (DN2CPP_TF_RUNTIME_SYNTH | DN2CPP_TF_RUNTIME_TEMPLATE)) != 0 || dn2cpp_type_metadata_only(ti))
+        dn2cpp_throw_unretained(ti, subject, kDn2CppUnretainedClosedGeneric, nullptr, nullptr);
+    dn2cpp_throw_unretained(ti, subject, kDn2CppUnretainedMember, "method", ".cctor");
+}
+
 // A constructor binding found no row, but `ti` declares a constructor the image omits
 // a row for (DN2CPP_TA_OMITTED_*): the binder cannot tell .NET's MissingMethodException
 // from a constructor it was not given. A runtime instantiation's code is whatever its

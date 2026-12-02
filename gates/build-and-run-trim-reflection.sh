@@ -4,6 +4,8 @@
 # identities can select each allocated receiver's override, so their owners keep
 # metadata. The isolated driver reads the same library types without those
 # identities and pins the stripped reads and exact/generic-definition roots.
+# A stripped type without an initializer still answers RunClassConstructor, and
+# System.Enum's runtime handle refuses it when the image compiles no Enum initializer.
 # Keep original IL metadata while comparing the native reflection policies.
 # ILDiet with --trim-reflection is covered by build-and-run-preserve-control.sh.
 # A recognized lookup keeps its owner's metadata without a root; an unrecognized lookup
@@ -396,7 +398,8 @@ for mode in $strip_modes; do
     gate_capture_ok "${strip_native%.stdout}" run_bounded "$OUT/StrippedMembersOnly$EXE_EXT"
     gate_output view "$strip_native" "$strip_native.records" --policy crlf
     for line in '== isolated stripped member metadata ==' 'direct interface=42/lib' \
-        'isolated stripped member metadata end'; do
+        'isolated stripped member metadata end' \
+        'gadget class constructor -> ran' 'enum base class constructor -> matches runtime=True'; do
         gate_output witness "$strip_native" "$line" --count 1 --policy crlf \
             || { echo "FAIL: isolated member metadata witness: $mode/$line" >&2; exit 1; }
     done

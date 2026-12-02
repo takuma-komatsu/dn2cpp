@@ -654,6 +654,7 @@ internal static partial class CoreIntrinsics
             || IsCoreClrGcSettingsLeaf(mi)
             || IsCoreClrIntroducedMethodEnumeration(mi)
             || IsCoreClrMethodDescQuery(mi)
+            || IsCoreClrJitCounter(mi)
             || IsRuntimeConstructorInvokerMember(mi)
             || IsCoreClrFieldDescOperation(mi)
             || IsCoreClrCanonicalTypeComparison(mi)
@@ -3044,6 +3045,22 @@ internal static partial class CoreIntrinsics
                     Module.AssemblyName: "System.Private.CoreLib" } } };
     }
 
+    internal static bool IsCoreClrJitCounter(MethodInfo method)
+    {
+        if (method.DeclaringClass.FullName != "System.Runtime.JitInfo"
+            || method.DeclaringClass.Module.AssemblyName != "System.Private.CoreLib"
+            || method.Name is not ("GetCompiledMethodCount" or "GetCompiledILBytes" or "GetCompilationTimeInTicks")
+            || !(method.Name == "GetCompilationTimeInTicks" ? method.IsPrivate : method.IsPublic)
+            || !method.IsStatic || method.Rva != 0 || method.Handle.IsNil
+            || (method.ImplAttributes & System.Reflection.MethodImplAttributes.InternalCall) == 0)
+            return false;
+        // The raw static int64(bool) blob; decoding here would mutate the model.
+        var reader = method.Module.Reader;
+        var blob = reader.GetBlobReader(reader.GetMethodDefinition(method.Handle).Signature);
+        return blob.RemainingBytes == 4 && blob.ReadByte() == 0 && blob.ReadByte() == 1
+            && blob.ReadByte() == (byte)SignatureTypeCode.Int64 && blob.ReadByte() == (byte)SignatureTypeCode.Boolean;
+    }
+
     // This is CoreCLR's native-worker callback, not a managed finalizer API.
     // Match only its input declaration; neighboring GC methods keep their own routes.
     internal static bool IsCoreClrFinalizerWorker(MethodInfo method)
@@ -4092,7 +4109,7 @@ internal static partial class CoreIntrinsics
     /// every reachable body, and only this handful of names can ever want it.
     ///
     /// <para><b>INVARIANT — this set is a UNION OF TWO THINGS, and deriving it from
-    /// the registry alone breaks the other SILENTLY.</b> It is:</para>
+    /// the registry alone breaks the other.</b> It is:</para>
     /// <para>(a) the names of every <see cref="ScanIntercepts"/> row — Equals and
     /// GetHashCode (<see cref="ScObjectEqualityDispatch"/>), HasFlag
     /// (<see cref="ScEnumHasFlag"/>), get_CompareInfo
@@ -4103,10 +4120,9 @@ internal static partial class CoreIntrinsics
     /// The in-CoreLib mouth is a MethodDef token and rides the resolved-target arm
     /// further down the scan; this name is what lets the user-module MemberRef mouth
     /// see its parent and fire at all.</para>
-    /// <para>Drop (b) and nothing fails: the transpile is green, the C++ compiles and
-    /// links, and the shipped binary silently skips a class initializer real .NET runs,
-    /// with no diagnostic anywhere in the toolchain. That is why the union is written out
-    /// in full rather than computed from <see cref="ScanIntercepts"/>.</para></summary>
+    /// <para>Drop (b) and emission rejects, as a broken invariant, such a call whose
+    /// named type's initializer nothing else retains. That is why the union is written
+    /// out in full rather than computed from <see cref="ScanIntercepts"/>.</para></summary>
     public static bool ScanNeedsParentTypeName(string name) => name is
         // (a) ScanIntercepts row names.
         "Equals" or "GetHashCode" or "HasFlag" or "get_CompareInfo"

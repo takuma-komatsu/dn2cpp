@@ -1923,7 +1923,7 @@ internal sealed partial class CppEmitter
                     GenericParamNames = Compilation.GenericParamNames(cls.Module, cls.Handle),
                     IlAttrs = unchecked((uint)defIlAttrs), MetadataToken = defToken,
                     AssemblyName = string.IsNullOrEmpty(cls.Module.AssemblyName) ? null : cls.Module.AssemblyName,
-                    Activation = invalidDefCctor ? InvalidCctor : 0,
+                    Activation = (invalidDefCctor ? InvalidCctor : 0) | DefinitionUnretainedCctor(cls.Module, cls.Handle),
                 }));
                 _sb.AppendLine($"const Dn2CppType ty_{sym} = {{ {{ &dn2cpp_type_type }}, &{sym} }};");
             }
@@ -1960,6 +1960,7 @@ internal sealed partial class CppEmitter
                 int synthToken = 0;
                 string? synthAssembly = null;
                 bool invalidDefCctor = false;
+                int unretainedDefCctor = 0;
                 if ((def.Kind & GenericDefKind.Nested) != 0)
                     flagBits.Add("DN2CPP_TF_NESTED");
                 if (_c.OpenGenericDefHandleByName(defName) is { } definition)
@@ -1968,6 +1969,7 @@ internal sealed partial class CppEmitter
                     synthToken = System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(definition.Handle);
                     synthAssembly = definition.Module.AssemblyName;
                     invalidDefCctor = _c.HasInvalidStaticCctor(definition.Module, definition.Handle);
+                    unretainedDefCctor = DefinitionUnretainedCctor(definition.Module, definition.Handle);
                 }
                 if ((def.Kind & GenericDefKind.ByRefLike) != 0)
                     flagBits.Add("DN2CPP_TF_BYREFLIKE");
@@ -1984,7 +1986,7 @@ internal sealed partial class CppEmitter
                     Name = Compilation.GenericDefinitionName(defName), DefinitionKey = defName, Base = synthBase, Interfaces = synthItfs, InterfaceCount = synthItfCount,
                     Flags = defFlags, GenericDef = "&" + sym, TypeObject = "&ty_" + sym, GenericParamNames = def.ParamNames,
                     IlAttrs = synthAttrs, MetadataToken = synthToken, AssemblyName = synthAssembly,
-                    Activation = invalidDefCctor ? InvalidCctor : 0,
+                    Activation = (invalidDefCctor ? InvalidCctor : 0) | unretainedDefCctor,
                 }));
                 _sb.AppendLine($"const Dn2CppType ty_{sym} = {{ {{ &dn2cpp_type_type }}, &{sym} }};");
             }
@@ -3225,10 +3227,30 @@ internal sealed partial class CppEmitter
                 | MultiplePublicCctor | MultipleNonPublicCctor
                 | FirstPubCtorVarArg | FirstNonPubCtorVarArg
                 | NonPubCtorBeforePubCtor | InvalidCctor;
-            int bits = TryPreservationActivationBits(cls, out int snapshot)
+            return DeclarationBits(cls.Module, cls.Handle) & mask;
+        }
+
+        private int DeclarationBits(Module module, TypeDefinitionHandle handle) =>
+            _c.TryPreservationActivationBits(module, handle, out int snapshot)
                 ? snapshot
-                : TypeNameSnapshot.ReadActivationDeclarations(cls.Module.Reader, cls.Handle);
-            return bits & mask;
+                : TypeNameSnapshot.ReadActivationDeclarations(module.Reader, handle);
+
+        // A metadata-only instantiation copies its definition's row, and no compiled
+        // initializer runs for it; an intrinsic definition's statics are the runtime's.
+        private int DefinitionUnretainedCctor(Module module, TypeDefinitionHandle handle) =>
+            _c.NeedsRuntimeClassConstructor && !handle.IsNil
+                && (DeclarationBits(module, handle) & (DeclaredPublicCctor | DeclaredNonPublicCctor)) != 0
+                && !IntrinsicDefinition(module, handle)
+                ? UnretainedCctor : 0;
+
+        private bool IntrinsicDefinition(Module module, TypeDefinitionHandle handle)
+        {
+            var reader = module.Reader;
+            var type = reader.GetTypeDefinition(handle);
+            string name = reader.GetString(type.Name), ns = reader.GetString(type.Namespace);
+            int arity = name.IndexOf('`');
+            string full = (ns.Length == 0 ? "" : ns + ".") + (arity < 0 ? name : name[..arity]);
+            return CoreIntrinsics.IntrinsicGenericCppType(full) is not null || _c.AdoptedAsyncCpp(module, handle) is not null;
         }
 
         private int ConstructorBindingFlags(string name, SignatureHeader header,
@@ -3262,7 +3284,8 @@ internal sealed partial class CppEmitter
             FirstPubCtorVarArg = TypeNameSnapshot.FirstPubCtorVarArg,
             FirstNonPubCtorVarArg = TypeNameSnapshot.FirstNonPubCtorVarArg,
             NonPubCtorBeforePubCtor = TypeNameSnapshot.NonPubCtorBeforePubCtor,
-            InvalidCctor = TypeNameSnapshot.InvalidCctor;
+            InvalidCctor = TypeNameSnapshot.InvalidCctor,
+            UnretainedCctor = 0x800000; // DN2CPP_TA_UNRETAINED_CCTOR
 
         // Dn2CppTypeReflection::activation: the constructors without a row, declared
         // initializer visibility, and whether reflection may make an instance of the
@@ -5170,6 +5193,15 @@ internal sealed partial class CppEmitter
             // emitted class), the raw ECMA TypeAttributes word + metadata token,
             // and the [DefaultMember]-declared member name (GetDefaultMembers).
             var (tIlAttrs, tToken) = TypeIlMeta(cls);
+            int activation = ActivationBits(cls);
+            string? ensure = !cls.IsBeforeFieldInit || _c.ReflectionInvokeUsed || _c.NeedsRuntimeClassConstructor
+                    || (cls.MembersReady && cls.InvalidStaticCctor is not null)
+                ? _e.InitializerEnsure(cls) : null;
+            // A runtime handle refuses only a declared initializer this image needed but
+            // did not retain; an elided one counts as run.
+            if (ensure is null && _c.NeedsRuntimeClassConstructor && !_c.ElidesInitializer(cls)
+                && (activation & (DeclaredPublicCctor | DeclaredNonPublicCctor)) != 0)
+                activation |= UnretainedCctor;
             _e.EmitTypeInfo(_sb, cls.CppTypeInfoDefName, new TypeMetadata {
                 Native = _e._metadataNativeRows,
                 Name = Compilation.ReflectionTypeName(cls), Base = baseExpr,
@@ -5184,11 +5216,8 @@ internal sealed partial class CppEmitter
                 AssemblyName = string.IsNullOrEmpty(cls.Module.AssemblyName) ? null : cls.Module.AssemblyName, FinalizeFn = finalize, Rgctx = rgctxExpr, TypeObject = "&ty_" + cls.CppName,
                 IlAttrs = unchecked((uint)tIlAttrs), MetadataToken = tToken, DefaultMemberName = DefaultMemberName(cls), MarshalSize = _c.MarshalStampSize(cls),
                 EventSourceName = EventSourceIdentity(cls)?.Name, EventSourceGuid = EventSourceIdentity(cls)?.Guid,
-                Activation = ActivationBits(cls),
-                EnsureInitializer = (!cls.IsBeforeFieldInit || _c.ReflectionInvokeUsed
-                        || (cls.MembersReady && cls.InvalidStaticCctor is not null))
-                    && _e.InitializerEnsure(cls) is { } ensure
-                    ? "&" + ensure : "nullptr",
+                Activation = activation,
+                EnsureInitializer = ensure is null ? "nullptr" : "&" + ensure,
             });
             _sb.AppendLine($"const Dn2CppType ty_{cls.CppName} = {{ {{ &dn2cpp_type_type }}, {_e.TypeInfoRef(cls, "class ty_ companion")} }};");
             // A bind-kind type whose layout/vtable/metadata this emission knows: its handle

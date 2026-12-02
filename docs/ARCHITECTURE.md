@@ -1401,8 +1401,8 @@ set, where a row would assert an agreement that does not hold; and the
 `RuntimeHelpers.RunClassConstructor` MemberRef mouth, which neither cuts nor
 routes but reaches the named type's `.cctor` — it rides in
 `CoreIntrinsics.ScanNeedsParentTypeName` as a hand-written residue beside the
-scan rows' names, and deriving it away leaves a green transpile and a shipped
-game that silently skips a class initializer .NET runs. Reflection APIs are not
+scan rows' names, and deriving it away makes emission reject such a call
+whose named type's initializer nothing else retains. Reflection APIs are not
 intercepts: `ReflectionApis.Classify` names their operand slots, and the
 per-method summary decides what each site selects.
 

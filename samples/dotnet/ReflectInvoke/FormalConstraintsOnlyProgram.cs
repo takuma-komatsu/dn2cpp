@@ -176,6 +176,7 @@ internal static class FormalConstraintsOnlyProgram
         }
         ReflectGenericMethodSubset.Program.RunConstraintMetadata();
         ReflectGenericMethodSubset.Program.RunDeclaringMethod();
+        ReflectInvoke.ConstraintInitializers.Run();
     }
 
     private static string Fault(Func<object?> action)

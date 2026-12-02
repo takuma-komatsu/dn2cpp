@@ -403,6 +403,32 @@ internal sealed partial class MethodCompiler
                 Push(StackKind.I4, "int32_t", "1");
                 return true;
 
+            case ("System.Runtime.CompilerServices.RuntimeHelpers", "PrepareMethod")
+                when sig.Header.RawValue == 0 && sig.GenericParameterCount == 0 && sig.ReturnType.IsVoid
+                    && sig.ParameterTypes.Length is 1 or 2
+                    && sig.ParameterTypes[0].Class is { FullName: "System.RuntimeMethodHandle",
+                        Module.AssemblyName: "System.Private.CoreLib" } handleType
+                    && (sig.ParameterTypes.Length == 1 || sig.ParameterTypes[1] is
+                        { Kind: TypeKind.SZArray, Element.Class: { FullName: "System.RuntimeTypeHandle",
+                            Module.AssemblyName: "System.Private.CoreLib" } }):
+            {
+                // NativeAOT validates the method handle. Every instantiation in the
+                // image is already compiled, so the optional instantiation has no work to do.
+                if (sig.ParameterTypes.Length == 2) Pop();
+                var handle = Pop();
+                // Only a RuntimeMethodHandle value has the method-info field to validate.
+                if (handle.Kind != StackKind.Struct)
+                    throw new NotSupportedException(
+                        $"{Method.DeclaringClass.FullName}.{Method.Name}: PrepareMethod on a {handle.CppType} operand is not supported");
+                Comp.EnsureCompleted(handleType);
+                var value = handleType.Fields.FirstOrDefault(f => !f.IsStatic && f.Name == "m_value"
+                    && f.Type.Class?.FullName == "System.IRuntimeMethodInfo")
+                    ?? throw new NotSupportedException("RuntimeMethodHandle has no CoreCLR method-info field");
+                Comp.NoteForceEmit(handleType);
+                Emit($"if ({StructLValue(handle)}.{value.CppName} == nullptr) dn2cpp_throw_argument_param(DN2CPP_SR_HANDLE_NOT_INITIALIZED, \"method\");");
+                return true;
+            }
+
             // RuntimeHelpers.RunClassConstructor(typeof(T).TypeHandle): force T's
             // static constructor (the pattern a generic type's cctor uses so that
             // T's registration side effects run before the generic code needs
@@ -412,10 +438,13 @@ internal sealed partial class MethodCompiler
             // static-field access emits; the reach scanner's ldtoken window reaches
             // the cctor body (see Compilation.ScanBodyForGenerics). A type with no
             // cctor (primitives, most structs/enums) is a no-op, matching .NET.
-            // A handle with no static token cannot be dispatched (type-infos carry
-            // no cctor hook) — fail loudly rather than silently skip.
+            // A handle with no static token runs the initializer its type-info
+            // records, including a beforefieldinit type's. CoreCLR's private QCall
+            // overload stays unmapped.
             case ("System.Runtime.CompilerServices.RuntimeHelpers", "RunClassConstructor")
-                when sig.ParameterTypes.Length == 1:
+                when sig.Header.RawValue == 0 && sig.GenericParameterCount == 0 && sig.ReturnType.IsVoid
+                    && sig.ParameterTypes is [{ Class: { FullName: "System.RuntimeTypeHandle",
+                        Module.AssemblyName: "System.Private.CoreLib" } }]:
             {
                 var h = Pop();
                 if (h.TypeToken is { Kind: TypeKind.Class, Class: { } rc })
@@ -426,14 +455,19 @@ internal sealed partial class MethodCompiler
                     var cc = rc.DeclaredStaticCctor;
                     if (cc is not null)
                     {
+                        if (rc.StaticCctor is { } body && !_c.Reachable.Contains(body)
+                            && !_c.ElidesInitializer(rc))
+                            throw new InvalidOperationException(
+                                $"{Method.DeclaringClass.FullName}.{Method.Name}: RunClassConstructor names "
+                                + $"{rc.FullName}, whose initializer reachability did not reach");
                         NoteCctorEnsure(cc);
                         Emit($"{cc.CppName}__ensure();");
                     }
                 }
                 else if (h.TypeToken is null)
                 {
-                    throw new NotSupportedException(
-                        $"{Method.DeclaringClass.FullName}.{Method.Name}: RunClassConstructor on a non-static RuntimeTypeHandle is not supported");
+                    Comp.NeedsRuntimeClassConstructor = true;
+                    Emit($"dn2cpp_run_class_constructor({Cast(h, "const Dn2CppTypeInfo*")});");
                 }
                 return true;
             }

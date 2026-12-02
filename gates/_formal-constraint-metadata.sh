@@ -163,7 +163,8 @@ formal_constraint_asserts() {
         'constraint closed identity: True/True' \
         'constraint open guards: ArgumentException/MemberAccessException/NotSupportedException' \
         'constraint nested: True/True/True/True' \
-        'formal constraint metadata end'
+        'formal constraint metadata end' \
+        'constraint closed initializer: True/True'
 }
 
 formal_constraint_prefix_asserts() {
@@ -221,7 +222,7 @@ formal_constraint_diff_axes() {
         gate_output compare "$out/clr.raw.stdout" "$out/native.raw.stdout"
         formal_constraint_asserts "$out/native.raw.stdout"
         declaring_method_asserts "$out/native.raw.stdout"
-        printf 'formal parameter declaring methods end\n' > "$out/end.expected"
+        printf '%s\n' 'formal parameter declaring methods end' 'constraint closed initializer: True/True' > "$out/end.expected"
         gate_output suffix "$out/native.raw.stdout" "$out/end.expected" --policy crlf
         local mode
         for mode in declaring-method-cold declaring-method-reverse unloaded-method-identity unloaded-self-assignability retained-formal-members formal-interface-order constraint-scope nested-constraint nested-assignability open-generic-signatures unloaded-open-signatures generic-definition-members generic-definition-relations-cold generic-definition-relations-warm; do
