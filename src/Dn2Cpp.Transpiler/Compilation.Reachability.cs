@@ -161,6 +161,7 @@ internal sealed partial class Compilation
         if (CoreIntrinsics.BrDelegateClone.Matches(m.DeclaringClass.FullName, m.Name)
             || CoreIntrinsics.BrInvariantCompareInfoInitializer.Matches(m)
             || CoreIntrinsics.BrPrimitiveBigMul.Matches(m)
+            || CoreIntrinsics.BrDecimal128Significand.Matches(m)
             || CoreIntrinsics.BrNativeIntegerEndian.Matches(m)
             || CoreIntrinsics.BrNativeIntegerParse.Matches(m)
             || CoreIntrinsics.BrCoreClrTypeMaterialization.Matches(m)

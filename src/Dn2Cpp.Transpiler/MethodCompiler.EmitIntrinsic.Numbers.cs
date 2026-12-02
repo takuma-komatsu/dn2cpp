@@ -6,6 +6,38 @@ namespace Dn2Cpp;
 
 internal sealed partial class MethodCompiler
 {
+    private string CompileDecimal128Significand()
+    {
+        return SynthesizeWrapperBody(ReceiverCppType(_method.DeclaringClass), () =>
+        {
+            var count = Pop();
+            var number = Pop();
+            var sig = _method.Signature;
+            var buffer = sig.ParameterTypes[0].Element!.Class!;
+            var bits = sig.ReturnType.Class!;
+            Comp.EnsureCompleted(buffer);
+            Comp.EnsureCompleted(bits);
+            NoteLocalValueLayout(sig.ReturnType);
+            var digits = buffer.Fields.Single(f => !f.IsStatic && f.Name == "Digits");
+            var lower = bits.Fields.Single(f => !f.IsStatic && f.Name == "_lower");
+            var upper = bits.Fields.Single(f => !f.IsStatic && f.Name == "_upper");
+            string cpp = CppTypes.Of(sig.ReturnType);
+            var value = new StackEntry(NewTemp(cpp), StackKind.Struct, cpp, StaticType: sig.ReturnType);
+            string low = FieldAccess(bits, lower, value);
+            string high = FieldAccess(bits, upper, value);
+            Emit($"{value.Expr} = {{}};");
+            Emit($"{{ const uint8_t* digits = (const uint8_t*)({FieldAccess(buffer, digits, number)}).f__reference;");
+            Emit($"  for (int32_t i = 0; i < {count.Expr}; ++i) {{");
+            Emit($"    uint64_t product; uint64_t carry = dn2cpp_math_bigmul_u64({low}, 10, &product);");
+            Emit($"    {low} = product + (digits[i] - '0');");
+            Emit($"    {high} = {high} * 10 + carry + ({low} < product);");
+            Emit("  } }");
+            PushEntry(value);
+            return true;
+        }, "Decimal128 decimal digits")
+            ?? throw new InvalidOperationException("Decimal128 significand lowering rejected its admitted declaration");
+    }
+
     /// <summary><c>Int32.Equals(object)</c> and its non-floating primitive value-type
     /// siblings: true only for an equal payload boxed as the receiver's exact type.</summary>
     private bool TryEmitPrimitiveEqualsObject(string declType, MethodSignature<TypeDesc> sig)
