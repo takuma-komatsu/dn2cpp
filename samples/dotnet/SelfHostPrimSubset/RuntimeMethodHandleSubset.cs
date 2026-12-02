@@ -60,13 +60,26 @@ internal static class Program
             string rejected = e.GetType().FullName + ":" + e.ParamName;
             Console.WriteLine("uninitialized method handle:" + rejected + (rejected == withInstantiation ? "" : "/" + withInstantiation));
         }
+        // A binding by name keeps every RuntimeHelpers method and must reject it the same way.
+        var runByName = (Action<RuntimeTypeHandle>)Delegate.CreateDelegate(typeof(Action<RuntimeTypeHandle>),
+            typeof(RuntimeHelpers), nameof(RuntimeHelpers.RunClassConstructor));
+        string bound = "accepted";
+        try
+        {
+            runByName(default);
+        }
+        catch (ArgumentException e)
+        {
+            bound = e.GetType().FullName + ":" + e.ParamName;
+        }
         try
         {
             RuntimeHelpers.RunClassConstructor(default);
         }
         catch (ArgumentException e)
         {
-            Console.WriteLine("uninitialized type handle:" + e.GetType().FullName + ":" + e.ParamName);
+            string rejected = e.GetType().FullName + ":" + e.ParamName;
+            Console.WriteLine("uninitialized type handle:" + rejected + (rejected == bound ? "" : "/" + bound));
         }
         string body;
         try { body = typeof(Target).GetMethod(nameof(Target.Read)).GetMethodBody() is null ? "null" : "available"; }

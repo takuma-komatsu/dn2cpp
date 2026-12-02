@@ -565,6 +565,13 @@ namespace GodotSample
 
             SingletonSection();
 
+            System.Func<bool> inside = IsInsideTree;
+            System.Func<double, double> sqrt = Godot.Mathf.Sqrt;
+            System.Console.WriteLine("engine callables: " + (inside() && sqrt(9.0) == 3.0));
+            System.Console.WriteLine("engine generic callables: "
+                + (AddThrough(new Godot.Collections.Array<string>(), "x") == 1
+                    && AddThrough(new Godot.Collections.Array<Godot.Node>(), this) == 1));
+
             // The generalized engine-virtual reverse dispatch is exercised from test.gd, which
             // instantiates the C# Control subclass MyControl via ClassDB and calls into it.
 
@@ -577,6 +584,15 @@ namespace GodotSample
             // rather than async void: AsyncVoidMethodBuilder's exception path drags in the
             // untranspilable EventSource cascade.
             _ = RunPoolProbeAsync();
+        }
+
+        // A shared body cannot take the address of an engine call lowered per element
+        // type, so each instantiation binds its own.
+        private static int AddThrough<T>(Godot.Collections.Array<T> array, T value)
+        {
+            System.Action<T> add = array.Add;
+            add(value);
+            return array.Count;
         }
 
         /// <summary>

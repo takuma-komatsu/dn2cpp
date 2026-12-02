@@ -601,7 +601,8 @@ internal sealed partial class MethodCompiler
             case "Xor" or "op_ExclusiveOr": return Bin("xor");
             case "AndNot": return Bin("andnot");
             case "OnesComplement" or "op_OnesComplement": return Un("ones_complement");
-            case "ShiftLeft" or "op_LeftShift":
+            // CoreLib's internal per-lane ShiftLeft(vector, vector) overloads decline.
+            case "ShiftLeft" or "op_LeftShift" when ps is [_, { } count] && !IsVec(count):
             { var c = Pop(); var a = Pop(); PushVec($"{Vec("shift_left")}({Val(a, vecCpp)}, {Cast(c, "int32_t")})"); return true; }
             case "ShiftRightLogical" or "op_UnsignedRightShift":
             { var c = Pop(); var a = Pop(); PushVec($"{Vec("shift_right_logical")}({Val(a, vecCpp)}, {Cast(c, "int32_t")})"); return true; }

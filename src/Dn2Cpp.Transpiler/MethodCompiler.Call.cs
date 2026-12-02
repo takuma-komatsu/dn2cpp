@@ -95,6 +95,9 @@ internal sealed partial class MethodCompiler
             case InterceptEmitArm.ComparerCompare:
                 EmitIntrinsic(callee.DeclaringClass.FullName, callee.Name, callee.Signature);
                 return true;
+            case InterceptEmitArm.ComparerDefault:
+                EmitComparerDefault(callee);
+                return true;
             case InterceptEmitArm.ExecutionContextCaptureNull:
             {
                 for (int i = callee.Signature.ParameterTypes.Length - 1; i >= 0; i--)
@@ -135,6 +138,36 @@ internal sealed partial class MethodCompiler
         }
     }
 
+    /// <summary>Pushes a fresh instance of the comparer class
+    /// <c>Comparer&lt;T&gt;.Default</c> would create
+    /// (<see cref="Compilation.DefaultComparerClassFor"/>).</summary>
+    private void EmitComparerDefault(MethodInfo getter)
+    {
+        var elem = getter.DeclaringClass.Context.TypeArgs[0];
+        var comparer = _c.DefaultComparerClassFor(elem)
+            ?? throw new InvalidOperationException($"{getter.DeclaringClass.FullName} has no default comparer class");
+        var ctor = Compilation.ParameterlessCtor(comparer)
+            ?? throw new InvalidOperationException($"{comparer.FullName} has no parameterless constructor");
+        // The comparer is stamped with the closed element's comparer type-info — for a
+        // placeholder element the shared body reads the real instantiation's out of an
+        // rgctx slot keyed on the get_Default call token. The layout and ctor are
+        // group-shared, and serve every comparer class the slot can name.
+        string typeInfo = "&" + comparer.CppTypeInfoName;
+        if (SharedTrial && Compilation.ContainsCanonPlaceholder(elem))
+        {
+            if (!CallTokenResolvesTo(getter))
+                ThrowSharedTaint("comparer-default", getter.DeclaringClass.FullName);
+            typeInfo = "(const Dn2CppTypeInfo*)" + RgctxSlotAccess(
+                RgctxSlotKind.ComparerDefault, _callSiteToken, "comparer-default",
+                getter.DeclaringClass.FullName);
+        }
+        string o = NewTemp(comparer.CppStructName + "*");
+        Emit($"{o} = ({comparer.CppStructName}*)dn2cpp_alloc(sizeof({comparer.CppStructName}));");
+        Emit($"((Dn2CppObject*){o})->type = {typeInfo};");
+        Emit($"{DirectCallSym(ctor)}({ArgsWithRgctx(o, ctor)});");
+        Push(StackKind.Ref, comparer.CppStructName + "*", o);
+    }
+
     /// <summary>Match-and-route for one MemberReference-arm descriptor row
     /// (<see cref="MemberRefIntercept"/>): false when the row does not match and
     /// the chain continues; true when the row's emit arm has lowered the call.
@@ -146,7 +179,7 @@ internal sealed partial class MethodCompiler
     /// <see cref="CoreIntrinsics.MrConstFoldedGetter"/>) deliberately has no case
     /// here, so routing such a row through this funnel fails the first transpile
     /// that tries.</summary>
-    private bool TryEmitMemberRefIntercept(in MemberRefIntercept row, MemberReference mr,
+    private bool TryEmitMemberRefIntercept(in MemberRefIntercept row, MemberReference? mr,
         string? declType, string name, Func<MethodSignature<TypeDesc>> sig)
     {
         if (!row.Matches(declType, name, sig))
@@ -162,7 +195,7 @@ internal sealed partial class MethodCompiler
                 // — the exact call the pre-descriptor site made (these signatures
                 // carry no GenVar, so the two contexts agree, but the decode stays
                 // where it was).
-                EmitIntrinsic(declType!, name, mr.DecodeMethodSignature(_c.SigProvider, null));
+                EmitIntrinsic(declType!, name, mr?.DecodeMethodSignature(_c.SigProvider, null) ?? sig());
                 return true;
             case InterceptEmitArm.ExecutionContextCaptureNull:
             {
@@ -820,11 +853,8 @@ internal sealed partial class MethodCompiler
                     return;
                 // A nested intrinsic type's bare name needs its enclosing type for dispatch.
                 // The same route carries an adopted third-party async task type reached
-                // WITHIN its own assembly: IntrinsicDispatchName maps it to its BCL
-                // key, which is never its own FullName, so this guard admits it.
-                if (callee.DeclaringClass.IntrinsicCppName is not null
-                    && IntrinsicDispatchName(callee.DeclaringClass) is { } nestedKey
-                    && nestedKey != callee.DeclaringClass.FullName)
+                // WITHIN its own assembly: its key is the BCL one, never its own FullName.
+                if (_c.IntrinsicOwnerKey(callee.DeclaringClass) is { } nestedKey)
                 {
                     EmitIntrinsic(nestedKey, callee.Name, callee.Signature,
                         AdoptedFrom(callee.DeclaringClass));
@@ -973,10 +1003,6 @@ internal sealed partial class MethodCompiler
                     string mname = ms.Method.Kind == HandleKind.MemberReference
                         ? _reader.GetString(_reader.GetMemberReference((MemberReferenceHandle)ms.Method).Name)
                         : _reader.GetString(_reader.GetMethodDefinition((MethodDefinitionHandle)ms.Method).Name);
-                    // MemoryMarshal isn't a fully intrinsic-mapped type (its other
-                    // methods transpile normally), but GetArrayDataReference must be
-                    // intercepted — its real body tail-calls the non-generic (Array)
-                    // overload we don't model and degenerates into infinite recursion.
                     // MemoryExtensions.Contains/IndexOf (what `arr.Contains(x)` binds to,
                     // via the array -> ReadOnlySpan<T> implicit conversion) vectorize with
                     // SIMD + Unsafe.BitCast in the real BCL — untranspilable. Intercept the
@@ -993,19 +1019,7 @@ internal sealed partial class MethodCompiler
                     // here at THIS chain's own position — the descriptor registry is a shared
                     // truth source, not a shared walk order (see NameKeyedIntercept).
                     if (CoreIntrinsics.IsIntrinsicType(pn)
-                        // GetArrayDataReference (above) plus the span-shaping helpers
-                        //: their real bodies use JIT intrinsics we don't model
-                        // (IsReferenceOrContainsReferences / Unsafe.As / nuint math), so
-                        // we build the result span struct directly in TranslateGenericIntrinsic.
-                        //
-                        // NOT a descriptor row: this is a route WITHOUT a matching cut in
-                        // ResolveCallTarget's MethodSpec arm (the edges these would delete are
-                        // already gone via IsIntrinsicType on the receiver span types). Route
-                        // without cut is mere bloat — a body transpiled that nothing calls —
-                        // never a link error, so the asymmetry is sound and stays written out.
-                        || (pn == "System.Runtime.InteropServices.MemoryMarshal"
-                            && mname is "GetArrayDataReference" or "GetReference" or "Cast"
-                                or "AsBytes" or "Read" or "Write" or "CreateSpan" or "CreateReadOnlySpan")
+                        || CoreIntrinsics.MsMemoryMarshalSpanShaping.Matches(pn, mname)
                         || CoreIntrinsics.MsActivatorCreateInstance.Matches(pn, mname)
                         // Marshal.{SizeOf,PtrToStructure,StructureToPtr,OffsetOf}<T> (
                         // OffsetOf added ): blittable struct <-> native memory marshalling.
@@ -1035,18 +1049,7 @@ internal sealed partial class MethodCompiler
                         // (it needs this asker's own generic context, so it cannot be a row).
                         || (CoreIntrinsics.MsMemoryExtSearchValues.Matches(pn, mname)
                             && _c.IsMemoryExtSearchValuesForm(_module, ms, _method.Context))
-                        // CustomAttributeExtensions.GetCustomAttributes<T> returns
-                        // IEnumerable<T>; its real body casts an Attribute[] to
-                        // IEnumerable<T>, which a foreach lowers to an IEnumerator<T> loop.
-                        // Its intermediate IEnumerable<Attribute> typing loses the covariance
-                        // a later cast to IEnumerable<T> needs, so intercept the call and hand
-                        // back the typed-filtered array retagged with its precise ti_arr_<T>
-                        // handle (the SZArray interface map serves the foreach, / ).
-                        //
-                        // NOT a descriptor row: route without cut, like the MemoryMarshal
-                        // helpers above — the real body stays in the tree, which costs a
-                        // transpiled body and cannot cost a link error.
-                        || (pn == "System.Reflection.CustomAttributeExtensions" && mname == "GetCustomAttributes")
+                        || CoreIntrinsics.MsCustomAttributesOfT.Matches(pn, mname)
                         || CoreIntrinsics.IsBuilderFormattingSpec(Module, ms, pn, mname)
                         // Both GC array APIs use the same non-moving array allocator.
                         || CoreIntrinsics.MsGcAllocateArray.Matches(pn, mname))
@@ -1168,34 +1171,7 @@ internal sealed partial class MethodCompiler
                         var pcSig = IsTypedGCHandle(pc)
                             ? _c.DecodeTypedGCHandleMember(_module, mr, _method.Context, pc)
                             : mr.DecodeMethodSignature(_c.SigProvider, pc.Context);
-                        if (TryEmitTypedGCHandleIntrinsic(pc, mrName, pcSig))
-                            return;
-                        // A member/operator on a closed Vector64/128/256/512<T> / Vector<T>
-                        // struct: the receiver supplies the element (instance get_Item /
-                        // GetLower / get_Count have no vector in their signature), so dispatch
-                        // directly with the closed element rather than via the helper scan.
-                        if (pc.IntrinsicCppName.StartsWith("Dn2CppVector", StringComparison.Ordinal)
-                            && pc.Context.TypeArgs.Length == 1
-                            && TryEmitVectorOp(pc.IntrinsicCppName, VecWidthBytes(pc.IntrinsicCppName),
-                                pc.Context.TypeArgs[0], mrName, pcSig, null))
-                            return;
-                        if ((_c.AdoptedAsyncKey(pc) ?? _c.GenericDefFullName(pc))
-                                == "System.Threading.Tasks.ValueTask"
-                            && pc.Context.TypeArgs is [var resultType]
-                            && mrName == "ToString" && pcSig.ParameterTypes.Length == 0)
-                        {
-                            var receiver = Pop();
-                            string resultTi = TypeInfoExpr(resultType)
-                                ?? throw new NotSupportedException(
-                                    $"{_method.DeclaringClass.FullName}.{_method.Name}: ValueTask<{resultType}> result has no emitted type-info");
-                            Push(StackKind.Ref, "Dn2CppString*",
-                                $"dn2cpp_valuetask_tostring((Dn2CppTaskAwaiter*)({receiver.Expr}), {resultTi})");
-                            return;
-                        }
-                        // An adopted third-party task type (GDTask<T>, its builder, its
-                        // awaiter) answers to a BCL key; anything else is its own name.
-                        EmitIntrinsic(_c.AdoptedAsyncKey(pc) ?? _c.GenericDefFullName(pc),
-                            mrName, pcSig, AdoptedFrom(pc));
+                        EmitClosedIntrinsicMember(pc, mrName, pcSig);
                         return;
                     }
                     // A callvirt through IEqualityComparer<T> on a Dictionary's
@@ -1880,6 +1856,24 @@ internal sealed partial class MethodCompiler
         Push(CppTypes.KindOf(vrt), vrct, vtmp);
     }
 
+    /// <summary>The vector families a resolved call lowers inline. A closed generic
+    /// member's MethodSpec call resolves them ahead of the intrinsic table, so its
+    /// address replays them first.</summary>
+    private bool TryEmitVectorFamilyCall(MethodInfo callee)
+    {
+        if (CoreIntrinsics.IsVectorFloatingPointTernary(callee))
+            EmitVectorFloatingPointTernary(callee);
+        else if (CoreIntrinsics.IsVectorMagnitude(callee))
+            EmitVectorMagnitude(callee);
+        else if (CoreIntrinsics.IsVectorLog(callee))
+            EmitVectorLog(callee);
+        else if (CoreIntrinsics.IsConcreteVectorElement(callee))
+            EmitConcreteVectorElement(callee);
+        else
+            return false;
+        return true;
+    }
+
     private void EmitManagedCall(MethodInfo callee, bool isCallvirt)
     {
         if (CoreIntrinsics.IsVectorManagedCountCandidate(callee.DeclaringClass, callee.Name)
@@ -1911,29 +1905,8 @@ internal sealed partial class MethodCompiler
         CoreIntrinsics.ValidateConcreteVectorReduction(callee);
 
         CoreIntrinsics.ValidateVectorAsCallable(callee);
-        if (CoreIntrinsics.IsVectorFloatingPointTernary(callee))
-        {
-            EmitVectorFloatingPointTernary(callee);
+        if (TryEmitVectorFamilyCall(callee))
             return;
-        }
-
-        if (CoreIntrinsics.IsVectorMagnitude(callee))
-        {
-            EmitVectorMagnitude(callee);
-            return;
-        }
-
-        if (CoreIntrinsics.IsVectorLog(callee))
-        {
-            EmitVectorLog(callee);
-            return;
-        }
-
-        if (CoreIntrinsics.IsConcreteVectorElement(callee))
-        {
-            EmitConcreteVectorElement(callee);
-            return;
-        }
 
         if (callee.Name == "op_Explicit" && CoreIntrinsics.IsVectorExplicitOwner(callee.DeclaringClass)
             && !CoreIntrinsics.IsVectorManagedForwarder(callee))
@@ -1994,35 +1967,8 @@ internal sealed partial class MethodCompiler
             return;
         }
 
-        // Comparer<T>.Default -> a freshly allocated instance of the comparer class the
-        // real getter would create (Compilation.DefaultComparerClassFor). The real getter
-        // reflects (CreateInstanceForAnotherGenericParameter); emit the concrete comparer
-        // instead so it can be stored and dispatched virtually (SortedDictionary's key
-        // comparer).
-        if (_c.IsComparerGetDefault(callee)
-            && _c.DefaultComparerClassFor(callee.DeclaringClass.Context.TypeArgs[0]) is { } gc
-            && Compilation.ParameterlessCtor(gc) is { } gctor)
-        {
-            // The comparer is stamped with the closed element's comparer type-info — for a
-            // placeholder element the shared body reads the real instantiation's out of an
-            // rgctx slot keyed on the get_Default call token. The layout and ctor are
-            // group-shared, and serve every comparer class the slot can name.
-            string gcTi = "&" + gc.CppTypeInfoName;
-            if (SharedTrial && Compilation.ContainsCanonPlaceholder(callee.DeclaringClass.Context.TypeArgs[0]))
-            {
-                if (!CallTokenResolvesTo(callee))
-                    ThrowSharedTaint("comparer-default", callee.DeclaringClass.FullName);
-                gcTi = "(const Dn2CppTypeInfo*)" + RgctxSlotAccess(
-                    RgctxSlotKind.ComparerDefault, _callSiteToken, "comparer-default",
-                    callee.DeclaringClass.FullName);
-            }
-            string o = NewTemp(gc.CppStructName + "*");
-            Emit($"{o} = ({gc.CppStructName}*)dn2cpp_alloc(sizeof({gc.CppStructName}));");
-            Emit($"((Dn2CppObject*){o})->type = {gcTi};");
-            Emit($"{DirectCallSym(gctor)}({ArgsWithRgctx(o, gctor)});");
-            Push(StackKind.Ref, gc.CppStructName + "*", o);
+        if (TryEmitMethodDefIntercept(CoreIntrinsics.MdComparerDefault, callee))
             return;
-        }
 
         // Portable element support is independent of acceleration. Unsupported closed
         // elements keep their throwing bodies behind a false IsSupported guard, while
@@ -3628,34 +3574,41 @@ internal sealed partial class MethodCompiler
     /// third-party async task-family type answers to its BCL key — its task / builder /
     /// awaiter member names are the ones the C# compiler and the await pattern require, i.e.
     /// the BCL's own, so every existing Task/ValueTask intrinsic case fires unchanged —
-    /// every other type to <see cref="NestedIntrinsicDispatchName"/>.</summary>
+    /// every other type to <see cref="Compilation.NestedIntrinsicDispatchName"/>.</summary>
     private string IntrinsicDispatchName(ClassInfo cls) =>
-        _c.AdoptedAsyncKey(cls) ?? NestedIntrinsicDispatchName(cls);
+        _c.AdoptedAsyncKey(cls) ?? _c.NestedIntrinsicDispatchName(cls);
 
-    /// <summary>The dispatch key of an intrinsic class by its own identity only. A nested
-    /// intrinsic (e.g. StringBuilder.ChunkEnumerator) decodes to a bare
-    /// simple FullName that collides with other nested types and is not what the
-    /// (declType, name) switch keys on, so resolve its enclosing type from metadata and
-    /// return the enclosing-qualified name (<see cref="CoreIntrinsics.NestedDispatchName"/>).
-    /// A top-level / non-registered type returns its plain FullName unchanged.</summary>
-    private string NestedIntrinsicDispatchName(ClassInfo cls)
+    /// <summary>The lowering of a member of a closed intrinsic-mapped generic (Task&lt;T&gt;,
+    /// a builder or awaiter, a typed GC handle, a fixed vector), whose signature the owner's
+    /// context closes. A direct call and a callable body of the member both emit it.</summary>
+    private void EmitClosedIntrinsicMember(ClassInfo pc, string name, MethodSignature<TypeDesc> sig)
     {
-        try
+        if (TryEmitTypedGCHandleIntrinsic(pc, name, sig))
+            return;
+        // A member/operator on a closed Vector64/128/256/512<T> / Vector<T>
+        // struct: the receiver supplies the element (instance get_Item /
+        // GetLower / get_Count have no vector in their signature), so dispatch
+        // directly with the closed element rather than via the helper scan.
+        if (pc.IntrinsicCppName!.StartsWith("Dn2CppVector", StringComparison.Ordinal)
+            && pc.Context.TypeArgs.Length == 1
+            && TryEmitVectorOp(pc.IntrinsicCppName, VecWidthBytes(pc.IntrinsicCppName),
+                pc.Context.TypeArgs[0], name, sig, null))
+            return;
+        if ((_c.AdoptedAsyncKey(pc) ?? _c.GenericDefFullName(pc)) == "System.Threading.Tasks.ValueTask"
+            && pc.Context.TypeArgs is [var resultType]
+            && name == "ToString" && sig.ParameterTypes.Length == 0)
         {
-            var td = cls.Module.Reader.GetTypeDefinition(cls.Handle);
-            if (td.GetDeclaringType() is { IsNil: false } dh)
-            {
-                var decl = cls.Module.Reader.GetTypeDefinition(dh);
-                string encNs = cls.Module.Reader.GetString(decl.Namespace);
-                string encNm = cls.Module.Reader.GetString(decl.Name);
-                string encFull = string.IsNullOrEmpty(encNs) ? encNm : encNs + "." + encNm;
-                if (CoreIntrinsics.IsIntrinsicNested(encFull, cls.Name))
-                    return CoreIntrinsics.NestedDispatchName(encFull, cls.Name);
-            }
+            var receiver = Pop();
+            string resultTi = TypeInfoExpr(resultType)
+                ?? throw new NotSupportedException(
+                    $"{_method.DeclaringClass.FullName}.{_method.Name}: ValueTask<{resultType}> result has no emitted type-info");
+            Push(StackKind.Ref, "Dn2CppString*",
+                $"dn2cpp_valuetask_tostring((Dn2CppTaskAwaiter*)({receiver.Expr}), {resultTi})");
+            return;
         }
-        catch (Exception e) when (!Compilation.IsMustEscape(e))
-        { /* unreadable metadata -> fall back to FullName */ }
-        return cls.FullName;
+        // An adopted third-party task type (GDTask<T>, its builder, its
+        // awaiter) answers to a BCL key; anything else is its own name.
+        EmitIntrinsic(_c.AdoptedAsyncKey(pc) ?? _c.GenericDefFullName(pc), name, sig, AdoptedFrom(pc));
     }
 
     /// <summary>The argument count (excluding the receiver) of the method named by a

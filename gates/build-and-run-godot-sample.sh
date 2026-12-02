@@ -235,6 +235,9 @@ boundary_reports=$(grep -cE "unhandled managed exception in ([A-Za-z0-9_]+\.)*My
 [ "$boundary_reports" -eq 1 ] \
     || { echo "FAIL: boundary fault reported $boundary_reports times (expected 1; a second copy is the stderr fallback, i.e. the engine sink did not carry it)" >&2; exit 1; }
 
+grep -Fq 'engine callables: True' <<<"$SCENE_OUT" || { echo "engine delegate calls failed" >&2; exit 1; }
+grep -Fq 'engine generic callables: True' <<<"$SCENE_OUT" || { echo "generic engine delegate calls failed" >&2; exit 1; }
+
 # String marshalling: assert the String-marshalling engine calls in MyNode._Ready.
 # GetClass() must report the registered extension class name (String return);
 # the SetEditorDescription/GetEditorDescription round trip must preserve the

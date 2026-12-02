@@ -1202,8 +1202,12 @@ internal sealed partial class Compilation
     {
         NoteInvariantCompareInfoDispatchDemand(target);
         var cls = target.DeclaringClass;
-        if (IsOpenGenericMethod(target) || ContainsCanonPlaceholder(cls) || ContainsGenericVar(cls)
-            || _backend?.ShouldSkipMethodBody(cls, target) == true)
+        if (IsOpenGenericMethod(target) || ContainsCanonPlaceholder(cls) || ContainsGenericVar(cls))
+            return;
+        bool refused = false;
+        bool backendBody = !target.IsAbstract && TryNoteBackendCallable(target, address: false, out refused);
+        // A call the backend refuses runs nothing, so its row selects no invoker.
+        if (refused || !backendBody && _backend?.ShouldSkipMethodBody(cls, target) == true)
             return;
         CoreIntrinsics.ValidateVectorFloatingPointTernary(target);
         CoreIntrinsics.ValidateVectorLog(target);
@@ -1218,69 +1222,17 @@ internal sealed partial class Compilation
             ReachCctor(cls);
             return;
         }
-        // Reuse the call lowerings without following runtime-owned implementation bodies.
-        if (CoreIntrinsics.IsMathOverflowHelper(target) || CoreIntrinsics.IsTaskCompletionTransfer(target))
-            NoteIntrinsicFtnTarget(target);
-        if (CoreIntrinsics.IsCoreClrFieldDescOperation(target))
-            NoteInterceptFtnTarget(target);
         ReachReflectedNetworkFrameworkImport(target);
         if (target.Rva == 0)
         {
             NoteDynamicDependencySource(cls, target.Handle);
             ReachUnsafeAccessor(target);
         }
-        if (CoreIntrinsics.BrDelegateCallable.Matches(target)
-            || CoreIntrinsics.IsCoreClrGcMemoryQuery(target)
-            || CoreIntrinsics.IsCoreClrFinalizerWorker(target)
-            || CoreIntrinsics.IsCoreClrGcSettingsLeaf(target)
-            || CoreIntrinsics.IsCoreClrJitCounter(target)
-            || CoreIntrinsics.IsTaskLifecycleNative(target)
-            || CoreIntrinsics.IsThreadingPrivate(target)
-            || CoreIntrinsics.IsWaitHandleTimeoutConversion(target)
-            || CoreIntrinsics.IsDateTimeCultureManagedBody(target)
-            || CoreIntrinsics.IsCultureInfoBaseConstructor(target)
-            || CoreIntrinsics.IsReflectionManagedBody(target)
-            || CoreIntrinsics.IsScalarNumericLeaf(target)
-            || CoreIntrinsics.IsInvariantCompareInfoGetter(target)
-            || CoreIntrinsics.IsDefaultPrincipalAccessor(target)
-            || CoreIntrinsics.IsResourceFormatterAccessor(target)
-            || CoreIntrinsics.IsCoreClrVirtualSlotCount(target)
-            || CoreIntrinsics.IsRuntimeTypeHandleFunctionPointerPredicate(target)
-            || CoreIntrinsics.IsRuntimeTypeHandleIsGenericVariable(target)
-            || CoreIntrinsics.IsRuntimeTypeHandleGetToken(target)
-            || CoreIntrinsics.IsRuntimeTypeHandleGetAttributes(target)
-            || CoreIntrinsics.IsRuntimeTypeHandleHasElementType(target)
-            || CoreIntrinsics.IsRuntimeTypeHandleIsArray(target)
-            || CoreIntrinsics.IsRuntimeTypeHandleIsByRef(target)
-            || CoreIntrinsics.IsRuntimeTypeHandleIsPrimitive(target)
-            || CoreIntrinsics.IsRuntimeTypeHandleIsPointer(target)
-            || CoreIntrinsics.IsRuntimeTypeHandleGetElementType(target)
-            || CoreIntrinsics.IsRuntimeTypeHandleGetModule(target)
-            || CoreIntrinsics.IsRuntimeTypeHandleIsTypeDefinition(target)
-            || CoreIntrinsics.IsCoreClrMethodSlotLookup(target)
-            || CoreIntrinsics.IsAmbiguousMatchExceptionFactory(target)
-            || CoreIntrinsics.BrArrayNativeLength.Matches(target)
-            || CoreIntrinsics.BrGCHandleCheckUninitialized.Matches(target)
-            || CoreIntrinsics.IsTaskManagedForwarder(target)
-            || CoreIntrinsics.IsInterpolationStaticHelper(target)
-            || CoreIntrinsics.IsVectorAlignmentManagedBody(target)
-            || CoreIntrinsics.IsConcreteVectorReduction(target)
-            || CoreIntrinsics.IsResourceManagerDefaultType(target)
-            || CoreIntrinsics.IsPrimitiveElementHelper(target)
-            || CoreIntrinsics.IsStringNullTerminatedLength(target)
-            || CoreIntrinsics.BrUnsupportedAlignedDefault.Matches(target)
-            || CoreIntrinsics.BrStringRawByteReference.Matches(target)
-            || CoreIntrinsics.IsSearchValuesShuffle(target)
-            || CoreIntrinsics.IsWaitHandleRawWaitWrapper(target)
-            || CoreIntrinsics.IsCancellationInvoke(target)
-            || CoreIntrinsics.IsNullableTypeQuery(target)
-            || CoreIntrinsics.IsKnownConstant(target)
-            || CoreIntrinsics.IsVectorManagedThrowHelper(target)
-            || CoreIntrinsics.IsGenericVectorEstimate(target)
-            || CoreIntrinsics.IsGuardedVectorAs(target)
-            || CoreIntrinsics.IsVectorManagedForwarder(target)
-            || CoreIntrinsics.IsMemberNotFoundExceptionFactory(target)
-            || target.FeatureGuardValue is not null || target.Rva != 0 && cls.IntrinsicCppName is null)
+        // A virtual member binds its slot; bounded and imported members keep their own bodies.
+        bool bindsBody = backendBody || !target.IsVirtual && !target.IsAbstract
+            && !IsBoundedMethod(cls.FullName, target.Name) && !LowersToPInvoke(target)
+            && (target.PInvoke is not { } import || NativeImplFor(import) is null);
+        if (!bindsBody || !NoteCallableBody(target, address: false))
             Reach(target);
         if (target.IsVirtual && !target.IsStatic && (CarriesReflectedSlots(cls) || CoreIntrinsics.IsNullableTypeQueryBase(target)
             || CoreIntrinsics.IsModuleAttributeDataSlot(target) || CoreIntrinsics.IsAttributeArgumentsSlot(target)

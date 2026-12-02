@@ -153,5 +153,6 @@ internal static class Program
             && overflow.IsStatic && overflow.ReturnType == typeof(void) && overflow.GetParameters().Length == 0));
         Console.WriteLine("Non-public CoreLib metadata end");
         RuntimeMethodHandleSubset.Program.RunPreparation();
+        MiscIntrinsicSubset.Program.RunOwnerGroups();
     }
 }

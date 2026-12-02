@@ -28,6 +28,7 @@ struct OneString { public string S; }                                // 8 — a 
 struct OneDateTime { public DateTime D; }                            // 8 — the one auto exception
 [StructLayout(LayoutKind.Sequential)] class SeqClass { public int A; public int B; }        // 8
 [StructLayout(LayoutKind.Sequential)] class SeqDerived : SeqClass { public int K; }         // 12, K@8
+[StructLayout(LayoutKind.Sequential)] class SeqGeneric<T> : SeqClass { }                    // 8
 struct ByteThenBool { public byte A; public bool B; }                // 8, B@4 (bool aligns 4)
 [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
 struct UniOuterAnsiInner { public OneChar C; public byte Pad; }      // 2 — CharSet does not nest
@@ -340,5 +341,15 @@ unsafe class Program
         // PtrToStructure still refuses it — is a DECLARED divergence (.NET copies happily),
         // so it cannot live in a live diff. It is asserted in ReflectTypes'
         // ReflectMarshalVerdictSubset, which is frozen for exactly that reason.
+    }
+
+    // SizeOf<T>(T structure) measures a closed generic instance; only the Type
+    // overloads refuse a generic. A method group binds the direct call's lowering.
+    internal static void GenericInstance()
+    {
+        string direct = Verdict(() => Marshal.SizeOf<SeqClass>(new SeqGeneric<int>()));
+        Func<SeqClass, int> group = Marshal.SizeOf<SeqClass>;
+        string bound = Verdict(() => group(new SeqGeneric<int>()));
+        Console.WriteLine("m generic-instance=" + direct + (bound == direct ? "" : "/" + bound));
     }
 }

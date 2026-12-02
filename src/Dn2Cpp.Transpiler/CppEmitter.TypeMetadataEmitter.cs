@@ -4279,10 +4279,12 @@ internal sealed partial class CppEmitter
                 // body is dead `return default` code) is excluded from the wiring,
                 // so a patch import fails at load as a standard unresolved import
                 // instead of silently binding the placeholder. Gated on
-                // --hotupdate-base so normal builds stay byte-identical.
+                // --hotupdate-base so normal builds stay byte-identical. A member whose
+                // calls the backend refuses binds no body, whichever root reached its IL.
                 else if (!symbolic && _c.Reachable.Contains(m)
                     && (!_e._backend.ShouldSkipMethodBody(m.DeclaringClass, m) || _e._syntheticBodies.Contains(m))
-                    && !(_e._hotUpdateBase && _e._backend.HasPlaceholderBody(m.DeclaringClass, m)))
+                    && !(_e._hotUpdateBase && !_e._syntheticBodies.Contains(m) && _e._backend.HasPlaceholderBody(m.DeclaringClass, m))
+                    && !_c.RefusesBackendCall(m))
                 {
                     fnPtr = $"(void*)&{m.Emittable.CppName}";
                     bodyRow = true;

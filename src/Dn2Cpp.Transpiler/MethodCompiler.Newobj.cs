@@ -717,7 +717,7 @@ internal sealed partial class MethodCompiler
             // adopted contract, and answering the key here would let an adopted task type's
             // own ctor match a BCL-name-keyed arm (the cold-Task one takes MethodDefs) and
             // be lowered with foreign operand semantics.
-            return cls.IntrinsicCppName is not null ? NestedIntrinsicDispatchName(cls) : cls.FullName;
+            return cls.IntrinsicCppName is not null ? _c.NestedIntrinsicDispatchName(cls) : cls.FullName;
         }
         return handle.Kind.ToString();
     }
@@ -2236,7 +2236,7 @@ internal sealed partial class MethodCompiler
                     string? adapterExpr = null;
                     if (OpensTaskOperation(method))
                         adapterExpr = SchedulerOperationAdapter(method);
-                    else if (_c.IsBoundedMethod(method.DeclaringClass.FullName, method.Name))
+                    else if (BindsBoundedStub(method, virtualBinding: fromVirtFtn))
                         adapterExpr = BoundedFtnStub(method, origin.Key - 1, receiverSlot: fromVirtFtn, delegateClass: cls);
                     else if (_c.IsDynamicCodegenMember(method.DeclaringClass, method.Name))
                         adapterExpr = DynamicCodegenFtnStub(method, origin.Key - 1, receiverSlot: fromVirtFtn, delegateClass: cls);

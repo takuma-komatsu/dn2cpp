@@ -204,7 +204,8 @@ gate_capture_diff_files() {
     gate_capture_ok "$out/before-check-uninitialized" run_bounded "./$out/MarshalPinning$EXE_EXT" before-check-uninitialized
     gate_output prefix "$native" "$out/before-check-uninitialized.stdout" --before '== GCHandle.CheckUninitialized ==' --policy crlf
     gate_output witness "$native" --policy crlf 'default:NullReferenceException:NullReferenceException' \
-        'allocated:passed:passed' 'GCHandle.CheckUninitialized end' 'typed-pinned-token:True'
+        'allocated:passed:passed' 'GCHandle.CheckUninitialized end' 'typed-pinned-token:True' \
+        'm generic-instance=8'
 }
 
 corelib_diff_gate MarshalPinning

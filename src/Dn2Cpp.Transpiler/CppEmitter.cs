@@ -229,11 +229,8 @@ internal sealed partial class CppEmitter
     /// <c>DN2CPP_TF_LAYOUT_UNKNOWN</c> — see <see cref="_layoutUnknown"/>.</summary>
     internal bool HasUnknownLayoutExtent(ClassInfo cls) => _layoutUnknown.Contains(cls.CppStructName);
 
-    /// <summary>Skipped-body methods that received a synthesized engine-call
-    /// body (<see cref="IEmitBackend.WantsSyntheticBody"/>, hot-update base
-    /// builds only): the reflection member table wires their fnPtr/invoker like
-    /// any emitted method, so the hot-update interpreter can bind them. Always
-    /// empty in a normal build.</summary>
+    /// <summary>Backend call lowerings emitted as standalone bodies for selected
+    /// callables or hot-update imports. Reflection may use their native address.</summary>
     private readonly HashSet<MethodInfo> _syntheticBodies = new();
 
     /// <summary>The initializers <see cref="EmitCctorEnsures"/> gave a first-use wrapper and
@@ -1869,6 +1866,17 @@ internal sealed partial class CppEmitter
         return chain;
     }
 
+    /// <summary>The body of a member only a reflection or retention binding names when
+    /// its call lowering cannot be replayed (<see cref="Compilation.MayTrapCallableBody"/>):
+    /// invoking it throws, as an unsupported platform member.</summary>
+    private static string UnreplayableCallableBody(MethodInfo m)
+    {
+        string msg = $"{m.DeclaringClass.FullName}.{m.Name}: its call lowering has no function body"
+            .Replace("\\", "\\\\").Replace("\"", "\\\"");
+        return $"// {m.DeclaringClass.FullName}::{m.Name} (call lowering not replayable; throws on invoke)\n"
+            + $"{MethodCompiler.Signature(m)}\n{{\n    dn2cpp_throw_platform_not_supported(\"{msg}\");\n}}\n";
+    }
+
     /// <summary>The one-line body a grouped method bound to a hidden-parameter
     /// shared implementation emits under its own symbol: forward every argument
     /// plus this instantiation's rgctx table. Keeps a per-instantiation function
@@ -2445,7 +2453,7 @@ internal sealed partial class CppEmitter
                     continue;
                 }
                 pendingSet.Remove(m);
-                if (!Wanted(cls, m) || _backend.ShouldSkipMethodBody(cls, m)
+                if (!Wanted(cls, m) || _c.BackendCallableTargets.Contains(m) || _backend.ShouldSkipMethodBody(cls, m)
                     || compiled.Contains(m))
                     continue;
                 batch.Add((cls, m));
@@ -2457,7 +2465,8 @@ internal sealed partial class CppEmitter
             // by a walk over Classes rather than off the queue above because this is the one
             // arm whose emission order is discovery order: the batch is sorted before it
             // compiles, these are not. A normal build never enters the walk.
-            var synthetic = new List<MethodInfo>();
+            var synthetic = _c.BackendCallableTargets.Where(m => !compiled.Contains(m))
+                .OrderBy(m => m.CppName, StringComparer.Ordinal).ToList();
             if (_hotUpdateBase)
             {
                 foreach (var cls in _c.Classes)
@@ -2481,10 +2490,14 @@ internal sealed partial class CppEmitter
             // so the literal pool and the cctor order numbering stay deterministic.)
             foreach (var m in synthetic)
             {
-                if (compiled.Add(m)
-                    && new MethodCompiler(_c, m, literals, _backend)
-                        .CompileIntrinsicCallWrapper() is { } wrapper)
+                if (compiled.Add(m))
                 {
+                    var wrapper = new MethodCompiler(_c, m, literals, _backend).CompileIntrinsicCallWrapper();
+                    if (wrapper is null && _c.BackendCallableTargets.Contains(m))
+                        wrapper = _c.MayTrapCallableBody(m) ? UnreplayableCallableBody(m)
+                            : throw new NotSupportedException($"Taking the address of {m.DeclaringClass.FullName}::{m.Name}: the backend cannot replay its call lowering");
+                    if (wrapper is null)
+                        continue;
                     emitBody?.Invoke(m, wrapper);
                     compiledMethods.Add(m);
                     _syntheticBodies.Add(m);
@@ -2773,6 +2786,8 @@ internal sealed partial class CppEmitter
                                     reachCursor = 0;
                                     continue;
                                 }
+                                if (wrapper is null && _c.MayTrapCallableBody(m))
+                                    wrapper = UnreplayableCallableBody(m);
                                 if (wrapper is null)
                                     throw new NotSupportedException(
                                         $"taking the address of {m.DeclaringClass.FullName}::{m.Name} " +
@@ -2811,6 +2826,7 @@ internal sealed partial class CppEmitter
                             {
                                 var wrapper = new MethodCompiler(_c, m, literals, _backend)
                                         .CompileInterceptWrapper()
+                                    ?? (_c.MayTrapCallableBody(m) ? UnreplayableCallableBody(m) : null)
                                     ?? throw new NotSupportedException(
                                         $"taking the address of {m.DeclaringClass.FullName}::{m.Name} " +
                                         "(delegate method group / function pointer): the intercept that " +
@@ -7163,8 +7179,8 @@ internal sealed partial class CppEmitter
         int start = 0;
         if (!m.IsStatic)
             callArgs.Add(m.DeclaringClass.IsValueType
-                ? $"({CppTypes.Of(TypeDesc.MakeClass(m.DeclaringClass))}*)(__target + 1)"
-                : $"({m.DeclaringClass.CppStructName}*)__target");
+                ? $"({MethodCompiler.ReceiverCppType(m.DeclaringClass)})(__target + 1)"
+                : $"({MethodCompiler.ReceiverCppType(m.DeclaringClass)})__target");
         else if (adapter.Closed)
         {
             // The bound first argument rides the target slot, which is always a

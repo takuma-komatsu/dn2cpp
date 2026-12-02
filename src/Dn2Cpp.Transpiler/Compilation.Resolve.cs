@@ -1631,10 +1631,22 @@ internal sealed partial class Compilation
         // Name-indexed: same candidates in the same order as the full Methods
         // scan, and Signature (a decode on first read) is still consulted only for
         // same-name candidates — exactly the set a full scan's short-circuit decodes.
+        // A reference names a declaration of its own generic arity: an instantiation a
+        // MethodSpec appended answers no nongeneric reference, so a shell's declared
+        // overload materializes instead. A shell holds only the overloads something has
+        // named, so a member there answers only a reference it matches exactly. No
+        // reference materializes a shell constructor: newobj lowers the ones the runtime
+        // models, and naming another would leave a symbol no translation unit defines.
+        int arity = sig.GenericParameterCount;
         var named = cls.MethodsNamed(name);
         var candidates = named is null
             ? new List<MethodInfo>()
-            : named.Where(x => x.Signature.ParameterTypes.Length == argc).ToList();
+            : named.Where(x => x.Signature.ParameterTypes.Length == argc && GenericParameterCount(x) == arity).ToList();
+        if (name != ".ctor"
+            && (candidates.Count == 0 || IsMethodShell(cls) && !HasExactCandidate(candidates, sig.ParameterTypes, sig.ReturnType))
+            && MaterializeShellMethods(cls, name))
+            candidates = cls.MethodsNamed(name)!
+                .Where(x => x.Signature.ParameterTypes.Length == argc && GenericParameterCount(x) == arity).ToList();
         if (candidates.Count == 0)
             throw IsTypedGCHandle(cls) ? TypedGCHandleAddressRefusal(cls, name)
                 : new NotSupportedException($"{cls.FullName}: no method {name}/{argc}");
@@ -2370,6 +2382,17 @@ internal sealed partial class Compilation
     // Display names omit the defining assembly; overload keys use the model's type identity.
     private static string ParameterIdentityKey(IEnumerable<TypeDesc> types) =>
         string.Join(",", types.Select(MangleArg));
+
+    // The exact match ResolveMemberRefMethod's disambiguation prefers.
+    private static bool HasExactCandidate(List<MethodInfo> candidates, IEnumerable<TypeDesc> parameters, TypeDesc returnType)
+    {
+        string want = ParameterIdentityKey(parameters);
+        foreach (var candidate in candidates)
+            if (ParameterIdentityKey(candidate.Signature.ParameterTypes) == want
+                && SameTypeArg(candidate.Signature.ReturnType, returnType))
+                return true;
+        return false;
+    }
 
     /// <summary>Best-effort resolution of a non-generic MemberRef call to a real
     /// loaded method — e.g. a BCL method whose IL lives in a CoreLib passed with
@@ -3231,6 +3254,46 @@ internal sealed partial class Compilation
         return cls.GenericDefFullNameCache = string.IsNullOrEmpty(ns) ? nm : ns + "." + nm;
     }
 
+    /// <summary>The dispatch key of an intrinsic class by its own identity only. A nested
+    /// intrinsic (e.g. StringBuilder.ChunkEnumerator) decodes to a bare
+    /// simple FullName that collides with other nested types and is not what the
+    /// (declType, name) switch keys on, so resolve its enclosing type from metadata and
+    /// return the enclosing-qualified name (<see cref="CoreIntrinsics.NestedDispatchName"/>).
+    /// A top-level / non-registered type returns its plain FullName unchanged.</summary>
+    internal string NestedIntrinsicDispatchName(ClassInfo cls)
+    {
+        try
+        {
+            var td = cls.Module.Reader.GetTypeDefinition(cls.Handle);
+            if (td.GetDeclaringType() is { IsNil: false } dh)
+            {
+                var decl = cls.Module.Reader.GetTypeDefinition(dh);
+                string encNs = cls.Module.Reader.GetString(decl.Namespace);
+                string encNm = cls.Module.Reader.GetString(decl.Name);
+                string encFull = string.IsNullOrEmpty(encNs) ? encNm : encNs + "." + encNm;
+                if (CoreIntrinsics.IsIntrinsicNested(encFull, cls.Name))
+                    return CoreIntrinsics.NestedDispatchName(encFull, cls.Name);
+            }
+        }
+        catch (Exception e) when (!IsMustEscape(e))
+        { /* unreadable metadata -> fall back to FullName */ }
+        return cls.FullName;
+    }
+
+    /// <summary>The intrinsic dispatch key direct calls of an intrinsic-mapped class's
+    /// members lower through when the class's own name is not that key: a closed generic's
+    /// definition name, an adopted async type's BCL key, a nested intrinsic's
+    /// enclosing-qualified name. Null for every other class.</summary>
+    internal string? IntrinsicOwnerKey(ClassInfo cls)
+    {
+        if (cls.IntrinsicCppName is null)
+            return null;
+        if (cls.GenericArity > 0)
+            return AdoptedAsyncKey(cls) ?? GenericDefFullName(cls);
+        string key = AdoptedAsyncKey(cls) ?? NestedIntrinsicDispatchName(cls);
+        return key == cls.FullName ? null : key;
+    }
+
     /// <summary>The closed specialization a MethodSpec's (or MemberRef's) parent
     /// TypeSpec decodes to, when that parent is a Task-family async type modeled
     /// by a runtime struct; null otherwise. Used to route both reachability
@@ -3426,8 +3489,8 @@ internal sealed partial class Compilation
     private void ReachSynchronizationContextPost(Module module, EntityHandle handle)
     {
         if (SynchronizationContextPost is not null
-            || CallTargetMethodName(module, handle) != "SetSynchronizationContext"
-            || CallTargetTypeName(module, handle) != "System.Threading.SynchronizationContext")
+            || CallTargetMethodName(module, handle) != SetSynchronizationContextName
+            || CallTargetTypeName(module, handle) != SynchronizationContextType)
             return;
         ClassInfo? context = null;
         if (handle.Kind == HandleKind.MemberReference)
@@ -3438,7 +3501,15 @@ internal sealed partial class Compilation
         }
         else if (module.MethodMap.TryGetValue((MethodDefinitionHandle)handle, out var setter))
             context = setter.DeclaringClass;
-        if (context is not { Module.AssemblyName: "System.Private.CoreLib" })
+        ReachSynchronizationContextPost(context);
+    }
+
+    private const string SetSynchronizationContextName = "SetSynchronizationContext";
+    private const string SynchronizationContextType = "System.Threading.SynchronizationContext";
+
+    private void ReachSynchronizationContextPost(ClassInfo? context)
+    {
+        if (SynchronizationContextPost is not null || context is not { Module.AssemblyName: "System.Private.CoreLib" })
             return;
         var post = context.Methods.FirstOrDefault(m => m.Name == "Post" && m.IsVirtual && m.VtableSlot >= 0
             && m.Signature.ReturnType.IsVoid && m.Signature.ParameterTypes is
@@ -3468,22 +3539,31 @@ internal sealed partial class Compilation
         if (handle.Kind == HandleKind.MethodDefinition
             && module.MethodMap.TryGetValue((MethodDefinitionHandle)handle, out var mi))
         {
-            if (mi.DeclaringClass.FullName != "System.Threading.ThreadPool"
-                || mi.Name != "UnsafeQueueUserWorkItem")
+            if (!IsThreadPoolWorkItemQueue(mi.DeclaringClass.FullName, mi.Name))
                 return;
             sig = mi.Signature;
         }
         else if (handle.Kind == HandleKind.MemberReference)
         {
-            if (MemberRefParentTypeName(module, (MemberReferenceHandle)handle) != "System.Threading.ThreadPool")
+            if (MemberRefParentTypeName(module, (MemberReferenceHandle)handle) != ThreadPoolType)
                 return;
             var mr = module.Reader.GetMemberReference((MemberReferenceHandle)handle);
-            if (module.Reader.GetString(mr.Name) != "UnsafeQueueUserWorkItem")
+            if (!IsThreadPoolWorkItemQueue(ThreadPoolType, module.Reader.GetString(mr.Name)))
                 return;
             sig = mr.DecodeMethodSignature(SigProvider, ctx);
         }
         else
             return;
+        ReachThreadPoolWorkItemExecute(sig);
+    }
+
+    private const string ThreadPoolType = "System.Threading.ThreadPool";
+
+    private static bool IsThreadPoolWorkItemQueue(string? owner, string name) =>
+        owner == ThreadPoolType && name == "UnsafeQueueUserWorkItem";
+
+    private void ReachThreadPoolWorkItemExecute(MethodSignature<TypeDesc> sig)
+    {
         if (sig.ParameterTypes is not [{ Kind: TypeKind.Class, Class: { IsInterface: true } itf },
                                        { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean }])
             return;
@@ -3561,6 +3641,11 @@ internal sealed partial class Compilation
             sig = mi.Signature;
         else
             return;
+        ReachValueTaskSourceBridge(sig);
+    }
+
+    private void ReachValueTaskSourceBridge(MethodSignature<TypeDesc> sig)
+    {
         if (sig.ParameterTypes is not [{ Kind: TypeKind.Class, Class: { IsInterface: true } itf },
                                        { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Int16 }])
             return;
@@ -3589,10 +3674,7 @@ internal sealed partial class Compilation
     {
         if (CallTargetMethodName(module, handle) != "SetException")
             return false;
-        string? name = CallTargetTypeName(module, handle);
-        if (name is "System.Runtime.CompilerServices.AsyncTaskMethodBuilder"
-            or "System.Runtime.CompilerServices.AsyncValueTaskMethodBuilder"
-            or "System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder")
+        if (IsAsyncTaskBuilderName(CallTargetTypeName(module, handle)))
             return true;
         ClassInfo? cls = null;
         if (handle.Kind == HandleKind.MemberReference)
@@ -3613,17 +3695,20 @@ internal sealed partial class Compilation
             var md = module.Reader.GetMethodDefinition((MethodDefinitionHandle)handle);
             module.ClassMap.TryGetValue(md.GetDeclaringType(), out cls);
         }
-        if (cls is null)
-            return false;
-        if (GenericDefFullName(cls) is
-                "System.Runtime.CompilerServices.AsyncTaskMethodBuilder"
-                or "System.Runtime.CompilerServices.AsyncValueTaskMethodBuilder"
-                or "System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder")
-            return true;
-        return HasAdoptedAsync && AdoptedAsyncKey(cls) is
+        return cls is not null && IsAsyncTaskBuilder(cls);
+    }
+
+    private static bool IsAsyncTaskBuilderName(string? name) =>
+        name is "System.Runtime.CompilerServices.AsyncTaskMethodBuilder"
+            or "System.Runtime.CompilerServices.AsyncValueTaskMethodBuilder"
+            or "System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder";
+
+    // A Task or ValueTask builder, generic or not, or an adopted one.
+    private bool IsAsyncTaskBuilder(ClassInfo cls) =>
+        IsAsyncTaskBuilderName(GenericDefFullName(cls))
+        || HasAdoptedAsync && AdoptedAsyncKey(cls) is
             "System.Runtime.CompilerServices.AsyncTaskMethodBuilder"
             or "System.Runtime.CompilerServices.AsyncValueTaskMethodBuilder";
-    }
 
     /// <summary>The body a <c>constrained.&lt;cls&gt; callvirt callee</c> on a value type
     /// devirtualizes to, or null when the type provides none.

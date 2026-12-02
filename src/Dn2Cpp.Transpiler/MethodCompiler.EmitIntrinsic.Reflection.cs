@@ -468,8 +468,9 @@ internal sealed partial class MethodCompiler
             // value is the type-info pointer (see the RuntimeTypeHandle mapping in
             // CppTypes) and it is a RUN-TIME value, so the payload width must be read
             // off it in the runtime — a fixed sizeof(int32_t) here would truncate a
-            // long/ulong enum.
-            case ("System.Runtime.CompilerServices.RuntimeHelpers", "Box") when sig.ParameterTypes.Length == 2:
+            // long/ulong enum. The internal Box(MethodTable*, ref byte) declines.
+            case ("System.Runtime.CompilerServices.RuntimeHelpers", "Box")
+                when sig.ParameterTypes is [{ Kind: TypeKind.ByRef }, { Class.FullName: "System.RuntimeTypeHandle" }]:
             {
                 var h = Pop();
                 var r = Pop();

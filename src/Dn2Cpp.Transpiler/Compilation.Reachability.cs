@@ -12,7 +12,7 @@ internal sealed partial class Compilation
 {
     // ---- reachability: the reach fixpoint's edge producers and body scan ----
 
-    private void Reach(MethodInfo m)
+    private void Reach(MethodInfo m, bool requireIntrinsicBody = false, bool addressed = false)
     {
         if (CoreIntrinsics.IsManagedTaskEvent(m))
             NoteUnobservedTaskEventStorage(m);
@@ -38,12 +38,29 @@ internal sealed partial class Compilation
         ValidateSimdAlignmentBody(m);
         CoreIntrinsics.ValidateConcreteVectorReduction(m);
         CoreIntrinsics.ValidateVectorAsCallable(m);
-        // Reflection and explicit roots can reach the getter without a direct call.
-        if (m.FeatureGuardValue is not null)
+        if (requireIntrinsicBody)
         {
-            NoteInterceptFtnTarget(m);
-            return;
+            CoreIntrinsics.ValidateKnownConstantCallable(m);
+            if (m.IsVirtual)
+                ReachUsedVirtual(m);
+            // Only a runtime interface map gives an abstract facade member a body. A
+            // binding dispatches through the slot; an address names the member's own
+            // symbol, which then carries the dispatch a call lowers to.
+            if (m.IsAbstract && !RuntimeInterfaceLowerings.ContainsKey(m))
+            {
+                if (addressed)
+                    RegisterIntrinsicWrapper(m);
+                return;
+            }
+            if (CoreIntrinsics.IsCoreClrTypeCollectibilityImport(m) || CoreIntrinsics.IsWaitHandleRawWaitImport(m))
+            {
+                NotePInvokeFtnTarget(m);
+                return;
+            }
         }
+        // Reflection and explicit roots can reach the getter without a direct call.
+        if (m.FeatureGuardValue is not null && TryNoteCutCallable(m))
+            return;
         if (CoreIntrinsics.IsVectorManagedForwarder(m)) _intrinsicTypeTranspiled.Add(m);
         if (CoreIntrinsics.IsGuardedVectorAs(m))
         {
@@ -204,11 +221,11 @@ internal sealed partial class Compilation
             return;
         }
         // Retention/reflection cannot revive CoreCLR's native GC and JIT leaves.
-        if (CoreIntrinsics.IsCoreClrGcMemoryQuery(m) || CoreIntrinsics.IsCoreClrFinalizerWorker(m)
+        if ((CoreIntrinsics.IsCoreClrGcMemoryQuery(m) || CoreIntrinsics.IsCoreClrFinalizerWorker(m)
             || CoreIntrinsics.IsCoreClrGcSettingsLeaf(m) || CoreIntrinsics.IsCoreClrJitCounter(m))
+            && TryNoteCutCallable(m))
         {
             _predTrace.TryAdd(m, _currentScan);
-            NoteInterceptFtnTarget(m);
             return;
         }
         // Reflection-only roots need the native wrapper, not the opaque managed body.
@@ -269,7 +286,11 @@ internal sealed partial class Compilation
             || CoreIntrinsics.BrInvariantCompareInfoCallback.Matches(m.DeclaringClass.FullName, m.Name))
         {
             _predTrace.TryAdd(m, _currentScan);
-            NoteIntrinsicFtnTarget(m);
+            if (CoreIntrinsics.IsInvariantCompareInfoGetter(m))
+                NoteInvariantCompareInfoFactory(m);
+            if (CoreIntrinsics.IsTaskAddException(m) && CoreIntrinsics.IsTaskLifecycleNative(m))
+                NoteTaskExceptionHolder(m);
+            RegisterIntrinsicWrapper(m);
             return;
         }
         if (CoreIntrinsics.BrLifetimeDispose.Matches(m.DeclaringClass.FullName, m.Name))
@@ -283,6 +304,9 @@ internal sealed partial class Compilation
                 if (m.IsVirtual)
                     ReachUsedVirtual(m);
             }
+            // The intrinsic interface map binds an addressed body to the same symbol.
+            if (requireIntrinsicBody)
+                IntrinsicFtnTargets.Add(m);
             return;
         }
         // A comparer Compare with no order to run: the emit replaces its body with the
@@ -295,12 +319,6 @@ internal sealed partial class Compilation
                 _predTrace.TryAdd(m, _currentScan);
                 m.EnsureSignature();
             }
-            return;
-        }
-        if (m.Rva == 0)
-        {
-            NoteDynamicDependencySource(m.DeclaringClass, m.Handle);
-            ReachUnsafeAccessor(m);
             return;
         }
         if (CoreIntrinsics.IsWaitHandleTimeoutConversion(m)
@@ -327,15 +345,31 @@ internal sealed partial class Compilation
             || CoreIntrinsics.IsMemberNotFoundExceptionFactory(m)
             || CoreIntrinsics.IsNullableTypeQueryBase(m)
             || CoreIntrinsics.IsMemberMetadataDefinitionBase(m)
-            || CoreIntrinsics.IsCustomAttributeDataConstructorBase(m))
-            _intrinsicTypeTranspiled.Add(m);
-        // Medium, reflection and virtual dispatch can retain a provider member
-        // without a call token. Keep its callable replacement, never its managed IL.
-        if (CoreIntrinsics.MdFrameworkEventSourceProvider.Matches(m))
+            || CoreIntrinsics.IsCustomAttributeDataConstructorBase(m)
+            || requireIntrinsicBody && (UsesRealBodyGeneric(m.DeclaringClass.FullName, m.Name, m.Context.MethodArgs)
+                || CoreIntrinsics.IsArrayRealBodyMember(m.DeclaringClass.FullName, m.Name, m.Signature)
+                || CoreIntrinsics.IsModuleAttributeDataSlot(m) || CoreIntrinsics.IsAttributeArgumentsSlot(m)
+                || CoreIntrinsics.IsAssemblyCollectibilitySlot(m) || CoreIntrinsics.IsTaskSchedulerDequeue(m)))
         {
-            NoteInterceptFtnTarget(m);
+            _intrinsicTypeTranspiled.Add(m);
+            if (IntrinsicFtnTargets.Remove(m))
+                Reachable.Remove(m);
+        }
+        if (requireIntrinsicBody && !_intrinsicTypeTranspiled.Contains(m))
+        {
+            RegisterIntrinsicWrapper(m);
             return;
         }
+        if (m.Rva == 0)
+        {
+            NoteDynamicDependencySource(m.DeclaringClass, m.Handle);
+            ReachUnsafeAccessor(m);
+            return;
+        }
+        // Medium, reflection and virtual dispatch can retain a provider member
+        // without a call token. Keep its callable replacement, never its managed IL.
+        if (CoreIntrinsics.MdFrameworkEventSourceProvider.Matches(m) && TryNoteCutCallable(m))
+            return;
         // Methods of an intrinsic-mapped type are emitted inline, never
         // transpiled. Call edges already skip them (ResolveCallTarget), but an
         // allocated subtype's vtable can still surface an inherited intrinsic
@@ -1935,8 +1969,9 @@ internal sealed partial class Compilation
         }
         foreach (var c in candidates.ToList())
         {
+            // No array holds CoreCLR invocation-list storage, which has no native body.
             if (CoreIntrinsics.IsIntrinsicType(c.FullName) || c.IntrinsicCppName is not null
-                || CoreIntrinsics.RuntimeOwnsTypeInfo(c))
+                || CoreIntrinsics.RuntimeOwnsTypeInfo(c) || CoreIntrinsics.IsDelegateStorage(c))
                 continue;
             if (ContainsCanonPlaceholder(c) || ContainsGenericVar(c))
                 continue;
@@ -3079,25 +3114,41 @@ internal sealed partial class Compilation
         var ms = module.Reader.GetMethodSpecification(msh);
         bool arrayScan = MethodSpecParentTypeName(module, ms) == "System.Array"
             && MethodSpecMethodName(module, ms) is "IndexOf" or "LastIndexOf";
-        // Every MemoryExtensions generic reads its elements with the same equality
-        // (Contains/IndexOf/SequenceEqual/StartsWith/…); Sort is the ordering
-        // exception, and it is ReachSortComparerCompare's.
         bool spanScan = MethodSpecParentTypeName(module, ms) == "System.MemoryExtensions"
             && MethodSpecMethodName(module, ms) != "Sort";
         if (!arrayScan && !spanScan)
             return;
         var margs = ms.DecodeSignature(SigProvider, callerCtx).ToArray();
-        if (margs.Length >= 1)
-            ReachValueKeyEquality(margs[0], includeHash: false);
-        if (!spanScan || margs.Length < 1)
+        if (margs.Length < 1)
             return;
-        // The trailing-comparer overloads only: decode the member signature closed at
-        // the spec args (the same decode ReachSortComparerCompare makes) and test the
-        // last parameter — the comparerless overloads mark nothing.
+        ReachValueKeyEquality(margs[0], includeHash: false);
+        if (spanScan)
+            ReachScanComparerEquals(MethodSpecSignature(module, ms, margs));
+    }
+
+    private static bool IsArraySearch(string? owner, string? name) =>
+        owner == "System.Array" && name is "IndexOf" or "LastIndexOf";
+
+    // Every MemoryExtensions generic reads its elements with the same equality
+    // (Contains/IndexOf/SequenceEqual/StartsWith/…); Sort is the ordering
+    // exception, and it is ReachSortComparerCompare's.
+    private static bool IsSpanElementScan(string? owner, string name) =>
+        owner == "System.MemoryExtensions" && name != "Sort";
+
+    // The signature a MethodSpecification's method has closed at its arguments.
+    private MethodSignature<TypeDesc> MethodSpecSignature(Module module, MethodSpecification ms, TypeDesc[] margs)
+    {
         var sctx = new GenericContext(System.Array.Empty<TypeDesc>(), margs);
-        var sig = ms.Method.Kind == HandleKind.MethodDefinition
+        return ms.Method.Kind == HandleKind.MethodDefinition
             ? module.Reader.GetMethodDefinition((MethodDefinitionHandle)ms.Method).DecodeSignature(SigProvider, sctx)
             : module.Reader.GetMemberReference((MemberReferenceHandle)ms.Method).DecodeMethodSignature(SigProvider, sctx);
+    }
+
+    // A span scan's trailing-comparer overloads only: test the last parameter of the
+    // member signature closed at the method arguments — the comparerless overloads
+    // mark nothing.
+    private void ReachScanComparerEquals(MethodSignature<TypeDesc> sig)
+    {
         if (sig.ParameterTypes is not { Length: >= 2 } pts
             || pts[^1] is not { Kind: TypeKind.Class, Class: { } icls }
             || GenericDefFullName(icls) != "System.Collections.Generic.IEqualityComparer")
@@ -3125,15 +3176,20 @@ internal sealed partial class Compilation
         if (MethodSpecMethodName(module, ms) is not ("Sort" or "BinarySearch")
             || MethodSpecParentTypeName(module, ms) is not ("System.Array" or "System.MemoryExtensions"))
             return;
-        // Decode the parameters closed (T substituted from the spec args).
         var margs = ms.DecodeSignature(SigProvider, callerCtx).ToArray();
         if (margs.Length == 0)
             return;
         ReachDefaultOrder(margs[0]);
-        var sctx = new GenericContext(System.Array.Empty<TypeDesc>(), margs);
-        var sig = ms.Method.Kind == HandleKind.MethodDefinition
-            ? module.Reader.GetMethodDefinition((MethodDefinitionHandle)ms.Method).DecodeSignature(SigProvider, sctx)
-            : module.Reader.GetMemberReference((MemberReferenceHandle)ms.Method).DecodeMethodSignature(SigProvider, sctx);
+        ReachSortComparerCompare(MethodSpecSignature(module, ms, margs));
+    }
+
+    private static bool IsGenericOrderingCall(string? owner, string name) =>
+        name is "Sort" or "BinarySearch" && owner is "System.Array" or "System.MemoryExtensions";
+
+    // The comparer argument's dispatch, read off the member signature closed at the
+    // method arguments (T substituted).
+    private void ReachSortComparerCompare(MethodSignature<TypeDesc> sig)
+    {
         if (sig.ParameterTypes is not { Length: > 0 } pts
             || pts[^1] is not { Kind: TypeKind.Class, Class: { } ccls }
             || !(ccls.IsDelegate || ccls.IsInterface || FindComparerInterface(ccls) is not null))
@@ -3180,9 +3236,16 @@ internal sealed partial class Compilation
     private void ReachNonGenericOrderingReferences(Module module, EntityHandle handle)
     {
         string? name = CallTargetMethodName(module, handle);
-        if (name is not ("Sort" or "BinarySearch" or "Compare"))
-            return;
-        string? type = CallTargetTypeName(module, handle);
+        if (name is "Sort" or "BinarySearch" or "Compare"
+            && ReachNonGenericOrderingReferences(CallTargetTypeName(module, handle), name)
+            && NonGenericArraySortHasComparerParam(module, handle))
+            ReachNonGenericArrayComparer();
+    }
+
+    /// <summary>True for an Array ordering call, whose trailing IComparer parameter, if
+    /// any, adds <see cref="ReachNonGenericArrayComparer"/>.</summary>
+    private bool ReachNonGenericOrderingReferences(string? type, string name)
+    {
         // Comparer.Compare / IComparer.Compare in IL: the body-intercepted Comparer.Compare
         // and its inline route both name &ti_System_IComparable and dispatch a user element through
         // non-generic IComparable, so ensure both are emitted/wired even in a program that never
@@ -3192,21 +3255,24 @@ internal sealed partial class Compilation
         {
             if (type is "System.Collections.Comparer" or "System.Collections.IComparer")
                 NoteNonGenericIComparableUsed();
-            return;
+            return false;
         }
-        if (type != "System.Array")
-            return;
+        if (type != "System.Array" || name is not ("Sort" or "BinarySearch"))
+            return false;
         // The comparerless / null-comparer default order dispatches IComparable.CompareTo(object).
         NoteNonGenericIComparableUsed();
-        // A trailing IComparer overload dispatches IComparer.Compare(object, object).
-        if (NonGenericArraySortHasComparerParam(module, handle)
-            && FindClassByFullName("System.Collections.IComparer") is { } icmp)
-        {
-            EnsureCompleted(icmp);
-            if (icmp.Methods.FirstOrDefault(mm => mm.Name == "Compare") is { } compare)
-                ReachUsedVirtual(compare);
-            NoteReferencedType(icmp);
-        }
+        return true;
+    }
+
+    // A trailing IComparer overload dispatches IComparer.Compare(object, object).
+    private void ReachNonGenericArrayComparer()
+    {
+        if (FindClassByFullName("System.Collections.IComparer") is not { } icmp)
+            return;
+        EnsureCompleted(icmp);
+        if (icmp.Methods.FirstOrDefault(mm => mm.Name == "Compare") is { } compare)
+            ReachUsedVirtual(compare);
+        NoteReferencedType(icmp);
     }
 
     /// <summary>Lay down non-generic <c>System.IComparable</c>'s type-info (so an emitted
@@ -3283,8 +3349,254 @@ internal sealed partial class Compilation
         var sig = ms.Method.Kind == HandleKind.MethodDefinition
             ? module.Reader.GetMethodDefinition((MethodDefinitionHandle)ms.Method).DecodeSignature(SigProvider, sctx)
             : module.Reader.GetMemberReference((MemberReferenceHandle)ms.Method).DecodeMethodSignature(SigProvider, sctx);
-        return sig.ParameterTypes is [_, { Kind: TypeKind.Class, Class: { } svcls }]
-            && GenericDefFullName(svcls) == "System.Buffers.SearchValues";
+        return IsMemoryExtSearchValuesForm(sig);
+    }
+
+    private bool IsMemoryExtSearchValuesForm(MethodSignature<TypeDesc> signature) =>
+        signature.ParameterTypes is [_, { Kind: TypeKind.Class, Class: { } svcls }]
+        && GenericDefFullName(svcls) == "System.Buffers.SearchValues";
+
+    /// <summary>The one resolver for a body that a method's own symbol needs without a
+    /// call token: an address or delegate, a reflection invoker, a retention sweep. It
+    /// replays under that symbol the lowering a direct call gets — the backend's
+    /// <see cref="ICallIntrinsics.ResolveCall"/>, an intrinsic-mapped owner's dispatch
+    /// (whose wrapper asks the body-replace, real-body and cut rows in call-chain
+    /// order), or the row <see cref="CoreIntrinsics.TryFindCallableRow"/> selects.
+    /// False means the real IL serves; the caller reaches it. Cut ⟹ route ⟹ callable:
+    /// a member whose calls are cut never falls through to its IL here. Reaches made
+    /// outside the fixpoint are drained, because the emit fixpoint never scans.
+    /// <paramref name="address"/> marks a symbol a link needs; otherwise only a
+    /// binding names the body (<see cref="MayTrapCallableBody"/>). A replayed body
+    /// gets the reach effects a call token gives its target
+    /// (<see cref="ReachReplayedCallEffects"/>).</summary>
+    internal bool NoteCallableBody(MethodInfo method, bool address)
+    {
+        int reachable = Reachable.Count;
+        bool handled = TryNoteBackendCallable(method, address, out bool refused)
+            || !IsOpenGenericMethod(method) && (TryNoteIntrinsicCallable(method, address) || TryNoteCutCallable(method));
+        if (handled && !refused)
+        {
+            (address ? _addressedCallables : _boundCallables).Add(method);
+            if (_replayedCallEffects.Add(method))
+                ReachReplayedCallEffects(method);
+        }
+        if (Reachable.Count != reachable)
+            DrainIfIdle();
+        return handled;
+    }
+
+    private readonly HashSet<MethodInfo> _replayedCallEffects = new();
+
+    /// <summary>Whether an address of <paramref name="target"/> binds a replay although
+    /// its real body stays reachable: the backend lowers its calls, or a route-only row
+    /// does. The scan claims such a symbol before the emitter selects ordinary bodies,
+    /// which would otherwise compile the real body under it. A canonical member claims
+    /// none: a shared body taking its address falls back to its instantiations
+    /// (<see cref="MethodCompiler"/>'s ldftn taint), which name the closed members.</summary>
+    private bool ReplacesReachableBody(MethodInfo target)
+    {
+        if (IsCanonicalMethod(target) || IsOpenGenericMethod(target))
+            return false;
+        if (LowersBackendCall(target))
+            return true;
+        if (!CoreIntrinsics.TryFindCallableRow(target, GenericDefFullName(target.DeclaringClass),
+                out var definition, out var reference, out var specification))
+            return false;
+        var kind = definition.EmitArm != InterceptEmitArm.Unspecified ? definition.CutKind
+            : reference.EmitArm != InterceptEmitArm.Unspecified ? reference.CutKind
+            : specification.CutKind;
+        return kind == InterceptCutKind.None;
+    }
+
+    private bool TryNoteIntrinsicCallable(MethodInfo method, bool address)
+    {
+        if (!LowersThroughIntrinsicOwner(method))
+            return false;
+        NoteIntrinsicFtnTarget(method, address);
+        return true;
+    }
+
+    /// <summary>Whether direct calls of <paramref name="method"/> lower through an
+    /// intrinsic owner's dispatch, so a body its symbol needs replays that lowering. A
+    /// closed generic, nested or adopted intrinsic owner dispatches under the key its
+    /// direct calls use (<see cref="IntrinsicOwnerKey"/>).</summary>
+    internal bool LowersThroughIntrinsicOwner(MethodInfo method) =>
+        CoreIntrinsics.IsIntrinsicType(method.DeclaringClass.FullName)
+        || IntrinsicOwnerKey(method.DeclaringClass) is not null
+        || CoreIntrinsics.IsTaskCompletionTransfer(method);
+
+    /// <summary>Whether a virtual binding of <paramref name="method"/> binds the member's
+    /// own body instead of a receiver's slot: a value type is sealed, a runtime-owned
+    /// intrinsic receiver carries no transpiled vtable, and an intrinsic-mapped owner's
+    /// callvirt lowers inline whatever the receiver, as a call-token row's does
+    /// (<see cref="RoutesVirtualCall"/>). A boxed Nullable is a box of its underlying
+    /// value, whose slot the binding reads, and the members the runtime's catalog answers
+    /// dispatch on every receiver.</summary>
+    internal bool BindsOwnBody(MethodInfo method)
+    {
+        var owner = method.DeclaringClass;
+        return !method.IsStatic && !owner.IsInterface && !CoreIntrinsics.RuntimeCatalogAnswers(method)
+            && (owner.IsValueType && GenericDefFullName(owner) != "System.Nullable"
+                || CoreIntrinsics.IsIntrinsicType(owner.FullName) && CoreIntrinsics.RuntimeOwnsTypeInfo(owner)
+                || IntrinsicOwnerKey(owner) is not null || RoutesVirtualCall(method));
+    }
+
+    /// <summary>Whether a row lowers every binding of virtual <paramref name="method"/>
+    /// whatever the receiver (<see cref="CoreIntrinsics.TryFindCallableRow"/>): a call-token
+    /// row lowers each callvirt, and a definition row's cut leaves the member's slots no
+    /// body, so each binding replays the row.</summary>
+    internal bool RoutesVirtualCall(MethodInfo method) =>
+        method.IsVirtual && !method.IsAbstract && !LowersThroughIntrinsicOwner(method)
+        && CoreIntrinsics.TryFindCallableRow(method, GenericDefFullName(method.DeclaringClass),
+            out var definition, out var reference, out _)
+        && (definition.EmitArm != InterceptEmitArm.Unspecified || reference.EmitArm != InterceptEmitArm.Unspecified);
+
+    /// <summary>The reach effects a call token gives its target beyond the target itself,
+    /// for a replayed body, which runs the target's call lowering without a token. Each is
+    /// the core the scan's call case applies from the token. An effect read off the call
+    /// site (a boxed argument, an ldtoken operand, a constrained prefix, a traced receiver
+    /// or scheduler) takes its answer for a site it cannot trace. An async builder's
+    /// state-machine drivers name the caller's own machine and replay no effect.</summary>
+    private void ReachReplayedCallEffects(MethodInfo target)
+    {
+        var cls = target.DeclaringClass;
+        if (CoreIntrinsics.MdComparerDefault.Matches(target))
+            ReachDefaultComparer(target);
+        // A generic owner is a TypeSpec parent, which the token's parent-name reads skip.
+        string? owner = cls.GenericArity == 0 ? cls.FullName : null;
+        string name = target.Name;
+        var margs = target.Context.MethodArgs;
+        if (margs.Length > 0)
+        {
+            if (IsGenericOrderingCall(owner, name))
+            {
+                ReachDefaultOrder(margs[0]);
+                ReachSortComparerCompare(target.Signature);
+            }
+            if (IsArraySearch(owner, name) || IsSpanElementScan(owner, name))
+            {
+                ReachValueKeyEquality(margs[0], includeHash: false);
+                if (IsSpanElementScan(owner, name))
+                    ReachScanComparerEquals(target.Signature);
+            }
+            if (IsActivatorCreateInstance(owner, name))
+                ReachActivatorCreateInstance(margs);
+            if (IsMinMaxThrow(owner, name))
+                ReachMinMaxBoundFormatting(margs);
+            if (IsGenericJoinCall(owner, name))
+                ReachJoinEnumeration(margs);
+        }
+        else
+        {
+            if (ReachNonGenericOrderingReferences(owner, name) && target.Signature.ParameterTypes
+                is [.., { Kind: TypeKind.Class, Class.FullName: "System.Collections.IComparer" }])
+                ReachNonGenericArrayComparer();
+            if (IsArraySearch(owner, name))
+                NoteNonGenericArraySearch(null, 0);
+            if (owner == "System.Array" && name == "Initialize")
+                _runtimeArrayInitialize = true;
+            if (IsStringJoinCall(owner, name))
+                ReachStringJoinEnumeration(target.Signature);
+        }
+        if (IsThreadPoolWorkItemQueue(owner, name))
+            ReachThreadPoolWorkItemExecute(target.Signature);
+        if (owner == SynchronizationContextType && name == SetSynchronizationContextName)
+            ReachSynchronizationContextPost(cls);
+        HashSet<int>? entries = null;
+        NoteTaskSchedulerDispatch(new SchedulerCall(target), ref entries);
+        if (cls.GenericArity > 0)
+            ReachComparerKeyEquality(cls);
+        if (IsTaskCombinator(owner, name) && TaskCombinatorEnumerableElement(name, target.Signature) is { } tc)
+            ReachTaskCombinatorEnumeration(tc);
+        string ownerDefinition = GenericDefFullName(cls);
+        if (IsCancellationType(owner) || IsCanceledTaskFactory(owner, name)
+            || IsCompletionSourceCancel(ownerDefinition, name) || name == "SetException" && IsAsyncTaskBuilder(cls))
+            ReachCancellationException();
+        if (name == ".ctor" && ownerDefinition == "System.Threading.Tasks.ValueTask")
+            ReachValueTaskSourceBridge(target.Signature);
+    }
+
+    private static bool IsMinMaxThrow(string? owner, string name) =>
+        owner == "System.Math" && name == "ThrowMinMaxException";
+
+    // A value-type bound is formatted through its own ToString.
+    private void ReachMinMaxBoundFormatting(TypeDesc[] margs)
+    {
+        if (margs is [{ Kind: TypeKind.Class, Class: { IsValueType: true } bound }]
+            && EffectiveToString(bound) is { } boundToString)
+            Reach(boundToString);
+    }
+
+    private static bool IsGenericJoinCall(string? owner, string name) =>
+        (owner, name) is ("System.String", "Join" or "Concat") or ("System.Text.StringBuilder", "AppendJoin");
+
+    private void ReachJoinEnumeration(TypeDesc[] margs)
+    {
+        if (margs is not [{ } jt])
+            return;
+        // Formatting boxes an enum even when no array, typeof or box
+        // instruction independently roots its runtime identity.
+        if (jt is { Kind: TypeKind.Class, Class.IsEnum: true })
+            NoteTypeIdentityClosure(jt);
+        if (EnumerationDispatch(jt) is { } ed)
+            ReachForEach(ed);
+    }
+
+    private static bool IsStringJoinCall(string? owner, string name) =>
+        owner == "System.String" && name is "Join" or "Concat";
+
+    // A string-element overload taking a generic operand lowers to the same loop.
+    private void ReachStringJoinEnumeration(MethodSignature<TypeDesc> sig)
+    {
+        if (sig.ParameterTypes.Any(p => p is { Kind: TypeKind.Class, Class.GenericArity: > 0 })
+            && EnumerationDispatch(TypeDesc.MakePrimitive(PrimitiveTypeCode.String)) is { } sed)
+            ReachForEach(sed);
+    }
+
+    // A dispatch through (I)EqualityComparer<T> devirtualizes to the key's own equality.
+    private void ReachComparerKeyEquality(ClassInfo comparer)
+    {
+        if (GenericDefFullName(comparer) is "System.Collections.Generic.EqualityComparer"
+                or "System.Collections.Generic.IEqualityComparer"
+            && comparer.Context.TypeArgs.Length >= 1)
+            ReachValueKeyEquality(comparer.Context.TypeArgs[0]);
+    }
+
+    private static bool IsCancellationType(string? owner) =>
+        owner is "System.Threading.CancellationTokenSource" or "System.Threading.CancellationToken";
+
+    private static bool IsCanceledTaskFactory(string? owner, string name) =>
+        name == "FromCanceled" && owner is "System.Threading.Tasks.Task" or "System.Threading.Tasks.ValueTask";
+
+    private static bool IsCompletionSourceCancel(string? ownerDefinition, string name) =>
+        name is "SetCanceled" or "TrySetCanceled" && ownerDefinition == "System.Threading.Tasks.TaskCompletionSource";
+
+    /// <summary>Routes a member whose direct calls a cut row lowers to that row's
+    /// replay. Reach asks it for a member reached without a call token.</summary>
+    private bool TryNoteCutCallable(MethodInfo method)
+    {
+        string owner = GenericDefFullName(method.DeclaringClass);
+        if (!CoreIntrinsics.TryFindCallableRow(method, owner, out _, out _, out var specification))
+            return false;
+        if (specification.EmitArm == InterceptEmitArm.Unspecified)
+            NoteInterceptFtnTarget(method);
+        else if (!IsOpenGenericMethod(method) && IsCallableSpecificationForm(method, owner))
+            NoteIntrinsicFtnTarget(method);
+        else
+            return false;
+        return true;
+    }
+
+    // The shape tests the MethodSpecification askers make beside their rows.
+    private bool IsCallableSpecificationForm(MethodInfo method, string owner)
+    {
+        string name = method.Name;
+        if (CoreIntrinsics.MsMemoryExtSearchValues.Matches(owner, name))
+            return IsMemoryExtSearchValuesForm(method.Signature);
+        if (CoreIntrinsics.MsBuilderFormatWithTempSpace.Matches(owner, name)
+            || CoreIntrinsics.MsEnumTryFormatUnconstrained.Matches(owner, name))
+            return CoreIntrinsics.IsBuilderFormattingDeclaration(method.Module, method.Handle, owner, name);
+        return true;
     }
 
     /// <summary>The closed <c>IComparer&lt;T&gt;</c> interface <paramref name="c"/>
@@ -3303,15 +3615,17 @@ internal sealed partial class Compilation
         return null;
     }
 
-    /// <summary>True if the call target is <c>Comparer&lt;T&gt;.get_Default</c>. Its real
-    /// getter routes through reflection (CreateInstanceForAnotherGenericParameter); we
-    /// intercept it and allocate the <see cref="DefaultComparerClassFor"/> instance instead
-    /// so the comparer can be stored and dispatched virtually (e.g. by SortedDictionary's
-    /// tree), not only devirtualized at a direct call site.</summary>
-    internal bool IsComparerGetDefault(MethodInfo m) =>
-        m.Name == "get_Default"
-        && m.DeclaringClass.GenericArity == 1
-        && GenericDefFullName(m.DeclaringClass) == "System.Collections.Generic.Comparer";
+    /// <summary>Reaches what the <see cref="CoreIntrinsics.MdComparerDefault"/> lowering
+    /// allocates in place of the getter: the comparer's constructor, and its type, whose
+    /// Compare slot the comparer dispatches.</summary>
+    private void ReachDefaultComparer(MethodInfo getter)
+    {
+        var comparer = DefaultComparerClassFor(getter.DeclaringClass.Context.TypeArgs[0])
+            ?? throw new InvalidOperationException($"{getter.DeclaringClass.FullName} has no default comparer class");
+        if (ParameterlessCtor(comparer) is { } ctor)
+            Reach(ctor);
+        ReachAllocatedType(comparer);
+    }
 
     /// <summary>True if the handle is a <c>System.Activator.CreateInstance&lt;T&gt;()</c>
     /// MethodSpec — the generic factory lowered inline to <c>new T()</c>.</summary>
@@ -3320,6 +3634,35 @@ internal sealed partial class Compilation
         var ms = module.Reader.GetMethodSpecification(msh);
         return MethodSpecParentTypeName(module, ms) == "System.Activator"
             && MethodSpecMethodName(module, ms) == "CreateInstance";
+    }
+
+    private static bool IsActivatorCreateInstance(string? owner, string name) =>
+        owner == "System.Activator" && name == "CreateInstance";
+
+    // The synthesized `new T()`: T's public parameterless ctor and, for a reference
+    // type, its allocation. Public-only, mirroring the emit verdict: the factory binds
+    // only a public parameterless ctor, so a non-public one (Task<T>'s internal ctor)
+    // is not reached — emit routes that T to the run-time MissingMethodException, not
+    // to a ctor call. The emitted construction guards T's initializer itself.
+    private void ReachActivatorCreateInstance(TypeDesc[] arguments)
+    {
+        if (arguments.Length == 0 || arguments[0].Kind != TypeKind.Class || arguments[0].Class is not { } acls)
+            return;
+        var publicDefaultCtor = PublicParameterlessCtor(acls);
+        if (publicDefaultCtor is { Rva: not 0 } actor)
+        {
+            Reach(actor);
+            ReachRootInitializer(actor);
+        }
+        if (!acls.IsValueType)
+        {
+            ReachAllocatedType(acls);
+            if (acls.IsInterface || acls.IsAbstract || publicDefaultCtor is not { Rva: not 0 })
+                NoteForceEmit(acls);
+        }
+        else if (acls.IntrinsicCppName is null && ParameterlessCtor(acls) is { } vctor
+            && (!vctor.IsPublic || vctor.Rva == 0))
+            NoteForceEmit(acls);
     }
 
     /// <summary>Whether a MemberReference's parent is System.Array, whose only Initialize
@@ -3871,7 +4214,7 @@ internal sealed partial class Compilation
         else
             return null;
 
-        if (declName != "System.Threading.Tasks.Task" || methodName is not ("WhenAll" or "WhenAny"))
+        if (!IsTaskCombinator(declName, methodName))
             return null;
 
         MethodSignature<TypeDesc> sig;
@@ -3886,12 +4229,30 @@ internal sealed partial class Compilation
         }
         else
             sig = module.Reader.GetMemberReference((MemberReferenceHandle)handle).DecodeMethodSignature(SigProvider, ctx);
+        return TaskCombinatorEnumerableElement(methodName, sig);
+    }
 
-        if (sig.ParameterTypes is [{ Kind: TypeKind.Class, Class: { } col }]
+    private static bool IsTaskCombinator(string? owner, string name) =>
+        owner == "System.Threading.Tasks.Task" && name is "WhenAll" or "WhenAny";
+
+    private (TypeDesc Elem, bool WhenAny)? TaskCombinatorEnumerableElement(string name, MethodSignature<TypeDesc> sig) =>
+        sig.ParameterTypes is [{ Kind: TypeKind.Class, Class: { } col }]
             && GenericDefFullName(col) == "System.Collections.Generic.IEnumerable"
-            && col.Context.TypeArgs.Length == 1)
-            return (col.Context.TypeArgs[0], methodName == "WhenAny");
-        return null;
+            && col.Context.TypeArgs.Length == 1
+            ? (col.Context.TypeArgs[0], name == "WhenAny")
+            : null;
+
+    private void ReachTaskCombinatorEnumeration((TypeDesc Elem, bool WhenAny) tc)
+    {
+        if (EnumerationDispatch(tc.Elem) is not { } ted)
+            return;
+        ReachForEach(ted);
+        // WhenAny's loop compares the source's type-info with the
+        // exact List<TTask> one, whose two-task rule .NET keeps. An
+        // open or canonical element never reaches an emitted test.
+        if (tc.WhenAny && !ContainsGenericVar(tc.Elem) && !ContainsCanonPlaceholder(tc.Elem)
+            && ListOf(tc.Elem) is { } taskList)
+            NoteTypeIdentityClosure(TypeDesc.MakeClass(taskList), keepSeed: false);
     }
 
     /// <summary>The closed <c>List&lt;T&gt;</c> for an element type, or null if List`1 is
@@ -6537,16 +6898,14 @@ internal sealed partial class Compilation
                             constrained = null;
                             continue;
                         }
-                        // Comparer<T>.Default -> the CoreLib comparer the reflection-based
-                        // real getter would create (DefaultComparerClassFor): don't transpile
-                        // the getter; reach the comparer's ctor and allocate it so its
-                        // Compare vtable slot is emitted.
-                        if (t is not null && IsComparerGetDefault(t)
-                            && DefaultComparerClassFor(t.DeclaringClass.Context.TypeArgs[0]) is { } gc)
+                        // Comparer<T>.Default: the row's lowering allocates the comparer in
+                        // place of the getter, and an address binds the getter's replay of it.
+                        if (t is not null && CoreIntrinsics.MdComparerDefault.Matches(t))
                         {
-                            if (ParameterlessCtor(gc) is { } gctor)
-                                Reach(gctor);
-                            ReachAllocatedType(gc);
+                            if (insn.OpCode == ILOpCode.Ldftn)
+                                NoteCallableBody(t, address: true);
+                            else
+                                ReachDefaultComparer(t);
                             constrained = null;
                             continue;
                         }
@@ -6558,31 +6917,8 @@ internal sealed partial class Compilation
                         if (handle.Kind == HandleKind.MethodSpecification
                             && IsActivatorCreateInstanceSpec(module, (MethodSpecificationHandle)handle))
                         {
-                            var aargs = module.Reader.GetMethodSpecification((MethodSpecificationHandle)handle)
-                                .DecodeSignature(SigProvider, m.Context).ToArray();
-                            if (aargs.Length > 0 && aargs[0].Kind == TypeKind.Class && aargs[0].Class is { } acls)
-                            {
-                                // Public-only, mirroring the emit verdict: the factory binds
-                                // only a public parameterless ctor, so a non-public one
-                                // (Task<T>'s internal ctor) is not reached — emit routes that
-                                // T to the run-time MissingMethodException, not to a ctor call.
-                                // The emitted construction guards T's initializer itself.
-                                var publicDefaultCtor = PublicParameterlessCtor(acls);
-                                if (publicDefaultCtor is { Rva: not 0 } actor)
-                                {
-                                    Reach(actor);
-                                    ReachRootInitializer(actor);
-                                }
-                                if (!acls.IsValueType)
-                                {
-                                    ReachAllocatedType(acls);
-                                    if (acls.IsInterface || acls.IsAbstract || publicDefaultCtor is not { Rva: not 0 })
-                                        NoteForceEmit(acls);
-                                }
-                                else if (acls.IntrinsicCppName is null && ParameterlessCtor(acls) is { } vctor
-                                    && (!vctor.IsPublic || vctor.Rva == 0))
-                                    NoteForceEmit(acls);
-                            }
+                            ReachActivatorCreateInstance(module.Reader.GetMethodSpecification((MethodSpecificationHandle)handle)
+                                .DecodeSignature(SigProvider, m.Context).ToArray());
                             constrained = null;
                             continue;
                         }
@@ -6699,6 +7035,10 @@ internal sealed partial class Compilation
                                 ReachCallFromReflectedTemplateBody(m, t);
                             else
                                 Reach(t);
+                            if ((insn.OpCode == ILOpCode.Ldftn
+                                    || insn.OpCode == ILOpCode.Ldvirtftn && (!t.IsVirtual || BindsOwnBody(t)))
+                                && ReplacesReachableBody(t))
+                                NoteCallableBody(t, address: true);
                             // A virtual/interface dispatch reaches the actual
                             // override in each allocated reference type, not the
                             // whole dispatchable surface. A callvirt constrained to
@@ -6796,11 +7136,8 @@ internal sealed partial class Compilation
                             var cmpParent = module.Reader.GetTypeSpecification(
                                 (TypeSpecificationHandle)module.Reader.GetMemberReference((MemberReferenceHandle)handle).Parent)
                                 .DecodeSignature(SigProvider, m.Context);
-                            if (cmpParent is { Kind: TypeKind.Class, Class: { } cmpCls }
-                                && GenericDefFullName(cmpCls) is "System.Collections.Generic.EqualityComparer"
-                                    or "System.Collections.Generic.IEqualityComparer"
-                                && cmpCls.Context.TypeArgs.Length >= 1)
-                                ReachValueKeyEquality(cmpCls.Context.TypeArgs[0]);
+                            if (cmpParent is { Kind: TypeKind.Class, Class: { } cmpCls })
+                                ReachComparerKeyEquality(cmpCls);
                         }
                         // A framework struct boxed by the immediately-preceding
                         // instruction and passed straight to a formatting call
@@ -6822,14 +7159,12 @@ internal sealed partial class Compilation
                         if (handle.Kind == HandleKind.MethodSpecification)
                         {
                             var fms = module.Reader.GetMethodSpecification((MethodSpecificationHandle)handle);
-                            if (MethodSpecParentTypeName(module, fms) == "System.Math"
-                                && MethodSpecMethodName(module, fms) == "ThrowMinMaxException"
-                                && fms.DecodeSignature(SigProvider, m.Context).ToArray() is
-                                    [{ Kind: TypeKind.Class, Class: { IsValueType: true } bound }]
-                                && EffectiveToString(bound) is { } boundToString)
-                                Reach(boundToString);
-                            if (MethodSpecParentTypeName(module, fms) == "System.Runtime.CompilerServices.DefaultInterpolatedStringHandler"
-                                && MethodSpecMethodName(module, fms) == "AppendFormatted"
+                            string? specOwner = MethodSpecParentTypeName(module, fms);
+                            string specName = MethodSpecMethodName(module, fms);
+                            if (IsMinMaxThrow(specOwner, specName))
+                                ReachMinMaxBoundFormatting(fms.DecodeSignature(SigProvider, m.Context).ToArray());
+                            if (specOwner == "System.Runtime.CompilerServices.DefaultInterpolatedStringHandler"
+                                && specName == "AppendFormatted"
                                 && fms.DecodeSignature(SigProvider, m.Context).ToArray() is [{ Kind: TypeKind.Class, Class: { IsValueType: true } fc }, ..])
                             {
                                 if (EffectiveToString(fc) is { } fts)
@@ -6849,17 +7184,8 @@ internal sealed partial class Compilation
                             // Reach those interface methods so each *allocated*
                             // IEnumerable<T> collection's enumerator impl is emitted
                             // (use-site gated on the spec).
-                            if ((MethodSpecParentTypeName(module, fms), MethodSpecMethodName(module, fms)) is
-                                    ("System.String", "Join" or "Concat") or ("System.Text.StringBuilder", "AppendJoin")
-                                && fms.DecodeSignature(SigProvider, m.Context).ToArray() is [{ } jt])
-                            {
-                                // Formatting boxes an enum even when no array, typeof or box
-                                // instruction independently roots its runtime identity.
-                                if (jt is { Kind: TypeKind.Class, Class.IsEnum: true })
-                                    NoteTypeIdentityClosure(jt);
-                                if (EnumerationDispatch(jt) is { } ed)
-                                    ReachForEach(ed);
-                            }
+                            if (IsGenericJoinCall(specOwner, specName))
+                                ReachJoinEnumeration(fms.DecodeSignature(SigProvider, m.Context).ToArray());
                         }
                         // The string-element non-generic overloads — Join(string,
                         // IEnumerable<string>) / Concat(IEnumerable<string>) — are a
@@ -6872,11 +7198,8 @@ internal sealed partial class Compilation
                             && MemberRefParentTypeName(module, (MemberReferenceHandle)handle) == "System.String")
                         {
                             var smr = module.Reader.GetMemberReference((MemberReferenceHandle)handle);
-                            if (module.Reader.GetString(smr.Name) is "Join" or "Concat"
-                                && smr.DecodeMethodSignature(SigProvider, m.Context).ParameterTypes
-                                       .Any(p => p is { Kind: TypeKind.Class, Class.GenericArity: > 0 })
-                                && EnumerationDispatch(TypeDesc.MakePrimitive(PrimitiveTypeCode.String)) is { } sed)
-                                ReachForEach(sed);
+                            if (IsStringJoinCall("System.String", module.Reader.GetString(smr.Name)))
+                                ReachStringJoinEnumeration(smr.DecodeMethodSignature(SigProvider, m.Context));
                         }
                         // Task.WhenAll/WhenAny over an IEnumerable<Task<T>> (List, a
                         // LINQ result, …) emits an inline interface-enumeration loop to
@@ -6886,23 +7209,13 @@ internal sealed partial class Compilation
                         // so each allocated source collection's enumerator impl is
                         // emitted (gated on the combinator call's IEnumerable operand).
                         if (insn.OpCode == ILOpCode.Call
-                            && TaskCombinatorEnumerableElement(module, handle, m.Context) is { } tc
-                            && EnumerationDispatch(tc.Elem) is { } ted)
-                        {
-                            ReachForEach(ted);
-                            // WhenAny's loop compares the source's type-info with the
-                            // exact List<TTask> one, whose two-task rule .NET keeps. An
-                            // open or canonical element never reaches an emitted test.
-                            if (tc.WhenAny && !ContainsGenericVar(tc.Elem) && !ContainsCanonPlaceholder(tc.Elem)
-                                && ListOf(tc.Elem) is { } taskList)
-                                NoteTypeIdentityClosure(TypeDesc.MakeClass(taskList), keepSeed: false);
-                        }
+                            && TaskCombinatorEnumerableElement(module, handle, m.Context) is { } tc)
+                            ReachTaskCombinatorEnumeration(tc);
                         // A program touching CancellationTokenSource / CancellationToken
                         // can produce a CANCELED task / ThrowIfCancellationRequested,
                         // which throws an OperationCanceledException built in the runtime
                         // — force-reach that type so it is catchable by a typed clause.
-                        if (CallTargetTypeName(module, handle) is "System.Threading.CancellationTokenSource"
-                            or "System.Threading.CancellationToken")
+                        if (IsCancellationType(CallTargetTypeName(module, handle)))
                             ReachCancellationException();
                         // Async Task/ValueTask builders turn an OperationCanceledException
                         // passed to SetException into a CANCELED task. The lowering tests
@@ -6912,9 +7225,8 @@ internal sealed partial class Compilation
                             ReachCancellationException();
                         // Internal FromCanceled(OCE) may be called without a token API
                         // edge. The native capture still needs the emitted token layout.
-                        if (CallTargetMethodName(module, handle) == "FromCanceled"
-                            && CallTargetTypeName(module, handle) is "System.Threading.Tasks.Task"
-                                or "System.Threading.Tasks.ValueTask")
+                        if (CallTargetMethodName(module, handle) is "FromCanceled" and var canceledName
+                            && IsCanceledTaskFactory(CallTargetTypeName(module, handle), canceledName))
                             ReachCancellationException();
                         // TaskCompletionSource(<T>).SetCanceled/TrySetCanceled builds the
                         // same runtime OperationCanceledException — same force-reach. The
@@ -6923,14 +7235,13 @@ internal sealed partial class Compilation
                         // and decode the parent only then.
                         if (handle.Kind == HandleKind.MemberReference
                             && module.Reader.GetMemberReference((MemberReferenceHandle)handle) is var tcsmr
-                            && module.Reader.GetString(tcsmr.Name) is "SetCanceled" or "TrySetCanceled"
-                            && (MemberRefParentTypeName(module, (MemberReferenceHandle)handle)
-                                    == "System.Threading.Tasks.TaskCompletionSource"
+                            && module.Reader.GetString(tcsmr.Name) is ("SetCanceled" or "TrySetCanceled") and var tcsName
+                            && (IsCompletionSourceCancel(MemberRefParentTypeName(module, (MemberReferenceHandle)handle), tcsName)
                                 || (tcsmr.Parent.Kind == HandleKind.TypeSpecification
                                     && module.Reader.GetTypeSpecification((TypeSpecificationHandle)tcsmr.Parent)
                                            .DecodeSignature(SigProvider, m.Context)
                                         is { Kind: TypeKind.Class, Class: { } tcscls }
-                                    && GenericDefFullName(tcscls) == "System.Threading.Tasks.TaskCompletionSource")))
+                                    && IsCompletionSourceCancel(GenericDefFullName(tcscls), tcsName))))
                             ReachCancellationException();
                         // `new ValueTask(source, token)` initialized IN PLACE lowers to
                         // ldloca + `call .ctor`, not newobj — the same source-backed

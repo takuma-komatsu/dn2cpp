@@ -1135,6 +1135,14 @@ internal sealed partial class MethodCompiler
             case ("System.Threading.Tasks.TaskScheduler", "FromCurrentSynchronizationContext"):
                 Push(StackKind.Ref, "Dn2CppObject*", "dn2cpp_taskscheduler_from_sync_ctx()");
                 return true;
+            // TaskFactory<TResult>'s own StartNew(Func<TResult>[, ...]) and
+            // StartNew(Func<object?, TResult>, object?[, ...]) share the Action forms' key
+            // and produce their result as StartNew<TResult> does.
+            case ("System.Threading.Tasks.TaskFactory", "StartNew")
+                when DelegateParamName(sig.ParameterTypes[0]) is not ("System.Action" or "System.Action_Object")
+                && sig.ReturnType.Class?.Context.TypeArgs is [var result]:
+                EmitFactoryStartNewResult(result, sig);
+                return true;
             // TaskFactory.StartNew(Action[, ...]) / StartNew(Action<object?>, object?
             // state[, ...]) -> Task on the same worker pool as Task.Run. The trailing
             // creation options, token and selected pool scheduler reach the task.

@@ -1189,7 +1189,11 @@ internal sealed partial class Compilation
                 _sharedTaintReasons[kv.Value] = _sharedTaintReasons.GetValueOrDefault(kv.Value) + 1;
 
         // 2. Assign SharedImpl for every reachable grouped method with a
-        // shareable owner counterpart.
+        // shareable owner counterpart. A member whose callable replays a direct
+        // call's lowering keeps its own symbol: that lowering is keyed on its
+        // closed instantiation.
+        bool unshareable(ClassInfo cls, MethodInfo m) => backendSkips(cls, m) || BackendCallableTargets.Contains(m)
+            || IntrinsicFtnTargets.Contains(m) || InterceptFtnTargets.Contains(m);
         int instantiations = 0;
         var groups = new HashSet<ClassInfo>();
         var eligible = new HashSet<MethodInfo>();
@@ -1215,7 +1219,7 @@ internal sealed partial class Compilation
             foreach (var m in cls.Methods)
             {
                 if (m.Rva == 0 || m.NameSuffix != "" || m.Name == ".cctor"
-                    || !Reachable.Contains(m) || backendSkips(cls, m))
+                    || !Reachable.Contains(m) || unshareable(cls, m))
                     continue;
                 if (!eligible.Add(m))
                     continue;
@@ -1239,7 +1243,7 @@ internal sealed partial class Compilation
         {
             if (m.SharedOwner is not { } methodOwner || IsCanonicalMethod(m))
                 continue;
-            if (!Reachable.Contains(m) || backendSkips(m.DeclaringClass, m))
+            if (!Reachable.Contains(m) || unshareable(m.DeclaringClass, m))
                 continue;
             if (!eligible.Add(m))
                 continue;

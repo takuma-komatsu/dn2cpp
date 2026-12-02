@@ -20,12 +20,13 @@ internal sealed partial class Compilation
     internal bool NeedsConservativeArraySearchClosure =>
         _unknownArraySearchReceiver || _runtimeHandleBoxUsed;
 
-    private void NoteNonGenericArraySearch(MethodInfo method, int offset)
+    // A search without a call site (a replayed body) has no receiver to constrain.
+    private void NoteNonGenericArraySearch(MethodInfo? method, int offset)
     {
         _nonGenericArrayEqualityDispatched = true;
         if (_unknownArraySearchReceiver)
             return;
-        if (method.Module.ReflectionSummaries.TryGetValue(method.Handle, out var summary))
+        if (method is not null && method.Module.ReflectionSummaries.TryGetValue(method.Handle, out var summary))
             foreach (var site in summary.ArraySearchSites)
                 if (site.Offset == offset && site.Types.IsKnown)
                 {

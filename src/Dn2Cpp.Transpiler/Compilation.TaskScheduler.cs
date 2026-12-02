@@ -15,23 +15,75 @@ internal sealed partial class Compilation
     private bool _configuredAwaitNeedsAction;
     private bool _needsAwaitAction;
 
+    // A call the scheduler notes classify: a token in a scanned body, whose site they
+    // trace, or the target of a replayed body, which has no site to trace.
+    private readonly struct SchedulerCall
+    {
+        public readonly MethodInfo? Caller;
+        public readonly EntityHandle Handle;
+        public readonly MethodInfo? Target;
+        public readonly List<Instruction>? Instructions;
+        public readonly int Index;
+        public readonly MethodBodyBlock? Body;
+
+        public SchedulerCall(MethodInfo caller, EntityHandle handle, List<Instruction> instructions, int index,
+            MethodBodyBlock body)
+        {
+            Caller = caller;
+            Handle = handle;
+            Target = null;
+            Instructions = instructions;
+            Index = index;
+            Body = body;
+        }
+
+        public SchedulerCall(MethodInfo target)
+        {
+            Caller = null;
+            Handle = default;
+            Target = target;
+            Instructions = null;
+            Index = 0;
+            Body = null;
+        }
+
+        // Only a direct call's operands are traced to their producers.
+        public bool TracesSite => Instructions is not null && Instructions[Index].OpCode is ILOpCode.Call or ILOpCode.Callvirt;
+    }
+
+    private string? SchedulerCallName(in SchedulerCall call) =>
+        call.Target?.Name ?? CallTargetMethodName(call.Caller!.Module, call.Handle);
+
+    private (Module Module, TypeDefinitionHandle Handle)? SchedulerCallOwner(in SchedulerCall call) =>
+        call.Target is { } target
+            ? (target.DeclaringClass.Module, target.DeclaringClass.Handle)
+            : DeclaringDefinitionOf(call.Caller!.Module, call.Handle);
+
+    private MethodSignature<TypeDesc> SchedulerCallSignature(in SchedulerCall call) =>
+        call.Target?.Signature ?? SchedulerCallSignature(call.Caller!, call.Handle);
+
     // An implicit operation can inherit a generated scheduler only after an explicit
     // dispatch made one current. Keep virtual slots out of pool-only images.
     private void NoteTaskSchedulerDispatch(MethodInfo caller, EntityHandle handle, List<Instruction> instructions,
         int index, MethodBodyBlock body, ref HashSet<int>? entries)
     {
         if (_explicitScheduler is not null && _needsSchedulerInline && _needsAwaitAction) return;
-        var module = caller.Module;
-        string? name = CallTargetMethodName(module, handle);
+        NoteTaskSchedulerDispatch(new SchedulerCall(caller, handle, instructions, index, body), ref entries);
+    }
+
+    private void NoteTaskSchedulerDispatch(in SchedulerCall call, ref HashSet<int>? entries)
+    {
+        if (_explicitScheduler is not null && _needsSchedulerInline && _needsAwaitAction) return;
+        string? name = SchedulerCallName(call);
         if (name is "OnCompleted" or "UnsafeOnCompleted" or "ConfigureAwait" or "Await")
         {
-            NoteTaskAwaitSite(caller, handle, name, instructions, index, body, ref entries);
+            NoteTaskAwaitSite(call, name, ref entries);
             return;
         }
         if (_explicitScheduler is not null && _needsSchedulerInline) return;
         bool wait = name is "Wait" or "get_Result" or "GetResult" or "HandleAsyncEntryPoint";
         if (!(wait || name is "Start" or "StartNew" or "ContinueWith" or "RunSynchronously")
-            || DeclaringDefinitionOf(module, handle) is not { } owner || owner.Module.AssemblyName != "System.Private.CoreLib")
+            || SchedulerCallOwner(call) is not { } owner || owner.Module.AssemblyName != "System.Private.CoreLib")
             return;
         var reader = owner.Module.Reader;
         var definition = reader.GetTypeDefinition(owner.Handle);
@@ -42,9 +94,10 @@ internal sealed partial class Compilation
         }
         else if (!reader.StringComparer.Equals(definition.Namespace, "System.Threading.Tasks")
             || !(name == "StartNew" ? reader.StringComparer.Equals(definition.Name, "TaskFactory")
+                    || reader.StringComparer.Equals(definition.Name, "TaskFactory`1")
                 : reader.StringComparer.Equals(definition.Name, "Task")
                     || name == "ContinueWith" && reader.StringComparer.Equals(definition.Name, "Task`1"))) return;
-        var signature = SchedulerCallSignature(caller, handle);
+        var signature = SchedulerCallSignature(call);
         var parameters = signature.ParameterTypes;
         if (wait)
         {
@@ -57,10 +110,11 @@ internal sealed partial class Compilation
             {
                 if (name != "Wait" || parameters is not [{ Class: { FullName: "System.TimeSpan" } timeout }]
                     || timeout.Module != owner.Module) return;
-                if (instructions[index].OpCode is ILOpCode.Call or ILOpCode.Callvirt)
+                if (call.TracesSite)
                 {
-                    entries ??= BranchLiveness.NonFallthroughEntries(instructions, body);
-                    if (KnownFiniteWait(caller, instructions, index, timeout, body.LocalVariablesInitialized, entries))
+                    entries ??= BranchLiveness.NonFallthroughEntries(call.Instructions!, call.Body!);
+                    if (KnownFiniteWait(call.Caller!, call.Instructions!, call.Index, timeout,
+                            call.Body!.LocalVariablesInitialized, entries))
                         return;
                 }
             }
@@ -75,13 +129,14 @@ internal sealed partial class Compilation
         bool inline = name == "RunSynchronously" || name == "ContinueWith"
             && parameters.Any(p => p.Class is { FullName: "System.Threading.Tasks.TaskContinuationOptions" } options && options.Module == owner.Module);
         if ((_explicitScheduler is not null || scheduler is null) && (!inline || _needsSchedulerInline)) return;
-        if (instructions[index].OpCode is ILOpCode.Call or ILOpCode.Callvirt)
+        if (call.TracesSite)
         {
-            entries ??= BranchLiveness.NonFallthroughEntries(instructions, body);
-            if (scheduler is not null && DefaultOrNullScheduler(caller, instructions, index, scheduler, body.LocalVariablesInitialized, entries))
+            entries ??= BranchLiveness.NonFallthroughEntries(call.Instructions!, call.Body!);
+            if (scheduler is not null && DefaultOrNullScheduler(call.Caller!, call.Instructions!, call.Index, scheduler,
+                    call.Body!.LocalVariablesInitialized, entries))
                 return;
             if (name == "ContinueWith" && inline)
-                inline = ContinuationMayInline(instructions, index, scheduler is not null, entries);
+                inline = ContinuationMayInline(call.Instructions!, call.Index, scheduler is not null, entries);
         }
         if ((_explicitScheduler is not null || scheduler is null) && (!inline || _needsSchedulerInline)) return;
         NoteTaskSchedulerRequirement(scheduler, inline);
@@ -106,15 +161,14 @@ internal sealed partial class Compilation
             : reader.GetMethodDefinition((MethodDefinitionHandle)member).DecodeSignature(SigProvider, caller.Context);
     }
 
-    private void NoteTaskAwaitSite(MethodInfo caller, EntityHandle handle, string name, List<Instruction> instructions,
-        int index, MethodBodyBlock body, ref HashSet<int>? entries)
+    private void NoteTaskAwaitSite(in SchedulerCall call, string name, ref HashSet<int>? entries)
     {
-        if (DeclaringDefinitionOf(caller.Module, handle) is not { } owner) return;
+        if (SchedulerCallOwner(call) is not { } owner) return;
         string type;
         if (owner.Module.AssemblyName == "System.Private.CoreLib")
             type = RawSignatureProvider.TypeDefinitionName(owner.Module.Reader, owner.Handle);
         else if (name == "ConfigureAwait" && AdoptedAsyncCpp(owner.Module, owner.Handle) == "Dn2CppTask*"
-            && SchedulerCallSignature(caller, handle) is
+            && SchedulerCallSignature(call) is
                 { ParameterTypes: [{ Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean }],
                   ReturnType.Class: { Module.AssemblyName: "System.Private.CoreLib" } configured }
             && GenericDefFullName(configured) == "System.Runtime.CompilerServices.ConfiguredTaskAwaitable")
@@ -129,16 +183,16 @@ internal sealed partial class Compilation
         }
         if (name == "Await")
         {
-            if (type == MethodCompiler.RuntimeAsyncHelpersType && SchedulerCallSignature(caller, handle).ParameterTypes is [{ } awaited])
+            if (type == MethodCompiler.RuntimeAsyncHelpersType && SchedulerCallSignature(call).ParameterTypes is [{ } awaited])
                 NoteCapturingTaskAwait(awaited);
             return;
         }
         if (_configuresTaskCapture || type is not ("System.Threading.Tasks.Task" or "System.Threading.Tasks.Task`1")) return;
-        if (instructions[index].OpCode is ILOpCode.Call or ILOpCode.Callvirt)
+        if (call.TracesSite)
         {
-            entries ??= BranchLiveness.NonFallthroughEntries(instructions, body);
-            int source = SchedulerArgumentProducer(instructions, index, body.LocalVariablesInitialized, entries);
-            if (source >= 0 && (SchedulerOptionBits(instructions[source]) & 1) == 0) return;
+            entries ??= BranchLiveness.NonFallthroughEntries(call.Instructions!, call.Body!);
+            int source = SchedulerArgumentProducer(call.Instructions!, call.Index, call.Body!.LocalVariablesInitialized, entries);
+            if (source >= 0 && (SchedulerOptionBits(call.Instructions![source]) & 1) == 0) return;
         }
         _configuresTaskCapture = true;
         if (_awaitsConfiguredTask) RequireAwaitCallbacks(_configuredAwaitNeedsAction);

@@ -15,15 +15,6 @@ internal sealed partial class MethodCompiler
     /// <c>Array.Empty&lt;T&gt;</c>).</summary>
     private bool TryTokenFreeGenericIntrinsic(string declType, string name, TypeDesc[] methodArgs, MethodSpecificationHandle specification = default)
     {
-        if (specification.IsNil && declType == "System.String" && name is "Join" or "Concat"
-            && methodArgs is [{ Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Single }])
-        {
-            if (name == "Join")
-                EmitStringJoinGeneric(methodArgs[0]);
-            else
-                EmitSequenceJoin(methodArgs[0], Pop(), null);
-            return true;
-        }
         if (declType == "System.Numerics.Vector" && (name == "As" || CoreIntrinsics.VectorAliasElementCode(name) != 0))
         {
             var target = specification.IsNil ? _method : Comp.ResolveMethodSpec(Module, specification, Method.Context);
@@ -102,7 +93,7 @@ internal sealed partial class MethodCompiler
     /// come from the MethodSpec; we never touch the (stub) IL body.</summary>
     private void TranslateGenericIntrinsic(string declType, string name, MethodSpecificationHandle msh)
     {
-        var methodArgs = Reader.GetMethodSpecification(msh)
+        var methodArgs = msh.IsNil ? Method.Context.MethodArgs : Reader.GetMethodSpecification(msh)
             .DecodeSignature(Comp.SigProvider, Method.Context).ToArray();
 
         if (declType == RuntimeAsyncHelpersType)
@@ -159,7 +150,7 @@ internal sealed partial class MethodCompiler
             // normally compiled only on the arm a false Vector*<T>.IsSupported leaves
             // unexecuted. The declaring helper class is intrinsic, so its real body is
             // never emitted — drop the args and leave a default for the stack shape.
-            var nv = Comp.ResolveMethodSpec(Module, msh, Method.Context);
+            var nv = msh.IsNil ? Method : Comp.ResolveMethodSpec(Module, msh, Method.Context);
             if (unsupported)
                 Emit("dn2cpp_throw_sr0(&dn2cpp_not_supported_exception_type, DN2CPP_SR_TYPE_NOT_SUPPORTED);");
             PopArgs(nv, hasThis: !nv.IsStatic);
@@ -318,7 +309,9 @@ internal sealed partial class MethodCompiler
             var t = methodArgs[0];
             switch (name)
             {
-                case "SizeOf": // SizeOf<T> -> int (the marshalled size of T)
+                case "SizeOf": // SizeOf<T>() / SizeOf<T>(T structure) -> int (the marshalled size of T)
+                    if (MethodSpecSig(msh, methodArgs).ParameterTypes.Length == 1)
+                        Pop(); // structure — sized by T, as the parameterless overload
                     EmitMarshalSizeOfGeneric(t);
                     return;
                 case "PtrToStructure": // PtrToStructure<T>(IntPtr ptr) -> T (read a struct from native memory)
@@ -616,9 +609,7 @@ internal sealed partial class MethodCompiler
         // (element, bool inherit); the omitted flag defaults to true.
         if (declType == "System.Reflection.CustomAttributeExtensions" && name == "GetCustomAttributes")
         {
-            var ms = Reader.GetMethodSpecification(msh);
-            var msig = Reader.GetMemberReference((MemberReferenceHandle)ms.Method)
-                .DecodeMethodSignature(Comp.SigProvider, new GenericContext(System.Array.Empty<TypeDesc>(), methodArgs));
+            var msig = MethodSpecSig(msh, methodArgs);
             var retType = msig.ReturnType; // IEnumerable<T>
             string inherit = msig.ParameterTypes.Length == 2 ? Pop().Expr : "1";
             string element = Cast(Pop(), "Dn2CppObject*");
@@ -897,11 +888,7 @@ internal sealed partial class MethodCompiler
                 throw new NotSupportedException(
                     $"{Method.DeclaringClass.FullName}.{Method.Name}: RuntimeHelpers.CreateSpan expects "
                     + "an inline ldtoken'd RVA field — keep the array/UTF-8 literal at the call site");
-            var rsCtx = new GenericContext(System.Array.Empty<TypeDesc>(), methodArgs);
-            var rsMs = Reader.GetMethodSpecification(msh);
-            var rsSig = rsMs.Method.Kind == HandleKind.MethodDefinition
-                ? Reader.GetMethodDefinition((MethodDefinitionHandle)rsMs.Method).DecodeSignature(Comp.SigProvider, rsCtx)
-                : Reader.GetMemberReference((MemberReferenceHandle)rsMs.Method).DecodeMethodSignature(Comp.SigProvider, rsCtx);
+            var rsSig = MethodSpecSig(msh, methodArgs);
             string spanCt = CppTypes.Of(rsSig.ReturnType);
             string st = CppTypes.StorageOf(t);
             // f__reference is the element-storage pointer (matches the span struct's field
@@ -1045,11 +1032,7 @@ internal sealed partial class MethodCompiler
                        or "IndexOfAny" or "LastIndexOfAny"
                        or "IndexOfAnyExcept" or "LastIndexOfAnyExcept" or "Reverse")
         {
-            var ctx = new GenericContext(System.Array.Empty<TypeDesc>(), methodArgs);
-            var ms = Reader.GetMethodSpecification(msh);
-            var csig = ms.Method.Kind == HandleKind.MethodDefinition
-                ? Reader.GetMethodDefinition((MethodDefinitionHandle)ms.Method).DecodeSignature(Comp.SigProvider, ctx)
-                : Reader.GetMemberReference((MemberReferenceHandle)ms.Method).DecodeMethodSignature(Comp.SigProvider, ctx);
+            var csig = MethodSpecSig(msh, methodArgs);
             var ps = csig.ParameterTypes;
             var elem = methodArgs[0];
             string elemCt = CppTypes.Of(elem);
@@ -1372,11 +1355,7 @@ internal sealed partial class MethodCompiler
         // null-IComparer-means-default rule (a null Comparison<T> throws).
         if (declType == "System.MemoryExtensions" && name == "Sort")
         {
-            var ctx = new GenericContext(System.Array.Empty<TypeDesc>(), methodArgs);
-            var ms = Reader.GetMethodSpecification(msh);
-            var csig = ms.Method.Kind == HandleKind.MethodDefinition
-                ? Reader.GetMethodDefinition((MethodDefinitionHandle)ms.Method).DecodeSignature(Comp.SigProvider, ctx)
-                : Reader.GetMemberReference((MemberReferenceHandle)ms.Method).DecodeMethodSignature(Comp.SigProvider, ctx);
+            var csig = MethodSpecSig(msh, methodArgs);
             var ps = csig.ParameterTypes;
             var t = methodArgs[0];
 
@@ -1507,11 +1486,7 @@ internal sealed partial class MethodCompiler
 
         if (declType == "System.String" && name == "Create")
         {
-            var ctx = new GenericContext(System.Array.Empty<TypeDesc>(), methodArgs);
-            var ms = Reader.GetMethodSpecification(msh);
-            var csig = ms.Method.Kind == HandleKind.MethodDefinition
-                ? Reader.GetMethodDefinition((MethodDefinitionHandle)ms.Method).DecodeSignature(Comp.SigProvider, ctx)
-                : Reader.GetMemberReference((MemberReferenceHandle)ms.Method).DecodeMethodSignature(Comp.SigProvider, ctx);
+            var csig = MethodSpecSig(msh, methodArgs);
             // The action is the closed SpanAction<char,TState> delegate; its Invoke
             // names the Span<char> and TState C++ types and drives the dginvoke_*.
             var dlg = csig.ParameterTypes[^1].Class
@@ -1667,7 +1642,7 @@ internal sealed partial class MethodCompiler
         // Task.FromResult<T>(T) -> a completed Task<T> carrying the value.
         if (declType == "System.Threading.Tasks.Task" && name == "FromResult")
         {
-            var tsig = DecodeGenericCallSignature(msh, methodArgs);
+            var tsig = MethodSpecSig(msh, methodArgs);
             var v = Pop();
             string result = EmitTaskResultStore(v);
             var (cached, usesDefaultField) = TaskResultCacheCondition(v, methodArgs[0]);
@@ -1683,7 +1658,7 @@ internal sealed partial class MethodCompiler
         // runtime helper as the non-generic FromException in EmitIntrinsic.
         if (declType == "System.Threading.Tasks.Task" && name == "FromException")
         {
-            var tsig = DecodeGenericCallSignature(msh, methodArgs);
+            var tsig = MethodSpecSig(msh, methodArgs);
             var ex = Pop();
             PushStampedTask($"dn2cpp_task_from_exception({Cast(ex, "Dn2CppObject*")})", tsig.ReturnType);
             return;
@@ -1698,13 +1673,13 @@ internal sealed partial class MethodCompiler
         // modeled — the guard callers only take the branch on a canceled token).
         if (declType == "System.Threading.Tasks.Task" && name == "FromCanceled")
         {
-            var tsig = DecodeGenericCallSignature(msh, methodArgs);
+            var tsig = MethodSpecSig(msh, methodArgs);
             PushStampedTask(EmitFromCanceledTask(tsig.ParameterTypes, allowCapturedException: true), tsig.ReturnType);
             return;
         }
         if (declType == "System.Threading.Tasks.ValueTask" && name == "FromCanceled")
         {
-            var tsig = DecodeGenericCallSignature(msh, methodArgs);
+            var tsig = MethodSpecSig(msh, methodArgs);
             string canceled = EmitFromCanceledTask(tsig.ParameterTypes, allowCapturedException: false);
             Push(StackKind.Struct, "Dn2CppTaskAwaiter",
                 $"Dn2CppTaskAwaiter{{ {StampTask(canceled, TaskTypeForResult(methodArgs[0]))} }}");
@@ -1798,11 +1773,7 @@ internal sealed partial class MethodCompiler
         if (declType == "System.ThrowHelper"
             && name.StartsWith("Throw") && !name.StartsWith("ThrowIf"))
         {
-            var ms = Reader.GetMethodSpecification(msh);
-            var ctx = new GenericContext(System.Array.Empty<TypeDesc>(), methodArgs);
-            var msig = ms.Method.Kind == HandleKind.MethodDefinition
-                ? Reader.GetMethodDefinition((MethodDefinitionHandle)ms.Method).DecodeSignature(Comp.SigProvider, ctx)
-                : Reader.GetMemberReference((MemberReferenceHandle)ms.Method).DecodeMethodSignature(Comp.SigProvider, ctx);
+            var msig = MethodSpecSig(msh, methodArgs);
             // The two whose message NAMES the key: .NET renders it into the
             // sentence, so the operand is formatted here rather than dropped. T is closed
             // at this point, so the hole formats exactly as an interpolation of it would.
@@ -1845,7 +1816,8 @@ internal sealed partial class MethodCompiler
             var alignment = Pop();
             var value = Pop();
             var handler = Pop();
-            var owner = Comp.ResolveMethodSpec(Module, msh, Method.Context).DeclaringClass.EnsureMembers();
+            var formatter = msh.IsNil ? Method : Comp.ResolveMethodSpec(Module, msh, Method.Context);
+            var owner = formatter.DeclaringClass.EnsureMembers();
             var builder = owner.Fields.Single(f => f.Name == "_stringBuilder");
             var provider = owner.Fields.Single(f => f.Name == "_provider");
             var body = Comp.StringBuilderFormatWithTempSpace(valueType);
@@ -1866,11 +1838,7 @@ internal sealed partial class MethodCompiler
         if (declType == "System.Runtime.CompilerServices.DefaultInterpolatedStringHandler"
             && name == "AppendFormatted")
         {
-            var ms = Reader.GetMethodSpecification(msh);
-            var ctx = new GenericContext(System.Array.Empty<TypeDesc>(), methodArgs);
-            var msig = ms.Method.Kind == HandleKind.MethodDefinition
-                ? Reader.GetMethodDefinition((MethodDefinitionHandle)ms.Method).DecodeSignature(Comp.SigProvider, ctx)
-                : Reader.GetMemberReference((MemberReferenceHandle)ms.Method).DecodeMethodSignature(Comp.SigProvider, ctx);
+            var msig = MethodSpecSig(msh, methodArgs);
 
             // The optional args follow T as either (int alignment), (string
             // format), or (int alignment, string format). Pop them in reverse.
@@ -1916,7 +1884,7 @@ internal sealed partial class MethodCompiler
             // The operand is a single Task<TResult>[] or IEnumerable<Task<TResult>>;
             // PopTaskArrayOperand normalizes both to a Dn2CppArrayRef*. Decode
             // the closed signature so it can tell the array shape from the enumerable.
-            var asig = DecodeGenericCallSignature(msh, methodArgs);
+            var asig = MethodSpecSig(msh, methodArgs);
             string operand = PopTaskArrayOperand(asig.ParameterTypes, TaskSequenceNulls.AtFirst);
             // The TResult[] handle rides on the join state: the array is built inside
             // the completion callback, so there is no call site left to retag.
@@ -1954,7 +1922,7 @@ internal sealed partial class MethodCompiler
         // params ReadOnlySpan<Task<TResult>>, and an IEnumerable<Task<TResult>>.
         if (declType == "System.Threading.Tasks.Task" && name == "WhenAny")
         {
-            var wsig = DecodeGenericCallSignature(msh, methodArgs);
+            var wsig = MethodSpecSig(msh, methodArgs);
             string tasks = PopTaskArrayOperand(wsig.ParameterTypes,
                 TaskSequenceNulls.AtFirstUnlessWhenAnyPair, out string pairSource);
             PushStampedTask($"dn2cpp_task_when_any({tasks}, {pairSource})", wsig.ReturnType);
@@ -1971,7 +1939,7 @@ internal sealed partial class MethodCompiler
         if (declType == "System.Threading.Tasks.Task" && name == "Run")
         {
             var tres = methodArgs[0];
-            var rsig = DecodeGenericCallSignature(msh, methodArgs);
+            var rsig = MethodSpecSig(msh, methodArgs);
             // Explicit Run<Task<T>>(Func<Task<T>>) returns Task<Task<T>>; only
             // the overload whose delegate result is Task<TResult> unwraps.
             bool unwrap = DelegateReturnsTask(rsig.ParameterTypes[0])
@@ -2030,18 +1998,24 @@ internal sealed partial class MethodCompiler
         if (declType == "System.Threading.Tasks.Task" && name == "ContinueWith")
         {
             var tnew = methodArgs[0];
-            var cwms = Reader.GetMethodSpecification(msh);
-            if (cwms.Method.Kind != HandleKind.MemberReference)
-                throw new NotSupportedException(
-                    $"{Method.DeclaringClass.FullName}.{Method.Name}: Task.ContinueWith<{tnew}> " +
-                    "reached as a MethodDef (intra-corelib) is not supported");
-            var cwmr = Reader.GetMemberReference((MemberReferenceHandle)cwms.Method);
-            var cwTypeArgs = cwmr.Parent.Kind == HandleKind.TypeSpecification
-                && Reader.GetTypeSpecification((TypeSpecificationHandle)cwmr.Parent)
-                       .DecodeSignature(Comp.SigProvider, Method.Context) is { Kind: TypeKind.Class, Class: { } cwp }
-                ? cwp.Context.TypeArgs
-                : System.Array.Empty<TypeDesc>();
-            var cwsig = cwmr.DecodeMethodSignature(Comp.SigProvider, new GenericContext(cwTypeArgs, methodArgs));
+            MethodSignature<TypeDesc> cwsig;
+            if (msh.IsNil)
+                cwsig = Method.Signature;
+            else
+            {
+                var cwms = Reader.GetMethodSpecification(msh);
+                if (cwms.Method.Kind != HandleKind.MemberReference)
+                    throw new NotSupportedException(
+                        $"{Method.DeclaringClass.FullName}.{Method.Name}: Task.ContinueWith<{tnew}> " +
+                        "reached as a MethodDef (intra-corelib) is not supported");
+                var cwmr = Reader.GetMemberReference((MemberReferenceHandle)cwms.Method);
+                var cwTypeArgs = cwmr.Parent.Kind == HandleKind.TypeSpecification
+                    && Reader.GetTypeSpecification((TypeSpecificationHandle)cwmr.Parent)
+                           .DecodeSignature(Comp.SigProvider, Method.Context) is { Kind: TypeKind.Class, Class: { } cwp }
+                    ? cwp.Context.TypeArgs
+                    : System.Array.Empty<TypeDesc>();
+                cwsig = cwmr.DecodeMethodSignature(Comp.SigProvider, new GenericContext(cwTypeArgs, methodArgs));
+            }
             if (cwsig.ParameterTypes[0] is not { Kind: TypeKind.Class, Class: { } cwDel }
                 || cwDel.Context.TypeArgs.Length is not (2 or 3))
                 throw new NotSupportedException(
@@ -2102,89 +2076,9 @@ internal sealed partial class MethodCompiler
             return;
         }
 
-        // TaskFactory.StartNew<TResult>(Func<TResult> [, CancellationToken]
-        // [, TaskCreationOptions] [, TaskScheduler]) -> Task<TResult>, dispatched to
-        // the same worker pool as Task.Run<TResult>, with the selected scheduler
-        // visible to the delegate. StartNew returns Task<Task<T>> for an async delegate.
-        // A Task-returning delegate takes the dedicated dn2cpp_task_run_nested path —
-        // the worker settles the outer task with the inner task pointer as soon as
-        // the delegate returns, then drains its own scheduler until the inner settles
-        // (a suspended async lambda parks its timers/continuations on that worker's
-        // thread-local scheduler, which no other thread can drive).
-        // An unsupported result kind throws NotSupported, which under canonical
-        // shared generics taints the candidate to per-instantiation fallback.
         if (declType == "System.Threading.Tasks.TaskFactory" && name == "StartNew")
         {
-            var tres = methodArgs[0];
-            var fsig = DecodeGenericCallSignature(msh, methodArgs);
-            // The pop count below is derived from the delegate's arity, so an unmodelled
-            // delegate shape must throw rather than be read as the stateless one.
-            if (fsig.ParameterTypes[0] is not { Kind: TypeKind.Class, Class: { } dcl }
-                || dcl.Context.TypeArgs.Length is not (1 or 2))
-                throw new NotSupportedException(
-                    $"{Method.DeclaringClass.FullName}.{Method.Name}: TaskFactory.StartNew<{tres}> " +
-                    $"delegate {fsig.ParameterTypes[0]} is not Func<TResult> or Func<object?, TResult>");
-            bool hasState = dcl.Context.TypeArgs.Length == 2;
-            int kept = hasState ? 2 : 1; // delegate [+ state]
-            StackEntry? schedulerHint = null;
-            string options = "0";
-            string source = "nullptr";
-            for (int i = fsig.ParameterTypes.Length - 1; i >= kept; i--)
-            {
-                var hint = Pop();
-                if (fsig.ParameterTypes[i] is { Kind: TypeKind.Class, Class.FullName: "System.Threading.Tasks.TaskScheduler" })
-                    schedulerHint = hint;
-                else if (fsig.ParameterTypes[i] is { Kind: TypeKind.Class, Class.FullName: "System.Threading.Tasks.TaskCreationOptions" })
-                    options = Cast(hint, "int32_t");
-                else if (CppTypes.Of(fsig.ParameterTypes[i]) == "Dn2CppCancelToken")
-                    source = $"({hint.Expr}).source";
-            }
-            StackEntry? state = null;
-            if (hasState)
-                state = Pop();
-            var fdel = Pop(); // Func<TResult> or Func<object?, TResult>
-            Pop();            // factory receiver
-            EmitArgumentRequired(fdel, "function");
-            if (schedulerHint is { } sh)
-                EmitArgumentRequired(sh, "scheduler");
-            string scheduler = TaskDispatchArgument(schedulerHint, fsig.ParameterTypes, fsig.ReturnType);
-            EmitCanceledExcRegistration();
-            if (DelegateReturnsTask(fsig.ParameterTypes[0]))
-            {
-                if (hasState)
-                    throw new NotSupportedException($"{Method.DeclaringClass.FullName}.{Method.Name}: TaskFactory.StartNew with state and Task-returning delegate is not supported yet");
-                Push(StackKind.Ref, "Dn2CppTask*", $"dn2cpp_task_run_nested((Dn2CppObject*)({fdel.Expr}), {options}, {source}, {scheduler})");
-                return;
-            }
-            // A value-type result rides the same boxing trampoline as Task.Run<TStruct>.
-            if (CppTypes.KindOf(tres) == StackKind.Struct)
-            {
-                if (hasState)
-                    throw new NotSupportedException($"{Method.DeclaringClass.FullName}.{Method.Name}: TaskFactory.StartNew<{tres}> with state and struct result is not supported yet");
-                Push(StackKind.Ref, "Dn2CppTask*",
-                    $"dn2cpp_task_run_struct((Dn2CppObject*)({fdel.Expr}), {TaskStructResultThunk(CppTypes.Of(tres))}, {options}, {source}, {scheduler})");
-                return;
-            }
-            string ffn = (CppTypes.KindOf(tres), hasState) switch
-            {
-                (StackKind.I8, false) => "dn2cpp_task_run_i8",
-                (StackKind.I8, true) => "dn2cpp_task_run_i8_state",
-                (StackKind.R8, false) => tres is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Single }
-                    ? "dn2cpp_task_run_r4" : "dn2cpp_task_run_r8",
-                (StackKind.R8, true) => tres is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Single }
-                    ? "dn2cpp_task_run_r4_state" : "dn2cpp_task_run_r8_state",
-                (StackKind.I4, false) => "dn2cpp_task_run_i4",
-                (StackKind.I4, true) => "dn2cpp_task_run_i4_state",
-                (StackKind.Ref, false) => "dn2cpp_task_run_ref",
-                (StackKind.Ref, true) => "dn2cpp_task_run_ref_state",
-                _ => throw new NotSupportedException(
-                    $"{Method.DeclaringClass.FullName}.{Method.Name}: TaskFactory.StartNew<{tres}> " +
-                    "result kind not supported yet (int/long/float/double/reference only)"),
-            };
-            if (hasState && state is not null)
-                Push(StackKind.Ref, "Dn2CppTask*", $"{ffn}((Dn2CppObject*)({fdel.Expr}), {Cast(state, "Dn2CppObject*")}, {options}, {source}, {scheduler})");
-            else
-                Push(StackKind.Ref, "Dn2CppTask*", $"{ffn}((Dn2CppObject*)({fdel.Expr}), {options}, {source}, {scheduler})");
+            EmitFactoryStartNewResult(methodArgs[0], MethodSpecSig(msh, methodArgs));
             return;
         }
 
@@ -2202,7 +2096,7 @@ internal sealed partial class MethodCompiler
         // thread-local-state overloads (a 3rd generic arg).
         if (declType == "System.Threading.Tasks.Parallel" && name == "ForEach")
         {
-            var rsig = DecodeGenericCallSignature(msh, methodArgs);
+            var rsig = MethodSpecSig(msh, methodArgs);
             var elem = methodArgs[0];
             bool hasOptions = rsig.ParameterTypes.Length == 3 && IsParallelOptionsType(rsig.ParameterTypes[1]);
             int bodyIdx = hasOptions ? 2 : 1;
@@ -2453,6 +2347,92 @@ internal sealed partial class MethodCompiler
         throw new NotSupportedException(
             $"{Method.DeclaringClass.FullName}.{Method.Name}: generic intrinsic {declType}::{name}" +
             $"<{methodArgs.Length}> has no intrinsic mapping yet");
+    }
+
+    // TaskFactory.StartNew<TResult>(Func<TResult> [, CancellationToken]
+    // [, TaskCreationOptions] [, TaskScheduler]) -> Task<TResult>, dispatched to
+    // the same worker pool as Task.Run<TResult>, with the selected scheduler
+    // visible to the delegate. StartNew returns Task<Task<T>> for an async delegate.
+    // A Task-returning delegate takes the dedicated dn2cpp_task_run_nested path —
+    // the worker settles the outer task with the inner task pointer as soon as
+    // the delegate returns, then drains its own scheduler until the inner settles
+    // (a suspended async lambda parks its timers/continuations on that worker's
+    // thread-local scheduler, which no other thread can drive).
+    // An unsupported result kind throws NotSupported, which under canonical
+    // shared generics taints the candidate to per-instantiation fallback.
+    // TaskFactory<TResult>'s own StartNew overloads, whose delegate returns the
+    // class's TResult, lower the same way.
+    private void EmitFactoryStartNewResult(TypeDesc tres, MethodSignature<TypeDesc> fsig)
+    {
+        // The pop count below is derived from the delegate's arity, so an unmodelled
+        // delegate shape must throw rather than be read as the stateless one.
+        if (fsig.ParameterTypes[0] is not { Kind: TypeKind.Class, Class: { } dcl }
+            || dcl.Context.TypeArgs.Length is not (1 or 2))
+            throw new NotSupportedException(
+                $"{Method.DeclaringClass.FullName}.{Method.Name}: TaskFactory.StartNew<{tres}> " +
+                $"delegate {fsig.ParameterTypes[0]} is not Func<TResult> or Func<object?, TResult>");
+        bool hasState = dcl.Context.TypeArgs.Length == 2;
+        int kept = hasState ? 2 : 1; // delegate [+ state]
+        StackEntry? schedulerHint = null;
+        string options = "0";
+        string source = "nullptr";
+        for (int i = fsig.ParameterTypes.Length - 1; i >= kept; i--)
+        {
+            var hint = Pop();
+            if (fsig.ParameterTypes[i] is { Kind: TypeKind.Class, Class.FullName: "System.Threading.Tasks.TaskScheduler" })
+                schedulerHint = hint;
+            else if (fsig.ParameterTypes[i] is { Kind: TypeKind.Class, Class.FullName: "System.Threading.Tasks.TaskCreationOptions" })
+                options = Cast(hint, "int32_t");
+            else if (CppTypes.Of(fsig.ParameterTypes[i]) == "Dn2CppCancelToken")
+                source = $"({hint.Expr}).source";
+        }
+        StackEntry? state = null;
+        if (hasState)
+            state = Pop();
+        var fdel = Pop(); // Func<TResult> or Func<object?, TResult>
+        Pop();            // factory receiver
+        EmitArgumentRequired(fdel, "function");
+        if (schedulerHint is { } sh)
+            EmitArgumentRequired(sh, "scheduler");
+        string scheduler = TaskDispatchArgument(schedulerHint, fsig.ParameterTypes, fsig.ReturnType);
+        EmitCanceledExcRegistration();
+        if (DelegateReturnsTask(fsig.ParameterTypes[0]))
+        {
+            if (hasState)
+                throw new NotSupportedException($"{Method.DeclaringClass.FullName}.{Method.Name}: TaskFactory.StartNew with state and Task-returning delegate is not supported yet");
+            Push(StackKind.Ref, "Dn2CppTask*", $"dn2cpp_task_run_nested((Dn2CppObject*)({fdel.Expr}), {options}, {source}, {scheduler})");
+            return;
+        }
+        // A value-type result rides the same boxing trampoline as Task.Run<TStruct>.
+        if (CppTypes.KindOf(tres) == StackKind.Struct)
+        {
+            if (hasState)
+                throw new NotSupportedException($"{Method.DeclaringClass.FullName}.{Method.Name}: TaskFactory.StartNew<{tres}> with state and struct result is not supported yet");
+            Push(StackKind.Ref, "Dn2CppTask*",
+                $"dn2cpp_task_run_struct((Dn2CppObject*)({fdel.Expr}), {TaskStructResultThunk(CppTypes.Of(tres))}, {options}, {source}, {scheduler})");
+            return;
+        }
+        string ffn = (CppTypes.KindOf(tres), hasState) switch
+        {
+            (StackKind.I8, false) => "dn2cpp_task_run_i8",
+            (StackKind.I8, true) => "dn2cpp_task_run_i8_state",
+            (StackKind.R8, false) => tres is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Single }
+                ? "dn2cpp_task_run_r4" : "dn2cpp_task_run_r8",
+            (StackKind.R8, true) => tres is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Single }
+                ? "dn2cpp_task_run_r4_state" : "dn2cpp_task_run_r8_state",
+            (StackKind.I4, false) => "dn2cpp_task_run_i4",
+            (StackKind.I4, true) => "dn2cpp_task_run_i4_state",
+            (StackKind.Ref, false) => "dn2cpp_task_run_ref",
+            (StackKind.Ref, true) => "dn2cpp_task_run_ref_state",
+            _ => throw new NotSupportedException(
+                $"{Method.DeclaringClass.FullName}.{Method.Name}: TaskFactory.StartNew<{tres}> " +
+                "result kind not supported yet (int/long/float/double/reference only)"),
+        };
+        if (hasState && state is not null)
+            Push(StackKind.Ref, "Dn2CppTask*", $"{ffn}((Dn2CppObject*)({fdel.Expr}), {Cast(state, "Dn2CppObject*")}, {options}, {source}, {scheduler})");
+        else
+            Push(StackKind.Ref, "Dn2CppTask*", $"{ffn}((Dn2CppObject*)({fdel.Expr}), {options}, {source}, {scheduler})");
+        return;
     }
 
     /// <summary>The constructor call of an <c>Activator.CreateInstance&lt;T&gt;()</c> lowering,

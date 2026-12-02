@@ -469,6 +469,13 @@ internal sealed class MethodInfo
 
     private MethodSignature<TypeDesc> _sig;
 
+    /// <summary><see cref="Signature"/> as the thunk a MemberReference intercept predicate
+    /// takes, created once so asking those predicates about a resolved method allocates
+    /// nothing. Invoking it decodes as reading <see cref="Signature"/> does.</summary>
+    public Func<MethodSignature<TypeDesc>> SignatureThunk => _signatureThunk ??= () => Signature;
+
+    private Func<MethodSignature<TypeDesc>>? _signatureThunk;
+
     /// <summary>True when reading <see cref="Signature"/> decodes nothing — the peek an
     /// instrument needs. A census that decoded the signatures it counts would be building a
     /// model, not measuring one; worse, a decode appends to <c>Compilation.Classes</c>, which

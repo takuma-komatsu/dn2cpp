@@ -53,7 +53,9 @@
 #         identity, which is why System.Linq is on the -r set below;
 #       * two null-receiver runtime helpers (dn2cpp_unbox and
 #         dn2cpp_task_exception), which must raise a CATCHABLE NullReferenceException
-#         rather than abort — i.e. the section's tail is an EH-recovery test.
+#         rather than abort — i.e. the section's tail is an EH-recovery test;
+#       * method groups over intrinsic-mapped owners, which bind the body their
+#         direct call lowers to (RunOwnerGroups, after the final section).
 #     It runs after the sections above, which must not inherit its collection.
 #
 #  GcAllocatedBytesSubset — GC.GetAllocatedBytesForCurrentThread and
@@ -132,7 +134,9 @@ gate_extra_asserts() {
     gate_capture_ok "$out/runtime-prefix" run_bounded dotnet "$_CG_APP" before-runtime-primitives || return 1
     gate_output prefix "$out/native.stdout" "$out/runtime-prefix.stdout" \
         --before '== Runtime method enumeration contract ==' --policy crlf || return 1
-    gate_output witness "$out/native.stdout" 'math-overflow-helper:True' 'Non-public CoreLib metadata end' --count 1 --policy crlf || return 1
+    gate_output witness "$out/native.stdout" 'math-overflow-helper:True' 'Non-public CoreLib metadata end' \
+        'closed generic intrinsics=2,37' 'TypeInfo.GetDeclaredMethods group=1' \
+        'Task.ContinueWith groups=mapped4,4,False' --count 1 --policy crlf || return 1
     gate_capture_ok "$out/corelib-before" run_bounded dotnet "$_CG_APP" before-corelib-nonpublic || return 1
     gate_output prefix "$out/native.stdout" "$out/corelib-before.stdout" \
         --before '== Non-public CoreLib metadata ==' --policy crlf || return 1

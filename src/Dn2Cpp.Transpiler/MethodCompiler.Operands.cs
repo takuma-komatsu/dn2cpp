@@ -763,20 +763,6 @@ internal sealed partial class MethodCompiler
         };
     }
 
-    /// <summary>Decodes the closed signature of a generic-method call (a
-    /// MethodSpecification), substituting <paramref name="methodArgs"/> for the
-    /// method's generic parameters — so the parameter types come back fully
-    /// instantiated (e.g. <c>IEnumerable&lt;Task&lt;int&gt;&gt;</c>).</summary>
-    private MethodSignature<TypeDesc> DecodeGenericCallSignature(
-        MethodSpecificationHandle msh, TypeDesc[] methodArgs)
-    {
-        var ctx = new GenericContext(System.Array.Empty<TypeDesc>(), methodArgs);
-        var ms = _reader.GetMethodSpecification(msh);
-        return ms.Method.Kind == HandleKind.MethodDefinition
-            ? _reader.GetMethodDefinition((MethodDefinitionHandle)ms.Method).DecodeSignature(_c.SigProvider, ctx)
-            : _reader.GetMemberReference((MemberReferenceHandle)ms.Method).DecodeMethodSignature(_c.SigProvider, ctx);
-    }
-
     // CoreLib also calls Task.FromCanceled(OperationCanceledException). Its captured
     // exception must survive await, unlike the public token-only factory.
     private string EmitFromCanceledTask(System.Collections.Immutable.ImmutableArray<TypeDesc> parameters,
