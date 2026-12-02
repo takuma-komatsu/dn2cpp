@@ -402,22 +402,20 @@ internal sealed partial class Compilation
                 || IsUnsupportedMarshalTypeIdentifier(method)
                 || CoreLibBinderTrace.IsTelemetryWrapper(method))
                 continue;
-            // Retention needs a callable symbol, but cannot revive IL replaced by
-            // a member-specific cut. Reuse the same body as an address-taken call.
-            if (cls.IntrinsicCppName is null && !CoreIntrinsics.IsIntrinsicType(cls.FullName)
+            // Retention needs a callable symbol, but cannot revive IL replaced by a cut:
+            // it binds the body an address-taken call gets. An intrinsic-mapped type keeps
+            // its surface inline, bounded and imported members keep their own bodies.
+            bool bindsBody = cls.IntrinsicCppName is null && !CoreIntrinsics.IsIntrinsicType(cls.FullName)
                 && cls.PlatformIsa is null && !IsBoundedMethod(cls.FullName, method.Name)
                 && !LowersToPInvoke(method)
-                && (method.PInvoke is not { } import || NativeImplFor(import) is null)
-                && CoreIntrinsics.TryFindCutRow(method, out var row))
-            {
-                // A sweep is not a call to an internal diagnostic or an unsupported provider member.
-                if (row.EmitArm == InterceptEmitArm.EventSourceNoOp
-                    && (IsInternalCoreLibEventSourceProvider(cls)
-                        || !CoreIntrinsics.CanReplayFrameworkEventSourceNoOp(method)))
-                    continue;
-                NoteInterceptFtnTarget(method);
-            }
-            else
+                && (method.PInvoke is not { } import || NativeImplFor(import) is null);
+            // A sweep is not a call to an internal diagnostic or an unsupported provider member.
+            if (bindsBody && CoreIntrinsics.TryFindCutRow(method, out var row)
+                && row.EmitArm == InterceptEmitArm.EventSourceNoOp
+                && (IsInternalCoreLibEventSourceProvider(cls)
+                    || !CoreIntrinsics.CanReplayFrameworkEventSourceNoOp(method)))
+                continue;
+            if (!bindsBody || !NoteCallableBody(method, address: false))
                 Reach(method);
             ReachRootInitializer(method);
             NoteReflectionInvokeBoxes(method);

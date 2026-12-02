@@ -40,7 +40,7 @@ internal enum InterceptCutKind
     /// <summary>No reachability action — the row only routes the call at emit; the
     /// real body stays in the tree.
     ///
-    /// <para><b>A resolver must NEVER reference a CutKind.None row.</b> Route-without-cut
+    /// <para><b>A cut resolver must NEVER reference a CutKind.None row.</b> Route-without-cut
     /// is mere bloat (a body transpiled that nothing calls); cutting a row that says None is
     /// a SILENT MISCOMPILE, because what these rows route is precisely the lowering whose
     /// real body must survive. <see cref="CoreIntrinsics.MrGcKeepAlive"/> is the case to
@@ -165,6 +165,10 @@ internal enum InterceptEmitArm
     /// so the IComparer.Compare interface slot points at the boxed-object order.
     /// One arm because it is one lowering, reached twice.</summary>
     ComparerCompare,
+    /// <summary>Comparer&lt;T&gt;.Default — <c>MethodCompiler.EmitComparerDefault</c>
+    /// allocates the comparer the real getter would create; a body the getter's own
+    /// symbol needs replays the same allocation.</summary>
+    ComparerDefault,
     /// <summary>ExecutionContext.Capture() — push the null "nothing to flow"
     /// encoding every consumer already handles.</summary>
     ExecutionContextCaptureNull,
@@ -820,6 +824,20 @@ internal static partial class CoreIntrinsics
 
     internal static bool IsMemberMetadataDefinitionBase(MethodInfo method) =>
         method.DeclaringClass.FullName == "System.Reflection.MemberInfo" && IsMemberMetadataDefinition(method);
+
+    internal static bool IsComparerDefaultGetter(MethodInfo method) =>
+        method.IsStatic && method.Name == "get_Default" && !method.DeclaringClass.IsInterface
+        && IsCoreLibCollectionOfOne(method.DeclaringClass, "Comparer`1");
+
+    private static bool IsCoreLibCollectionOfOne(ClassInfo owner, string name)
+    {
+        if (owner.GenericArity != 1 || owner.Handle.IsNil || owner.Module.AssemblyName != "System.Private.CoreLib")
+            return false;
+        var reader = owner.Module.Reader;
+        var definition = reader.GetTypeDefinition(owner.Handle);
+        return reader.StringComparer.Equals(definition.Namespace, "System.Collections.Generic")
+            && reader.StringComparer.Equals(definition.Name, name);
+    }
 
     internal static bool IsMemberMetadataDefinitionOverride(MethodInfo method) =>
         method.DeclaringClass.FullName != "System.Reflection.MemberInfo" && IsMemberMetadataDefinition(method);
@@ -3254,6 +3272,14 @@ internal static partial class CoreIntrinsics
         InterceptCutKind.Cut, InterceptEmitArm.ComparerCompare,
         extra: static mi => LoweredComparerCompare(mi.DeclaringClass.FullName, mi.Name));
 
+    /// <summary>Comparer&lt;T&gt;.Default (<see cref="IsComparerDefaultGetter"/>). The real
+    /// getter creates its comparer through reflection, so a call allocates the comparer
+    /// class it would create (<c>Compilation.DefaultComparerClassFor</c>) instead, which
+    /// can be stored and dispatched virtually.</summary>
+    public static readonly MethodDefIntercept MdComparerDefault = new(
+        InterceptCutKind.Cut, InterceptEmitArm.ComparerDefault,
+        nameGate: "get_Default", extra: static mi => IsComparerDefaultGetter(mi));
+
     /// <summary>ExecutionContext.Capture overloads lower to the null "nothing to flow"
     /// encoding; their real bodies read Thread._executionContext on the intrinsic
     /// Thread model.</summary>
@@ -3381,6 +3407,7 @@ internal static partial class CoreIntrinsics
         MdInlinePrimitive,
         MdPrimitiveEqualsObject,
         MdComparerCompare,
+        MdComparerDefault,
         MdExecutionContextCapture,
         MdExecutionContextRun,
         MdSyncContextSlot,
@@ -3418,6 +3445,63 @@ internal static partial class CoreIntrinsics
             return true;
         }
         row = default;
+        return false;
+    }
+
+    /// <summary>The row whose lowering a direct call of <paramref name="method"/> gets,
+    /// for a body its own symbol needs without a call token: an address, a delegate, a
+    /// reflection invoker or a retention sweep. Exactly one out row has a specified arm on
+    /// success. The binding names the resolved definition, so the rows of the token a
+    /// direct call would carry answer the definition's (type, name) pair: a closed generic
+    /// method asks only the MethodSpecification rows, with <paramref name="owner"/> the
+    /// generic definition's full name its parent spells. A call-token row routes the call
+    /// whether or not it cuts the edge, so a route-only row is replayed too; the
+    /// MethodDefinition rows that do not cut bind virtual slots, which keep their own
+    /// calling conventions, as imports do. A virtual member binds a MemberReference row
+    /// only where its callvirt lowers through the row whatever the receiver: a cut row
+    /// leaves the member's slots no body, and a runtime-owned receiver carries no slot.</summary>
+    public static bool TryFindCallableRow(MethodInfo method, string owner,
+        out MethodDefIntercept definition, out MemberRefIntercept reference,
+        out NameKeyedIntercept specification)
+    {
+        definition = default;
+        reference = default;
+        specification = default;
+        var cls = method.DeclaringClass;
+        bool callable = !method.IsAbstract && !method.Handle.IsNil
+            && method.PInvoke is null && Compilation.IsFrameworkAssemblyName(cls.Module.AssemblyName);
+        if (method.Context.MethodArgs.Length != 0)
+        {
+            if (!callable || method.IsVirtual)
+                return false;
+            foreach (var row in MethodSpecIntercepts)
+            {
+                if (row.Matches(owner, method.Name))
+                {
+                    specification = row;
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (TryFindCutRow(method, out definition))
+            return true;
+        if (!callable || cls.GenericArity != 0)
+            return false;
+        bool slotless = method.IsVirtual && RuntimeOwnsTypeInfo(cls);
+        foreach (var row in MemberRefIntercepts)
+        {
+            if (row.TypeGate is not null && row.TypeGate != cls.FullName
+                || row.NameGate is not null && row.NameGate != method.Name
+                || method.IsVirtual && row.CutKind != InterceptCutKind.Cut && !slotless)
+                continue;
+            if (row.Matches(cls.FullName, method.Name, method.SignatureThunk)
+                && method.Signature.GenericParameterCount == 0)
+            {
+                reference = row;
+                return true;
+            }
+        }
         return false;
     }
 
@@ -3739,16 +3823,28 @@ internal static partial class CoreIntrinsics
 
     // ---- MethodSpecification-arm rows ----
     //
-    // The rows below are the member sets BOTH MethodSpec chains ask. Two member sets
-    // are deliberately NOT rows, because their two sides are asymmetric — each stays
-    // written out at its call site naming its counterpart:
-    //   * MemoryMarshal span helpers    — emit-only route; the cut rides IsIntrinsicType.
-    //   * CustomAttributeExtensions
-    //       .GetCustomAttributes        — emit-only route (route-without-cut = bloat, never
-    //                                     a link error).
+    // The rows below are the member sets the MethodSpec chains ask: a Cut row is asked by
+    // both, a None row only by the emit route and the callable resolver.
     // A row here is (parent TYPE NAME of the MethodSpec token, its METHOD NAME) — read
     // off the token, before resolution. See NameKeyedIntercept on why that differs from
     // the ConstrainedVirtualIntercepts table below.
+
+    /// <summary>MemoryMarshal's span-shaping generics, built directly from the span's
+    /// fields: their real bodies use JIT intrinsics we don't model, and
+    /// GetArrayDataReference&lt;T&gt; tail-calls the unmodeled Array overload. Route-only:
+    /// the span types are intrinsic, so the real bodies name no edge to cut.</summary>
+    public static readonly NameKeyedIntercept MsMemoryMarshalSpanShaping = new(
+        InterceptCutKind.None, InterceptEmitArm.GenericIntrinsic,
+        typeGate: "System.Runtime.InteropServices.MemoryMarshal",
+        extra: static (_, n) => n is "GetArrayDataReference" or "GetReference" or "Cast"
+            or "AsBytes" or "Read" or "Write" or "CreateSpan" or "CreateReadOnlySpan");
+
+    /// <summary>CustomAttributeExtensions.GetCustomAttributes&lt;T&gt; hands back the
+    /// filtered array retagged as T[], keeping the covariance a later cast to
+    /// IEnumerable&lt;T&gt; needs. Route-only.</summary>
+    public static readonly NameKeyedIntercept MsCustomAttributesOfT = new(
+        InterceptCutKind.None, InterceptEmitArm.GenericIntrinsic,
+        typeGate: "System.Reflection.CustomAttributeExtensions", nameGate: "GetCustomAttributes");
 
     /// <summary>The integer <c>PrimitiveTypeCode</c>s — the ten widths a generic-math
     /// conversion may target. The single source for both askers' Create* rows and for
@@ -3890,6 +3986,8 @@ internal static partial class CoreIntrinsics
         MsCreateConversion,
         MsInt128CreateConversion,
         MsVectorMathMinMax,
+        MsMemoryMarshalSpanShaping,
+        MsCustomAttributesOfT,
     ];
 
     // ---- The constrained/virtual asker pair ----

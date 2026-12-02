@@ -393,6 +393,20 @@ internal static partial class CoreIntrinsics
     public static bool IsObjectMemberRowName(string name) =>
         name is "ToString" or "Equals" or "GetHashCode" or "GetType" or "Finalize" or "ReferenceEquals";
 
+    /// <summary>Whether the runtime's member catalog (<c>g_meta_members</c> in
+    /// dn2cpp_system_reflection.cpp; keep the two in step) answers a named lookup of
+    /// <paramref name="method"/>. An emitted row on the declaring level would hide the
+    /// catalog's, which dispatches on any receiver.</summary>
+    internal static bool RuntimeCatalogAnswers(MethodInfo method) => method.DeclaringClass.FullName switch
+    {
+        "System.Object" => IsObjectMemberRowName(method.Name) || method.Name == "MemberwiseClone",
+        "System.ValueType" => method.Name is "ToString" or "Equals" or "GetHashCode",
+        "System.Exception" => method.Name is "ToString" or "GetType",
+        "System.Reflection.MethodInfo" => method.Name == "get_GenericParameterCount",
+        "System.Runtime.CompilerServices.Unsafe" => method.Name == "SizeOf",
+        _ => false,
+    };
+
     internal static bool IsObjectVirtualFunctionShape(string name, MethodSignature<TypeDesc> sig) =>
         sig.Header.Kind == SignatureKind.Method && sig.Header.IsInstance && !sig.Header.HasExplicitThis
         && sig.Header.CallingConvention == SignatureCallingConvention.Default && sig.GenericParameterCount == 0

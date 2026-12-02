@@ -801,16 +801,7 @@ internal sealed partial class MethodCompiler
     /// its order, ahead of a loop that trusts its range.</summary>
     private void EmitArrayIndexOf(MethodSpecificationHandle msh, string name, TypeDesc elem)
     {
-        var ms = _reader.GetMethodSpecification(msh);
-        var ctx = new GenericContext(System.Array.Empty<TypeDesc>(), new[] { elem });
-        int argc = ms.Method.Kind switch
-        {
-            HandleKind.MemberReference =>
-                _reader.GetMemberReference((MemberReferenceHandle)ms.Method).DecodeMethodSignature(_c.SigProvider, ctx).ParameterTypes.Length,
-            HandleKind.MethodDefinition =>
-                _reader.GetMethodDefinition((MethodDefinitionHandle)ms.Method).DecodeSignature(_c.SigProvider, ctx).ParameterTypes.Length,
-            _ => throw new NotSupportedException($"{_method.DeclaringClass.FullName}.{_method.Name}: Array.{name} spec has no method handle"),
-        };
+        int argc = MethodSpecSig(msh, [elem]).ParameterTypes.Length;
         if (!CanEqualityEquals(elem))
             throw new NotSupportedException(
                 $"{_method.DeclaringClass.FullName}.{_method.Name}: Array.{name}<{elem}> element equality is not supported yet "
@@ -894,11 +885,7 @@ internal sealed partial class MethodCompiler
     /// store, because the loop indexes the element buffer unchecked.</summary>
     private void EmitArrayFill(MethodSpecificationHandle msh, TypeDesc elem)
     {
-        var ms = _reader.GetMethodSpecification(msh);
-        var ctx = new GenericContext(System.Array.Empty<TypeDesc>(), new[] { elem });
-        int argc = ms.Method.Kind == HandleKind.MemberReference
-            ? _reader.GetMemberReference((MemberReferenceHandle)ms.Method).DecodeMethodSignature(_c.SigProvider, ctx).ParameterTypes.Length
-            : _reader.GetMethodDefinition((MethodDefinitionHandle)ms.Method).DecodeSignature(_c.SigProvider, ctx).ParameterTypes.Length;
+        int argc = MethodSpecSig(msh, [elem]).ParameterTypes.Length;
 
         var count = argc >= 4 ? Pop() : null;
         var start = argc >= 4 ? Pop() : null;
@@ -1170,14 +1157,7 @@ internal sealed partial class MethodCompiler
     /// Comparison&lt;T&gt; throws.</summary>
     private void EmitArraySort(MethodSpecificationHandle msh, string name, TypeDesc[] methodArgs)
     {
-        var ms = _reader.GetMethodSpecification(msh);
-        // Decode with the spec's own type arguments as the method context so the comparer
-        // parameter resolves to the *closed* IComparer<T> (e.g. <int>), not the open
-        // IComparer<!!0> the caller context would leave it.
-        var ctx = new GenericContext(System.Array.Empty<TypeDesc>(), methodArgs);
-        var sig = ms.Method.Kind == HandleKind.MethodDefinition
-            ? _reader.GetMethodDefinition((MethodDefinitionHandle)ms.Method).DecodeSignature(_c.SigProvider, ctx)
-            : _reader.GetMemberReference((MemberReferenceHandle)ms.Method).DecodeMethodSignature(_c.SigProvider, ctx);
+        var sig = MethodSpecSig(msh, methodArgs);
         var ps = sig.ParameterTypes;
         var t = methodArgs[0];
 
@@ -1390,11 +1370,7 @@ internal sealed partial class MethodCompiler
     /// </code></summary>
     private void EmitArrayBinarySearch(MethodSpecificationHandle msh, TypeDesc[] methodArgs)
     {
-        var ms = _reader.GetMethodSpecification(msh);
-        var ctx = new GenericContext(System.Array.Empty<TypeDesc>(), methodArgs);
-        var sig = ms.Method.Kind == HandleKind.MethodDefinition
-            ? _reader.GetMethodDefinition((MethodDefinitionHandle)ms.Method).DecodeSignature(_c.SigProvider, ctx)
-            : _reader.GetMemberReference((MemberReferenceHandle)ms.Method).DecodeMethodSignature(_c.SigProvider, ctx);
+        var sig = MethodSpecSig(msh, methodArgs);
         var ps = sig.ParameterTypes;
         var t = methodArgs[0];
 
@@ -2170,12 +2146,19 @@ internal sealed partial class MethodCompiler
             _c.NotePInvokeFtnTarget(impl);
     }
 
+    /// <summary>Whether an address of a bounded <paramref name="m"/> binds the stub. A
+    /// backend lowering precedes the bound, as it does at a call site, wherever the
+    /// binding names the member's own body rather than a virtual slot.</summary>
+    private bool BindsBoundedStub(MethodInfo m, bool virtualBinding) =>
+        _c.IsBoundedMethod(m.DeclaringClass.FullName, m.Name)
+        && !(_c.LowersBackendCall(m) && !(virtualBinding && m.IsVirtual));
+
     /// <summary>Every ldftn / ldvirtftn arm that names a target's own symbol — the
     /// delegate adapters and the two raw-address arms — asks this, because a symbol
     /// named is a body required and reachability transpiles no body for a member whose
-    /// calls are intercepted. Two disjoint reasons, one question: an intrinsic-mapped
-    /// TYPE, whose whole surface is lowered inline, and a single member an intercept row
-    /// CUT. Silent when neither answers: the real IL is transpiled as usual.</summary>
+    /// calls are intercepted. <see cref="Compilation.NoteCallableBody"/> replays the
+    /// direct-call lowering under that symbol; when it does not answer, the real IL the
+    /// scan reached serves.</summary>
     private void NoteFtnTargetBody(MethodInfo target)
     {
         // Marshal's external call cut supplies no callable symbol for an object accessor.
@@ -2183,17 +2166,20 @@ internal sealed partial class MethodCompiler
             throw new NotSupportedException($"taking the address of {target.DeclaringClass.FullName}::{target.Name}"
                 + $"{SigArgs(target.Signature)} requires unsupported AsAny marshalling");
         _c.NoteInvariantCompareInfoDispatchDemand(target);
-        if (CoreIntrinsics.IsIntrinsicType(target.DeclaringClass.FullName) || CoreIntrinsics.IsTaskCompletionTransfer(target))
+        // Real-body generics have no canonical callable counterpart.
+        if (_c.UsesRealBodyGeneric(target.DeclaringClass.FullName, target.Name, target.Context.MethodArgs))
+            foreach (var arg in target.Context.MethodArgs)
+                TaintIfCanonical(arg, "real-body");
+        // A backend lowering marshals for the closed instantiation it binds, so a canonical
+        // member's callable is never replayed: the shared body falls back to its
+        // instantiations.
+        if (SharedTrial && _c.LowersBackendCall(target))
         {
-            // The real-body members' canonical counterpart is never reached (see the
-            // matching guard in TranslateGenericIntrinsic).
-            if (_c.UsesRealBodyGeneric(target.DeclaringClass.FullName, target.Name, target.Context.MethodArgs))
-                foreach (var arg in target.Context.MethodArgs)
-                    TaintIfCanonical(arg, "real-body");
-            _c.NoteIntrinsicFtnTarget(target);
+            TaintIfCanonical(target.DeclaringClass, "backend-callable");
+            foreach (var arg in target.Context.MethodArgs)
+                TaintIfCanonical(arg, "backend-callable");
         }
-        else if (CoreIntrinsics.TryFindCutRow(target, out _))
-            _c.NoteInterceptFtnTarget(target);
+        _c.NoteCallableBody(target, address: true);
     }
 
     internal const string ObjectToStringBody = "dn2cpp_object_tostring_nonvirtual";

@@ -12,7 +12,7 @@ internal static partial class CoreIntrinsics
             throw new NotSupportedException("Delegate callable member requires its exact CoreLib declaration");
     }
 
-    private static bool IsDelegateStorage(ClassInfo cls) =>
+    internal static bool IsDelegateStorage(ClassInfo cls) =>
         cls.Name == "Wrapper" && cls.IsValueType && !cls.Handle.IsNil && cls.GenericArity == 0
         && cls.Module.AssemblyName == "System.Private.CoreLib"
         && DelegateCallableBodyContract.IsInvocationStorage(cls.Module.Reader, cls.Handle);

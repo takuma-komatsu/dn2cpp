@@ -6,13 +6,16 @@ namespace Dn2Cpp;
 internal static partial class CoreIntrinsics
 {
     internal static bool IsBuilderFormattingSpec(Module module, MethodSpecification spec, string owner, string name)
+        => IsBuilderFormattingDeclaration(module, spec.Method, owner, name);
+
+    internal static bool IsBuilderFormattingDeclaration(Module module, EntityHandle handle, string owner, string name)
     {
         bool temporary = MsBuilderFormatWithTempSpace.Matches(owner, name);
         if ((!temporary && !MsEnumTryFormatUnconstrained.Matches(owner, name))
-            || module.AssemblyName != "System.Private.CoreLib" || spec.Method.Kind != HandleKind.MethodDefinition)
+            || module.AssemblyName != "System.Private.CoreLib" || handle.Kind != HandleKind.MethodDefinition)
             return false;
         var reader = module.Reader;
-        var method = reader.GetMethodDefinition((MethodDefinitionHandle)spec.Method);
+        var method = reader.GetMethodDefinition((MethodDefinitionHandle)handle);
         var type = reader.GetTypeDefinition(method.GetDeclaringType());
         if (temporary)
         {

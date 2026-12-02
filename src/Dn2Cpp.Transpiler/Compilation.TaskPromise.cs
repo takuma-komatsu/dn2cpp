@@ -55,16 +55,44 @@ internal sealed partial class Compilation
                 : owner.FullName == "System.Threading.Tasks.TaskScheduler"
                 ? !(CoreIntrinsics.IsTaskSchedulerMemberName(owner.FullName, name) || CoreIntrinsics.IsManagedTaskEventName(name))
                 : !CoreIntrinsics.IsTaskLifecycleCandidate(name, reader.GetBlobReader(definition.Signature))) continue;
-            var method = new MethodInfo
-            {
-                DeclaringClass = owner, Name = name, Handle = handle, Module = owner.Module,
-                Context = owner.Context, Attributes = definition.Attributes,
-                ImplAttributes = definition.ImplAttributes, Rva = definition.RelativeVirtualAddress,
-                PInvoke = ReadPInvoke(owner.Module, definition),
-            };
-            owner.Methods.Add(method);
-            owner.MethodByTemplate.Add(handle, method);
+            AddShellMethod(owner, handle, definition, name);
         }
+    }
+
+    // A runtime-owned generic shell completes only the members its lowering consumes;
+    // a member a token names is decoded from its definition when first asked for.
+    private static bool IsMethodShell(ClassInfo owner) =>
+        owner.IntrinsicCppName is not null && owner.GenericArity > 0 && !owner.Handle.IsNil;
+
+    private bool MaterializeShellMethods(ClassInfo owner, string name)
+    {
+        if (!IsMethodShell(owner))
+            return false;
+        var reader = owner.Module.Reader;
+        bool added = false;
+        foreach (var handle in reader.GetTypeDefinition(owner.Handle).GetMethods())
+        {
+            var definition = reader.GetMethodDefinition(handle);
+            if (!reader.StringComparer.Equals(definition.Name, name) || owner.MethodByTemplate.ContainsKey(handle)
+                || definition.GetGenericParameters().Count != 0)
+                continue;
+            AddShellMethod(owner, handle, definition, name);
+            added = true;
+        }
+        return added;
+    }
+
+    private void AddShellMethod(ClassInfo owner, MethodDefinitionHandle handle, MethodDefinition definition, string name)
+    {
+        var method = new MethodInfo
+        {
+            DeclaringClass = owner, Name = name, Handle = handle, Module = owner.Module,
+            Context = owner.Context, Attributes = definition.Attributes,
+            ImplAttributes = definition.ImplAttributes, Rva = definition.RelativeVirtualAddress,
+            PInvoke = ReadPInvoke(owner.Module, definition),
+        };
+        owner.Methods.Add(method);
+        owner.MethodByTemplate.Add(handle, method);
     }
 
     internal MethodInfo? TryResolveTaskFactoryApm(Module module, EntityHandle token, GenericContext context)

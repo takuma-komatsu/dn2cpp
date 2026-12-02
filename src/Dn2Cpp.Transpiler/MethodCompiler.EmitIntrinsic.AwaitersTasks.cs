@@ -539,10 +539,13 @@ internal sealed partial class MethodCompiler
                 return true;
             }
             // CancellationTokenSource.CreateLinkedTokenSource(...): a source that cancels
-            // when any of its tokens does. All three overloads together — the type is
-            // intrinsic, so a sibling left unmapped is not a fallback to real IL, it is a
-            // loud transpile failure the first time some BCL path takes it.
-            case ("System.Threading.CancellationTokenSource", "CreateLinkedTokenSource"):
+            // when any of its tokens does. The array and 1-/2-token overloads together —
+            // the type is intrinsic, so a sibling left unmapped is not a fallback to real
+            // IL, it is a loud transpile failure the first time some BCL path takes it, as
+            // the ReadOnlySpan overload is.
+            case ("System.Threading.CancellationTokenSource", "CreateLinkedTokenSource")
+                when sig.ParameterTypes is [{ Kind: TypeKind.SZArray }]
+                    || sig.ParameterTypes.All(IsCancellationTokenValue):
             {
                 _c.NoteIntrinsicInterfaces("System.Threading.CancellationTokenSource"); // IDisposable row
                 // The array overload (params CancellationToken[]) vs the 1-/2-token ones.

@@ -661,7 +661,7 @@ internal sealed partial class MethodCompiler : IEvalStack
         : cls.IntrinsicCppName == "Dn2CppTask*" ? "Dn2CppTask*"
         : CoreIntrinsics.IsTaskCompletionSourceOwner(cls) ? "Dn2CppTaskCompletionSource*"
         : CoreIntrinsics.IsTaskFactoryOwner(cls) ? "Dn2CppTaskFactory*"
-        : CoreIntrinsics.RuntimeOwnsTypeInfo(cls) ? CppTypes.Of(TypeDesc.MakeClass(cls))
+        : CoreIntrinsics.RuntimeOwnsTypeInfo(cls) || cls.IntrinsicCppName is not null ? CppTypes.Of(TypeDesc.MakeClass(cls))
         : cls.CppStructName + "*";
 
     public static string Signature(MethodInfo m)
@@ -1462,72 +1462,6 @@ internal sealed partial class MethodCompiler : IEvalStack
             return SynthesizeWrapperBody(ReceiverCppType(_method.DeclaringClass), () =>
                 TryTokenFreeGenericIntrinsic(_method.DeclaringClass.FullName, _method.Name, _method.Context.MethodArgs),
                 "checked Int128 integer widening");
-        // Intrinsic-owner address targets still replay the exact declaration guard.
-        if (CoreIntrinsics.IsCoreClrIntroducedMethodEnumeration(_method)
-            || CoreIntrinsics.IsCoreClrCanonicalTypeComparison(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleAccessor(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleIsSZArray(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleFunctionPointerPredicate(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleIsGenericVariable(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleGetToken(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleGetAttributes(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleHasElementType(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleIsArray(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleIsByRef(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleIsPrimitive(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleIsPointer(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleGetElementType(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleIsTypeDefinition(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleGetAssembly(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleGetModule(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleInstantiation(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleInterfaces(_method)
-            || CoreIntrinsics.IsActivatorFrom(_method)
-            || CoreIntrinsics.IsDefaultPrincipalAccessor(_method)
-            || CoreIntrinsics.IsResourceFormatterAccessor(_method)
-            || CoreIntrinsics.IsAppDomainExecuteAssembly(_method)
-            || CoreIntrinsics.IsGen2GcCallbackRefusal(_method)
-            || CoreIntrinsics.IsGen2GcCallbackRegister(_method)
-            || CoreIntrinsics.IsDecimalDivMod(_method)
-            || CoreIntrinsics.IsVectorExplicit(_method)
-            || CoreIntrinsics.IsConcreteVectorElement(_method)
-            || CoreIntrinsics.IsVectorFloatingPointTernary(_method)
-            || CoreIntrinsics.IsVectorLog(_method)
-            || CoreIntrinsics.IsVectorMagnitude(_method)
-            || CoreIntrinsics.IsVectorValueMethod(_method)
-            || CoreIntrinsics.IsInvariantCompareInfoGetter(_method)
-            || CoreIntrinsics.IsDateTimeFormatInfoBoundary(_method)
-            || CoreIntrinsics.IsTaskLifecycleNative(_method)
-            || CoreIntrinsics.IsThreadingPrivate(_method)
-            || CoreIntrinsics.IsDateTimeLeapSecondSupport(_method)
-            || CoreIntrinsics.IsCultureInfoBaseConstructor(_method)
-            || CoreIntrinsics.IsAppContextOnProcessExit(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleFunctionPointerArguments(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleFields(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleGenericVariableIndex(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleContainsGenericVariables(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleContainsGenericVariablesStatic(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleUtf8Name(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleConstraints(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleMakeCompound(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleMakeArray(_method)
-            || CoreIntrinsics.IsRuntimeTypeGenericParameterPosition(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleInstantiate(_method)
-            || (CoreIntrinsics.IsRuntimeTypeArrayRank(_method) || CoreIntrinsics.IsRuntimeTypeEnumName(_method) || CoreIntrinsics.IsRuntimeTypeEnumDefined(_method) || CoreIntrinsics.IsRuntimeTypeAssignableFrom(_method) || CoreIntrinsics.IsRuntimeTypeTypeCode(_method))
-            || CoreIntrinsics.IsRuntimeTypeMakeGenericType(_method)
-            || CoreIntrinsics.IsRuntimeTypeHandleConstructor(_method)
-            || CoreIntrinsics.IsRuntimeTypeCacheHandleBridge(_method)
-            || CoreIntrinsics.IsRuntimeTypeInterfaceCheck(_method)
-            || CoreIntrinsics.IsCoreClrVirtualSlotCount(_method)
-            || CoreIntrinsics.IsCoreClrMethodSlotLookup(_method)
-            || CoreIntrinsics.IsMethodGenericParameterCount(_method)
-            || CoreIntrinsics.IsRuntimeNullableTypeQuery(_method)
-            || CoreIntrinsics.IsMemberMetadataDefinitionOverride(_method)
-            || CoreIntrinsics.IsCoreClrConstraintCheck(_method)
-            || CoreIntrinsics.IsRuntimeTypeDeclaringMethod(_method)
-            || CoreIntrinsics.IsCoreClrDeclaringMethodBridge(_method)
-            || CoreIntrinsics.IsCoreClrTypeMaterialization(_method) && _method.Rva == 0)
-            return CompileInterceptWrapper();
         if (CoreIntrinsics.BrAttributeArguments.Matches(_method))
             return SynthesizeWrapperBody(ReceiverCppType(_method.DeclaringClass), () =>
             {
@@ -1772,13 +1706,22 @@ internal sealed partial class MethodCompiler : IEvalStack
                 EmitCoreClrTypeMaterialization(_method);
                 return true;
             }, "CoreCLR type materialization boundary");
+        // A closed generic instantiation's direct calls carry a MethodSpec token, which
+        // never asks the MethodDefinition rows.
+        if (_method.Context.MethodArgs.Length == 0 && CoreIntrinsics.TryFindCutRow(_method, out var cut)
+            && cut.EmitArm != InterceptEmitArm.IntrinsicDispatch)
+            return CompileInterceptWrapper();
+        var owner = _method.DeclaringClass;
+        string? ownerKey = null;
         string dispatch = _c.RuntimeInterfaceLowerings.TryGetValue(_method, out var runtimeDispatch)
             ? runtimeDispatch
             : CoreIntrinsics.IsTaskCompletionTransfer(_method)
-            ? "System.Threading.Tasks.TaskCompletionSource"
-            : CoreIntrinsics.IsIntrinsicType(_method.DeclaringClass.FullName)
-            ? _method.DeclaringClass.FullName
-            : IntrinsicDispatchName(_method.DeclaringClass);
+                ? "System.Threading.Tasks.TaskCompletionSource"
+                : CoreIntrinsics.IsIntrinsicType(owner.FullName)
+                    ? owner.FullName
+                    : (ownerKey = _c.IntrinsicOwnerKey(owner)) ?? owner.FullName;
+        // A closed intrinsic generic's member lowers as its direct calls' closed arm does.
+        bool closedOwner = ownerKey is not null && owner.GenericArity > 0;
         string name = _method.Name;
         if (runtimeDispatch is not null && name.LastIndexOf('.') is var lastDot && lastDot >= 0)
             name = name[(lastDot + 1)..];
@@ -1788,15 +1731,28 @@ internal sealed partial class MethodCompiler : IEvalStack
             {
                 if (_method.Context.MethodArgs is { Length: > 0 } targs)
                 {
-                    // A closed generic instantiation on an intrinsic-mapped type
-                    // (Array.Empty<int>): replay the generic intrinsic's lowering from
+                    // A closed generic instantiation (Array.Empty<int>, a MethodSpec
+                    // row's member): replay the generic intrinsic's lowering from
                     // the resolved instantiation's type arguments — there is no
                     // call-site MethodSpec token here, and the non-generic EmitIntrinsic
                     // tables must not see it (a name collision with a non-generic
                     // overload would lower the wrong shape).
-                    return TryTokenFreeGenericIntrinsic(dispatch, _method.Name, targs);
+                    if (TryEmitVectorFamilyCall(_method))
+                        return true;
+                    if (CoreIntrinsics.MsVectorMathMinMax.Matches(dispatch, _method.Name))
+                    {
+                        EmitZeroVectorFold(_method);
+                        return true;
+                    }
+                    if (_c.UsesRealBodyGeneric(dispatch, _method.Name, targs))
+                        return false;
+                    TranslateGenericIntrinsic(dispatch, _method.Name, default);
+                    return true;
                 }
-                EmitIntrinsic(dispatch, name, _method.Signature);
+                if (closedOwner)
+                    EmitClosedIntrinsicMember(owner, name, _method.Signature);
+                else
+                    EmitIntrinsic(dispatch, name, _method.Signature, AdoptedFrom(owner));
                 return true;
             },
             "synthesized from the call intrinsic's lowering");
@@ -1863,12 +1819,17 @@ internal sealed partial class MethodCompiler : IEvalStack
                 return true;
             }, "UnsafeAccessor instance getter");
         }
-        if (!CoreIntrinsics.TryFindCutRow(_method, out var row)
+        if (!CoreIntrinsics.TryFindCallableRow(_method, _method.DeclaringClass.FullName,
+                out var definition, out var reference, out var specification)
+            || specification.EmitArm != InterceptEmitArm.Unspecified
             || CoreIntrinsics.MdTypeAttributeFlags.Matches(_method))
             return null;
         return SynthesizeWrapperBody(
             ReceiverCppType(_method.DeclaringClass),
-            () => TryEmitMethodDefIntercept(row, _method),
+            () => definition.EmitArm != InterceptEmitArm.Unspecified
+                ? TryEmitMethodDefIntercept(definition, _method)
+                : TryEmitMemberRefIntercept(reference, null, _method.DeclaringClass.FullName,
+                    _method.Name, () => _method.Signature),
             "synthesized from the intercept's lowering");
     }
 
@@ -4124,7 +4085,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 if (Compilation.RuntimeNumericProviderConsumer(m))
                     _c.ReachFormatProviderGetFormat();
                 NoteFtnTarget(m, virtFtn: false);
-                bool ftnBounded = _c.IsBoundedMethod(m.DeclaringClass.FullName, m.Name);
+                bool ftnBounded = BindsBoundedStub(m, virtualBinding: false);
                 string expr;
                 if (ftnBounded)
                 {
@@ -4253,7 +4214,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 // as (Dn2CppObject*, <Invoke params>) -> <Invoke return> — on wasm a
                 // `call_indirect` type-immediate trap naming nothing).
                 //
-                bool vftnBounded = _c.IsBoundedMethod(m.DeclaringClass.FullName, m.Name);
+                bool vftnBounded = BindsBoundedStub(m, virtualBinding: true);
                 bool bindsLowering = false;
                 bool delegateAddressReady = true;
                 if (vftnBounded)
@@ -4471,18 +4432,22 @@ internal sealed partial class MethodCompiler : IEvalStack
                     expr = $"({receiver}->type->vtable == nullptr ? (void*)&{fallback.CppName}"
                         + $" : (void*){receiver}->type->vtable[{m.VtableSlot}])";
                 }
-                else if (m.IsVirtual && !m.DeclaringClass.IsInterface
-                         && CoreIntrinsics.IsIntrinsicType(m.DeclaringClass.FullName)
-                         && CoreIntrinsics.RuntimeOwnsTypeInfo(m.DeclaringClass))
+                else if (m.IsVirtual && _c.BindsOwnBody(m))
                 {
-                    // A runtime-owned receiver (a reflection handle) has no transpiled
-                    // vtable to read, and a callvirt of an intrinsic type's member lowers
-                    // inline whatever the receiver, so the group binds that lowering as
-                    // the member's own body, exactly as ldftn does.
+                    // The load binds the member's own body as ldftn does, behind the
+                    // adapter a boxed receiver or a headerless culture position needs.
                     bindsLowering = true;
                     NoteFtnTargetBody(m.Emittable);
                     _c.NoteNamedBodySymbol(_method, m.Emittable);
-                    expr = $"((void)dn2cpp_null_check({obj.Expr}), (void*)&{m.Emittable.CppName})";
+                    string address = m.Emittable.CppName;
+                    if (m.DeclaringClass.IsValueType || NeedsNfiErasedAdapter(m.Emittable))
+                    {
+                        var adapter = new DelegateAdapter(m.Emittable, false, NfiErased: true, AdapterEnteredTrigger(m));
+                        if (!_c.DelegateAdapters.Contains(adapter))
+                            _c.DelegateAdapters.Add(adapter);
+                        address = adapter.CppName;
+                    }
+                    expr = $"((void)dn2cpp_null_check({obj.Expr}), (void*)&{address})";
                 }
                 else if (m.DeclaringClass.IsInterface && m.IsVirtual)
                 {

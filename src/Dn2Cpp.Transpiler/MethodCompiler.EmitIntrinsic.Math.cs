@@ -357,7 +357,7 @@ internal sealed partial class MethodCompiler
         // the overload's parameter type first: the IL stack may carry a differently-signed
         // C++ expression for an int32 slot, and C++'s usual arithmetic conversions would
         // otherwise compare -1 > u as unsigned and pick the wrong operand.
-        if (!isFloat && intResult)
+        if (!isFloat && intResult && sig.ParameterTypes.Length > 0)
         {
             string mct = CppTypes.Of(sig.ParameterTypes[0]);
             switch (name, sig.ParameterTypes.Length)
@@ -770,6 +770,8 @@ internal sealed partial class MethodCompiler
     /// span's struct type.</summary>
     private MethodSignature<TypeDesc> MethodSpecSig(MethodSpecificationHandle msh, TypeDesc[] methodArgs)
     {
+        if (msh.IsNil)
+            return Method.Signature;
         var ctx = new GenericContext(System.Array.Empty<TypeDesc>(), methodArgs);
         var ms = Reader.GetMethodSpecification(msh);
         return ms.Method.Kind == HandleKind.MethodDefinition

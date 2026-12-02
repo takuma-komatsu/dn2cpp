@@ -31,11 +31,13 @@ internal static class Program
 
     internal static void __GateEntry()
     {
+        var threadMethod = typeof(GC).GetMethod(nameof(GC.GetAllocatedBytesForCurrentThread), Type.EmptyTypes);
+        var threadBytes = (Func<long>)threadMethod.CreateDelegate(typeof(Func<long>));
         long a0 = GC.GetAllocatedBytesForCurrentThread();
         Console.WriteLine($"alloc-nonneg={a0 >= 0}");
 
         s_keep = new byte[1 << 20];
-        long a1 = GC.GetAllocatedBytesForCurrentThread();
+        long a1 = threadBytes();
         Console.WriteLine($"alloc-delta-covers={a1 - a0 >= (1 << 20)}");
         Console.WriteLine($"alloc-monotone={a1 >= a0}");
 
@@ -48,7 +50,7 @@ internal static class Program
         var t = new Thread(() => { s_keepOther = new byte[8 << 20]; });
         t.Start();
         t.Join();
-        long b1 = GC.GetAllocatedBytesForCurrentThread();
+        long b1 = threadBytes();
         Console.WriteLine($"alloc-thread-isolated={b1 - b0 < (1 << 20)}");
 
         // A quiet window: warm Spin up first so tiered-JIT churn on real .NET
@@ -63,8 +65,10 @@ internal static class Program
         // Approximate total: real .NET reads stale per-thread buffers, so a
         // fresh 1 MiB may not appear at all — assert only non-negative and
         // monotone, never "it grew".
+        var totalMethod = typeof(GC).GetMethod(nameof(GC.GetTotalAllocatedBytes), new[] { typeof(bool) });
+        var totalBytes = (Func<bool, long>)totalMethod.CreateDelegate(typeof(Func<bool, long>));
         long t0 = GC.GetTotalAllocatedBytes(false);
-        long t1 = GC.GetTotalAllocatedBytes(false);
+        long t1 = totalBytes(false);
         Console.WriteLine($"total-allocated-nonneg={t0 >= 0}");
         Console.WriteLine($"total-allocated-monotone={t1 >= t0}");
 
@@ -100,7 +104,7 @@ internal static class Program
         // covered on both runtimes.
         long p0 = GC.GetTotalAllocatedBytes(true);
         s_keep = new byte[1 << 20];
-        long p1 = GC.GetTotalAllocatedBytes(true);
+        long p1 = totalBytes(true);
         Console.WriteLine($"total-precise-covers={p1 - p0 >= (1 << 20)}");
     }
 }

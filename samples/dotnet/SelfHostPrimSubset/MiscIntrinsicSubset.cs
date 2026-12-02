@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Reflection;
+using System.Threading.Tasks;
 
 namespace MiscIntrinsicSubset;
 
@@ -119,4 +122,31 @@ internal static class Program
     // Stored, never read: a dead store would be dropped along with the expression
     // that fed it, silently turning a probe into a no-op.
     private static object s_sink;
+
+    // Method groups over intrinsic-mapped owners bind the body their direct call
+    // lowers to, including a TypeInfo member over a runtime Type, which has no slot,
+    // and a nongeneric overload bound after its generic sibling.
+    internal static void RunOwnerGroups()
+    {
+        Func<int, bool, int[]> allocate = GC.AllocateUninitializedArray<int>;
+        Action<int[], int> fill = Array.Fill<int>;
+        int[] values = allocate(2, false);
+        fill(values, 37);
+        Console.WriteLine($"closed generic intrinsics={values.Length},{values[1]}");
+        Func<string, IEnumerable<MethodInfo>> declared = typeof(Cell<int>).GetTypeInfo().GetDeclaredMethods;
+        Console.WriteLine($"TypeInfo.GetDeclaredMethods group={declared("Get").Count()}");
+        Task<int> antecedent = Task.FromResult(4);
+        Func<Func<Task<int>, string>, Task<string>> map = antecedent.ContinueWith<string>;
+        Func<Action<Task<int>>, Task> observe = antecedent.ContinueWith;
+        int observed = 0;
+        Task observing = observe(t => observed = t.Result);
+        observing.Wait();
+        Console.WriteLine($"Task.ContinueWith groups={map(t => "mapped" + t.Result).Result},{observed},"
+            + $"{observing is Task<string>}");
+    }
+
+    private sealed class Cell<T>
+    {
+        public T Get() => default;
+    }
 }

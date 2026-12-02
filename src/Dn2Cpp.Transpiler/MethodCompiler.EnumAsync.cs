@@ -219,11 +219,7 @@ internal sealed partial class MethodCompiler
         var members = EnumMembersModel(enumClass);
 
         // The instantiated call signature, to disambiguate overloads by parameter count.
-        var ctx = new GenericContext(System.Array.Empty<TypeDesc>(), methodArgs);
-        var ms = _reader.GetMethodSpecification(msh);
-        var sig = ms.Method.Kind == HandleKind.MethodDefinition
-            ? _reader.GetMethodDefinition((MethodDefinitionHandle)ms.Method).DecodeSignature(_c.SigProvider, ctx)
-            : _reader.GetMemberReference((MemberReferenceHandle)ms.Method).DecodeMethodSignature(_c.SigProvider, ctx);
+        var sig = MethodSpecSig(msh, methodArgs);
         int pcount = sig.ParameterTypes.Length;
 
         // Pop the optional trailing `bool ignoreCase` arg and materialize it

@@ -779,8 +779,16 @@ Optional, with the invariant each exists for:
 
 ### `ICallIntrinsics` (`src/Dn2Cpp.Transpiler/ICallIntrinsics.cs`)
 
-- `TryEmitCall(MethodCompiler, MethodInfo callee, bool isCallvirt)` — expand a
-  call directly to C++. True means handled (arguments consumed, result pushed);
+- `ResolveCall(MethodInfo callee, bool isCallvirt)` — select the C++ lowering of
+  a call, or null for a normal managed call. Selecting neither emits nor throws:
+  reachability also asks it for every method whose own symbol an address, a
+  delegate, a reflection invoker or a retention sweep names, and a selected
+  lowering becomes that method's body (`CompileIntrinsicCallWrapper`).
+- `RefuseCall(MethodInfo callee)` — why a direct call is rejected (default null).
+  An address of the member fails with the same reason; reflection leaves it
+  without an invoker.
+- `TryEmitCall(MethodCompiler, MethodInfo callee, bool isCallvirt)` — emits the
+  selected lowering (arguments consumed, result pushed) or throws the refusal;
   false falls through to a normal managed call.
 - `TryEmitNewobj(MethodCompiler, MethodInfo ctor)` — the same for `newobj`.
 
@@ -1078,6 +1086,29 @@ So add **one descriptor row** in
 `src/Dn2Cpp.Transpiler/CoreIntrinsics.Intercepts.cs` and reference it from every
 asker — **(pure predicate, cut kind, emit arm, scan effect)**, one list, nothing
 to drift.
+
+An address, a delegate, a reflection invoker or a retention sweep names a
+method's own symbol without a call token, so the invariant extends to
+**`cut ⟹ route ⟹ callable`**. `Compilation.NoteCallableBody` is the one resolver
+they ask. It replays under that symbol the lowering a direct call gets: the
+backend's `ICallIntrinsics.ResolveCall`, an intrinsic-mapped owner's dispatch, or
+the row `CoreIntrinsics.TryFindCallableRow` selects from the tables the call's
+token would ask — MethodDefinition and MemberReference rows for a definition,
+MethodSpecification rows for a closed generic instantiation. A virtual member
+takes a MemberReference row only where its callvirt lowers through the row
+whatever the receiver: the row cuts the call, or a runtime-owned receiver carries
+no slot. A route-only row is replayed like a cut one, so only a member no row
+routes keeps its real IL. A new row therefore needs no address or reflection code.
+The replay also applies the reach effects the call token gives its target. A
+backend lowering or a route-only row leaves the real body reachable, so the scan
+claims an address's symbol for the replay before the emitter selects ordinary
+bodies. A canonical member claims none: a shared body taking its address falls
+back to its instantiations. Bodies reached while methods compile are drained at
+once, because the emit fixpoint compiles reachable bodies without scanning them. A
+lowering that cannot be replayed fails an address at transpile time; a member only
+a binding names throws `PlatformNotSupportedException` when invoked. A binding that
+keeps every member of an owner replays each one, so a lowering declines an overload
+it does not model instead of emitting for it.
 
 CoreLib's `Interop.Globalization` imports have no ICU PAL in the native runtime.
 Their native-import descriptor keeps managed wrappers and retained signatures,

@@ -4170,108 +4170,18 @@ internal sealed partial class Compilation
     /// <see cref="Reachable"/> scan-less (its real IL is never followed).</summary>
     internal HashSet<MethodInfo> IntrinsicFtnTargets { get; } = new();
 
-    public void NoteIntrinsicFtnTarget(MethodInfo m)
+    public void NoteIntrinsicFtnTarget(MethodInfo m, bool address = false)
     {
-        if (CoreIntrinsics.MdMemberInfoProperty.Matches(m))
-            ReachUsedVirtual(m);
-        if (CoreIntrinsics.MdTypeAttributeFlags.Matches(m))
-        {
-            ReachUsedVirtual(m);
-            return;
-        }
-        CoreIntrinsics.ValidateTaskLifecycle(m);
-        CoreIntrinsics.ValidateThreadingPrivate(m);
-        CoreIntrinsics.ValidateVectorFloatingPointTernary(m);
-        CoreIntrinsics.ValidateVectorLog(m);
-        CoreIntrinsics.ValidateVectorMagnitude(m);
-        CoreIntrinsics.ValidateScalarNumericLeaf(m);
-        CoreIntrinsics.ValidateBinaryIntegerEndianBody(m);
-        CoreIntrinsics.ValidatePrimitiveParseBody(m);
-        CoreIntrinsics.ValidateDecimalBinaryBody(m);
-        CoreIntrinsics.ValidatePrimitiveWideConversionBody(m);
-        CoreIntrinsics.ValidateVectorAlignment(m);
-        CoreIntrinsics.ValidateConcreteVectorReduction(m);
-        CoreIntrinsics.ValidateVectorAsCallable(m);
-        CoreIntrinsics.ValidateKnownConstantCallable(m);
-        if (CoreIntrinsics.IsInvariantCompareInfoGetter(m))
-        {
-            NoteInvariantCompareInfoFactory(m);
-        }
-        if (CoreIntrinsics.IsTaskAddException(m) && CoreIntrinsics.IsTaskLifecycleNative(m))
-            NoteTaskExceptionHolder(m);
-        if (CoreIntrinsics.IsCoreClrTypeCollectibilityImport(m) || CoreIntrinsics.IsWaitHandleRawWaitImport(m))
-        {
-            NotePInvokeFtnTarget(m);
-            return;
-        }
-        if (CoreIntrinsics.BrArrayNativeLength.Matches(m))
-        {
-            Reach(m);
-            return;
-        }
-        if (CoreIntrinsics.BrGCHandleCheckUninitialized.Matches(m))
-        {
-            Reach(m);
-            return;
-        }
-        if (CoreIntrinsics.BrLifetimeDispose.Matches(m.DeclaringClass.FullName, m.Name))
-            Reach(m);
-        if (CoreIntrinsics.IsCustomAttributeDataConstructorBase(m) || CoreIntrinsics.IsNullableTypeQueryBase(m)
-            || CoreIntrinsics.IsModuleAttributeDataSlot(m) || CoreIntrinsics.IsAttributeArgumentsSlot(m)
-            || CoreIntrinsics.IsAssemblyCollectibilitySlot(m)
-            || CoreIntrinsics.IsTaskSchedulerDequeue(m))
-        {
-            // A nonvirtual address can expose a MethodInfo whose Invoke is virtual.
-            // Retain only this slot on allocated subclasses, even if Method is unused.
-            ReachUsedVirtual(m);
-            ReachIntrinsicTypeMethod(m);
-            DrainReachability();
-            return;
-        }
-        if (CoreIntrinsics.BrStringRawByteReference.Matches(m))
-        {
-            Reach(m);
-            return;
-        }
+        Reach(m, requireIntrinsicBody: true, addressed: address);
+        // A selected real body is compiled by the emit fixpoint, which never scans it.
         if (_intrinsicTypeTranspiled.Contains(m))
-            return; // real body transpiled — the symbol already exists
-        // Its calls already delegate to the real body, which serves the address too.
-        if (CoreIntrinsics.IsWaitHandleTimeoutConversion(m)
-            || CoreIntrinsics.IsDateTimeCultureManagedBody(m)
-            || CoreIntrinsics.IsReflectionManagedBody(m)
-            || (CoreIntrinsics.IsRuntimeTypeHandleCopy(m) || CoreIntrinsics.IsRuntimeTypeIntroducedMethodsFactory(m))
-            || CoreIntrinsics.IsAmbiguousMatchExceptionFactory(m)
-            || CoreIntrinsics.IsTaskManagedForwarder(m)
-            || CoreIntrinsics.IsInterpolationStaticHelper(m)
-            || CoreIntrinsics.IsScalarNumericLeaf(m)
-            || CoreIntrinsics.IsBinaryIntegerEndianBody(m)
-            || CoreIntrinsics.IsPrimitiveParseBody(m)
-            || CoreIntrinsics.IsDecimalBinaryBody(m)
-            || CoreIntrinsics.IsPrimitiveWideConversionBody(m)
-            || CoreIntrinsics.IsVectorAlignmentManagedBody(m)
-            || CoreIntrinsics.IsConcreteVectorReduction(m)
-            || CoreIntrinsics.IsResourceManagerDefaultType(m)
-            || CoreIntrinsics.IsPrimitiveElementHelper(m)
-            || CoreIntrinsics.IsStringNullTerminatedLength(m)
-            || CoreIntrinsics.IsSearchValuesShuffle(m)
-            || CoreIntrinsics.IsWaitHandleRawWaitWrapper(m)
-            || CoreIntrinsics.IsCancellationInvoke(m)
-            || CoreIntrinsics.IsKnownConstant(m)
-            || CoreIntrinsics.IsVectorManagedThrowHelper(m)
-            || CoreIntrinsics.IsGenericVectorEstimate(m)
-            || CoreIntrinsics.IsGuardedVectorAs(m)
-            || CoreIntrinsics.IsVectorManagedForwarder(m)
-            || CoreIntrinsics.IsMemberNotFoundExceptionFactory(m)
-            || CoreIntrinsics.IsMemberMetadataDefinitionBase(m)
-            || UsesRealBodyGeneric(m.DeclaringClass.FullName, m.Name, m.Context.MethodArgs)
-            || CoreIntrinsics.IsArrayRealBodyMember(m.DeclaringClass.FullName, m.Name, m.Signature))
-        {
-            ReachIntrinsicTypeMethod(m);
-            DrainReachability();
-            return;
-        }
-        if (IntrinsicFtnTargets.Add(m))
-            AddReachable(m.EnsureSignature()); // reached => decoded, as in Reach
+            DrainIfIdle();
+    }
+
+    private void RegisterIntrinsicWrapper(MethodInfo method)
+    {
+        if (IntrinsicFtnTargets.Add(method))
+            AddReachable(method.EnsureSignature());
     }
 
     /// <summary>ldftn/delegate targets whose call sites an intercept descriptor row CUT
@@ -4286,6 +4196,59 @@ internal sealed partial class Compilation
     /// <see cref="IntrinsicFtnTargets"/>, whose rows are the intrinsic-mapped TYPES this
     /// one's are not.</summary>
     internal HashSet<MethodInfo> InterceptFtnTargets { get; } = new();
+
+    /// <summary>Callable targets whose body replays the backend's call lowering
+    /// (<see cref="ICallIntrinsics.ResolveCall"/>), synthesized by
+    /// <see cref="MethodCompiler.CompileIntrinsicCallWrapper"/> in place of the shim body.</summary>
+    internal HashSet<MethodInfo> BackendCallableTargets { get; } = new();
+
+    /// <summary>Whether the backend lowers a direct call of <paramref name="method"/>. Its
+    /// lowering precedes a bounded stub, as it does at a call site.</summary>
+    internal bool LowersBackendCall(MethodInfo method) =>
+        !method.IsAbstract && method.Name is not (".ctor" or ".cctor")
+        && _backend?.CallIntrinsics?.ResolveCall(method, isCallvirt: false) is not null;
+
+    /// <summary>Whether the backend rejects a direct call of <paramref name="method"/>, so no
+    /// binding of it runs a body, whichever root reached its IL.</summary>
+    internal bool RefusesBackendCall(MethodInfo method) =>
+        !method.IsAbstract && method.Name is not (".ctor" or ".cctor")
+        && _backend?.CallIntrinsics is { } intrinsics && intrinsics.ResolveCall(method, isCallvirt: false) is null
+        && intrinsics.RefuseCall(method) is not null;
+
+    // A refused member has no body: an address is rejected as a call is, and a
+    // binding is handled without one, so its row keeps no invoker.
+    private bool TryNoteBackendCallable(MethodInfo method, bool address, out bool refused)
+    {
+        refused = false;
+        if (BackendCallableTargets.Contains(method))
+            return true;
+        if (method.IsAbstract || method.Name is ".ctor" or ".cctor"
+            || _backend?.CallIntrinsics is not { } intrinsics)
+            return false;
+        if (intrinsics.ResolveCall(method, isCallvirt: false) is null)
+        {
+            if (intrinsics.RefuseCall(method) is not { } reason)
+                return false;
+            if (address)
+                throw new NotSupportedException(reason);
+            return refused = true;
+        }
+        BackendCallableTargets.Add(method);
+        AddReachable(method.EnsureSignature());
+        ReachRootInitializer(method);
+        return true;
+    }
+
+    // Replayed bodies an address names, and those only a reflection or retention
+    // binding names.
+    private readonly HashSet<MethodInfo> _addressedCallables = new();
+    private readonly HashSet<MethodInfo> _boundCallables = new();
+
+    /// <summary>Whether a replayed body that cannot be synthesized may trap instead:
+    /// only a reflection or retention binding names it, and no slot dispatches to it.
+    /// An address or a direct call needs the lowering itself.</summary>
+    internal bool MayTrapCallableBody(MethodInfo method) =>
+        _boundCallables.Contains(method) && !_addressedCallables.Contains(method) && !method.IsVirtual;
 
     public void NoteInterceptFtnTarget(MethodInfo m)
     {
@@ -6025,7 +5988,31 @@ internal sealed partial class Compilation
     /// before.</summary>
     internal List<(MethodInfo? M, Exception Ex)>? ReachabilityDiagnostics;
 
+    private int _drainDepth;
+
+    /// <summary>Drains reaches made outside the fixpoint, because the emit fixpoint
+    /// compiles every reachable body without scanning it. Inside a drain, the running
+    /// loop scans them instead.</summary>
+    private void DrainIfIdle()
+    {
+        if (_drainDepth == 0)
+            DrainReachability();
+    }
+
     internal void DrainReachability()
+    {
+        _drainDepth++;
+        try
+        {
+            DrainReachabilityFixpoint();
+        }
+        finally
+        {
+            _drainDepth--;
+        }
+    }
+
+    private void DrainReachabilityFixpoint()
     {
         bool progress = true;
         while (progress)
