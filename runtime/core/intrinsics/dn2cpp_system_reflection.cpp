@@ -3475,7 +3475,7 @@ static const Dn2CppMethodGenericParameter g_meta_unsafe_sizeof_generic_parameter
 // and 0x00C6 Public|Virtual|HideBySig for an override. So is each MethodImplAttributes
 // word: 0x0100 AggressiveInlining on SizeOf, 0 (IL) on the rest.
 // The transpiler's CoreIntrinsics.IsObjectMemberRowName lists the gated rows' names,
-// and its RuntimeCatalogAnswers lists every member here.
+// and its CallableIntercepts catalog rows list every member here.
 static const Dn2CppMetaMember g_meta_members[] = {
     // Runtime-owned MethodInfo has no emitted member table or managed vtable.
     { "System.Reflection.MethodInfo", "get_GenericParameterCount", 0, &dn2cpp_int32_type,

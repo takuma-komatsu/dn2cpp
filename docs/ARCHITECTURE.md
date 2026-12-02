@@ -1110,6 +1110,19 @@ a binding names throws `PlatformNotSupportedException` when invoked. A binding t
 keeps every member of an owner replays each one, so a lowering declines an overload
 it does not model instead of emitting for it.
 
+A member whose callable differs from that replay — its own IL inside an
+intrinsic-mapped type, a lowering wrapper that reachability registers without
+scanning the IL, a P/Invoke forwarder, a vector guard, a refused address — or that
+`ldvirtftn` binds outside a vtable slot, or whose slot a runtime reflection class
+overrides, or whose reflection row the runtime's member catalog or named-lookup
+hook supplies, or that a retention sweep keeps by signature only, is named by one
+`CallableIntercept` row in
+`CoreIntrinsics.CallableIntercepts`. Reachability, `NoteCallableBody`, reflected
+invokes, delegate metadata, the `ldvirtftn` chain, the wrapper compiler and the
+body emitter each
+walk the rows carrying the facet they ask about, so a new callable rule is one
+row, not an edit to each asker.
+
 CoreLib's `Interop.Globalization` imports have no ICU PAL in the native runtime.
 Their native-import descriptor keeps managed wrappers and retained signatures,
 but routes execution to a catchable `PlatformNotSupportedException` through the

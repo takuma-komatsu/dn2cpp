@@ -393,14 +393,7 @@ internal sealed partial class Compilation
         foreach (var method in cls.Methods.ToList())
         {
             NoteMediumMethod(method);
-            if (CoreIntrinsics.IsRuneNonInvariantCasingBody(method)
-                || IsUnsupportedEncodingRangeGetString(method)
-                || IsUnsupportedFixedCStrConversion(method)
-                || IsLegacyAsAnyMarshalAccessor(method)
-                || IsCoreLibMarshalIsPinnable(method)
-                || IsCoreLibMarshalHResultQCall(method)
-                || IsUnsupportedMarshalTypeIdentifier(method)
-                || CoreLibBinderTrace.IsTelemetryWrapper(method))
+            if (CoreIntrinsics.RetainsSignatureOnly(method))
                 continue;
             // Retention needs a callable symbol, but cannot revive IL replaced by a cut:
             // it binds the body an address-taken call gets. An intrinsic-mapped type keeps
@@ -449,7 +442,7 @@ internal sealed partial class Compilation
 
     // The concrete UTF-7 and UTF-32 range overrides have no lowering for their
     // receiver state. A type sweep keeps their signatures, not executable bodies.
-    private static bool IsUnsupportedEncodingRangeGetString(MethodInfo method)
+    internal static bool IsUnsupportedEncodingRangeGetString(MethodInfo method)
     {
         const MethodAttributes expected = MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig;
         var owner = method.DeclaringClass;
@@ -492,7 +485,7 @@ internal sealed partial class Compilation
 
     // The CoreCLR stub is not needed by dn2cpp's layout-only ByValTStr model.
     // A type sweep keeps its signature without demanding the conversion body.
-    private static bool IsUnsupportedFixedCStrConversion(MethodInfo method)
+    internal static bool IsUnsupportedFixedCStrConversion(MethodInfo method)
     {
         const MethodAttributes expected = MethodAttributes.Assembly | MethodAttributes.Static | MethodAttributes.HideBySig;
         const TypeAttributes staticClass = TypeAttributes.Abstract | TypeAttributes.Sealed;
@@ -547,7 +540,7 @@ internal sealed partial class Compilation
 
     // These methods need Type.GUID and Type.IsImport respectively. Keeping their
     // declarations during the sweep does not make those bodies callable.
-    private static bool IsUnsupportedMarshalTypeIdentifier(MethodInfo method)
+    internal static bool IsUnsupportedMarshalTypeIdentifier(MethodInfo method)
     {
         const MethodAttributes expected = MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig;
         bool guid = method.Name == "GenerateGuidForType";
@@ -588,7 +581,7 @@ internal sealed partial class Compilation
 
     // Only the managed two-argument HRESULT worker has a numeric lowering. Its
     // CoreCLR out-handle import needs no callable body from the Medium sweep.
-    private static bool IsCoreLibMarshalHResultQCall(MethodInfo method)
+    internal static bool IsCoreLibMarshalHResultQCall(MethodInfo method)
     {
         const MethodAttributes expected = MethodAttributes.Private | MethodAttributes.Static
             | MethodAttributes.HideBySig | MethodAttributes.PinvokeImpl;
@@ -632,7 +625,7 @@ internal sealed partial class Compilation
 
     // GCHandle's native pinning does not call the CoreCLR object-layout predicate.
     // Only the Medium sweep keeps it as metadata; real execution edges are unchanged.
-    private static bool IsCoreLibMarshalIsPinnable(MethodInfo method)
+    internal static bool IsCoreLibMarshalIsPinnable(MethodInfo method)
     {
         const MethodAttributes expected = MethodAttributes.Assembly | MethodAttributes.Static | MethodAttributes.HideBySig;
         var owner = method.DeclaringClass;

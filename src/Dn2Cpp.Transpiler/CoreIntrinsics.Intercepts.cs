@@ -634,6 +634,266 @@ internal readonly struct NameKeyedIntercept
     }
 }
 
+/// <summary>The body a member gets where its own symbol must exist without a call token
+/// (an address, a delegate, a reflected invoke) although its calls lower inline. A
+/// <see cref="CallableIntercept"/> row names exactly one kind; an asker passes the kinds
+/// it handles as a mask, and an unmatched member reads as <see cref="None"/>.</summary>
+[Flags]
+internal enum CallableBody
+{
+    None = 0,
+    /// <summary>The row selects no body; it binds, marks a slot or names an owner, and the
+    /// body is the one <c>Compilation.NoteCallableBody</c> resolves for any member.</summary>
+    Ordinary = 1 << 0,
+    /// <summary><c>Compilation.Reach</c> registers the call lowering as the body
+    /// (<c>MethodCompiler.CompileCoreIntrinsicWrapper</c>) and never scans the IL.</summary>
+    LoweringWrapper = 1 << 1,
+    /// <summary>As <see cref="LoweringWrapper"/>; the body replays the generic intrinsic's
+    /// token-free lowering from the instantiation's own type arguments.</summary>
+    TokenFreeGenericWrapper = 1 << 2,
+    /// <summary>Reach scans the member's own IL although its type is intrinsic, and the body
+    /// emitter compiles that IL without offering the type's lowering.</summary>
+    RealBody = 1 << 3,
+    /// <summary>As <see cref="RealBody"/>, except that the body emitter offers the type's
+    /// lowering first and compiles the IL when the lowering declines.</summary>
+    ForwardedRealBody = 1 << 4,
+    /// <summary>As <see cref="ForwardedRealBody"/>, but reach scans the IL only for the body
+    /// an address or a reflected invoke needs.</summary>
+    AddressedRealBody = 1 << 5,
+    /// <summary>An address or a reflected invoke gets a forwarder over the P/Invoke lowering
+    /// a call site gets.</summary>
+    ImportForwarder = 1 << 6,
+    /// <summary>The member's cut row replays as its body wherever reflection or retention
+    /// reaches it without a call token.</summary>
+    CutReplay = 1 << 7,
+    /// <summary>No callable exists; taking the address fails with the row's
+    /// <see cref="CallableIntercept.Refusal"/>.</summary>
+    Refused = 1 << 8,
+    /// <summary>The member's own IL forwards a vector conversion; reach transpiles it ahead
+    /// of every other body test.</summary>
+    VectorForwarder = 1 << 9,
+    /// <summary>The member's own IL behind the type guards
+    /// <c>Compilation.ResolveGuardedVectorAsGuards</c> reaches.</summary>
+    VectorAsGuard = 1 << 10,
+    /// <summary>The member's own IL behind
+    /// <c>Compilation.ResolveVectorMagnitudeManagedGuard</c>.</summary>
+    VectorMagnitudeGuard = 1 << 11,
+    /// <summary>The member's own IL behind
+    /// <c>Compilation.ResolveGenericVectorEstimateGuard</c>.</summary>
+    VectorEstimateGuard = 1 << 12,
+}
+
+/// <summary>How a virtual method group (<c>ldvirtftn</c>) binds a member whose receiver has no
+/// ordinary vtable slot for it. Each value is one arm of the ldvirtftn chain in
+/// <c>MethodCompiler</c>, which keeps its position among the chain's other arms.</summary>
+internal enum CallableBinding
+{
+    /// <summary>The receiver's vtable or interface slot.</summary>
+    Slot,
+    /// <summary>RuntimeType is sealed and its native header has no CoreCLR virtual slots, so
+    /// the group binds the member's own callable.</summary>
+    SealedRuntimeType,
+    /// <summary>As <see cref="SealedRuntimeType"/>; the raw getter returns an assembly or
+    /// module identity that only a delegate erases.</summary>
+    SealedRuntimeTypeIdentity,
+    /// <summary>Type's nullable queries select the runtime helper per receiver.</summary>
+    NullableTypeQuery,
+    /// <summary>CustomAttributeData.Constructor binds the runtime attribute-data address.</summary>
+    AttributeDataConstructor,
+    /// <summary>MemberInfo's metadata-definition comparison binds the runtime comparison.</summary>
+    MemberMetadataDefinition,
+    /// <summary>The final typed Equals of a vector value box, which has no ordinary vtable,
+    /// binds the exact body behind the boxed-receiver adapter.</summary>
+    VectorValueEquals,
+    /// <summary>Array.GetEnumerator binds the non-generic IEnumerable slot each array thunks.</summary>
+    ArrayEnumerator,
+    /// <summary>TaskScheduler.TryDequeue binds the scheduler's own dequeue address.</summary>
+    TaskSchedulerDequeue,
+    /// <summary>A reflection member with a managed body: a receiver without a vtable binds
+    /// the RuntimeType fallback.</summary>
+    ReflectionManagedFallback,
+    /// <summary>IEqualityComparer&lt;T&gt;'s Equals and GetHashCode: the default comparer's
+    /// interface relation carries no slots, as each callvirt lowers through the comparer
+    /// dispatch, so a receiver without a map binds the EqualityComparer&lt;T&gt; member.</summary>
+    DefaultEqualityComparer,
+}
+
+/// <summary>What <c>Compilation.Reach</c> records beside a lowering wrapper it registers.</summary>
+internal enum CallableEffect
+{
+    None,
+    /// <summary>The invariant CompareInfo factory the getter's lowering names.</summary>
+    InvariantCompareInfoFactory,
+    /// <summary>The exception holder Task.AddException's lowering fills.</summary>
+    TaskExceptionHolder,
+}
+
+/// <summary>Which member tables list a retained member of an owner whose metadata holds only
+/// modeled rows: an opaque owner, or an intrinsic type-info a program references.</summary>
+internal enum OpaqueRow
+{
+    None,
+    /// <summary>An opaque owner's member table lists the member.</summary>
+    Listed,
+    /// <summary>As <see cref="Listed"/>; where the owner's referenced intrinsic type-info has
+    /// a helper table, that table lists the member too.</summary>
+    IntrinsicHelper,
+}
+
+/// <summary>How the runtime's named-lookup hook lists a member of a runtime-owned reflection
+/// or scheduler type-info, which carries no emitted member table.</summary>
+internal enum NamedRuntimeRow
+{
+    None,
+    /// <summary>Listed once a lookup keeps the member's row.</summary>
+    Kept,
+    /// <summary>Listed whenever the member is retained.</summary>
+    Retained,
+    /// <summary>As <see cref="Retained"/>; the getter's property row is listed with the
+    /// runtime type-info in place of a named row.</summary>
+    Property,
+}
+
+/// <summary>The runtime reflection class whose override in a member's slot stands for the
+/// member. Interned reflection receivers have no allocation site, so no allocated type
+/// reaches the override through the slot.</summary>
+internal sealed class RuntimeSlotOverride
+{
+    public readonly string Namespace;
+    public readonly string Name;
+
+    /// <summary>Which member of the class in the slot is the override.</summary>
+    public readonly Func<MethodInfo, bool> Target;
+
+    /// <summary>Whether dispatching the slot reaches the override; otherwise only a virtual
+    /// delegate's reported method does.</summary>
+    public readonly bool ReachedByDispatch;
+
+    public RuntimeSlotOverride(string @namespace, string name, Func<MethodInfo, bool> target,
+        bool reachedByDispatch = true)
+    {
+        Namespace = @namespace;
+        Name = name;
+        Target = target;
+        ReachedByDispatch = reachedByDispatch;
+    }
+}
+
+/// <summary>How a reflected invoke reaches a member's runtime override, whose native receiver
+/// has no generated vtable: a receiver of <see cref="RuntimeType"/> enters the helper, any
+/// other receiver dispatches the slot.</summary>
+internal sealed class ReflectedSlot
+{
+    /// <summary>The address of the runtime type-info whose instances take the helper.</summary>
+    public readonly string RuntimeType;
+
+    /// <summary>The runtime symbol the invoke enters, or null for the managed override's body;
+    /// a slot without an override's body keeps its ordinary invoker.</summary>
+    public readonly Func<MethodInfo, string>? Helper;
+
+    public ReflectedSlot(string runtimeType, Func<MethodInfo, string>? helper = null)
+    {
+        RuntimeType = runtimeType;
+        Helper = helper;
+    }
+}
+
+/// <summary>One callable intercept: how an address, a delegate binding or a reflected invoke
+/// treats a member whose calls lower inline, or which runtime override stands for its slot. The row is the single place that names the
+/// member for those paths; each asker reads the facet it needs from
+/// <see cref="CoreIntrinsics.CallableIntercepts"/>.
+///
+/// <para>Gate discipline as on <see cref="MethodDefIntercept"/>: <see cref="TypeGate"/> and
+/// <see cref="NameGate"/> are compared before <see cref="Extra"/>, a static predicate that
+/// reads names, flags, signatures and metadata but never Compilation state.</para></summary>
+internal readonly struct CallableIntercept
+{
+    /// <summary>The body kind, exactly one flag.</summary>
+    public readonly CallableBody Body;
+
+    /// <summary>How ldvirtftn binds the member.</summary>
+    public readonly CallableBinding Binding;
+
+    /// <summary>Set when a reflected invoke marks the member's virtual slot, as it does for
+    /// every member of a type that carries reflected slots, and enters the runtime override
+    /// as the slot names.</summary>
+    public readonly ReflectedSlot? ReflectedSlot;
+
+    /// <summary>Which opaque member tables list the member once it is retained.</summary>
+    public readonly OpaqueRow Opaque;
+
+    public readonly RuntimeSlotOverride? RuntimeOverride;
+
+    /// <summary>What reach records beside a <see cref="CallableBody.LoweringWrapper"/>.</summary>
+    public readonly CallableEffect Effect;
+
+    /// <summary>Whether a retention sweep keeps only the member's signature, since no call
+    /// needs its body and the body has no lowering. A call still reaches the body.</summary>
+    public readonly bool SignatureOnly;
+
+    /// <summary>Whether the runtime's member catalog answers a lookup of the member with a
+    /// row that dispatches on any receiver, so neither an emitted row nor a binding of the
+    /// member's own body stands in for it.</summary>
+    public readonly bool RuntimeCatalog;
+
+    /// <summary>How the runtime's named-lookup hook lists the member; such a row names its
+    /// owner in <see cref="TypeGate"/>.</summary>
+    public readonly NamedRuntimeRow NamedRow;
+
+    /// <summary>The intrinsic-mapped type whose dispatch the member's callable replays, for a
+    /// member declared outside the intrinsic type table.</summary>
+    public readonly string? IntrinsicOwner;
+
+    /// <summary>What a <see cref="CallableBody.Refused"/> address would require.</summary>
+    public readonly string? Refusal;
+
+    /// <summary>The tag a <see cref="CallableBody.TokenFreeGenericWrapper"/> body carries.</summary>
+    public readonly string? WrapperTag;
+
+    /// <summary>Declaring-type full name, or null when <see cref="Extra"/> tests the type.</summary>
+    public readonly string? TypeGate;
+
+    /// <summary>Method name, or null when <see cref="Extra"/> tests the names.</summary>
+    public readonly string? NameGate;
+
+    /// <summary>The rest of the pure predicate, invoked only after both gates pass.</summary>
+    public readonly Func<MethodInfo, bool>? Extra;
+
+    public CallableIntercept(CallableBody body, CallableBinding binding = CallableBinding.Slot,
+        ReflectedSlot? reflectedSlot = null, OpaqueRow opaque = OpaqueRow.None,
+        RuntimeSlotOverride? runtimeOverride = null, CallableEffect effect = CallableEffect.None,
+        bool signatureOnly = false, bool runtimeCatalog = false,
+        NamedRuntimeRow namedRow = NamedRuntimeRow.None, string? intrinsicOwner = null,
+        string? refusal = null, string? wrapperTag = null, string? typeGate = null,
+        string? nameGate = null, Func<MethodInfo, bool>? extra = null)
+    {
+        Body = body;
+        Binding = binding;
+        ReflectedSlot = reflectedSlot;
+        Opaque = opaque;
+        RuntimeOverride = runtimeOverride;
+        Effect = effect;
+        SignatureOnly = signatureOnly;
+        RuntimeCatalog = runtimeCatalog;
+        NamedRow = namedRow;
+        IntrinsicOwner = intrinsicOwner;
+        Refusal = refusal;
+        WrapperTag = wrapperTag;
+        TypeGate = typeGate;
+        NameGate = nameGate;
+        Extra = extra;
+    }
+
+    public bool Matches(MethodInfo mi)
+    {
+        if (TypeGate is not null && mi.DeclaringClass.FullName != TypeGate)
+            return false;
+        if (NameGate is not null && mi.Name != NameGate)
+            return false;
+        return Extra is null || Extra(mi);
+    }
+}
+
 internal static partial class CoreIntrinsics
 {
     // The native handle path and generated subclass vtables share these getters.
@@ -824,6 +1084,11 @@ internal static partial class CoreIntrinsics
 
     internal static bool IsMemberMetadataDefinitionBase(MethodInfo method) =>
         method.DeclaringClass.FullName == "System.Reflection.MemberInfo" && IsMemberMetadataDefinition(method);
+
+    // The IEqualityComparer<T> members a callvirt lowers through the comparer dispatch.
+    internal static bool IsGenericEqualityComparerMember(MethodInfo method) =>
+        !method.IsStatic && method.Name is ("Equals" or "GetHashCode") && method.DeclaringClass.IsInterface
+        && IsCoreLibCollectionOfOne(method.DeclaringClass, "IEqualityComparer`1");
 
     internal static bool IsComparerDefaultGetter(MethodInfo method) =>
         method.IsStatic && method.Name == "get_Default" && !method.DeclaringClass.IsInterface
@@ -3448,6 +3713,366 @@ internal static partial class CoreIntrinsics
         return false;
     }
 
+    /// <summary>The callable registry. Each asker walks only the rows carrying the facet it
+    /// asks about (a body kind in its mask, a binding, a reflected slot, an owner) and takes
+    /// the first match, so a row is invisible to askers of facets it lacks. Where rows
+    /// overlap, the narrower row precedes the broader one it refines, and binding rows keep
+    /// the order of their ldvirtftn arms. The askers are <c>Compilation.Reach</c>,
+    /// <c>Compilation.NoteCallableBody</c>, <c>Compilation.InvokeTarget</c>, the ldvirtftn
+    /// chain, <c>MethodCompiler.Compile</c>, <c>MethodCompiler.CompileCoreIntrinsicWrapper</c>,
+    /// <c>MethodCompiler.NoteFtnTargetBody</c>, the body emitter (<see cref="CompilesOwnIl"/>)
+    /// and the opaque member tables (<see cref="OpaqueRowOf"/>).</summary>
+    public static readonly CallableIntercept[] CallableIntercepts =
+    [
+        new(CallableBody.ImportForwarder, extra: IsCoreClrTypeCollectibilityImport),
+        new(CallableBody.ImportForwarder, extra: IsWaitHandleRawWaitImport),
+
+        new(CallableBody.VectorForwarder, extra: IsVectorManagedForwarder),
+        new(CallableBody.VectorAsGuard, opaque: OpaqueRow.Listed, extra: IsGuardedVectorAs),
+        new(CallableBody.VectorMagnitudeGuard, extra: IsVectorMagnitudeManagedGuard),
+        new(CallableBody.VectorEstimateGuard, opaque: OpaqueRow.Listed, extra: IsGenericVectorEstimate),
+
+        // Retention and reflection cannot revive CoreCLR's native GC and JIT leaves.
+        new(CallableBody.CutReplay, extra: IsCoreClrGcMemoryQuery),
+        new(CallableBody.CutReplay, extra: IsCoreClrFinalizerWorker),
+        new(CallableBody.CutReplay, extra: IsCoreClrGcSettingsLeaf),
+        new(CallableBody.CutReplay, extra: IsCoreClrJitCounter),
+
+        // Reflection-only roots need the native wrapper, not the opaque managed body.
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, effect: CallableEffect.InvariantCompareInfoFactory,
+            extra: IsInvariantCompareInfoGetter),
+        new(CallableBody.LoweringWrapper, effect: CallableEffect.TaskExceptionHolder, nameGate: "AddException",
+            extra: static m => IsTaskAddException(m) && IsTaskLifecycleNative(m)),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleAccessor),
+        new(CallableBody.LoweringWrapper, extra: IsRuntimeTypeHandleIsSZArray),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleFunctionPointerPredicate),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleIsGenericVariable),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleGetToken),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleGetAttributes),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleHasElementType),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleIsArray),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleIsByRef),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleIsPrimitive),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleIsPointer),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleGetElementType),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleIsTypeDefinition),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleGetAssembly),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleGetModule),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleInstantiation),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleInterfaces),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsActivatorFrom),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsDefaultPrincipalAccessor),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsResourceFormatterAccessor),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsAppDomainExecuteAssembly),
+        new(CallableBody.LoweringWrapper, extra: IsGen2GcCallbackRefusal),
+        new(CallableBody.LoweringWrapper, extra: IsGen2GcCallbackRegister),
+        new(CallableBody.TokenFreeGenericWrapper, wrapperTag: "checked Int128 integer widening",
+            extra: IsInt128Checked),
+        new(CallableBody.TokenFreeGenericWrapper, wrapperTag: "checked UInt128 integer widening",
+            extra: IsUInt128Checked),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsDateTimeFormatInfoBoundary),
+        new(CallableBody.LoweringWrapper, extra: IsCultureInfoBaseConstructor),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.IntrinsicHelper, extra: IsTaskLifecycleNative),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsThreadingPrivate),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsAppContextOnProcessExit),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleFunctionPointerArguments),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleFields),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleGenericVariableIndex),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleContainsGenericVariables),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleContainsGenericVariablesStatic),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleUtf8Name),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleConstraints),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleMakeCompound),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleMakeArray),
+        new(CallableBody.LoweringWrapper, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeGenericParameterPosition),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleInstantiate),
+        new(CallableBody.LoweringWrapper, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeArrayRank),
+        new(CallableBody.LoweringWrapper, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeEnumName),
+        new(CallableBody.LoweringWrapper, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeEnumDefined),
+        new(CallableBody.LoweringWrapper, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeAssignableFrom),
+        new(CallableBody.LoweringWrapper, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeTypeCode),
+        new(CallableBody.LoweringWrapper, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeMakeGenericType),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleConstructor),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeCacheHandleBridge),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeInterfaceCheck),
+        new(CallableBody.LoweringWrapper, CallableBinding.SealedRuntimeType, opaque: OpaqueRow.Listed,
+            extra: IsRuntimeNullableTypeQuery),
+        new(CallableBody.LoweringWrapper, extra: IsMemberMetadataDefinitionOverride),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsCoreClrVirtualSlotCount),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsCoreClrMethodSlotLookup),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsCoreClrConstraintCheck),
+        new(CallableBody.LoweringWrapper, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeDeclaringMethod),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsCoreClrDeclaringMethodBridge),
+        new(CallableBody.LoweringWrapper,
+            extra: static m => BrInvariantCompareInfoCallback.Matches(m.DeclaringClass.FullName, m.Name)),
+
+        // The other sealed RuntimeType overrides bind their ordinary callable.
+        new(CallableBody.Ordinary, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeMakeCompound),
+        new(CallableBody.Ordinary, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeMakeArray),
+        new(CallableBody.Ordinary, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeFunctionPointerGetter),
+        new(CallableBody.Ordinary, CallableBinding.SealedRuntimeTypeIdentity, extra: IsRuntimeTypeAssemblyGetter),
+        new(CallableBody.Ordinary, CallableBinding.SealedRuntimeTypeIdentity, extra: IsRuntimeTypeModuleGetter),
+        new(CallableBody.Ordinary, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeGenericParameterGetter),
+        new(CallableBody.Ordinary, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeMetadataTokenGetter),
+        new(CallableBody.Ordinary, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeAttributeFlagsOverride),
+        new(CallableBody.Ordinary, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeHasElementTypeOverride),
+        new(CallableBody.Ordinary, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeIsArrayOverride),
+        new(CallableBody.Ordinary, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeIsByRefOverride),
+        new(CallableBody.Ordinary, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeIsPrimitiveOverride),
+        new(CallableBody.Ordinary, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeIsPointerOverride),
+        new(CallableBody.Ordinary, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeElementTypeOverride),
+        new(CallableBody.Ordinary, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeDefinitionGetter),
+
+        // Members bound or invoked through their own slot. The reflection rows refine the
+        // managed-body row after them.
+        new(CallableBody.RealBody, CallableBinding.NullableTypeQuery,
+            reflectedSlot: new("&dn2cpp_type_type", NullableTypeQueryHelper), opaque: OpaqueRow.Listed,
+            extra: IsNullableTypeQueryBase),
+        // Dispatch selects the nullable helper, not the override.
+        new(CallableBody.Ordinary, nameGate: "GetNullableUnderlyingType",
+            runtimeOverride: new("System", "RuntimeType", IsRuntimeNullableTypeQuery, reachedByDispatch: false),
+            extra: IsNullableTypeQueryBase),
+        new(CallableBody.Ordinary,
+            runtimeOverride: new("System", "RuntimeType", IsRuntimeTypeAttributeFlagsOverride),
+            extra: static m => MdTypeAttributeFlags.Matches(m)),
+        new(CallableBody.RealBody, CallableBinding.AttributeDataConstructor, opaque: OpaqueRow.Listed,
+            extra: IsCustomAttributeDataConstructorBase),
+        new(CallableBody.RealBody, CallableBinding.MemberMetadataDefinition,
+            extra: IsMemberMetadataDefinitionBase),
+        new(CallableBody.Ordinary, CallableBinding.VectorValueEquals, nameGate: "Equals",
+            extra: static m => (IsVectorValueMethod(m) || IsVectorManagedValueMethod(m))
+                && m.Signature.ParameterTypes[0].Class == m.DeclaringClass),
+        new(CallableBody.Ordinary, CallableBinding.ArrayEnumerator, typeGate: "System.Array",
+            nameGate: "GetEnumerator", extra: static m => m.Signature.ParameterTypes.Length == 0),
+        new(CallableBody.Ordinary, CallableBinding.DefaultEqualityComparer,
+            extra: IsGenericEqualityComparerMember),
+        new(CallableBody.Ordinary, CallableBinding.TaskSchedulerDequeue,
+            reflectedSlot: new("&dn2cpp_threadpooltaskscheduler_type", static _ => "dn2cpp_taskscheduler_default_try_dequeue"),
+            extra: IsTaskSchedulerDequeue),
+        new(CallableBody.Ordinary, reflectedSlot: new("&dn2cpp_runtime_module_type"),
+            runtimeOverride: new("System.Reflection", "RuntimeModule", IsReflectionManagedBody),
+            extra: IsModuleAttributeDataSlot),
+        new(CallableBody.Ordinary, reflectedSlot: new("&dn2cpp_customattributedata_type"),
+            runtimeOverride: new("System.Reflection", "RuntimeCustomAttributeData", IsReflectionManagedBody),
+            extra: IsAttributeArgumentsSlot),
+        new(CallableBody.Ordinary, reflectedSlot: new("&dn2cpp_runtime_assembly_type"),
+            runtimeOverride: new("System.Reflection", "RuntimeAssembly", IsReflectionManagedBody),
+            extra: IsAssemblyCollectibilitySlot),
+        new(CallableBody.RealBody, CallableBinding.ReflectionManagedFallback, opaque: OpaqueRow.Listed,
+            extra: IsReflectionManagedBody),
+
+        // Other members of intrinsic-mapped types whose own IL is the body.
+        new(CallableBody.RealBody, extra: IsWaitHandleTimeoutConversion),
+        new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsDateTimeCultureManagedBody),
+        new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleCopy),
+        new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeIntroducedMethodsFactory),
+        new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsAmbiguousMatchExceptionFactory),
+        new(CallableBody.RealBody, opaque: OpaqueRow.IntrinsicHelper, extra: IsInterpolationStaticHelper),
+        new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsScalarNumericLeaf),
+        new(CallableBody.RealBody, extra: IsBinaryIntegerEndianBody),
+        new(CallableBody.RealBody, extra: IsPrimitiveParseBody),
+        new(CallableBody.RealBody, extra: IsDecimalBinaryBody),
+        new(CallableBody.RealBody, extra: IsPrimitiveWideConversionBody),
+        new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsVectorAlignmentManagedBody),
+        new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsConcreteVectorReduction),
+        new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsResourceManagerDefaultType),
+        new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsPrimitiveElementHelper),
+        new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsStringNullTerminatedLength),
+        new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsSearchValuesShuffle),
+        new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsWaitHandleRawWaitWrapper),
+        new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsCancellationInvoke),
+        new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsKnownConstant),
+        new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsVectorManagedThrowHelper),
+        new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsMemberNotFoundExceptionFactory),
+        // TaskFactory's helper table lists FromAsync, not the APM steps behind it.
+        new(CallableBody.ForwardedRealBody, opaque: OpaqueRow.Listed,
+            extra: static m => m.Name != "FromAsync" && IsTaskFactoryApmBody(m)),
+        new(CallableBody.ForwardedRealBody, opaque: OpaqueRow.IntrinsicHelper, extra: IsTaskManagedForwarder),
+        new(CallableBody.AddressedRealBody,
+            extra: static m => IsArrayRealBodyMember(m.DeclaringClass.FullName, m.Name, m.Signature)),
+
+        new(CallableBody.Ordinary, opaque: OpaqueRow.IntrinsicHelper,
+            intrinsicOwner: "System.Threading.Tasks.TaskCompletionSource", extra: IsTaskCompletionTransfer),
+        // Opaque owners list these members; their bodies resolve as any member's do.
+        new(CallableBody.Ordinary, opaque: OpaqueRow.Listed, extra: IsMathOverflowHelper),
+        new(CallableBody.Ordinary, opaque: OpaqueRow.Listed, extra: IsCoreClrIntroducedMethodEnumeration),
+        new(CallableBody.Ordinary, opaque: OpaqueRow.Listed, extra: IsCoreClrCanonicalTypeComparison),
+        new(CallableBody.Ordinary, opaque: OpaqueRow.Listed, extra: IsCoreClrTypeMaterialization),
+        // Marshal's external call cut supplies no callable symbol for an object accessor.
+        new(CallableBody.Refused, refusal: "unsupported AsAny marshalling",
+            extra: Compilation.IsLegacyAsAnyMarshalAccessor),
+        new(CallableBody.Ordinary, signatureOnly: true, extra: IsRuneNonInvariantCasingBody),
+        new(CallableBody.Ordinary, signatureOnly: true, extra: Compilation.IsUnsupportedEncodingRangeGetString),
+        new(CallableBody.Ordinary, signatureOnly: true, extra: Compilation.IsUnsupportedFixedCStrConversion),
+        new(CallableBody.Ordinary, signatureOnly: true, extra: Compilation.IsCoreLibMarshalIsPinnable),
+        new(CallableBody.Ordinary, signatureOnly: true, extra: Compilation.IsCoreLibMarshalHResultQCall),
+        new(CallableBody.Ordinary, signatureOnly: true, extra: Compilation.IsUnsupportedMarshalTypeIdentifier),
+        new(CallableBody.Ordinary, signatureOnly: true, extra: CoreLibBinderTrace.IsTelemetryWrapper),
+
+        // The runtime's member catalog (g_meta_members in dn2cpp_system_reflection.cpp; keep
+        // the two in step).
+        new(CallableBody.Ordinary, runtimeCatalog: true, typeGate: "System.Object",
+            extra: static m => IsObjectMemberRowName(m.Name) || m.Name == "MemberwiseClone"),
+        new(CallableBody.Ordinary, runtimeCatalog: true, typeGate: "System.ValueType",
+            extra: static m => m.Name is "ToString" or "Equals" or "GetHashCode"),
+        new(CallableBody.Ordinary, runtimeCatalog: true, typeGate: "System.Exception",
+            extra: static m => m.Name is "ToString" or "GetType"),
+        new(CallableBody.Ordinary, runtimeCatalog: true, typeGate: "System.Reflection.MethodInfo",
+            nameGate: "get_GenericParameterCount"),
+        new(CallableBody.Ordinary, runtimeCatalog: true, typeGate: "System.Runtime.CompilerServices.Unsafe",
+            nameGate: "SizeOf"),
+
+        // The members the runtime's named-lookup hook lists.
+        new(CallableBody.Ordinary, namedRow: NamedRuntimeRow.Kept, typeGate: "System.Type",
+            nameGate: "GetNullableUnderlyingType", extra: IsNullableTypeQuery),
+        new(CallableBody.Ordinary, namedRow: NamedRuntimeRow.Kept, typeGate: "System.RuntimeType",
+            nameGate: "GetNullableUnderlyingType", extra: IsNullableTypeQuery),
+        new(CallableBody.Ordinary, namedRow: NamedRuntimeRow.Kept, typeGate: "System.Reflection.Module",
+            nameGate: "GetCustomAttributesData", extra: IsReflectionManagedBody),
+        new(CallableBody.Ordinary, namedRow: NamedRuntimeRow.Kept, typeGate: "System.Reflection.RuntimeModule",
+            nameGate: "GetCustomAttributesData", extra: IsReflectionManagedBody),
+        new(CallableBody.Ordinary, namedRow: NamedRuntimeRow.Kept, typeGate: "System.Reflection.CustomAttributeData",
+            nameGate: "get_ConstructorArguments", extra: IsReflectionManagedBody),
+        new(CallableBody.Ordinary, namedRow: NamedRuntimeRow.Kept, typeGate: "System.Reflection.RuntimeCustomAttributeData",
+            nameGate: "get_ConstructorArguments", extra: IsReflectionManagedBody),
+        new(CallableBody.Ordinary, namedRow: NamedRuntimeRow.Kept, typeGate: "System.Threading.Tasks.TaskScheduler",
+            extra: static m => IsTaskSchedulerDequeue(m) || IsTaskSchedulerExecute(m)),
+        new(CallableBody.Ordinary, namedRow: NamedRuntimeRow.Retained, typeGate: "System.Threading.Tasks.TaskFactory",
+            nameGate: "FromAsync", extra: static m => m.DeclaringClass.GenericArity == 0 && IsTaskFactoryApmBody(m)
+                && m.Module.Reader.GetMethodDefinition(m.Handle).GetGenericParameters().Count == 0),
+        new(CallableBody.Ordinary, namedRow: NamedRuntimeRow.Retained, typeGate: "System.Type",
+            extra: IsMemberNotFoundExceptionFactory),
+        new(CallableBody.Ordinary, namedRow: NamedRuntimeRow.Property, typeGate: "System.Reflection.Assembly",
+            nameGate: "get_IsCollectible", extra: IsReflectionManagedBody),
+        new(CallableBody.Ordinary, namedRow: NamedRuntimeRow.Property, typeGate: "System.Reflection.RuntimeAssembly",
+            nameGate: "get_IsCollectible", extra: IsReflectionManagedBody),
+    ];
+
+    /// <summary>The wrapper kinds <c>Compilation.Reach</c> registers instead of scanning IL.</summary>
+    public const CallableBody WrapperBodies = CallableBody.LoweringWrapper | CallableBody.TokenFreeGenericWrapper;
+
+    /// <summary>The vector guards, which reach and both compile entries resolve in row order.</summary>
+    public const CallableBody VectorGuardBodies =
+        CallableBody.VectorAsGuard | CallableBody.VectorMagnitudeGuard | CallableBody.VectorEstimateGuard;
+
+    /// <summary>The first row whose kind is in <paramref name="kinds"/> and that matches
+    /// <paramref name="mi"/>.</summary>
+    public static bool TryFindCallable(MethodInfo mi, CallableBody kinds, out CallableIntercept row)
+    {
+        var rows = CallableIntercepts;
+        for (int i = 0; i < rows.Length; i++)
+        {
+            if ((rows[i].Body & kinds) != 0 && rows[i].Matches(mi))
+            {
+                row = rows[i];
+                return true;
+            }
+        }
+        row = default;
+        return false;
+    }
+
+    public static bool HasCallableBody(MethodInfo mi, CallableBody kinds) =>
+        TryFindCallable(mi, kinds, out _);
+
+    public static CallableBody CallableBodyOf(MethodInfo mi, CallableBody kinds) =>
+        TryFindCallable(mi, kinds, out var row) ? row.Body : CallableBody.None;
+
+    /// <summary>Whether the body emitter compiles <paramref name="mi"/>'s own IL without first
+    /// offering its intrinsic type's lowering.</summary>
+    public static bool CompilesOwnIl(MethodInfo mi) => HasCallableBody(mi,
+        CallableBody.RealBody | CallableBody.VectorForwarder | CallableBody.VectorAsGuard
+        | CallableBody.VectorEstimateGuard);
+
+    public static CallableBinding CallableBindingOf(MethodInfo mi)
+    {
+        var rows = CallableIntercepts;
+        for (int i = 0; i < rows.Length; i++)
+            if (rows[i].Binding != CallableBinding.Slot && rows[i].Matches(mi))
+                return rows[i].Binding;
+        return CallableBinding.Slot;
+    }
+
+    public static bool HasReflectedSlot(MethodInfo mi) => ReflectedSlotOf(mi) is not null;
+
+    /// <summary>Whether a retention sweep keeps <paramref name="mi"/>'s signature without
+    /// binding a body: no callable exists, or no call needs the body.</summary>
+    public static bool RetainsSignatureOnly(MethodInfo mi)
+    {
+        var rows = CallableIntercepts;
+        for (int i = 0; i < rows.Length; i++)
+            if ((rows[i].SignatureOnly || rows[i].Body == CallableBody.Refused) && rows[i].Matches(mi))
+                return true;
+        return false;
+    }
+
+    /// <summary>Whether a named-runtime row names <paramref name="owner"/>, so its members are
+    /// asked without decoding any other owner's.</summary>
+    public static bool OwnsNamedRuntimeRows(ClassInfo owner)
+    {
+        var rows = CallableIntercepts;
+        for (int i = 0; i < rows.Length; i++)
+            if (rows[i].NamedRow != NamedRuntimeRow.None && rows[i].TypeGate == owner.FullName)
+                return true;
+        return false;
+    }
+
+    public static NamedRuntimeRow NamedRuntimeRowOf(MethodInfo mi)
+    {
+        var rows = CallableIntercepts;
+        for (int i = 0; i < rows.Length; i++)
+            if (rows[i].NamedRow != NamedRuntimeRow.None && rows[i].Matches(mi))
+                return rows[i].NamedRow;
+        return NamedRuntimeRow.None;
+    }
+
+    public static bool RuntimeCatalogAnswers(MethodInfo mi)
+    {
+        var rows = CallableIntercepts;
+        for (int i = 0; i < rows.Length; i++)
+            if (rows[i].RuntimeCatalog && rows[i].Matches(mi))
+                return true;
+        return false;
+    }
+
+    public static ReflectedSlot? ReflectedSlotOf(MethodInfo mi)
+    {
+        var rows = CallableIntercepts;
+        for (int i = 0; i < rows.Length; i++)
+            if (rows[i].ReflectedSlot is { } slot && rows[i].Matches(mi))
+                return slot;
+        return null;
+    }
+
+    /// <summary>Which opaque member tables list <paramref name="mi"/>: the first callable
+    /// row carrying the facet that matches.</summary>
+    public static OpaqueRow OpaqueRowOf(MethodInfo mi)
+    {
+        var rows = CallableIntercepts;
+        for (int i = 0; i < rows.Length; i++)
+            if (rows[i].Opaque != OpaqueRow.None && rows[i].Matches(mi))
+                return rows[i].Opaque;
+        return OpaqueRow.None;
+    }
+
+    public static RuntimeSlotOverride? RuntimeOverrideOf(MethodInfo mi)
+    {
+        var rows = CallableIntercepts;
+        for (int i = 0; i < rows.Length; i++)
+            if (rows[i].RuntimeOverride is { } found && rows[i].Matches(mi))
+                return found;
+        return null;
+    }
+
+    public static string? CallableIntrinsicOwner(MethodInfo mi)
+    {
+        var rows = CallableIntercepts;
+        for (int i = 0; i < rows.Length; i++)
+            if (rows[i].IntrinsicOwner is { } owner && rows[i].Matches(mi))
+                return owner;
+        return null;
+    }
+
     /// <summary>The row whose lowering a direct call of <paramref name="method"/> gets,
     /// for a body its own symbol needs without a call token: an address, a delegate, a
     /// reflection invoker or a retention sweep. Exactly one out row has a specified arm on
@@ -4731,6 +5356,7 @@ internal static partial class CoreIntrinsics
             }
         }
 
+        CheckCallableTable();
         CheckNameKeyedTable("MethodSpecIntercepts", MethodSpecIntercepts, false, false);
         CheckNameKeyedTable("ConstrainedVirtualIntercepts", ConstrainedVirtualIntercepts, false, false);
         CheckNameKeyedTable("ScanIntercepts", ScanIntercepts, true, false);
@@ -4750,6 +5376,11 @@ internal static partial class CoreIntrinsics
             throw new InvalidOperationException(
                 $"intercept registry: {table}[{i}] names no emit arm "
                 + "(InterceptEmitArm.Unspecified is the reject sentinel, never a route)");
+        CheckGates(table, i, typeGate, nameGate);
+    }
+
+    private static void CheckGates(string table, int i, string? typeGate, string? nameGate)
+    {
         if (typeGate is not null && typeGate.Length == 0)
             throw new InvalidOperationException(
                 $"intercept registry: {table}[{i}] has an empty TypeGate "
@@ -4758,6 +5389,50 @@ internal static partial class CoreIntrinsics
             throw new InvalidOperationException(
                 $"intercept registry: {table}[{i}] has an empty NameGate "
                 + "(use null for \"no gate\"; \"\" matches nothing)");
+    }
+
+    /// <summary>A callable row names exactly one body kind and answers some asker; data that
+    /// only one kind's asker reads sits only on that kind.</summary>
+    private static void CheckCallableTable()
+    {
+        const string table = "CallableIntercepts";
+        var rows = CallableIntercepts;
+        for (int i = 0; i < rows.Length; i++)
+        {
+            var r = rows[i];
+            int body = (int)r.Body;
+            if (body == 0 || (body & (body - 1)) != 0)
+                throw new InvalidOperationException(
+                    $"intercept registry: {table}[{i}] names {r.Body}, not exactly one body kind");
+            if (r.Body == CallableBody.Ordinary && r.Binding == CallableBinding.Slot && r.ReflectedSlot is null
+                && r.Opaque == OpaqueRow.None && r.RuntimeOverride is null && r.IntrinsicOwner is null
+                && !r.SignatureOnly && !r.RuntimeCatalog && r.NamedRow == NamedRuntimeRow.None)
+                throw new InvalidOperationException(
+                    $"intercept registry: {table}[{i}] selects no body, binding, slot, table, override, owner, retention or catalog row");
+            if (r.NamedRow != NamedRuntimeRow.None && r.TypeGate is null)
+                throw new InvalidOperationException(
+                    $"intercept registry: {table}[{i}] lists a named runtime row without naming its owner");
+            if (r.Effect != CallableEffect.None && r.Body != CallableBody.LoweringWrapper)
+                throw new InvalidOperationException(
+                    $"intercept registry: {table}[{i}] records an effect without a lowering wrapper");
+            if ((r.Refusal is not null) != (r.Body == CallableBody.Refused))
+                throw new InvalidOperationException(
+                    $"intercept registry: {table}[{i}] pairs a refusal with the wrong body kind");
+            if ((r.WrapperTag is not null) != (r.Body == CallableBody.TokenFreeGenericWrapper))
+                throw new InvalidOperationException(
+                    $"intercept registry: {table}[{i}] pairs a wrapper tag with the wrong body kind");
+            if (r.IntrinsicOwner is { } owner && !IsIntrinsicType(owner))
+                throw new InvalidOperationException(
+                    $"intercept registry: {table}[{i}] names {owner}, which is not intrinsic-mapped");
+            CheckGates(table, i, r.TypeGate, r.NameGate);
+            for (int j = 0; j < i; j++)
+            {
+                var p = rows[j];
+                if (p.Extra is null && r.Extra is null
+                    && p.TypeGate == r.TypeGate && p.NameGate == r.NameGate)
+                    throw Indistinguishable(table, j, i, r.TypeGate, r.NameGate);
+            }
+        }
     }
 
     /// <summary>The call-token tables answer a resolver that either deletes an edge or

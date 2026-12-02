@@ -2,6 +2,16 @@ namespace Dn2Cpp;
 
 internal sealed partial class MethodCompiler
 {
+    /// <summary>The body of a vector member behind a managed type guard, or null.</summary>
+    private string? CompileVectorGuard() =>
+        CoreIntrinsics.CallableBodyOf(_method, CoreIntrinsics.VectorGuardBodies) switch
+        {
+            CallableBody.VectorAsGuard => CompileGuardedVectorAs(),
+            CallableBody.VectorMagnitudeGuard => CompileVectorMagnitudeManagedGuard(),
+            CallableBody.VectorEstimateGuard => CompileGenericVectorEstimateGuard(),
+            _ => null,
+        };
+
     private string CompileVectorMagnitudeManagedGuard()
     {
         var guard = _c.ResolveVectorMagnitudeManagedGuard(_method);

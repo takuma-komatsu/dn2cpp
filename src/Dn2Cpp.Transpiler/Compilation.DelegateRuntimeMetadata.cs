@@ -20,17 +20,9 @@ internal sealed partial class Compilation
     {
         if (_runtimeReflectionOverrides.TryGetValue(declaration, out var found))
             return found;
-        bool module = CoreIntrinsics.IsModuleAttributeDataSlot(declaration);
-        bool arguments = CoreIntrinsics.IsAttributeArgumentsSlot(declaration);
-        bool assembly = CoreIntrinsics.IsAssemblyCollectibilitySlot(declaration);
-        bool attributeFlags = CoreIntrinsics.MdTypeAttributeFlags.Matches(declaration);
-        if (!module && !arguments && !assembly && !attributeFlags
-            && !(declaration.Name == "GetNullableUnderlyingType" && CoreIntrinsics.IsNullableTypeQueryBase(declaration)))
+        if (CoreIntrinsics.RuntimeOverrideOf(declaration) is not { } runtimeOverride)
             return null;
-        var key = module ? ("System.Reflection", "RuntimeModule")
-            : assembly ? ("System.Reflection", "RuntimeAssembly")
-            : arguments ? ("System.Reflection", "RuntimeCustomAttributeData") : ("System", "RuntimeType");
-        if (TypeIndex().TryGetValue(key, out var candidates))
+        if (TypeIndex().TryGetValue((runtimeOverride.Namespace, runtimeOverride.Name), out var candidates))
             foreach (var (owner, handle) in candidates)
             {
                 if (owner != declaration.Module) continue;
@@ -38,9 +30,7 @@ internal sealed partial class Compilation
                 EnsureCompleted(runtime);
                 int slot = declaration.VtableSlot;
                 if (slot >= 0 && slot < runtime.Vtable.Count && runtime.Vtable[slot] is { } target
-                    && target.DeclaringClass == runtime && (module || arguments || assembly ? CoreIntrinsics.IsReflectionManagedBody(target)
-                        : attributeFlags ? CoreIntrinsics.IsRuntimeTypeAttributeFlagsOverride(target)
-                        : CoreIntrinsics.IsRuntimeNullableTypeQuery(target)))
+                    && target.DeclaringClass == runtime && runtimeOverride.Target(target))
                 {
                     _runtimeReflectionOverrides.Add(declaration, target);
                     return target;
@@ -55,9 +45,8 @@ internal sealed partial class Compilation
             return;
         foreach (var (declaration, isVirtual) in _delegateIdentities.Values)
         {
-            if (!isVirtual || declaration.Name is not ("GetNullableUnderlyingType" or "GetCustomAttributesData"
-                    or "get_ConstructorArguments" or "get_IsCollectible" or "GetAttributeFlagsImpl")
-                || RuntimeReflectionOverride(declaration) is not { } target || !_delegateIdentityTargets.Add(target.CppName))
+            if (!isVirtual || RuntimeReflectionOverride(declaration) is not { } target
+                || !_delegateIdentityTargets.Add(target.CppName))
                 continue;
             // Interned reflection receivers have no managed allocation site.
             NoteReferencedType(target.DeclaringClass);

@@ -1234,10 +1234,8 @@ internal sealed partial class Compilation
             && (target.PInvoke is not { } import || NativeImplFor(import) is null);
         if (!bindsBody || !NoteCallableBody(target, address: false))
             Reach(target);
-        if (target.IsVirtual && !target.IsStatic && (CarriesReflectedSlots(cls) || CoreIntrinsics.IsNullableTypeQueryBase(target)
-            || CoreIntrinsics.IsModuleAttributeDataSlot(target) || CoreIntrinsics.IsAttributeArgumentsSlot(target)
-            || CoreIntrinsics.IsAssemblyCollectibilitySlot(target)
-            || CoreIntrinsics.IsTaskSchedulerDequeue(target)))
+        if (target.IsVirtual && !target.IsStatic
+            && (CarriesReflectedSlots(cls) || CoreIntrinsics.HasReflectedSlot(target)))
         {
             if (IsGvmCall(target))
                 ReachReflectedGvm(cls, target, strips: false);
