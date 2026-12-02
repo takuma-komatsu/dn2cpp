@@ -311,6 +311,7 @@ internal enum InterceptEmitArm
     /// from — never a separate list.</summary>
     HttpShimBody,
     PrimitiveBigMulBody,
+    Decimal128SignificandBody,
     NativeIntegerEndianBody,
     NativeIntegerParseBody,
     InvariantCompareInfoInitializerBody,
@@ -4200,6 +4201,14 @@ internal static partial class CoreIntrinsics
         InterceptCutKind.BodyReplace, InterceptEmitArm.PrimitiveBigMulBody,
         nameGate: "BigMul", extra: static m => IsPrimitiveBigMul(m));
 
+    /// <summary>Decimal128 digit significands use UInt128's 64-bit words on every
+    /// target; CoreLib's <c>Number.BigInteger</c> IL assumes 64-bit <c>nuint</c> blocks.</summary>
+    public static readonly MethodDefIntercept BrDecimal128Significand = new(
+        InterceptCutKind.BodyReplace, InterceptEmitArm.Decimal128SignificandBody,
+        typeGate: Decimal128SignificandContract.Owner, nameGate: Decimal128SignificandContract.Name,
+        extra: static m => !m.IsSynthetic && m.IsStatic && m.Rva != 0 && m.PInvoke is null
+            && Decimal128SignificandContract.IsDefinition(m.Module.Reader, m.Handle));
+
     /// <summary>Native endian reads retain a callable symbol but use the target's width.</summary>
     public static readonly MethodDefIntercept BrNativeIntegerEndian = new(
         InterceptCutKind.BodyReplace, InterceptEmitArm.NativeIntegerEndianBody,
@@ -4432,6 +4441,10 @@ internal static partial class CoreIntrinsics
             BrPrimitiveBigMul.TypeGate, BrPrimitiveBigMul.NameGate);
         if (BrPrimitiveBigMul.CutKind != InterceptCutKind.BodyReplace)
             throw new InvalidOperationException("Primitive BigMul must retain a callable target-width body");
+        CheckRow(nameof(BrDecimal128Significand), 0, BrDecimal128Significand.EmitArm,
+            BrDecimal128Significand.TypeGate, BrDecimal128Significand.NameGate);
+        if (BrDecimal128Significand.CutKind != InterceptCutKind.BodyReplace)
+            throw new InvalidOperationException("Decimal128 significand must retain a callable body");
 
         CheckRow(nameof(BrNativeIntegerEndian), 0, BrNativeIntegerEndian.EmitArm,
             BrNativeIntegerEndian.TypeGate, BrNativeIntegerEndian.NameGate);

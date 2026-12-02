@@ -68,6 +68,8 @@ internal static partial class Program
             Atomics<nint>("signed", 0x12345678, unchecked((int)0xFEDCBA98));
             Atomics<nuint>("unsigned", 0x12345678, 0xFEDCBA98U);
         }
+        bool parsed = Decimal128.TryParse("0.99999999999999999999999999999999995", CultureInfo.InvariantCulture, out var tie);
+        Check("decimal128 round tie", parsed && tie == Decimal128.One);
         return;
     }
 }

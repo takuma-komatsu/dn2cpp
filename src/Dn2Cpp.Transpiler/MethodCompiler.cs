@@ -761,6 +761,8 @@ internal sealed partial class MethodCompiler : IEvalStack
         CoreIntrinsics.ValidateVectorAsCallable(_method);
         if (CoreIntrinsics.BrInvariantCompareInfoInitializer.Matches(_method))
             return CompileInvariantCompareInfoInitializer();
+        if (CoreIntrinsics.BrDecimal128Significand.Matches(_method))
+            return CompileDecimal128Significand();
         if (CoreIntrinsics.BrStringRawByteReference.Matches(_method))
             return CompileStringRawByteReferenceBody();
         if (CoreIntrinsics.IsGuardedVectorAs(_method))
@@ -1435,6 +1437,8 @@ internal sealed partial class MethodCompiler : IEvalStack
                 EmitPrimitiveBigMul(_method);
                 return true;
             }, "primitive full-width multiplication");
+        if (CoreIntrinsics.BrDecimal128Significand.Matches(_method))
+            return CompileDecimal128Significand();
         if (CoreIntrinsics.IsUInt128Checked(_method))
             return SynthesizeWrapperBody(ReceiverCppType(_method.DeclaringClass), () =>
                 TryTokenFreeGenericIntrinsic(_method.DeclaringClass.FullName, _method.Name, _method.Context.MethodArgs),
