@@ -390,6 +390,11 @@ def array_run(name, script, extra=None):
 
 def array_contract(actions):
     captures, witnesses, prefixes, patterns, data, modes = {}, [], [], [], {"finite": [], "aggregate": []}, {}
+    diagnostics = dict.fromkeys(
+        ("int lengths", "object lengths", "char lengths", "int bounds", "object bounds", "char bounds"),
+        "System.TypeLoadException/80131522:'Type' from assembly 'Assembly' has too many dimensions.")
+    diagnostics["dimension product"] = "OutOfMemoryException/Array dimensions exceeded supported range."
+    diagnostics["unwrapped receiver"] = "8013153A/Common Language Runtime detected an invalid program."
     for kind, *args in actions:
         if kind == "capture":
             captures[args[0] + ".stdout"] = args[1:]
@@ -411,12 +416,13 @@ def array_contract(actions):
         elif operation == "match-record":
             patterns.append((project, *tail))
             label = tail[0].split("=", 1)[0].removeprefix("^")
-            data[project].append(label + "=System.TypeLoadException/80131522:'Type' from assembly 'Assembly' has too many dimensions.")
+            data[project].append(f"{label}={diagnostics[label]}")
     return {"witnesses": sorted(witnesses), "prefixes": sorted(prefixes), "patterns": sorted(patterns)}, {**data, "modes": modes}
 
 # Discover the declared records, not executable output. Real helper assertions
 # below validate those synthetic bytes and deliberately corrupted observations.
 array_prefix = array_script(array_source)
+expected_prefixes = {}
 for full in ("0", "1"):
     name = "array-discover-" + full
     result, calls, actions = array_run(name, array_prefix, {"DN2CPP_ARRAY_FULL": full, "FAKE_ARRAY_DISCOVER": "1"})
@@ -426,9 +432,10 @@ for full in ("0", "1"):
     digest = __import__("hashlib").sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()
     # Pin record text/count/policy and prefix argv independently of batching.
     # The full-profile producer checks belong to the cached aggregate contract.
-    expected = {"0": "806886c2fbe3db376925bd5972b2530cc7e26fa0a803099657f3530be9eeef72",
-                "1": "27fa2b3ecbda837d805040cede8d0a16970ed5fd04308af8387ede0815c363e8"}[full]
+    expected = {"0": "c062c6e1aa7a8ef5be817780f86431b7cd388b241d22e1a3b210d6bfa9f33653",
+                "1": "a4376fb834436f2e2d50a8875a7a29c3452f8da682fabdcad97eb8316c9729ff"}[full]
     check(digest == expected, (name, digest, "witness/prefix contract changed"))
+    expected_prefixes[full] = contract["prefixes"]
     if full == "1": array_fixture.write_text(json.dumps(transcript))
 
 for label, extra, images in (
@@ -471,7 +478,7 @@ for label, extra, images in (
         check(args[-2:] == ["--policy", "crlf"], args)
     if label in ("cold", "full", "suffix"):
         contract, _ = array_contract(actions)
-        check(len(contract["prefixes"]) == 34, (label, contract["prefixes"]))
+        check(contract["prefixes"] == expected_prefixes[extra.get("DN2CPP_ARRAY_FULL", "0")], (label, contract["prefixes"]))
         for args in witnesses:
             check(args[1].endswith("/native.stdout"), (label, "unverified observation", args))
     if label == "suffix":
