@@ -1071,6 +1071,9 @@ internal sealed partial class MethodCompiler
             case ("System.Globalization.NumberFormatInfo", "ValidateParseStyleFloatingPoint"):
                 Emit($"{(name == "ValidateParseStyleInteger" ? "dn2cpp_parse_validate_integer_styles" : "dn2cpp_parse_validate_fp_styles")}((int32_t)({Pop().Expr}));");
                 return true;
+            case ("System.Globalization.NumberFormatInfo", "ValidateParseStyleDecimal"):
+                Emit($"dn2cpp_parse_validate_decimal_styles((int32_t)({Pop().Expr}));");
+                return true;
             // CultureInfo.DateTimeFormat — the real getter reads fields of the intrinsic-
             // mapped CultureInfo (Dn2CppNumberFormatInfo) and cannot transpile; dn2cpp's
             // culture is always invariant, so synthesize a bare invariant DateTimeFormatInfo.
