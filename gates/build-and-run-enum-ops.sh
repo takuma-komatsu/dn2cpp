@@ -3,8 +3,10 @@
 # Enum.ToString, value->name ToString, external-assembly enums, and the real
 # System.Enum..cctor (its (RuntimeType)typeof(bool) castclass must verify
 # against the shared Type header — EnumCctorRuntimeTypeSubset runs the real cctor
-# via RunClassConstructor and pins the underlying-type surface). Diffed exactly
-# vs real .NET.
+# via RunClassConstructor and pins the underlying-type surface). RunClassConstructor
+# on a runtime type handle runs a beforefieldinit initializer; no reflective
+# invocation here keeps that entry otherwise. It does nothing for a type whose
+# statics the runtime owns. Diffed exactly vs real .NET.
 # EnumWide64Subset is not a theme but a WIDTH: every lowering that reads an enum's
 # declared member table, driven with a long/ulong-underlying enum whose constants do
 # not survive the int32 model — the interpolation hole, the generic Enum.*<T>

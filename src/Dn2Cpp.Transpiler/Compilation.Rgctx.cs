@@ -829,6 +829,7 @@ internal sealed partial class Compilation
         "dn2cpp_delegate_dynamic_invoke(", // Delegate.DynamicInvoke: every entry of the chain
         "dn2cpp_ctorref_invoke(",       // ConstructorInfo.Invoke: the row's constructor
         "dn2cpp_runtime_type_call_default_struct_constructor(", // In-place ctor dispatch; no box allocation.
+        "dn2cpp_run_class_constructor(", // RunClassConstructor: the initializer a runtime type handle selects
         "dn2cpp_activator_create_instance", // Activator.CreateInstance: a constructor chosen at run time
         "dn2cpp_runtime_type_create_generic_instance_", // generic construction: a constructor chosen at run time
         "dn2cpp_assembly_create_instance(", // Assembly.CreateInstance, likewise

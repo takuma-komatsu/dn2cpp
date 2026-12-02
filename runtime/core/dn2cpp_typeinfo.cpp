@@ -755,9 +755,16 @@ const Dn2CppType dn2cpp_exception_type_obj = { { &dn2cpp_type_type }, &dn2cpp_ex
 // IConvertible/ISpanFormattable, slots pointing at program-specific transpiled
 // System.Enum impls) is installed here at startup and found by the resolve walk
 // through the base chain.
+// An image that compiles System.Enum's initializer binds its emitted row over this
+// stub, so the stub's declared initializer is one RunClassConstructor cannot run.
+static constexpr Dn2CppTypeReflection dn2cpp_enum_stub_reflection_rows[] = {
+    dn2cpp_native_type_identity(nullptr, DN2CPP_TA_OMITTED_NONPUBLIC_DEFAULT_CTOR
+        | DN2CPP_TA_DECLARED_NONPUBLIC_CCTOR | DN2CPP_TA_UNRETAINED_CCTOR) };
+static constexpr Dn2CppMetadataHandle<Dn2CppTypeReflection> dn2cpp_enum_stub_reflection{
+    dn2cpp_enum_stub_reflection_rows };
 extern const Dn2CppType dn2cpp_enum_type_obj;
 Dn2CppTypeInfo dn2cpp_enum_type =
-    dn2cpp_ti_with_typeobject({ "System.Enum", nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_ABSTRACT, 0, 0, 0, dn2cpp_nonpublic_default_ctor_with_cctor_reflection }, &dn2cpp_enum_type_obj);
+    dn2cpp_ti_with_typeobject({ "System.Enum", nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_ABSTRACT, 0, 0, 0, dn2cpp_enum_stub_reflection }, &dn2cpp_enum_type_obj);
 const Dn2CppType dn2cpp_enum_type_obj = { { &dn2cpp_type_type }, &dn2cpp_enum_type };
 
 // SafeWaitHandle is runtime-allocated, but its inherited SafeHandle methods and

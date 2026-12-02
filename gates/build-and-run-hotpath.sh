@@ -425,13 +425,15 @@ assert_noalloc_reject "$arr_app" "a direct array allocation" \
 # class — the chain must name the intermediate helper Build.
 assert_noalloc_reject "$deep_app" "a depth-2 allocation via a helper" \
     "HotPath(NoAlloc)" "Compute" "dn2cpp_alloc" "Build"
-# Dynamic dispatch: a virtual/abstract call the verifier cannot prove.
+# Dynamic dispatch: a virtual/abstract call or a runtime handle's initializer the
+# verifier cannot prove.
 assert_noalloc_reject "$virt_app" "a dynamic dispatch" \
     "HotPath(NoAlloc)" "CountSides" "dispatches dynamically" \
     "EqualTyped" "dn2cpp_object_equals_" \
     "EqualErased" "dn2cpp_resolve_interface(" \
     "SearchFirst" "SearchLast" "dn2cpp_array_search_equals(" \
-    "EqualAssemblies dispatches dynamically: HotPathNoAllocVirtBad.Program::EqualAssemblies emits dn2cpp_object_equals("
+    "EqualAssemblies dispatches dynamically: HotPathNoAllocVirtBad.Program::EqualAssemblies emits dn2cpp_object_equals(" \
+    "RunInitializer dispatches dynamically: HotPathNoAllocVirtBad.Program::RunInitializer emits dn2cpp_run_class_constructor("
 # Directly-emitted allocation helpers, one marked method per token family —
 # ToString on object, string concat, Substring, multi-dimensional array,
 # invocation-list enumeration. None lowers to dn2cpp_alloc/dn2cpp_newarr_, so

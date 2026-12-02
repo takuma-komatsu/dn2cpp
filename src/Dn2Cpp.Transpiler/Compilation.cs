@@ -5253,6 +5253,8 @@ internal sealed partial class Compilation
     private bool _reflectionInvokeUsed;
     internal bool ReflectionInvokeUsed => _reflectionInvokeUsed;
 
+    internal bool NeedsRuntimeClassConstructor { get; set; }
+
     // Argument-bearing activation requires constructor signatures for runtime binding,
     // including rows whose bodies are absent. The capability selects no constructor body.
     private bool _reflectionConstructorBindingUsed;

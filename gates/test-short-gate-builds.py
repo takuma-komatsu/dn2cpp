@@ -1147,7 +1147,12 @@ gate_capture() {
                 'known-constant-search-values:70:70:0:-1:-1' >> "$prefix.stdout"
             if [ "${FAKE_RUNTIME_TAINT:-}" != tail ] || [[ "$prefix" != */native ]]; then
                 printf '%s\n' 'Known constant public searches end' >> "$prefix.stdout"
-            fi ;;
+            fi
+            printf '%s\n' 'uninitialized method handle:System.ArgumentException:method' \
+                'uninitialized type handle:System.ArgumentException:type' 'method IL matches runtime:True' \
+                'jit counters False:True' 'jit counters True:True' \
+                'tracing provider initializer:ran' 'managed method body:System.InvalidOperationException' \
+                >> "$prefix.stdout" ;;
         */gc-array-oracle|*/gc-array-native)
             printf '%s\n' 'gc-array:False:OverflowException' 'gc-array:True:OverflowException' \
                 'gc-latency-invalid:value' 'gc-loh-invalid:value' 'GC array and setting validation end' > "$prefix.stdout" ;;

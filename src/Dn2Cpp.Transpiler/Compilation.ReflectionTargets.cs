@@ -1233,6 +1233,7 @@ internal sealed partial class Compilation
             || CoreIntrinsics.IsCoreClrGcMemoryQuery(target)
             || CoreIntrinsics.IsCoreClrFinalizerWorker(target)
             || CoreIntrinsics.IsCoreClrGcSettingsLeaf(target)
+            || CoreIntrinsics.IsCoreClrJitCounter(target)
             || CoreIntrinsics.IsTaskLifecycleNative(target)
             || CoreIntrinsics.IsThreadingPrivate(target)
             || CoreIntrinsics.IsWaitHandleTimeoutConversion(target)

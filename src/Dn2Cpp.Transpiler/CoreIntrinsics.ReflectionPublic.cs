@@ -25,6 +25,10 @@ internal static partial class CoreIntrinsics
         && ReflectionManagedBodyContract.IsDefinition(method.Module.Reader, method.Handle,
             method.DeclaringClass.FullName, method.Name);
 
+    internal static string? ReflectionNativeReceiverUnsupported(MethodInfo method) =>
+        ReflectionManagedBodyContract.NativeReceiverUnsupported(method.DeclaringClass.FullName, method.Name) is { } message
+        && IsReflectionManagedBody(method) ? message : null;
+
     internal static bool IsMemberInfoPropertyName(string? owner, string name) =>
         owner == "System.Reflection.MemberInfo" && name is
             "get_Name" or "get_DeclaringType" or "get_ReflectedType" or "get_MemberType";

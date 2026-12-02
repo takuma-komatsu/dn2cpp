@@ -32,6 +32,27 @@ namespace EnumCctorRuntimeTypeSubset
             Console.WriteLine($"enum-cctor: {typeof(DayOfWeek).GetEnumUnderlyingType().FullName}");
         }
 
+        // A runtime handle runs the initializer its type-info records, even for a
+        // beforefieldinit type; the runtime owns the statics of Boolean and of the
+        // intrinsic-mapped Convert. Reading each type from an array keeps its handle a
+        // runtime value.
+        internal static void RunRuntimeHandles()
+        {
+            foreach (Type type in new[] { typeof(Prepared), typeof(bool), typeof(Prepared) })
+                RuntimeHelpers.RunClassConstructor(type.TypeHandle);
+            Console.WriteLine("enum-cctor: runtime handle runs=" + _runs);
+            Type[] runtimeOwned = { typeof(Convert) };
+            RuntimeHelpers.RunClassConstructor(runtimeOwned[0].TypeHandle);
+            Console.WriteLine("enum-cctor: runtime-owned initializer ran");
+        }
+
+        private static int _runs;
+
+        private static class Prepared
+        {
+            internal static readonly int Value = ++_runs;
+        }
+
         private enum ByteBacked : byte
         {
             Zero = 0,

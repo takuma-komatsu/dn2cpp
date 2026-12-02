@@ -1,6 +1,9 @@
 using System;
 using System.Globalization;
 using System.Reflection;
+using System.Reflection.Emit;
+using System.Runtime;
+using System.Runtime.CompilerServices;
 
 namespace RuntimeMethodHandleSubset;
 
@@ -35,6 +38,63 @@ internal static class Program
     }
 
     private const BindingFlags QueryFlags = BindingFlags.NonPublic | BindingFlags.Static;
+
+    internal static void RunPreparation()
+    {
+        // The instantiation overload must reject the same handle the same way.
+        string withInstantiation = "accepted";
+        try
+        {
+            RuntimeHelpers.PrepareMethod(default, new[] { typeof(string).TypeHandle });
+        }
+        catch (ArgumentException e)
+        {
+            withInstantiation = e.GetType().FullName + ":" + e.ParamName;
+        }
+        try
+        {
+            RuntimeHelpers.PrepareMethod(default);
+        }
+        catch (ArgumentException e)
+        {
+            string rejected = e.GetType().FullName + ":" + e.ParamName;
+            Console.WriteLine("uninitialized method handle:" + rejected + (rejected == withInstantiation ? "" : "/" + withInstantiation));
+        }
+        try
+        {
+            RuntimeHelpers.RunClassConstructor(default);
+        }
+        catch (ArgumentException e)
+        {
+            Console.WriteLine("uninitialized type handle:" + e.GetType().FullName + ":" + e.ParamName);
+        }
+        string body;
+        try { body = typeof(Target).GetMethod(nameof(Target.Read)).GetMethodBody() is null ? "null" : "available"; }
+        catch (PlatformNotSupportedException) { body = "unsupported"; }
+        Console.WriteLine("method IL matches runtime:" + (body == (RuntimeFeature.IsDynamicCodeCompiled ? "available" : "unsupported")));
+        foreach (bool currentThread in new[] { false, true })
+        {
+            long methods = JitInfo.GetCompiledMethodCount(currentThread);
+            long bytes = JitInfo.GetCompiledILBytes(currentThread);
+            long ticks = JitInfo.GetCompilationTime(currentThread).Ticks;
+            long reflected = (long)typeof(JitInfo).GetMethod(nameof(JitInfo.GetCompiledILBytes)).Invoke(null, new object[] { currentThread });
+            bool valid = RuntimeFeature.IsDynamicCodeCompiled
+                ? methods >= 0 && bytes >= 0 && ticks >= 0 && reflected >= 0
+                : methods == 0 && bytes == 0 && ticks == 0 && reflected == 0;
+            Console.WriteLine("jit counters " + currentThread + ":" + valid);
+        }
+        // An initializer the image elides runs as far as a runtime handle can tell.
+        Type[] provider = { Type.GetType("System.Buffers.ArrayPoolEventSource", true) };
+        string providerInitializer = "ran";
+        try { RuntimeHelpers.RunClassConstructor(provider[0].TypeHandle); }
+        catch (Exception e) { providerInitializer = e.GetType().FullName; }
+        Console.WriteLine("tracing provider initializer:" + providerInitializer);
+        // A managed MethodBase that inherits GetMethodBody keeps the base behavior.
+        string managedBody;
+        try { managedBody = ((MethodBase)RuntimeHelpers.GetUninitializedObject(typeof(DynamicMethod))).GetMethodBody() is null ? "null" : "available"; }
+        catch (Exception e) { managedBody = e.GetType().FullName; }
+        Console.WriteLine("managed method body:" + managedBody);
+    }
 
     private static void CheckShape(string name, MethodInfo method, string result, bool isPrivate)
     {

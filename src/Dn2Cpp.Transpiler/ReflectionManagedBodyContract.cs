@@ -7,6 +7,7 @@ internal static class ReflectionManagedBodyContract
 {
     internal static bool IsName(string? owner, string name) =>
         owner == "System.Reflection.MemberInfo" && name == ".ctor"
+        || owner == "System.Reflection.MethodBase" && name == "GetMethodBody"
         || owner == "System.Reflection.Assembly" && name is ".ctor" or "get_IsCollectible"
         || owner == "System.Reflection.RuntimeAssembly" && name == "get_IsCollectible"
         || owner == "System.Type" && name is "get_IsGenericTypeParameter" or "get_IsGenericMethodParameter"
@@ -19,6 +20,12 @@ internal static class ReflectionManagedBodyContract
     internal static bool IsRuntimeDataReaderName(string? owner, string name) =>
         owner == "System.Reflection.RuntimeCustomAttributeData" && name is "GetCustomAttributesInternal" or "get_ConstructorArguments"
         || owner == "System.Reflection.RuntimeAssembly" && name == "get_IsCollectible";
+
+    // A native reflection handle has no vtable and reaches these base bodies through
+    // the no-vtable fallback; the body rejects one with this message.
+    internal static string? NativeReceiverUnsupported(string? owner, string name) =>
+        owner == "System.Reflection.MethodBase" && name == "GetMethodBody"
+            ? "Method IL is unavailable in this ahead-of-time image." : null;
 
     private static bool ReadClass(MetadataReader reader, ref BlobReader signature, string ns, string name, byte typeCode = 0x12)
     {
@@ -43,6 +50,7 @@ internal static class ReflectionManagedBodyContract
         {
             "System.Type" => "Type",
             "System.Reflection.MemberInfo" => "MemberInfo",
+            "System.Reflection.MethodBase" => "MethodBase",
             "System.Reflection.Assembly" => "Assembly",
             "System.Reflection.RuntimeAssembly" => "RuntimeAssembly",
             "System.Reflection.Module" => "Module",
@@ -59,6 +67,11 @@ internal static class ReflectionManagedBodyContract
         var signature = reader.GetBlobReader(method.Signature);
         const MethodAttributes newVirtual = MethodAttributes.Public | MethodAttributes.Virtual
             | MethodAttributes.NewSlot | MethodAttributes.HideBySig;
+        if (name == "GetMethodBody")
+            return method.Attributes == newVirtual && signature.RemainingBytes >= 4
+                && signature.ReadByte() == 0x20 && signature.ReadByte() == 0
+                && ReadClass(reader, ref signature, "System.Reflection", "MethodBody")
+                && signature.RemainingBytes == 0;
         if (name == "get_IsCollectible")
             return method.Attributes == ((owner == "System.Reflection.Assembly" ? newVirtual : newVirtual & ~MethodAttributes.NewSlot)
                     | MethodAttributes.SpecialName)

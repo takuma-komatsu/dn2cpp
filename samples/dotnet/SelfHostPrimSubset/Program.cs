@@ -152,5 +152,6 @@ internal static class Program
         Console.WriteLine("math-overflow-helper:" + (overflow is not null && overflow.IsAssembly
             && overflow.IsStatic && overflow.ReturnType == typeof(void) && overflow.GetParameters().Length == 0));
         Console.WriteLine("Non-public CoreLib metadata end");
+        RuntimeMethodHandleSubset.Program.RunPreparation();
     }
 }

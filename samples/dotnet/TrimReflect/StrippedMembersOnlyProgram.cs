@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using TrimReflectLib;
 
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
@@ -21,6 +22,11 @@ object box = Factory.MakeBox();
 Read("box methods", () => "any=" + (box.GetType().GetMethods().Length > 0));
 Read("box field", () => "found=" + (box.GetType().GetField("Value") != null));
 Console.WriteLine("isolated stripped member metadata end");
+// Stripped member tables do not decide whether a type has an initializer to run.
+Read("gadget class constructor", () => { RuntimeHelpers.RunClassConstructor(gadget.GetType().TypeHandle); return "ran"; });
+// A parameter hides the type from initializer retention, so System.Enum's handle
+// refuses where the CLR runs its initializer.
+Read("enum base class constructor", () => InitializerMatchesRuntime(typeof(DayOfWeek).BaseType));
 
 static void Read(string label, Func<string> read)
 {
@@ -32,4 +38,12 @@ static void Read(string label, Func<string> read)
     {
         Console.WriteLine(label + " -> PNSE: " + exception.Message);
     }
+}
+
+static string InitializerMatchesRuntime(Type type)
+{
+    bool refused = false;
+    try { RuntimeHelpers.RunClassConstructor(type.TypeHandle); }
+    catch (PlatformNotSupportedException) { refused = true; }
+    return "matches runtime=" + (refused != RuntimeFeature.IsDynamicCodeCompiled);
 }

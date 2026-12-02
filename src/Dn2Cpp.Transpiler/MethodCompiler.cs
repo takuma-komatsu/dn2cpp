@@ -1180,6 +1180,10 @@ internal sealed partial class MethodCompiler : IEvalStack
         // that numbering.
         if (_c.ShadowStackEnabled)
             sb.AppendLine($"    Dn2CppShadowFrame __shadowFrame(\"{ShadowFrameName()}\");");
+        // Only a native reflection handle, which has no vtable, is rejected; a
+        // managed subclass keeps its override and this body's own behavior.
+        if (CoreIntrinsics.ReflectionNativeReceiverUnsupported(_method) is { } unsupported)
+            sb.AppendLine($"    if (a0 != nullptr && ((Dn2CppObject*)a0)->type->vtable == nullptr) dn2cpp_throw_platform_not_supported(\"{unsupported}\");");
         // Static synchronized methods own the same monitor as lock(typeof(X)).
         // A value-type instance has only a throwaway per-call box.
         bool synchronized = _method.IsSynchronized && !(_method.DeclaringClass.IsValueType && !_method.IsStatic);

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Companion process preservation, delegate callable bodies, GC collector
-# boundaries and reference moves through the console-self-host primitives.
+# boundaries, reference moves, method and class-constructor preparation,
+# method IL availability and JIT counters through the console-self-host
+# primitives.
 #
 #  #3 Interop.GetRandomBytes -> the non-cryptographic random source behind
 #     System.HashCode's process-global seed (the InternalCall
@@ -118,6 +120,10 @@ gate_extra_asserts() {
         'Activator default construction end' 'GC memory query entry points end' \
         'Runtime method enumeration contract end' 'Runtime type handle accessors end' 'Principal public neighbor end' \
         'known-constant-public-searches:True' 'known-constant-search-values:70:70:0:-1:-1' 'Known constant public searches end' \
+        'uninitialized method handle:System.ArgumentException:method' \
+        'uninitialized type handle:System.ArgumentException:type' \
+        'method IL matches runtime:True' 'jit counters False:True' 'jit counters True:True' \
+        'tracing provider initializer:ran' 'managed method body:System.InvalidOperationException' \
         --count 1 --policy crlf || return 1
     gate_capture_ok "$out/nullable-before" run_bounded dotnet "$_CG_APP" before-nullable-reboxing || return 1
     gate_output select "$out/native.stdout" "$out/nullable-prefix.stdout" \

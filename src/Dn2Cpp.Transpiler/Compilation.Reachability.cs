@@ -203,9 +203,9 @@ internal sealed partial class Compilation
             }
             return;
         }
-        // Retention/reflection cannot revive CoreCLR's native GC leaves.
+        // Retention/reflection cannot revive CoreCLR's native GC and JIT leaves.
         if (CoreIntrinsics.IsCoreClrGcMemoryQuery(m) || CoreIntrinsics.IsCoreClrFinalizerWorker(m)
-            || CoreIntrinsics.IsCoreClrGcSettingsLeaf(m))
+            || CoreIntrinsics.IsCoreClrGcSettingsLeaf(m) || CoreIntrinsics.IsCoreClrJitCounter(m))
         {
             _predTrace.TryAdd(m, _currentScan);
             NoteInterceptFtnTarget(m);
@@ -1206,6 +1206,7 @@ internal sealed partial class Compilation
     private void ReachCctor(ClassInfo c)
     {
         EnsureCompleted(c);   // its .cctor is a member
+        // An elided initializer is never compiled (ElidesInitializer).
         // A framework EventSource-derived tracing provider (ArrayPoolEventSource,
         // CDSCollectionETWBCLProvider, ...): its .cctor does `Log = new TheProvider()`,
         // allocating an EventSource whose finalizer -> Dispose -> SendManifest ->
@@ -1217,11 +1218,22 @@ internal sealed partial class Compilation
         // (folded inline in the Ldsfld handler) and the only reads are the
         // `if (Log.IsEnabled()) Log.Event(...)` tracing guards, lowered in
         // TryEmitEventSourceNoOp.
-        if (IsFrameworkEventSourceProvider(c))
+        if (ElidesInitializer(c))
             return;
         if (c.StaticCctor is { } cctor)
             Reach(cctor);
     }
+
+    /// <summary>Whether the image deliberately compiles no initializer for <paramref name="c"/>
+    /// however it is reached: the runtime owns an intrinsic type's statics, a framework
+    /// tracing provider's singleton stays null, and <see cref="Reach"/> cuts every member of
+    /// a platform-ISA facade, a bounded <c>.cctor</c> and the dynamic-code-generation and
+    /// absent network surfaces. RunClassConstructor treats such an initializer as run; only
+    /// a declared initializer outside this set and left unreached is unretained.</summary>
+    internal bool ElidesInitializer(ClassInfo c) =>
+        c.IntrinsicCppName is not null || CoreIntrinsics.IsIntrinsicType(c.FullName) || c.PlatformIsa is not null
+        || IsFrameworkEventSourceProvider(c) || IsBoundedMethod(c.FullName, ".cctor")
+        || IsDynamicCodegenMember(c, ".cctor") || IsAbsentNetworkPalMember(c, ".cctor");
 
     /// <summary>Whether a class is a framework diagnostics provider: defined in a
     /// framework assembly (CoreLib / System.*) and derived from
@@ -6434,10 +6446,9 @@ internal sealed partial class Compilation
                             // reached. Same effect as that arm: reach the ldtoken'd
                             // type's cctor body so the __ensure wrapper the emit
                             // intrinsic lowers the call to (MethodCompiler.EmitIntrinsic.
-                            // EnumArray's RunClassConstructor case) carries a real body —
-                            // an unreached cctor gets a nullptr body, and the call would
-                            // silently initialize nothing where real .NET runs the
-                            // initializer. EffectThenSkipResolve, like the MethodDef arm.
+                            // EnumArray's RunClassConstructor case) carries a real body;
+                            // that case rejects an unreached one as a broken invariant.
+                            // EffectThenSkipResolve, like the MethodDef arm.
                             // "RunClassConstructor" is clause (b)
                             // of CoreIntrinsics.ScanNeedsParentTypeName — drop it there
                             // and mrParent is never read, so this arm never fires.
@@ -6445,7 +6456,7 @@ internal sealed partial class Compilation
                                 && mrParent == "System.Runtime.CompilerServices.RuntimeHelpers")
                             {
                                 if (lastLdtokenType is { Kind: TypeKind.Class, Class: { } rcc }
-                                    && rcc.StaticCctor is not null)
+                                    && rcc.EnsureMembers().StaticCctor is not null)
                                     ReachCctor(rcc);
                                 constrained = null;
                                 continue;
@@ -6582,7 +6593,7 @@ internal sealed partial class Compilation
                         if (t is { Name: "RunClassConstructor", DeclaringClass.FullName: "System.Runtime.CompilerServices.RuntimeHelpers" })
                         {
                             if (lastLdtokenType is { Kind: TypeKind.Class, Class: { } lcc }
-                                && lcc.StaticCctor is { } lccc)
+                                && lcc.EnsureMembers().StaticCctor is { } lccc)
                                 Reach(lccc);
                             constrained = null;
                             continue;

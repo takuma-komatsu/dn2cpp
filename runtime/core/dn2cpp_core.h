@@ -341,6 +341,9 @@ struct Dn2CppTypeReflection
 #define DN2CPP_TA_FIRST_NONPUB_CTOR_VARARG 0x80000
 #define DN2CPP_TA_NONPUB_CTOR_BEFORE_PUB_CTOR 0x100000
 #define DN2CPP_TA_INVALID_CCTOR 0x200000
+// A declared .cctor no compiled initializer runs, in an image that runs class constructors
+// from runtime type handles. Its absence means the image has nothing to run.
+#define DN2CPP_TA_UNRETAINED_CCTOR 0x800000
 
 inline constexpr Dn2CppTypeReflection dn2cpp_empty_type_reflection{};
 
@@ -1901,6 +1904,7 @@ Dn2CppArrayRef* dn2cpp_assembly_get_types(const char* asmName);
 // RuntimeHelpers.GetUninitializedObject(Type): a zeroed, finalizer-registered
 // instance with the type header planted and no constructor run.
 Dn2CppObject* dn2cpp_get_uninitialized_object(Dn2CppType* t);
+void dn2cpp_run_class_constructor(const Dn2CppTypeInfo* ti);
 
 // Generic reflection. IsGenericType / IsGenericTypeDefinition /
 // ContainsGenericParameters read the type-info; GetGenericTypeDefinition returns the
@@ -2318,6 +2322,7 @@ inline constexpr const char* DN2CPP_SR_CREATE_INTERFACE = "Acc_CreateInterfaceEx
 inline constexpr const char* DN2CPP_SR_CREATE_ABSTRACT = "Acc_CreateAbstEx";
 inline constexpr const char* DN2CPP_SR_CREATE_OPEN_GENERIC = "Acc_CreateGenericEx";
 inline constexpr const char* DN2CPP_SR_INITIALIZER_NOT_CALLABLE = "Acc_NotClassInit";
+inline constexpr const char* DN2CPP_SR_HANDLE_NOT_INITIALIZED = "InvalidOperation_HandleIsNotInitialized";
 inline constexpr const char* DN2CPP_SR_CALL_TO_VARARG = "NotSupported_CallToVarArg";
 inline constexpr const char* DN2CPP_SR_FIELD_SET_GET = "Arg_FldSetGet";
 inline constexpr const char* DN2CPP_SR_FIELD_GET_PROPERTY_SET = "Arg_FldGetPropSet";

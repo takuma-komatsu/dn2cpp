@@ -52,6 +52,8 @@
 # Formal parameters retain their typical declaring methods, defining assembly and allocation guards.
 # Open signatures and public compositions preserve formal identities without executable bodies.
 # Formal constraints preserve typical type/method parameters, recursive identities and transitive interfaces.
+# A closed constraint with no compiled initializer refuses RunClassConstructor instead of skipping it;
+# an intrinsic one's runtime-owned statics make the call a no-op.
 # A formal parameter's declaring and reflected types share the typical owner, independent of the lookup.
 # Special constraints classify formal parameters; unavailable unused signatures never force eager decode.
 # Generic definitions retain symbolic declared members, inherited contexts and operation guards.

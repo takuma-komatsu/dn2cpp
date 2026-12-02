@@ -101,6 +101,7 @@ internal static class BclMessages
         "Acc_CreateAbstEx",
         "Acc_CreateGenericEx",
         "Acc_NotClassInit",
+        "InvalidOperation_HandleIsNotInitialized",
         "NotSupported_CallToVarArg",
         "RFLCT_CannotSetInitonlyStaticField",
         "Arg_DlgtTargMeth",
