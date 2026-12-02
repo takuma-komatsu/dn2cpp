@@ -2486,30 +2486,28 @@ internal sealed partial class MethodCompiler
             return;
         }
 
-        // INumberBase<TSelf>::TryConvertTo{Checked,Saturating,Truncating}<Half>
-        // for a signed-primitive TSelf — the generic-math cross-conversion
-        // fallback in Half.Create{Checked,Saturating,Truncating}'s second arm
-        // (reached from Number.NumberToFloatingPointBits on the transpiled Half
-        // parse path, and from direct Half.CreateChecked<int>(…)-style calls).
-        // TSelf is a primitive whose intrinsic-typed impl body is cut, so fold
-        // the closed instantiation like the IUtfChar block above: in the BCL's
-        // ConvertFrom/ConvertTo split, Half.TryConvertFrom handles every signed
-        // source (double/float/sbyte/short/int/long/nint) and always wins first,
-        // so a signed TSelf's own TryConvertTo<Half> returns false with a
-        // default-initialized out. An unsigned TSelf (whose TryConvertTo really
-        // converts to Half) stays a loud failure below.
+        // Half handles signed primitive inputs in TryConvertFrom. BFloat16 handles
+        // unsigned inputs there as well. The primitive's source-side fallback
+        // returns false and clears the out value for precisely those pairs; that
+        // store throws NullReferenceException for a null out reference.
         if (callee.IsStatic
             && callee.Name is "TryConvertToSaturating" or "TryConvertToChecked" or "TryConvertToTruncating"
+            && callee.Module.AssemblyName == "System.Private.CoreLib"
             && _c.GenericDefFullName(callee.DeclaringClass) == "System.Numerics.INumberBase"
-            && callee.DeclaringClass.Context.TypeArgs is
-                [{ Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Double or PrimitiveTypeCode.Single
+            && callee.DeclaringClass.Context.TypeArgs is [{ Kind: TypeKind.Primitive, Primitive: var sourceCode }]
+            && callee.Context.MethodArgs is [{ Kind: TypeKind.Class, Class: { FullName: "System.Half"
+                or "System.Numerics.BFloat16", Module.AssemblyName: "System.Private.CoreLib" } } floatTarget]
+            && (sourceCode is PrimitiveTypeCode.Double or PrimitiveTypeCode.Single
                     or PrimitiveTypeCode.SByte or PrimitiveTypeCode.Int16 or PrimitiveTypeCode.Int32
-                    or PrimitiveTypeCode.Int64 or PrimitiveTypeCode.IntPtr }]
-            && callee.Context.MethodArgs is [{ Kind: TypeKind.Class, Class.FullName: "System.Half" }])
+                    or PrimitiveTypeCode.Int64 or PrimitiveTypeCode.IntPtr
+                || floatTarget.Class.FullName == "System.Numerics.BFloat16"
+                    && sourceCode is PrimitiveTypeCode.Byte or PrimitiveTypeCode.Char or PrimitiveTypeCode.UInt16
+                        or PrimitiveTypeCode.UInt32 or PrimitiveTypeCode.UInt64 or PrimitiveTypeCode.UIntPtr)
+            && CoreIntrinsics.IsPrimitiveWideConversionSignature(callee.Signature, sourceCode, floatTarget))
         {
-            var cvOut = Pop();  // out TOther (ref Half)
-            Pop();              // the TSelf value operand
-            Emit($"*(uint16_t*)({cvOut.Expr}) = 0;");
+            var cvOut = Pop();
+            Pop();
+            Emit($"*dn2cpp_null_check(({CppTypes.StorageOf(floatTarget)}*)({cvOut.Expr})) = {{}};");
             Push(StackKind.I4, "int32_t", "0");
             return;
         }
