@@ -1863,6 +1863,23 @@ internal sealed partial class MethodCompiler
     private static string TaskSchedulerDequeueAddress(string receiver, MethodInfo method) =>
         $"dn2cpp_runtime_virtual_address((Dn2CppObject*)({receiver}), {method.VtableSlot}, &dn2cpp_threadpooltaskscheduler_type, (void*)&dn2cpp_taskscheduler_default_try_dequeue)";
 
+    /// <summary>VectorMath.Min/Max&lt;...&gt;(vector, vector): the SIMD element-wise
+    /// min/max. Its body dispatches ISimdVector&lt;...&gt;.LessThan — a hardware
+    /// InternalCall dn2cpp does not generate (the permanent SIMD carve-out). The BCL
+    /// only reaches it from the Vector128/256-accelerated fast paths in
+    /// Enumerable.Min/Max, all guarded by Vector*.IsHardwareAccelerated — folded to
+    /// false here, so those blocks are runtime-dead. A zero vector lets the dead code
+    /// link; its result is never observed.</summary>
+    private void EmitZeroVectorFold(MethodInfo callee)
+    {
+        PopArgs(callee, hasThis: false);
+        var vrt = callee.Signature.ReturnType;
+        string vrct = CppTypes.Of(vrt);
+        string vtmp = NewTemp(vrct);
+        Emit($"{vtmp} = {CppTypes.ZeroInitExpr(vrct)};");
+        Push(CppTypes.KindOf(vrt), vrct, vtmp);
+    }
+
     private void EmitManagedCall(MethodInfo callee, bool isCallvirt)
     {
         if (CoreIntrinsics.IsVectorManagedCountCandidate(callee.DeclaringClass, callee.Name)
@@ -1971,23 +1988,9 @@ internal sealed partial class MethodCompiler
             return;
         }
 
-        // VectorMath.Min/Max<...>(vector, vector): the SIMD element-wise min/max. Its
-        // body dispatches ISimdVector<...>.LessThan — a hardware InternalCall dn2cpp does
-        // not generate (the permanent SIMD carve-out). The BCL only reaches it from the
-        // Vector128/256-accelerated fast paths in Enumerable.Min/Max (the IMinMaxCalc<T>
-        // vector Compare overloads), all guarded by Vector*.IsHardwareAccelerated — folded
-        // to false here, so those blocks are runtime-dead. Return a zero vector so the dead
-        // code links (its result is never observed); the body is cut from reachability.
-        if (callee.DeclaringClass.FullName == "System.Runtime.Intrinsics.VectorMath"
-            && callee.Name is "Min" or "Max")
+        if (CoreIntrinsics.MsVectorMathMinMax.Matches(callee.DeclaringClass.FullName, callee.Name))
         {
-            PopArgs(callee, hasThis: false);
-            var vrt = callee.Signature.ReturnType;
-            string vrct = CppTypes.Of(vrt);
-            string vtmp = NewTemp(vrct);
-            string vzero = CppTypes.ZeroInitExpr(vrct);
-            Emit($"{vtmp} = {vzero};");
-            Push(CppTypes.KindOf(vrt), vrct, vtmp);
+            EmitZeroVectorFold(callee);
             return;
         }
 

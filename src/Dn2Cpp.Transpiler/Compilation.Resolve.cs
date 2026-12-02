@@ -463,18 +463,11 @@ internal sealed partial class Compilation
                         // GC array allocation uses the non-moving runtime's ordinary arrays,
                         // not CoreCLR's type-handle/QCall allocation path.
                         || CoreIntrinsics.MsGcAllocateArray.Matches(pn, msName)
-                        // VectorMath.Min/Max<...> is lowered inline to a zero vector (its
+                        // VectorMath.Min/Max<...> is folded to a zero vector (its
                         // ISimdVector.LessThan body is the SIMD carve-out); the dead vector
-                        // fast path is never a reachability edge.
-                        //
-                        // NOT a descriptor row, and deliberately: this cut's route is not the
-                        // MethodSpecification arm at all — MethodCompiler.EmitManagedCall folds
-                        // the call to a zero vector, so there is no row for the emit chain to
-                        // reference and a row here would name an arm that never runs. Asymmetry
-                        // in this direction (cut + route, but through a different mouth) is
-                        // sound; what must never happen is a cut with NO route.
-                        || (pn == "System.Runtime.Intrinsics.VectorMath"
-                            && msName is "Min" or "Max")
+                        // fast path is never a reachability edge. The route is
+                        // EmitManagedCall's fold, which asks the same row.
+                        || CoreIntrinsics.MsVectorMathMinMax.Matches(pn, msName)
                         // Marshal.{SizeOf,PtrToStructure,StructureToPtr,OffsetOf}<T>
                         // are lowered inline to sizeof / a value copy /
                         // offsetof; their real bodies reflect / P-Invoke into the marshaller,
