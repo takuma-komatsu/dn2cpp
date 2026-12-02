@@ -8,15 +8,19 @@ namespace Dn2Cpp;
 // Shared with ILDiet: only these scalar bodies have an admitted managed closure.
 internal static class ScalarNumericLeafContract
 {
-    internal static bool IsName(string name) => name is "Sign" or "get_Exponent" or "get_Significand"
+    private static bool IsInt32Leaf(string name) => name is "Sign" or "IsEvenInteger" or "IsOddInteger";
+
+    private static bool IsFloatingPointLeaf(string name) => name is "get_Exponent" or "get_Significand"
         or "get_BiasedExponent" or "get_TrailingSignificand"
         or "ExtractBiasedExponentFromBits" or "ExtractTrailingSignificandFromBits";
 
+    internal static bool IsName(string name) => IsInt32Leaf(name) || IsFloatingPointLeaf(name);
+
     internal static bool IsCandidate(string? owner, string name) => owner switch
     {
-        "System.Int32" => name == "Sign",
+        "System.Int32" => IsInt32Leaf(name),
         "System.Decimal" => name == "get_Exponent",
-        "System.Single" or "System.Double" => IsName(name) && name != "Sign",
+        "System.Single" or "System.Double" => IsFloatingPointLeaf(name),
         _ => false,
     };
 
@@ -26,12 +30,13 @@ internal static class ScalarNumericLeafContract
         IsInstance(name)
             ? (owner == "System.Decimal" ? MethodAttributes.Private : MethodAttributes.Assembly)
                 | MethodAttributes.HideBySig | MethodAttributes.SpecialName
-            : (name == "Sign" ? MethodAttributes.Public : MethodAttributes.Assembly)
+            : (owner == "System.Int32" ? MethodAttributes.Public : MethodAttributes.Assembly)
                 | MethodAttributes.Static | MethodAttributes.HideBySig;
 
     internal static PrimitiveTypeCode Result(string owner, string name) => name switch
     {
         "Sign" => PrimitiveTypeCode.Int32,
+        "IsEvenInteger" or "IsOddInteger" => PrimitiveTypeCode.Boolean,
         "get_Exponent" => owner == "System.Double" ? PrimitiveTypeCode.Int16 : PrimitiveTypeCode.SByte,
         "get_BiasedExponent" or "ExtractBiasedExponentFromBits" =>
             owner == "System.Single" ? PrimitiveTypeCode.Byte : PrimitiveTypeCode.UInt16,
