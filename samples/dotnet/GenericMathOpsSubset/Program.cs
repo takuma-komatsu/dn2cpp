@@ -171,6 +171,20 @@ internal static class Program
                     GenericMathEndian.EndianReads.__GateEntry();
                     GenericMathParsing.PrimitiveParsing.__NativeCharGateEntry();
                     GenericMathWideConversions.WideConversions.__GateEntry();
+                    BFloat16 rounded = BFloat16.CreateSaturating(1.51171875d);
+                    BFloat16 output = rounded;
+                    bool converted = GenericMathWideConversions.IWideSource.Truncating<uint, BFloat16>(7u, out output);
+                    string nullOut = "none";
+                    try
+                    {
+                        GenericMathWideConversions.IWideSource.Truncating<uint, BFloat16>(
+                            7u, out System.Runtime.CompilerServices.Unsafe.NullRef<BFloat16>());
+                    }
+                    catch (NullReferenceException)
+                    {
+                        nullOut = "NullReferenceException";
+                    }
+                    Console.WriteLine($"bfloat16 saturating={(float)rounded} source={converted}/{(float)output} null={nullOut}");
                 }
             }
         }
