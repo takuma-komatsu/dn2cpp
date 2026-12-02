@@ -2456,34 +2456,29 @@ internal sealed partial class CppEmitter
         {
             foreach (var cls in _c.Classes.ToList())
             {
-                bool taskFactory = cls.GenericArity == 0 && CoreIntrinsics.IsTaskFactoryOwner(cls);
-                if (!taskFactory && cls.FullName is not ("System.Type" or "System.RuntimeType" or "System.Reflection.Module" or "System.Reflection.RuntimeModule"
-                    or "System.Reflection.Assembly" or "System.Reflection.RuntimeAssembly"
-                    or "System.Reflection.CustomAttributeData" or "System.Reflection.RuntimeCustomAttributeData" or "System.Threading.Tasks.TaskScheduler"))
+                if (!CoreIntrinsics.OwnsNamedRuntimeRows(cls))
                     continue;
                 foreach (var method in cls.Methods)
                 {
-                    bool instance = method.Name == "GetNullableUnderlyingType" && CoreIntrinsics.IsNullableTypeQuery(method)
-                        || method.Name is "GetCustomAttributesData" or "get_ConstructorArguments" && CoreIntrinsics.IsReflectionManagedBody(method)
-                        || CoreIntrinsics.IsTaskSchedulerDequeue(method) || CoreIntrinsics.IsTaskSchedulerExecute(method);
-                    bool actionFromAsync = taskFactory && method.Name == "FromAsync" && CoreIntrinsics.IsTaskFactoryApmBody(method)
-                        && method.Module.Reader.GetMethodDefinition(method.Handle).GetGenericParameters().Count == 0;
-                    bool collectibility = method.Name == "get_IsCollectible" && CoreIntrinsics.IsReflectionManagedBody(method);
-                    if (!(collectibility || actionFromAsync || instance && _c.KeepsUnreachedRow(method) || CoreIntrinsics.IsMemberNotFoundExceptionFactory(method))
+                    var named = CoreIntrinsics.NamedRuntimeRowOf(method);
+                    if (named == NamedRuntimeRow.None || named == NamedRuntimeRow.Kept && !_c.KeepsUnreachedRow(method)
                         || !IsRetainedOpaqueMemberRow(method))
                         continue;
                     // Delegate.Method and named lookup must hand out the same physical row.
                     if (!_memberAddr.TryGetValue(method, out var address))
                     {
-                        string suffix = actionFromAsync ? method.CppName : method.Name;
-                        BuildMemberTable(cls, new List<MethodInfo> { method }, "namedruntimetab_" + suffix);
+                        bool overloaded = false;
+                        foreach (var other in cls.Methods)
+                            overloaded |= other != method && other.Name == method.Name;
+                        BuildMemberTable(cls, new List<MethodInfo> { method },
+                            "namedruntimetab_" + (overloaded ? method.CppName : method.Name));
                         if (!_memberAddr.TryGetValue(method, out address))
                             throw new InvalidOperationException($"Retained {cls.FullName}.{method.Name} has no metadata row.");
                     }
-                    if (collectibility)
+                    if (named == NamedRuntimeRow.Property)
                     {
                         var property = BuildPropTable(cls, new List<MethodInfo> { method }, "collectibilityprop")
-                            ?? throw new InvalidOperationException($"Retained {cls.FullName}.IsCollectible has no property row.");
+                            ?? throw new InvalidOperationException($"Retained {cls.FullName}.{method.Name} has no property row.");
                         _e._assemblyCollectibilityMetadata.Add((cls.Name == "Assembly" ? "dn2cpp_assembly_type" : "dn2cpp_runtime_assembly_type",
                             address, property.Expr));
                     }
@@ -4355,21 +4350,15 @@ internal sealed partial class CppEmitter
                 }
                 // An address-taken base body is nonvirtual. Reflection invokes the
                 // runtime override, whose native handle has no generated vtable.
-                if (fnPtr != "nullptr" && invoker != "nullptr"
-                    && (CoreIntrinsics.IsNullableTypeQueryBase(m) || CoreIntrinsics.IsModuleAttributeDataSlot(m) || CoreIntrinsics.IsAssemblyCollectibilitySlot(m)
-                        || CoreIntrinsics.IsAttributeArgumentsSlot(m) || CoreIntrinsics.IsTaskSchedulerDequeue(m)))
+                if (fnPtr != "nullptr" && invoker != "nullptr" && CoreIntrinsics.ReflectedSlotOf(m) is { } slot)
                 {
                     var target = _c.ReflectionManagedVirtualFallback(m);
-                    bool nullable = CoreIntrinsics.IsNullableTypeQueryBase(m);
-                    bool scheduler = CoreIntrinsics.IsTaskSchedulerDequeue(m);
-                    if (nullable || scheduler || target != m)
+                    string? runtimeTarget = slot.Helper is { } helper ? helper(m)
+                        : target != m ? target.Emittable.CppName : null;
+                    if (runtimeTarget is not null)
                     {
-                        string runtimeType = scheduler ? "&dn2cpp_threadpooltaskscheduler_type" : nullable ? "&dn2cpp_type_type" : CoreIntrinsics.IsModuleAttributeDataSlot(m)
-                            ? "&dn2cpp_runtime_module_type" : CoreIntrinsics.IsAssemblyCollectibilitySlot(m) ? "&dn2cpp_runtime_assembly_type" : "&dn2cpp_customattributedata_type";
-                        string runtimeTarget = scheduler ? "dn2cpp_taskscheduler_default_try_dequeue"
-                            : nullable ? CoreIntrinsics.NullableTypeQueryHelper(m) : target.Emittable.CppName;
                         string thunk = invoker.Substring("(void*)&".Length);
-                        invoker = $"(void*)&dn2cpp_runtime_virtual_invoker<{m.VtableSlot}, {runtimeType}, {runtimeTarget}, {thunk}>";
+                        invoker = $"(void*)&dn2cpp_runtime_virtual_invoker<{m.VtableSlot}, {slot.RuntimeType}, {runtimeTarget}, {thunk}>";
                     }
                 }
                 if (CoreIntrinsics.IsMemberMetadataDefinitionBase(m))
@@ -4581,11 +4570,6 @@ internal sealed partial class CppEmitter
         // thunk per distinct C++ ABI shape. Emitted before the type-info
         // definition so the initializer can name them. GetMethods excludes ctors and
         // GetConstructors excludes methods, matching .NET's split.
-        // Opaque owners expose only explicitly modeled member rows. Signature
-        // discovery and table rendering must select the same catalog.
-        private bool IsInterpolationHelperRow(MethodInfo method) =>
-            CoreIntrinsics.IsInterpolationStaticHelper(method) && IsRetainedOpaqueMemberRow(method);
-
         private static bool IsReferencedIntrinsicHelperOwner(ClassInfo owner)
         {
             if (owner.FullName == "System.Runtime.CompilerServices.DefaultInterpolatedStringHandler"
@@ -4623,88 +4607,17 @@ internal sealed partial class CppEmitter
             return owner.Methods.Where(IsReferencedIntrinsicHelperRow);
         }
 
+        // Opaque owners and referenced intrinsic type-infos list only the retained members
+        // whose rows name their table. Signature discovery and table rendering ask the same
+        // rows.
         private bool IsReferencedIntrinsicHelperRow(MethodInfo method) =>
-            method.DeclaringClass.FullName == "System.Runtime.CompilerServices.DefaultInterpolatedStringHandler"
-                ? IsInterpolationHelperRow(method)
-                : (CoreIntrinsics.BrGCHandleCheckUninitialized.Matches(method) || CoreIntrinsics.IsTaskLifecycle(method)
-                    || CoreIntrinsics.IsTaskCompletionTransfer(method)
-                    || method.Name == "FromAsync" && CoreIntrinsics.IsTaskFactoryApmBody(method))
-                    && IsRetainedOpaqueMemberRow(method);
+            IsRetainedMember(method) && (CoreIntrinsics.OpaqueRowOf(method) == OpaqueRow.IntrinsicHelper
+                || CoreIntrinsics.BrGCHandleCheckUninitialized.Matches(method));
 
         private bool IsRetainedOpaqueMemberRow(MethodInfo method) =>
-            _c.KeepsReflectionMetadata(method.DeclaringClass)
-            && (_c.Reachable.Contains(method) || _c.KeepsUnreachedRow(method))
-            && (CoreIntrinsics.BrDelegateCallable.Matches(method)
-                || CoreIntrinsics.IsMathOverflowHelper(method)
-                || CoreIntrinsics.IsTaskCompletionTransfer(method)
-                || CoreIntrinsics.IsDateTimeFormatInfoBoundary(method)
-                || CoreIntrinsics.IsTaskLifecycleNative(method)
-                || CoreIntrinsics.IsThreadingPrivate(method)
-                || CoreIntrinsics.IsDateTimeCultureManagedBody(method)
-                || CoreIntrinsics.IsReflectionManagedBody(method)
-                || (CoreIntrinsics.IsRuntimeTypeHandleCopy(method) || CoreIntrinsics.IsRuntimeTypeIntroducedMethodsFactory(method))
-                || CoreIntrinsics.IsAmbiguousMatchExceptionFactory(method)
-                || CoreIntrinsics.IsTaskManagedForwarder(method)
-                || CoreIntrinsics.IsInterpolationStaticHelper(method)
-                || CoreIntrinsics.IsScalarNumericLeaf(method)
-                || CoreIntrinsics.IsVectorAlignmentManagedBody(method)
-                || CoreIntrinsics.IsConcreteVectorReduction(method)
-                || CoreIntrinsics.IsResourceManagerDefaultType(method)
-                || CoreIntrinsics.IsPrimitiveElementHelper(method)
-                || CoreIntrinsics.IsStringNullTerminatedLength(method)
-                || CoreIntrinsics.IsSearchValuesShuffle(method)
-                || CoreIntrinsics.IsWaitHandleRawWaitWrapper(method)
-                || CoreIntrinsics.IsCancellationInvoke(method)
-                || CoreIntrinsics.IsKnownConstant(method)
-                || CoreIntrinsics.IsVectorManagedThrowHelper(method)
-                || CoreIntrinsics.IsGenericVectorEstimate(method)
-                || CoreIntrinsics.IsGuardedVectorAs(method)
-                || CoreIntrinsics.IsMemberNotFoundExceptionFactory(method)
-                || CoreIntrinsics.IsCoreClrIntroducedMethodEnumeration(method)
-                || CoreIntrinsics.IsCoreClrCanonicalTypeComparison(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleAccessor(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleFunctionPointerPredicate(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleIsGenericVariable(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleGetToken(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleGetAttributes(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleHasElementType(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleIsArray(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleIsByRef(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleIsPrimitive(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleIsPointer(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleGetElementType(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleIsTypeDefinition(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleGetAssembly(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleGetModule(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleInstantiation(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleInterfaces(method)
-                || CoreIntrinsics.IsActivatorFrom(method)
-                || CoreIntrinsics.IsDefaultPrincipalAccessor(method)
-                || CoreIntrinsics.IsResourceFormatterAccessor(method)
-                || CoreIntrinsics.IsAppDomainExecuteAssembly(method)
-                || CoreIntrinsics.IsInvariantCompareInfoGetter(method)
-                || CoreIntrinsics.IsAppContextOnProcessExit(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleFunctionPointerArguments(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleFields(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleGenericVariableIndex(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleContainsGenericVariables(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleContainsGenericVariablesStatic(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleUtf8Name(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleConstraints(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleMakeCompound(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleMakeArray(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleInstantiate(method)
-                || CoreIntrinsics.IsRuntimeTypeHandleConstructor(method)
-                || CoreIntrinsics.IsRuntimeTypeCacheHandleBridge(method)
-                || CoreIntrinsics.IsRuntimeTypeInterfaceCheck(method)
-                || CoreIntrinsics.IsCoreClrVirtualSlotCount(method)
-                || CoreIntrinsics.IsCoreClrMethodSlotLookup(method)
-                || CoreIntrinsics.IsCoreClrConstraintCheck(method)
-                || CoreIntrinsics.IsCoreClrDeclaringMethodBridge(method)
-                || CoreIntrinsics.IsCoreClrTypeMaterialization(method)
+            IsRetainedMember(method) && (CoreIntrinsics.OpaqueRowOf(method) != OpaqueRow.None
+                || CoreIntrinsics.BrDelegateCallable.Matches(method)
                 || CoreIntrinsics.BrNullableReboxing.Matches(method)
-                || CoreIntrinsics.IsNullableTypeQuery(method)
-                || CoreIntrinsics.IsCustomAttributeDataConstructorBase(method)
                 || CoreIntrinsics.BrCustomAttributeDataMember.Matches(method)
                 || CoreIntrinsics.BrRuntimeTypeCacheGenericDefinition.Matches(method)
                 || CoreIntrinsics.BrRuntimeTypeHandleDeclaringType.Matches(method)
@@ -4720,6 +4633,10 @@ internal sealed partial class CppEmitter
                 || CoreIntrinsics.BrGCHandleCheckUninitialized.Matches(method)
                 || CoreIntrinsics.BrActivatorNamed.Matches(method)
                 || CoreIntrinsics.BrActivatorDefault.Matches(method));
+
+        private bool IsRetainedMember(MethodInfo method) =>
+            _c.KeepsReflectionMetadata(method.DeclaringClass)
+            && (_c.Reachable.Contains(method) || _c.KeepsUnreachedRow(method));
 
         private void RenderMemberTables(ClassInfo cls)
         {

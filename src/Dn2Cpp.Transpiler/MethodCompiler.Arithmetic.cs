@@ -2161,10 +2161,9 @@ internal sealed partial class MethodCompiler
     /// scan reached serves.</summary>
     private void NoteFtnTargetBody(MethodInfo target)
     {
-        // Marshal's external call cut supplies no callable symbol for an object accessor.
-        if (Compilation.IsLegacyAsAnyMarshalAccessor(target))
+        if (CoreIntrinsics.TryFindCallable(target, CallableBody.Refused, out var refused))
             throw new NotSupportedException($"taking the address of {target.DeclaringClass.FullName}::{target.Name}"
-                + $"{SigArgs(target.Signature)} requires unsupported AsAny marshalling");
+                + $"{SigArgs(target.Signature)} requires {refused.Refusal}");
         _c.NoteInvariantCompareInfoDispatchDemand(target);
         // Real-body generics have no canonical callable counterpart.
         if (_c.UsesRealBodyGeneric(target.DeclaringClass.FullName, target.Name, target.Context.MethodArgs))

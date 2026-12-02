@@ -488,7 +488,9 @@ internal sealed partial class Compilation
         foreach (var type in sig.ParameterTypes) NotePreservedType(type);
         ReachReflectedNetworkFrameworkImport(method);
         Reach(method);
-        if (CoreIntrinsics.IsAssemblyCollectibilitySlot(method) && !IsBoundedMethod(method.DeclaringClass.FullName, method.Name))
+        // Reflection enters a reflected slot through the slot, which reaches the runtime
+        // override standing for it.
+        if (CoreIntrinsics.HasReflectedSlot(method) && !IsBoundedMethod(method.DeclaringClass.FullName, method.Name))
             ReachUsedVirtual(method);
         // Reflection enters a preserved member with no IL caller to trigger its type's
         // initializer, as a run-time root does.

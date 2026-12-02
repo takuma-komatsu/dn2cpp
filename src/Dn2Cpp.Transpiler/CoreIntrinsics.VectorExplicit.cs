@@ -32,6 +32,16 @@ internal static partial class CoreIntrinsics
         method.DeclaringClass.IntrinsicCppName == "Dn2CppVectorT"
         && IsVectorExplicitDeclaration(method);
 
+    /// <summary>A Vector&lt;T&gt; conversion body exists only as the exact lowering or the
+    /// managed forwarder.</summary>
+    internal static void ValidateVectorExplicitBody(MethodInfo method, string site)
+    {
+        if (method.Name == "op_Explicit" && IsVectorExplicitOwner(method.DeclaringClass)
+            && !IsVectorExplicit(method) && !IsVectorManagedForwarder(method))
+            throw new NotSupportedException("Vector<T>.op_Explicit requires its exact supported CoreLib declaration "
+                + $"({site}: {method.DeclaringClass.FullName} -> {method.Signature.ReturnType})");
+    }
+
     private static bool IsVectorExplicitDeclaration(MethodInfo method)
     {
         var owner = method.DeclaringClass;

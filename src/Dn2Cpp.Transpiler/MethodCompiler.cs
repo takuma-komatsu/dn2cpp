@@ -769,21 +769,15 @@ internal sealed partial class MethodCompiler : IEvalStack
         }
         if (CoreIntrinsics.BrStringRawByteReference.Matches(_method))
             return CompileStringRawByteReferenceBody();
-        if (CoreIntrinsics.IsGuardedVectorAs(_method))
-            return CompileGuardedVectorAs();
-        if (CoreIntrinsics.IsVectorMagnitudeManagedGuard(_method))
-            return CompileVectorMagnitudeManagedGuard();
-        if (CoreIntrinsics.IsGenericVectorEstimate(_method))
-            return CompileGenericVectorEstimateGuard();
+        if (CompileVectorGuard() is { } vectorGuard)
+            return vectorGuard;
         if (CoreIntrinsics.IsVectorManagedCountCandidate(_method.DeclaringClass, _method.Name)
             && !CoreIntrinsics.IsVectorManagedCount(_method))
             throw new NotSupportedException("Vector<T>.Count requires an exact supported declaration");
         if (CoreIntrinsics.IsVectorValueCandidate(_method.DeclaringClass, _method.Name)
             && !CoreIntrinsics.IsVectorValueCallableMethod(_method))
             throw new NotSupportedException("Vector<T> value methods require an exact supported declaration");
-        if (_method.Name == "op_Explicit" && CoreIntrinsics.IsVectorExplicitOwner(_method.DeclaringClass)
-            && !CoreIntrinsics.IsVectorExplicit(_method) && !CoreIntrinsics.IsVectorManagedForwarder(_method))
-            throw new NotSupportedException($"Vector<T>.op_Explicit requires its exact supported CoreLib declaration (Compile: {_method.DeclaringClass.FullName} -> {_method.Signature.ReturnType})");
+        CoreIntrinsics.ValidateVectorExplicitBody(_method, "Compile");
         // Decode the HotPath bits for every reachable body here. The planning pass compiles
         // all of them before the emission phase arms its recording, so this guarantees
         // Compilation.NoAllocMethods (populated by IsHotPath's decode) is complete at
@@ -903,30 +897,10 @@ internal sealed partial class MethodCompiler : IEvalStack
                 }
                 if (!virtFtn && _c.TrimLdftnRedirect(target) is { } redirect)
                     target = redirect;
+                // The ldvirtftn arm binds a sealed RuntimeType member's own callable.
                 _ftnOrigins.Add(insn.Offset + 1, (target, virtFtn && target.IsVirtual
-                    && !CoreIntrinsics.IsRuntimeTypeDeclaringMethod(target)
-                    && !CoreIntrinsics.IsRuntimeTypeTypeCode(target)
-                    && !CoreIntrinsics.IsRuntimeTypeArrayRank(target)
-                    && !CoreIntrinsics.IsRuntimeTypeEnumName(target)
-                    && !CoreIntrinsics.IsRuntimeTypeEnumDefined(target)
-                    && !CoreIntrinsics.IsRuntimeTypeAssignableFrom(target)
-                    && !CoreIntrinsics.IsRuntimeTypeMakeGenericType(target)
-                    && !CoreIntrinsics.IsRuntimeTypeMakeCompound(target)
-                    && !CoreIntrinsics.IsRuntimeTypeMakeArray(target)
-                    && !CoreIntrinsics.IsRuntimeTypeFunctionPointerGetter(target)
-                    && !CoreIntrinsics.IsRuntimeTypeGenericParameterGetter(target)
-                    && !CoreIntrinsics.IsRuntimeTypeMetadataTokenGetter(target)
-                    && !CoreIntrinsics.IsRuntimeTypeAttributeFlagsOverride(target)
-                    && !CoreIntrinsics.IsRuntimeTypeHasElementTypeOverride(target)
-                    && !CoreIntrinsics.IsRuntimeTypeIsArrayOverride(target)
-                    && !CoreIntrinsics.IsRuntimeTypeIsByRefOverride(target)
-                    && !CoreIntrinsics.IsRuntimeTypeIsPrimitiveOverride(target)
-                    && !CoreIntrinsics.IsRuntimeTypeIsPointerOverride(target)
-                    && !CoreIntrinsics.IsRuntimeTypeElementTypeOverride(target)
-                    && !CoreIntrinsics.IsRuntimeTypeDefinitionGetter(target)
-                    && !CoreIntrinsics.IsRuntimeTypeAssemblyGetter(target)
-                    && !CoreIntrinsics.IsRuntimeTypeModuleGetter(target)
-                    && !CoreIntrinsics.IsRuntimeTypeGenericParameterPosition(target), virtFtn));
+                    && CoreIntrinsics.CallableBindingOf(target) is not (CallableBinding.SealedRuntimeType
+                        or CallableBinding.SealedRuntimeTypeIdentity), virtFtn));
             }
 
         foreach (var insn in insns)
@@ -1439,29 +1413,19 @@ internal sealed partial class MethodCompiler : IEvalStack
         CoreIntrinsics.ValidateVectorAlignment(_method);
         CoreIntrinsics.ValidateConcreteVectorReduction(_method);
         CoreIntrinsics.ValidateVectorAsCallable(_method);
-        if (CoreIntrinsics.IsGuardedVectorAs(_method))
-            return CompileGuardedVectorAs();
-        if (CoreIntrinsics.IsVectorMagnitudeManagedGuard(_method))
-            return CompileVectorMagnitudeManagedGuard();
-        if (CoreIntrinsics.IsGenericVectorEstimate(_method))
-            return CompileGenericVectorEstimateGuard();
-        if (_method.Name == "op_Explicit" && CoreIntrinsics.IsVectorExplicitOwner(_method.DeclaringClass)
-            && !CoreIntrinsics.IsVectorExplicit(_method) && !CoreIntrinsics.IsVectorManagedForwarder(_method))
-            throw new NotSupportedException($"Vector<T>.op_Explicit requires its exact supported CoreLib declaration (CompileCoreIntrinsicWrapper: {_method.DeclaringClass.FullName} -> {_method.Signature.ReturnType})");
+        if (CompileVectorGuard() is { } vectorGuard)
+            return vectorGuard;
+        CoreIntrinsics.ValidateVectorExplicitBody(_method, "CompileCoreIntrinsicWrapper");
         if (CoreIntrinsics.BrPrimitiveBigMul.Matches(_method))
             return SynthesizeWrapperBody(ReceiverCppType(_method.DeclaringClass), () =>
             {
                 EmitPrimitiveBigMul(_method);
                 return true;
             }, "primitive full-width multiplication");
-        if (CoreIntrinsics.IsUInt128Checked(_method))
+        if (CoreIntrinsics.TryFindCallable(_method, CallableBody.TokenFreeGenericWrapper, out var tokenFree))
             return SynthesizeWrapperBody(ReceiverCppType(_method.DeclaringClass), () =>
                 TryTokenFreeGenericIntrinsic(_method.DeclaringClass.FullName, _method.Name, _method.Context.MethodArgs),
-                "checked UInt128 integer widening");
-        if (CoreIntrinsics.IsInt128Checked(_method))
-            return SynthesizeWrapperBody(ReceiverCppType(_method.DeclaringClass), () =>
-                TryTokenFreeGenericIntrinsic(_method.DeclaringClass.FullName, _method.Name, _method.Context.MethodArgs),
-                "checked Int128 integer widening");
+                tokenFree.WrapperTag!);
         if (CoreIntrinsics.BrAttributeArguments.Matches(_method))
             return SynthesizeWrapperBody(ReceiverCppType(_method.DeclaringClass), () =>
             {
@@ -1715,11 +1679,10 @@ internal sealed partial class MethodCompiler : IEvalStack
         string? ownerKey = null;
         string dispatch = _c.RuntimeInterfaceLowerings.TryGetValue(_method, out var runtimeDispatch)
             ? runtimeDispatch
-            : CoreIntrinsics.IsTaskCompletionTransfer(_method)
-                ? "System.Threading.Tasks.TaskCompletionSource"
-                : CoreIntrinsics.IsIntrinsicType(owner.FullName)
+            : CoreIntrinsics.CallableIntrinsicOwner(_method)
+                ?? (CoreIntrinsics.IsIntrinsicType(owner.FullName)
                     ? owner.FullName
-                    : (ownerKey = _c.IntrinsicOwnerKey(owner)) ?? owner.FullName;
+                    : (ownerKey = _c.IntrinsicOwnerKey(owner)) ?? owner.FullName);
         // A closed intrinsic generic's member lowers as its direct calls' closed arm does.
         bool closedOwner = ownerKey is not null && owner.GenericArity > 0;
         string name = _method.Name;
@@ -4217,6 +4180,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 bool vftnBounded = BindsBoundedStub(m, virtualBinding: true);
                 bool bindsLowering = false;
                 bool delegateAddressReady = true;
+                var binding = CoreIntrinsics.CallableBindingOf(m);
                 if (vftnBounded)
                 {
                     expr = BoundedFtnStub(m, insn.Offset, receiverSlot: true);
@@ -4272,53 +4236,37 @@ internal sealed partial class MethodCompiler : IEvalStack
                         + $"(void*)+[](Dn2CppObject* receiver, Dn2CppObject* other) -> int32_t "
                         + $"{{ return {impl.CppName}(({virtualTarget.DeclaringClass.CppStructName}*)(receiver + 1), other); }})";
                 }
-                else if ((CoreIntrinsics.IsRuntimeNullableTypeQuery(m) || CoreIntrinsics.IsRuntimeTypeArrayRank(m) || CoreIntrinsics.IsRuntimeTypeEnumName(m) || CoreIntrinsics.IsRuntimeTypeEnumDefined(m) || CoreIntrinsics.IsRuntimeTypeAssignableFrom(m) || CoreIntrinsics.IsRuntimeTypeTypeCode(m)) || CoreIntrinsics.IsRuntimeTypeDeclaringMethod(m) || CoreIntrinsics.IsRuntimeTypeMakeGenericType(m)
-                    || CoreIntrinsics.IsRuntimeTypeGenericParameterPosition(m) || CoreIntrinsics.IsRuntimeTypeMakeCompound(m)
-                    || CoreIntrinsics.IsRuntimeTypeMakeArray(m) || CoreIntrinsics.IsRuntimeTypeFunctionPointerGetter(m)
-                    || CoreIntrinsics.IsRuntimeTypeAssemblyGetter(m) || CoreIntrinsics.IsRuntimeTypeModuleGetter(m) || CoreIntrinsics.IsRuntimeTypeGenericParameterGetter(m) || CoreIntrinsics.IsRuntimeTypeMetadataTokenGetter(m) || CoreIntrinsics.IsRuntimeTypeAttributeFlagsOverride(m) || CoreIntrinsics.IsRuntimeTypeHasElementTypeOverride(m) || CoreIntrinsics.IsRuntimeTypeIsArrayOverride(m) || CoreIntrinsics.IsRuntimeTypeIsByRefOverride(m) || CoreIntrinsics.IsRuntimeTypeIsPrimitiveOverride(m) || CoreIntrinsics.IsRuntimeTypeIsPointerOverride(m) || CoreIntrinsics.IsRuntimeTypeElementTypeOverride(m) || CoreIntrinsics.IsRuntimeTypeDefinitionGetter(m))
+                else if (binding is CallableBinding.SealedRuntimeType or CallableBinding.SealedRuntimeTypeIdentity)
                 {
                     // RuntimeType is sealed; its native header has no CoreCLR virtual slots.
                     bindsLowering = true;
                     NoteFtnTargetBody(m.Emittable);
                     _c.NoteNamedBodySymbol(_method, m.Emittable);
                     expr = $"((void)dn2cpp_null_check({obj.Expr}), (void*)&{m.Emittable.CppName})";
-                    if (CoreIntrinsics.IsRuntimeTypeAssemblyGetter(m) || CoreIntrinsics.IsRuntimeTypeModuleGetter(m))
+                    if (binding == CallableBinding.SealedRuntimeTypeIdentity)
                     {
                         // The raw getter returns an assembly/module identity; only a delegate erases it.
                         _ftnOrigins[insn.Offset + 1] = (m, false, true);
                         delegateAddressReady = false;
                     }
                 }
-                else if (CoreIntrinsics.IsNullableTypeQueryBase(m))
+                else if (binding == CallableBinding.NullableTypeQuery)
                 {
                     expr = $"dn2cpp_nullable_type_address({Cast(obj, "Dn2CppObject*")}, {m.VtableSlot}, (void*)&{CoreIntrinsics.NullableTypeQueryHelper(m)})";
                 }
-                else if (CoreIntrinsics.IsCustomAttributeDataConstructorBase(m))
+                else if (binding == CallableBinding.AttributeDataConstructor)
                 {
                     expr = $"dn2cpp_attrdata_constructor_virtual_address({Cast(obj, "Dn2CppObject*")})";
                 }
-                else if (CoreIntrinsics.IsMemberMetadataDefinitionBase(m))
+                else if (binding == CallableBinding.MemberMetadataDefinition)
                 {
                     expr = $"((void)dn2cpp_null_check({obj.Expr}), (void*)&dn2cpp_memberinfo_has_same_metadata)";
                 }
-                else if (CoreIntrinsics.IsVectorValueMethod(m) && m.Name == "Equals"
-                    && m.Signature.ParameterTypes[0].Class == m.DeclaringClass)
+                else if (binding == CallableBinding.VectorValueEquals)
                 {
-                    // The final typed slot has no managed vtable on an intrinsic box.
-                    // Reuse the exact method wrapper and boxed-receiver adapter.
-                    bindsLowering = true;
-                    NoteFtnTargetBody(m.Emittable);
-                    _c.NoteNamedBodySymbol(_method, m.Emittable);
-                    var adapter = new DelegateAdapter(m.Emittable, false, NfiErased: true);
-                    if (!_c.DelegateAdapters.Contains(adapter))
-                        _c.DelegateAdapters.Add(adapter);
-                    expr = $"((void)dn2cpp_null_check({obj.Expr}), (void*)&{adapter.CppName})";
-                }
-                else if (CoreIntrinsics.IsVectorManagedValueMethod(m) && m.Name == "Equals"
-                    && m.Signature.ParameterTypes[0].Class == m.DeclaringClass)
-                {
-                    // A managed value box has interface/object hooks, not an ordinary
-                    // vtable. This exact final slot binds its real body over the payload.
+                    // An intrinsic or managed vector box has interface/object hooks, not
+                    // an ordinary vtable. The exact final slot binds the member's callable
+                    // behind the boxed-receiver adapter.
                     bindsLowering = true;
                     NoteFtnTargetBody(m.Emittable);
                     _c.NoteNamedBodySymbol(_method, m.Emittable);
@@ -4335,8 +4283,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                     // not override the member holds a trap.
                     expr = $"((void)dn2cpp_null_check({obj.Expr}), (void*)&{helper})";
                 }
-                else if (m.DeclaringClass.FullName == "System.Array" && m.Name == "GetEnumerator"
-                         && m.Signature.ParameterTypes.Length == 0)
+                else if (binding == CallableBinding.ArrayEnumerator)
                 {
                     if (_c.ReachNonGenericArrayEnumerator() is not ({ } itf, { } ge))
                         throw new NotSupportedException("System.Array.GetEnumerator needs the non-generic IEnumerable");
@@ -4403,11 +4350,11 @@ internal sealed partial class MethodCompiler : IEvalStack
                     expr = $"({receiver}->type->vtable != nullptr ? (void*){receiver}->type->vtable[{m.VtableSlot}]"
                         + $" : (void*)&{m.Emittable.CppName})";
                 }
-                else if (CoreIntrinsics.IsTaskSchedulerDequeue(m))
+                else if (binding == CallableBinding.TaskSchedulerDequeue)
                 {
                     expr = TaskSchedulerDequeueAddress(obj.Expr, m);
                 }
-                else if (m.IsVirtual && CoreIntrinsics.IsReflectionManagedBody(m))
+                else if (binding == CallableBinding.ReflectionManagedFallback && m.IsVirtual)
                 {
                     var fallback = _c.ReflectionManagedVirtualFallback(m).Emittable;
                     NoteFtnTargetBody(fallback);
@@ -4448,6 +4395,25 @@ internal sealed partial class MethodCompiler : IEvalStack
                         address = adapter.CppName;
                     }
                     expr = $"((void)dn2cpp_null_check({obj.Expr}), (void*)&{address})";
+                }
+                else if (binding == CallableBinding.DefaultEqualityComparer
+                    && _c.DefaultEqualityComparerMember(m) is { } comparerMember)
+                {
+                    // A receiver implementing the interface binds its slot, as the comparer
+                    // dispatch of a callvirt does; the default comparer has no map.
+                    NoteRuntimeInterfaceReceiver(obj, m.DeclaringClass);
+                    if (m.DeclaringClass.IntrinsicCppName is null)
+                        NoteReferencedType(m.DeclaringClass);
+                    NoteCanonicalItfDispatch(m.DeclaringClass);
+                    NoteFtnTargetBody(comparerMember.Emittable);
+                    _c.NoteNamedBodySymbol(_method, comparerMember.Emittable);
+                    string receiver = NewTemp("Dn2CppObject*");
+                    string slots = NewTemp("const void**");
+                    Emit($"{receiver} = (Dn2CppObject*)dn2cpp_null_check({obj.Expr});");
+                    Emit($"{slots} = dn2cpp_try_resolve_interface({receiver}->type, "
+                        + $"&{ItfDispatchTi(m.DeclaringClass).CppTypeInfoName});");
+                    expr = $"({slots} != nullptr ? dn2cpp_bind_interface_slot({slots}[{m.VtableSlot}], {receiver})"
+                        + $" : (void*)&{comparerMember.Emittable.CppName})";
                 }
                 else if (m.DeclaringClass.IsInterface && m.IsVirtual)
                 {

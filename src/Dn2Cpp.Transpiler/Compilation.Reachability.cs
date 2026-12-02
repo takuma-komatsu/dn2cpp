@@ -52,7 +52,7 @@ internal sealed partial class Compilation
                     RegisterIntrinsicWrapper(m);
                 return;
             }
-            if (CoreIntrinsics.IsCoreClrTypeCollectibilityImport(m) || CoreIntrinsics.IsWaitHandleRawWaitImport(m))
+            if (CoreIntrinsics.HasCallableBody(m, CallableBody.ImportForwarder))
             {
                 NotePInvokeFtnTarget(m);
                 return;
@@ -61,8 +61,9 @@ internal sealed partial class Compilation
         // Reflection and explicit roots can reach the getter without a direct call.
         if (m.FeatureGuardValue is not null && TryNoteCutCallable(m))
             return;
-        if (CoreIntrinsics.IsVectorManagedForwarder(m)) _intrinsicTypeTranspiled.Add(m);
-        if (CoreIntrinsics.IsGuardedVectorAs(m))
+        if (CoreIntrinsics.HasCallableBody(m, CallableBody.VectorForwarder)) _intrinsicTypeTranspiled.Add(m);
+        var vectorGuard = CoreIntrinsics.CallableBodyOf(m, CoreIntrinsics.VectorGuardBodies);
+        if (vectorGuard == CallableBody.VectorAsGuard)
         {
             var guards = ResolveGuardedVectorAsGuards(m);
             _intrinsicTypeTranspiled.Add(m);
@@ -73,7 +74,7 @@ internal sealed partial class Compilation
             }
             return;
         }
-        if (CoreIntrinsics.IsVectorMagnitudeManagedGuard(m))
+        if (vectorGuard == CallableBody.VectorMagnitudeGuard)
         {
             var guard = ResolveVectorMagnitudeManagedGuard(m);
             _intrinsicTypeTranspiled.Add(m);
@@ -84,7 +85,7 @@ internal sealed partial class Compilation
             }
             return;
         }
-        if (CoreIntrinsics.IsGenericVectorEstimate(m))
+        if (vectorGuard == CallableBody.VectorEstimateGuard)
         {
             var guard = ResolveGenericVectorEstimateGuard(m);
             _intrinsicTypeTranspiled.Add(m);
@@ -221,74 +222,18 @@ internal sealed partial class Compilation
             return;
         }
         // Retention/reflection cannot revive CoreCLR's native GC and JIT leaves.
-        if ((CoreIntrinsics.IsCoreClrGcMemoryQuery(m) || CoreIntrinsics.IsCoreClrFinalizerWorker(m)
-            || CoreIntrinsics.IsCoreClrGcSettingsLeaf(m) || CoreIntrinsics.IsCoreClrJitCounter(m))
-            && TryNoteCutCallable(m))
+        if (CoreIntrinsics.HasCallableBody(m, CallableBody.CutReplay) && TryNoteCutCallable(m))
         {
             _predTrace.TryAdd(m, _currentScan);
             return;
         }
         // Reflection-only roots need the native wrapper, not the opaque managed body.
-        if (CoreIntrinsics.IsRuntimeTypeHandleAccessor(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleIsSZArray(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleFunctionPointerPredicate(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleIsGenericVariable(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleGetToken(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleGetAttributes(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleHasElementType(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleIsArray(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleIsByRef(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleIsPrimitive(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleIsPointer(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleGetElementType(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleIsTypeDefinition(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleGetAssembly(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleGetModule(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleInstantiation(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleInterfaces(m)
-            || CoreIntrinsics.IsActivatorFrom(m)
-            || CoreIntrinsics.IsDefaultPrincipalAccessor(m)
-            || CoreIntrinsics.IsResourceFormatterAccessor(m)
-            || CoreIntrinsics.IsAppDomainExecuteAssembly(m)
-            || CoreIntrinsics.IsGen2GcCallbackRefusal(m)
-            || CoreIntrinsics.IsGen2GcCallbackRegister(m)
-            || CoreIntrinsics.IsInt128Checked(m)
-            || CoreIntrinsics.IsUInt128Checked(m)
-            || CoreIntrinsics.IsInvariantCompareInfoGetter(m)
-            || CoreIntrinsics.IsDateTimeFormatInfoBoundary(m)
-            || CoreIntrinsics.IsCultureInfoBaseConstructor(m)
-            || CoreIntrinsics.IsTaskLifecycleNative(m)
-            || CoreIntrinsics.IsThreadingPrivate(m)
-            || CoreIntrinsics.IsAppContextOnProcessExit(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleFunctionPointerArguments(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleFields(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleGenericVariableIndex(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleContainsGenericVariables(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleContainsGenericVariablesStatic(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleUtf8Name(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleConstraints(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleMakeCompound(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleMakeArray(m)
-            || CoreIntrinsics.IsRuntimeTypeGenericParameterPosition(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleInstantiate(m)
-            || (CoreIntrinsics.IsRuntimeTypeArrayRank(m) || CoreIntrinsics.IsRuntimeTypeEnumName(m) || CoreIntrinsics.IsRuntimeTypeEnumDefined(m) || CoreIntrinsics.IsRuntimeTypeAssignableFrom(m) || CoreIntrinsics.IsRuntimeTypeTypeCode(m))
-            || CoreIntrinsics.IsRuntimeTypeMakeGenericType(m)
-            || CoreIntrinsics.IsRuntimeTypeHandleConstructor(m)
-            || CoreIntrinsics.IsRuntimeTypeCacheHandleBridge(m)
-            || CoreIntrinsics.IsRuntimeTypeInterfaceCheck(m)
-            || CoreIntrinsics.IsRuntimeNullableTypeQuery(m)
-            || CoreIntrinsics.IsMemberMetadataDefinitionOverride(m)
-            || CoreIntrinsics.IsCoreClrVirtualSlotCount(m)
-            || CoreIntrinsics.IsCoreClrMethodSlotLookup(m)
-            || CoreIntrinsics.IsCoreClrConstraintCheck(m)
-            || CoreIntrinsics.IsRuntimeTypeDeclaringMethod(m)
-            || CoreIntrinsics.IsCoreClrDeclaringMethodBridge(m)
-            || CoreIntrinsics.BrInvariantCompareInfoCallback.Matches(m.DeclaringClass.FullName, m.Name))
+        if (CoreIntrinsics.TryFindCallable(m, CoreIntrinsics.WrapperBodies, out var wrapper))
         {
             _predTrace.TryAdd(m, _currentScan);
-            if (CoreIntrinsics.IsInvariantCompareInfoGetter(m))
+            if (wrapper.Effect == CallableEffect.InvariantCompareInfoFactory)
                 NoteInvariantCompareInfoFactory(m);
-            if (CoreIntrinsics.IsTaskAddException(m) && CoreIntrinsics.IsTaskLifecycleNative(m))
+            else if (wrapper.Effect == CallableEffect.TaskExceptionHolder)
                 NoteTaskExceptionHolder(m);
             RegisterIntrinsicWrapper(m);
             return;
@@ -321,35 +266,9 @@ internal sealed partial class Compilation
             }
             return;
         }
-        if (CoreIntrinsics.IsWaitHandleTimeoutConversion(m)
-            || CoreIntrinsics.IsDateTimeCultureManagedBody(m)
-            || CoreIntrinsics.IsReflectionManagedBody(m)
-            || (CoreIntrinsics.IsRuntimeTypeHandleCopy(m) || CoreIntrinsics.IsRuntimeTypeIntroducedMethodsFactory(m)) || CoreIntrinsics.IsAmbiguousMatchExceptionFactory(m)
-            || CoreIntrinsics.IsTaskManagedForwarder(m)
-            || CoreIntrinsics.IsInterpolationStaticHelper(m)
-            || CoreIntrinsics.IsScalarNumericLeaf(m)
-            || CoreIntrinsics.IsBinaryIntegerEndianBody(m)
-            || CoreIntrinsics.IsPrimitiveParseBody(m)
-            || CoreIntrinsics.IsDecimalBinaryBody(m)
-            || CoreIntrinsics.IsPrimitiveWideConversionBody(m)
-            || CoreIntrinsics.IsVectorAlignmentManagedBody(m)
-            || CoreIntrinsics.IsConcreteVectorReduction(m)
-            || CoreIntrinsics.IsResourceManagerDefaultType(m)
-            || CoreIntrinsics.IsPrimitiveElementHelper(m)
-            || CoreIntrinsics.IsStringNullTerminatedLength(m)
-            || CoreIntrinsics.IsSearchValuesShuffle(m)
-            || CoreIntrinsics.IsWaitHandleRawWaitWrapper(m)
-            || CoreIntrinsics.IsCancellationInvoke(m)
-            || CoreIntrinsics.IsKnownConstant(m)
-            || CoreIntrinsics.IsVectorManagedThrowHelper(m)
-            || CoreIntrinsics.IsMemberNotFoundExceptionFactory(m)
-            || CoreIntrinsics.IsNullableTypeQueryBase(m)
-            || CoreIntrinsics.IsMemberMetadataDefinitionBase(m)
-            || CoreIntrinsics.IsCustomAttributeDataConstructorBase(m)
+        if (CoreIntrinsics.HasCallableBody(m, CallableBody.RealBody | CallableBody.ForwardedRealBody)
             || requireIntrinsicBody && (UsesRealBodyGeneric(m.DeclaringClass.FullName, m.Name, m.Context.MethodArgs)
-                || CoreIntrinsics.IsArrayRealBodyMember(m.DeclaringClass.FullName, m.Name, m.Signature)
-                || CoreIntrinsics.IsModuleAttributeDataSlot(m) || CoreIntrinsics.IsAttributeArgumentsSlot(m)
-                || CoreIntrinsics.IsAssemblyCollectibilitySlot(m) || CoreIntrinsics.IsTaskSchedulerDequeue(m)))
+                || CoreIntrinsics.HasCallableBody(m, CallableBody.AddressedRealBody)))
         {
             _intrinsicTypeTranspiled.Add(m);
             if (IntrinsicFtnTargets.Remove(m))
@@ -821,7 +740,7 @@ internal sealed partial class Compilation
             return -1;
         EnsureCompleted(owner);
         foreach (var method in owner.Methods)
-            if (CoreIntrinsics.IsMemberMetadataDefinitionBase(method))
+            if (CoreIntrinsics.CallableBindingOf(method) == CallableBinding.MemberMetadataDefinition)
                 return method.VtableSlot;
         return -1;
     }
@@ -832,7 +751,7 @@ internal sealed partial class Compilation
             return -1;
         EnsureCompleted(owner);
         foreach (var method in owner.Methods)
-            if (CoreIntrinsics.IsCustomAttributeDataConstructorBase(method))
+            if (CoreIntrinsics.CallableBindingOf(method) == CallableBinding.AttributeDataConstructor)
                 return method.VtableSlot;
         return -1;
     }
@@ -2307,7 +2226,7 @@ internal sealed partial class Compilation
         if (!_usedVirtualDecls.Add(decl))
             return;
         NoteDynamicDependencySource(decl.DeclaringClass, decl.Handle);
-        if (decl.Name is "GetCustomAttributesData" or "get_ConstructorArguments" or "get_IsCollectible" or "GetAttributeFlagsImpl"
+        if (CoreIntrinsics.RuntimeOverrideOf(decl) is { ReachedByDispatch: true }
             && RuntimeReflectionOverride(decl) is { } runtimeOverride)
         {
             NoteReferencedType(runtimeOverride.DeclaringClass);
@@ -3423,7 +3342,7 @@ internal sealed partial class Compilation
     internal bool LowersThroughIntrinsicOwner(MethodInfo method) =>
         CoreIntrinsics.IsIntrinsicType(method.DeclaringClass.FullName)
         || IntrinsicOwnerKey(method.DeclaringClass) is not null
-        || CoreIntrinsics.IsTaskCompletionTransfer(method);
+        || CoreIntrinsics.CallableIntrinsicOwner(method) is not null;
 
     /// <summary>Whether a virtual binding of <paramref name="method"/> binds the member's
     /// own body instead of a receiver's slot: a value type is sealed, a runtime-owned
@@ -3730,6 +3649,25 @@ internal sealed partial class Compilation
         var cls = Instantiate(mod, tdh, new[] { elem });
         EnsureCompleted(cls);
         return cls;
+    }
+
+    /// <summary>The <c>EqualityComparer&lt;T&gt;</c> member an <c>IEqualityComparer&lt;T&gt;</c>
+    /// binding takes for a receiver without an interface map, the default comparer: its
+    /// callable answers <c>T</c>'s default operation for that receiver.</summary>
+    internal MethodInfo? DefaultEqualityComparerMember(MethodInfo member)
+    {
+        if (member.DeclaringClass.Context.TypeArgs is not [var elem]
+            || !TypeIndex().TryGetValue(("System.Collections.Generic", "EqualityComparer`1"), out var cands))
+            return null;
+        var cls = Instantiate(cands[0].Item1, cands[0].Item2, new[] { elem });
+        EnsureCompleted(cls);
+        MaterializeShellMethods(cls, member.Name);
+        int arity = member.Signature.ParameterTypes.Length;
+        foreach (var method in cls.Methods)
+            if (!method.IsStatic && method.IsAbstract && method.Name == member.Name
+                && method.Signature.ParameterTypes.Length == arity)
+                return method;
+        return null;
     }
 
     /// <summary>The non-generic comparer interface inherited by every
