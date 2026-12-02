@@ -1390,6 +1390,14 @@ internal sealed partial class CppEmitter
                         NoteReflectedType(parameter);
                 }
             }
+            foreach (var method in _c.IntrinsicCallableRows().ToList())
+            {
+                if (!IsRuntimeOwnedSelectedRow(method))
+                    continue;
+                NoteReflectedType(method.Signature.ReturnType);
+                foreach (var parameter in method.Signature.ParameterTypes)
+                    NoteReflectedType(parameter);
+            }
             // EmitReferencedIntrinsicTypeInfos' generic-argument vectors: those rows are
             // outside the emit set, so the walk above never reaches them.
             foreach (var cls in _e._referencedIntrinsicTis)
@@ -1507,7 +1515,7 @@ internal sealed partial class CppEmitter
             }
             foreach (var c in _e._referencedIntrinsicTis)
             {
-                var helperRows = ReferencedIntrinsicHelperRows(c).ToList();
+                var helperRows = ReferencedIntrinsicHelperRows(c).Where(RendersSelectedRow).ToList();
                 // Each closed owner with callable rows needs its own registered table extent.
                 if (helperRows.Count != 0)
                     _e.BeginMetadataBlock(_c.UsesNativeReflectionMetadata(c));
@@ -2483,9 +2491,44 @@ internal sealed partial class CppEmitter
                             address, property.Expr));
                     }
                     else
-                        _e._namedRuntimeMethodRows.Add(address);
+                        _e._namedRuntimeMethodRows.TryAdd(address, method);
                 }
             }
+            // A runtime-owned owner's type-info carries no emitted table, so a member a
+            // lookup selects is listed through the named-lookup hook.
+            foreach (var method in _c.IntrinsicCallableRows().ToList())
+            {
+                var cls = method.DeclaringClass;
+                if (!IsRuntimeOwnedSelectedRow(method) || !RendersSelectedRow(method))
+                    continue;
+                if (!_memberAddr.TryGetValue(method, out var address))
+                {
+                    BuildMemberTable(cls, new List<MethodInfo> { method }, "namedruntimetab_" + method.CppName);
+                    if (!_memberAddr.TryGetValue(method, out address))
+                        throw new InvalidOperationException($"Retained {cls.FullName}.{method.Name} has no metadata row.");
+                }
+                _e._namedRuntimeMethodRows.TryAdd(address, method);
+            }
+        }
+
+        private bool IsRuntimeOwnedSelectedRow(MethodInfo method) =>
+            CoreIntrinsics.RuntimeOwnsTypeInfo(method.DeclaringClass)
+            && !_e._referencedIntrinsicTis.Contains(method.DeclaringClass) && IsRetainedMember(method);
+
+        // A row only a lookup's selection lists renders where each parameter names its own
+        // type-info: one degraded to System.Object would answer an exact lookup for the
+        // overload that takes Object. Asked once type-info declarations are final; the
+        // type-note pass notes the superset.
+        private bool RendersSelectedRow(MethodInfo method)
+        {
+            if (IsRegistryOpaqueRow(method))
+                return true;
+            foreach (var p in method.Signature.ParameterTypes)
+                if (p.Kind is TypeKind.Class or TypeKind.External && !p.IsObject
+                    && p.Class?.FullName != "System.Object"
+                    && _e.ReflectionAbiTypeInfoExpr(p, _emittedEnums) == "&dn2cpp_object_type")
+                    return false;
+            return true;
         }
 
         // Physical row addresses distinguish same-name overloads, generic
@@ -4603,36 +4646,43 @@ internal sealed partial class CppEmitter
         {
             // Methods can complete a cold specialization; exclude unrelated owners first.
             if (!IsReferencedIntrinsicHelperOwner(owner))
-                return Array.Empty<MethodInfo>();
+                return _c.IntrinsicCallableRows().Where(m => m.DeclaringClass == owner && IsRetainedMember(m));
             return owner.Methods.Where(IsReferencedIntrinsicHelperRow);
         }
 
         // Opaque owners and referenced intrinsic type-infos list only the retained members
-        // whose rows name their table. Signature discovery and table rendering ask the same
-        // rows.
+        // whose rows name their table, and the members a lookup selects among those whose
+        // calls lower through the owner's dispatch. Signature discovery and table rendering
+        // ask the same rows.
         private bool IsReferencedIntrinsicHelperRow(MethodInfo method) =>
             IsRetainedMember(method) && (CoreIntrinsics.OpaqueRowOf(method) == OpaqueRow.IntrinsicHelper
-                || CoreIntrinsics.BrGCHandleCheckUninitialized.Matches(method));
+                || CoreIntrinsics.BrGCHandleCheckUninitialized.Matches(method)
+                || _c.ListsIntrinsicCallableRow(method));
 
         private bool IsRetainedOpaqueMemberRow(MethodInfo method) =>
-            IsRetainedMember(method) && (CoreIntrinsics.OpaqueRowOf(method) != OpaqueRow.None
-                || CoreIntrinsics.BrDelegateCallable.Matches(method)
-                || CoreIntrinsics.BrNullableReboxing.Matches(method)
-                || CoreIntrinsics.BrCustomAttributeDataMember.Matches(method)
-                || CoreIntrinsics.BrRuntimeTypeCacheGenericDefinition.Matches(method)
-                || CoreIntrinsics.BrRuntimeTypeHandleDeclaringType.Matches(method)
-                || CoreIntrinsics.BrRuntimeTypeHandleConstructName.Matches(method)
-                || CoreIntrinsics.BrCoreClrActivationInfo.Matches(method)
-                || CoreIntrinsics.BrRuntimeTypeDefaultStructCtor.Matches(method)
-                || CoreIntrinsics.BrRuntimeTypeCreateInstanceOfT.Matches(method)
-                || CoreIntrinsics.BrRuntimeTypeActualEnum.Matches(method)
-                || CoreIntrinsics.BrRuntimeTypeDefaultCtor.Matches(method)
-                || CoreIntrinsics.BrRuntimeTypeGenericFactory.Matches(method)
-                || CoreIntrinsics.BrStringRawByteReference.Matches(method)
-                || CoreIntrinsics.BrArrayNativeLength.Matches(method)
-                || CoreIntrinsics.BrGCHandleCheckUninitialized.Matches(method)
-                || CoreIntrinsics.BrActivatorNamed.Matches(method)
-                || CoreIntrinsics.BrActivatorDefault.Matches(method));
+            IsRetainedMember(method) && (IsRegistryOpaqueRow(method) || _c.ListsIntrinsicCallableRow(method));
+
+        // The rows the intercept registry places in opaque tables: callable rows naming
+        // one, and the replaced bodies listed beside them.
+        private static bool IsRegistryOpaqueRow(MethodInfo method) =>
+            CoreIntrinsics.OpaqueRowOf(method) != OpaqueRow.None
+            || CoreIntrinsics.BrDelegateCallable.Matches(method)
+            || CoreIntrinsics.BrNullableReboxing.Matches(method)
+            || CoreIntrinsics.BrCustomAttributeDataMember.Matches(method)
+            || CoreIntrinsics.BrRuntimeTypeCacheGenericDefinition.Matches(method)
+            || CoreIntrinsics.BrRuntimeTypeHandleDeclaringType.Matches(method)
+            || CoreIntrinsics.BrRuntimeTypeHandleConstructName.Matches(method)
+            || CoreIntrinsics.BrCoreClrActivationInfo.Matches(method)
+            || CoreIntrinsics.BrRuntimeTypeDefaultStructCtor.Matches(method)
+            || CoreIntrinsics.BrRuntimeTypeCreateInstanceOfT.Matches(method)
+            || CoreIntrinsics.BrRuntimeTypeActualEnum.Matches(method)
+            || CoreIntrinsics.BrRuntimeTypeDefaultCtor.Matches(method)
+            || CoreIntrinsics.BrRuntimeTypeGenericFactory.Matches(method)
+            || CoreIntrinsics.BrStringRawByteReference.Matches(method)
+            || CoreIntrinsics.BrArrayNativeLength.Matches(method)
+            || CoreIntrinsics.BrGCHandleCheckUninitialized.Matches(method)
+            || CoreIntrinsics.BrActivatorNamed.Matches(method)
+            || CoreIntrinsics.BrActivatorDefault.Matches(method);
 
         private bool IsRetainedMember(MethodInfo method) =>
             _c.KeepsReflectionMetadata(method.DeclaringClass)
@@ -4650,11 +4700,13 @@ internal sealed partial class CppEmitter
             if (_e.IsOpaque(cls) && !_c.RuntimeInterfaceMetadata.Contains(cls))
             {
                 var activationCtors = cls.Methods.Where(m => IsRuntimeInitializer(m)
-                    || _e._activationConstructorRows.Contains(m) || IsRuntimeConstructor(m) && IsRetainedOpaqueMemberRow(m)).ToList();
+                    || _e._activationConstructorRows.Contains(m)
+                    || IsRuntimeConstructor(m) && IsRetainedOpaqueMemberRow(m) && RendersSelectedRow(m)).ToList();
                 if (BuildMemberTable(cls, activationCtors, "ctortab") is { } table)
                     _ctorTabs[cls] = table;
                 NoteListedCtors(cls, activationCtors);
-                var valueMethods = cls.Methods.Where(m => !IsRuntimeConstructor(m) && !IsRuntimeInitializer(m) && IsRetainedOpaqueMemberRow(m)).ToList();
+                var valueMethods = cls.Methods.Where(m => !IsRuntimeConstructor(m) && !IsRuntimeInitializer(m)
+                    && IsRetainedOpaqueMemberRow(m) && RendersSelectedRow(m)).ToList();
                 if (BuildMemberTable(cls, valueMethods, "methtab") is { } values)
                     _methodTabs[cls] = values;
                 return;

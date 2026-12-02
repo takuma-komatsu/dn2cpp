@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
 
 // SUBJECT: CreateDelegate as a program's only reflection call. Nothing here calls
 // MethodInfo.Invoke, PropertyInfo.GetValue/SetValue or a ConstructorInfo, and
@@ -11,7 +14,9 @@ using System.Reflection;
 // bound delegate's invoker must compile whatever its Invoke names: a
 // System.Version nothing else names, bound contravariantly, a System.Type
 // returned through the generic form closed over an instance, and a
-// System.OperatingSystem only a variance view of a bound delegate names.
+// System.OperatingSystem only a variance view of a bound delegate names. A bound
+// TaskFactory<int>.StartNew scheduler overload, the program's only use of a
+// custom scheduler, must keep the queue that scheduler receives its task through.
 namespace ReflectBindOnly;
 
 class Shape
@@ -75,6 +80,10 @@ static class Program
             return view(null!);
         });
         Console.WriteLine("signature types end");
+        Bind("scheduler", () => typeof(TaskFactory<int>).GetMethod(nameof(TaskFactory<int>.StartNew),
+                new[] { typeof(Func<int>), typeof(CancellationToken), typeof(TaskCreationOptions), typeof(TaskScheduler) })!
+            .CreateDelegate<Func<Func<int>, CancellationToken, TaskCreationOptions, TaskScheduler, Task<int>>>(Task<int>.Factory)(
+                () => 7, CancellationToken.None, TaskCreationOptions.None, new InlineScheduler()).Result.ToString());
     }
 
     private static void Bind(string label, Func<string> bind)
@@ -90,4 +99,14 @@ static class Program
         }
         Console.WriteLine(label + ": " + text);
     }
+}
+
+// Runs each task on the thread that queues it.
+sealed class InlineScheduler : TaskScheduler
+{
+    protected override void QueueTask(Task task) => TryExecuteTask(task);
+
+    protected override bool TryExecuteTaskInline(Task task, bool taskWasPreviouslyQueued) => TryExecuteTask(task);
+
+    protected override IEnumerable<Task> GetScheduledTasks() => Array.Empty<Task>();
 }

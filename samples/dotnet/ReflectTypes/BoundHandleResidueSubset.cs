@@ -17,8 +17,9 @@ namespace BoundHandleResidueSubset
     //   the missing rows look like fields the CLR does not declare. Stated at
     //   dn2cpp_type_type.
     // - METHODS and PROPERTIES. Rows are not the cost: an owned handle's members are
-    //   intrinsic — lowered at the call site, with no C++ body an invoker could name — so
-    //   each row needs a hand-written invoker beside it, where a field row costs a constant.
+    //   intrinsic — lowered at the call site — so each row needs a body replayed from that
+    //   lowering beside it, where a field row costs a constant. Only a lookup by name
+    //   lists such a row, through the runtime's named-lookup hook.
     // - INTERFACES are CLOSED, not declined: an owned handle enumerates the interfaces of
     //   its CLR type whose type-infos the image defines (the relation rows the init
     //   prologue installs), so the lines below ask named membership, which is .NET's
@@ -163,7 +164,7 @@ namespace BoundHandleResidueSubset
             Console.WriteLine("r-DIVERGES Type.GetFields = " + typeof(Type).GetFields().Length
                 + " Module.GetFields = " + typeof(Module).GetFields().Length);
             // DIVERGES from real .NET (54 / 117 / 177 / 100 methods): an owned handle's
-            // members are intrinsic, so a method row would need a hand-written invoker.
+            // intrinsic members each need a replayed body, so an enumeration declines them.
             Console.WriteLine("r-DIVERGES methods int=" + typeof(int).GetMethods().Length
                 + " decimal=" + typeof(decimal).GetMethods().Length
                 + " string=" + typeof(string).GetMethods().Length

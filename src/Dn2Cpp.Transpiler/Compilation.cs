@@ -4239,16 +4239,25 @@ internal sealed partial class Compilation
         return true;
     }
 
-    // Replayed bodies an address names, and those only a reflection or retention
-    // binding names.
+    // Replayed bodies an address names, those only a reflection or retention binding
+    // names, those only a listed intrinsic reflection row names, and those that trapped.
     private readonly HashSet<MethodInfo> _addressedCallables = new();
     private readonly HashSet<MethodInfo> _boundCallables = new();
+    private readonly HashSet<MethodInfo> _rowCallables = new();
+    private readonly HashSet<MethodInfo> _trappedCallables = new();
 
     /// <summary>Whether a replayed body that cannot be synthesized may trap instead:
-    /// only a reflection or retention binding names it, and no slot dispatches to it.
-    /// An address or a direct call needs the lowering itself.</summary>
+    /// only a reflection or retention binding names it and no slot dispatches to it, or
+    /// only a listed intrinsic row names it, which then goes unlisted
+    /// (<see cref="TrapsCallableBody"/>). An address or a direct call needs the lowering
+    /// itself.</summary>
     internal bool MayTrapCallableBody(MethodInfo method) =>
-        _boundCallables.Contains(method) && !_addressedCallables.Contains(method) && !method.IsVirtual;
+        !_addressedCallables.Contains(method)
+        && (_rowCallables.Contains(method) || _boundCallables.Contains(method) && !method.IsVirtual);
+
+    internal void NoteTrappedCallable(MethodInfo method) => _trappedCallables.Add(method);
+
+    internal bool TrapsCallableBody(MethodInfo method) => _trappedCallables.Contains(method);
 
     public void NoteInterceptFtnTarget(MethodInfo m)
     {

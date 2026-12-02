@@ -46,6 +46,7 @@
 # nested reflective call raises to the outer call as a fault of its target.
 # DefaultBinder primitive widening and specificity differ from Invoke's ushort-to-char policy.
 # Parameterless Activator binding respects constructor visibility and declared type initializers.
+# A lookup by name selects invocable rows for intrinsic types' members, bound to their call lowering.
 # The metadata codec probe checks shared missing-body/invoker refusals through every entry.
 # Generic method lookups and enumeration return one definition with stable parameter identities.
 # Closed generic methods check constructor and interface constraints before reporting missing AOT code.
@@ -251,7 +252,8 @@
 # receiver's override a call site compiled, reached before or after that row's
 # dispatcher.
 # ReflectBindOnly makes CreateDelegate its program's only reflection call: the
-# binding alone reaches each bound body and the types its delegate type names.
+# binding alone reaches each bound body and the types its delegate type names,
+# and a bound StartNew keeps the queue the custom scheduler it is given needs.
 # UnboxedStructBindOnly binds methods returning or writing back a struct the image
 # never boxes, through a delegate type nothing allocates: the bound calls run as
 # .NET's do, and MethodInfo.Invoke of such a method refuses before it runs.
@@ -331,6 +333,7 @@ DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|invoke-member-prefix-argv:
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|type-initializer-prefix-argv:before-type-initializers"
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|constructor-arguments-prefix-argv:before-constructor-arguments"
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|activator-static-lookup-prefix-argv:before-activator-static-lookup"
+DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|intrinsic-selected-members-prefix-argv:before-intrinsic-selected-members"
 
 gate_python -c 'pass' >/dev/null
 source gates/_reflect-invoke-inputs.sh
@@ -2370,11 +2373,13 @@ for axis in native dotnet; do
     if [ "$axis" = native ]; then
         gate_capture_ok "$_CG_OUT/invoke-member-before.$axis" run_bounded "$_CG_OUT/ReflectInvoke$EXE_EXT" before-invoke-member
         gate_capture_ok "$_CG_OUT/activator-static-before.$axis" run_bounded "$_CG_OUT/ReflectInvoke$EXE_EXT" before-activator-static-lookup
+        gate_capture_ok "$_CG_OUT/intrinsic-selected-before.$axis" run_bounded "$_CG_OUT/ReflectInvoke$EXE_EXT" before-intrinsic-selected-members
         gate_capture_ok "$_CG_OUT/invoke-member-boundaries.$axis" run_bounded "$_CG_OUT/ReflectInvoke$EXE_EXT" \
             invoke-member-boundaries OnlyDynamic
     else
         gate_capture_ok "$_CG_OUT/invoke-member-before.$axis" reflection_oracle "$_CG_APP" before-invoke-member
         gate_capture_ok "$_CG_OUT/activator-static-before.$axis" reflection_oracle "$_CG_APP" before-activator-static-lookup
+        gate_capture_ok "$_CG_OUT/intrinsic-selected-before.$axis" reflection_oracle "$_CG_APP" before-intrinsic-selected-members
         gate_capture_ok "$_CG_OUT/invoke-member-boundaries.$axis" reflection_oracle "$_CG_APP" \
             invoke-member-boundaries OnlyDynamic
     fi
@@ -2384,6 +2389,13 @@ for axis in native dotnet; do
     gate_output select "$_CG_OUT/gate.$axis.stdout" "$_CG_OUT/activator-static-prefix.$axis.stdout" \
         --before '== Activator static constructor lookup ==' --policy crlf \
         --compare-exact "$_CG_OUT/activator-static-before.$axis.stdout"
+    gate_output select "$_CG_OUT/gate.$axis.stdout" "$_CG_OUT/intrinsic-selected-prefix.$axis.stdout" \
+        --before '== intrinsic members a lookup selects ==' --policy crlf \
+        --compare-exact "$_CG_OUT/intrinsic-selected-before.$axis.stdout"
+    gate_output byte-witness "$_CG_OUT/gate.$axis.stdout" --count 1 --policy crlf \
+        '== intrinsic members a lookup selects ==' 'Math.Abs invoke=7 delegate=7' 'by-name delegates=True,True,7,0,' \
+        'preserved Math.Sqrt delegate=3 Type.GetElementType invoke=System.String' \
+        'TaskFactory<int>.StartNew optional= bound=7' 'intrinsic members a lookup selects end'
     gate_output select "$_CG_OUT/activator-static-prefix.$axis.stdout" "$_CG_OUT/activator-visibility.$axis.stdout" \
         --from 'public default, nonpublic flags => threw MissingMethodException' \
         --through 'private default, nonpublic flags => R(private)' --policy crlf
@@ -3157,7 +3169,7 @@ gate_extra_asserts() {
     reflection_assert_lines "$native_file" any \
         'static: 42' 'generic: 12' 'instance: hello bind' 'override: circle' \
         'interface static: unit' 'bind-only end' 'contravariant: null' 'type return: Circle' \
-        'variance view: null' 'signature types end'
+        'variance view: null' 'signature types end' 'scheduler: 7'
 }
 ordinary_fixture_diff_gate ReflectInvoke ReflectBindOnly --no-ildiet
 unset -f gate_extra_asserts

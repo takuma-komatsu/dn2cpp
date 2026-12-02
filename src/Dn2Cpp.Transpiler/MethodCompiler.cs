@@ -1313,6 +1313,10 @@ internal sealed partial class MethodCompiler : IEvalStack
         int i = 0;
         if (!_method.IsStatic)
         {
+            // A reflected or delegate-bound receiver of a headerless culture type
+            // arrives as its managed wrapper, which a direct caller passes raw.
+            if (IsNfiCppType(recvCppType))
+                Emit($"a{i} = {NfiUnwrapExpr($"a{i}", recvCppType)};");
             _stack.Add(new StackEntry($"a{i++}",
                 _method.DeclaringClass.IsValueType ? StackKind.Ptr : StackKind.Ref,
                 recvCppType, StaticType: TypeDesc.MakeClass(_method.DeclaringClass)));

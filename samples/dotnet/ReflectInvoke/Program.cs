@@ -437,6 +437,9 @@ namespace ReflectInvoke
             return;
         ReflectActivatorSubset.Program.RunStaticConstructorLookup();
         ConstraintInitializers.Run();
+        if (args.Length > 0 && args[0] == "before-intrinsic-selected-members")
+            return;
+        ReflectIntrinsicSizeOfSubset.Program.RunSelectedMembers();
         }
     }
 }

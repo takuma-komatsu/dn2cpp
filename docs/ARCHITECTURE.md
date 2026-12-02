@@ -1108,7 +1108,16 @@ once, because the emit fixpoint compiles reachable bodies without scanning them.
 lowering that cannot be replayed fails an address at transpile time; a member only
 a binding names throws `PlatformNotSupportedException` when invoked. A binding that
 keeps every member of an owner replays each one, so a lowering declines an overload
-it does not model instead of emitting for it.
+it does not model instead of emitting for it. A recognized
+lookup or a binding by name that selects a member of an intrinsic-mapped type lists
+a reflection row whose invoker runs the same replay. A runtime-owned type-info
+carries no member table, so it lists such a row through the runtime's named-lookup
+hook, which only a lookup or a binding by name reads. The hook lists each type's
+rows in declaration order, which a binding by name checks in reverse, as it checks
+a type's own table. An explicit preservation root binds the replay as an invoke
+does, so a row an untraced invoke reaches runs it. A selected member whose
+parameter type has no type-info in the image lists no row: the System.Object
+handle it would name would answer a lookup for the overload that takes Object.
 
 A member whose callable differs from that replay — its own IL inside an
 intrinsic-mapped type, a lowering wrapper that reachability registers without
