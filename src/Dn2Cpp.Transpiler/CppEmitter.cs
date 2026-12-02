@@ -1869,8 +1869,9 @@ internal sealed partial class CppEmitter
     /// <summary>The body of a member only a reflection or retention binding names when
     /// its call lowering cannot be replayed (<see cref="Compilation.MayTrapCallableBody"/>):
     /// invoking it throws, as an unsupported platform member.</summary>
-    private static string UnreplayableCallableBody(MethodInfo m)
+    private string UnreplayableCallableBody(MethodInfo m)
     {
+        _c.NoteTrappedCallable(m);
         string msg = $"{m.DeclaringClass.FullName}.{m.Name}: its call lowering has no function body"
             .Replace("\\", "\\\\").Replace("\"", "\\\"");
         return $"// {m.DeclaringClass.FullName}::{m.Name} (call lowering not replayable; throws on invoke)\n"
@@ -3254,7 +3255,12 @@ internal sealed partial class CppEmitter
         if (_namedRuntimeMethodRows.Count != 0)
         {
             sb.AppendLine("    static const Dn2CppMetadataHandle<Dn2CppMethodInfo> namedRuntimeMethods[] = {");
-            foreach (string row in _namedRuntimeMethodRows.OrderBy(r => r, StringComparer.Ordinal))
+            // Each declaring type's rows in declaration order, which a binding by name
+            // checks in reverse, as it checks the type's own table.
+            foreach (var (row, _) in _namedRuntimeMethodRows
+                         .OrderBy(r => r.Value.DeclaringClass.FullName, StringComparer.Ordinal)
+                         .ThenBy(r => r.Value.Handle.IsNil ? 0 : System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(r.Value.Handle))
+                         .ThenBy(r => r.Key, StringComparer.Ordinal))
                 sb.AppendLine($"        Dn2CppMetadataHandle<Dn2CppMethodInfo>::from_raw({row}),");
             sb.AppendLine("    };");
             sb.AppendLine($"    dn2cpp_set_named_runtime_methods(namedRuntimeMethods, {_namedRuntimeMethodRows.Count});");
@@ -4102,7 +4108,7 @@ internal sealed partial class CppEmitter
     private readonly List<string> _runtimeHandleObjectRows = [];
     private (string Sym, int Count)? _objectVirtualInheritance;
     private (string Sym, int Count)? _delegateMethodCatalog;
-    private readonly List<string> _namedRuntimeMethodRows = new();
+    private readonly Dictionary<string, MethodInfo> _namedRuntimeMethodRows = new(StringComparer.Ordinal);
     private string? _dateOnlyDeconstructRow;
     private string? _resourceManagerDefaultTypeRow;
     private string? _cultureCompareInfoRow;

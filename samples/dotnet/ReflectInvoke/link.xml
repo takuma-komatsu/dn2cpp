@@ -552,5 +552,13 @@
     <type fullname="System.Collections.Generic.List`1">
       <method signature="System.Void .ctor()" />
     </type>
+    <!-- ReflectIntrinsicSizeOfSubset: cached lookups bind Sqrt and the abstract
+         GetElementType with no traced call. -->
+    <type fullname="System.Math">
+      <method signature="System.Double Sqrt(System.Double)" />
+    </type>
+    <type fullname="System.Type">
+      <method signature="System.Type GetElementType()" />
+    </type>
   </assembly>
 </linker>

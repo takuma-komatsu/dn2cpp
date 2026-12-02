@@ -1,14 +1,17 @@
 #nullable enable
-// SUBJECT: reflection over an INTRINSIC type's metadata-answerable member —
-// Unsafe.SizeOf<T> reached as GetMethod("SizeOf").MakeGenericMethod(t).Invoke.
-// An intrinsic type carries no reflection method rows (its members are lowered
-// inline), so the runtime synthesizes the row and answers from the type
-// argument's metadata. Every line diffs exact against real .NET, including the
-// two traps: a reference type's SizeOf is pointer width, and a primitive's or
-// enum's is the field-layout width, not a box payload width.
+// SUBJECT: reflection over INTRINSIC types' members — Unsafe.SizeOf<T> reached as
+// GetMethod("SizeOf").MakeGenericMethod(t).Invoke, and the members a lookup by name
+// selects on intrinsic owners. An intrinsic type's members are lowered inline, so
+// the runtime synthesizes SizeOf's row and answers from the type argument's
+// metadata, and a selected member's row invokes the body its call lowering
+// replays. Every line diffs exact against real .NET, including the two SizeOf
+// traps: a reference type's SizeOf is pointer width, and a primitive's or enum's
+// is the field-layout width, not a box payload width.
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 
 namespace ReflectIntrinsicSizeOfSubset;
 
@@ -137,6 +140,46 @@ static class Program
         SizeReadersAgree<Guid>("Guid");
         SizeReadersAgree<Bytes3>("Bytes3");
         SizeReadersAgree<Pair<long>>("Pair<long>");
+    }
+
+    // A member a lookup selects invokes and binds the body its call lowering replays,
+    // and a binding by name selects it through a Type, a String target or an instance
+    // of a runtime-owned generic type, checking a type's overloads in the CLR's order.
+    // A member link.xml preserves binds through a cached lookup no traced call names,
+    // an abstract one through its own symbol.
+    internal static void RunSelectedMembers()
+    {
+        Console.WriteLine("== intrinsic members a lookup selects ==");
+        MethodInfo abs = typeof(Math).GetMethod("Abs", new[] { typeof(int) })!;
+        Console.WriteLine($"Math.Abs invoke={abs.Invoke(null, new object[] { -7 })} "
+            + $"delegate={abs.CreateDelegate<Func<int, int>>()(-7)}");
+        var empty = (Func<string, bool>)Delegate.CreateDelegate(typeof(Func<string, bool>), typeof(string), "IsNullOrEmpty");
+        var contains = (Func<string, bool>)Delegate.CreateDelegate(typeof(Func<string, bool>), "abc", "Contains");
+        var completion = new TaskCompletionSource<int>();
+        var setResult = (Action<int>)Delegate.CreateDelegate(typeof(Action<int>), completion, "SetResult");
+        setResult(7);
+        // IndexOf(string, int) also accepts the enum; the CLR binds the later-declared overload.
+        var indexOf = (Func<string, StringComparison, int>)Delegate.CreateDelegate(
+            typeof(Func<string, StringComparison, int>), "abcABCabc", "IndexOf");
+        // A binding has no call token, so CurrentId's lowering checks the member's own
+        // assembly. Outside a task the getter returns null, which prints empty.
+        var currentId = (Func<int?>)Delegate.CreateDelegate(typeof(Func<int?>), typeof(Task), "get_CurrentId");
+        Console.WriteLine($"by-name delegates={empty("")},{contains("b")},{completion.Task.Result},"
+            + $"{indexOf("A", StringComparison.OrdinalIgnoreCase)},{currentId()}");
+        var cached = new List<MethodInfo?>
+        {
+            typeof(Math).GetMethod("Sqrt", new[] { typeof(double) }),
+            typeof(Type).GetMethod("GetElementType", Type.EmptyTypes),
+        };
+        Console.WriteLine($"preserved Math.Sqrt delegate={cached[0]?.CreateDelegate<Func<double, double>>()(9)} "
+            + $"Type.GetElementType invoke={cached[1]?.Invoke(typeof(string[]), null)}");
+        // The closed TaskFactory<int>'s StartNew(Func<int>) produces its result; the CLR
+        // declines the incompatible optional binding with null, which prints empty.
+        MethodInfo? startNew = typeof(TaskFactory<int>).GetMethod("StartNew", new[] { typeof(Func<int>) });
+        Delegate? optional = startNew is null ? null : Delegate.CreateDelegate(typeof(Action<int>), Task<int>.Factory, startNew, false);
+        Console.WriteLine($"TaskFactory<int>.StartNew optional={optional} "
+            + $"bound={startNew?.CreateDelegate<Func<Func<int>, Task<int>>>(Task<int>.Factory)(() => 7).Result}");
+        Console.WriteLine("intrinsic members a lookup selects end");
     }
 
     // Printed as booleans, not sizes: the agreement is the assertion, and the

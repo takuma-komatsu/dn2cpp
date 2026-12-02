@@ -456,6 +456,16 @@ internal sealed partial class Compilation
     /// rows survive the unreached-row trim, so a listed library member stays visible as .NET
     /// lists it; a listing admits no body.</summary>
     private readonly HashSet<MethodInfo> _reflectionListedRows = new();
+    private readonly List<MethodInfo> _reflectionListedRowOrder = new();
+
+    /// <summary>Methods a lookup selects by name.</summary>
+    private readonly HashSet<MethodInfo> _reflectionNamedSelections = new();
+
+    private void ListReflectionRow(MethodInfo m)
+    {
+        if (_reflectionListedRows.Add(m))
+            _reflectionListedRowOrder.Add(m);
+    }
 
     /// <summary>Generic method definitions a lookup or enumeration lists, by owner and
     /// definition: each metadata view of a definition is its own object.</summary>
@@ -464,6 +474,24 @@ internal sealed partial class Compilation
     internal bool IsReflectionListedRow(MethodInfo m) => _reflectionListedRows.Contains(m)
         || m.Context.MethodArgs.Length == 0 && !m.Handle.IsNil && _reflectionListedDefinitions.Count > 0
             && _reflectionListedDefinitions.Contains((m.DeclaringClass, m.Handle));
+
+    /// <summary>Whether a recognized lookup selects <paramref name="m"/> on an owner whose
+    /// calls lower through its intrinsic dispatch. Such an owner's tables list registry rows
+    /// only, so the selected row is listed for the lookup; a binding of it runs the body
+    /// <see cref="NoteCallableBody"/> replays. A runtime-owned owner lists a member only
+    /// through the runtime's named-lookup hook, which no enumeration reads, so there only a
+    /// lookup by name selects the row. The runtime's catalog rows already answer their
+    /// members on every receiver, and a member whose replay traps lists no row.</summary>
+    internal bool ListsIntrinsicCallableRow(MethodInfo m) =>
+        _reflectionListedRows.Contains(m) && !m.DeclaringClass.IsInterface && m.Context.MethodArgs.Length == 0
+        && GenericParameterCount(m) == 0 && LowersThroughIntrinsicOwner(m)
+        && (_reflectionNamedSelections.Contains(m) || !CoreIntrinsics.RuntimeOwnsTypeInfo(m.DeclaringClass))
+        && !CoreIntrinsics.RuntimeCatalogAnswers(m) && !TrapsCallableBody(m)
+        && !ContainsCanonPlaceholder(m.DeclaringClass) && !ContainsGenericVar(m.DeclaringClass);
+
+    /// <summary>The rows <see cref="ListsIntrinsicCallableRow"/> admits, in selection order.</summary>
+    internal IEnumerable<MethodInfo> IntrinsicCallableRows() =>
+        _reflectionListedRowOrder.Where(ListsIntrinsicCallableRow);
 
     /// <summary>Lists the method and constructor rows a lookup or enumeration site reads on
     /// its known owners, however its result is consumed.</summary>
@@ -531,7 +559,7 @@ internal sealed partial class Compilation
             if (e.Kind == REntityKind.Method && e.Method is { } method)
             {
                 if (GenericParameterCount(method) == 0)
-                    _reflectionListedRows.Add(method);
+                    ListReflectionRow(method);
                 else if (IsOpenGenericMethod(method))
                     _reflectionListedDefinitions.Add((method.DeclaringClass, method.Handle));
             }
@@ -540,7 +568,7 @@ internal sealed partial class Compilation
                 foreach (var getter in AccessorsOf(e, ReflectionAccessor.Getter))
                     if ((CoreIntrinsics.IsAssemblyCollectibilitySlot(getter) || CoreIntrinsics.BrRuntimeAssemblyCollectibility.Matches(getter))
                         && !IsBoundedMethod(getter.DeclaringClass.FullName, getter.Name))
-                        _reflectionListedRows.Add(getter);
+                        ListReflectionRow(getter);
             }
             if (e.Kind is REntityKind.Method or REntityKind.Field or REntityKind.Property or REntityKind.Event
                 && e.Owner is { IntrinsicCppName: null } owner && !CoreIntrinsics.IsIntrinsicType(owner.FullName)
@@ -1228,11 +1256,7 @@ internal sealed partial class Compilation
             NoteDynamicDependencySource(cls, target.Handle);
             ReachUnsafeAccessor(target);
         }
-        // A virtual member binds its slot; bounded and imported members keep their own bodies.
-        bool bindsBody = backendBody || !target.IsVirtual && !target.IsAbstract
-            && !IsBoundedMethod(cls.FullName, target.Name) && !LowersToPInvoke(target)
-            && (target.PInvoke is not { } import || NativeImplFor(import) is null);
-        if (!bindsBody || !NoteCallableBody(target, address: false))
+        if (!NoteReflectedBody(target, ListsIntrinsicCallableRow(target)))
             Reach(target);
         if (target.IsVirtual && !target.IsStatic
             && (CarriesReflectedSlots(cls) || CoreIntrinsics.HasReflectedSlot(target)))
@@ -1258,6 +1282,27 @@ internal sealed partial class Compilation
         {
         }
     }
+
+    /// <summary>Whether a binding of <paramref name="target"/> runs a body under its own
+    /// symbol: a virtual member binds its slot unless a listed intrinsic row
+    /// (<paramref name="row"/>) or a call-token row binds its own body, and bounded and
+    /// imported members keep their own bodies.</summary>
+    private bool BindsCallableBody(MethodInfo target, bool row) =>
+        (!target.IsVirtual || row && BindsOwnBody(target) || RoutesVirtualCall(target)) && !target.IsAbstract
+        && !IsBoundedMethod(target.DeclaringClass.FullName, target.Name) && !LowersToPInvoke(target)
+        && (target.PInvoke is not { } import || NativeImplFor(import) is null);
+
+    /// <summary>Binds the body a reflection row of <paramref name="target"/> runs, for an
+    /// invoke and an explicit preservation root alike; false means the real IL serves and
+    /// the caller reaches it. A listed abstract intrinsic member (<paramref name="row"/>)
+    /// binds its own symbol, which carries the dispatch its call lowers to for a receiver
+    /// with no slot. Only the row names that replay, so one that cannot be synthesized
+    /// traps and unlists the row.</summary>
+    private bool NoteReflectedBody(MethodInfo target, bool row) =>
+        row && target.IsAbstract && !target.IsStatic
+            ? NoteCallableBody(target, address: true, row: true)
+            : (LowersBackendCall(target) || BindsCallableBody(target, row))
+                && NoteCallableBody(target, address: false, row: row);
 
     /// <summary>Whether <paramref name="m"/> is a generic method definition. A lookup
     /// selects one in its typical form, whose arguments are its own parameters.</summary>
@@ -1675,7 +1720,8 @@ internal sealed partial class Compilation
         bool isStatic = (api.DefaultFlags & ReflectionApis.Static) != 0;
         int bindFlags = nameFlags | (isStatic ? ReflectionApis.Static : ReflectionApis.Instance);
         var selected = NamedBindingMembers(owners, names, new List<int> { bindFlags }, delegateTypes);
-        foreach (var member in selected.Items)
+        // The binder reads the rows a lookup of the same name lists.
+        foreach (var member in NoteListedRows(selected.Items))
             InvokeSelected(member, app, ReflectionAccessor.None);
         if (owners.Unknown is not null || selected.Unknown is not null || !namesComplete)
         {
@@ -1717,11 +1763,20 @@ internal sealed partial class Compilation
                                 Kind = REntityKind.TemplateMember, Assembly = owner.Assembly,
                                 Definition = owner.Definition, Tuple = owner.Tuple, Lookup = lookup,
                             });
-                        else if (owner.Kind is REntityKind.Type or REntityKind.Object && OwnerClass(owner.Type) is { } cls)
+                        else if (NamedBindingOwner(owner) is { } cls)
                             result.AddRange(SelectLookupMembers(cls, lookup));
                     }
         return result;
     }
+
+    // An instance binding's target is an object of its owner class; a constant string's
+    // is String.
+    private ClassInfo? NamedBindingOwner(REntity owner) => owner.Kind switch
+    {
+        REntityKind.Type or REntityKind.Object => OwnerClass(owner.Type),
+        REntityKind.Str => FindClassByFullName("System.String"),
+        _ => null,
+    };
 
     /// <summary>An attribute read on its owners' rows. Every row the read can see is
     /// listed; an instance read also constructs the rows its attribute-type filter
@@ -2283,7 +2338,7 @@ internal sealed partial class Compilation
                     if (!metadata)
                     {
                         NoteGenericParameterContracts(generic.Module, generic.Handle, tuple);
-                        _reflectionListedRows.Add(instance);
+                        ListReflectionRow(instance);
                     }
                     made.Add(instance);
                     break;
@@ -2571,11 +2626,18 @@ internal sealed partial class Compilation
             foreach (var cls in BaseChain(owner))
             {
                 EnsureCompleted(cls);
+                // A runtime-owned generic shell holds only the members something has named;
+                // a binding by name names its candidates.
+                if ((lookup.Flags & 1) == 0)
+                    MaterializeShellMethods(cls, lookup.Name!);
                 foreach (var method in cls.Methods.ToList())
                     if (method.IsStatic == isStatic
                         && ReflectionLookupRules.NameMatches(method.Name, lookup.Name!, lookup.Flags)
                         && (lookup.Arity < 0 || ReflectionSignature(method).ParameterTypes.Length == lookup.Arity))
+                    {
+                        _reflectionNamedSelections.Add(method);
                         selected.Add(new REntity { Kind = REntityKind.Method, Method = method, Owner = cls });
+                    }
             }
             return selected;
         }
@@ -3337,6 +3399,10 @@ internal sealed partial class Compilation
             if (c.Handle.IsNil)
                 continue;
             EnsureCompleted(c);
+            // A runtime-owned generic shell holds only the members something has named;
+            // an exact-name lookup names its candidates.
+            if (name is not null && !prefix && (flags & 1) == 0)
+                MaterializeShellMethods(c, name);
             if (kind is null or LookupMemberKind.Method or LookupMemberKind.Constructor)
                 foreach (var method in LookupMethods(c))
                 {
@@ -3367,6 +3433,8 @@ internal sealed partial class Compilation
                         if (!method.IsNewSlot)
                             overridden.Add(key);
                     }
+                    if (name is not null)
+                        _reflectionNamedSelections.Add(method);
                     selected.Add(new REntity { Kind = REntityKind.Method, Method = method, Owner = c });
                 }
             if (kind is null or LookupMemberKind.Field)

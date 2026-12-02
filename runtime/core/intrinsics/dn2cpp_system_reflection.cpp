@@ -4840,6 +4840,27 @@ void dn2cpp_set_threading_private_rows(Dn2CppMetadataHandle<Dn2CppMethodInfo> th
     g_threading_private_rows[5] = removeAsyncWaiter;
 }
 
+// A named row stands in for a member only where the declaring type-info's own rows
+// do not list it. Identity is the definition's token where both rows carry one:
+// conversion operators share a parameter list and differ only in their return type.
+static bool dn2cpp_named_row_listed(const Dn2CppMethodCandidates& cands,
+    Dn2CppMetadataHandle<Dn2CppMethodInfo> named, const Dn2CppTypeInfo* queried)
+{
+    const auto row = named.operator->();
+    for (int32_t i = 0; i < cands.size(); i++)
+    {
+        const auto other = cands[i].operator->();
+        if (other->declaringType != row->declaringType || std::strcmp(other->name, row->name) != 0
+            || other->genericParamCount != row->genericParamCount)
+            continue;
+        if (other->metadataToken != 0 && row->metadataToken != 0
+            ? other->metadataToken == row->metadataToken
+            : other->returnType == row->returnType && dn2cpp_candidates_sig_equal(cands[i], named, queried))
+            return true;
+    }
+    return false;
+}
+
 // The named-lookup hook: appends the rows a lookup on `queried` finds after the
 // emitted candidates, so dn2cpp_resolve_method_candidates lets an emitted override
 // hide the Object or ValueType member it overrides and reports an overload beside one
@@ -5006,7 +5027,8 @@ static void dn2cpp_meta_lookup(const Dn2CppTypeInfo* queried, Dn2CppString* name
             const auto row = namedTypeMethod.operator->();
             if (row->declaringType == ti && dn2cpp_member_matches(row->attrs, bindingFlags, inherited)
                 && (genericParamCount < 0 || row->genericParamCount == genericParamCount)
-                && (paramTypes == nullptr || dn2cpp_params_match_types(namedTypeMethod, paramTypes, queried)))
+                && (paramTypes == nullptr || dn2cpp_params_match_types(namedTypeMethod, paramTypes, queried))
+                && !dn2cpp_named_row_listed(cands, namedTypeMethod, queried))
                 cands.push_back(namedTypeMethod);
         }
         for (int32_t k = 0; k < g_meta_member_count; k++)
@@ -7664,29 +7686,45 @@ Dn2CppObject* dn2cpp_delegate_create_named(Dn2CppType* dt, Dn2CppObject* target,
         return selected;
     };
     dn2cpp_require_metadata(queried);
+    // The rows the named-lookup hook lists: the catalog's, then the members a lookup
+    // selected on a runtime-owned owner, whose type-info carries no table of its own.
     auto metadataMethod = [&](bool isVirtual) {
-        Dn2CppMetadataHandle<Dn2CppMethodInfo> selected;
-        for (int32_t k = 0; k < g_meta_member_count; k++)
-        {
-            const auto& descriptor = g_meta_members[k];
-            if (!dn2cpp_dgbind_name_matches(descriptor.methodName, name, ignoreCase))
-                continue;
+        auto named = [&](const char* methodName) {
+            Dn2CppMetadataHandle<Dn2CppMethodInfo> selected;
+            if (!dn2cpp_dgbind_name_matches(methodName, name, ignoreCase))
+                return selected;
             Dn2CppMethodCandidates candidates;
-            Dn2CppString* canonicalName = dn2cpp_string_from_utf8(descriptor.methodName,
-                static_cast<int32_t>(std::strlen(descriptor.methodName)));
+            Dn2CppString* canonicalName = dn2cpp_string_from_utf8(methodName,
+                static_cast<int32_t>(std::strlen(methodName)));
             dn2cpp_meta_lookup(queried, canonicalName, 0, nullptr,
                 DN2CPP_BF_PUBLIC | DN2CPP_BF_NONPUBLIC
                     | (staticForm != 0 ? DN2CPP_BF_STATIC | DN2CPP_BF_FLATTEN : DN2CPP_BF_INSTANCE), candidates);
-            for (int32_t i = 0; i < candidates.size(); i++)
+            // The hook lists each declaring type's rows together, derived first and in
+            // declaration order; like a type's own table, they are checked in reverse.
+            for (int32_t end = 0; end < candidates.size();)
             {
-                const auto method = candidates[i];
-                const auto row = method.operator->();
-                if (((row->ilAttrs & DN2CPP_MA_VIRTUAL) != 0) == isVirtual
-                    && matches(*row.operator->()))
-                    return method;
+                const int32_t begin = end;
+                const auto* declaring = candidates[begin]->declaringType;
+                while (end < candidates.size() && candidates[end]->declaringType == declaring)
+                    end++;
+                for (int32_t i = end - 1; i >= begin; i--)
+                {
+                    const auto method = candidates[i];
+                    const auto row = method.operator->();
+                    if (((row->ilAttrs & DN2CPP_MA_VIRTUAL) != 0) == isVirtual
+                        && matches(*row.operator->()))
+                        return method;
+                }
             }
-        }
-        return selected;
+            return selected;
+        };
+        for (int32_t k = 0; k < g_meta_member_count; k++)
+            if (const auto method = named(g_meta_members[k].methodName))
+                return method;
+        for (int32_t k = 0; k < g_named_runtime_method_count; k++)
+            if (const auto method = named(g_named_runtime_methods[k]->name))
+                return method;
+        return Dn2CppMetadataHandle<Dn2CppMethodInfo>{};
     };
 
     // The CLR checks the receiver's non-virtual methods in reverse declaration

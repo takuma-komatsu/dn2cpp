@@ -3285,17 +3285,18 @@ internal sealed partial class Compilation
     /// a member whose calls are cut never falls through to its IL here. Reaches made
     /// outside the fixpoint are drained, because the emit fixpoint never scans.
     /// <paramref name="address"/> marks a symbol a link needs; otherwise only a
-    /// binding names the body (<see cref="MayTrapCallableBody"/>). A replayed body
+    /// binding names the body (<see cref="MayTrapCallableBody"/>); <paramref name="row"/>
+    /// marks one only a listed intrinsic reflection row names. A replayed body
     /// gets the reach effects a call token gives its target
     /// (<see cref="ReachReplayedCallEffects"/>).</summary>
-    internal bool NoteCallableBody(MethodInfo method, bool address)
+    internal bool NoteCallableBody(MethodInfo method, bool address, bool row = false)
     {
         int reachable = Reachable.Count;
         bool handled = TryNoteBackendCallable(method, address, out bool refused)
             || !IsOpenGenericMethod(method) && (TryNoteIntrinsicCallable(method, address) || TryNoteCutCallable(method));
         if (handled && !refused)
         {
-            (address ? _addressedCallables : _boundCallables).Add(method);
+            (row ? _rowCallables : address ? _addressedCallables : _boundCallables).Add(method);
             if (_replayedCallEffects.Add(method))
                 ReachReplayedCallEffects(method);
         }

@@ -1467,7 +1467,8 @@ internal sealed partial class MethodCompiler
                 return true;
             case ("System.Threading.Tasks.Task", "get_CurrentId") when sig.Header.RawValue == 0
                 && sig.ParameterTypes.Length == 0
-                && Comp.DeclaringDefinitionOf(Module, SRME.EntityHandle(_callSiteToken))?.Module.AssemblyName == "System.Private.CoreLib":
+                && (_callSiteToken == 0 ? Method.Module
+                    : Comp.DeclaringDefinitionOf(Module, SRME.EntityHandle(_callSiteToken))?.Module)?.AssemblyName == "System.Private.CoreLib":
             {
                 string id = NewTemp("int32_t");
                 Emit($"{id} = dn2cpp_task_current_id();");

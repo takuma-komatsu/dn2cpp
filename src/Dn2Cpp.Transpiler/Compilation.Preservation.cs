@@ -487,7 +487,10 @@ internal sealed partial class Compilation
         NotePreservedType(sig.ReturnType);
         foreach (var type in sig.ParameterTypes) NotePreservedType(type);
         ReachReflectedNetworkFrameworkImport(method);
-        Reach(method);
+        // An explicit root binds an intrinsic-mapped owner's member as a listed row's
+        // invoke does: the row runs the body its direct call lowers to.
+        if (!LowersThroughIntrinsicOwner(method) || !NoteReflectedBody(method, row: true))
+            Reach(method);
         // Reflection enters a reflected slot through the slot, which reaches the runtime
         // override standing for it.
         if (CoreIntrinsics.HasReflectedSlot(method) && !IsBoundedMethod(method.DeclaringClass.FullName, method.Name))
