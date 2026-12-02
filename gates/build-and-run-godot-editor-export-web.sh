@@ -39,6 +39,9 @@
 # module. The browser runs without the override, so startup keeps fitting in
 # the template's own initial memory, which cannot grow while modules preload.
 #
+# A Web ExportRelease publish must hand ILDiet IL-only assemblies even when the
+# project requests ReadyToRun; the staged project requests it to prove that.
+#
 # Requires the artifacts of gates/setup-godot-fork.sh AND gates/setup-godot-fork-web.sh
 # (the Web template: upstream ships no C#-capable one), plus emcc, node, a python
 # new enough for emcc to launch, and a headless Chrome. Skips (exit 77) when any
@@ -196,7 +199,7 @@ godot_fork_template_check "$FORK_ROOT/web_template_debug.zip" "Debug Web export 
 # refreshes that binary.
 mkdir -p "$OUT"
 if gate_cache_check "$OUT" \
-    "godot-editor-export-web|trim-reflection=default-on|trim-godot-classes=default-on|shared-generics=default-on|wasm-optimization=2,1,2|$(godot_fork_ctx)|tmpl=$(file_sig "$FORK_ROOT/web_template.zip")|tmpl_debug=$(file_sig "$FORK_ROOT/web_template_debug.zip")|emcc=$(file_text "$FORK_ROOT/web_emcc.txt")|emcc_debug=$(file_text "$FORK_ROOT/web_emcc_debug.txt")|emsdk=$(file_text "$FORK_GODOTSHARP/Dn2Cpp/emsdk/.emsdk-stamp")" \
+    "godot-editor-export-web|project-readytorun=true|trim-reflection=default-on|trim-godot-classes=default-on|shared-generics=default-on|wasm-optimization=2,1,2|$(godot_fork_ctx)|tmpl=$(file_sig "$FORK_ROOT/web_template.zip")|tmpl_debug=$(file_sig "$FORK_ROOT/web_template_debug.zip")|emcc=$(file_text "$FORK_ROOT/web_emcc.txt")|emcc_debug=$(file_text "$FORK_ROOT/web_emcc_debug.txt")|emsdk=$(file_text "$FORK_GODOTSHARP/Dn2Cpp/emsdk/.emsdk-stamp")" \
     "$SELFHOST_BIN" \
     dist/package-toolchain.sh \
     "$SAMPLE" \
@@ -225,6 +228,15 @@ PROJ="$OUT/project"
 rm -rf "$PROJ"
 mkdir -p "$PROJ"
 cp -R "$SAMPLE/." "$PROJ/"
+
+# The export must override this ReadyToRun request (see the header).
+cat > "$PROJ/Directory.Build.targets" <<'EOF'
+<Project>
+  <PropertyGroup Condition="'$(Configuration)' == 'ExportRelease'">
+    <PublishReadyToRun>true</PublishReadyToRun>
+  </PropertyGroup>
+</Project>
+EOF
 
 # A harmless project link flag makes the symbol arm prove composition as well as
 # toggling: keep_symbols must append -g2, then remove only -g2 when switched off.
