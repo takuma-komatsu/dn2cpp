@@ -126,6 +126,12 @@ each is settled, and each refuses out loud rather than answering wrong:
   Boehm is non-generational; objects do not undergo CLR-style promotion.
   Validated `GC.Collect` requests use a whole-heap collection; scheduling and
   compaction hints do not change the collector into a generational or moving GC.
+- `GC.AllocateArray<T>` uses the same non-moving heap for either `pinned` value.
+  `GCSettings` reports `false`, `Batch`, and `Default` for server GC, latency,
+  and large-object compaction respectively. These are fixed compatibility values,
+  not Boehm scheduling controls. Writing the current value is a no-op; other valid
+  settings throw `PlatformNotSupportedException`, while invalid enum values
+  retain CoreLib's argument validation.
 - Full-GC notifications are unavailable: registration and cancellation use the
   input CoreLib's `InvalidOperationException` failure path; waits immediately
   return `GCNotificationStatus.NotApplicable`. Public argument validation stays

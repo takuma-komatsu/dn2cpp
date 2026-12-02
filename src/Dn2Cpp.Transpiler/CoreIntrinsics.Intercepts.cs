@@ -650,6 +650,7 @@ internal static partial class CoreIntrinsics
             || IsCultureInfoBaseConstructor(mi)
             || IsCoreClrGcMemoryQuery(mi)
             || IsCoreClrFinalizerWorker(mi)
+            || IsCoreClrGcSettingsLeaf(mi)
             || IsCoreClrIntroducedMethodEnumeration(mi)
             || IsCoreClrMethodDescQuery(mi)
             || IsRuntimeConstructorInvokerMember(mi)
@@ -3068,6 +3069,40 @@ internal static partial class CoreIntrinsics
             && signature.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Int64 };
     }
 
+    // Keep the public GCSettings setters' enum validation in CoreLib.
+    internal static bool IsCoreClrGcSettingsLeaf(MethodInfo method)
+    {
+        if (method.DeclaringClass.FullName != "System.Runtime.GCSettings"
+            || method.DeclaringClass.Module.AssemblyName != "System.Private.CoreLib"
+            || !method.IsStatic || method.Rva != 0)
+            return false;
+        var signature = method.Signature;
+        if (signature.Header.RawValue != 0 || signature.GenericParameterCount != 0)
+            return false;
+        return method.Name switch
+        {
+            "get_IsServerGC" => method.IsPublic && signature.ParameterTypes.Length == 0
+                && signature.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean },
+            "GetGCLatencyMode" => method.IsPrivate && signature.ParameterTypes.Length == 0
+                && IsGcSettingsEnum(signature.ReturnType, "System.Runtime.GCLatencyMode"),
+            "SetGCLatencyMode" => method.IsPrivate && signature.ParameterTypes.Length == 1
+                && IsGcSettingsEnum(signature.ParameterTypes[0], "System.Runtime.GCLatencyMode")
+                && signature.ReturnType.Class is { Name: "SetLatencyModeStatus", IsEnum: true,
+                    EnumUnderlying: PrimitiveTypeCode.Int32 } status && status.Module == method.Module
+                && method.Module.Reader.GetTypeDefinition(status.Handle).GetDeclaringType() == method.DeclaringClass.Handle,
+            "GetLOHCompactionMode" => method.IsPrivate && signature.ParameterTypes.Length == 0
+                && IsGcSettingsEnum(signature.ReturnType, "System.Runtime.GCLargeObjectHeapCompactionMode"),
+            "SetLOHCompactionMode" => method.IsPrivate && signature.ParameterTypes.Length == 1
+                && IsGcSettingsEnum(signature.ParameterTypes[0], "System.Runtime.GCLargeObjectHeapCompactionMode")
+                && signature.ReturnType.IsVoid,
+            _ => false,
+        };
+    }
+
+    private static bool IsGcSettingsEnum(TypeDesc type, string name) =>
+        type.Class is { IsEnum: true, Module.AssemblyName: "System.Private.CoreLib" } cls
+        && cls.FullName == name && cls.EnumUnderlying == PrimitiveTypeCode.Int32;
+
     /// <summary>EventSource.IsEnabled() folds to false, so the framework's
     /// `if (Log.IsEnabled()) Log.Event(…)` guards go dead and the EventSource
     /// manifest/finalizer cascade stays out of the tree. Only the bool-returning
@@ -3757,13 +3792,13 @@ internal static partial class CoreIntrinsics
         InterceptCutKind.Cut, InterceptEmitArm.GenericIntrinsic,
         typeGate: "System.Activator", nameGate: "CreateInstance");
 
-    /// <summary>GC.AllocateUninitializedArray&lt;T&gt;(length[, pinned]) →
+    /// <summary>GC.Allocate[Uninitialized]Array&lt;T&gt;(length[, pinned]) →
     /// <c>new T[length]</c> ("uninitialized" is only a zero-fill optimization, so a
     /// zero-init array is always a valid result). The real worker reflects on
     /// typeof(T).TypeHandle, an InternalCall.</summary>
-    public static readonly NameKeyedIntercept MsGcAllocateUninitializedArray = new(
+    public static readonly NameKeyedIntercept MsGcAllocateArray = new(
         InterceptCutKind.Cut, InterceptEmitArm.GenericIntrinsic,
-        typeGate: "System.GC", nameGate: "AllocateUninitializedArray");
+        typeGate: "System.GC", extra: static (_, name) => name is "AllocateArray" or "AllocateUninitializedArray");
 
     // The fast path is real IL over the native builder's writable chunk. The fallback
     // formats into independent scratch space while a potentially reentrant formatter runs.
@@ -3818,7 +3853,7 @@ internal static partial class CoreIntrinsics
         MsEnumStatics,
         MsMarshalGenerics,
         MsActivatorCreateInstance,
-        MsGcAllocateUninitializedArray,
+        MsGcAllocateArray,
         MsBuilderFormatWithTempSpace,
         MsEnumTryFormatUnconstrained,
         MsCreateConversion,

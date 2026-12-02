@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <Compile Remove="DefaultStructCtorLib/**/*.cs" />
+    <Compile Include="../WeakReferences/GcArraySettings.cs" Link="GcArraySettings.cs" />
     <ProjectReference Include="DefaultStructCtorLib/DefaultStructCtorLib.csproj" />
   </ItemGroup>
 </Project>

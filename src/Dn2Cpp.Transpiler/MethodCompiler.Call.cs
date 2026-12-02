@@ -1048,11 +1048,8 @@ internal sealed partial class MethodCompiler
                         // transpiled body and cannot cost a link error.
                         || (pn == "System.Reflection.CustomAttributeExtensions" && mname == "GetCustomAttributes")
                         || CoreIntrinsics.IsBuilderFormattingSpec(Module, ms, pn, mname)
-                        // GC.AllocateUninitializedArray<T>(length [, pinned]) -> new T[length].
-                        // "Uninitialized" is only a zero-fill optimization; a zero-init array is
-                        // always a valid result. The real worker reflects on typeof(T).TypeHandle
-                        // (an InternalCall) to pick a fast path, so lower it inline instead.
-                        || CoreIntrinsics.MsGcAllocateUninitializedArray.Matches(pn, mname))
+                        // Both GC array APIs use the same non-moving array allocator.
+                        || CoreIntrinsics.MsGcAllocateArray.Matches(pn, mname))
                     {
                         TranslateGenericIntrinsic(pn, mname, (MethodSpecificationHandle)handle);
                         return;

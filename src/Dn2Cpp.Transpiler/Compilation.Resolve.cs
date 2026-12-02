@@ -460,10 +460,9 @@ internal sealed partial class Compilation
                         // its real body reflects, so it is not an edge — the
                         // scan reaches T's ctor + allocated type instead (see below).
                         || CoreIntrinsics.MsActivatorCreateInstance.Matches(pn, msName)
-                        // GC.AllocateUninitializedArray<T> is lowered inline to new T[length];
-                        // its real worker reflects on typeof(T).TypeHandle (an InternalCall), so
-                        // it is NOT a reachability edge.
-                        || CoreIntrinsics.MsGcAllocateUninitializedArray.Matches(pn, msName)
+                        // GC array allocation uses the non-moving runtime's ordinary arrays,
+                        // not CoreCLR's type-handle/QCall allocation path.
+                        || CoreIntrinsics.MsGcAllocateArray.Matches(pn, msName)
                         // VectorMath.Min/Max<...> is lowered inline to a zero vector (its
                         // ISimdVector.LessThan body is the SIMD carve-out); the dead vector
                         // fast path is never a reachability edge.

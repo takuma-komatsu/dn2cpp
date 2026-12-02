@@ -200,8 +200,9 @@ internal sealed partial class Compilation
             }
             return;
         }
-        // Retention/reflection cannot revive CoreCLR's native query or worker IL.
-        if (CoreIntrinsics.IsCoreClrGcMemoryQuery(m) || CoreIntrinsics.IsCoreClrFinalizerWorker(m))
+        // Retention/reflection cannot revive CoreCLR's native GC leaves.
+        if (CoreIntrinsics.IsCoreClrGcMemoryQuery(m) || CoreIntrinsics.IsCoreClrFinalizerWorker(m)
+            || CoreIntrinsics.IsCoreClrGcSettingsLeaf(m))
         {
             _predTrace.TryAdd(m, _currentScan);
             NoteInterceptFtnTarget(m);

@@ -1232,6 +1232,7 @@ internal sealed partial class Compilation
         if (CoreIntrinsics.BrDelegateCallable.Matches(target)
             || CoreIntrinsics.IsCoreClrGcMemoryQuery(target)
             || CoreIntrinsics.IsCoreClrFinalizerWorker(target)
+            || CoreIntrinsics.IsCoreClrGcSettingsLeaf(target)
             || CoreIntrinsics.IsTaskLifecycleNative(target)
             || CoreIntrinsics.IsThreadingPrivate(target)
             || CoreIntrinsics.IsWaitHandleTimeoutConversion(target)
