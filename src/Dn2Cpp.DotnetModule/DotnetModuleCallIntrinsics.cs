@@ -23,7 +23,7 @@ internal sealed class DotnetModuleCallIntrinsics : ICallIntrinsics
 
     internal const string CustomGCHandleType = "Godot.CustomGCHandle";
 
-    public bool TryEmitCall(MethodCompiler mc, MethodInfo callee, bool isCallvirt)
+    public Action<MethodCompiler>? ResolveCall(MethodInfo callee, bool isCallvirt)
     {
         // Dispatcher.SynchronizationContext: the real static getter reads
         // the cut GodotTaskScheduler's field, so its body is bounded (see the
@@ -35,17 +35,20 @@ internal sealed class DotnetModuleCallIntrinsics : ICallIntrinsics
             && callee.IsStatic)
         {
             string t = CppTypes.Of(callee.Signature.ReturnType);
-            mc.Push(StackKind.Ref, t, $"(({t})dn2cpp_dm_sync_ctx())");
-            return true;
+            return mc => mc.Push(StackKind.Ref, t, $"(({t})dn2cpp_dm_sync_ctx())");
         }
         if (callee.DeclaringClass.FullName != CustomGCHandleType)
-            return false;
+            return null;
         if (Array.IndexOf(s_customGCHandleMethods, callee.Name) < 0)
-            return false;
+            return null;
 
-        EmitCustomGCHandleForward(mc, callee.Name, callee.Signature);
-        return true;
+        return CustomGCHandleForward(callee);
     }
+
+    // Built apart from ResolveCall, whose entry would otherwise allocate the
+    // capturing closure for every callee it declines.
+    private static Action<MethodCompiler> CustomGCHandleForward(MethodInfo callee) =>
+        mc => EmitCustomGCHandleForward(mc, callee.Name, callee.Signature);
 
     /// <summary>Nothing on this lane is constructed target-side — CustomGCHandle is a
     /// static class, and the real GodotSharp types allocate through the normal managed

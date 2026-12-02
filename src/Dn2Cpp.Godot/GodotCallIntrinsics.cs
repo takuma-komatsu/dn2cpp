@@ -224,7 +224,16 @@ internal sealed class GodotCallIntrinsics : ICallIntrinsics
         return true;
     }
 
-    public bool TryEmitCall(MethodCompiler mc, MethodInfo callee, bool isCallvirt)
+    public Action<MethodCompiler>? ResolveCall(MethodInfo callee, bool isCallvirt) =>
+        callee.DeclaringClass.Namespace is "Godot" or "Godot.Collections"
+            ? ResolveGodotCall(callee) : null;
+
+    // GD and Mathf shim bodies are placeholders, so an unmapped member has no body to call.
+    public string? RefuseCall(MethodInfo callee) =>
+        callee.DeclaringClass.FullName is "Godot.GD" or "Godot.Mathf" && ResolveGodotCall(callee) is null
+            ? $"{callee.DeclaringClass.FullName}.{callee.Name} has no intrinsic mapping yet" : null;
+
+    private Action<MethodCompiler>? ResolveGodotCall(MethodInfo callee)
     {
         // Godot.GD is a shim class; its methods map to bridge intrinsics.
         if (callee.DeclaringClass.FullName == "Godot.GD")
@@ -237,25 +246,25 @@ internal sealed class GodotCallIntrinsics : ICallIntrinsics
             if (callee.Name == "Print"
                 && p0 is { Kind: TypeKind.SZArray }
                 && p0.Element?.Class?.FullName == "Godot.Variant")
-            {
-                var a = mc.Pop();
-                string e = p0.Element!.Class!.CppStructName;
-                mc.Emit(
-                    "{ Dn2CppArrayN* _va = (Dn2CppArrayN*)(" + a.Expr + "); "
-                    + "int32_t _vn = _va ? _va->length : 0; if (_vn > 64) _vn = 64; "
-                    + "Dn2CppGodotVariant _vb[64]; "
-                    + "for (int32_t _vi = 0; _vi < _vn; _vi++) { "
-                    + e + "* _ve = &((" + e + "*)_va->data)[_vi]; "
-                    + CopyShimToPod("_vb[_vi]", "(*_ve)") + " } "
-                    + "dn2cpp_godot_print_variants(_vb, _vn); }");
-                return true;
-            }
-            throw new NotSupportedException($"Godot.GD.{callee.Name} has no intrinsic mapping yet");
+                return mc =>
+                {
+                    var a = mc.Pop();
+                    string e = p0.Element!.Class!.CppStructName;
+                    mc.Emit(
+                        "{ Dn2CppArrayN* _va = (Dn2CppArrayN*)(" + a.Expr + "); "
+                        + "int32_t _vn = _va ? _va->length : 0; if (_vn > 64) _vn = 64; "
+                        + "Dn2CppGodotVariant _vb[64]; "
+                        + "for (int32_t _vi = 0; _vi < _vn; _vi++) { "
+                        + e + "* _ve = &((" + e + "*)_va->data)[_vi]; "
+                        + CopyShimToPod("_vb[_vi]", "(*_ve)") + " } "
+                        + "dn2cpp_godot_print_variants(_vb, _vn); }");
+                };
+            return null;
         }
 
         // Godot.Mathf (generated from extension_api.json) — the pure single/two
         // argument float functions map straight to C++ <cmath>, matching the
-        // System.Math intrinsics. Unmapped Mathf functions throw loudly rather
+        // System.Math intrinsics. RefuseCall rejects unmapped Mathf functions rather
         // than silently transpiling their `return default` shim body.
         if (callee.DeclaringClass.FullName == "Godot.Mathf")
         {
@@ -270,24 +279,24 @@ internal sealed class GodotCallIntrinsics : ICallIntrinsics
                 _ => null,
             };
             if (unary is not null && argc == 1)
-            {
-                var a = mc.Pop();
-                mc.Push(StackKind.R8, "double", $"(double){unary}((double)({a.Expr}))");
-                return true;
-            }
+                return mc =>
+                {
+                    var a = mc.Pop();
+                    mc.Push(StackKind.R8, "double", $"(double){unary}((double)({a.Expr}))");
+                };
             string? binary = callee.Name switch
             {
                 "Pow" => "std::pow", "Atan2" => "std::atan2", "Fmod" => "std::fmod",
                 _ => null,
             };
             if (binary is not null && argc == 2)
-            {
-                var b = mc.Pop();
-                var a = mc.Pop();
-                mc.Push(StackKind.R8, "double", $"(double){binary}((double)({a.Expr}), (double)({b.Expr}))");
-                return true;
-            }
-            throw new NotSupportedException($"Godot.Mathf.{callee.Name} has no intrinsic mapping yet");
+                return mc =>
+                {
+                    var b = mc.Pop();
+                    var a = mc.Pop();
+                    mc.Push(StackKind.R8, "double", $"(double){binary}((double)({a.Expr}), (double)({b.Expr}))");
+                };
+            return null;
         }
 
         // Special intrinsics (Node/Object level). Connect has no special case
@@ -299,14 +308,14 @@ internal sealed class GodotCallIntrinsics : ICallIntrinsics
                 && callee.Signature.ParameterTypes.Length == 2
                 && callee.Signature.ParameterTypes[0].IsString
                 && callee.Signature.ParameterTypes[1].Kind == TypeKind.SZArray)
-            {
-                var args = mc.Pop();
-                var signal = mc.Pop();
-                var self = mc.Pop();
-                string handle = $"(void*)(({callee.DeclaringClass.CppStructName}*){self.Expr})->f__handle";
-                mc.Emit($"dn2cpp_godot_emit_signal({handle}, {MethodCompiler.Cast(signal, "Dn2CppString*")}, {MethodCompiler.Cast(args, "Dn2CppArrayRef*")});");
-                return true;
-            }
+                return mc =>
+                {
+                    var args = mc.Pop();
+                    var signal = mc.Pop();
+                    var self = mc.Pop();
+                    string handle = $"(void*)(({callee.DeclaringClass.CppStructName}*){self.Expr})->f__handle";
+                    mc.Emit($"dn2cpp_godot_emit_signal({handle}, {MethodCompiler.Cast(signal, "Dn2CppString*")}, {MethodCompiler.Cast(args, "Dn2CppArrayRef*")});");
+                };
         }
 
         // Godot.Callable.Call(params Variant[]): build the engine Callable from
@@ -318,34 +327,34 @@ internal sealed class GodotCallIntrinsics : ICallIntrinsics
         if (callee.DeclaringClass.FullName == "Godot.Callable" && callee.Name == "Call"
             && callee.Signature.ParameterTypes.Length == 1
             && callee.Signature.ParameterTypes[0].Kind == TypeKind.SZArray)
-        {
-            var argsArr = mc.Pop();
-            var self = mc.Pop();
-            string selfPtr = MethodCompiler.Cast(self, callee.DeclaringClass.CppStructName + "*");
-            string cpod = mc.NewLocal("Dn2CppGodotCallableShim");
-            mc.Emit(CopyCallableShimToPod(cpod, $"(*({selfPtr}))"));
-            string vpod = mc.NewLocal("Dn2CppGodotVariant");
-            mc.Emit($"dn2cpp_godot_callable_call(&{cpod}, (void*)({argsArr.Expr}), &{vpod});");
-            string retCpp = CppTypes.Of(callee.Signature.ReturnType); // t_Godot_Variant
-            string r = mc.NewLocal(retCpp);
-            mc.Emit(CopyPodToShim(r, vpod));
-            mc.Push(StackKind.Struct, retCpp, r);
-            return true;
-        }
+            return mc =>
+            {
+                var argsArr = mc.Pop();
+                var self = mc.Pop();
+                string selfPtr = MethodCompiler.Cast(self, callee.DeclaringClass.CppStructName + "*");
+                string cpod = mc.NewLocal("Dn2CppGodotCallableShim");
+                mc.Emit(CopyCallableShimToPod(cpod, $"(*({selfPtr}))"));
+                string vpod = mc.NewLocal("Dn2CppGodotVariant");
+                mc.Emit($"dn2cpp_godot_callable_call(&{cpod}, (void*)({argsArr.Expr}), &{vpod});");
+                string retCpp = CppTypes.Of(callee.Signature.ReturnType); // t_Godot_Variant
+                string r = mc.NewLocal(retCpp);
+                mc.Emit(CopyPodToShim(r, vpod));
+                mc.Push(StackKind.Struct, retCpp, r);
+            };
 
         // Godot.RefCounted.__Destroy() — a hand-written bridge helper (see
         // src/GodotSharpShim/RefCounted.cs) with no native-callable body of its
         // own; the actual GDExtension object_destroy call has to be emitted here.
         if (callee.DeclaringClass.FullName == "Godot.RefCounted" && callee.Name == "__Destroy")
-        {
-            var self = mc.Pop();
-            // Save the handle and clear the field *before* destroying: destroy can
-            // synchronously reach free_instance_func -> dn2cpp_free_pinned(self),
-            // after which a store to f__handle would write into a GC_FREEd block.
-            string handleField = $"(({callee.DeclaringClass.CppStructName}*){self.Expr})->f__handle";
-            mc.Emit($"{{ void* _h = (void*){handleField}; {handleField} = 0; dn2cpp_godot_object_destroy(_h); }}");
-            return true;
-        }
+            return mc =>
+            {
+                var self = mc.Pop();
+                // Save the handle and clear the field *before* destroying: destroy can
+                // synchronously reach free_instance_func -> dn2cpp_free_pinned(self),
+                // after which a store to f__handle would write into a GC_FREEd block.
+                string handleField = $"(({callee.DeclaringClass.CppStructName}*){self.Expr})->f__handle";
+                mc.Emit($"{{ void* _h = (void*){handleField}; {handleField} = 0; dn2cpp_godot_object_destroy(_h); }}");
+            };
 
         // Godot.RefCounted.__DetachBinding() — another bodyless bridge helper.
         // Clears the engine→shim extension binding (object_set_instance(obj, cls,
@@ -356,33 +365,30 @@ internal sealed class GodotCallIntrinsics : ICallIntrinsics
         // type-info, so this base-typed call resolves to the concrete registered
         // class at run time.
         if (callee.DeclaringClass.FullName == "Godot.RefCounted" && callee.Name == "__DetachBinding")
-        {
-            var self = mc.Pop();
-            mc.Emit($"dn2cpp_godot_object_clear_instance((Dn2CppObject*){self.Expr});");
-            return true;
-        }
+            return mc =>
+            {
+                var self = mc.Pop();
+                mc.Emit($"dn2cpp_godot_object_clear_instance((Dn2CppObject*){self.Expr});");
+            };
 
         // Godot.RefCounted.__TryEngineAnchor() — another bodyless bridge helper.
         // Anchors the shim in the runtime's GC-scanned strong-reference table (see
         // dn2cpp_godot_try_anchor_refcounted) so it survives collection while the
         // engine still independently references it.
         if (callee.DeclaringClass.FullName == "Godot.RefCounted" && callee.Name == "__TryEngineAnchor")
-        {
-            var self = mc.Pop();
-            string r = mc.NewLocal("uint8_t");
-            mc.Emit($"{r} = dn2cpp_godot_try_anchor_refcounted((Dn2CppObject*){self.Expr});");
-            mc.Push(StackKind.I4, "int32_t", $"(int32_t){r}");
-            return true;
-        }
+            return mc =>
+            {
+                var self = mc.Pop();
+                string r = mc.NewLocal("uint8_t");
+                mc.Emit($"{r} = dn2cpp_godot_try_anchor_refcounted((Dn2CppObject*){self.Expr});");
+                mc.Push(StackKind.I4, "int32_t", $"(int32_t){r}");
+            };
 
         // Godot.Collections engine-backed container wrappers (Array / Array<T> /
         // Dictionary): every surface member lowers to a runtime bridge call
         // working on the wrapper's engine container value.
-        if (callee.DeclaringClass.Namespace == "Godot.Collections"
-            && TryEmitCollectionCall(mc, callee))
-        {
-            return true;
-        }
+        if (callee.DeclaringClass.Namespace == "Godot.Collections")
+            return ResolveCollectionCall(callee);
 
         // `<Facade>.Singleton` — the engine's own singleton object. Not a method bind,
         // so it is intercepted AHEAD of the engine-method map: it lowers to
@@ -394,19 +400,19 @@ internal sealed class GodotCallIntrinsics : ICallIntrinsics
         if (callee.DeclaringClass.Namespace == "Godot"
             && callee.Name == "get_Singleton"
             && _singletons.Contains(callee.DeclaringClass.Name))
-        {
-            string h = mc.NewLocal("void*");
-            mc.Emit($"{h} = dn2cpp_godot_get_singleton(\"{callee.DeclaringClass.Name}\");");
-            EmitWrapEngineObject(mc, callee.Signature.ReturnType, h, callee);
-            return true;
-        }
+            return mc =>
+            {
+                string h = mc.NewLocal("void*");
+                mc.Emit($"{h} = dn2cpp_godot_get_singleton(\"{callee.DeclaringClass.Name}\");");
+                EmitWrapEngineObject(mc, callee.Signature.ReturnType, h, callee);
+            };
 
         if (callee.DeclaringClass.Namespace == "Godot"
             && _engineMethods.TryGetValue((callee.DeclaringClass.FullName, callee.Name), out var em))
-        {
-            EmitEngineCall(mc, callee, em);
-            return true;
-        }
+            return mc =>
+            {
+                EmitEngineCall(mc, callee, em);
+            };
 
         // Builtin value-type method -> engine builtin-method bridge. The arg
         // count must match (guards against an unintended overload binding to the map).
@@ -414,12 +420,12 @@ internal sealed class GodotCallIntrinsics : ICallIntrinsics
             && callee.DeclaringClass.IsValueType
             && _builtinMethods.TryGetValue((callee.DeclaringClass.FullName, callee.Name), out var bm)
             && callee.Signature.ParameterTypes.Length == bm.ArgGds.Length)
-        {
-            EmitBuiltinCall(mc, callee, bm);
-            return true;
-        }
+            return mc =>
+            {
+                EmitBuiltinCall(mc, callee, bm);
+            };
 
-        return false;
+        return null;
     }
 
     /// <summary>Intercepts `newobj` on any Godot.RefCounted-derived class: besides the
@@ -633,13 +639,13 @@ internal sealed class GodotCallIntrinsics : ICallIntrinsics
     /// take the dedicated handle bridge instead (reference transfer, matching
     /// the engine-object return convention). Returns false for a non-wrapper
     /// class or an unrecognized member (which then compiles normally).</summary>
-    private static bool TryEmitCollectionCall(MethodCompiler mc, MethodInfo callee)
+    private static Action<MethodCompiler>? ResolveCollectionCall(MethodInfo callee)
     {
         var cls = callee.DeclaringClass;
         bool isDict = IsDictionaryWrapperClass(cls);
         bool isArray = IsArrayWrapperClass(cls);
         if (!isDict && !isArray)
-            return false;
+            return null;
         int tag = isDict ? GdTag.Dictionary : GdTag.GodotArray;
 
         string HandleOf(StackEntry self) => $"(void*)((({cls.CppStructName}*){self.Expr})->f__handle)";
@@ -648,27 +654,27 @@ internal sealed class GodotCallIntrinsics : ICallIntrinsics
         switch (callee.Name)
         {
             case "get_Count" when ps.Length == 0:
-            {
-                var self = mc.Pop();
-                mc.Push(StackKind.I4, "int32_t", $"dn2cpp_godot_container_size({tag}, {HandleOf(self)})");
-                return true;
-            }
+                return mc =>
+                {
+                    var self = mc.Pop();
+                    mc.Push(StackKind.I4, "int32_t", $"dn2cpp_godot_container_size({tag}, {HandleOf(self)})");
+                };
             case "Clear" when ps.Length == 0:
-            {
-                var self = mc.Pop();
-                mc.Emit($"dn2cpp_godot_container_clear({tag}, {HandleOf(self)});");
-                return true;
-            }
+                return mc =>
+                {
+                    var self = mc.Pop();
+                    mc.Emit($"dn2cpp_godot_container_clear({tag}, {HandleOf(self)});");
+                };
             case "__Destroy" when ps.Length == 0:
-            {
-                // Finalizer bridge: destroy the wrapper's engine container value.
-                // Clear the field before destroying (the RefCounted.__Destroy
-                // pattern), so a re-entrant look never sees a dangling handle.
-                var self = mc.Pop();
-                string hf = $"((({cls.CppStructName}*){self.Expr})->f__handle)";
-                mc.Emit($"{{ void* _h = (void*){hf}; {hf} = 0; dn2cpp_godot_container_destroy({tag}, _h); }}");
-                return true;
-            }
+                return mc =>
+                {
+                    // Finalizer bridge: destroy the wrapper's engine container value.
+                    // Clear the field before destroying (the RefCounted.__Destroy
+                    // pattern), so a re-entrant look never sees a dangling handle.
+                    var self = mc.Pop();
+                    string hf = $"((({cls.CppStructName}*){self.Expr})->f__handle)";
+                    mc.Emit($"{{ void* _h = (void*){hf}; {hf} = 0; dn2cpp_godot_container_destroy({tag}, _h); }}");
+                };
         }
 
         if (isArray)
@@ -676,88 +682,88 @@ internal sealed class GodotCallIntrinsics : ICallIntrinsics
             switch (callee.Name)
             {
                 case "get_Item" when ps.Length == 1:
-                {
-                    var idx = mc.Pop();
-                    var self = mc.Pop();
-                    var elem = callee.Signature.ReturnType;
-                    if (elem.Class is { } ec && ec.FullName != "Godot.Variant" && IsGodotObjectFamily(ec))
+                    return mc =>
                     {
-                        // Engine-object element: the bridge extracts the handle and
-                        // (for RefCounted) transfers one engine reference to us.
-                        string h = mc.NewLocal("void*");
-                        mc.Emit($"{h} = dn2cpp_godot_array_get_object({HandleOf(self)}, (int64_t)({idx.Expr}));");
-                        EmitWrapEngineObject(mc, elem, h, callee);
-                        return true;
-                    }
-                    string pod = mc.NewLocal("Dn2CppGodotVariant");
-                    mc.Emit($"dn2cpp_godot_array_get({HandleOf(self)}, (int64_t)({idx.Expr}), &{pod});");
-                    PushPodAsValue(mc, callee, elem, pod);
-                    return true;
-                }
+                        var idx = mc.Pop();
+                        var self = mc.Pop();
+                        var elem = callee.Signature.ReturnType;
+                        if (elem.Class is { } ec && ec.FullName != "Godot.Variant" && IsGodotObjectFamily(ec))
+                        {
+                            // Engine-object element: the bridge extracts the handle and
+                            // (for RefCounted) transfers one engine reference to us.
+                            string h = mc.NewLocal("void*");
+                            mc.Emit($"{h} = dn2cpp_godot_array_get_object({HandleOf(self)}, (int64_t)({idx.Expr}));");
+                            EmitWrapEngineObject(mc, elem, h, callee);
+                            return;
+                        }
+                        string pod = mc.NewLocal("Dn2CppGodotVariant");
+                        mc.Emit($"dn2cpp_godot_array_get({HandleOf(self)}, (int64_t)({idx.Expr}), &{pod});");
+                        PushPodAsValue(mc, callee, elem, pod);
+                    };
                 case "set_Item" when ps.Length == 2:
-                {
-                    var val = mc.Pop();
-                    var idx = mc.Pop();
-                    var self = mc.Pop();
-                    string pod = EmitValueToPod(mc, callee, ps[1], val);
-                    mc.Emit($"dn2cpp_godot_array_set({HandleOf(self)}, (int64_t)({idx.Expr}), &{pod});");
-                    return true;
-                }
+                    return mc =>
+                    {
+                        var val = mc.Pop();
+                        var idx = mc.Pop();
+                        var self = mc.Pop();
+                        string pod = EmitValueToPod(mc, callee, ps[1], val);
+                        mc.Emit($"dn2cpp_godot_array_set({HandleOf(self)}, (int64_t)({idx.Expr}), &{pod});");
+                    };
                 case "Add" when ps.Length == 1:
-                {
-                    var val = mc.Pop();
-                    var self = mc.Pop();
-                    string pod = EmitValueToPod(mc, callee, ps[0], val);
-                    mc.Emit($"dn2cpp_godot_array_add({HandleOf(self)}, &{pod});");
-                    return true;
-                }
+                    return mc =>
+                    {
+                        var val = mc.Pop();
+                        var self = mc.Pop();
+                        string pod = EmitValueToPod(mc, callee, ps[0], val);
+                        mc.Emit($"dn2cpp_godot_array_add({HandleOf(self)}, &{pod});");
+                    };
             }
-            return false;
+            return null;
         }
 
         switch (callee.Name)
         {
             case "get_Item" when ps.Length == 1:
-            {
-                var key = mc.Pop();
-                var self = mc.Pop();
-                string kpod = EmitValueToPod(mc, callee, ps[0], key);
-                string vpod = mc.NewLocal("Dn2CppGodotVariant");
-                mc.Emit($"dn2cpp_godot_dict_get({HandleOf(self)}, &{kpod}, &{vpod});");
-                PushPodAsValue(mc, callee, callee.Signature.ReturnType, vpod);
-                return true;
-            }
+                return mc =>
+                {
+                    var key = mc.Pop();
+                    var self = mc.Pop();
+                    string kpod = EmitValueToPod(mc, callee, ps[0], key);
+                    string vpod = mc.NewLocal("Dn2CppGodotVariant");
+                    mc.Emit($"dn2cpp_godot_dict_get({HandleOf(self)}, &{kpod}, &{vpod});");
+                    PushPodAsValue(mc, callee, callee.Signature.ReturnType, vpod);
+                };
             case "set_Item" or "Add" when ps.Length == 2:
-            {
-                var val = mc.Pop();
-                var key = mc.Pop();
-                var self = mc.Pop();
-                string kpod = EmitValueToPod(mc, callee, ps[0], key);
-                string vpod = EmitValueToPod(mc, callee, ps[1], val);
-                mc.Emit($"dn2cpp_godot_dict_set({HandleOf(self)}, &{kpod}, &{vpod});");
-                return true;
-            }
+                return mc =>
+                {
+                    var val = mc.Pop();
+                    var key = mc.Pop();
+                    var self = mc.Pop();
+                    string kpod = EmitValueToPod(mc, callee, ps[0], key);
+                    string vpod = EmitValueToPod(mc, callee, ps[1], val);
+                    mc.Emit($"dn2cpp_godot_dict_set({HandleOf(self)}, &{kpod}, &{vpod});");
+                };
             case "ContainsKey" when ps.Length == 1:
-            {
-                var key = mc.Pop();
-                var self = mc.Pop();
-                string kpod = EmitValueToPod(mc, callee, ps[0], key);
-                mc.Push(StackKind.I4, "int32_t", $"dn2cpp_godot_dict_has({HandleOf(self)}, &{kpod})");
-                return true;
-            }
+                return mc =>
+                {
+                    var key = mc.Pop();
+                    var self = mc.Pop();
+                    string kpod = EmitValueToPod(mc, callee, ps[0], key);
+                    mc.Push(StackKind.I4, "int32_t", $"dn2cpp_godot_dict_has({HandleOf(self)}, &{kpod})");
+                };
             case "get_Keys" or "get_Values" when ps.Length == 0:
-            {
-                // keys()/values() hand back a fresh engine Array value the new
-                // wrapper owns.
-                string fn = callee.Name == "get_Keys" ? "dn2cpp_godot_dict_keys" : "dn2cpp_godot_dict_values";
-                var self = mc.Pop();
-                string h = mc.NewLocal("void*");
-                mc.Emit($"{h} = {fn}({HandleOf(self)});");
-                EmitWrapContainer(mc, callee.Signature.ReturnType, h, callee);
-                return true;
-            }
+                return mc =>
+                {
+                    // keys()/values() hand back a fresh engine Array value the new
+                    // wrapper owns.
+                    string fn = callee.Name == "get_Keys" ? "dn2cpp_godot_dict_keys" : "dn2cpp_godot_dict_values";
+                    var self = mc.Pop();
+                    string h = mc.NewLocal("void*");
+                    mc.Emit($"{h} = {fn}({HandleOf(self)});");
+                    EmitWrapContainer(mc, callee.Signature.ReturnType, h, callee);
+                };
         }
-        return false;
+        return null;
     }
 
     /// <summary>Pushes a decoded runtime Variant POD as the signature type
