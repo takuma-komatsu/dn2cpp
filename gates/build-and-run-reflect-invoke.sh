@@ -438,8 +438,8 @@ runtime_held_interface_prefix_asserts() {
         fi
 
         if reflection_full_profile; then
-            gate_output select "$out/runtime-held-full.$axis.stdout" "$out/runtime-held-prefix.$axis.stdout" --before '== runtime-held interface calls ==' --policy crlf
-            gate_output compare "$out/runtime-held-prefix.$axis.stdout" "$out/runtime-held-before.$axis.stdout"
+            gate_output select "$out/runtime-held-full.$axis.stdout" "$out/runtime-held-prefix.$axis.stdout" --before '== runtime-held interface calls ==' --policy crlf \
+                --compare-exact "$out/runtime-held-before.$axis.stdout"
         fi
         runtime_held_interface_asserts "$out/runtime-held-full.$axis.stdout"
     done
@@ -509,8 +509,8 @@ runtime_held_interface_diff_axes() {
                 else
                     gate_capture_ok "$out/handle-value-before.$axis" run_bounded "$out/RuntimeHeldInterfacesOnly$EXE_EXT" before-handle-value
                 fi
-                gate_output select "$out/runtime-held.raw.$axis.stdout" "$out/handle-value-prefix.$axis.stdout" --before '== handle-only DateTimeOffset callbacks ==' --policy crlf
-                gate_output compare "$out/handle-value-prefix.$axis.stdout" "$out/handle-value-before.$axis.stdout"
+                gate_output select "$out/runtime-held.raw.$axis.stdout" "$out/handle-value-prefix.$axis.stdout" --before '== handle-only DateTimeOffset callbacks ==' --policy crlf \
+                    --compare-exact "$out/handle-value-before.$axis.stdout"
             done
             if [ "$runtime_held_handle_value_only" = true ]; then
                 return
@@ -538,8 +538,8 @@ runtime_held_interface_diff_axes() {
                 else
                     gate_capture_ok "$out/handle-before.$axis" run_bounded "$out/RuntimeHeldInterfacesOnly$EXE_EXT" before-boxed-type-handle
                 fi
-                gate_output select "$out/runtime-held.raw.$axis.stdout" "$out/handle-prefix.$axis.stdout" --before '== boxed runtime type handle serialization ==' --policy crlf
-                gate_output compare "$out/handle-prefix.$axis.stdout" "$out/handle-before.$axis.stdout"
+                gate_output select "$out/runtime-held.raw.$axis.stdout" "$out/handle-prefix.$axis.stdout" --before '== boxed runtime type handle serialization ==' --policy crlf \
+                    --compare-exact "$out/handle-before.$axis.stdout"
             done
         fi
     }
@@ -681,8 +681,8 @@ gate_optional_argument_asserts() {
     native="$native_file.records"
     if reflection_full_profile; then
         DN2CPP_BEFORE_OPTIONAL_ARGUMENTS=1 gate_capture_ok "$out/before-optional-arguments" run_bounded "$out/ReflectInvoke$EXE_EXT"
-        gate_output select "$out/metadata-layout.stdout" "$out/optional-arguments-prefix.stdout" --before '== reflective optional arguments ==' --policy crlf
-        gate_output compare "$out/optional-arguments-prefix.stdout" "$out/before-optional-arguments.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/optional-arguments-prefix.stdout" --before '== reflective optional arguments ==' --policy crlf \
+            --compare-exact "$out/before-optional-arguments.stdout"
     fi
     reflection_assert_lines "$native_file" any \
         '== reflective optional arguments ==' 'missing aliases: True' 'missing address alias: True' \
@@ -704,8 +704,8 @@ gate_empty_string_clone_asserts() {
     native="$native_file.records"
     if reflection_full_profile; then
         DN2CPP_BEFORE_EMPTY_STRING_CLONE=1 gate_capture_ok "$out/before-empty-string-clone" run_bounded "$out/ReflectInvoke$EXE_EXT"
-        gate_output select "$out/metadata-layout.stdout" "$out/empty-string-clone-prefix.stdout" --before '== empty string clone identity ==' --policy crlf
-        gate_output compare "$out/empty-string-clone-prefix.stdout" "$out/before-empty-string-clone.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/empty-string-clone-prefix.stdout" --before '== empty string clone identity ==' --policy crlf \
+            --compare-exact "$out/before-empty-string-clone.stdout"
     fi
     reflection_assert_lines "$native_file" any \
         '== empty string clone identity ==' \
@@ -762,8 +762,8 @@ gate_opaque_object_virtual_asserts() {
                 gate_capture_ok "$out/opaque-object-virtual-prefix.$axis.raw" run_bounded "$out/ReflectInvoke$EXE_EXT" before-opaque-object-virtuals
             fi
 
-            gate_output select "$out/virtual-delegate-full.$axis.raw.stdout" "$out/opaque-object-virtual-old.$axis.stdout" --before '== opaque exception inherited Object virtuals ==' --policy crlf
-            gate_output compare "$out/opaque-object-virtual-old.$axis.stdout" "$out/opaque-object-virtual-prefix.$axis.raw.stdout"
+            gate_output select "$out/virtual-delegate-full.$axis.raw.stdout" "$out/opaque-object-virtual-old.$axis.stdout" --before '== opaque exception inherited Object virtuals ==' --policy crlf \
+                --compare-exact "$out/opaque-object-virtual-prefix.$axis.raw.stdout"
         fi
         reflection_assert_lines "$out/virtual-delegate-full.$axis.raw.stdout" 1 \
             '== opaque exception inherited Object virtuals ==' \
@@ -791,8 +791,8 @@ gate_runtime_delegate_method_asserts() {
                 gate_capture_ok "$out/runtime-delegate-prefix.$axis.raw" run_bounded "$out/ReflectInvoke$EXE_EXT" before-runtime-delegate-identities
             fi
 
-            gate_output select "$out/virtual-delegate-full.$axis.raw.stdout" "$out/runtime-delegate-old.$axis.stdout" --before '== runtime delegate method identities ==' --policy crlf
-            gate_output compare "$out/runtime-delegate-old.$axis.stdout" "$out/runtime-delegate-prefix.$axis.raw.stdout"
+            gate_output select "$out/virtual-delegate-full.$axis.raw.stdout" "$out/runtime-delegate-old.$axis.stdout" --before '== runtime delegate method identities ==' --policy crlf \
+                --compare-exact "$out/runtime-delegate-prefix.$axis.raw.stdout"
         fi
         reflection_assert_lines "$out/virtual-delegate-full.$axis.raw.stdout" 1 \
             '== runtime delegate method identities ==' 'runtime delegate method identities end'
@@ -825,8 +825,8 @@ gate_object_virtual_equality_asserts() {
                 gate_capture_ok "$out/object-virtual-equality-prefix.$axis.raw" run_bounded "$out/ReflectInvoke$EXE_EXT" before-object-virtual-equality
             fi
 
-            gate_output select "$out/virtual-delegate-full.$axis.raw.stdout" "$out/object-virtual-equality-old.$axis.stdout" --before '== Object virtual delegate equality ==' --policy crlf
-            gate_output compare "$out/object-virtual-equality-old.$axis.stdout" "$out/object-virtual-equality-prefix.$axis.raw.stdout"
+            gate_output select "$out/virtual-delegate-full.$axis.raw.stdout" "$out/object-virtual-equality-old.$axis.stdout" --before '== Object virtual delegate equality ==' --policy crlf \
+                --compare-exact "$out/object-virtual-equality-prefix.$axis.raw.stdout"
         fi
         reflection_assert_lines "$out/virtual-delegate-full.$axis.raw.stdout" 1 \
             '== Object virtual delegate equality ==' \
@@ -852,8 +852,8 @@ gate_inherited_object_virtual_equality_asserts() {
                 gate_capture_ok "$out/inherited-object-virtual-equality-prefix.$axis.raw" run_bounded "$out/ReflectInvoke$EXE_EXT" before-inherited-object-virtual-equality
             fi
 
-            gate_output select "$out/virtual-delegate-full.$axis.raw.stdout" "$out/inherited-object-virtual-equality-old.$axis.stdout" --before '== inherited Object virtual delegate equality ==' --policy crlf
-            gate_output compare "$out/inherited-object-virtual-equality-old.$axis.stdout" "$out/inherited-object-virtual-equality-prefix.$axis.raw.stdout"
+            gate_output select "$out/virtual-delegate-full.$axis.raw.stdout" "$out/inherited-object-virtual-equality-old.$axis.stdout" --before '== inherited Object virtual delegate equality ==' --policy crlf \
+                --compare-exact "$out/inherited-object-virtual-equality-prefix.$axis.raw.stdout"
         fi
         reflection_assert_lines "$out/virtual-delegate-full.$axis.raw.stdout" 1 \
             '== inherited Object virtual delegate equality ==' \
@@ -924,8 +924,8 @@ gate_extra_asserts() {
         generic_activator_before_file="$out/generic-activator-before.dotnet.stdout"
 
         generic_activator_prefix_file="${native_file}.before-generic-activator-constructor-messages"
-        gate_output select "$native_file" "$generic_activator_prefix_file" --before '== generic activator constructor messages ==' --policy crlf
-        gate_output compare "$generic_activator_prefix_file" "$generic_activator_before_file"
+        gate_output select "$native_file" "$generic_activator_prefix_file" --before '== generic activator constructor messages ==' --policy crlf \
+            --compare-exact "$generic_activator_before_file"
     fi
     reflection_assert_lines "$native_file" 1 \
         '== generic activator constructor messages ==' \
@@ -939,8 +939,8 @@ gate_extra_asserts() {
     singular_before_file="$out/singular-before.native.stdout"
 
     singular_prefix_file="${native_file}.before-singular-member-ignorecase"
-    gate_output select "$native_file" "$singular_prefix_file" --before '== singular member IgnoreCase ==' --policy crlf
-    gate_output compare "$singular_prefix_file" "$singular_before_file"
+    gate_output select "$native_file" "$singular_prefix_file" --before '== singular member IgnoreCase ==' --policy crlf \
+        --compare-exact "$singular_before_file"
     gate_capture_ok "$out/singular.native" run_bounded "$out/ReflectInvoke$EXE_EXT" singular-member-lookups
     singular_native_file="$out/singular.native.stdout"
 
@@ -993,24 +993,24 @@ gate_extra_asserts() {
         'default binder primitive widening end'
     if reflection_full_profile; then
         DN2CPP_BEFORE_REFLECTION_DISPATCH=1 gate_capture_ok "$out/before-reflection-dispatch" run_bounded "$out/ReflectInvoke$EXE_EXT"
-        gate_output select "$out/metadata-layout.stdout" "$out/reflection-dispatch-prefix.stdout" --before '== reflection dispatch extensions ==' --policy crlf
-        gate_output compare "$out/reflection-dispatch-prefix.stdout" "$out/before-reflection-dispatch.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/reflection-dispatch-prefix.stdout" --before '== reflection dispatch extensions ==' --policy crlf \
+            --compare-exact "$out/before-reflection-dispatch.stdout"
     fi
     reflection_assert_lines "$native_file" any \
         '== reflection dispatch extensions ==' '== dynamic invoke ==' \
         'dynamic invoke end' 'reflection dispatch extensions end'
     if reflection_full_profile; then
         DN2CPP_BEFORE_ATTRIBUTE_MINTED=1 gate_capture_ok "$out/before-attribute-minted" run_bounded "$out/ReflectInvoke$EXE_EXT"
-        gate_output select "$out/metadata-layout.stdout" "$out/attribute-minted-prefix.stdout" --before '== reflection route attribute-minted classes ==' --policy crlf
-        gate_output compare "$out/attribute-minted-prefix.stdout" "$out/before-attribute-minted.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/attribute-minted-prefix.stdout" --before '== reflection route attribute-minted classes ==' --policy crlf \
+            --compare-exact "$out/before-attribute-minted.stdout"
     fi
     reflection_assert_lines "$native_file" any \
         '== reflection route attribute-minted classes ==' \
         'AttrLevel9`1 rows=1 next=AttrRoot' 'reflection route attribute-minted classes end'
     if reflection_full_profile; then
         DN2CPP_BEFORE_TEMPLATE_ACCESSORS=1 gate_capture_ok "$out/before-template-accessors" run_bounded "$out/ReflectInvoke$EXE_EXT"
-        gate_output select "$out/metadata-layout.stdout" "$out/template-accessors-prefix.stdout" --before '== template accessor bindings ==' --policy crlf
-        gate_output compare "$out/template-accessors-prefix.stdout" "$out/before-template-accessors.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/template-accessors-prefix.stdout" --before '== template accessor bindings ==' --policy crlf \
+            --compare-exact "$out/before-template-accessors.stdout"
     fi
     reflection_assert_lines "$native_file" any \
         '== template accessor bindings ==' 'template Int32, static: static:Int32' \
@@ -1023,8 +1023,8 @@ gate_extra_asserts() {
         'template accessor bindings end'
     if reflection_full_profile; then
         DN2CPP_BEFORE_POINTER_RETURNS=1 gate_capture_ok "$out/before-pointer-returns" run_bounded "$out/ReflectInvoke$EXE_EXT"
-        gate_output select "$out/metadata-layout.stdout" "$out/pointer-returns-prefix.stdout" --before '== pointer returns ==' --policy crlf
-        gate_output compare "$out/pointer-returns-prefix.stdout" "$out/before-pointer-returns.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/pointer-returns-prefix.stdout" --before '== pointer returns ==' --policy crlf \
+            --compare-exact "$out/before-pointer-returns.stdout"
     fi
     reflection_assert_lines "$native_file" any \
         '== pointer returns ==' \
@@ -1046,8 +1046,8 @@ gate_extra_asserts() {
         || { echo "FAIL: the pointer box stores its type without the write barrier: $line" >&2; return 1; }
     if reflection_full_profile; then
         DN2CPP_BEFORE_DELEGATE_INVOKE_TARGETS=1 gate_capture_ok "$out/before-delegate-invoke-targets" run_bounded "$out/ReflectInvoke$EXE_EXT"
-        gate_output select "$out/metadata-layout.stdout" "$out/delegate-invoke-targets-prefix.stdout" --before '== delegate invoke targets ==' --policy crlf
-        gate_output compare "$out/delegate-invoke-targets-prefix.stdout" "$out/before-delegate-invoke-targets.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/delegate-invoke-targets-prefix.stdout" --before '== delegate invoke targets ==' --policy crlf \
+            --compare-exact "$out/before-delegate-invoke-targets.stdout"
     fi
     reflection_assert_lines "$native_file" any \
         '== delegate invoke targets ==' \
@@ -1059,8 +1059,8 @@ gate_extra_asserts() {
         'delegate invoke targets end'
     if reflection_full_profile; then
         DN2CPP_BEFORE_NULL_BOUND_CHAINS=1 gate_capture_ok "$out/before-null-bound-chains" run_bounded "$out/ReflectInvoke$EXE_EXT"
-        gate_output select "$out/metadata-layout.stdout" "$out/null-bound-chains-prefix.stdout" --before '== null-bound call chains ==' --policy crlf
-        gate_output compare "$out/null-bound-chains-prefix.stdout" "$out/before-null-bound-chains.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/null-bound-chains-prefix.stdout" --before '== null-bound call chains ==' --policy crlf \
+            --compare-exact "$out/before-null-bound-chains.stdout"
     fi
     reflection_assert_lines "$native_file" any \
         '== null-bound call chains ==' 'null-bound long chain: 42' \
@@ -1073,8 +1073,8 @@ gate_extra_asserts() {
         'null-bound call chains end'
     if reflection_full_profile; then
         DN2CPP_BEFORE_RENAMED_SLOT_BINDINGS=1 gate_capture_ok "$out/before-renamed-slot-bindings" run_bounded "$out/ReflectInvoke$EXE_EXT"
-        gate_output select "$out/metadata-layout.stdout" "$out/renamed-slot-bindings-prefix.stdout" --before '== reflection-bound delegates over a renamed override ==' --policy crlf
-        gate_output compare "$out/renamed-slot-bindings-prefix.stdout" "$out/before-renamed-slot-bindings.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/renamed-slot-bindings-prefix.stdout" --before '== reflection-bound delegates over a renamed override ==' --policy crlf \
+            --compare-exact "$out/before-renamed-slot-bindings.stdout"
     fi
     reflection_assert_lines "$native_file" any \
         '== reflection-bound delegates over a renamed override ==' \
@@ -1083,8 +1083,8 @@ gate_extra_asserts() {
         'reflection-bound delegates over a renamed override end'
     if reflection_full_profile; then
         DN2CPP_BEFORE_SETTLED_OBJECT_VIRTUAL=1 gate_capture_ok "$out/before-settled-object-virtual" run_bounded "$out/ReflectInvoke$EXE_EXT"
-        gate_output select "$out/metadata-layout.stdout" "$out/settled-object-virtual-prefix.stdout" --before '== settled Object virtual answers ==' --policy crlf
-        gate_output compare "$out/settled-object-virtual-prefix.stdout" "$out/before-settled-object-virtual.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/settled-object-virtual-prefix.stdout" --before '== settled Object virtual answers ==' --policy crlf \
+            --compare-exact "$out/before-settled-object-virtual.stdout"
     fi
     reflection_assert_lines "$native_file" any \
         '== settled Object virtual answers ==' \
@@ -1095,8 +1095,8 @@ gate_extra_asserts() {
         'settled Object virtual answers end'
     if reflection_full_profile; then
         DN2CPP_BEFORE_RENAMED_SLOT_FILLERS=1 gate_capture_ok "$out/before-renamed-slot-fillers" run_bounded "$out/ReflectInvoke$EXE_EXT"
-        gate_output select "$out/metadata-layout.stdout" "$out/renamed-slot-fillers-prefix.stdout" --before '== renamed slot fillers ==' --policy crlf
-        gate_output compare "$out/renamed-slot-fillers-prefix.stdout" "$out/before-renamed-slot-fillers.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/renamed-slot-fillers-prefix.stdout" --before '== renamed slot fillers ==' --policy crlf \
+            --compare-exact "$out/before-renamed-slot-fillers.stdout"
     fi
     reflection_assert_lines "$native_file" any \
         '== renamed slot fillers ==' \
@@ -1115,8 +1115,8 @@ gate_extra_asserts() {
         'renamed slot fillers end'
     if reflection_full_profile; then
         DN2CPP_BEFORE_DELEGATE_LISTS=1 gate_capture_ok "$out/before-delegate-lists" run_bounded "$out/ReflectInvoke$EXE_EXT"
-        gate_output select "$out/metadata-layout.stdout" "$out/delegate-lists-prefix.stdout" --before '== invocation list remove runs ==' --policy crlf
-        gate_output compare "$out/delegate-lists-prefix.stdout" "$out/before-delegate-lists.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/delegate-lists-prefix.stdout" --before '== invocation list remove runs ==' --policy crlf \
+            --compare-exact "$out/before-delegate-lists.stdout"
     fi
     reflection_assert_lines "$native_file" 1 \
         '== invocation list remove runs ==' 'invocation list remove runs end' \
@@ -1135,8 +1135,8 @@ gate_extra_asserts() {
         'recursive delegate declarations end'
     if reflection_full_profile; then
         DN2CPP_BEFORE_RECURSIVE_DELEGATE=1 gate_capture_ok "$out/before-recursive-delegate" run_bounded "$out/ReflectInvoke$EXE_EXT"
-        gate_output select "$out/metadata-layout.stdout" "$out/recursive-delegate-prefix.stdout" --before '== recursive delegate declarations ==' --policy crlf
-        gate_output compare "$out/recursive-delegate-prefix.stdout" "$out/before-recursive-delegate.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/recursive-delegate-prefix.stdout" --before '== recursive delegate declarations ==' --policy crlf \
+            --compare-exact "$out/before-recursive-delegate.stdout"
     fi
     reflection_assert_lines "$native_file" any \
         'metadata-layout-begin' \
@@ -1157,11 +1157,11 @@ gate_extra_asserts() {
         'activator-cold-generic=73'
     if reflection_full_profile; then
         DN2CPP_BEFORE_EXISTING_CONSTRUCTOR=1 gate_capture_ok "$out/before-existing-constructor" run_bounded "$out/ReflectInvoke$EXE_EXT"
-        gate_output select "$out/metadata-layout.stdout" "$out/existing-constructor-prefix.stdout" --before 'existing-constructor-begin' --policy crlf
-        gate_output compare "$out/existing-constructor-prefix.stdout" "$out/before-existing-constructor.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/existing-constructor-prefix.stdout" --before 'existing-constructor-begin' --policy crlf \
+            --compare-exact "$out/before-existing-constructor.stdout"
         DN2CPP_BEFORE_COLD_ACTIVATOR=1 gate_capture_ok "$out/before-cold-activator" run_bounded "$out/ReflectInvoke$EXE_EXT"
-        gate_output select "$out/metadata-layout.stdout" "$out/cold-activator-prefix.stdout" --before 'activator-cold-generic=73' --policy crlf
-        gate_output compare "$out/cold-activator-prefix.stdout" "$out/before-cold-activator.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/cold-activator-prefix.stdout" --before 'activator-cold-generic=73' --policy crlf \
+            --compare-exact "$out/before-cold-activator.stdout"
     fi
     reflection_assert_lines "$native_file" any \
         'delegate-method-shared=True/True' \
@@ -1224,17 +1224,17 @@ gate_extra_asserts() {
         'runtime-level-gvm-end'
     if reflection_full_profile; then
         DN2CPP_BEFORE_RUNTIME_LEVEL_GVM=1 gate_capture_ok "$out/before-runtime-level-gvm" run_bounded "$out/ReflectInvoke$EXE_EXT"
-        gate_output select "$out/metadata-layout.stdout" "$out/runtime-level-gvm-prefix.stdout" --before 'runtime-level-gvm-begin' --policy crlf
-        gate_output compare "$out/runtime-level-gvm-prefix.stdout" "$out/before-runtime-level-gvm.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/runtime-level-gvm-prefix.stdout" --before 'runtime-level-gvm-begin' --policy crlf \
+            --compare-exact "$out/before-runtime-level-gvm.stdout"
         DN2CPP_BEFORE_INTERFACE_REDECLARATION=1 gate_capture_ok "$out/before-interface-redeclaration" run_bounded "$out/ReflectInvoke$EXE_EXT"
-        gate_output select "$out/metadata-layout.stdout" "$out/interface-redeclaration-prefix.stdout" --before 'interface-redeclaration-begin' --policy crlf
-        gate_output compare "$out/interface-redeclaration-prefix.stdout" "$out/before-interface-redeclaration.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/interface-redeclaration-prefix.stdout" --before 'interface-redeclaration-begin' --policy crlf \
+            --compare-exact "$out/before-interface-redeclaration.stdout"
         DN2CPP_BEFORE_INTERFACE_SELECTION=1 gate_capture_ok "$out/before-interface-selection" run_bounded "$out/ReflectInvoke$EXE_EXT"
-        gate_output select "$out/metadata-layout.stdout" "$out/interface-selection-prefix.stdout" --before 'delegate-method-interface-begin' --policy crlf
-        gate_output compare "$out/interface-selection-prefix.stdout" "$out/before-interface-selection.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/interface-selection-prefix.stdout" --before 'delegate-method-interface-begin' --policy crlf \
+            --compare-exact "$out/before-interface-selection.stdout"
         DN2CPP_BEFORE_DELEGATE_METHOD=1 gate_capture_ok "$out/before-delegate-method" run_bounded "$out/ReflectInvoke$EXE_EXT"
-        gate_output select "$out/metadata-layout.stdout" "$out/delegate-method-prefix.stdout" --before 'delegate-method-begin' --policy crlf
-        gate_output compare "$out/delegate-method-prefix.stdout" "$out/before-delegate-method.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/delegate-method-prefix.stdout" --before 'delegate-method-begin' --policy crlf \
+            --compare-exact "$out/before-delegate-method.stdout"
     fi
     reflection_assert_lines "$native_file" any \
         'ldftn-local-direct=12/Add' \
@@ -1253,8 +1253,8 @@ gate_extra_asserts() {
         'ldftn-local-end'
     if reflection_full_profile; then
         DN2CPP_BEFORE_TYPEDEF_MEMBERREF=1 gate_capture_ok "$out/before-typedef-memberref" reflection_oracle "$_CG_APP"
-        gate_output select "$out/metadata-layout.stdout" "$out/typedef-memberref-prefix.stdout" --before '== same-module TypeDef MemberRefs ==' --policy crlf
-        gate_output compare "$out/typedef-memberref-prefix.stdout" "$out/before-typedef-memberref.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/typedef-memberref-prefix.stdout" --before '== same-module TypeDef MemberRefs ==' --policy crlf \
+            --compare-exact "$out/before-typedef-memberref.stdout"
     fi
     reflection_assert_lines "$native_file" any \
         '== same-module TypeDef MemberRefs ==' \
@@ -1263,8 +1263,8 @@ gate_extra_asserts() {
         'same-module TypeDef MemberRefs end'
     if reflection_full_profile; then
         DN2CPP_BEFORE_ORDINARY_IL_INTERFACE=1 gate_capture_ok "$out/before-ordinary-interface-il" reflection_oracle "$_CG_APP"
-        gate_output select "$out/metadata-layout.stdout" "$out/ordinary-interface-il-prefix.stdout" --before '== ordinary interface and ValueType IL ==' --policy crlf
-        gate_output compare "$out/ordinary-interface-il-prefix.stdout" "$out/before-ordinary-interface-il.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/ordinary-interface-il-prefix.stdout" --before '== ordinary interface and ValueType IL ==' --policy crlf \
+            --compare-exact "$out/before-ordinary-interface-il.stdout"
     fi
     reflection_assert_lines "$native_file" any \
         '== ordinary interface and ValueType IL ==' \
@@ -1278,8 +1278,8 @@ gate_extra_asserts() {
         'ordinary interface and ValueType IL end'
     if reflection_full_profile; then
         DN2CPP_BEFORE_OBJECT_METHODIMPL=1 gate_capture_ok "$out/before-object-methodimpl" reflection_oracle "$_CG_APP"
-        gate_output select "$out/metadata-layout.stdout" "$out/object-methodimpl-prefix.stdout" --before '== Object slots with MethodImpl bodies ==' --policy crlf
-        gate_output compare "$out/object-methodimpl-prefix.stdout" "$out/before-object-methodimpl.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/object-methodimpl-prefix.stdout" --before '== Object slots with MethodImpl bodies ==' --policy crlf \
+            --compare-exact "$out/before-object-methodimpl.stdout"
     fi
     reflection_assert_lines "$native_file" any \
         '== Object slots with MethodImpl bodies ==' \
@@ -1313,8 +1313,8 @@ gate_extra_asserts() {
     fi
     if reflection_full_profile; then
         DN2CPP_BEFORE_LDFTN_LOCAL=1 gate_capture_ok "$out/before-ldftn-local" run_bounded "$out/ReflectInvoke$EXE_EXT"
-        gate_output select "$out/metadata-layout.stdout" "$out/ldftn-local-prefix.stdout" --before 'ldftn-local-begin' --policy crlf
-        gate_output compare "$out/ldftn-local-prefix.stdout" "$out/before-ldftn-local.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/ldftn-local-prefix.stdout" --before 'ldftn-local-begin' --policy crlf \
+            --compare-exact "$out/before-ldftn-local.stdout"
     fi
     reflection_assert_lines "$native_file" any \
         '== reflection invoke validation ==' \
@@ -1327,8 +1327,8 @@ gate_extra_asserts() {
         'number from long: ArgumentException'
     if reflection_full_profile; then
         DN2CPP_BEFORE_INVOKE_VALIDATION=1 gate_capture_ok "$out/before-invoke-validation" run_bounded "$out/ReflectInvoke$EXE_EXT"
-        gate_output select "$out/metadata-layout.stdout" "$out/invoke-validation-prefix.stdout" --before '== reflection invoke validation ==' --policy crlf
-        gate_output compare "$out/invoke-validation-prefix.stdout" "$out/before-invoke-validation.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/invoke-validation-prefix.stdout" --before '== reflection invoke validation ==' --policy crlf \
+            --compare-exact "$out/before-invoke-validation.stdout"
     fi
     reflection_assert_lines "$native_file" any \
         '== runtime handle relations ==' \
@@ -1346,16 +1346,16 @@ gate_extra_asserts() {
     done
     if reflection_full_profile; then
         DN2CPP_BEFORE_RUNTIME_HANDLE_RELATIONS=1 gate_capture_ok "$out/before-runtime-handle-relations" run_bounded "$out/ReflectInvoke$EXE_EXT"
-        gate_output select "$out/metadata-layout.stdout" "$out/runtime-handle-relations-prefix.stdout" --before '== runtime handle relations ==' --policy crlf
-        gate_output compare "$out/runtime-handle-relations-prefix.stdout" "$out/before-runtime-handle-relations.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/runtime-handle-relations-prefix.stdout" --before '== runtime handle relations ==' --policy crlf \
+            --compare-exact "$out/before-runtime-handle-relations.stdout"
     fi
     gate_empty_string_clone_asserts "$out"
 
     if reflection_full_profile; then
         gate_capture_ok "$out/origin-before.dotnet" reflection_oracle "$_CG_APP" before-delegate-origin-boundaries
         gate_capture_ok "$out/origin-before.native" run_bounded "$out/ReflectInvoke$EXE_EXT" before-delegate-origin-boundaries
-        gate_output select "$out/metadata-layout.stdout" "$out/origin-prefix.stdout" --before '== delegate origin boundaries ==' --policy crlf
-        gate_output compare "$out/origin-prefix.stdout" "$out/origin-before.dotnet.stdout"
+        gate_output select "$out/metadata-layout.stdout" "$out/origin-prefix.stdout" --before '== delegate origin boundaries ==' --policy crlf \
+            --compare-exact "$out/origin-before.dotnet.stdout"
         gate_output compare "$out/origin-prefix.stdout" "$out/origin-before.native.stdout"
     fi
     reflection_assert_lines "$native_file" any \
@@ -1448,8 +1448,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/formal-method-parameters-prefix.$axis.stdout" --before '== formal method parameters ==' --policy crlf
-            gate_output compare "$out/formal-method-parameters-prefix.$axis.stdout" "$out/formal-method-parameters-before.$axis.stdout"
+            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/formal-method-parameters-prefix.$axis.stdout" --before '== formal method parameters ==' --policy crlf \
+                --compare-exact "$out/formal-method-parameters-before.$axis.stdout"
         fi
     done
     reflection_assert_lines "$native_file" any \
@@ -1492,8 +1492,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/mixed-generic-definitions-prefix.$axis.stdout" --before '== mixed generic method definitions ==' --policy crlf
-            gate_output compare "$out/mixed-generic-definitions-prefix.$axis.stdout" "$out/mixed-generic-definitions-before.$axis.stdout"
+            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/mixed-generic-definitions-prefix.$axis.stdout" --before '== mixed generic method definitions ==' --policy crlf \
+                --compare-exact "$out/mixed-generic-definitions-before.$axis.stdout"
         fi
     done
     reflection_assert_lines "$native_file" any \
@@ -1576,8 +1576,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/formal-reflected-owners-prefix.$axis.stdout" --before '== formal parameter reflected owners ==' --policy crlf
-            gate_output compare "$out/formal-reflected-owners-prefix.$axis.stdout" "$out/formal-reflected-owners-before.$axis.stdout"
+            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/formal-reflected-owners-prefix.$axis.stdout" --before '== formal parameter reflected owners ==' --policy crlf \
+                --compare-exact "$out/formal-reflected-owners-before.$axis.stdout"
         fi
     done
     reflection_assert_lines "$native_file" any \
@@ -1597,8 +1597,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/formal-classification-prefix.$axis.stdout" --before '== formal method parameter classification ==' --policy crlf
-            gate_output compare "$out/formal-classification-prefix.$axis.stdout" "$out/formal-classification-before.$axis.stdout"
+            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/formal-classification-prefix.$axis.stdout" --before '== formal method parameter classification ==' --policy crlf \
+                --compare-exact "$out/formal-classification-before.$axis.stdout"
         fi
     done
     reflection_assert_lines "$native_file" any \
@@ -1622,8 +1622,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/metadata-formal-attributes-prefix.$axis.stdout" --before '== metadata formal parameter attributes ==' --policy crlf
-            gate_output compare "$out/metadata-formal-attributes-prefix.$axis.stdout" "$out/metadata-formal-attributes-before.$axis.stdout"
+            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/metadata-formal-attributes-prefix.$axis.stdout" --before '== metadata formal parameter attributes ==' --policy crlf \
+                --compare-exact "$out/metadata-formal-attributes-before.$axis.stdout"
         fi
     done
     reflection_assert_lines "$native_file" any \
@@ -1645,8 +1645,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/formal-member-types-prefix.$axis.stdout" --before '== formal parameter member types ==' --policy crlf
-            gate_output compare "$out/formal-member-types-prefix.$axis.stdout" "$out/formal-member-types-before.$axis.stdout"
+            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/formal-member-types-prefix.$axis.stdout" --before '== formal parameter member types ==' --policy crlf \
+                --compare-exact "$out/formal-member-types-before.$axis.stdout"
         fi
     done
     reflection_assert_lines "$native_file" any \
@@ -1666,8 +1666,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/definition-signature-closure-prefix.$axis.stdout" --before '== definition signature closure ==' --policy crlf
-            gate_output compare "$out/definition-signature-closure-prefix.$axis.stdout" "$out/definition-signature-closure-before.$axis.stdout"
+            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/definition-signature-closure-prefix.$axis.stdout" --before '== definition signature closure ==' --policy crlf \
+                --compare-exact "$out/definition-signature-closure-before.$axis.stdout"
         fi
     done
     reflection_assert_lines "$native_file" any \
@@ -1694,8 +1694,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/delegate-name-prefix.$axis.stdout" --before '== delegate method name bindings ==' --policy crlf
-            gate_output compare "$out/delegate-name-prefix.$axis.stdout" "$out/delegate-name-before.$axis.stdout"
+            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/delegate-name-prefix.$axis.stdout" --before '== delegate method name bindings ==' --policy crlf \
+                --compare-exact "$out/delegate-name-before.$axis.stdout"
         fi
     done
     reflection_assert_lines "$native_file" any \
@@ -1707,8 +1707,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/delegate-signature-prefix.$axis.stdout" --before '== delegate signature compatibility ==' --policy crlf
-            gate_output compare "$out/delegate-signature-prefix.$axis.stdout" "$out/delegate-signature-before.$axis.stdout"
+            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/delegate-signature-prefix.$axis.stdout" --before '== delegate signature compatibility ==' --policy crlf \
+                --compare-exact "$out/delegate-signature-before.$axis.stdout"
         fi
     done
     reflection_assert_lines "$native_file" any \
@@ -1737,8 +1737,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/function-pointer-invoke-prefix.$axis.stdout" --before '== runtime function pointer invocation descriptors ==' --policy crlf
-            gate_output compare "$out/function-pointer-invoke-prefix.$axis.stdout" "$out/function-pointer-invoke-before.$axis.stdout"
+            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/function-pointer-invoke-prefix.$axis.stdout" --before '== runtime function pointer invocation descriptors ==' --policy crlf \
+                --compare-exact "$out/function-pointer-invoke-before.$axis.stdout"
         fi
     done
     reflection_assert_lines "$native_file" any \
@@ -1754,8 +1754,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/unsupported-referent-prefix.$axis.stdout" --before '== unsupported referent delegate signatures ==' --policy crlf
-            gate_output compare "$out/unsupported-referent-prefix.$axis.stdout" "$out/unsupported-referent-before.$axis.stdout"
+            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/unsupported-referent-prefix.$axis.stdout" --before '== unsupported referent delegate signatures ==' --policy crlf \
+                --compare-exact "$out/unsupported-referent-before.$axis.stdout"
         fi
     done
     reflection_assert_lines "$native_file" any \
@@ -1772,8 +1772,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/ordinary-template-prefix.$axis.stdout" --before '== ordinary runtime delegate signature controls ==' --policy crlf
-            gate_output compare "$out/ordinary-template-prefix.$axis.stdout" "$out/ordinary-template-before.$axis.stdout"
+            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/ordinary-template-prefix.$axis.stdout" --before '== ordinary runtime delegate signature controls ==' --policy crlf \
+                --compare-exact "$out/ordinary-template-before.$axis.stdout"
         fi
     done
     reflection_assert_lines "$native_file" any \
@@ -1791,8 +1791,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/ordinary-overload-prefix.$axis.stdout" --before '== ordinary runtime overload selection ==' --policy crlf
-            gate_output compare "$out/ordinary-overload-prefix.$axis.stdout" "$out/ordinary-overload-before.$axis.stdout"
+            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/ordinary-overload-prefix.$axis.stdout" --before '== ordinary runtime overload selection ==' --policy crlf \
+                --compare-exact "$out/ordinary-overload-before.$axis.stdout"
         fi
     done
     reflection_assert_lines "$native_file" any \
@@ -1813,8 +1813,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/shape-overload-prefix.$axis.stdout" --before '== structured runtime overload selection ==' --policy crlf
-            gate_output compare "$out/shape-overload-prefix.$axis.stdout" "$out/shape-overload-before.$axis.stdout"
+            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/shape-overload-prefix.$axis.stdout" --before '== structured runtime overload selection ==' --policy crlf \
+                --compare-exact "$out/shape-overload-before.$axis.stdout"
         fi
     done
     reflection_assert_lines "$native_file" any \
@@ -1828,8 +1828,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/leaf-overload-prefix.$axis.stdout" --before '== function leaf overload selection ==' --policy crlf
-            gate_output compare "$out/leaf-overload-prefix.$axis.stdout" "$out/leaf-overload-before.$axis.stdout"
+            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/leaf-overload-prefix.$axis.stdout" --before '== function leaf overload selection ==' --policy crlf \
+                --compare-exact "$out/leaf-overload-before.$axis.stdout"
         fi
     done
     reflection_assert_lines "$native_file" any \
@@ -1844,8 +1844,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/identity-overload-prefix.$axis.stdout" --before '== omitted identity overload selection ==' --policy crlf
-            gate_output compare "$out/identity-overload-prefix.$axis.stdout" "$out/identity-overload-before.$axis.stdout"
+            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/identity-overload-prefix.$axis.stdout" --before '== omitted identity overload selection ==' --policy crlf \
+                --compare-exact "$out/identity-overload-before.$axis.stdout"
         fi
     done
     reflection_assert_lines "$native_file" any \
@@ -1859,8 +1859,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/runtime-argument-prefix.$axis.stdout" --before '== runtime type argument overload selection ==' --policy crlf
-            gate_output compare "$out/runtime-argument-prefix.$axis.stdout" "$out/runtime-argument-before.$axis.stdout"
+            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/runtime-argument-prefix.$axis.stdout" --before '== runtime type argument overload selection ==' --policy crlf \
+                --compare-exact "$out/runtime-argument-before.$axis.stdout"
         fi
     done
     reflection_assert_lines "$native_file" any \
@@ -1874,8 +1874,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/family-type-prefix.$axis.stdout" --before '== generic family and runtime type overload selection ==' --policy crlf
-            gate_output compare "$out/family-type-prefix.$axis.stdout" "$out/family-type-before.$axis.stdout"
+            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/family-type-prefix.$axis.stdout" --before '== generic family and runtime type overload selection ==' --policy crlf \
+                --compare-exact "$out/family-type-before.$axis.stdout"
         fi
     done
     reflection_assert_lines "$native_file" any \
@@ -1891,8 +1891,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/enum-signature-prefix.$axis.stdout" --before '== delegate enum signature compatibility ==' --policy crlf
-            gate_output compare "$out/enum-signature-prefix.$axis.stdout" "$out/enum-signature-before.$axis.stdout"
+            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/enum-signature-prefix.$axis.stdout" --before '== delegate enum signature compatibility ==' --policy crlf \
+                --compare-exact "$out/enum-signature-before.$axis.stdout"
         fi
     done
     reflection_assert_lines "$native_file" any \
@@ -1935,8 +1935,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/intrinsic-pointer-prefix.$axis.stdout" --before '== intrinsic pointer identity actual ==' --policy crlf
-            gate_output compare "$out/intrinsic-pointer-prefix.$axis.stdout" "$out/intrinsic-pointer-before.$axis.stdout"
+            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/intrinsic-pointer-prefix.$axis.stdout" --before '== intrinsic pointer identity actual ==' --policy crlf \
+                --compare-exact "$out/intrinsic-pointer-before.$axis.stdout"
         fi
         reflection_assert_lines "$out/generic-method-definitions.$axis.stdout" 1 \
             '== intrinsic pointer identity actual ==' 'intrinsic pointer identity actual end' \
@@ -1968,8 +1968,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/intrinsic-pointer-overload-prefix.$axis.stdout" --before '== intrinsic pointer overload identity ==' --policy crlf
-            gate_output compare "$out/intrinsic-pointer-overload-prefix.$axis.stdout" "$out/intrinsic-pointer-overload-before.$axis.stdout"
+            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/intrinsic-pointer-overload-prefix.$axis.stdout" --before '== intrinsic pointer overload identity ==' --policy crlf \
+                --compare-exact "$out/intrinsic-pointer-overload-before.$axis.stdout"
         fi
         reflection_assert_lines "$out/generic-method-definitions.$axis.stdout" 1 \
             '== intrinsic pointer overload identity ==' 'intrinsic pointer overload identity end' \
@@ -1982,8 +1982,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/intrinsic-pointer-family-prefix.$axis.stdout" --before '== intrinsic pointer family identity ==' --policy crlf
-            gate_output compare "$out/intrinsic-pointer-family-prefix.$axis.stdout" "$out/intrinsic-pointer-family-before.$axis.stdout"
+            gate_output select "$out/generic-method-definitions.$axis.stdout" "$out/intrinsic-pointer-family-prefix.$axis.stdout" --before '== intrinsic pointer family identity ==' --policy crlf \
+                --compare-exact "$out/intrinsic-pointer-family-before.$axis.stdout"
         fi
         reflection_assert_lines "$out/generic-method-definitions.$axis.stdout" 1 \
             '== intrinsic pointer family identity ==' 'intrinsic pointer family identity end' \
@@ -2100,8 +2100,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/delegate-signature-boundary.$axis.stdout" "$out/ordinary-template-boundary-prefix.$axis.stdout" --before '== ordinary runtime delegate signature boundaries ==' --policy crlf
-            gate_output compare "$out/ordinary-template-boundary-prefix.$axis.stdout" "$out/ordinary-template-boundary-before.$axis.stdout"
+            gate_output select "$out/delegate-signature-boundary.$axis.stdout" "$out/ordinary-template-boundary-prefix.$axis.stdout" --before '== ordinary runtime delegate signature boundaries ==' --policy crlf \
+                --compare-exact "$out/ordinary-template-boundary-before.$axis.stdout"
         fi
     done
     if reflection_full_profile; then
@@ -2110,8 +2110,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/delegate-signature-boundary.$axis.stdout" "$out/ordinary-overload-boundary-prefix.$axis.stdout" --before '== unresolved ordinary overload selection ==' --policy crlf
-            gate_output compare "$out/ordinary-overload-boundary-prefix.$axis.stdout" "$out/ordinary-overload-boundary-before.$axis.stdout"
+            gate_output select "$out/delegate-signature-boundary.$axis.stdout" "$out/ordinary-overload-boundary-prefix.$axis.stdout" --before '== unresolved ordinary overload selection ==' --policy crlf \
+                --compare-exact "$out/ordinary-overload-boundary-before.$axis.stdout"
         fi
         boundary_file="$out/delegate-signature-boundary.$axis.stdout"
         gate_output view "$boundary_file" "$boundary_file.records" --policy crlf
@@ -2135,8 +2135,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/delegate-signature-boundary.$axis.stdout" "$out/shape-overload-boundary-prefix.$axis.stdout" --before '== unresolved structured overload selection ==' --policy crlf
-            gate_output compare "$out/shape-overload-boundary-prefix.$axis.stdout" "$out/shape-overload-boundary-before.$axis.stdout"
+            gate_output select "$out/delegate-signature-boundary.$axis.stdout" "$out/shape-overload-boundary-prefix.$axis.stdout" --before '== unresolved structured overload selection ==' --policy crlf \
+                --compare-exact "$out/shape-overload-boundary-before.$axis.stdout"
         fi
         boundary_file="$out/delegate-signature-boundary.$axis.stdout"
         gate_output view "$boundary_file" "$boundary_file.records" --policy crlf
@@ -2155,8 +2155,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/delegate-signature-boundary.$axis.stdout" "$out/leaf-overload-boundary-prefix.$axis.stdout" --before '== unresolved function leaf overload selection ==' --policy crlf
-            gate_output compare "$out/leaf-overload-boundary-prefix.$axis.stdout" "$out/leaf-overload-boundary-before.$axis.stdout"
+            gate_output select "$out/delegate-signature-boundary.$axis.stdout" "$out/leaf-overload-boundary-prefix.$axis.stdout" --before '== unresolved function leaf overload selection ==' --policy crlf \
+                --compare-exact "$out/leaf-overload-boundary-before.$axis.stdout"
         fi
         boundary_file="$out/delegate-signature-boundary.$axis.stdout"
         gate_output view "$boundary_file" "$boundary_file.records" --policy crlf
@@ -2175,8 +2175,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/delegate-signature-boundary.$axis.stdout" "$out/identity-overload-boundary-prefix.$axis.stdout" --before '== unresolved omitted identity overload selection ==' --policy crlf
-            gate_output compare "$out/identity-overload-boundary-prefix.$axis.stdout" "$out/identity-overload-boundary-before.$axis.stdout"
+            gate_output select "$out/delegate-signature-boundary.$axis.stdout" "$out/identity-overload-boundary-prefix.$axis.stdout" --before '== unresolved omitted identity overload selection ==' --policy crlf \
+                --compare-exact "$out/identity-overload-boundary-before.$axis.stdout"
         fi
         boundary_file="$out/delegate-signature-boundary.$axis.stdout"
         gate_output view "$boundary_file" "$boundary_file.records" --policy crlf
@@ -2197,8 +2197,8 @@ gate_extra_asserts() {
     fi
     for axis in dotnet native; do
         if reflection_full_profile; then
-            gate_output select "$out/delegate-signature-boundary.$axis.stdout" "$out/runtime-argument-boundary-prefix.$axis.stdout" --before '== matching runtime generic identity boundaries ==' --policy crlf
-            gate_output compare "$out/runtime-argument-boundary-prefix.$axis.stdout" "$out/runtime-argument-boundary-before.$axis.stdout"
+            gate_output select "$out/delegate-signature-boundary.$axis.stdout" "$out/runtime-argument-boundary-prefix.$axis.stdout" --before '== matching runtime generic identity boundaries ==' --policy crlf \
+                --compare-exact "$out/runtime-argument-boundary-before.$axis.stdout"
         fi
         boundary_file="$out/delegate-signature-boundary.$axis.stdout"
         gate_output view "$boundary_file" "$boundary_file.records" --policy crlf
@@ -2304,8 +2304,8 @@ for axis in native dotnet; do
     else
         gate_capture_ok "$_CG_OUT/private-accessors-before.$axis" reflection_oracle "$_CG_APP" before-inherited-private-accessors
     fi
-    gate_output select "$_CG_OUT/gate.$axis.stdout" "$_CG_OUT/private-accessors-prefix.$axis.stdout" --before '== inherited private property accessors ==' --policy crlf
-    gate_output compare "$_CG_OUT/private-accessors-prefix.$axis.stdout" "$_CG_OUT/private-accessors-before.$axis.stdout"
+    gate_output select "$_CG_OUT/gate.$axis.stdout" "$_CG_OUT/private-accessors-prefix.$axis.stdout" --before '== inherited private property accessors ==' --policy crlf \
+        --compare-exact "$_CG_OUT/private-accessors-before.$axis.stdout"
     reflection_assert_lines "$_CG_OUT/gate.$axis.stdout" 1 \
         '== inherited private property accessors ==' \
         'inherited setter capabilities=True/False methods=True/False' \
@@ -2322,8 +2322,8 @@ for axis in native dotnet; do
     else
         gate_capture_ok "$_CG_OUT/return-attributes-before.$axis" reflection_oracle "$_CG_APP" before-return-parameter-attributes
     fi
-    gate_output select "$_CG_OUT/gate.$axis.stdout" "$_CG_OUT/return-attributes-prefix.$axis.stdout" --before '== return parameter attributes ==' --policy crlf
-    gate_output compare "$_CG_OUT/return-attributes-prefix.$axis.stdout" "$_CG_OUT/return-attributes-before.$axis.stdout"
+    gate_output select "$_CG_OUT/gate.$axis.stdout" "$_CG_OUT/return-attributes-prefix.$axis.stdout" --before '== return parameter attributes ==' --policy crlf \
+        --compare-exact "$_CG_OUT/return-attributes-before.$axis.stdout"
     gate_output byte-witness "$_CG_OUT/gate.$axis.stdout" --count 1 --policy crlf \
         '== return parameter attributes ==' 'return parameter attributes end' \
         'return native data=True/2' 'return packed data=True/1/T' \
@@ -2352,8 +2352,8 @@ for axis in native dotnet; do
         gate_capture_ok "$_CG_OUT/public-type-before.$axis" reflection_oracle "$_CG_APP" before-public-type-predicates
     fi
     gate_output select "$_CG_OUT/gate.$axis.stdout" "$_CG_OUT/public-type-prefix.$axis.stdout" \
-        --before '== public type predicates ==' --policy crlf
-    gate_output compare "$_CG_OUT/public-type-prefix.$axis.stdout" "$_CG_OUT/public-type-before.$axis.stdout"
+        --before '== public type predicates ==' --policy crlf \
+        --compare-exact "$_CG_OUT/public-type-before.$axis.stdout"
     gate_output byte-witness "$_CG_OUT/gate.$axis.stdout" '== public type predicates ==' \
         'type predicates Int32=True/False/False' 'type predicates List`1=True/False/False' \
         'type predicates List`1=False/False/False' 'type predicates Int32[]=False/False/False' \
@@ -2377,11 +2377,11 @@ for axis in native dotnet; do
             invoke-member-boundaries OnlyDynamic
     fi
     gate_output select "$_CG_OUT/gate.$axis.stdout" "$_CG_OUT/invoke-member-prefix.$axis.stdout" \
-        --before '== Type.InvokeMember ==' --policy crlf
-    gate_output compare "$_CG_OUT/invoke-member-prefix.$axis.stdout" "$_CG_OUT/invoke-member-before.$axis.stdout"
+        --before '== Type.InvokeMember ==' --policy crlf \
+        --compare-exact "$_CG_OUT/invoke-member-before.$axis.stdout"
     gate_output select "$_CG_OUT/gate.$axis.stdout" "$_CG_OUT/activator-static-prefix.$axis.stdout" \
-        --before '== Activator static constructor lookup ==' --policy crlf
-    gate_output compare "$_CG_OUT/activator-static-prefix.$axis.stdout" "$_CG_OUT/activator-static-before.$axis.stdout"
+        --before '== Activator static constructor lookup ==' --policy crlf \
+        --compare-exact "$_CG_OUT/activator-static-before.$axis.stdout"
     gate_output select "$_CG_OUT/activator-static-prefix.$axis.stdout" "$_CG_OUT/activator-visibility.$axis.stdout" \
         --from 'public default, nonpublic flags => threw MissingMethodException' \
         --through 'private default, nonpublic flags => R(private)' --policy crlf
@@ -2482,8 +2482,8 @@ for axis in native dotnet; do
         gate_capture_ok "$_CG_OUT/constructor-arguments-before.$axis" reflection_oracle "$_CG_APP" before-constructor-arguments
     fi
     gate_output select "$_CG_OUT/gate.$axis.stdout" "$_CG_OUT/type-initializers-prefix.$axis.stdout" \
-        --before '== declared static constructors ==' --policy crlf
-    gate_output compare "$_CG_OUT/type-initializers-prefix.$axis.stdout" "$_CG_OUT/type-initializers-before.$axis.stdout"
+        --before '== declared static constructors ==' --policy crlf \
+        --compare-exact "$_CG_OUT/type-initializers-before.$axis.stdout"
     gate_output byte-witness "$_CG_OUT/gate.$axis.stdout" --count 1 --policy crlf \
         'ordinary initializer=.cctor/.cctor rows=1/1/1' 'ordinary flags=Constructor/False/True/True' \
         'ordinary allocating=MemberAccessException/0' 'ordinary target=null/1' 'ordinary repeat=null/1' \
@@ -2492,8 +2492,8 @@ for axis in native dotnet; do
         'derived initializer=-/- rows=0/0/0' 'metadata-only initializer=.cctor/11' 'static initializer activation=True' \
         'interface allocating=MemberAccessException/Cannot create an instance of ActivatorSubset.Program+IInitialized because it is an interface.'
     gate_output select "$_CG_OUT/gate.$axis.stdout" "$_CG_OUT/constructor-arguments-prefix.$axis.stdout" \
-        --before '== constructor argument binding ==' --policy crlf
-    gate_output compare "$_CG_OUT/constructor-arguments-prefix.$axis.stdout" "$_CG_OUT/constructor-arguments-before.$axis.stdout"
+        --before '== constructor argument binding ==' --policy crlf \
+        --compare-exact "$_CG_OUT/constructor-arguments-before.$axis.stdout"
     gate_output byte-witness "$_CG_OUT/gate.$axis.stdout" --count 1 --policy crlf \
         'optional with initializer=17/19' 'optional without flag=MissingMethodException' 'InvokeMember optional=5/19' \
         'empty params=0:' 'params without CreateInstance=MissingMethodException' 'expanded params=2:4,6' \
@@ -2586,8 +2586,8 @@ for byref_mode in overwrite overwrite-int64 copy; do
     byref_dotnet_file="$byref_dir/dotnet.stdout"
 
     gate_output witness "$byref_dotnet_file" 'ldftn-local-direct=2/Subtract' --count any --policy crlf
-    gate_output select "$byref_dir/dotnet.stdout" "$byref_dir/dotnet-prefix.stdout" --before 'ldftn-local-begin' --policy crlf
-    gate_output compare "$byref_dir/dotnet-prefix.stdout" "$invalid_out/byref-prefix.stdout"
+    gate_output select "$byref_dir/dotnet.stdout" "$byref_dir/dotnet-prefix.stdout" --before 'ldftn-local-begin' --policy crlf \
+        --compare-exact "$invalid_out/byref-prefix.stdout"
     byref_status=0
     run_bounded invoke_cli "$byref_app" -r "$_CG_CORELIB" -r "$typeconverter" \
         -r "$(dirname "$_CG_CORELIB")/System.Linq.dll" -r "$(dirname "$_CG_CORELIB")/System.Threading.Tasks.Parallel.dll" --no-ildiet \
@@ -2619,8 +2619,8 @@ if [ "$byref_status" -eq 0 ] \
     echo 'error: a copied address-taken delegate target was not refused at construction' >&2
     exit 1
 fi
-gate_output select "$byref_copy/native.stdout" "$byref_copy/native-prefix.stdout" --before 'ldftn-local-begin' --policy crlf
-gate_output compare "$byref_copy/native-prefix.stdout" "$invalid_out/byref-prefix.stdout"
+gate_output select "$byref_copy/native.stdout" "$byref_copy/native-prefix.stdout" --before 'ldftn-local-begin' --policy crlf \
+    --compare-exact "$invalid_out/byref-prefix.stdout"
 
 # An argument/field constructor body has no load origin; local and stack joins
 # also have a tracked edge, which must succeed before the untracked edge refuses.
@@ -2650,8 +2650,8 @@ for origin_mode in argument field array checked-conv arithmetic box call local s
     reflection_assert_lines "$origin_dotnet_file" any \
         "$origin_second" \
         'delegate origin boundaries end'
-    gate_output select "$origin_dir/dotnet.stdout" "$origin_dir/dotnet-prefix.stdout" --before '== delegate origin boundaries ==' --policy crlf
-    gate_output compare "$origin_dir/dotnet-prefix.stdout" "$invalid_out/origin-prefix.stdout"
+    gate_output select "$origin_dir/dotnet.stdout" "$origin_dir/dotnet-prefix.stdout" --before '== delegate origin boundaries ==' --policy crlf \
+        --compare-exact "$invalid_out/origin-prefix.stdout"
     origin_status=0
     run_bounded invoke_cli "$origin_app" -r "$_CG_CORELIB" -r "$typeconverter" \
         -r "$(dirname "$_CG_CORELIB")/System.Linq.dll" -r "$(dirname "$_CG_CORELIB")/System.Threading.Tasks.Parallel.dll" --no-ildiet \
@@ -2677,8 +2677,8 @@ for origin_mode in argument field array checked-conv arithmetic box call local s
             echo "error: origin-$origin_mode did not refuse its untracked construction edge" >&2
             exit 1
         fi
-        gate_output select "$origin_dir/native.stdout" "$origin_dir/native-prefix.stdout" --before '== delegate origin boundaries ==' --policy crlf
-        gate_output compare "$origin_dir/native-prefix.stdout" "$invalid_out/origin-prefix.stdout"
+        gate_output select "$origin_dir/native.stdout" "$origin_dir/native-prefix.stdout" --before '== delegate origin boundaries ==' --policy crlf \
+            --compare-exact "$invalid_out/origin-prefix.stdout"
     else
         origin_owner=OriginBoundary
         [ "$origin_mode" = field ] && origin_owner=FromField
@@ -2745,18 +2745,15 @@ gate_capture_ok "$cache_out/cache-actual" run_bounded "$cache_out/DelegateInvoca
 cache_actual_file="$cache_out/cache-actual.stdout"
 
 gate_output compare "$cache_actual_file" "$cache_expected_file"
-for cache_line in '== invocation list cache GC ==' 'cache survives GC=True' \
-        'span combine=3 True True True' 'empty span null=True' \
-        'parallel clone cache=True' 'null span 0=True' \
-        'null span 1=NullReferenceException:Object reference not set to an instance of an object.' \
-        'null span 2=NullReferenceException:Object reference not set to an instance of an object.' \
-        'equals argument evaluated' 'static equals=False/True' \
-        'null hash=NullReferenceException:Object reference not set to an instance of an object.' \
-        'null equals=NullReferenceException:Object reference not set to an instance of an object.' \
-        'delegate cache fixture end'; do
-    gate_output witness "$cache_actual_file" "$cache_line" --count any --policy crlf \
-        || { echo "FAIL: delegate cache witness missing: $cache_line" >&2; exit 1; }
-done
+gate_output witness "$cache_actual_file" --count any --policy crlf '== invocation list cache GC ==' \
+    'cache survives GC=True' 'span combine=3 True True True' 'empty span null=True' \
+    'parallel clone cache=True' 'null span 0=True' \
+    'null span 1=NullReferenceException:Object reference not set to an instance of an object.' \
+    'null span 2=NullReferenceException:Object reference not set to an instance of an object.' \
+    'equals argument evaluated' 'static equals=False/True' \
+    'null hash=NullReferenceException:Object reference not set to an instance of an object.' \
+    'null equals=NullReferenceException:Object reference not set to an instance of an object.' \
+    'delegate cache fixture end' || exit 1
 
 recursive_project=gates/fixtures/recursive-delegate/RecursiveDelegate.csproj
 run_bounded dotnet build "$recursive_project" -c "$CONFIG" --nologo -v:q
@@ -2792,41 +2789,41 @@ gate_extra_asserts() {
 
     prefix_file="${native_file}.before-runtime-member-attributes"
 
-    gate_output select "$native_file" "$prefix_file" --before '== runtime member attributes ==' --policy crlf
-    gate_output compare "$prefix_file" "$before_file"
+    gate_output select "$native_file" "$prefix_file" --before '== runtime member attributes ==' --policy crlf \
+        --compare-exact "$before_file"
     DN2CPP_BEFORE_RUNTIME_RETURN_MODIFIERS=1 gate_capture_ok "$out/runtime-return-modifiers-before.dotnet" reflection_oracle "$_CG_APP" || return $?
     modifiers_before_file="$out/runtime-return-modifiers-before.dotnet.stdout"
 
     modifiers_prefix_file="${native_file}.before-runtime-return-modifiers"
 
-    gate_output select "$native_file" "$modifiers_prefix_file" --before '== runtime return modifiers ==' --policy crlf
-    gate_output compare "$modifiers_prefix_file" "$modifiers_before_file"
+    gate_output select "$native_file" "$modifiers_prefix_file" --before '== runtime return modifiers ==' --policy crlf \
+        --compare-exact "$modifiers_before_file"
     DN2CPP_BEFORE_POINTER_FIELDS=1 gate_capture_ok "$out/pointer-fields-before.dotnet" reflection_oracle "$_CG_APP" || return $?
     before_file="$out/pointer-fields-before.dotnet.stdout"
 
     prefix_file="${native_file}.before-reflected-pointer-fields"
 
-    gate_output select "$native_file" "$prefix_file" --before '== reflected pointer fields ==' --policy crlf
-    gate_output compare "$prefix_file" "$before_file"
+    gate_output select "$native_file" "$prefix_file" --before '== reflected pointer fields ==' --policy crlf \
+        --compare-exact "$before_file"
     gate_capture_ok "$out/object-method-enumeration-before.dotnet" reflection_oracle "$_CG_APP" before-object-method-enumeration || return $?
     before_file="$out/object-method-enumeration-before.dotnet.stdout"
 
     prefix_file="${native_file}.before-object-family-method-enumeration"
 
-    gate_output select "$native_file" "$prefix_file" --before '== Object family method enumeration ==' --policy crlf
-    gate_output compare "$prefix_file" "$before_file"
+    gate_output select "$native_file" "$prefix_file" --before '== Object family method enumeration ==' --policy crlf \
+        --compare-exact "$before_file"
     gate_capture_ok "$out/property-accessors-before.dotnet" reflection_oracle "$_CG_APP" before-property-accessors || return $?
     before_file="$out/property-accessors-before.dotnet.stdout"
 
     prefix_file="${native_file}.before-property-accessor-arrays"
-    gate_output select "$native_file" "$prefix_file" --before '== property accessor arrays ==' --policy crlf
-    gate_output compare "$prefix_file" "$before_file"
+    gate_output select "$native_file" "$prefix_file" --before '== property accessor arrays ==' --policy crlf \
+        --compare-exact "$before_file"
     gate_capture_ok "$out/constructor-signatures-before.dotnet" reflection_oracle "$_CG_APP" before-constructor-signatures || return $?
     before_file="$out/constructor-signatures-before.dotnet.stdout"
 
     prefix_file="${native_file}.before-constructor-signature-binding"
-    gate_output select "$native_file" "$prefix_file" --before '== constructor signature binding ==' --policy crlf
-    gate_output compare "$prefix_file" "$before_file"
+    gate_output select "$native_file" "$prefix_file" --before '== constructor signature binding ==' --policy crlf \
+        --compare-exact "$before_file"
     prefix_file="${native_file}.before-written-generic-arguments"
     gate_output select "$native_file" "$prefix_file" --before '== written generic arguments ==' --policy crlf
     gate_capture_ok "$out/written-generic-arguments-before.native" run_bounded "$out/OrdinaryReflectionLeaves$EXE_EXT" before-written-generic-arguments || return $?
@@ -3130,8 +3127,8 @@ gate_extra_asserts() {
     for axis in native dotnet; do
         output_file="$out/attribute-discovery.$axis.stdout"
 
-        gate_output select "$out/attribute-discovery.$axis.stdout" "$out/attribute-discovery-prefix.$axis.stdout" --before '== reflection route final-pass attributes ==' --policy crlf
-        gate_output compare "$out/attribute-discovery-prefix.$axis.stdout" "$out/attribute-discovery-before.$axis.stdout"
+        gate_output select "$out/attribute-discovery.$axis.stdout" "$out/attribute-discovery-prefix.$axis.stdout" --before '== reflection route final-pass attributes ==' --policy crlf \
+            --compare-exact "$out/attribute-discovery-before.$axis.stdout"
         for line in 'reflection discovery baseline=23' '== reflection route final-pass attributes ==' \
             'discovery return rows=1' 'discovery return value=17' \
             'reflection route final-pass attributes end'; do
@@ -3273,16 +3270,16 @@ gate_extra_asserts() {
     for axis in native dotnet; do
         output_file="$out/attribute-selection.$axis.stdout"
 
-        gate_output select "$out/attribute-selection.$axis.stdout" "$out/typeinfo-declared-methods-prefix.$axis.stdout" --before '== TypeInfo declared methods ==' --policy crlf
-        gate_output compare "$out/typeinfo-declared-methods-prefix.$axis.stdout" "$out/typeinfo-declared-methods-before.$axis.stdout"
+        gate_output select "$out/attribute-selection.$axis.stdout" "$out/typeinfo-declared-methods-prefix.$axis.stdout" --before '== TypeInfo declared methods ==' --policy crlf \
+            --compare-exact "$out/typeinfo-declared-methods-before.$axis.stdout"
         reflection_assert_lines "$out/attribute-selection.$axis.stdout" 1 \
             '== TypeInfo declared methods ==' 'ordinary Safe/0' 'ordinary Safe/1' \
             'ordinary count=2' 'ordinary null=0' 'ordinary wildcard=0' \
             'template Safe/0' 'template Safe/1' 'template count=2' \
             'template null=0' 'template wildcard=0' 'object Equals=1/1' \
             'TypeInfo declared methods end'
-        gate_output select "$out/attribute-selection.$axis.stdout" "$out/attribute-selection-prefix.$axis.stdout" --before '== selected generic member attributes ==' --policy crlf
-        gate_output compare "$out/attribute-selection-prefix.$axis.stdout" "$out/attribute-selection-before.$axis.stdout"
+        gate_output select "$out/attribute-selection.$axis.stdout" "$out/attribute-selection-prefix.$axis.stdout" --before '== selected generic member attributes ==' --policy crlf \
+            --compare-exact "$out/attribute-selection-before.$axis.stdout"
         for line in '== selected generic member attributes ==' \
                 'template method=1' 'template typed=1' 'template signature=1' 'template struct array=1' \
                 'template arity=1' 'template override=1' 'template substituted override=1' 'template hidden property=1' 'template hidden event=1' \
@@ -3296,8 +3293,8 @@ gate_extra_asserts() {
             gate_output witness "$output_file" "$line" --count 1 --policy crlf \
                 || { echo "FAIL: attribute-selection witness must run once ($axis): $line" >&2; return 1; }
         done
-        gate_output select "$out/attribute-selection.$axis.stdout" "$out/metadata-projections-prefix.$axis.stdout" --before '== template and constructed method projections ==' --policy crlf
-        gate_output compare "$out/metadata-projections-prefix.$axis.stdout" "$out/metadata-projections-before.$axis.stdout"
+        gate_output select "$out/attribute-selection.$axis.stdout" "$out/metadata-projections-prefix.$axis.stdout" --before '== template and constructed method projections ==' --policy crlf \
+            --compare-exact "$out/metadata-projections-before.$axis.stdout"
         for line in '== template and constructed method projections ==' \
                 'template field type=1' 'template property type=1' 'template return type=1' \
                 'template getter type=1' 'template parameter type=1' 'constructed method marker=31' \
@@ -3307,8 +3304,8 @@ gate_extra_asserts() {
             gate_output witness "$output_file" "$line" --count 1 --policy crlf \
                 || { echo "FAIL: metadata-projection witness must run once ($axis): $line" >&2; return 1; }
         done
-        gate_output select "$out/attribute-selection.$axis.stdout" "$out/selection-filters-prefix.$axis.stdout" --before '== template selection filters ==' --policy crlf
-        gate_output compare "$out/selection-filters-prefix.$axis.stdout" "$out/selection-filters-before.$axis.stdout"
+        gate_output select "$out/attribute-selection.$axis.stdout" "$out/selection-filters-prefix.$axis.stdout" --before '== template selection filters ==' --policy crlf \
+            --compare-exact "$out/selection-filters-before.$axis.stdout"
         for line in '== template selection filters ==' \
                 'delegate template=Int32' 'delegate eligibility=Int32' 'delegate static=static:Int32' \
                 'property template=13' 'property eligibility=23' 'property static=33' \
@@ -3322,8 +3319,8 @@ gate_extra_asserts() {
         done
     done
     for axis in native dotnet; do
-        gate_output select "$out/attribute-selection.$axis.stdout" "$out/reflection-alternatives-prefix.$axis.stdout" --before '== reflection operand alternatives ==' --policy crlf
-        gate_output compare "$out/reflection-alternatives-prefix.$axis.stdout" "$out/reflection-alternatives-before.$axis.stdout"
+        gate_output select "$out/attribute-selection.$axis.stdout" "$out/reflection-alternatives-prefix.$axis.stdout" --before '== reflection operand alternatives ==' --policy crlf \
+            --compare-exact "$out/reflection-alternatives-before.$axis.stdout"
         reflection_assert_lines "$out/attribute-selection.$axis.stdout" 1 \
             '== reflection operand alternatives ==' \
             'type null array=Int32' 'type null array fault=ArgumentNullException' \
@@ -3340,16 +3337,16 @@ gate_extra_asserts() {
             'interface definite ambiguity=AmbiguousMatchException' \
             'interface first choice=first name' 'interface second choice=second name' \
             'interface unicode=unicode known' 'reflection operand alternatives end'
-        gate_output select "$out/attribute-selection.$axis.stdout" "$out/template-lookups-prefix.$axis.stdout" --before '== template lookup policies ==' --policy crlf
-        gate_output compare "$out/template-lookups-prefix.$axis.stdout" "$out/template-lookups-before.$axis.stdout"
+        gate_output select "$out/attribute-selection.$axis.stdout" "$out/template-lookups-prefix.$axis.stdout" --before '== template lookup policies ==' --policy crlf \
+            --compare-exact "$out/template-lookups-before.$axis.stdout"
         reflection_assert_lines "$out/attribute-selection.$axis.stdout" 1 \
             '== template lookup policies ==' \
             'hidden template=Int32' 'hidden opaque=Int32' 'hidden static=static:Int32' \
             'hidden generic=Int32:String' 'hidden ambiguity=AmbiguousMatchException' \
             'private template=private:Int32' 'private opaque=opaque:Int32' 'private static=static:Int32' \
             'template lookup policies end'
-        gate_output select "$out/attribute-selection.$axis.stdout" "$out/library-bindings-prefix.$axis.stdout" --before '== library private named bindings ==' --policy crlf
-        gate_output compare "$out/library-bindings-prefix.$axis.stdout" "$out/library-bindings-before.$axis.stdout"
+        gate_output select "$out/attribute-selection.$axis.stdout" "$out/library-bindings-prefix.$axis.stdout" --before '== library private named bindings ==' --policy crlf \
+            --compare-exact "$out/library-bindings-before.$axis.stdout"
         reflection_assert_lines "$out/attribute-selection.$axis.stdout" 1 \
             '== library private named bindings ==' 'library private=library private' \
             'library template=library template:Int32' 'library opaque=library opaque:Int32' \
@@ -4042,8 +4039,8 @@ gate_extra_asserts() {
             gate_capture_ok "$out/intrinsic-full.$axis" reflection_native_full "$out" ReflectNameBindOnly
             gate_capture_ok "$out/intrinsic-boundary.$axis" run_bounded "$out/ReflectNameBindOnly$EXE_EXT" intrinsic-boundary
         fi
-        gate_output select "$out/intrinsic-full.$axis.stdout" "$out/intrinsic-prefix.$axis.stdout" --before '== intrinsic identity overload selection ==' --policy crlf
-        gate_output compare "$out/intrinsic-prefix.$axis.stdout" "$out/intrinsic-before.$axis.stdout"
+        gate_output select "$out/intrinsic-full.$axis.stdout" "$out/intrinsic-prefix.$axis.stdout" --before '== intrinsic identity overload selection ==' --policy crlf \
+            --compare-exact "$out/intrinsic-before.$axis.stdout"
         boundary_file="$out/intrinsic-boundary.$axis.stdout"
         gate_output view "$boundary_file" "$boundary_file.records" --policy crlf
         boundary="$boundary_file.records"
@@ -4314,8 +4311,8 @@ gate_extra_asserts() {
         'interface remedy control: 41' 'interface remedy rows end'
     gate_capture_ok "$out/interface-remedies-prefix.native" run_bounded "$out/StrippedOverrideRefusals$EXE_EXT" before-interface-remedy-rows
     gate_capture_ok "$out/interface-remedies-prefix.dotnet" reflection_oracle "$_CG_APP" before-interface-remedy-rows
-    gate_output select "$out/retained-overrides.stdout" "$out/interface-remedies-prefix.stdout" --before '== interface remedy rows ==' --policy crlf
-    gate_output compare "$out/interface-remedies-prefix.stdout" "$out/interface-remedies-prefix.native.stdout"
+    gate_output select "$out/retained-overrides.stdout" "$out/interface-remedies-prefix.stdout" --before '== interface remedy rows ==' --policy crlf \
+        --compare-exact "$out/interface-remedies-prefix.native.stdout"
     gate_output compare "$out/interface-remedies-prefix.native.stdout" "$out/interface-remedies-prefix.dotnet.stdout"
     interface_remedy_replay "$out" "${interface_remedy_flags[@]}"
     class_remedy_replay "$out" "${interface_remedy_flags[@]}"
@@ -4628,8 +4625,8 @@ for subject in AppDependencies MethodBodyNeeded GrowthBodyNeeded; do
             reflection_assert_lines "$unused_clr_file" any \
                 '== signature dependency layouts ==' 'used=42' 'definition=True parameter=U' \
                 '== unused signature dependencies ==' 'unused signature dependencies end' 'signature dependency layouts end'
-            gate_output select "$unused_native_file" "$unused_out/dependencies-prefix.stdout" --exclude-start '== unused signature dependencies ==' --exclude-end 'unused signature dependencies end' --policy crlf
-            gate_output compare "$unused_out/dependencies-prefix.stdout" "$unused_out/native.stdout"
+            gate_output select "$unused_native_file" "$unused_out/dependencies-prefix.stdout" --exclude-start '== unused signature dependencies ==' --exclude-end 'unused signature dependencies end' --policy crlf \
+                --compare-exact "$unused_out/native.stdout"
             omitted=(Growing CrossGrowing)
             if [ "$load" = absent ]; then
                 omitted+=(MethodOnly CtorOnly InterfaceOnly)
@@ -4673,8 +4670,8 @@ for subject in AppDependencies MethodBodyNeeded GrowthBodyNeeded; do
                 '== additional signature paths ==' 'additional signature paths end'
             reflection_assert_lines "$unused_clr_file" any \
                 '== additional signature paths ==' 'additional signature paths end'
-            gate_output select "$unused_native_file" "$unused_out/paths-prefix.stdout" --exclude-start '== additional signature paths ==' --exclude-end 'additional signature paths end' --policy crlf
-            gate_output compare "$unused_out/paths-prefix.stdout" "$unused_out/native.stdout"
+            gate_output select "$unused_native_file" "$unused_out/paths-prefix.stdout" --exclude-start '== additional signature paths ==' --exclude-end 'additional signature paths end' --policy crlf \
+                --compare-exact "$unused_out/native.stdout"
             omitted=(Branched OriginOverlap)
             if [ "$load" = absent ]; then
                 omitted+=(OverrideOnly InheritedSlot)
@@ -4711,8 +4708,8 @@ for subject in AppDependencies MethodBodyNeeded GrowthBodyNeeded; do
                 '== default interface layout ==' 'default interface layout end'
             reflection_assert_lines "$unused_clr_file" any \
                 '== default interface layout ==' 'default interface layout end'
-            gate_output select "$unused_native_file" "$unused_out/default-interface-prefix.stdout" --exclude-start '== default interface layout ==' --exclude-end 'default interface layout end' --policy crlf
-            gate_output compare "$unused_out/default-interface-prefix.stdout" "$unused_out/native.stdout"
+            gate_output select "$unused_native_file" "$unused_out/default-interface-prefix.stdout" --exclude-start '== default interface layout ==' --exclude-end 'default interface layout end' --policy crlf \
+                --compare-exact "$unused_out/native.stdout"
             for line in DefaultInterface SupportedDefaultInterface RelationOnlyInterface; do
                 gate_output witness "$unused_clr_file" "$line found=True" --count any --policy crlf
                 if [ "$line/$load" = DefaultInterface/absent ]; then
@@ -4745,8 +4742,8 @@ for subject in AppDependencies MethodBodyNeeded GrowthBodyNeeded; do
             reflection_assert_lines "$unused_clr_file" any \
                 '== completion signature layouts ==' 'completion signature layouts end' \
                 'ordinary row=True generic=False' 'OverrideFinite getter=ResetNode`1 identity=True parameters=0'
-            gate_output select "$unused_native_file" "$unused_out/completion-prefix.stdout" --exclude-start '== completion signature layouts ==' --exclude-end 'completion signature layouts end' --policy crlf
-            gate_output compare "$unused_out/completion-prefix.stdout" "$unused_out/native.stdout"
+            gate_output select "$unused_native_file" "$unused_out/completion-prefix.stdout" --exclude-start '== completion signature layouts ==' --exclude-end 'completion signature layouts end' --policy crlf \
+                --compare-exact "$unused_out/native.stdout"
             for line in OverrideGrowth OverrideFinite ExplicitGrowth ExplicitFinite StructDefinitionOnly StructPair; do
                 gate_output witness "$unused_clr_file" "$line found=True" --count any --policy crlf
                 case "$line" in

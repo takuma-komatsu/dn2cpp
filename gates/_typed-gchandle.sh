@@ -20,8 +20,7 @@ typed_gchandle_assert_output() {
         gate_output witness "$output" "typed-$label:NullReferenceException:Object reference not set to an instance of an object." \
             --count 1 --policy crlf || return 1
     done
-    gate_output witness "$output" '== Typed GC handles ==' --count 1 --policy crlf || return 1
-    gate_output witness "$output" 'Typed GC handles end' --count 1 --policy crlf || return 1
+    gate_output witness "$output" --policy crlf '== Typed GC handles ==' 'Typed GC handles end' || return 1
 }
 
 typed_gchandle_assert_types() {

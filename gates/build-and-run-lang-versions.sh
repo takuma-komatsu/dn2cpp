@@ -51,8 +51,8 @@ gate_extra_asserts() {
     gate_output view "$out/native.stdout" "$output" --policy crlf
     DN2CPP_BEFORE_ORDINARY_SEALED_INTERFACE=1 gate_capture_ok "$out/before" run_bounded dotnet "$_CG_APP"
     before="$out/before.stdout"
-    gate_output select "$out/native.stdout" "$out/prefix.stdout" --before '== sealed interface members ==' --policy crlf
-    gate_output compare "$out/prefix.stdout" "$before"
+    gate_output select "$out/native.stdout" "$out/prefix.stdout" --before '== sealed interface members ==' --policy crlf \
+        --compare-exact "$before"
     for label in '== sealed interface members ==' 'class: shout:' 'generic: twice:' \
         'boxed struct: shout:' 'null: NullReferenceException / NullReferenceException' \
         'delegate: shout:' 'constrained class: shout:' 'constrained struct: shout:' \
@@ -61,8 +61,8 @@ gate_extra_asserts() {
             || { echo "FAIL: sealed interface own-body witness missing: $label" >&2; exit 1; }
     done
     DN2CPP_BEFORE_CS15=1 gate_capture_ok "$out/before-cs15" run_bounded dotnet "$_CG_APP"
-    gate_output select "$out/native.stdout" "$out/prefix-cs15.stdout" --before '== C# 15.0 ==' --policy crlf
-    gate_output compare "$out/prefix-cs15.stdout" "$out/before-cs15.stdout"
+    gate_output select "$out/native.stdout" "$out/prefix-cs15.stdout" --before '== C# 15.0 ==' --policy crlf \
+        --compare-exact "$out/before-cs15.stdout"
     for label in 'with(capacity) IList<int>: Count=2 [1,2]' 'union reference case: message fail' \
         'closed class switch: 12 25' 'extension indexer (IEnumerable<int>): 3' \
         'labeled break out of switch in loop: steps=3' 'static interface field: 100'; do

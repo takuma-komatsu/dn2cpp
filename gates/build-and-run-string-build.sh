@@ -32,106 +32,67 @@ gate_extra_asserts() {
 
     prefix="$out/assert-prefix-11.stdout"
 
-    gate_output select "$native" "$prefix" --before '== StringBuilder null receivers ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== StringBuilder null receivers ==' \
-        'append repeat zero: NullReferenceException' \
-        'append format array: NullReferenceException' \
-        'interpolated int: NullReferenceException' \
-        'literal argument evaluation: []' \
-        'formatted values: 0' \
+    gate_output select "$native" "$prefix" --before '== StringBuilder null receivers ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== StringBuilder null receivers ==' \
+        'append repeat zero: NullReferenceException' 'append format array: NullReferenceException' \
+        'interpolated int: NullReferenceException' 'literal argument evaluation: []' 'formatted values: 0' \
         'interpolated custom value: NullReferenceException' \
-        'interpolated throwing value: InvalidOperationException' \
-        'interpolated formatters: 3' \
+        'interpolated throwing value: InvalidOperationException' 'interpolated formatters: 3' \
         'interpolated invalid int format: NullReferenceException' \
-        'interpolated boxed span formatter: NullReferenceException' \
-        'generic object null next evaluation: H' \
-        'generic string null next evaluation: H' \
-        'generic reference null next evaluation: H' \
-        'generic nullable null next evaluation: H' \
-        'interpolated enum: NullReferenceException' \
-        'struct formatters: 4' \
-        'generic object zero alignment next evaluation: [H]' \
+        'interpolated boxed span formatter: NullReferenceException' 'generic object null next evaluation: H' \
+        'generic string null next evaluation: H' 'generic reference null next evaluation: H' \
+        'generic nullable null next evaluation: H' 'interpolated enum: NullReferenceException' \
+        'struct formatters: 4' 'generic object zero alignment next evaluation: [H]' \
         'generic object positive alignment next evaluation: []' \
         'generic nullable zero alignment next evaluation: [H]' \
-        'generic nullable positive alignment next evaluation: []' \
-        'argument evaluation: RSIC' \
-        'throwing argument: InvalidOperationException' \
-        'throwing argument evaluation: RT' \
-        'recovery: ok!'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: null receiver witness missing: $line" >&2; exit 1; }
-    done
+        'generic nullable positive alignment next evaluation: []' 'argument evaluation: RSIC' \
+        'throwing argument: InvalidOperationException' 'throwing argument evaluation: RT' 'recovery: ok!' || exit 1
     gate_capture_ok "$out/assert-before-3" run_bounded dotnet "$_CG_APP" before-builder-ranges
     before="$out/assert-before-3.stdout"
 
     prefix="$out/assert-prefix-12.stdout"
 
-    gate_output select "$native" "$prefix" --before '== StringBuilder ranges ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== StringBuilder ranges ==' \
-        'repeat negative: ArgumentOutOfRangeException' \
-        'repeat minimum: ArgumentOutOfRangeException' \
-        'repeat evaluation: CN' \
-        'repeat null receiver: NullReferenceException' \
-        'repeat null evaluation: CN' \
-        'repeat content: abxx' \
-        'window null start: ArgumentNullException' \
-        'window null count: ArgumentNullException' \
-        'window zero beyond end: ok' \
-        'window maximum count: ArgumentOutOfRangeException' \
-        'window evaluation: SIN' \
-        'window null receiver: NullReferenceException' \
-        'window null evaluation: SIN' \
-        'failed window content: abxx' \
-        'window content: abxxcdexx' \
-        'insert null identity: True' \
-        'insert null maximum index: ok' \
-        'insert evaluation: I' \
+    gate_output select "$native" "$prefix" --before '== StringBuilder ranges ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== StringBuilder ranges ==' \
+        'repeat negative: ArgumentOutOfRangeException' 'repeat minimum: ArgumentOutOfRangeException' \
+        'repeat evaluation: CN' 'repeat null receiver: NullReferenceException' 'repeat null evaluation: CN' \
+        'repeat content: abxx' 'window null start: ArgumentNullException' \
+        'window null count: ArgumentNullException' 'window zero beyond end: ok' \
+        'window maximum count: ArgumentOutOfRangeException' 'window evaluation: SIN' \
+        'window null receiver: NullReferenceException' 'window null evaluation: SIN' \
+        'failed window content: abxx' 'window content: abxxcdexx' 'insert null identity: True' \
+        'insert null maximum index: ok' 'insert evaluation: I' \
         'insert throwing formatter: InvalidOperationException' \
-        'insert null receiver formatter: NullReferenceException' \
-        'insert formatters: 2' \
-        'final content: abxxcdexx' \
-        'recovery identity: True' \
-        'recovery content: abxxcdexx!'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: builder range witness missing: $line" >&2; exit 1; }
-    done
+        'insert null receiver formatter: NullReferenceException' 'insert formatters: 2' \
+        'final content: abxxcdexx' 'recovery identity: True' 'recovery content: abxxcdexx!' || exit 1
     gate_capture_ok "$out/assert-before-4" run_bounded dotnet "$_CG_APP" before-builder-copy-faults
     before="$out/assert-before-4.stdout"
 
     prefix="$out/assert-prefix-13.stdout"
 
-    gate_output select "$native" "$prefix" --before '== StringBuilder copy faults ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== StringBuilder copy faults ==' \
-        '0:-1:-1:-1:-1 param=destination' \
-        '2:-1:-1:-1:-1 type=NullReferenceException' \
-        '0:4:-1:-1:-1 param=destinationIndex' \
-        '0:4:-1:-1:-1 actual=Int32:-1' \
-        '0:4:-1:0:-1 param=count' '0:4:-1:0:-1 actual=Int32:-1' \
-        '0:4:0:5:-1 type=ArgumentOutOfRangeException' '0:4:0:5:-1 param=' \
-        '0:4:0:0:-2147483648 type=ArgumentException' \
-        '0:4:2147483647:0:0 param=sourceIndex' \
+    gate_output select "$native" "$prefix" --before '== StringBuilder copy faults ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== StringBuilder copy faults ==' \
+        '0:-1:-1:-1:-1 param=destination' '2:-1:-1:-1:-1 type=NullReferenceException' \
+        '0:4:-1:-1:-1 param=destinationIndex' '0:4:-1:-1:-1 actual=Int32:-1' '0:4:-1:0:-1 param=count' \
+        '0:4:-1:0:-1 actual=Int32:-1' '0:4:0:5:-1 type=ArgumentOutOfRangeException' '0:4:0:5:-1 param=' \
+        '0:4:0:0:-2147483648 type=ArgumentException' '0:4:2147483647:0:0 param=sourceIndex' \
         '0:4:2147483647:0:0 actual=null' \
         '0:4:3:0:4 message=Source string was not long enough. Check sourceIndex and count.' \
-        '0:4:3:0:4 destination=002E 002E 002E 002E ' \
-        '0:4:4:4:0 copied' '1:0:0:0:0 copied' \
-        '0:4:0:0:4 destination=0061 0062 0063 0061 ' \
-        'copy utf16=0041 0000 D800 005A ' \
+        '0:4:3:0:4 destination=002E 002E 002E 002E ' '0:4:4:4:0 copied' '1:0:0:0:0 copied' \
+        '0:4:0:0:4 destination=0061 0062 0063 0061 ' 'copy utf16=0041 0000 D800 005A ' \
         'copy null evaluation=RSADC' 'copy throwing count evaluation=RSADC' \
-        'copy fault after GC param=destinationIndex' \
-        'copy fault after GC actual=Int32:-7' 'StringBuilder copy faults end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: builder CopyTo fault witness missing: $line" >&2; exit 1; }
-    done
+        'copy fault after GC param=destinationIndex' 'copy fault after GC actual=Int32:-7' \
+        'StringBuilder copy faults end' || exit 1
     gate_capture_ok "$out/assert-before-5" run_bounded dotnet "$_CG_APP" before-builder-edit-faults
     before="$out/assert-before-5.stdout"
 
     prefix="$out/assert-prefix-14.stdout"
 
-    gate_output select "$native" "$prefix" --before '== StringBuilder edit faults ==' --policy crlf
-    gate_output compare "$prefix" "$before"
+    gate_output select "$native" "$prefix" --before '== StringBuilder edit faults ==' --policy crlf \
+        --compare-exact "$before"
     for line in '== StringBuilder edit faults ==' \
         'remove:0:-1:-1 param=length' 'remove:0:-1:-1 actual=Int32:-1' \
         'remove:0:-1:0 param=startIndex' 'remove:0:-1:0 actual=Int32:-1' \
@@ -155,22 +116,18 @@ gate_extra_asserts() {
 
     prefix="$out/assert-prefix-15.stdout"
 
-    gate_output select "$native" "$prefix" --before '== StringBuilder state faults ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== StringBuilder state faults ==' \
+    gate_output select "$native" "$prefix" --before '== StringBuilder state faults ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== StringBuilder state faults ==' \
         'length:0:-2147483648 param=value' 'length:0:-2147483648 actual=Int32:-2147483648' \
-        'ensure:0:-1 param=capacity' 'ensure:0:-1 actual=Int32:-1' \
-        'set index:0:-1 param=index' 'set index:0:-1 actual=null' \
-        'get index:0:-1 type=IndexOutOfRangeException' 'get index:0:-1 param=' \
+        'ensure:0:-1 param=capacity' 'ensure:0:-1 actual=Int32:-1' 'set index:0:-1 param=index' \
+        'set index:0:-1 actual=null' 'get index:0:-1 type=IndexOutOfRangeException' 'get index:0:-1 param=' \
         'length:0:1 content=0061 ' 'length:0:7 content=0061 0062 0000 D800 0000 0000 0000 ' \
         'set index:0:1 content=0061 D800 0000 D800 ' 'get unit=D800' 'ensure value=17' \
         'length null evaluation type=NullReferenceException' 'length null evaluation=RV' \
         'index throwing evaluation type=InvalidOperationException' 'index throwing evaluation=RIV' \
         'state fault after GC param=capacity' 'state fault after GC actual=Int32:-7' \
-        'StringBuilder state faults end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: builder state fault witness missing: $line" >&2; exit 1; }
-    done
+        'StringBuilder state faults end' || exit 1
 
     gate_capture_ok "$out/assert-before-7" run_bounded dotnet "$_CG_APP" before-builder-insert-faults
 
@@ -178,23 +135,19 @@ gate_extra_asserts() {
 
     prefix="$out/assert-prefix-16.stdout"
 
-    gate_output select "$native" "$prefix" --before '== StringBuilder insert faults ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== StringBuilder insert faults ==' \
+    gate_output select "$native" "$prefix" --before '== StringBuilder insert faults ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== StringBuilder insert faults ==' \
         'insert char:0:-2147483648 param=index' 'insert char:0:-2147483648 actual=null' \
         'insert string:0:0:-1 param=index' 'insert string:0:0:4 identity=True' \
         'insert repeat:0:0:-1:-1 param=count' 'insert repeat:0:0:-1:-1 actual=Int32:-1' \
         'insert repeat:0:0:-1:0 param=index' 'insert repeat:0:2:1:2 identity=True' \
         'insert repeat:0:2:1:2 content=0061 0058 0000 D800 0058 0000 D800 0062 0000 D800 ' \
-        'insert overflow type=OutOfMemoryException' \
-        'insert null maximum count identity=True' 'insert empty maximum count identity=True' \
-        'insert null evaluation type=NullReferenceException' 'insert null evaluation=RIVC' \
-        'insert throwing evaluation type=InvalidOperationException' 'insert throwing evaluation=RIVC' \
-        'insert fault after GC param=count' 'insert fault after GC actual=Int32:-7' \
-        'StringBuilder insert faults end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: builder insert fault witness missing: $line" >&2; exit 1; }
-    done
+        'insert overflow type=OutOfMemoryException' 'insert null maximum count identity=True' \
+        'insert empty maximum count identity=True' 'insert null evaluation type=NullReferenceException' \
+        'insert null evaluation=RIVC' 'insert throwing evaluation type=InvalidOperationException' \
+        'insert throwing evaluation=RIVC' 'insert fault after GC param=count' \
+        'insert fault after GC actual=Int32:-7' 'StringBuilder insert faults end' || exit 1
 
     gate_capture_ok "$out/assert-before-8" run_bounded dotnet "$_CG_APP" before-builder-collection-faults
 
@@ -202,27 +155,24 @@ gate_extra_asserts() {
 
     prefix="$out/assert-prefix-17.stdout"
 
-    gate_output select "$native" "$prefix" --before '== StringBuilder collection faults ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== StringBuilder collection faults ==' \
+    gate_output select "$native" "$prefix" --before '== StringBuilder collection faults ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== StringBuilder collection faults ==' \
         'array append:0:3:-1:-1 param=startIndex' 'array append:0:3:-1:-1 actual=Int32:-1' \
         'array append:0:3:0:-1 param=charCount' 'array append:0:3:1:0 param=value' \
-        'array append:0:0:1:2147483647 param=charCount' \
-        'array insert:0:3:-1:-1:-1 param=index' 'array insert:0:3:0:-1:-1 param=value' \
-        'array insert:0:0:0:-1:-1 param=startIndex' 'array insert:0:0:0:0:-1 param=charCount' \
-        'array insert:0:0:0:4:1 param=startIndex' \
-        'array insert:0:0:1:1:1 content=0061 0000 0062 0000 D800 ' \
-        'builder append:0:2:-1:-1 param=startIndex' 'builder append:0:2:0:-1 param=count' \
-        'builder append:0:2:1:0 param=value' 'builder append:0:0:2147483647:0 identity=True' \
+        'array append:0:0:1:2147483647 param=charCount' 'array insert:0:3:-1:-1:-1 param=index' \
+        'array insert:0:3:0:-1:-1 param=value' 'array insert:0:0:0:-1:-1 param=startIndex' \
+        'array insert:0:0:0:0:-1 param=charCount' 'array insert:0:0:0:4:1 param=startIndex' \
+        'array insert:0:0:1:1:1 content=0061 0000 0062 0000 D800 ' 'builder append:0:2:-1:-1 param=startIndex' \
+        'builder append:0:2:0:-1 param=count' 'builder append:0:2:1:0 param=value' \
+        'builder append:0:0:2147483647:0 identity=True' \
         'builder self append content=0061 0062 0000 D800 0062 0000 D800 ' \
         'array append null evaluation type=NullReferenceException' 'array append null evaluation=RASC' \
-        'array insert throwing evaluation type=InvalidOperationException' 'array insert throwing evaluation=RIASC' \
-        'builder append null evaluation type=NullReferenceException' 'builder append null evaluation=RBSC' \
-        'array append fault after GC param=startIndex' 'array insert fault after GC param=charCount' \
-        'builder append fault after GC actual=Int32:-7' 'StringBuilder collection faults end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: builder collection fault witness missing: $line" >&2; exit 1; }
-    done
+        'array insert throwing evaluation type=InvalidOperationException' \
+        'array insert throwing evaluation=RIASC' 'builder append null evaluation type=NullReferenceException' \
+        'builder append null evaluation=RBSC' 'array append fault after GC param=startIndex' \
+        'array insert fault after GC param=charCount' 'builder append fault after GC actual=Int32:-7' \
+        'StringBuilder collection faults end' || exit 1
 
     gate_capture_ok "$out/assert-native-9" run_bounded "./$out/StringBuild"
 
@@ -233,21 +183,15 @@ gate_extra_asserts() {
 
     prefix="$out/assert-prefix-18.stdout"
 
-    gate_output select "$native" "$prefix" --before '== String format faults ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== String format faults ==' \
-        'format:0:0 param=format' \
-        'format:1:0 param=args' \
-        'format provider:0:0 param=format' \
-        'format provider:1:0 param=args' \
-        'format:4:3 type=FormatException' \
+    gate_output select "$native" "$prefix" --before '== String format faults ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== String format faults ==' \
+        'format:0:0 param=format' 'format:1:0 param=args' 'format provider:0:0 param=format' \
+        'format provider:1:0 param=args' 'format:4:3 type=FormatException' \
         'format:4:3 message=Index (zero based) must be greater than or equal to zero and less than the size of the argument list.' \
         'format fault after GC:0 param=format' \
         'format fault after GC:1 message=Index (zero based) must be greater than or equal to zero and less than the size of the argument list.' \
-        'String format faults end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: String format fault witness missing: $line" >&2; exit 1; }
-    done
+        'String format faults end' || exit 1
 
     headerless_format_provider_asserts "$out"
 

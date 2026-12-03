@@ -11,6 +11,5 @@ memorymarshal_bounds_asserts() {
         done
     done
     gate_output witness "$out/native.stdout" 'unchanged=11,22,33,44' --count 2 --policy crlf
-    gate_output witness "$out/native.stdout" 'exact=123456789' --count 1 --policy crlf
-    gate_output witness "$out/native.stdout" 'MemoryMarshal bounds end' --count 1 --policy crlf
+    gate_output witness "$out/native.stdout" --policy crlf 'exact=123456789' 'MemoryMarshal bounds end'
 }

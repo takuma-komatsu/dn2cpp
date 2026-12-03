@@ -478,8 +478,8 @@ gate_extra_asserts() {
         || { echo 'FAIL: runtime reflection preservation section did not run' >&2; return 1; }
     before="$out/return-attributes-before.native"
     DN2CPP_BEFORE_RETURN_PARAMETER_ATTRIBUTES=1 gate_capture_ok "$before" run_bounded "$out/ILDietControl$EXE_EXT"
-    gate_output select "$native" "$out/return-attributes-prefix.native.stdout" --before '== return parameter attributes ==' --policy crlf
-    gate_output compare "$out/return-attributes-prefix.native.stdout" "$before.stdout"
+    gate_output select "$native" "$out/return-attributes-prefix.native.stdout" --before '== return parameter attributes ==' --policy crlf \
+        --compare-exact "$before.stdout"
     gate_output byte-witness "$native" --count 1 --policy crlf '== return parameter attributes ==' 'return parameter attributes end' \
         'return native data=True/2' 'ordinary parameter data=True/1' 'return packed data=True/1/T' \
         'return native instance=native/named/7/-1/True' 'return packed instance=packed/generic/9/U/True' \
@@ -501,19 +501,18 @@ gate_extra_asserts() {
         'LateReturnAttribute::.ctor stub=False' 'LateReturnAttribute::set_Number stub=False' 'LateExecutedRows::Execute stub=False')"
     before="$out/invoke-member-before.native"
     DN2CPP_BEFORE_INVOKE_MEMBER=1 gate_capture_ok "$before" run_bounded "$out/ILDietControl$EXE_EXT"
-    gate_output select "$native" "$out/invoke-member-prefix.native.stdout" --before '== constant-name InvokeMember ==' --policy crlf
-    gate_output compare "$out/invoke-member-prefix.native.stdout" "$before.stdout"
+    gate_output select "$native" "$out/invoke-member-prefix.native.stdout" --before '== constant-name InvokeMember ==' --policy crlf \
+        --compare-exact "$before.stdout"
     gate_output byte-witness "$native" --count 1 --policy crlf '== constant-name InvokeMember ==' \
         'invoke-method=21' 'invoke-property=8' 'invoke-field=6' 'invoke-default=pick:2' 'constant-name InvokeMember end'
     before="$out/annotated-type-before.native"
     DN2CPP_BEFORE_ANNOTATED_TYPE_PARAMETERS=1 gate_capture_ok "$before" run_bounded "$out/ILDietControl$EXE_EXT"
-    gate_output select "$native" "$out/annotated-type-prefix.stdout" --before '== annotated Type parameters ==' --policy crlf
-    gate_output compare "$out/annotated-type-prefix.stdout" "$before.stdout"
-    gate_output byte-witness "$native" --count 1 --policy crlf '== annotated Type parameters ==' \
-        'annotated accessors=1/15/True' 'annotated inherited=19/nested' \
-        'annotated methods=13/17' 'annotated interface body=31' 'annotated value=initialized value' \
-        'annotated Type parameters end'
-    gate_output byte-witness "$native" --count 1 --policy crlf 'annotated field=42' 'ordinary field=42' 'mixed field=42'
+    gate_output select "$native" "$out/annotated-type-prefix.stdout" --before '== annotated Type parameters ==' --policy crlf \
+        --compare-exact "$before.stdout"
+    gate_output byte-witness "$native" --policy crlf '== annotated Type parameters ==' \
+        'annotated accessors=1/15/True' 'annotated inherited=19/nested' 'annotated methods=13/17' \
+        'annotated interface body=31' 'annotated value=initialized value' 'annotated Type parameters end' \
+        'annotated field=42' 'ordinary field=42' 'mixed field=42'
     local field_report="$out/reflection-unrecognized.tsv"
     awk -F '\t' '
         /AnnotatedFieldView::Read\(/ && $6 ~ /field .*AnnotatedFieldView::type/ { annotated++; condition += ($6 ~ /retention depends on the member mask/ && $7 ~ /^verify that every store/) }
@@ -532,8 +531,8 @@ gate_extra_asserts() {
 
     before="$out/generic-parameter-contracts-before.native"
     DN2CPP_BEFORE_GENERIC_PARAMETER_CONTRACTS=1 gate_capture_ok "$before" run_bounded "$out/ILDietControl$EXE_EXT"
-    gate_output select "$native" "$out/generic-parameter-contracts-prefix.stdout" --before 'generic type contracts=type-one/type-two' --policy crlf
-    gate_output compare "$out/generic-parameter-contracts-prefix.stdout" "$before.stdout"
+    gate_output select "$native" "$out/generic-parameter-contracts-prefix.stdout" --before 'generic type contracts=type-one/type-two' --policy crlf \
+        --compare-exact "$before.stdout"
     gate_output byte-witness "$native" --count 1 --policy crlf \
         'generic type contracts=type-one/type-two' 'generic method contracts=method-one/method-two' \
         'generic field contract=initialized' 'generic primitive nested field=True' \
@@ -551,8 +550,8 @@ gate_extra_asserts() {
 
     before="$out/type-contracts-before.native"
     DN2CPP_BEFORE_TYPE_CONTRACTS=1 gate_capture_ok "$before" run_bounded "$out/ILDietControl$EXE_EXT"
-    gate_output select "$native" "$out/type-contracts-prefix.stdout" --before 'type contract base=17' --policy crlf
-    gate_output compare "$out/type-contracts-prefix.stdout" "$before.stdout"
+    gate_output select "$native" "$out/type-contracts-prefix.stdout" --before 'type contract base=17' --policy crlf \
+        --compare-exact "$before.stdout"
     gate_output byte-witness "$native" --count 1 --policy crlf \
         'type contract base=17' 'type contract derived=23' 'type contract interface=31' \
         'type contract template=Int32' 'type contract declaring=declaring' 'type contract nested=selected' \
@@ -563,8 +562,8 @@ gate_extra_asserts() {
         unset DN2CPP_DYNAMIC_DEPENDENCY_METHOD
         DN2CPP_BEFORE_TYPE_STORAGE_CONTRACTS=1 gate_capture_ok "$before" run_bounded "$out/ILDietControl$EXE_EXT"
     )
-    gate_output select "$native" "$out/dynamic-dependency-prefix.stdout" --before 'dynamic dependency=10/11/13/17/19/23' --policy crlf
-    gate_output compare "$out/dynamic-dependency-prefix.stdout" "$before.stdout"
+    gate_output select "$native" "$out/dynamic-dependency-prefix.stdout" --before 'dynamic dependency=10/11/13/17/19/23' --policy crlf \
+        --compare-exact "$before.stdout"
     for axis in native oracle; do
         capture="$out/$axis.stdout"
         before="$out/type-storage-before.$axis"
@@ -900,12 +899,9 @@ echo "== Lookup-only reflection retains declarations without body dependencies =
         prefix="$native.before"
         gate_output select "$native" "$prefix" --before '== signature-only state machines ==' --policy crlf
         gate_output compare "$prefix" "$before" --policy crlf
-        for row in '== signature-only state machines ==' 'async metadata=True' \
-            'iterator metadata=True' 'async iterator metadata=True' 'async called=7' \
-            'iterator called=8' 'promoted machine=9' 'signature-only state machines end'; do
-            gate_output witness "$native" "$row" --count 1 --policy crlf \
-                || { echo "FAIL: state-machine signature block did not run once: $row" >&2; return 1; }
-        done
+        gate_output witness "$native" --policy crlf '== signature-only state machines ==' \
+            'async metadata=True' 'iterator metadata=True' 'async iterator metadata=True' 'async called=7' \
+            'iterator called=8' 'promoted machine=9' 'signature-only state machines end' || return 1
         original=$(dotnet exec "$PROBE" "$_CG_APP") || return $?
         original=$(strip_cr_win "$original")
         stripped=$(dotnet exec "$PROBE" "$(ildiet_generation "$out/ildiet")/LookupOnly.dll") || return $?
@@ -1113,11 +1109,8 @@ echo "== Constructor-only reflection constructs signature-selected types and kee
         prefix="$native.before"
         gate_output select "$native" "$prefix" --before '== captured array defaults ==' --policy crlf
         gate_output compare "$prefix" "$before" --policy crlf
-        for row in 'conditional=default' 'unwritten=default' 'copied=default' 'published=default' \
-            'initialized=exact' 'captured array defaults end'; do
-            gate_output witness "$native" "$row" --count any --policy crlf \
-                || { echo "FAIL: captured array default section did not run: $row" >&2; return 1; }
-        done
+        gate_output witness "$native" --count any --policy crlf 'conditional=default' 'unwritten=default' \
+            'copied=default' 'published=default' 'initialized=exact' 'captured array defaults end' || return 1
         before="${out:-${_CG_OUT:-artifacts/preserve-control-observations}}/check-before-29.stdout"
         DN2CPP_BEFORE_INTERFACE_ARRAY_DEFAULTS=1 gate_capture_ok "${before%.stdout}" run_bounded "$out/ConstructorOnly$EXE_EXT" || return $?
         prefix="$native.before"
@@ -1126,10 +1119,8 @@ echo "== Constructor-only reflection constructs signature-selected types and kee
         before="${out:-${_CG_OUT:-artifacts/preserve-control-observations}}/check-before-30.stdout"
         DN2CPP_BEFORE_INTERFACE_ARRAY_DEFAULTS=1 gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" || return $?
         gate_output compare "$prefix" "$before" --policy crlf
-        for row in 'local=null' 'captured=null' 'interface array defaults end'; do
-            gate_output witness "$native" "$row" --count any --policy crlf \
-                || { echo "FAIL: interface array default section did not run: $row" >&2; return 1; }
-        done
+        gate_output witness "$native" --count any --policy crlf 'local=null' 'captured=null' \
+            'interface array defaults end' || return 1
         grep -Eqw 'CapturedInitializedTarget__ctor_m[0-9]+' "$out"/generated*.cpp "$out"/generated.h \
             || { echo 'FAIL: the initialized captured array lost its selected constructor symbol' >&2; return 1; }
         if grep -Eqw 'CapturedInitializedTarget_UnselectedCapturedConstructor_m[0-9]+' \
@@ -1144,11 +1135,9 @@ echo "== Constructor-only reflection constructs signature-selected types and kee
         before="${out:-${_CG_OUT:-artifacts/preserve-control-observations}}/check-before-32.stdout"
         DN2CPP_BEFORE_EXTERNAL_ARRAY_DEFAULTS=1 gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" || return $?
         gate_output compare "$prefix" "$before" --policy crlf
-        for row in external-local=default external-captured=default external-conditional=default \
-                external-copied=default external-initialized=exact external-untyped=default 'external array defaults end'; do
-            gate_output witness "$native" "$row" --count any --policy crlf \
-                || { echo "FAIL: external array default section did not run: $row" >&2; return 1; }
-        done
+        gate_output witness "$native" --count any --policy crlf external-local=default \
+            external-captured=default external-conditional=default external-copied=default \
+            external-initialized=exact external-untyped=default 'external array defaults end' || return 1
         for type in ExternalLocalTarget ExternalCapturedTarget ExternalConditionalTarget ExternalCopiedTarget ExternalUntypedTarget; do
             grep -Eqw "${type}_SelectedDefault_m[0-9]+" "$out"/generated*.cpp "$out"/generated.h \
                 || { echo "FAIL: an external array default lost $type's selected constructor body" >&2; return 1; }
@@ -1171,11 +1160,9 @@ echo "== Constructor-only reflection constructs signature-selected types and kee
         before="${out:-${_CG_OUT:-artifacts/preserve-control-observations}}/check-before-34.stdout"
         DN2CPP_BEFORE_REPEATED_ARRAYS=1 gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" || return $?
         gate_output compare "$prefix" "$before" --policy crlf
-        for row in repeated-local=default repeated-published=default repeated-copy=default \
-                repeated-type=identity acyclic-initialized=exact 'repeated array allocations end'; do
-            gate_output witness "$native" "$row" --count any --policy crlf \
-                || { echo "FAIL: repeated array section did not run: $row" >&2; return 1; }
-        done
+        gate_output witness "$native" --count any --policy crlf repeated-local=default \
+            repeated-published=default repeated-copy=default repeated-type=identity acyclic-initialized=exact \
+            'repeated array allocations end' || return 1
         gate_output witness "$native" 'boxed flags constructor' 'boxed nonPublic constructor' --policy crlf || return $?
         for type in RepeatedLocalTarget RepeatedPublishedTarget RepeatedCopiedTarget RepeatedIdentityTarget; do
             grep -Eqw "${type}_SelectedDefault_m[0-9]+" "$out"/generated*.cpp "$out"/generated.h \
@@ -1297,11 +1284,8 @@ echo "== Initialized local reflection operands retain zero and null across contr
         before="${out:-${_CG_OUT:-artifacts/preserve-control-observations}}/check-before-38.stdout"
         DN2CPP_BEFORE_LOCAL_DEFAULTS=1 gate_capture_ok "${before%.stdout}" run_bounded "$out/ConstructorOnly$EXE_EXT" || return $?
         gate_output compare "$prefix" "$before" --policy crlf
-        for marker in case-local=default args-local=default args-local=one uninitialized-local=skipped \
-                'initialized local operands end'; do
-            gate_output witness "$native" "$marker" --count any --policy crlf \
-                || { echo "FAIL: local default witness did not run: $marker" >&2; return 1; }
-        done
+        gate_output witness "$native" --count any --policy crlf case-local=default args-local=default \
+            args-local=one uninitialized-local=skipped 'initialized local operands end' || return 1
         for marker in InitializedCaseTarget_SelectedDefault InitializedArgumentsTarget_SelectedDefault \
                 InitializedArgumentsTarget_SelectedArgument; do
             grep -Eqw "${marker}_m[0-9]+" "$out"/generated*.cpp "$out"/generated.h \
@@ -1418,10 +1402,8 @@ echo "== Integer storage operands and captured field defaults retain their CLI v
         if grep -Eqw 'ScalarDefaultArgumentsTarget_UnselectedPair_m[0-9]+' "$out"/generated*.cpp "$out"/generated.h; then
             echo 'FAIL: captured null arguments retained an unselected constructor body' >&2; return 1
         fi
-        for marker in scalar-arguments=0 scalar-arguments=1 'captured scalar defaults end'; do
-            gate_output witness "$native" "$marker" --count any --policy crlf \
-                || { echo "FAIL: captured scalar default section did not finish: $marker" >&2; return 1; }
-        done
+        gate_output witness "$native" --count any --policy crlf scalar-arguments=0 scalar-arguments=1 \
+            'captured scalar defaults end' || return 1
         prefix="$native.before"
         gate_output select "$native" "$prefix" --before '== local and argument integer storage ==' --policy crlf
         gate_output compare "$prefix" "$slot_storage_prefix" --policy crlf
@@ -1559,31 +1541,24 @@ echo "== Recognized reflection on user-library base types and constant type name
         prefix="$native.before"
         gate_output select "$native" "$prefix" --before '== metadata-only library owners ==' --policy crlf
         gate_output compare "$prefix" "$before" --policy crlf
-        for member in 'identity=ILDietControlLib.MetadataIdentityOnly' 'named-method=True' 'named-property=True' \
+        gate_output witness "$native" --count any --policy crlf \
+            'identity=ILDietControlLib.MetadataIdentityOnly' 'named-method=True' 'named-property=True' \
             'listed=ListedFirst,ListedSecond,get_ListedLabel' 'base-method=True' 'library-base-method=True' \
-            'metadata-only owners end'; do
-            gate_output witness "$native" "$member" --count any --policy crlf \
-                || { echo "FAIL: the metadata-only owner section did not run: $member" >&2; return 1; }
-        done
+            'metadata-only owners end' || return 1
         before="${out:-${_CG_OUT:-artifacts/preserve-control-observations}}/check-before-52.stdout"
         DN2CPP_BEFORE_ASSEMBLY_CONSTRUCTION=1 gate_capture_ok "${before%.stdout}" run_bounded "$out/LibraryOwnerOnly$EXE_EXT" || return $?
         prefix="$native.before"
         gate_output select "$native" "$prefix" --before '== assembly-named construction ==' --policy crlf
         gate_output compare "$prefix" "$before" --policy crlf
-        for member in 'application=assembly-named-application' 'library=assembly-named-library' \
-            'assembly-named construction end'; do
-            gate_output witness "$native" "$member" --count any --policy crlf \
-                || { echo "FAIL: the assembly-named construction section did not run: $member" >&2; return 1; }
-        done
+        gate_output witness "$native" --count any --policy crlf 'application=assembly-named-application' \
+            'library=assembly-named-library' 'assembly-named construction end' || return 1
         before="${out:-${_CG_OUT:-artifacts/preserve-control-observations}}/check-before-53.stdout"
         DN2CPP_BEFORE_LISTED_OWNERS=1 gate_capture_ok "${before%.stdout}" run_bounded "$out/LibraryOwnerOnly$EXE_EXT" || return $?
         prefix="$native.before"
         gate_output select "$native" "$prefix" --before '== listed library owners ==' --policy crlf
         gate_output compare "$prefix" "$before" --policy crlf
-        for member in 'listed types=AssemblyListedAlpha`1,AssemblyListedBeta`2' 'listed owners end'; do
-            gate_output witness "$native" "$member" --count any --policy crlf \
-                || { echo "FAIL: the listed owner section did not run: $member" >&2; return 1; }
-        done
+        gate_output witness "$native" --count any --policy crlf \
+            'listed types=AssemblyListedAlpha`1,AssemblyListedBeta`2' 'listed owners end' || return 1
         # Metadata-only sites keep the rows they select as signature-only stubs and
         # their owners' other members are still removed; an invoked selection keeps its body.
         stubs=$(dotnet exec "$PROBE" --method-stubs "$(ildiet_generation "$out/ildiet")/ILDietControlLib.dll" \
@@ -1647,10 +1622,8 @@ echo "== A static field read through a constant-named derived owner runs its bas
         local out="$1" native member stubs
         native="${out:-${_CG_OUT:-artifacts/preserve-control-observations}}/check-native-54.stdout"
         gate_capture_ok "${native%.stdout}" run_bounded "$out/InheritedStaticOnly$EXE_EXT" || return $?
-        for member in 'library=42' 'application=41' 'inherited static fields end'; do
-            gate_output witness "$native" "$member" --count any --policy crlf \
-                || { echo "FAIL: the inherited static field section did not run: $member" >&2; return 1; }
-        done
+        gate_output witness "$native" --count any --policy crlf 'library=42' 'application=41' \
+            'inherited static fields end' || return 1
         stubs=$(dotnet exec "$PROBE" --method-stubs "$(ildiet_generation "$out/ildiet")/ILDietControlLib.dll" \
             ILDietControlLib.InheritedStaticBase::.cctor) || return $?
         assert_output "$(strip_cr_win "$stubs")" "ILDietControlLib.InheritedStaticBase::.cctor stub=False"
@@ -1701,15 +1674,14 @@ echo "== Lookups, unselected overloads, unrelated field types, preserved constru
         prefix="$native.before"
         gate_output select "$native" "$prefix" --before '== unrequested bodies stay absent ==' --policy crlf
         gate_output compare "$prefix" "$before" --policy crlf
-        for row in 'lookup=LookedUp:String/LookedUpField:LookupFieldValue' 'overload=int:7' \
+        gate_output witness "$native" --count any --policy crlf \
+            'lookup=LookedUp:String/LookedUpField:LookupFieldValue' 'overload=int:7' \
             'unused-type=UnusedStatics' 'unrequested bodies stay absent end' 'joined=known' 'joined names end' \
             'defined=True' 'data=[ILDietAbsenceOnly.DataOnlyAttribute("data")]' 'filtered=requested' \
-            'attribute metadata reads end' 'formed=FormedOnly`1' 'constructed=constructed:Int32' 'formed generic types end' \
-            'framework-defined=True' 'framework-data=[System.Diagnostics.DebuggerDisplayAttribute("metadata-only")]' \
-            'framework-instance=Selected' 'framework attribute metadata reads end'; do
-            gate_output witness "$native" "$row" --count any --policy crlf \
-                || { echo "FAIL: unrequested body absence section did not run: $row" >&2; return 1; }
-        done
+            'attribute metadata reads end' 'formed=FormedOnly`1' 'constructed=constructed:Int32' \
+            'formed generic types end' 'framework-defined=True' \
+            'framework-data=[System.Diagnostics.DebuggerDisplayAttribute("metadata-only")]' \
+            'framework-instance=Selected' 'framework attribute metadata reads end' || return 1
     }
     # absence_definitions OUT TYPE MEMBER — "<body comments> <distinct mangled symbols>"
     # compiled for ILDietAbsenceOnly.TYPE::MEMBER; MEMBER '*' counts every member.

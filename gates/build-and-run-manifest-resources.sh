@@ -27,8 +27,8 @@ gate_extra_asserts() {
     DN2CPP_BEFORE_RM_RECEIVERS=1 gate_capture_ok "$out/before-resource-receivers" \
         run_bounded "$out/ManifestResources$EXE_EXT"
     gate_output select "$out/native.stdout" "$out/resource-receivers-prefix.stdout" \
-        --before '== resource manager receivers ==' --policy crlf
-    gate_output compare "$out/resource-receivers-prefix.stdout" "$out/before-resource-receivers.stdout"
+        --before '== resource manager receivers ==' --policy crlf \
+        --compare-exact "$out/before-resource-receivers.stdout"
 
     # Run before the control's cache commit; a warm cache need not retain a binary.
     gate_capture_ok "$out/limits" run_bounded "$out/ManifestResources$EXE_EXT" limits

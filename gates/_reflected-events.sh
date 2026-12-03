@@ -103,8 +103,9 @@ reflected_event_diff_axes() {
         gate_capture_ok "$out/stripped.native.raw" run_bounded "$out/ReflectedEventsOnly$EXE_EXT" stripped-events
 
         if [ "$axis" = trimmed ]; then
-            gate_output witness "$out/stripped.native.raw.stdout" 'stripped event query: PlatformNotSupportedException' --count 2 --policy crlf
-            gate_output witness "$out/stripped.native.raw.stdout" 'stripped events query: PlatformNotSupportedException' --count 2 --policy crlf
+            gate_output witness "$out/stripped.native.raw.stdout" --count 2 --policy crlf \
+                'stripped event query: PlatformNotSupportedException' \
+                'stripped events query: PlatformNotSupportedException'
         else
             gate_capture_ok "$out/stripped.clr.raw" reflection_oracle "$out/app/ReflectedEventsOnly.dll" stripped-events
 

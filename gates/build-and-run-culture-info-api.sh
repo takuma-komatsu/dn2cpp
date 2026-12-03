@@ -482,8 +482,8 @@ gate_extra_asserts() {
 
     culture_info_run before native "./$out/CultureInfoApi$EXE_EXT" before-iso-language
     prefix="$native.prefix"
-    gate_output select "$native" "$prefix" --before '== ISO language names ==' --policy crlf
-    gate_output compare "$prefix" "$before"
+    gate_output select "$native" "$prefix" --before '== ISO language names ==' --policy crlf \
+        --compare-exact "$before"
     # The frozen divergences also change later CultureData cache identities in a
     # single process, so .NET proves its own full-run prefix unchanged.
     culture_info_run expected oracle dotnet "$_CG_APP"
@@ -507,20 +507,20 @@ gate_extra_asserts() {
     gate_output compare "$prefix" "$before"
     culture_info_run before oracle dotnet "$_CG_APP" before-legacy-chinese
     prefix="$expected.prefix"
-    gate_output select "$expected" "$prefix" --before '== legacy Chinese cultures ==' --policy crlf
-    gate_output compare "$prefix" "$before"
+    gate_output select "$expected" "$prefix" --before '== legacy Chinese cultures ==' --policy crlf \
+        --compare-exact "$before"
     culture_info_run before native "./$out/CultureInfoApi$EXE_EXT" before-legacy-chinese
     prefix="$native.prefix"
-    gate_output select "$native" "$prefix" --before '== legacy Chinese cultures ==' --policy crlf
-    gate_output compare "$prefix" "$before"
+    gate_output select "$native" "$prefix" --before '== legacy Chinese cultures ==' --policy crlf \
+        --compare-exact "$before"
     culture_info_run before native "./$out/CultureInfoApi$EXE_EXT" before-private-use-names
     prefix="$native.prefix"
-    gate_output select "$native" "$prefix" --before '== private-use culture names ==' --policy crlf
-    gate_output compare "$prefix" "$before"
+    gate_output select "$native" "$prefix" --before '== private-use culture names ==' --policy crlf \
+        --compare-exact "$before"
     culture_info_run before oracle dotnet "$_CG_APP" before-private-use-names
     prefix="$expected.prefix"
-    gate_output select "$expected" "$prefix" --before '== private-use culture names ==' --policy crlf
-    gate_output compare "$prefix" "$before"
+    gate_output select "$expected" "$prefix" --before '== private-use culture names ==' --policy crlf \
+        --compare-exact "$before"
     gate_output byte-witness "$native" 'private-use culture names end' --count any --policy crlf \
         || { echo "FAIL: private-use names section did not finish" >&2; return 1; }
     gate_output byte-witness "$expected" '== ISO language names ==' --count any --policy crlf \
@@ -575,14 +575,10 @@ gate_extra_asserts() {
     culture_info_run expected oracle dotnet "$_CG_APP" culture-iso-language
     gate_output compare "$native" "$expected"
 
-    for marker in '== ISO language names ==' "iso ''=iv:iv" "iso 'zul'=zu:zu" \
-        "iso 'i-enochian'=:" "iso 'x-foo'=:" "iso 'i-foo'=i-foo:i-foo" \
-        "iso 'x-foo_phoneb'=x-foo:x-foo" "iso 'zh-CHS'=zh:zh" \
-        "iso 'x-foo-US_phoneb'=x-foo:x-foo" \
-        'iso null=NullReferenceException' 'ISO language names end'; do
-        gate_output byte-witness "$native" "$marker" --count any --policy crlf \
-            || { echo "FAIL: ISO language witness missing: $marker" >&2; return 1; }
-    done
+    gate_output byte-witness "$native" --count any --policy crlf '== ISO language names ==' "iso ''=iv:iv" \
+        "iso 'zul'=zu:zu" "iso 'i-enochian'=:" "iso 'x-foo'=:" "iso 'i-foo'=i-foo:i-foo" \
+        "iso 'x-foo_phoneb'=x-foo:x-foo" "iso 'zh-CHS'=zh:zh" "iso 'x-foo-US_phoneb'=x-foo:x-foo" \
+        'iso null=NullReferenceException' 'ISO language names end' || return 1
     for mode in no-bok x-foobarbaz x-123456789; do
         if [ "$DN2CPP_OS" = windows ]; then
             gate_output view "$expected" "$expected.records" --policy crlf

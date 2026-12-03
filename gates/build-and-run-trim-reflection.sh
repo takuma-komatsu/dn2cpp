@@ -142,7 +142,7 @@ assert_runtime_template_members() {
     gate_output select "$expected_section" "$expected_section.from" --from '== typeof-kept runtime template members ==' --policy crlf
     gate_output select "$expected_section.from" "$expected_section.selected" --before 'typeof-kept runtime template members end' --policy crlf
     gate_output compare "$actual_section" "$expected_section.selected"
-    for line in '== typeof-kept runtime template members ==' \
+    gate_output witness "$actual" --count any --policy crlf '== typeof-kept runtime template members ==' \
         '  application Widget GetMethod/Invoke -> AppTemplateRead`1/application:Widget/same=True' \
         '  library Widget GetMethod/Invoke -> LibTemplateRead`1/library:Widget/same=True' \
         '  library Widget Delegate.Method -> LibTemplateRead`1/library:Widget' \
@@ -150,12 +150,8 @@ assert_runtime_template_members() {
         '  library Int32 Delegate.Method -> LibTemplateRead`1/library:Int32' \
         '  library Widget generic Delegate.Method -> LibTemplateRead`1/Widget/Int32' \
         '  library Int32 generic Delegate.Method -> LibTemplateRead`1/Int32/Int32' \
-        'typeof-kept runtime template members end' \
-        '== property accessors under trim ==' '  app accessor=get_Name/same=True' \
-        'property accessors under trim end'; do
-        gate_output witness "$actual" "$line" --count any --policy crlf \
-            || { echo "FAIL: runtime template metadata witness missing: $line" >&2; return 1; }
-    done
+        'typeof-kept runtime template members end' '== property accessors under trim ==' \
+        '  app accessor=get_Name/same=True' 'property accessors under trim end' || return 1
 }
 
 assert_named_delegate_lines() {
@@ -498,8 +494,8 @@ for mode in $lookup_modes; do
     lookup_method_before="$OUT/lookup-method-before"
     DN2CPP_BEFORE_UNKNOWN_METHOD_LOOKUP=1 gate_capture_ok "$lookup_method_before" run_bounded "$OUT/RecognizedLookupOnly$EXE_EXT"
     gate_output prefix "$lookup_native" "$lookup_method_before.stdout" --before '== unknown method lookup ==' --policy crlf
-    gate_output witness "$lookup_native" 'known missing method=True' --count any --policy crlf
-    gate_output witness "$lookup_native" 'unknown method lookup end' --count any --policy crlf
+    gate_output witness "$lookup_native" --count any --policy crlf 'known missing method=True' \
+        'unknown method lookup end'
     lookup_rows=$(strip_cr_win "$(cat "$OUT/reflection-unrecognized.tsv")")
     if [ "$mode" = plain ]; then
         [ "$(wc -l <<< "$lookup_rows" | tr -d ' ')" = 1 ] \

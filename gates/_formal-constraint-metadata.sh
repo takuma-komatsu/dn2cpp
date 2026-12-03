@@ -245,28 +245,31 @@ formal_constraint_diff_axes() {
         gate_capture_ok "$out/unloaded-declaring.clr.raw" reflection_oracle "$out/app/FormalConstraintsOnly.dll" unloaded-declaring-method
         gate_capture_ok "$out/unloaded-declaring.native.raw" run_bounded "$out/FormalConstraintsOnly$EXE_EXT" unloaded-declaring-method
         for mode in clr native; do
-            gate_output witness "$out/unloaded-declaring.$mode.raw.stdout" 'unloaded declaring method before: True' --count any --policy crlf
-            gate_output witness "$out/unloaded-declaring.$mode.raw.stdout" 'unloaded declaring method after: True' --count any --policy crlf
+            gate_output witness "$out/unloaded-declaring.$mode.raw.stdout" --count any --policy crlf \
+                'unloaded declaring method before: True' 'unloaded declaring method after: True'
         done
         gate_output witness "$out/unloaded-declaring.clr.raw.stdout" 'unloaded declaring constraint: none' --count 2 --policy crlf
         gate_output witness "$out/unloaded-declaring.native.raw.stdout" 'unloaded declaring constraint: PlatformNotSupportedException' --count 2 --policy crlf
         gate_capture_ok "$out/unloaded-relations.native.raw" run_bounded "$out/FormalConstraintsOnly$EXE_EXT" unloaded-relations
         gate_output witness "$out/unloaded-relations.native.raw.stdout" 'unloaded constraint query: PlatformNotSupportedException' --count 2 --policy crlf
-        gate_output witness "$out/unloaded-relations.native.raw.stdout" 'unloaded constraint base: PlatformNotSupportedException' --count any --policy crlf
-        gate_output witness "$out/unloaded-relations.native.raw.stdout" 'unloaded constraint interfaces: PlatformNotSupportedException' --count any --policy crlf
+        gate_output witness "$out/unloaded-relations.native.raw.stdout" --count any --policy crlf \
+            'unloaded constraint base: PlatformNotSupportedException' \
+            'unloaded constraint interfaces: PlatformNotSupportedException'
         gate_capture_ok "$out/scoped-targets.clr.raw" reflection_oracle "$out/app/FormalConstraintsOnly.dll" scoped-constraint-targets
         gate_output witness "$out/scoped-targets.clr.raw.stdout" 'scoped constraint targets: False/False' --count any --policy crlf
         gate_capture_ok "$out/unloaded-scoped.native.raw" run_bounded "$out/FormalConstraintsOnly$EXE_EXT" unloaded-scoped-constraints
         gate_output witness "$out/unloaded-scoped.native.raw.stdout" 'unloaded scoped identity: U/V' --count any --policy crlf
-        gate_output witness "$out/unloaded-scoped.native.raw.stdout" 'unloaded scoped leaf: PlatformNotSupportedException' --count 2 --policy crlf
-        gate_output witness "$out/unloaded-scoped.native.raw.stdout" 'unloaded scoped generic: PlatformNotSupportedException' --count 2 --policy crlf
+        gate_output witness "$out/unloaded-scoped.native.raw.stdout" --count 2 --policy crlf \
+            'unloaded scoped leaf: PlatformNotSupportedException' \
+            'unloaded scoped generic: PlatformNotSupportedException'
         gate_output witness "$out/unloaded-scoped.native.raw.stdout" 'unloaded scoped stable: True/True' --count any --policy crlf
         gate_capture_ok "$out/stripped.native.raw" run_bounded "$out/FormalConstraintsOnly$EXE_EXT" stripped-formal-constraints
         gate_output witness "$out/stripped.native.raw.stdout" 'stripped declaring method: True' --count any --policy crlf
         if [ "$axis" = trimmed ]; then
             gate_output witness "$out/stripped.native.raw.stdout" 'stripped constraint query: PlatformNotSupportedException' --count 2 --policy crlf
-            gate_output witness "$out/stripped.native.raw.stdout" 'stripped constraint base: PlatformNotSupportedException' --count any --policy crlf
-            gate_output witness "$out/stripped.native.raw.stdout" 'stripped constraint interfaces: PlatformNotSupportedException' --count any --policy crlf
+            gate_output witness "$out/stripped.native.raw.stdout" --count any --policy crlf \
+                'stripped constraint base: PlatformNotSupportedException' \
+                'stripped constraint interfaces: PlatformNotSupportedException'
         else
             gate_capture_ok "$out/stripped.clr.raw" reflection_oracle "$out/app/FormalConstraintsOnly.dll" stripped-formal-constraints
             gate_output compare "$out/stripped.clr.raw.stdout" "$out/stripped.native.raw.stdout"

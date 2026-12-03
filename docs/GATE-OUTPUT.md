@@ -71,8 +71,10 @@ CRLF equivalence still requires an explicit `--policy crlf`.
   API for captured program output. It matches NUL-free complete records in an
   arbitrary byte container without decoding or deleting anything. A NUL-bearing
   record cannot match a NUL-free needle; unrelated binary records are ignored.
-  Counts, whitespace and payload CR remain significant. This is not a claim that
-  the whole stream is text, nor a replacement for raw parity or exit checks.
+  Pass multiple records from the same capture in one call when their count and
+  CRLF policy agree. Counts, whitespace and payload CR remain significant. This
+  is not a claim that the whole stream is text, nor a replacement for raw parity
+  or exit checks.
   Retain structural boundaries and existing multiplicity requirements: arbitrary
   binary data can itself contain an LF-delimited marker.
 - `witness ACTUAL RECORD... --count COUNT` checks the exact multiplicity of
@@ -111,7 +113,10 @@ remaining text is platform-owned, without reconstructing output through text too
 `--first-record` copies the first raw record, including its terminator when present,
 and rejects empty input. Apply semantic comparison only after this raw extraction.
 The policy controls marker matching only: selection never normalizes its output,
-so a later comparison applies its CRLF policy only once. Use this for a derived
+so a later comparison applies its CRLF policy only once.
+`--compare-exact EXPECTED` writes the same raw view and compares it byte for byte
+against the expected file in one call. A mismatch leaves the derived view for
+diagnosis. Use this for a derived
 snapshot, never to overwrite raw evidence. Binary records outside the marker
 are retained verbatim; a selected text slice must still pass the NUL-free
 precondition of a downstream semantic assertion.

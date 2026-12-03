@@ -388,6 +388,18 @@ def array_run(name, script, extra=None):
     return result, calls, observed
 
 
+def witness_args(args):
+    options = {"--count": "1", "--policy": "exact"}
+    records = []
+    operands = iter(args)
+    for operand in operands:
+        if operand in options:
+            options[operand] = next(operands)
+        else:
+            records.append(operand)
+    return records, options["--count"], options["--policy"]
+
+
 def array_contract(actions):
     captures, witnesses, prefixes, patterns, data, modes = {}, [], [], [], {"finite": [], "aggregate": []}, {}
     diagnostics = dict.fromkeys(
@@ -402,8 +414,8 @@ def array_contract(actions):
         operation, actual, *tail = args
         project = "finite" if "arrayfinitesearchonly" in actual else "aggregate"
         if operation == "witness":
-            count, policy = tail[tail.index("--count") + 1], tail[tail.index("--policy") + 1]
-            for record in tail[:tail.index("--count")]:
+            records, count, policy = witness_args(tail)
+            for record in records:
                 witnesses.append((project, record, count, policy))
                 if record not in data[project]: data[project].append(record)
         elif operation == "prefix":
@@ -473,9 +485,9 @@ for label, extra, images in (
     witnesses = [args for kind, *args in actions if kind == "output" and args[0] == "witness"]
     check(len(witnesses) <= 55, (label, len(witnesses)))
     for args in witnesses:
-        record_args = args[2:args.index("--count")]
+        record_args, _, policy = witness_args(args[2:])
         check(sum(len(arg) + 3 for arg in record_args) <= 4096, (label, args))
-        check(args[-2:] == ["--policy", "crlf"], args)
+        check(policy == "crlf", args)
     if label in ("cold", "full", "suffix"):
         contract, _ = array_contract(actions)
         check(contract["prefixes"] == expected_prefixes[extra.get("DN2CPP_ARRAY_FULL", "0")], (label, contract["prefixes"]))

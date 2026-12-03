@@ -47,67 +47,46 @@ gate_extra_asserts() {
 
     prefix="$out/assert-prefix-8.stdout"
 
-    gate_output select "$native" "$prefix" --before '== cancellation thread faults ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== cancellation thread faults ==' \
+    gate_output select "$native" "$prefix" --before '== cancellation thread faults ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== cancellation thread faults ==' \
         'cancel worker False: newer;older;remaining;|AggregateException|identity=True|requested=True' \
         'cancel worker True: newer;|InvalidOperationException|identity=True|requested=True' \
         'cancel handled timer: True|newer;older;remaining;|2|timer newer,timer older|requested=True' \
-        'cancellation thread faults end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: cancellation thread fault witness missing: $line" >&2; exit 1; }
-    done
+        'cancellation thread faults end' || exit 1
     gate_capture_ok "$out/assert-before-3" run_bounded dotnet "$_CG_APP" before-argument-fields
     before="$out/assert-before-3.stdout"
 
     prefix="$out/assert-prefix-9.stdout"
 
-    gate_output select "$native" "$prefix" --before '== WaitHandle array fields ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== WaitHandle array fields ==' \
-        'wait null param=waitHandles' \
-        'wait empty param=waitHandles' \
-        'wait element param=waitHandles[1]' \
-        'wait fields GC type=ArgumentException' \
-        'WaitHandle array fields end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: ThreadingPrimitives validation witness missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$prefix" --before '== WaitHandle array fields ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== WaitHandle array fields ==' \
+        'wait null param=waitHandles' 'wait empty param=waitHandles' 'wait element param=waitHandles[1]' \
+        'wait fields GC type=ArgumentException' 'WaitHandle array fields end' || exit 1
     gate_capture_ok "$out/assert-before-4" run_bounded dotnet "$_CG_APP" before-ownership
     before="$out/assert-before-4.stdout"
 
     prefix="$out/assert-prefix-10.stdout"
 
-    gate_output select "$native" "$prefix" --before '== monitor ownership ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== monitor ownership ==' \
-        'monitor ownership end' \
-        'lock ownership end' \
-        'independent lock after monitor=False' \
-        'independent monitor after lock=False' \
-        'owner held=True/True' \
-        'independent ownership end' \
-        'synchronized released=False' \
-        'ownership fields end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: ThreadingPrimitives ownership witness missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$prefix" --before '== monitor ownership ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== monitor ownership ==' 'monitor ownership end' \
+        'lock ownership end' 'independent lock after monitor=False' 'independent monitor after lock=False' \
+        'owner held=True/True' 'independent ownership end' 'synchronized released=False' \
+        'ownership fields end' || exit 1
     gate_capture_ok "$out/assert-before-5" run_bounded dotnet "$_CG_APP" before-lock-identity
     before="$out/assert-before-5.stdout"
 
     prefix="$out/assert-prefix-11.stdout"
 
-    gate_output select "$native" "$prefix" --before '== Lock runtime identity ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== Lock runtime identity ==' \
+    gate_output select "$native" "$prefix" --before '== Lock runtime identity ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== Lock runtime identity ==' \
         'Lock type: Lock System.Threading.Lock System.Threading.Lock' \
         'Lock reflection: True True True True System.Object' \
         'Lock typed round trip: True True InvalidCastException' \
-        'Lock shared round trip: True True InvalidCastException' \
-        'Lock runtime identity end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: Lock runtime identity witness missing: $line" >&2; exit 1; }
-    done
+        'Lock shared round trip: True True InvalidCastException' 'Lock runtime identity end' || exit 1
     if ! awk '
             { sub(/\r$/, "") }
             $0 == "// LockTypeSubset.Program::FromObject" { subject = 1; next }
@@ -133,28 +112,23 @@ gate_extra_asserts() {
     actual="$out/assert-actual-7.stdout"
 
     gate_output compare "$actual" "$expected"
-    for line in 'null: False' 'wrong: False' \
-        'registered null: False' 'registered wrong: False' \
-        'registration object equality end'; do
-        gate_output byte-witness "$actual" "$line" --count any --policy crlf \
-            || { echo "FAIL: registration object equality witness missing: $line" >&2; exit 1; }
-    done
+    gate_output byte-witness "$actual" --count any --policy crlf 'null: False' 'wrong: False' \
+        'registered null: False' 'registered wrong: False' 'registration object equality end' || exit 1
     gate_capture_ok "$out/assert-before-raw-wait" run_bounded dotnet "$_CG_APP" before-raw-wait
-    gate_output select "$native" "$out/assert-prefix-raw-wait.stdout" --before '== raw-wait existing event APIs ==' --policy crlf
-    gate_output compare "$out/assert-prefix-raw-wait.stdout" "$out/assert-before-raw-wait.stdout"
+    gate_output select "$native" "$out/assert-prefix-raw-wait.stdout" --before '== raw-wait existing event APIs ==' --policy crlf \
+        --compare-exact "$out/assert-before-raw-wait.stdout"
     gate_output witness "$native" 'raw-wait-null-array=ArgumentNullException/waitHandles' \
         'raw-wait existing event APIs end' --count 1 --policy crlf
     gate_capture_ok "$out/raw-wait-boundary" run_bounded "./$out/ThreadingPrimitives" native-boundary
     gate_output byte-witness "$out/raw-wait-boundary.stdout" 'raw-wait-public-wait=PlatformNotSupportedException:True:True' \
         --count 1 --policy crlf
     gate_capture_ok "$out/before-multiple-waits" run_bounded dotnet "$_CG_APP" before-multiple-waits
-    gate_output select "$native" "$out/prefix-multiple-waits.stdout" --before '== WaitHandle multiple waits ==' --policy crlf
-    gate_output compare "$out/prefix-multiple-waits.stdout" "$out/before-multiple-waits.stdout"
-    gate_output witness "$native" 'all partial=False/True' 'all infinite=True/False/True' \
-        'any context=258/258' 'all alias=duplicate/waitHandles[1]' 'WaitHandle multiple waits end' --count 1 --policy crlf
-    gate_output witness "$native" 'constructed event field=42 initial=False signaled=True after reset=False reassigned=True closed=True donor closed=False' \
-        'disposed event collected=True safe=True' \
-        --count 1 --policy crlf
+    gate_output select "$native" "$out/prefix-multiple-waits.stdout" --before '== WaitHandle multiple waits ==' --policy crlf \
+        --compare-exact "$out/before-multiple-waits.stdout"
+    gate_output witness "$native" --policy crlf 'all partial=False/True' 'all infinite=True/False/True' \
+        'any context=258/258' 'all alias=duplicate/waitHandles[1]' 'WaitHandle multiple waits end' \
+        'constructed event field=42 initial=False signaled=True after reset=False reassigned=True closed=True donor closed=False' \
+        'disposed event collected=True safe=True'
     if [[ "${OS:-}" == Windows_NT ]]; then
         gate_output witness "$native" 'mixed priority=0' 'mixed partial=False' 'mixed success=True/False/False' \
             --count 1 --policy crlf

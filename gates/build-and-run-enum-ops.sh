@@ -49,27 +49,15 @@ comparison_prior_extra_asserts() {
 
     prefix="$out/assert-prefix-5.stdout"
 
-    gate_output select "$native" "$prefix" --before '== enum Join ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== enum Join ==' \
-        '== enum Concat ==' \
-        '== enum Join over enumerables ==' \
-        'throwing cursor: cursor 2 3' \
-        'ushort: B,A,40000' \
-        'ulong: BA18446744073709551615' \
-        'uint undefined: 4000000000 4000000000' \
-        'unsigned flags: 4294967295 18446744073709551615' \
-        'empty enums: 4294967295 18446744073709551615' \
-        '== enum cursor AppendJoin ==' \
-        'cursor identity: Low,High LowHigh' \
-        'current: current prefix:Low, 1' \
-        'current and dispose: dispose prefix:Low, 2' \
-        'dispose: dispose prefix:Low,High 3' \
-        'first current: current prefix: 4' \
-        'null enum receiver: NullReferenceException'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: sequence witness missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$prefix" --before '== enum Join ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== enum Join ==' '== enum Concat ==' \
+        '== enum Join over enumerables ==' 'throwing cursor: cursor 2 3' 'ushort: B,A,40000' \
+        'ulong: BA18446744073709551615' 'uint undefined: 4000000000 4000000000' \
+        'unsigned flags: 4294967295 18446744073709551615' 'empty enums: 4294967295 18446744073709551615' \
+        '== enum cursor AppendJoin ==' 'cursor identity: Low,High LowHigh' 'current: current prefix:Low, 1' \
+        'current and dispose: dispose prefix:Low, 2' 'dispose: dispose prefix:Low,High 3' \
+        'first current: current prefix: 4' 'null enum receiver: NullReferenceException' || exit 1
 }
 
 # Default order and equality preserve the earlier bucket and run the appended cases.
@@ -84,18 +72,11 @@ gate_extra_asserts() {
 
     prefix="$out/assert-prefix-6.stdout"
 
-    gate_output select "$native" "$prefix" --before '== default comparison validation ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== default comparison validation ==' \
-        '== enum CompareTo ==' \
-        'byte: 247 -247' \
-        'sbyte: 200 -200' \
-        'short: 60000 -60000' \
-        'ushort: 64999 -64999' \
-        'default comparison validation end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: EnumOps comparison coverage missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$prefix" --before '== default comparison validation ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== default comparison validation ==' \
+        '== enum CompareTo ==' 'byte: 247 -247' 'sbyte: 200 -200' 'short: 60000 -60000' 'ushort: 64999 -64999' \
+        'default comparison validation end' || exit 1
     gate_capture_ok "$out/assert-before-lookup" run_bounded dotnet "$_CG_APP" before-enum-lookup || return 1
     gate_output select "$native" "$out/assert-prefix-lookup.stdout" --before '== enum defined lookup ==' --policy crlf || return 1
     gate_output compare "$out/assert-prefix-lookup.stdout" "$out/assert-before-lookup.stdout" || return 1

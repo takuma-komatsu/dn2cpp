@@ -17,29 +17,21 @@ gate_extra_asserts() {
 
     prefix="$out/assert-prefix-4.stdout"
 
-    gate_output select "$native" "$prefix" --before '== ParallelOptions fields ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== ParallelOptions fields ==' \
-        'dop:0 actual=Int32:0' \
-        'dop:-2 actual=Int32:-2' \
-        'dop getter:0 type=NullReferenceException' \
+    gate_output select "$native" "$prefix" --before '== ParallelOptions fields ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== ParallelOptions fields ==' \
+        'dop:0 actual=Int32:0' 'dop:-2 actual=Int32:-2' 'dop getter:0 type=NullReferenceException' \
         'dop receiver:0:0 type=NullReferenceException' \
-        'parallel options fields GC param=MaxDegreeOfParallelism' \
-        'ParallelOptions fields end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: ParallelLoops validation witness missing: $line" >&2; exit 1; }
-    done
+        'parallel options fields GC param=MaxDegreeOfParallelism' 'ParallelOptions fields end' || exit 1
     gate_capture_ok "$out/assert-before-3" run_bounded dotnet "$_CG_APP" before-callback-validation
     before="$out/assert-before-3.stdout"
 
     prefix="$out/assert-prefix-5.stdout"
 
-    gate_output select "$native" "$prefix" --before '== argument checks ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== argument checks ==' 'actions run: 0' 'argument checks end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: Parallel callback validation witness missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$prefix" --before '== argument checks ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== argument checks ==' 'actions run: 0' \
+        'argument checks end' || exit 1
 }
 
 corelib_diff_gate ParallelLoops

@@ -433,73 +433,53 @@ gate_capture_ok "${legacy%.stdout}" run_bounded dotnet "$app" legacy
 prefix="$native.prefix"
 gate_output select "$native" "$prefix" --before 'mixed statics first=1132' --policy crlf
 gate_output compare "$prefix" "$legacy" --policy crlf
-for line in 'mixed statics first=1132' 'mixed statics second=1363' \
-    'mixed statics repeated=1706' 'mixed statics cells=19,100,16,13' 'mixed statics complete'; do
-    gate_output byte-witness "$native" "$line" --count any --policy crlf \
-        || { echo "FAIL: mixed static storage witness missing: $line" >&2; exit 1; }
-done
-for line in \
-    'sync static string own=False' 'sync static object own=False' 'sync static other=True' \
-    'sync instance string own=False' 'sync instance object own=False' 'sync instance other=True'; do
-    gate_output byte-witness "$native" "$line" --count any --policy crlf \
-        || { echo "FAIL: synchronized prologue witness missing: $line" >&2; exit 1; }
-done
+gate_output byte-witness "$native" --count any --policy crlf 'mixed statics first=1132' \
+    'mixed statics second=1363' 'mixed statics repeated=1706' 'mixed statics cells=19,100,16,13' \
+    'mixed statics complete' 'sync static string own=False' 'sync static object own=False' \
+    'sync static other=True' 'sync instance string own=False' 'sync instance object own=False' \
+    'sync instance other=True' || exit 1
 before_forwarding="$out/shared-before_forwarding-2.stdout"
 gate_capture_ok "${before_forwarding%.stdout}" run_bounded dotnet "$app" before-forwarding
 prefix="$native.prefix"
 gate_output select "$native" "$prefix" --before 'rgctx cold forwarding=1' --policy crlf
 gate_output compare "$prefix" "$before_forwarding" --policy crlf
-for line in 'rgctx cold forwarding=1' 'rgctx cold method forwarding=1' 'rgctx cold identity=Cold'; do
-    gate_output byte-witness "$native" "$line" --count any --policy crlf \
-        || { echo "FAIL: cold generic-context forwarding witness missing: $line" >&2; exit 1; }
-done
+gate_output byte-witness "$native" --count any --policy crlf 'rgctx cold forwarding=1' \
+    'rgctx cold method forwarding=1' 'rgctx cold identity=Cold' || exit 1
 before_gvm_hider="$out/shared-before_gvm_hider-3.stdout"
 gate_capture_ok "${before_gvm_hider%.stdout}" run_bounded dotnet "$app" before-gvm-hider
 prefix="$native.prefix"
 gate_output select "$native" "$prefix" --before 'gvm hider base=base:Int32' --policy crlf
 gate_output compare "$prefix" "$before_gvm_hider" --policy crlf
-for line in 'gvm hider base=base:Int32' 'gvm hider hider=leaf:Int32' \
-    'gvm hider mid=mid:String' 'gvm hider midhider=midleaf:String' \
-    'gvm hider plain=base:Int32' 'gvm hider plain direct=plain:Int32' \
-    'gvm hider overload generic=generic' 'gvm hider overload object=derived object' \
-    'gvm hider covariant=True'; do
-    gate_output byte-witness "$native" "$line" --count any --policy crlf \
-        || { echo "FAIL: generic-virtual hider dispatch witness missing: $line" >&2; exit 1; }
-done
+gate_output byte-witness "$native" --count any --policy crlf 'gvm hider base=base:Int32' \
+    'gvm hider hider=leaf:Int32' 'gvm hider mid=mid:String' 'gvm hider midhider=midleaf:String' \
+    'gvm hider plain=base:Int32' 'gvm hider plain direct=plain:Int32' 'gvm hider overload generic=generic' \
+    'gvm hider overload object=derived object' 'gvm hider covariant=True' || exit 1
 before_width_join="$out/shared-before_width_join-4.stdout"
 gate_capture_ok "${before_width_join%.stdout}" run_bounded dotnet "$app" before-width-join
 prefix="$native.prefix"
 gate_output select "$native" "$prefix" --before 'width join array=1,2/Red,Green,7' --policy crlf
 gate_output compare "$prefix" "$before_width_join" --policy crlf
-for line in 'width join array=1,2/Red,Green,7' 'width join uint=3,4000000000/On,Off' \
-    'width join list=5|6/Blue|Red' 'width concat=78/GreenBlue' 'width append=[9]/[Red;Blue]' \
-    'reference nested join=tag+tag/tag' 'reference join views=string/object' \
-    'reference concat views=string/object' 'reference append views=[string]/[object]'; do
-    gate_output byte-witness "$native" "$line" --count any --policy crlf \
-        || { echo "FAIL: width-placeholder join witness missing: $line" >&2; exit 1; }
-done
+gate_output byte-witness "$native" --count any --policy crlf 'width join array=1,2/Red,Green,7' \
+    'width join uint=3,4000000000/On,Off' 'width join list=5|6/Blue|Red' 'width concat=78/GreenBlue' \
+    'width append=[9]/[Red;Blue]' 'reference nested join=tag+tag/tag' 'reference join views=string/object' \
+    'reference concat views=string/object' 'reference append views=[string]/[object]' || exit 1
 # Constrained interface owners preserve the earlier shared-generic output.
 before_default_comparison="$out/shared-before_default_comparison-5.stdout"
 gate_capture_ok "${before_default_comparison%.stdout}" run_bounded dotnet "$app" before-default-comparison
 prefix="$native.prefix"
 gate_output select "$native" "$prefix" --before '== default comparison validation ==' --policy crlf
 gate_output compare "$prefix" "$before_default_comparison" --policy crlf
-for line in '== default comparison validation ==' 'constrained interface=23/interface/True' \
-    'constrained bare=31/bare interface/True/1' 'constrained object=11/object/False' \
-    'constrained boxed primitive=42' 'constrained boxed enum=7' 'default comparison validation end'; do
-    gate_output byte-witness "$native" "$line" --count any --policy crlf \
-        || { echo "FAIL: constrained interface coverage missing: $line" >&2; exit 1; }
-done
+gate_output byte-witness "$native" --count any --policy crlf '== default comparison validation ==' \
+    'constrained interface=23/interface/True' 'constrained bare=31/bare interface/True/1' \
+    'constrained object=11/object/False' 'constrained boxed primitive=42' 'constrained boxed enum=7' \
+    'default comparison validation end' || exit 1
 before_ordinary_interface="$out/shared-before_ordinary_interface-6.stdout"
 gate_capture_ok "${before_ordinary_interface%.stdout}" run_bounded dotnet "$app" before-ordinary-interface-leaves
 prefix="$native.prefix"
 gate_output select "$native" "$prefix" --before '== ordinary interface and virtual definitions ==' --policy crlf
 gate_output compare "$prefix" "$before_ordinary_interface" --policy crlf
-for line in '== ordinary interface and virtual definitions ==' \
-    'ordinary interface and virtual definitions end'; do
-    gate_output byte-witness "$native" "$line" --count any --policy crlf \
-        || { echo "FAIL: ordinary interface section witness missing: $line" >&2; exit 1; }
-done
+gate_output byte-witness "$native" --count any --policy crlf \
+    '== ordinary interface and virtual definitions ==' 'ordinary interface and virtual definitions end' || exit 1
 for label in 'virtual hider base=' 'virtual collision base=' \
     'virtual collision interface=' 'virtual cross level class=' \
     'virtual cross level mirrored=' 'virtual constrained equals=' \
@@ -512,39 +492,28 @@ gate_capture_ok "${before_self_nesting%.stdout}" run_bounded dotnet "$app" befor
 prefix="$native.prefix"
 gate_output select "$native" "$prefix" --before 'self nesting instance=Nester`1<String> Nester`1<Nester`1>' --policy crlf
 gate_output compare "$prefix" "$before_self_nesting" --policy crlf
-for line in 'self nesting instance=Nester`1<String> Nester`1<Nester`1>' \
-    'self nesting static=Nester`1<String>'; do
-    gate_output byte-witness "$native" "$line" --count any --policy crlf \
-        || { echo "FAIL: self nesting witness missing: $line" >&2; exit 1; }
-done
+gate_output byte-witness "$native" --count any --policy crlf \
+    'self nesting instance=Nester`1<String> Nester`1<Nester`1>' 'self nesting static=Nester`1<String>' || exit 1
 before_boolean="$out/shared-before_boolean.stdout"
 gate_capture_ok "${before_boolean%.stdout}" run_bounded dotnet "$app" before-boolean-receivers || exit $?
 prefix="$native.prefix"
 gate_output select "$native" "$prefix" --before '== constrained Boolean conversion ==' --policy crlf
 gate_output compare "$prefix" "$before_boolean" --policy crlf
-for line in '== constrained Boolean conversion ==' \
-    'constrained boolean=False/True' \
-    'constrained boolean siblings=False/True/False/True' \
+gate_output byte-witness "$native" --count any --policy crlf '== constrained Boolean conversion ==' \
+    'constrained boolean=False/True' 'constrained boolean siblings=False/True/False/True' \
     'constrained boolean reference=False/True/False/True' \
     'constrained boolean scalar-context=Int32/False/Int32/True/Shade/False/Shade/True' \
     'constrained boolean reference-context=String/False/String/True/Object/False/Object/True' \
-    'constrained Boolean conversion end'; do
-    gate_output byte-witness "$native" "$line" --count any --policy crlf \
-        || { echo "FAIL: constrained Boolean witness missing: $line" >&2; exit 1; }
-done
+    'constrained Boolean conversion end' || exit 1
 
 before_width_typed="$out/shared-before_width_typed.stdout"
 gate_capture_ok "${before_width_typed%.stdout}" run_bounded dotnet "$app" before-width-typed-slots || exit $?
 prefix="$native.prefix"
 gate_output select "$native" "$prefix" --before '== same-width constrained interface slots ==' --policy crlf
 gate_output compare "$prefix" "$before_width_typed" --policy crlf
-for line in '== same-width constrained interface slots ==' \
-    'width typed slots=True,True,False/1,-1' \
-    'width typed comparer=True:3/True:40' \
-    'same-width constrained interface slots end'; do
-    gate_output byte-witness "$native" "$line" --count any --policy crlf \
-        || { echo "FAIL: same-width interface witness missing: $line" >&2; exit 1; }
-done
+gate_output byte-witness "$native" --count any --policy crlf '== same-width constrained interface slots ==' \
+    'width typed slots=True,True,False/1,-1' 'width typed comparer=True:3/True:40' \
+    'same-width constrained interface slots end' || exit 1
 
 before_collisions="$out/shared-before_collisions.stdout"
 gate_capture_ok "${before_collisions%.stdout}" run_bounded dotnet "$app" before-substitution-collisions || exit $?
@@ -559,23 +528,14 @@ gate_capture_ok "${before_variant_dispatch%.stdout}" run_bounded dotnet "$app" b
 prefix="$native.prefix"
 gate_output select "$native" "$prefix" --before '== variant interface dispatch ==' --policy crlf
 gate_output compare "$prefix" "$before_variant_dispatch" --policy crlf
-for line in '== variant interface dispatch ==' \
-    'gvm variant constrained struct in=struct4:Int32:x' \
-    'gvm variant constrained class in=class:Int32:x' \
-    'gvm variant constrained method arg in=struct7:String:g' \
-    'gvm variant boxed struct in=struct5:Int64:y' \
-    'gvm variant delegate in=struct5:Int32:q' \
-    'gvm variant constrained struct out=struct6:Int32' \
+gate_output byte-witness "$native" --count any --policy crlf '== variant interface dispatch ==' \
+    'gvm variant constrained struct in=struct4:Int32:x' 'gvm variant constrained class in=class:Int32:x' \
+    'gvm variant constrained method arg in=struct7:String:g' 'gvm variant boxed struct in=struct5:Int64:y' \
+    'gvm variant delegate in=struct5:Int32:q' 'gvm variant constrained struct out=struct6:Int32' \
     'gvm variant constrained struct default=default:Object:Int32:z' \
-    'gvm variant class default=default:Object:Int16:w' \
-    'gvm variant derived level first=3.4' \
-    'plain variant constrained mixed in=object:p' \
-    'plain variant constrained first of two=pair string' \
-    'plain variant constrained struct default=plain default:Object:d' \
-    'variant interface dispatch end'; do
-    gate_output byte-witness "$native" "$line" --count any --policy crlf \
-        || { echo "FAIL: variant interface dispatch witness missing: $line" >&2; exit 1; }
-done
+    'gvm variant class default=default:Object:Int16:w' 'gvm variant derived level first=3.4' \
+    'plain variant constrained mixed in=object:p' 'plain variant constrained first of two=pair string' \
+    'plain variant constrained struct default=plain default:Object:d' 'variant interface dispatch end' || exit 1
 before_trial="$out/shared-before_trial-7.stdout"
 gate_capture_ok "${before_trial%.stdout}" run_bounded dotnet "$app" before-trial-dispatch
 prefix="$native.prefix"
@@ -584,19 +544,14 @@ gate_output compare "$prefix" "$before_trial" --policy crlf
 before_trial="$out/shared-before_trial-8.stdout"
 gate_capture_ok "${before_trial%.stdout}" run_bounded "./$out/$project$EXE_EXT" before-trial-dispatch
 gate_output compare "$prefix" "$before_trial" --policy crlf
-for line in '== shared trial generic virtual dispatch ==' \
+gate_output byte-witness "$native" --count any --policy crlf '== shared trial generic virtual dispatch ==' \
     'trial interface reference=interface:String/interface:Object' \
     'trial interface width=interface:Int32/interface:TrialWidth/interface:Int64' \
-    'trial class reference=leaf:String/leaf:Object' \
-    'trial class width=leaf:Int32/leaf:TrialWidth/leaf:Int64' \
-    'trial bound reference=leaf:String/leaf:Object' \
-    'trial bound width=leaf:Int32/leaf:Int64' \
+    'trial class reference=leaf:String/leaf:Object' 'trial class width=leaf:Int32/leaf:TrialWidth/leaf:Int64' \
+    'trial bound reference=leaf:String/leaf:Object' 'trial bound width=leaf:Int32/leaf:Int64' \
     'trial nested=interface:String[]/interface:Int32[]' \
     'trial concrete method args=owned:String/Int32/owned:Object/Int32' \
-    'shared trial generic virtual dispatch end'; do
-    gate_output byte-witness "$native" "$line" --count any --policy crlf \
-        || { echo "FAIL: shared trial dispatch witness missing: $line" >&2; exit 1; }
-done
+    'shared trial generic virtual dispatch end' || exit 1
 
 echo "== Shared-trial GVM dispatcher references =="
 gate_python - "$out" <<'PY'
@@ -706,12 +661,9 @@ gate_output compare "$prefix" "$before_interface_rows" --policy crlf
 before_interface_rows="$out/shared-before_interface_rows-10.stdout"
 gate_capture_ok "${before_interface_rows%.stdout}" run_bounded "./$out/$project$EXE_EXT" before-interface-rows
 gate_output compare "$prefix" "$before_interface_rows" --policy crlf
-for line in '== signature-only interface rows ==' \
-    'interface row name=Render' 'interface row abstract=True' \
-    'interface row owner=True' 'signature-only interface rows end'; do
-    gate_output byte-witness "$native" "$line" --count any --policy crlf \
-        || { echo "FAIL: signature-only interface row witness missing: $line" >&2; exit 1; }
-done
+gate_output byte-witness "$native" --count any --policy crlf '== signature-only interface rows ==' \
+    'interface row name=Render' 'interface row abstract=True' 'interface row owner=True' \
+    'signature-only interface rows end' || exit 1
 echo "== Signature-only interface row invokers =="
 interface_rows=$(awk '
     /^extern const Dn2CppMethodInfo md_native_methtab_GvmCanonicalSubset_IChain_GvmCanonicalSubset_Row\[\] = \{[[:space:]]*$/ { in_table = 1; next }

@@ -96,8 +96,8 @@ gate_extra_asserts() {
 
     prefix="$out/prefix-mmap-validation.stdout"
 
-    gate_output select "$output" "$prefix" --before '== mmap validation ==' --policy crlf
-    gate_output compare "$prefix" "$before"
+    gate_output select "$output" "$prefix" --before '== mmap validation ==' --policy crlf \
+        --compare-exact "$before"
     before_scratch=$(mktemp -d artifacts/mmap-path-before.XXXXXX)
     gate_capture_ok "$out/assert-before-5" run_bounded dotnet "$_CG_APP" "$before_scratch" before-mmap-full-path
     before="$out/assert-before-5.stdout"
@@ -105,9 +105,8 @@ gate_extra_asserts() {
     prefix="$out/prefix-lexical-mapped-file-paths.stdout"
     gate_output select "$output" "$prefix" --before '-- lexical mapped file paths --' --policy crlf
     gate_output compare "$prefix" "$before" || return $?
-    gate_output byte-witness "$output" '-- lexical mapped file paths --' --count any --policy crlf || return 1
-    gate_output byte-witness "$output" 'mapped lexical byte=51' --count any --policy crlf || return 1
-    gate_output byte-witness "$output" '-- lexical mapped file paths end --' --count any --policy crlf || return 1
+    gate_output byte-witness "$output" --count any --policy crlf '-- lexical mapped file paths --' \
+        'mapped lexical byte=51' '-- lexical mapped file paths end --' || return 1
     before_scratch=$(mktemp -d artifacts/mmap-disposal-before.XXXXXX)
     gate_capture_ok "$out/assert-before-6" run_bounded dotnet "$_CG_APP" "$before_scratch" before-mmap-disposal-fields
     before="$out/assert-before-6.stdout"
@@ -115,13 +114,14 @@ gate_extra_asserts() {
     prefix="$out/prefix-mapped-accessor-disposal-fields.stdout"
     gate_output select "$output" "$prefix" --before '-- mapped accessor disposal fields --' --policy crlf
     gate_output compare "$prefix" "$before" || return $?
-    gate_output byte-witness "$output" '-- mapped accessor disposal fields --' --count any --policy crlf || return 1
-    gate_output byte-witness "$output" 'mapped accessor disposal fields end' --count any --policy crlf || return 1
+    gate_output byte-witness "$output" --count any --policy crlf '-- mapped accessor disposal fields --' \
+        'mapped accessor disposal fields end' || return 1
     for label in 'typed read' 'generic read' 'array read'; do
         gate_output byte-witness "$output" "closed $label object=UnmanagedMemoryAccessor" --count any --policy crlf || return 1
     done
-    gate_output byte-witness "$output" 'closed flush object=MemoryMappedViewAccessor' --count any --policy crlf || return 1
-    gate_output byte-witness "$output" 'closed handle read object=Microsoft.Win32.SafeHandles.SafeMemoryMappedViewHandle' --count any --policy crlf || return 1
+    gate_output byte-witness "$output" --count any --policy crlf \
+        'closed flush object=MemoryMappedViewAccessor' \
+        'closed handle read object=Microsoft.Win32.SafeHandles.SafeMemoryMappedViewHandle' || return 1
 }
 export DN2CPP_GATE_EXTRA_CONTEXT="uninitialized:MMAP_UNINITIALIZED_ONLY|before-mmap-full-path|before-mmap-disposal-fields|cli:$(_gate_cli_hash)"
 corelib_diff_gate MmapFile System.IO.MemoryMappedFiles

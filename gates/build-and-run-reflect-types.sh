@@ -410,8 +410,8 @@ gate_extra_asserts() {
     printf '%s\n' 'equals=True' 'equals Type argument=True' 'equals object argument=False' \
         'handle=True' 'subclass argument=False' > "$1/custom-type-oracle.expected"
     gate_output suffix "$1/closed-constraints-oracle.stdout" "$1/custom-type-oracle.expected" --after "$custom_type" --policy crlf
-    gate_output witness "$1/closed-constraints-native.stdout" 'closed generic constraints end' --count 1 --policy crlf
-    gate_output witness "$1/closed-constraints-native.stdout" '== Type.GetNullableUnderlyingType ==' --count 1 --policy crlf
+    gate_output witness "$1/closed-constraints-native.stdout" --policy crlf 'closed generic constraints end' \
+        '== Type.GetNullableUnderlyingType =='
     gate_capture_ok "$1/open-interfaces-oracle" run_bounded dotnet "$_CG_APP" open-interfaces
     gate_capture_ok "$1/open-interfaces-native" run_bounded "$1/ReflectTypes$EXE_EXT" open-interfaces
     gate_output compare "$1/open-interfaces-native.stdout" "$1/open-interfaces-oracle.stdout" --policy crlf
@@ -746,34 +746,26 @@ gate_extra_asserts() {
     prefix="$native.before"
     gate_output select "$native" "$prefix" --before '== chained attribute Type roots ==' --policy crlf
     gate_output compare "$prefix" "$before" --policy crlf || return $?
-    for line in '== ordinary reflection type leaves ==' \
+    gate_output witness "$native" --count any --policy crlf '== ordinary reflection type leaves ==' \
         'attribute Type property: LinkTarget' 'attribute construction: constructed from attribute' \
-        '== boxed attribute arguments ==' \
-        'Type identity: 10 of 10' 'Foreign enum names: 3 of 3' \
-        'string props=2:True:True' 'runtime type reflection end' \
-        'assembly load invalid name complete' 'ordinary reflection type leaves end' \
-        '== chained attribute Type roots ==' 'chain holder=1' 'chain first=1' \
-        'chain second=1' 'chain third=1' 'chain last=ChainFourth`1' \
+        '== boxed attribute arguments ==' 'Type identity: 10 of 10' 'Foreign enum names: 3 of 3' \
+        'string props=2:True:True' 'runtime type reflection end' 'assembly load invalid name complete' \
+        'ordinary reflection type leaves end' '== chained attribute Type roots ==' 'chain holder=1' \
+        'chain first=1' 'chain second=1' 'chain third=1' 'chain last=ChainFourth`1' \
         'chained attribute Type roots end' 'constructor arguments=True/True/3/True/y' \
-        'argument arrays=True/0/True/True/True' 'constructor arguments read-only' \
-        'throwing attribute data=0' 'custom constructor arguments=0/True' 'field nullability=Nullable/NotNull/Nullable/Nullable' \
-        'collectibility-assembly:True'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: ordinary type witness missing: $line" >&2; return 1; }
-    done
+        'argument arrays=True/0/True/True/True' 'constructor arguments read-only' 'throwing attribute data=0' \
+        'custom constructor arguments=0/True' 'field nullability=Nullable/NotNull/Nullable/Nullable' \
+        'collectibility-assembly:True' || return 1
     before="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-before-9.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-nested-generic-names || return $?
     prefix="$native.before"
     gate_output select "$native" "$prefix" --before '== nested generic type names ==' --policy crlf
     gate_output compare "$prefix" "$before" --policy crlf || return $?
-    for line in '== nested generic type names ==' 'nested generic type names end' \
-        'neighbor nested definition=NestedGenericTypeNameSubset.Outer+Box`1' \
+    gate_output witness "$native" --count any --policy crlf '== nested generic type names ==' \
+        'nested generic type names end' 'neighbor nested definition=NestedGenericTypeNameSubset.Outer+Box`1' \
         'neighbor flat definition=NestedGenericTypeNameSubset.Outer_Box`1' \
         'neighbor definitions distinct=True' 'reserved shared=String[]/Object[]' \
-        'reserved closed definition=True' 'reserved open-only=dn2cpp_nested_neighbors.Open`1'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: nested generic type-name block missing: $line" >&2; return 1; }
-    done
+        'reserved closed definition=True' 'reserved open-only=dn2cpp_nested_neighbors.Open`1' || return 1
     for witness in 'top|Box`1' 'one class|Box`1' 'one struct|Point`1' \
         'two class|Box`1' 'two struct|Point`1' 'enclosing class|Box`1' \
         'enclosing struct|Point`1' 'enclosing node|Node' \
@@ -803,28 +795,20 @@ gate_extra_asserts() {
     prefix="$native.before"
     gate_output select "$native" "$prefix" --before '== retained property accessor rows ==' --policy crlf
     gate_output compare "$prefix" "$before" --policy crlf || return $?
-    for line in '== retained property accessor rows ==' \
-        'Capacity=True:True:get_Capacity:set_Capacity' \
-        'Count=True:False:get_Count:<null>' \
+    gate_output witness "$native" --count any --policy crlf '== retained property accessor rows ==' \
+        'Capacity=True:True:get_Capacity:set_Capacity' 'Count=True:False:get_Count:<null>' \
         'System.Collections.Generic.ICollection<T>.IsReadOnly=True:False:System.Collections.Generic.ICollection<T>.get_IsReadOnly:<null>' \
         'retained property accessor rows end' '== nested open definition identity ==' \
         'definitions=True:True:True' 'direct nested flags=True:True:True:False:True' \
-        'nested open definition identity end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: property accessor witness missing: $line" >&2; return 1; }
-    done
+        'nested open definition identity end' || return 1
     before="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-before-11.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-attribute-display-code-units || return $?
     prefix="$native.before"
     gate_output select "$native" "$prefix" --before '== attribute display code units ==' --policy crlf
     gate_output compare "$prefix" "$before" --policy crlf || return $?
-    for line in '== attribute display code units ==' 'scalar high value=D800' \
-        'scalar low value=DFFF' 'scalar nul value=0000' \
-        'boxed array values=D800 DFFF 0000 03A9 empty=0 pair=D83D DE42' \
-        'attribute display code units end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: attribute code-unit witness missing: $line" >&2; return 1; }
-    done
+    gate_output witness "$native" --count any --policy crlf '== attribute display code units ==' \
+        'scalar high value=D800' 'scalar low value=DFFF' 'scalar nul value=0000' \
+        'boxed array values=D800 DFFF 0000 03A9 empty=0 pair=D83D DE42' 'attribute display code units end' || return 1
     for label in 'scalar high' 'scalar low' 'scalar nul' 'boxed array' unicode empty; do
         grep -Eq "^$label display=" "$native.records" \
             || { echo "FAIL: attribute display not read: $label" >&2; return 1; }
@@ -846,16 +830,13 @@ gate_extra_asserts() {
     prefix="$native.before"
     gate_output select "$native" "$prefix" --before '== exception Object member lookup ==' --policy crlf
     gate_output compare "$prefix" "$before" --policy crlf
-    for line in '== exception Object member lookup ==' \
+    gate_output witness "$native" --count any --policy crlf '== exception Object member lookup ==' \
         'Exception.GetHashCode=Object:Exception:True:False:454:base=Object:same=True' \
         'Exception.ToString=Exception:Exception:True:False:198:base=Object:same=True' \
         'NeverAllocatedFault.GetType=Exception:NeverAllocatedFault:False:False:134:base=Exception:same=True' \
         'DescribedFault.ToString=DescribedFault:DescribedFault:True:False:198:base=Object:same=True' \
         'IndexOutOfRangeException.Equals=Object:IndexOutOfRangeException:True:False:454:base=Object:same=True' \
-        'exception Object member lookup end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: exception member witness missing: $line" >&2; return 1; }
-    done
+        'exception Object member lookup end' || return 1
     for label in base allocated override raised 'unbound raised'; do
         gate_output witness "$native" "$label invoke=True:True:True:True" --count any --policy crlf \
             && gate_output witness "$native" "$label null receiver=TargetException:null" --count any --policy crlf \
@@ -867,14 +848,11 @@ gate_extra_asserts() {
     prefix="$native.before"
     gate_output select "$native" "$prefix" --before '== assembly name load validation ==' --policy crlf
     gate_output compare "$prefix" "$before" --policy crlf || return $?
-    for line in '== assembly name load validation ==' 'load null object param=assemblyRef' \
-        'load null name param=<null>' 'load empty name file=[<Unknown>]' \
+    gate_output witness "$native" --count any --policy crlf '== assembly name load validation ==' \
+        'load null object param=assemblyRef' 'load null name param=<null>' 'load empty name file=[<Unknown>]' \
         'load blank name file=[" ", Culture=neutral, PublicKeyToken=null]' \
         'load string null param=assemblyName' 'load string empty param=assemblyName' \
-        'load object identity=True' 'load string identity=True' 'assembly name load validation end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: assembly name validation witness missing: $line" >&2; return 1; }
-    done
+        'load object identity=True' 'load string identity=True' 'assembly name load validation end' || return 1
     before="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-before-14.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-attribute-construction-order || return $?
     prefix="$native.before"
@@ -883,10 +861,8 @@ gate_extra_asserts() {
     before="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-before-15.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded "$out/OrdinaryReflectionTypeLeaves$EXE_EXT" before-attribute-construction-order || return $?
     gate_output compare "$prefix" "$before" --policy crlf || return $?
-    for line in '== single attribute construction order ==' 'single attribute construction order end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: attribute construction block missing: $line" >&2; return 1; }
-    done
+    gate_output witness "$native" --count any --policy crlf '== single attribute construction order ==' \
+        'single attribute construction order end' || return 1
     local subject query ambiguity
     ambiguity="AmbiguousMatchException|8000211D|Multiple custom attributes of the same type 'ordered-1' found. trace=ctor:1,ctor:2,ctor:3,display:1"
     for subject in type method field property parameter assembly; do
@@ -918,15 +894,13 @@ gate_extra_asserts() {
     before="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-before-17.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded "$out/OrdinaryReflectionTypeLeaves$EXE_EXT" before-method-attribute-inheritance || return $?
     gate_output compare "$prefix" "$before" --policy crlf || return $?
-    for line in '== inherited method attributes ==' 'override:defined=True:constructors=0' \
+    gate_output witness "$native" --count any --policy crlf '== inherited method attributes ==' \
+        'override:defined=True:constructors=0' \
         'override:inherited=hud-key,hud-multi,middle-multi,middle-single,base-multi' \
         'other-override:inherited=base-key,base-multi,base-single' 'new-slot:inherited=' \
-        'generic-method:inherited=base-generic' 'declared-data=KeyDownAttribute,KeyAttribute' \
-        'fresh=True' 'selected-base=1' 'non-inherited=0' \
-        'type-inherited=1' 'type-declared=0' 'type-non-inherited=0' 'inherited method attributes end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: inherited attribute witness missing: $line" >&2; return 1; }
-    done
+        'generic-method:inherited=base-generic' 'declared-data=KeyDownAttribute,KeyAttribute' 'fresh=True' \
+        'selected-base=1' 'non-inherited=0' 'type-inherited=1' 'type-declared=0' 'type-non-inherited=0' \
+        'inherited method attributes end' || return 1
     grep -Fwxq -- '// SelectedAttribute::.ctor' "$out"/generated*.cpp \
         || { echo 'FAIL: inherited attribute constructor absent' >&2; return 1; }
     if grep -Fwxq -- '// NonInheritedAttribute::.ctor' "$out"/generated*.cpp; then
@@ -941,12 +915,10 @@ gate_extra_asserts() {
     before="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-before-19.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded "$out/OrdinaryReflectionTypeLeaves$EXE_EXT" before-array-object-types || return $?
     gate_output compare "$prefix" "$before" --policy crlf || return $?
-    for line in '== allocated array object types ==' 'empty array element=empty target' \
-        'filled array identity=True:True' 'filled array element=declared element' \
-        'escaped array element=escaped target' 'allocated array object types end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: allocated array type witness missing: $line" >&2; return 1; }
-    done
+    gate_output witness "$native" --count any --policy crlf '== allocated array object types ==' \
+        'empty array element=empty target' 'filled array identity=True:True' \
+        'filled array element=declared element' 'escaped array element=escaped target' \
+        'allocated array object types end' || return 1
     for subject in EmptyArrayElement FilledArrayElement EscapedArrayElement; do
         grep -Fwxq -- "// $subject::Run" "$out"/generated*.cpp "$out/generated.h" \
             || { echo "FAIL: selected array element body absent: $subject.Run" >&2; return 1; }
@@ -967,8 +939,8 @@ gate_extra_asserts() {
     before="$out/metadata-definition-before-native.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded "$out/OrdinaryReflectionTypeLeaves$EXE_EXT" before-metadata-definition-identity || return $?
     gate_output compare "$prefix" "$before" --policy crlf || return $?
-    gate_output witness "$native" '== member metadata definition identity ==' --count 1 --policy crlf || return $?
-    gate_output witness "$native" 'member metadata definition identity end' --count 1 --policy crlf || return $?
+    gate_output witness "$native" --policy crlf '== member metadata definition identity ==' \
+        'member metadata definition identity end' || return $?
     gate_capture_ok "$out/collectibility-before" run_bounded dotnet "$_CG_APP" before-collectibility || return $?
     gate_output prefix "$out/native.stdout" "$out/collectibility-before.stdout" \
         --before '== noncollectible reflection types ==' --policy crlf || return $?
@@ -1123,12 +1095,10 @@ gate_extra_asserts() {
     # Reflection a template's body, generic method, member listing, field listing or
     # interface found by name runs is admitted for an argument the program names in no
     # instantiation.
-    for line in '== template reflection consumers ==' 'factory made=product' \
-        'generic method=pair:Int32,String' 'members describe=listed:Int64' 'fields Stamp=stamp:7' \
-        'constrained object=refused' 'interface named=named:Int16' 'template reflection consumers end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: template reflection consumer witness missing: $line" >&2; return 1; }
-    done
+    gate_output witness "$native" --count any --policy crlf '== template reflection consumers ==' \
+        'factory made=product' 'generic method=pair:Int32,String' 'members describe=listed:Int64' \
+        'fields Stamp=stamp:7' 'constrained object=refused' 'interface named=named:Int16' \
+        'template reflection consumers end' || return 1
     prefix="$native.before"
     gate_output select "$native" "$prefix" --before '== template generic arguments ==' --policy crlf
     before="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-before-38.stdout"
@@ -1139,15 +1109,12 @@ gate_extra_asserts() {
     gate_output compare "$prefix" "$before" --policy crlf || return $?
     # A clone over a known argument closes another type or method over its exact
     # instantiation, and a CoreLib instance formed for its metadata answers from its row.
-    for line in '== template generic arguments ==' \
+    gate_output witness "$native" --count any --policy crlf '== template generic arguments ==' \
         'outer ReflectRuntimeInstantiationSubset.ArgumentOuter`1[ReflectRuntimeInstantiationSubset.ArgumentInner`1[System.Int32]] field=True value=inner:Int32' \
         'plain plain:ArgumentInner`1 argument=True' \
         'method name:ReflectRuntimeInstantiationSubset.ArgumentInner`1[System.Int32]' \
-        'spoken say:Int64 holder=True' 'library definition=Create:True' \
-        'library closed=Create:String:True' 'template generic arguments end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: template generic argument witness missing: $line" >&2; return 1; }
-    done
+        'spoken say:Int64 holder=True' 'library definition=Create:True' 'library closed=Create:String:True' \
+        'template generic arguments end' || return 1
     prefix="$native.before"
     gate_output select "$native" "$prefix" --before '== template signature allocation ==' --policy crlf
     before="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-before-40.stdout"
@@ -1156,13 +1123,10 @@ gate_extra_asserts() {
     before="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-before-41.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-template-signature-allocation || return $?
     gate_output compare "$prefix" "$before" --policy crlf || return $?
-    for line in '== template signature allocation ==' 'ordinary dispatch=base' \
-        'metadata rows=3' 'signature row=Payload' \
+    gate_output witness "$native" --count any --policy crlf '== template signature allocation ==' \
+        'ordinary dispatch=base' 'metadata rows=3' 'signature row=Payload' \
         'constructed dispatch=constructed:String' 'static call=static:String' \
-        'template signature allocation end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: template signature allocation witness missing: $line" >&2; return 1; }
-    done
+        'template signature allocation end' || return 1
     prefix="$native.before"
     gate_output select "$native" "$prefix" --before '== forbidden generic arguments ==' --policy crlf
     before="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-before-42.stdout"
@@ -1171,7 +1135,8 @@ gate_extra_asserts() {
     before="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-before-43.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-forbidden-generic-arguments || return $?
     gate_output compare "$prefix" "$before" --policy crlf || return $?
-    for line in '== forbidden generic arguments ==' 'valid=Int32:False' \
+    gate_output witness "$native" --count any --policy crlf '== forbidden generic arguments ==' \
+        'valid=Int32:False' \
         "void known=ArgumentException: The type 'System.Void' may not be used as a type argument." \
         "void opaque=ArgumentException: The type 'System.Void' may not be used as a type argument." \
         "pointer=ArgumentException: The type 'System.Int32*' may not be used as a type argument." \
@@ -1185,38 +1150,30 @@ gate_extra_asserts() {
         "int,void=ArgumentException: The type 'System.Void' may not be used as a type argument." \
         "void,extra=ArgumentException: The number of generic arguments provided doesn't equal the arity of the generic type definition. (Parameter 'typeArguments')" \
         "null,extra=ArgumentException: The number of generic arguments provided doesn't equal the arity of the generic type definition. (Parameter 'typeArguments')" \
-        'forbidden generic arguments end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: forbidden generic argument witness missing: $line" >&2; return 1; }
-    done
-    for line in '== reflection template dispatch ==' 'reflection template dispatch end' \
-        '== template members ==' \
+        'forbidden generic arguments end' '== reflection template dispatch ==' \
+        'reflection template dispatch end' '== template members ==' \
         'members Int32 get identity: True/True/True/True/True/True' \
         'members String set identity: True/True/True/True/True' \
         'sub-members identity: True/True/False/False/True' 'template members end' \
         '== template function pointers ==' 'fnptr Int32: row=True mismatched=False' \
         'fnptr Int64: row=True mismatched=False' 'fnptr String: row=True mismatched=False' \
-        'template function pointers end' \
-        '== missing reflection invocation diagnostics ==' 'diag control=True' \
-        'missing reflection invocation diagnostics end' \
-        '== reflected template delegates ==' 'reflected template delegates end' \
-        '== reflected template arrays ==' 'reflected template arrays end' \
+        'template function pointers end' '== missing reflection invocation diagnostics ==' 'diag control=True' \
+        'missing reflection invocation diagnostics end' '== reflected template delegates ==' \
+        'reflected template delegates end' '== reflected template arrays ==' 'reflected template arrays end' \
         '== fixed template function pointers ==' 'fixed template function pointers end' \
         'fixedfn Int32 row=True' 'fixedfn Int64 row=True' 'fixedfn String row=True' \
         '== template delegate method identity ==' 'template delegate method identity end' \
-        'method identity Int32 rows=True' 'method identity Int64 rows=True' \
-        'method identity String rows=True' 'method identity Pair rows=True' \
-        '== template signature placeholders ==' 'template signature placeholders end' \
+        'method identity Int32 rows=True' 'method identity Int64 rows=True' 'method identity String rows=True' \
+        'method identity Pair rows=True' '== template signature placeholders ==' \
+        'template signature placeholders end' \
         'sigplace Int32,String Fixed parameter=Dn2Cpp.SignatureSlot`1[System.Int64]' \
         'sigplace Guid,Boolean Fixed parameter=Dn2Cpp.SignatureSlot`1[System.Int64]' \
         'sigabstract Int32,String Pair safe=True' 'sigabstract Guid,Boolean Pair safe=True' \
-        'sigabstract Int32,String Plain result:plain:String' 'sigabstract Guid,Boolean Plain result:plain:Boolean' \
-        'sigabstract Int32,String Mixed safe=True' 'sigabstract Guid,Boolean Mixed safe=True' \
-        'sigremedy Int32 Kept result:kept:Int32' 'sigremedy Guid Kept result:kept:Guid' \
-        'sigremedy Int32 Bare safe=True' 'sigremedy Guid Bare safe=True'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: template dispatch witness missing: $line" >&2; return 1; }
-    done
+        'sigabstract Int32,String Plain result:plain:String' \
+        'sigabstract Guid,Boolean Plain result:plain:Boolean' 'sigabstract Int32,String Mixed safe=True' \
+        'sigabstract Guid,Boolean Mixed safe=True' 'sigremedy Int32 Kept result:kept:Int32' \
+        'sigremedy Guid Kept result:kept:Guid' 'sigremedy Int32 Bare safe=True' \
+        'sigremedy Guid Bare safe=True' || return 1
     for name in Int32 Int64 String; do
         for line in "diag $name summary: row=True mismatched=False" \
             "diag $name validation=TargetException/TargetParameterCountException/ArgumentException/ArgumentException"; do
@@ -1271,20 +1228,16 @@ gate_extra_asserts() {
     gate_output select "$native" "$tail" --from '== fixed template function pointers ==' --policy crlf
     gate_output select "$before" "$expected_tail" --from '== fixed template function pointers ==' --policy crlf
     gate_output compare "$tail" "$expected_tail" || return $?
-    for line in '== fixed template function pointers ==' 'fixed template function pointers end' \
-        'fixedfn Int32 row=True' 'fixedfn Int64 row=True' 'fixedfn String row=True'; do
-        gate_output witness "$tail" "$line" --count any --policy crlf \
-            || { echo "FAIL: fixed function pointer outcome witness missing: $line" >&2; return 1; }
-    done
+    gate_output witness "$tail" --count any --policy crlf '== fixed template function pointers ==' \
+        'fixed template function pointers end' 'fixedfn Int32 row=True' 'fixedfn Int64 row=True' \
+        'fixedfn String row=True' || return 1
     # A row whose signature names a placeholder-bearing class no clone respells
     # refuses; a row over closed arguments runs.
     native="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-native-46.stdout"
     gate_capture_ok "${native%.stdout}" run_bounded "$out/ReflectionTemplateDispatch$EXE_EXT" template-signature-placeholder-outcomes || return $?
     gate_output view "$native" "$native.records" --policy crlf
-    for line in 'sigplace Int32,String Fixed result:fixed:Int32' 'sigplace Guid,Boolean Fixed result:fixed:Guid'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: template signature placeholder result missing: $line" >&2; return 1; }
-    done
+    gate_output witness "$native" --count any --policy crlf 'sigplace Int32,String Fixed result:fixed:Int32' \
+        'sigplace Guid,Boolean Fixed result:fixed:Guid' || return 1
     for name in 'Int32,String' 'Guid,Boolean'; do
         for row in Swapped Second Mixed; do
             grep -Eq "^sigplace $name $row PlatformNotSupportedException\\|80131539\\|.*: this closed generic instantiation has no compiled code; fix: " "$native.records" \
@@ -1326,14 +1279,10 @@ gate_extra_asserts() {
                 || { echo "FAIL: incomplete shared invocation diagnosis: $line" >&2; return 1; }
         done
     done
-    for line in '== missing reflection invocation diagnostics ==' 'diag control=True' \
-        'missing reflection invocation diagnostics end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: invocation diagnosis block missing: $line" >&2; return 1; }
-    done
-    gate_output witness "$out/native.stdout" 'template array signatures end' --count 1 --policy crlf
-    gate_output witness "$out/native.stdout" 'task matrix element=True object=False' --count 1 --policy crlf
-    gate_output witness "$out/native.stdout" 'comparer matrix base=True' --count 1 --policy crlf
+    gate_output witness "$native" --count any --policy crlf '== missing reflection invocation diagnostics ==' \
+        'diag control=True' 'missing reflection invocation diagnostics end' || return 1
+    gate_output witness "$out/native.stdout" --policy crlf 'template array signatures end' \
+        'task matrix element=True object=False' 'comparer matrix base=True'
     if grep -Eq '^struct t_ReflectRuntimeInstantiationSubset_ArrayTemplate_(Int32|String) ' "$out/generated.h"; then
         echo 'FAIL: array signature probe used a static closed owner' >&2
         return 1
@@ -1354,13 +1303,10 @@ gate_extra_asserts() {
     local out="$1" native line symbol
     native="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-native-48.stdout"
     gate_capture_ok "${native%.stdout}" run_bounded "$out/TemplateSignatureAllocationOnly$EXE_EXT" || return $?
-    for line in '== template signature allocation ==' 'ordinary dispatch=base' \
-        'metadata rows=3' 'signature row=Payload' \
+    gate_output witness "$native" --count any --policy crlf '== template signature allocation ==' \
+        'ordinary dispatch=base' 'metadata rows=3' 'signature row=Payload' \
         'constructed dispatch=constructed:String' 'static call=static:String' \
-        'template signature allocation end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: isolated template allocation witness missing: $line" >&2; return 1; }
-    done
+        'template signature allocation end' || return 1
     for symbol in 'Dn2Cpp.SignatureAllocationBase::Describe' \
         'Dn2Cpp.SignatureConstructedPayload_$CnAny0::Describe' \
         'Dn2Cpp.SignatureStaticOwner_$CnAny0::Call'; do
@@ -1382,12 +1328,10 @@ gate_extra_asserts() {
     done
     native="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-native-49.stdout"
     gate_capture_ok "${native%.stdout}" run_bounded "$out/TemplateSignatureAllocationOnly$EXE_EXT" uninitialized-template-outcomes || return $?
-    for line in 'constructed dispatch=constructed:Int32' '== uninitialized template outcomes ==' \
-        'static-only blank=PlatformNotSupportedException' 'static-only remedy=True:True:True' \
-        'constructed blank=constructed:String' 'uninitialized template outcomes end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: unknown template allocation outcome missing: $line" >&2; return 1; }
-    done
+    gate_output witness "$native" --count any --policy crlf 'constructed dispatch=constructed:Int32' \
+        '== uninitialized template outcomes ==' 'static-only blank=PlatformNotSupportedException' \
+        'static-only remedy=True:True:True' 'constructed blank=constructed:String' \
+        'uninitialized template outcomes end' || return 1
 }
 DN2CPP_STRICT_COMPLETION=1 ordinary_fixture_diff_gate ReflectTypes TemplateSignatureAllocationOnly --no-ildiet
 DN2CPP_OUT_SUFFIX=-diet DN2CPP_STRICT_COMPLETION=1 \
@@ -1404,16 +1348,13 @@ closed_generic_asserts() {
     local out="$1" project="$2" report="$1-report" native oracle line kind assembly method offset api reason fix type prefix before
     native="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-native-50.stdout"
     gate_capture_ok "${native%.stdout}" run_bounded "$out/$project$EXE_EXT" || return $?
-    for line in '== closed generic diagnostics ==' 'closed generic diagnostics end' \
-        'named cell:Int32 holder:Int32 name:Int32' 'holder named: holder:Int32' 'method named: name:Int32' \
-        '== closed generic receivers ==' 'named nest:Int32' 'definition parameter: Holder`1' \
-        'method parameter: Name' 'closed generic receivers end' \
-        '== closed generic templates ==' 'closed generic templates end' \
+    gate_output witness "$native" --policy crlf '== closed generic diagnostics ==' \
+        'closed generic diagnostics end' 'named cell:Int32 holder:Int32 name:Int32' \
+        'holder named: holder:Int32' 'method named: name:Int32' '== closed generic receivers ==' \
+        'named nest:Int32' 'definition parameter: Holder`1' 'method parameter: Name' \
+        'closed generic receivers end' '== closed generic templates ==' 'closed generic templates end' \
         '== static generic constraint proof ==' 'static generic constraint proof end' \
-        '== template fallback constraint proof ==' 'template fallback constraint proof end'; do
-        gate_output witness "$native" "$line" --count 1 --policy crlf \
-            || { echo "FAIL: closed generic diagnostics block must run once: $line" >&2; return 1; }
-    done
+        '== template fallback constraint proof ==' 'template fallback constraint proof end' || return 1
     if grep -Eq '^// ClosedGenericDiagnostics\.(Factory[^:]*::Make|Nest[^:]*::Wrap)$' "$out"/generated*.cpp; then
         echo 'FAIL: unknown generic arguments retained Factory.Make or Nest.Wrap' >&2
         return 1

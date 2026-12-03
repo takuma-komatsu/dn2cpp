@@ -103,13 +103,11 @@ gate_extra_asserts() {
     gate_capture_ok "$out/assert-before-3" run_bounded "./$out/ExceptionMessageSubset$EXE_EXT" before-member-access-constructors
     before="$out/assert-before-3.stdout"
     gate_output compare "$prefix" "$before"
-    for line in '== member access exception constructors ==' \
+    gate_output witness "$native" --policy crlf '== member access exception constructors ==' \
         'member access ctor: MemberAccessException/Cannot access member./8013151A/True' \
         'member access ctor: MemberAccessException/member/8013151A/True' \
-        'member access ctor: MemberAccessException/nested/8013151A/True' \
-        'member access inner: True' 'member access exception constructors end'; do
-        gate_output witness "$native" "$line" --count 1 --policy crlf
-    done
+        'member access ctor: MemberAccessException/nested/8013151A/True' 'member access inner: True' \
+        'member access exception constructors end'
     prefix="$out/assert-prefix-23.stdout"
     gate_output select "$native" "$prefix" --before '== aggregate legacy serialization reachability ==' --policy crlf
     gate_capture_ok "$out/assert-before-4" run_bounded dotnet "$_CG_APP" before-aggregate-serialization
@@ -118,14 +116,10 @@ gate_extra_asserts() {
     gate_capture_ok "$out/assert-before-5" run_bounded "./$out/ExceptionMessageSubset$EXE_EXT" before-aggregate-serialization
     before="$out/assert-before-5.stdout"
     gate_output compare "$prefix" "$before"
-    for line in '== aggregate legacy serialization reachability ==' \
-        'legacy aggregate message=legacy (inner)' \
-        'legacy aggregate inner=True/fields=53/normal' \
-        'legacy serialization calls=0' \
-        'aggregate legacy serialization reachability end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: aggregate serialization reachability witness missing: $line" >&2; return 1; }
-    done
+    gate_output witness "$native" --count any --policy crlf \
+        '== aggregate legacy serialization reachability ==' 'legacy aggregate message=legacy (inner)' \
+        'legacy aggregate inner=True/fields=53/normal' 'legacy serialization calls=0' \
+        'aggregate legacy serialization reachability end' || return 1
     prefix="$out/assert-prefix-24.stdout"
     gate_output select "$native" "$prefix" --before '== derived aggregate constructors and getters ==' --policy crlf
     gate_capture_ok "$out/assert-before-6" run_bounded dotnet "$_CG_APP" before-derived-aggregate
@@ -134,50 +128,40 @@ gate_extra_asserts() {
     gate_capture_ok "$out/assert-before-7" run_bounded "./$out/ExceptionMessageSubset$EXE_EXT" before-derived-aggregate
     before="$out/assert-before-7.stdout"
     gate_output compare "$prefix" "$before"
-    for line in '== derived aggregate constructors and getters ==' \
+    gate_output witness "$native" --count any --policy crlf '== derived aggregate constructors and getters ==' \
         'derived ctor default fields=37/ctor' \
         'derived ctor message array count=2 first=True order=True cached=True' \
         'derived ctor list snapshot count=2 first=True order=True cached=True' \
         'derived custom sequence trace=Get/Move/Current/Move/Current/Move/Dispose/' \
-        'derived custom collection trace=Count/Copy/' \
-        'derived rewritten fields=41/after' \
+        'derived custom collection trace=Count/Copy/' 'derived rewritten fields=41/after' \
         'derived read-only=True' 'derived read-only add=NotSupportedException' 'derived read-only count=2' \
         'derived null array=ArgumentNullException param=innerExceptions' \
-        'derived null single=ArgumentNullException param=innerException' \
-        'derived constructed reads=0/0' \
-        'derived first message=lazy (derived-left:1) (derived-right:1)' \
-        'derived second reads=2/2' 'derived nonvirtual base reads=3/3' \
-        'derived own constructed reads=0/0/0' \
-        'derived own virtual message=own/own base (own-left:1) (own-right:1)' \
-        'derived own getter reads=1' 'derived own fault getter threw=InvalidOperationException:own getter' \
-        'derived own fault getter reads=2' \
-        'derived further fields=73/further' 'derived further level=9 constructed reads=0/0' \
-        'derived inner fault reads=1/0' 'derived base inner fault reads=2/0' \
-        'derived caught identity=True first=True' \
-        'derived aggregate constructors and getters end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: derived aggregate witness missing: $line" >&2; return 1; }
-    done
+        'derived null single=ArgumentNullException param=innerException' 'derived constructed reads=0/0' \
+        'derived first message=lazy (derived-left:1) (derived-right:1)' 'derived second reads=2/2' \
+        'derived nonvirtual base reads=3/3' 'derived own constructed reads=0/0/0' \
+        'derived own virtual message=own/own base (own-left:1) (own-right:1)' 'derived own getter reads=1' \
+        'derived own fault getter threw=InvalidOperationException:own getter' \
+        'derived own fault getter reads=2' 'derived further fields=73/further' \
+        'derived further level=9 constructed reads=0/0' 'derived inner fault reads=1/0' \
+        'derived base inner fault reads=2/0' 'derived caught identity=True first=True' \
+        'derived aggregate constructors and getters end' || return 1
     gate_capture_ok "$out/assert-before-8" run_bounded dotnet "$_CG_APP" before-aggregate-enumerable
     before="$out/assert-before-8.stdout"
     prefix="$out/assert-prefix-25.stdout"
-    gate_output select "$native" "$prefix" --before '== aggregate enumerable constructors ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== aggregate enumerable constructors ==' \
-        'enumerable constructed reads=0/0' \
-        'custom sequence trace=Get/Move/Current/Move/Current/Move/Dispose/' \
+    gate_output select "$native" "$prefix" --before '== aggregate enumerable constructors ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== aggregate enumerable constructors ==' \
+        'enumerable constructed reads=0/0' 'custom sequence trace=Get/Move/Current/Move/Current/Move/Dispose/' \
         'collection trace=Count/Copy/' \
         'enumerable first message=One or more errors occurred. (first:1) (second:1)' \
         'enumerable second message=One or more errors occurred. (first:2) (second:2)' \
         'enumerable custom message=custom (first:3) (second:3)' \
-        'ctor empty enumerable=One or more errors occurred. count=0' \
-        'ctor empty custom sequence= count=0' \
+        'ctor empty enumerable=One or more errors occurred. count=0' 'ctor empty custom sequence= count=0' \
         'enumerable null=ArgumentNullException param=innerExceptions' \
         'enumerable custom null=ArgumentNullException param=innerExceptions' \
         'enumerable null element=ArgumentException param=' \
         'enumerable null element trace=Get/Move/Current/Move/Current/Move/Dispose/ reads=3' \
-        'sequence Get fault=sequence fault original=True dispose=False' \
-        'sequence Get trace=Get/' \
+        'sequence Get fault=sequence fault original=True dispose=False' 'sequence Get trace=Get/' \
         'sequence Move fault=sequence fault original=True dispose=False' \
         'sequence Move trace=Get/Move/Dispose/' \
         'sequence Current fault=sequence fault original=True dispose=False' \
@@ -185,26 +169,20 @@ gate_extra_asserts() {
         'sequence Dispose fault=dispose fault original=False dispose=True' \
         'sequence Dispose trace=Get/Move/Current/Move/Dispose/' \
         'sequence Current+Dispose fault=dispose fault original=False dispose=True' \
-        'sequence Current+Dispose trace=Get/Move/Current/Dispose/' \
-        'aggregate enumerable constructors end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: aggregate enumerable witness missing: $line" >&2; return 1; }
-    done
+        'sequence Current+Dispose trace=Get/Move/Current/Dispose/' 'aggregate enumerable constructors end' || return 1
     gate_output view "$native" "$out/enumerable-witnesses.lf" --policy crlf
     test "$(grep -Fc 'enumerable snapshot count=2 first=True order=True' "$out/enumerable-witnesses.lf")" = 5
     gate_capture_ok "$out/assert-before-9" run_bounded dotnet "$_CG_APP" before-lazy-aggregate-message
     before="$out/assert-before-9.stdout"
     prefix="$out/assert-prefix-26.stdout"
-    gate_output select "$native" "$prefix" --before '== lazy aggregate Message ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== lazy aggregate Message ==' \
+    gate_output select "$native" "$prefix" --before '== lazy aggregate Message ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== lazy aggregate Message ==' \
         'pair constructed reads=0/0 first=True order=True' \
         'pair first message=One or more errors occurred. (left:1) (right:1)' \
-        'pair second message=One or more errors occurred. (left:2) (right:2)' \
-        'ordinary stored=stored reads=2' \
+        'pair second message=One or more errors occurred. (left:2) (right:2)' 'ordinary stored=stored reads=2' \
         'throwing constructed reads=0/0 first=True order=True' \
-        'throwing first getter threw=InvalidOperationException:message getter' \
-        'throwing second reads=2/0' \
+        'throwing first getter threw=InvalidOperationException:message getter' 'throwing second reads=2/0' \
         'nested constructed reads=0 identity=True' \
         'nested second message=outer (One or more errors occurred. (nested:2)) (tail)' \
         'ctor snapshot=One or more errors occurred. (original) first=True element=True' \
@@ -212,32 +190,25 @@ gate_extra_asserts() {
         'ctor null element=ArgumentException param=' \
         'ctor null single=ArgumentNullException param=innerException' \
         'aggregate UTF16=0062 0061 0073 0065 DFFF 0020 0028 0078 0000 D800 0079 0029' \
-        'derived Message=derived/derived base base=derived base' \
-        'lazy aggregate Message end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: lazy aggregate Message witness missing: $line" >&2; return 1; }
-    done
+        'derived Message=derived/derived base base=derived base' 'lazy aggregate Message end' || return 1
     grep -Eq '^.*vt_ExceptionMessageSubset_ExceptionVirtualMembers_ChangingMessage\[\].*ChangingMessage_get_Message_m[0-9]+' "$out"/generated*.cpp \
         || { echo 'FAIL: the side-effecting Message override was not installed' >&2; return 1; }
     DN2CPP_BEFORE_ORDINARY_REFLECTION_ARGUMENTS=1 gate_capture_ok "$out/assert-before-10" run_bounded "./$out/ExceptionMessageSubset$EXE_EXT"
     before="$out/assert-before-10.stdout"
     prefix="$out/assert-prefix-27.stdout"
-    gate_output select "$native" "$prefix" --before '-- ordinary reflection argument fields --' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '-- ordinary reflection argument fields --' \
+    gate_output select "$native" "$prefix" --before '-- ordinary reflection argument fields --' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '-- ordinary reflection argument fields --' \
         'Type.GetEnumUnderlyingType null receiver: NullReferenceException' \
         'Type.GetEnumNames null receiver: NullReferenceException' \
         'Type.GetEnumValuesAsUnderlyingType null receiver: NullReferenceException' \
-        'ordinary reflection argument fields end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: ordinary reflection argument witness missing: $line" >&2; return 1; }
-    done
+        'ordinary reflection argument fields end' || return 1
     gate_capture_ok "$out/assert-before-11" run_bounded dotnet "$_CG_APP" before-runtime-hresult
     before="$out/assert-before-11.stdout"
     prefix="$out/assert-prefix-28.stdout"
-    gate_output select "$native" "$prefix" --before '== runtime exception HResult ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== runtime exception HResult ==' \
+    gate_output select "$native" "$prefix" --before '== runtime exception HResult ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== runtime exception HResult ==' \
         'null receiver: NullReferenceException/80004003' 'throw null: NullReferenceException/80004003' \
         'array index: IndexOutOfRangeException/80131508' 'cast: InvalidCastException/80004002' \
         'unbox: InvalidCastException/80004002' 'checked conversion: OverflowException/80131516' \
@@ -245,24 +216,24 @@ gate_extra_asserts() {
         'integer remainder: DivideByZeroException/80020012' 'integer format: FormatException/80131537' \
         'parse null: ArgumentNullException/80004003' 'substring range: ArgumentOutOfRangeException/80131502' \
         'duplicate key: ArgumentException/80070057' 'missing key: KeyNotFoundException/80131577' \
-        'read-only collection: NotSupportedException/80131515' 'changed collection: InvalidOperationException/80131509' \
-        'disposed stream: ObjectDisposedException/80131622' 'missing constructor: MissingMethodException/80131513' \
-        'array rank: RankException/80131517' 'array element type: ArrayTypeMismatchException/80131503' \
-        'constructed null: NullReferenceException/80004003' 'constructed index: IndexOutOfRangeException/80131508' \
+        'read-only collection: NotSupportedException/80131515' \
+        'changed collection: InvalidOperationException/80131509' \
+        'disposed stream: ObjectDisposedException/80131622' \
+        'missing constructor: MissingMethodException/80131513' 'array rank: RankException/80131517' \
+        'array element type: ArrayTypeMismatchException/80131503' \
+        'constructed null: NullReferenceException/80004003' \
+        'constructed index: IndexOutOfRangeException/80131508' \
         'constructed cast: InvalidCastException/80004002' 'constructed overflow: OverflowException/80131516' \
         'constructed division: DivideByZeroException/80020012' 'constructed format: FormatException/80131537' \
         'constructed base: Exception/80131500' 'custom constructor code: CustomCode/81234567' \
         'custom argument: CustomArgument/80070057' 'aggregate default: AggregateException/80131500' \
         'assigned thrown code: Exception/0000007B' 'explicit HRESULT: COMException/81234567' \
-        'runtime exception HResult end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: runtime HResult witness missing: $line" >&2; return 1; }
-    done
+        'runtime exception HResult end' || return 1
     gate_capture_ok "$out/assert-before-12" run_bounded "./$out/ExceptionMessageSubset" before-runtime-exception-chains
     before="$out/assert-before-12.stdout"
     prefix="$out/assert-prefix-29.stdout"
-    gate_output select "$native" "$prefix" --before '== runtime exception ancestry ==' --policy crlf
-    gate_output compare "$prefix" "$before"
+    gate_output select "$native" "$prefix" --before '== runtime exception ancestry ==' --policy crlf \
+        --compare-exact "$before"
     gate_output witness "$native" 'runtime exception ancestry end' --count any --policy crlf \
         || { echo 'FAIL: runtime exception ancestry section did not run' >&2; exit 1; }
     if [ "$DN2CPP_EXCEPTION_MESSAGE_FULL" = 1 ]; then
@@ -275,54 +246,40 @@ gate_extra_asserts() {
         actual="$out/assert-actual-14.stdout"
 
         gate_output compare "$actual" "$expected"
-        for line in 'array index: IndexOutOfRangeException > SystemException > Exception > Object' \
+        gate_output byte-witness "$actual" --count any --policy crlf \
+            'array index: IndexOutOfRangeException > SystemException > Exception > Object' \
             'no parameterless ctor: MissingMethodException > MissingMemberException > MemberAccessException > SystemException > Exception > Object' \
-            'HRESULT E_FAIL: COMException > ExternalException > SystemException > Exception > Object'; do
-            gate_output byte-witness "$actual" "$line" --count any --policy crlf \
-                || { echo "FAIL: runtime exception chain missing: $line" >&2; exit 1; }
-        done
+            'HRESULT E_FAIL: COMException > ExternalException > SystemException > Exception > Object' || exit 1
     fi
     gate_capture_ok "$out/assert-before-15" run_bounded dotnet "$_CG_APP" before-general-argument-fields
     before="$out/assert-before-15.stdout"
     prefix="$out/assert-prefix-30.stdout"
-    gate_output select "$native" "$prefix" --before '-- general BCL argument fields --' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '-- general BCL argument fields --' \
-        'console null array pair=[<><>]' \
-        'general BCL argument fields end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: general BCL argument witness missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$prefix" --before '-- general BCL argument fields --' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '-- general BCL argument fields --' \
+        'console null array pair=[<><>]' 'general BCL argument fields end' || exit 1
     gate_capture_ok "$out/assert-before-16" run_bounded dotnet "$_CG_APP" before-runtime-fields
     before="$out/assert-before-16.stdout"
 
     prefix="$out/assert-prefix-31.stdout"
 
-    gate_output select "$native" "$prefix" --before '-- runtime-raised argument fields --' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '-- runtime-raised argument fields --' \
+    gate_output select "$native" "$prefix" --before '-- runtime-raised argument fields --' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '-- runtime-raised argument fields --' \
         'dictionary null key: ArgumentNullException param=key' \
         'builder repeat: ArgumentOutOfRangeException param=repeatCount actual=-1 actual-type=Int32' \
-        'builder window null: ArgumentNullException param=value' \
-        '-- runtime-raised parameter names --' \
+        'builder window null: ArgumentNullException param=value' '-- runtime-raised parameter names --' \
         'polyfill blank NUL message: ArgumentException param=Argument is whitespace' \
-        'polyfill blank surrogate message: ArgumentException param=Argument is whitespace'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: runtime argument witness missing: $line" >&2; exit 1; }
-    done
+        'polyfill blank surrogate message: ArgumentException param=Argument is whitespace' || exit 1
     local array_before array_prefix
     gate_capture_ok "$out/assert-array_before-17" run_bounded "$out/ExceptionMessageSubset$EXE_EXT" before-array-shape-fields
     array_before="$out/assert-array_before-17.stdout"
     array_prefix="$out/assert-prefix-32.stdout"
-    gate_output select "$native" "$array_prefix" --before '-- runtime Array argument fields --' --policy crlf
-    gate_output compare "$array_prefix" "$array_before"
-    for line in '-- runtime Array argument fields --' \
-            'array-createinstance-length2: ArgumentOutOfRangeException param=length2 actual=-1 actual-type=Int32' \
-            'array-getvalue-null-indices: ArgumentNullException param=indices' \
-            'runtime Array argument fields end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: runtime Array fields witness missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$array_prefix" --before '-- runtime Array argument fields --' --policy crlf \
+        --compare-exact "$array_before"
+    gate_output witness "$native" --count any --policy crlf '-- runtime Array argument fields --' \
+        'array-createinstance-length2: ArgumentOutOfRangeException param=length2 actual=-1 actual-type=Int32' \
+        'array-getvalue-null-indices: ArgumentNullException param=indices' 'runtime Array argument fields end' || exit 1
     for app in "${argument_apps[@]}"; do
         name=$(basename "${app%.dll}")
         fixture="$out/$name"

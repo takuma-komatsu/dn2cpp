@@ -46,35 +46,28 @@ gate_extra_asserts() {
 
     gate_output compare "$before_native" "$before_oracle"
     prefix="$out/assert-prefix-5.stdout"
-    gate_output select "$output" "$prefix" --before '== decimal raw layout ==' --policy crlf
-    gate_output compare "$prefix" "$before_native"
+    gate_output select "$output" "$prefix" --before '== decimal raw layout ==' --policy crlf \
+        --compare-exact "$before_native"
     prefix="$out/assert-prefix-6.stdout"
-    gate_output select "$oracle" "$prefix" --before '== decimal raw layout ==' --policy crlf
-    gate_output compare "$prefix" "$before_oracle"
-    for line in '== decimal raw layout ==' 'decimal raw bytes=80' \
-        'negative-zero original bits=00000000,00000000,00000000,80030000' \
+    gate_output select "$oracle" "$prefix" --before '== decimal raw layout ==' --policy crlf \
+        --compare-exact "$before_oracle"
+    gate_output byte-witness "$output" --count any --policy crlf '== decimal raw layout ==' \
+        'decimal raw bytes=80' 'negative-zero original bits=00000000,00000000,00000000,80030000' \
         'negative-zero raw-read bits=00000000,00000000,00000000,80030000' \
-        'negative-zero write-read bits=00000000,00000000,00000000,80030000' \
-        'decimal raw layout end'; do
-        gate_output byte-witness "$output" "$line" --count any --policy crlf \
-            || { echo "FAIL: SpanOps decimal layout witness missing: $line" >&2; exit 1; }
-    done
+        'negative-zero write-read bits=00000000,00000000,00000000,80030000' 'decimal raw layout end' || exit 1
     gate_capture_ok "$out/assert-before_native-3" run_bounded "./$out/SpanOps" before-span-overlap
     before_native="$out/assert-before_native-3.stdout"
     gate_capture_ok "$out/assert-before_oracle-4" run_bounded dotnet "$_CG_APP" before-span-overlap
     before_oracle="$out/assert-before_oracle-4.stdout"
     gate_output compare "$before_native" "$before_oracle"
     prefix="$out/assert-prefix-7.stdout"
-    gate_output select "$output" "$prefix" --before '== overlapping span copies ==' --policy crlf
-    gate_output compare "$prefix" "$before_native"
-    for line in '== overlapping span copies ==' 'bool 0:1:5:0=True' \
-        'UInt128 0:1:5:3=True' 'string 0:1:5:0=True' \
-        'reference struct 1:0:5:3=True' 'int short span=False' \
+    gate_output select "$output" "$prefix" --before '== overlapping span copies ==' --policy crlf \
+        --compare-exact "$before_native"
+    gate_output byte-witness "$output" --count any --policy crlf '== overlapping span copies ==' \
+        'bool 0:1:5:0=True' 'UInt128 0:1:5:3=True' 'string 0:1:5:0=True' 'reference struct 1:0:5:3=True' \
+        'int short span=False' \
         "int short copy=destination:Destination is too short. (Parameter 'destination')" \
-        'overlapping span copies end'; do
-        gate_output byte-witness "$output" "$line" --count any --policy crlf \
-            || { echo "FAIL: overlapping span witness missing: $line" >&2; exit 1; }
-    done
+        'overlapping span copies end' || exit 1
     memorymarshal_bounds_asserts "$out"
     gate_capture_ok "$out/assert-before-numeric" run_bounded dotnet "$_CG_APP" before-span-numeric-smoke || return $?
     gate_output select "$output" "$out/prefix-span-numeric.stdout" \

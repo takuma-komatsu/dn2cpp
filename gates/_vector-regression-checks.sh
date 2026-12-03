@@ -21,8 +21,8 @@ gate_extra_asserts() {
     DOTNET_EnableAVX="${DN2CPP_ORACLE_DOTNET_ENABLE_AVX:-0}" \
         gate_capture_ok "$out/integer-selection-before" run_bounded dotnet "$_CG_APP" before-integer-selection
     gate_output select "$out/native.stdout" "$out/integer-selection-prefix.stdout" \
-        --before '-- vector integer selection --' --policy crlf
-    gate_output compare "$out/integer-selection-prefix.stdout" "$out/integer-selection-before.stdout"
+        --before '-- vector integer selection --' --policy crlf \
+        --compare-exact "$out/integer-selection-before.stdout"
     gate_output byte-witness "$out/native.stdout" '-- vector integer selection --' \
         'select int.MaxMagnitude=[-3,-2147483648,5,5]' \
         'select int.MinMagnitude=[2,1,-5,-5]' \

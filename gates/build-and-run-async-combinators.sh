@@ -165,12 +165,10 @@ gate_extra_asserts() {
     before="$out/before-protected-task-start.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-protected-task-start
     gate_output prefix "$native" "$before" --before '== protected task start ==' --policy crlf
-    for line in 'cold claim: True/False/WaitingToRun/0' 'promise claim: True/WaitingToRun' \
-        'settled claims: False/True/False/True/False' 'inline delegate: Running/False' \
-        'continuation claim: False/Running' 'filtered claims: True/True/Canceled/WaitingToRun/0' \
-        'protected task start end'; do
-        gate_output byte-witness "$native" "$line" --policy crlf || return 1
-    done
+    gate_output byte-witness "$native" --policy crlf 'cold claim: True/False/WaitingToRun/0' \
+        'promise claim: True/WaitingToRun' 'settled claims: False/True/False/True/False' \
+        'inline delegate: Running/False' 'continuation claim: False/Running' \
+        'filtered claims: True/True/Canceled/WaitingToRun/0' 'protected task start end' || return 1
     before="$out/before-scheduler-inline.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-scheduler-inline
     gate_output prefix "$native" "$before" --before '== scheduler inline ==' --policy crlf || return 1
@@ -187,13 +185,10 @@ gate_extra_asserts() {
     before="$out/before-task-add-exception.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-task-add-exception
     gate_output prefix "$native" "$before" --before 'task add pending: Created/True/False/0' --policy crlf || return 1
-    for line in 'task add pending: Created/True/False/0' \
+    gate_output byte-witness "$native" --policy crlf 'task add pending: Created/True/False/0' \
         'task add finish: Faulted/1/1/True/True/True' \
         'task add promise: WaitingForActivation/True/RanToCompletion/73/True' \
-        'task add join: True/True/True/True' \
-        'task add proxy: True/True'; do
-        gate_output byte-witness "$native" "$line" --policy crlf || return 1
-    done
+        'task add join: True/True/True/True' 'task add proxy: True/True' || return 1
     before="$out/before-task-finish.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-task-finish
     gate_output prefix "$native" "$before" --before '== task finish ==' --policy crlf || return 1
@@ -236,14 +231,13 @@ gate_extra_asserts() {
     before="$out/before-runtime-async.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-runtime-async
     gate_output prefix "$native" "$before" --before '== runtime async ==' --policy crlf || return 1
-    for line in '== runtime async ==' 'tasks: 21/40 settled: True/2' 'struct: 5/1' \
-        'try: False/45' 'runtime async end' 'runtime async configured contexts: task=True value task=True' \
+    gate_output byte-witness "$native" --policy crlf '== runtime async ==' 'tasks: 21/40 settled: True/2' \
+        'struct: 5/1' 'try: False/45' 'runtime async end' \
+        'runtime async configured contexts: task=True value task=True' \
         'runtime async force after thread exit: True' 'runtime async task Post: True/True' \
         'scheduler dequeue: False/True/False closed-null=False' \
         'custom Start: handoff=True canceled=True faulted=True calls=0' \
-        'custom Start: rejected after cancellation=True'; do
-        gate_output byte-witness "$native" "$line" --policy crlf || return 1
-    done
+        'custom Start: rejected after cancellation=True' || return 1
     # The block's methods are lowered as resumable bodies, not as state machines.
     if ! grep -qE 'struct Program_AwaitTasks_m[0-9]+__AsyncFrame' "$out"/generated*.cpp; then
         echo 'FAIL: RuntimeAsyncSubset.Program.AwaitTasks is not a runtime-async body' >&2
@@ -252,30 +246,22 @@ gate_extra_asserts() {
     before="$out/before-semaphore-waiters.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-semaphore-waiters
     gate_output prefix "$native" "$before" --before '== semaphore waiter helpers ==' --policy crlf
-    for line in 'queue remove: True/True/False' 'queue links cleared: True/True/True/True' \
-        'queue release: 0/True/0/True/True/True' 'released removal: False' \
-        'queue FIFO: True/True' 'null waiter: NullReferenceException' 'timeout helper removal: True' \
-        'cancel helper removal: True/True' 'remove/release linearization: True' \
-        'native queue root: True' 'abandoned queue collected: True' 'semaphore waiter helpers end'; do
-        gate_output byte-witness "$native" "$line" --policy crlf || return 1
-    done
+    gate_output byte-witness "$native" --policy crlf 'queue remove: True/True/False' \
+        'queue links cleared: True/True/True/True' 'queue release: 0/True/0/True/True/True' \
+        'released removal: False' 'queue FIFO: True/True' 'null waiter: NullReferenceException' \
+        'timeout helper removal: True' 'cancel helper removal: True/True' 'remove/release linearization: True' \
+        'native queue root: True' 'abandoned queue collected: True' 'semaphore waiter helpers end' || return 1
     before="$out/before-timed-waitasync.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-timed-waitasync
     gate_output prefix "$native" "$before" --before '== timed WaitAsync ==' --policy crlf
-    gate_output byte-witness "$native" 'timed WaitAsync end' --policy crlf
-    gate_output byte-witness "$native" 'timeout cleanup: True/True' --policy crlf
+    gate_output byte-witness "$native" --policy crlf 'timed WaitAsync end' 'timeout cleanup: True/True'
     before="$out/before-derived-task-promises.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-derived-task-promises
     gate_output prefix "$native" "$before" --before '== derived task promises ==' --policy crlf
-    for line in '== derived task promises ==' \
-        'promise pending: WaitingForActivation,False,False' \
-        'promise identity: True,True,True' 'promise state: True' \
-        'promise completion: True,False,True,RanToCompletion,True' \
-        'promise fields: True,True' 'promise await inline: False' \
-        'derived task promises end'; do
-        gate_output byte-witness "$native" "$line" --policy crlf \
-            || { echo "FAIL: derived task promise witness missing: $line" >&2; return 1; }
-    done
+    gate_output byte-witness "$native" --policy crlf '== derived task promises ==' \
+        'promise pending: WaitingForActivation,False,False' 'promise identity: True,True,True' \
+        'promise state: True' 'promise completion: True,False,True,RanToCompletion,True' \
+        'promise fields: True,True' 'promise await inline: False' 'derived task promises end' || return 1
     before="$out/before-delay-synchronization.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-delay-synchronization
     gate_output prefix "$native" "$before" --before '== delay synchronization ==' --policy crlf
@@ -284,59 +270,42 @@ gate_extra_asserts() {
     before="$out/before-task-creation-options.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-task-creation-options
     gate_output prefix "$native" "$before" --before '== task creation options ==' --policy crlf
-    for line in '== task creation options ==' 'source pending: 64' \
-        'run: 8' 'run unwrap: 0' 'factory: 9' 'run nested: 8' \
-        'run nested identity: True' 'run nested worker: 31' \
-        'wait pending identity: True' 'wait completed identity: True' \
-        'semaphore cancelable: 0' 'delay canceled: 64' \
-        'delay completed then canceled: 0' 'options null: True'; do
-        gate_output byte-witness "$native" "$line" --policy crlf || return 1
-    done
+    gate_output byte-witness "$native" --policy crlf '== task creation options ==' 'source pending: 64' \
+        'run: 8' 'run unwrap: 0' 'factory: 9' 'run nested: 8' 'run nested identity: True' \
+        'run nested worker: 31' 'wait pending identity: True' 'wait completed identity: True' \
+        'semaphore cancelable: 0' 'delay canceled: 64' 'delay completed then canceled: 0' 'options null: True' || return 1
     before="$out/before-task-cancellation-tokens.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-task-cancellation-tokens
     gate_output prefix "$native" "$before" --before '== task cancellation tokens ==' --policy crlf
-    for line in '== task cancellation tokens ==' 'cold token: True' \
-        'promise losing token: True' 'join completion token: True' \
-        'join input token: True' 'unwrap inner token: True' \
-        'synthetic cancellation identity: True' 'synthetic transfer identity: True' \
-        'captured OCE identity: True' 'captured TCE identity: True' \
-        'pre-canceled tasks: True' 'pre-canceled tokens: True' 'pre-canceled start: True'; do
-        gate_output byte-witness "$native" "$line" --policy crlf || return 1
-    done
+    gate_output byte-witness "$native" --policy crlf '== task cancellation tokens ==' 'cold token: True' \
+        'promise losing token: True' 'join completion token: True' 'join input token: True' \
+        'unwrap inner token: True' 'synthetic cancellation identity: True' 'synthetic transfer identity: True' \
+        'captured OCE identity: True' 'captured TCE identity: True' 'pre-canceled tasks: True' \
+        'pre-canceled tokens: True' 'pre-canceled start: True' || return 1
     printf '%s\n' 'task cancellation tokens end' > "$out/promise-end.expected"
     gate_output suffix "$out/before-protected-task-start.stdout" "$out/promise-end.expected" --policy crlf \
         || { echo 'FAIL: task cancellation tokens block did not complete before protected starts' >&2; return 1; }
-    for line in 'integer suspension: True,True|True,True' \
-        'TimeSpan suspension: True,True|True,True' \
-        'dependency pending: True,True|0' 'dependency order: firstsecond'; do
-        gate_output byte-witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: delay synchronization witness missing: $line" >&2; return 1; }
-    done
+    gate_output byte-witness "$native" --count any --policy crlf 'integer suspension: True,True|True,True' \
+        'TimeSpan suspension: True,True|True,True' 'dependency pending: True,True|0' \
+        'dependency order: firstsecond' || return 1
     before="$out/before-lazy-aggregate-message.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-lazy-aggregate-message
     gate_output prefix "$native" "$before" --before '== lazy task and cancellation Message ==' --policy crlf
-    for line in '== lazy task and cancellation Message ==' \
-        'task Exception result=AggregateException reads=0/0' \
-        'task Wait result=AggregateException reads=0/0' \
-        'task Result result=AggregateException reads=0/0' \
-        'task awaiter result=MessageFault reads=0/0' 'task awaiter direct identity=True' \
-        'cancel default result=AggregateException reads=0/0' \
-        'cancel false result=AggregateException reads=0/0' \
-        'cancel true result=MessageFault reads=0/0' 'cancel true direct identity=True' \
-        'cancel false calls=last/first/ canceled=True' \
-        'cancel true calls=last/ canceled=True' \
-        'linked False constructed reads=0 identity=True' \
+    gate_output byte-witness "$native" --count any --policy crlf '== lazy task and cancellation Message ==' \
+        'task Exception result=AggregateException reads=0/0' 'task Wait result=AggregateException reads=0/0' \
+        'task Result result=AggregateException reads=0/0' 'task awaiter result=MessageFault reads=0/0' \
+        'task awaiter direct identity=True' 'cancel default result=AggregateException reads=0/0' \
+        'cancel false result=AggregateException reads=0/0' 'cancel true result=MessageFault reads=0/0' \
+        'cancel true direct identity=True' 'cancel false calls=last/first/ canceled=True' \
+        'cancel true calls=last/ canceled=True' 'linked False constructed reads=0 identity=True' \
         'linked False Message=One or more errors occurred. (One or more errors occurred. (linked:2)) reads=2' \
         'linked True constructed reads=0 identity=True' \
         'linked True Message=One or more errors occurred. (linked:2) reads=2' \
-        'lazy task and cancellation Message end'; do
-        gate_output byte-witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: task/cancellation Message witness missing: $line" >&2; return 1; }
-    done
+        'lazy task and cancellation Message end' || return 1
     before="$out/before-cancellation-callback-faults.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-cancellation-callback-faults
     gate_output prefix "$native" "$before" --before '== cancellation callback faults ==' --policy crlf
-    for line in '== cancellation callback faults ==' \
+    gate_output byte-witness "$native" --count any --policy crlf '== cancellation callback faults ==' \
         'cancel default: newer;older;remaining;|AggregateException/2|identity=True|requested=True/True' \
         'cancel false: newer;older;remaining;|AggregateException/2|identity=True|requested=True/True' \
         'cancel true: newer;|InvalidOperationException|identity=True|requested=True/True' \
@@ -347,89 +316,55 @@ gate_extra_asserts() {
         'cancel reentrant: outer;immediate;remaining;|AggregateException/1|identity=True' \
         'cancel already requested register: InvalidOperationException|identity=True' \
         'cancel collected: newer;older;remaining;|2|collected newer,collected older' \
-        'cancellation callback faults end'; do
-        gate_output byte-witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: cancellation callback fault witness missing: $line" >&2; exit 1; }
-    done
+        'cancellation callback faults end' || exit 1
     before="$out/before-pending-task-joins.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-pending-task-joins
     gate_output prefix "$native" "$before" --before '== pending task joins ==' --policy crlf
-    for line in '== pending task joins ==' \
-        'pending int: False,False,True|2|7,9' \
-        'pending long: False,False,True|2|4294967296,-4294967297' \
-        'pending string: False,False,True|2|left,right' \
-        'pending object: False,False,True|2|11,value' \
-        'pending enum: False,False,True|2|Low,High' \
-        'pending struct: False,False,True|2|11/left,12/right' \
-        'pending nongeneric before: False,False' \
-        'pending nongeneric partial: False,True' \
-        'pending nongeneric final: True,True|True,True' \
-        'pending fault partial: False,True|False,True' \
-        'pending fault final: True,True,False|1,pending fault' \
-        'pending cancel partial: False,True|False,True' \
-        'pending cancel final: True,True,False|True' \
-        'pending nested: True,True,True|True' \
-        'pending worker: True,True|4,5,True' \
-        'pending races: 32,32,32' \
-        'ordinary await inline: False' \
-        'pending task joins end'; do
-        gate_output byte-witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: pending task join witness missing: $line" >&2; exit 1; }
-    done
+    gate_output byte-witness "$native" --count any --policy crlf '== pending task joins ==' \
+        'pending int: False,False,True|2|7,9' 'pending long: False,False,True|2|4294967296,-4294967297' \
+        'pending string: False,False,True|2|left,right' 'pending object: False,False,True|2|11,value' \
+        'pending enum: False,False,True|2|Low,High' 'pending struct: False,False,True|2|11/left,12/right' \
+        'pending nongeneric before: False,False' 'pending nongeneric partial: False,True' \
+        'pending nongeneric final: True,True|True,True' 'pending fault partial: False,True|False,True' \
+        'pending fault final: True,True,False|1,pending fault' 'pending cancel partial: False,True|False,True' \
+        'pending cancel final: True,True,False|True' 'pending nested: True,True,True|True' \
+        'pending worker: True,True|4,5,True' 'pending races: 32,32,32' 'ordinary await inline: False' \
+        'pending task joins end' || exit 1
     before="$out/before-value-task-source-handoff.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-value-task-source-handoff
     gate_output prefix "$native" "$before" --before '== value task source handoff ==' --policy crlf
-    for line in '== value task source handoff ==' \
-        'op1 reported=True value=41' \
-        'op2 producer=released joined=True value=42' \
-        'op3 waited=registered value=43' \
-        'op4 published=True completed=True value=44' \
-        'counts: getresult=4 refused=0 registered=1 invoked=1 version=4' \
-        'value task source handoff end'; do
-        gate_output byte-witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: ValueTask source handoff witness missing: $line" >&2; exit 1; }
-    done
+    gate_output byte-witness "$native" --count any --policy crlf '== value task source handoff ==' \
+        'op1 reported=True value=41' 'op2 producer=released joined=True value=42' \
+        'op3 waited=registered value=43' 'op4 published=True completed=True value=44' \
+        'counts: getresult=4 refused=0 registered=1 invoked=1 version=4' 'value task source handoff end' || exit 1
     before="$out/before-value-task-source-rejection.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-value-task-source-rejection
     gate_output prefix "$native" "$before" --before '== value task source rejected registration ==' --policy crlf
-    for line in '== value task source rejected registration ==' \
-        'op5 orphan=InvalidOperationException:stale token' \
-        'op6 armed=True continuation=returned joined=True value=46' \
-        'op7 status=RanToCompletion result=ok:47' \
+    gate_output byte-witness "$native" --count any --policy crlf \
+        '== value task source rejected registration ==' 'op5 orphan=InvalidOperationException:stale token' \
+        'op6 armed=True continuation=returned joined=True value=46' 'op7 status=RanToCompletion result=ok:47' \
         'op8 completed=InvalidOperationException:stale token' \
         'rejection counts: getresult=4 refused=0 registered=4 version=4' \
-        'value task source rejected registration end'; do
-        gate_output byte-witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: ValueTask rejected registration witness missing: $line" >&2; exit 1; }
-    done
+        'value task source rejected registration end' || exit 1
     before="$out/before-registration-rejection.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-registration-rejection
     gate_output prefix "$native" "$before" --before '== continuation registration rejection ==' --policy crlf
-    for line in '== continuation registration rejection ==' \
+    gate_output byte-witness "$native" --count any --policy crlf '== continuation registration rejection ==' \
         'OnCompleted InvalidOperationException:source rejected the continuation' \
         'UnsafeOnCompleted InvalidOperationException:source rejected the continuation' \
         'configured OnCompleted InvalidOperationException:source rejected the continuation' \
         'non-generic OnCompleted InvalidOperationException:source rejected the continuation' \
-        'AsTask InvalidOperationException:source rejected the continuation' \
-        'registrations=5' \
-        'continuation registration rejection end'; do
-        gate_output byte-witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: registration rejection witness missing: $line" >&2; exit 1; }
-    done
+        'AsTask InvalidOperationException:source rejected the continuation' 'registrations=5' \
+        'continuation registration rejection end' || exit 1
     before="$out/before-enum-whenall.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-enum-whenall
     gate_output prefix "$native" "$before" --before '== enum WhenAll results ==' --policy crlf
-    for line in '== enum WhenAll results ==' \
-        'enum byte values: 255,1,128' 'enum sbyte values: -128,127,-1' \
-        'enum short values: -32768,32767,-1' 'enum ushort values: 65535,1,32768' \
-        'enum int values: -2147483648,2147483647,-1' \
+    gate_output byte-witness "$native" --count any --policy crlf '== enum WhenAll results ==' \
+        'enum byte values: 255,1,128' 'enum sbyte values: -128,127,-1' 'enum short values: -32768,32767,-1' \
+        'enum ushort values: 65535,1,32768' 'enum int values: -2147483648,2147483647,-1' \
         'enum uint values: 4294967295,1,2147483648' \
         'enum long values: -9223372036854775808,9223372036854775807,-1' \
-        'enum ulong values: 18446744073709551615,1,9223372036854775808' \
-        'enum WhenAll results end'; do
-        gate_output byte-witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: enum WhenAll result witness missing: $line" >&2; exit 1; }
-    done
+        'enum ulong values: 18446744073709551615,1,9223372036854775808' 'enum WhenAll results end' || exit 1
     for line in byte sbyte short ushort int uint long ulong; do
         gate_output byte-witness "$native" "enum $line: empty=True/0/True settled=True/True yielded=True enumerable=True pending=False/False/True/True" --count any --policy crlf \
             || { echo "FAIL: enum WhenAll completion/type/value witness missing: $line" >&2; exit 1; }
@@ -469,42 +404,24 @@ gate_extra_asserts() {
     before="$out/before-cancellation-receivers.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-cancellation-receivers
     gate_output prefix "$native" "$before" --before '== cancellation source receivers ==' --policy crlf
-    for line in '== cancellation source receivers ==' \
+    gate_output byte-witness "$native" --count any --policy crlf '== cancellation source receivers ==' \
         'Token=NullReferenceException' 'IsCancellationRequested=NullReferenceException' \
         'Cancel=NullReferenceException' 'Cancel(false)=NullReferenceException' \
-        'Cancel(true)=NullReferenceException' 'Dispose=NullReferenceException' \
-        'live before=False/False' 'live after=True/True' \
-        'live Cancel(false)=True/True' 'live Cancel(true)=True/True' \
-        'cancellation source receivers end'; do
-        gate_output byte-witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: cancellation receiver witness missing: $line" >&2; exit 1; }
-    done
+        'Cancel(true)=NullReferenceException' 'Dispose=NullReferenceException' 'live before=False/False' \
+        'live after=True/True' 'live Cancel(false)=True/True' 'live Cancel(true)=True/True' \
+        'cancellation source receivers end' || exit 1
     before="$out/before-task-lifecycle.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-task-lifecycle
     async_lifecycle_prefix "$native" "$before" "$out/before-task-lifecycle.prefix"
-    for line in '== sequence nulls ==' \
-        'sequence nulls end' \
-        '== cold task scheduler ==' \
-        'scheduler: True,True,True' \
-        'cold task scheduler end' \
-        '== task origin ==' \
-        'singleton identity/type: True,True' \
-        'singleton cold body: 1' \
-        'task origin end'; do
-        gate_output byte-witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: AsyncCombinators lifecycle witness missing: $line" >&2; exit 1; }
-    done
+    gate_output byte-witness "$native" --count any --policy crlf '== sequence nulls ==' 'sequence nulls end' \
+        '== cold task scheduler ==' 'scheduler: True,True,True' 'cold task scheduler end' '== task origin ==' \
+        'singleton identity/type: True,True' 'singleton cold body: 1' 'task origin end' || exit 1
     before="$out/before-task-validation.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-task-validation
     gate_output prefix "$native" "$before" --before '== delay arguments ==' --policy crlf
-    for line in '== delay arguments ==' \
-        'delay arguments end' \
-        '== task receivers ==' \
-        'sources still pending: WaitingForActivation WaitingForActivation' \
-        'task receivers end'; do
-        gate_output byte-witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: AsyncCombinators validation witness missing: $line" >&2; exit 1; }
-    done
+    gate_output byte-witness "$native" --count any --policy crlf '== delay arguments ==' 'delay arguments end' \
+        '== task receivers ==' 'sources still pending: WaitingForActivation WaitingForActivation' \
+        'task receivers end' || exit 1
     local oracle="$out/direct-call-oracle" fixture="$out/direct-call" expected actual
     mkdir -p "$oracle"
     cp "$call_app" "$oracle/TaskCallValidation.dll"
@@ -517,14 +434,9 @@ gate_extra_asserts() {
     gate_capture_ok "$fixture/oracle" run_bounded dotnet "$oracle/TaskCallValidation.dll"
     gate_capture_ok "$fixture/native" run_bounded "./$fixture/TaskCallValidation$EXE_EXT"
     gate_output compare "$actual" "$expected"
-    for line in 'direct-get-awaiter-null|ok:constructed' \
-        'direct-configure-null|ok:constructed' \
-        'task direct-call validation end' \
-        '== task direct scheduling ==' \
-        'task direct scheduling end'; do
-        gate_output byte-witness "$actual" "$line" --count any --policy crlf \
-            || { echo "FAIL: Task direct-call witness missing: $line" >&2; exit 1; }
-    done
+    gate_output byte-witness "$actual" --count any --policy crlf 'direct-get-awaiter-null|ok:constructed' \
+        'direct-configure-null|ok:constructed' 'task direct-call validation end' \
+        '== task direct scheduling ==' 'task direct scheduling end' || exit 1
 }
 
 corelib_diff_gate AsyncCombinators

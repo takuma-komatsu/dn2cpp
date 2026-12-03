@@ -268,11 +268,9 @@ field_native='HotUpdateBase.Counter=native'
 assert_derived_aggregate_prefix() {
     local native="$1" previous="$2" line
     gate_output compare "$(hotupdate_before "$native" '== AOT derived aggregates ==')" "$previous" --policy crlf
-    for line in '== AOT derived aggregates ==' 'AOT derived aggregates end' \
-        '== interpreted derived aggregates ==' 'interpreted derived aggregates end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: derived aggregate block did not complete: $line" >&2; return 1; }
-    done
+    gate_output witness "$native" --count any --policy crlf '== AOT derived aggregates ==' \
+        'AOT derived aggregates end' '== interpreted derived aggregates ==' \
+        'interpreted derived aggregates end' || return 1
 }
 
 echo "== 1/5 Building base + patch C# assemblies =="
@@ -758,33 +756,27 @@ hotupdate_fixture expected --file "$expected" --file "$(hotupdate_before "$inher
 expected_before_object_groups="$expected"
 hotupdate_capture object_groups_oracle _hotupdate_status stdout run_bounded dotnet "$base_app" --object-groups-oracle
 gate_output status "$_hotupdate_status" 0
-for line in 'base-methods=System.Object.ToString/System.Object.Equals/System.Object.GetHashCode' \
-    'base-calls=True/True/False/False/True' 'override-calls=override/True/91' \
-    'only-calls=group-only/True/101' 'group-rows=False/False/False' 'group-rows=True/True/True' \
-    'group-calls=True/True/False/True' 'group-calls=True/False/False/True' \
-    'null text=NullReferenceException' 'null equals=NullReferenceException' 'null hash=NullReferenceException'; do
-    gate_output witness "$object_groups_oracle" "$line" --count any --policy crlf \
-        || { echo "FAIL: Object virtual method group witness missing: $line" >&2; exit 1; }
-done
+gate_output witness "$object_groups_oracle" --count any --policy crlf \
+    'base-methods=System.Object.ToString/System.Object.Equals/System.Object.GetHashCode' \
+    'base-calls=True/True/False/False/True' 'override-calls=override/True/91' 'only-calls=group-only/True/101' \
+    'group-rows=False/False/False' 'group-rows=True/True/True' 'group-calls=True/True/False/True' \
+    'group-calls=True/False/False/True' 'null text=NullReferenceException' \
+    'null equals=NullReferenceException' 'null hash=NullReferenceException' || exit 1
 hotupdate_fixture expected --file "$expected" --file "$object_groups_oracle"
 expected_before_derived_aggregate="$expected"
 hotupdate_capture derived_aggregate_oracle _hotupdate_status stdout run_bounded dotnet "$concat_oracle_app" --derived-aggregate
 gate_output status "$_hotupdate_status" 0
-for line in '== AOT derived aggregates ==' 'AOT derived aggregates end' \
-    'AOT snapshot=pair (first) (second)/first=True/41/after' \
+gate_output witness "$derived_aggregate_oracle" --count any --policy crlf '== AOT derived aggregates ==' \
+    'AOT derived aggregates end' 'AOT snapshot=pair (first) (second)/first=True/41/after' \
     '== interpreted derived aggregates ==' \
     'patch below AOT=below AOT (first) (second)/first=True/31/derived/patch' \
     'patch direct=direct (first) (second)/first=True/23/array' \
     'patch rewritten=direct (first) (second)/first=True/43/after' \
     'patch further=further (first) (second)/first=True/47/further/9/patch' \
-    'patch empty=One or more errors occurred./first=True/17/empty' \
-    'interpreted derived aggregates end' '== interpreted initializer imports ==' \
-    'before imports=0/none' 'static method import=61/static' \
-    'constructor import=62/static,constructed' \
-    'static field import=63/static,constructed,field' 'interpreted initializer imports end'; do
-    gate_output witness "$derived_aggregate_oracle" "$line" --count any --policy crlf \
-        || { echo "FAIL: managed derived aggregate witness missing: $line" >&2; exit 1; }
-done
+    'patch empty=One or more errors occurred./first=True/17/empty' 'interpreted derived aggregates end' \
+    '== interpreted initializer imports ==' 'before imports=0/none' 'static method import=61/static' \
+    'constructor import=62/static,constructed' 'static field import=63/static,constructed,field' \
+    'interpreted initializer imports end' || exit 1
 hotupdate_capture object_binding_oracle _hotupdate_status stdout run_bounded dotnet "$concat_oracle_app" --object-delegate-binding
 gate_output status "$_hotupdate_status" 0
 gate_output witness "$object_binding_oracle" 'base.ToString=True/True/System.Object.ToString/True' --count 1 --policy crlf
@@ -1473,11 +1465,8 @@ echo "OK (signature-confused AOT delegate target refused)"
 echo "-- intrinsic GetType capture validates the declared return in both codecs --"
 hotupdate_capture getter_oracle _hotupdate_status stdout run_bounded dotnet "$concat_oracle_app" --type-getter-signature
 gate_output status "$_hotupdate_status" 0
-for line in 'clone getter nonthrowing=True' 'clone getter throwing=ArgumentException' \
-        'type getter signature oracle end'; do
-    gate_output witness "$getter_oracle" "$line" --count any --policy crlf \
-        || { echo "FAIL: CLR GetType signature oracle witness missing: $line" >&2; exit 1; }
-done
+gate_output witness "$getter_oracle" --count any --policy crlf 'clone getter nonthrowing=True' \
+    'clone getter throwing=ArgumentException' 'type getter signature oracle end' || exit 1
 getter_expected="$(hotupdate_before "$getter_oracle" 'clone getter nonthrowing=True')"
 getter_failed=0
 for getter_codec in register stack; do
@@ -1491,8 +1480,8 @@ for getter_codec in register stack; do
     gate_output status "$_hotupdate_status" 0
     gate_output compare "$getter_before" "$dgsig_before"
     gate_output prefix "$getter_control" "$getter_before" --before '== intrinsic Type getter signature ==' --policy crlf
-    gate_output select "$getter_control" "$getter_dir/signature.stdout" --from '== intrinsic Type getter signature ==' --policy crlf
-    gate_output compare "$getter_dir/signature.stdout" "$getter_expected"
+    gate_output select "$getter_control" "$getter_dir/signature.stdout" --from '== intrinsic Type getter signature ==' --policy crlf \
+        --compare-exact "$getter_expected"
 
     cp "$getter_dir/HotUpdateDgSigPatch.bpi" "$getter_dir/confused-return.bpi"
     # The resolver may return an interpreter command with arguments.
@@ -1655,33 +1644,22 @@ System.Object.ToString
 cl_expected_before_aggregate="$cl_expected"
 hotupdate_capture aggregate_collection_oracle _hotupdate_status stdout run_bounded dotnet "$concat_oracle_app" --aggregate-collection
 gate_output status "$_hotupdate_status" 0
-for line in '== interpreted aggregate collections ==' \
+gate_output witness "$aggregate_collection_oracle" --count any --policy crlf \
+    '== interpreted aggregate collections ==' \
     'collection direct=count=2/cached=True/first=True/order=True/message=direct (first) (second)/31/direct' \
     'collection rewritten=count=2/cached=True/first=True/order=True/message=direct (first) (second)/43/after' \
     'collection below AOT=count=2/cached=True/first=True/order=True/message=below AOT (first) (second)/37/derived/patch' \
     'collection empty=count=0/cached=True/first=True/order=True/message=empty/31/direct' \
-    'interpreted aggregate collections end' \
-    '== interpreted aggregate Message dispatch ==' \
-    'patch Message base=base (inner)' \
-    'patch Message base reads=0/reads' \
-    'patch Message virtual=patch own' \
-    'patch Message virtual reads=1/reads' \
-    'patch Message base again=base (inner)' \
-    'patch Message final reads=1/reads' \
-    'interpreted aggregate Message dispatch end' \
-    '== interpreted ordinary exception Message dispatch ==' \
-    'ordinary Message base=ordinary base' \
-    'ordinary Message base reads=0/reads' \
-    'ordinary Message virtual=ordinary own' \
-    'ordinary Message virtual reads=1/reads' \
-    'ordinary Message base again=ordinary base' \
-    'ordinary Message final reads=1/reads' \
-    'interpreted ordinary exception Message dispatch end' \
+    'interpreted aggregate collections end' '== interpreted aggregate Message dispatch ==' \
+    'patch Message base=base (inner)' 'patch Message base reads=0/reads' 'patch Message virtual=patch own' \
+    'patch Message virtual reads=1/reads' 'patch Message base again=base (inner)' \
+    'patch Message final reads=1/reads' 'interpreted aggregate Message dispatch end' \
+    '== interpreted ordinary exception Message dispatch ==' 'ordinary Message base=ordinary base' \
+    'ordinary Message base reads=0/reads' 'ordinary Message virtual=ordinary own' \
+    'ordinary Message virtual reads=1/reads' 'ordinary Message base again=ordinary base' \
+    'ordinary Message final reads=1/reads' 'interpreted ordinary exception Message dispatch end' \
     'object.GetType=True/True/System.Object.GetType/True' \
-    'culture handler=True/True/ApplyCulture/removed=True/applied=True/returned=True'; do
-    gate_output witness "$aggregate_collection_oracle" "$line" --count any --policy crlf \
-        || { echo "FAIL: managed aggregate collection witness missing: $line" >&2; exit 1; }
-done
+    'culture handler=True/True/ApplyCulture/removed=True/applied=True/returned=True' || exit 1
 hotupdate_capture aggregate_collection_prefix_oracle _hotupdate_status stdout run_bounded dotnet "$concat_oracle_app" --aggregate-collection before-aggregate-message
 gate_output status "$_hotupdate_status" 0
 gate_output compare "$(hotupdate_before "$aggregate_collection_oracle" '== interpreted aggregate Message dispatch ==')" "$aggregate_collection_prefix_oracle"
@@ -1878,17 +1856,13 @@ gate_output witness "$gvmcall_oracle" 'describe: System.BadImageFormatException'
     || { echo "FAIL: GvmCallPatch was not rewritten to non-virtual calls" >&2; exit 1; }
 gate_output witness "$gvmcall_oracle" '== non-virtual calls of virtual imports end ==' --count any --policy crlf \
     || { echo "FAIL: the managed non-virtual call oracle did not complete" >&2; exit 1; }
-for line in '== abstract class method imports ==' 'aot abstract count' '4294967399' \
-    'patch abstract count' '4294967499' 'aot text=aot:value' 'patch text=patch:value' \
-    'aot identity' 'patch identity' 'aot body' 'patch body' \
+gate_output witness "$gvmcall_oracle" --count any --policy crlf '== abstract class method imports ==' \
+    'aot abstract count' '4294967399' 'patch abstract count' '4294967499' 'aot text=aot:value' \
+    'patch text=patch:value' 'aot identity' 'patch identity' 'aot body' 'patch body' \
     'aot abstract direct: System.BadImageFormatException/8007000B' \
     'patch abstract direct: System.BadImageFormatException/8007000B' \
     'abstract null: System.NullReferenceException/80004003' \
-    'abstract direct null: System.BadImageFormatException/8007000B' \
-    'abstract class method imports end'; do
-    gate_output witness "$gvmcall_oracle" "$line" --count any --policy crlf \
-        || { echo "FAIL: abstract method import witness missing: $line" >&2; exit 1; }
-done
+    'abstract direct null: System.BadImageFormatException/8007000B' 'abstract class method imports end' || exit 1
 gvmcall_prefix_oracle=$(hotupdate_before "$gvmcall_oracle" '== abstract class method imports ==')
 # The complete transcript before the instance-body blocks must remain a prefix.
 gvmcall_previous="== non-virtual calls of virtual imports ==
@@ -2056,31 +2030,20 @@ assert_gvmcall_body_witnesses() {
     gate_assert_text "$(hotupdate_before "$output" '== null receivers of instance body calls ==')" "$gvmcall_previous"
     gate_assert_text "$(hotupdate_before "$output" '== folded generic type predicates ==')" "$gvmcall_before_predicates"
     gate_assert_text "$(hotupdate_before "$output" '== generic predicate operand windows ==')" "$gvmcall_before_windows"
-    for line in '== generic predicate operand windows ==' \
+    gate_output witness "$output" --policy crlf '== generic predicate operand windows ==' \
         'owner positive=False/False/False/False' 'owner null=False/False/False/False' \
         'null-bound owner=False/False/False/False' 'nop positive=False/False/False/False' \
-        'nop null=False/False/False/False' 'null-bound nop=False' \
-        'array positive=False' 'cell positive=True' \
-        'nop callvirt: System.NullReferenceException/80004003' \
-        'owner class body entered' 'owner class predicate: System.NullReferenceException/80004003' \
-        'nop class body entered' 'nop class predicate: System.NullReferenceException/80004003' \
-        'generic predicate operand windows end'; do
-        gate_output witness "$output" "$line" --count 1 --policy crlf \
-            || { echo "FAIL: owner and NOP predicate witness must run once: $line" >&2; return 1; }
-    done
-    for line in 'owner value body entered' 'owner primitive body entered' \
-        'owner enum body entered' 'owner byref-like body entered' 'nop value body entered'; do
-        gate_output witness "$output" "$line" --count 3 --policy crlf \
-            || { echo "FAIL: plain calls and null-bound bindings must enter folded predicates: $line" >&2; return 1; }
-    done
-    for line in 'nop primitive body entered' 'nop enum body entered' 'nop byref-like body entered'; do
-        gate_output witness "$output" "$line" --count 2 --policy crlf \
-            || { echo "FAIL: NOP-separated predicates must preserve body entry: $line" >&2; return 1; }
-    done
-    for line in 'array predicate body entered' 'constructed cell body entered'; do
-        gate_output witness "$output" "$line" --count 5 --policy crlf \
-            || { echo "FAIL: constructed types must retain all lookup faults: $line" >&2; return 1; }
-    done
+        'nop null=False/False/False/False' 'null-bound nop=False' 'array positive=False' 'cell positive=True' \
+        'nop callvirt: System.NullReferenceException/80004003' 'owner class body entered' \
+        'owner class predicate: System.NullReferenceException/80004003' 'nop class body entered' \
+        'nop class predicate: System.NullReferenceException/80004003' 'generic predicate operand windows end' || return 1
+    gate_output witness "$output" --count 3 --policy crlf 'owner value body entered' \
+        'owner primitive body entered' 'owner enum body entered' 'owner byref-like body entered' \
+        'nop value body entered' || return 1
+    gate_output witness "$output" --count 2 --policy crlf 'nop primitive body entered' 'nop enum body entered' \
+        'nop byref-like body entered' || return 1
+    gate_output witness "$output" --count 5 --policy crlf 'array predicate body entered' \
+        'constructed cell body entered' || return 1
     for kind in 0 1 2 3; do
         for line in "array predicate $kind: System.NullReferenceException/80004003" \
             "cell predicate $kind: System.NullReferenceException/80004003"; do
@@ -2088,61 +2051,44 @@ assert_gvmcall_body_witnesses() {
                 || { echo "FAIL: constructed type predicate must fault after entry: $line" >&2; return 1; }
         done
     done
-    for line in '== folded generic type predicates ==' \
+    gate_output witness "$output" --policy crlf '== folded generic type predicates ==' \
         'string positive=False/False/False/False' 'string null=False/False/False/False' \
         'object null=False/False/False/False' 'int null=True/True/False/False' \
         'cell null=True/False/False/False' 'enum null=True/False/True/False' \
         'null-bound predicates=False/False/False/False' 'try false=False' 'try true=False' \
         'try predicate branch entered' 'method string=False' 'method int=True' \
-        'predicate callvirt: System.NullReferenceException/80004003' \
-        'class predicate body entered' 'class predicate: System.NullReferenceException/80004003' \
-        'byref predicate body entered' 'byref predicate: System.NullReferenceException/80004003' \
-        'pointer predicate body entered' 'pointer predicate: System.NullReferenceException/80004003' \
-        'folded generic type predicates end'; do
-        gate_output witness "$output" "$line" --count 1 --policy crlf \
-            || { echo "FAIL: folded Type predicate witness must run once: $line" >&2; return 1; }
-    done
-    for line in 'value predicate body entered' 'primitive predicate body entered' \
-        'enum predicate body entered' 'byref-like predicate body entered'; do
-        gate_output witness "$output" "$line" --count 7 --policy crlf \
-            || { echo "FAIL: predicate calls and null-bound delegates must enter, never null callvirt: $line" >&2; return 1; }
-    done
-    for line in 'try predicate body entered' 'try predicate finally entered' 'method predicate body entered'; do
-        gate_output witness "$output" "$line" --count 2 --policy crlf \
-            || { echo "FAIL: predicate context and exception regions must preserve body order: $line" >&2; return 1; }
-    done
-    for line in '== null receivers of instance body calls ==' 'class call' \
+        'predicate callvirt: System.NullReferenceException/80004003' 'class predicate body entered' \
+        'class predicate: System.NullReferenceException/80004003' 'byref predicate body entered' \
+        'byref predicate: System.NullReferenceException/80004003' 'pointer predicate body entered' \
+        'pointer predicate: System.NullReferenceException/80004003' 'folded generic type predicates end' || return 1
+    gate_output witness "$output" --count 7 --policy crlf 'value predicate body entered' \
+        'primitive predicate body entered' 'enum predicate body entered' 'byref-like predicate body entered' || return 1
+    gate_output witness "$output" --count 2 --policy crlf 'try predicate body entered' \
+        'try predicate finally entered' 'method predicate body entered' || return 1
+    gate_output witness "$output" --policy crlf '== null receivers of instance body calls ==' 'class call' \
         'interface call=bin' 'generic interface call=bin:5' \
         'class callvirt: System.NullReferenceException/80004003' \
         'interface callvirt: System.NullReferenceException/80004003' \
         'generic interface callvirt: System.NullReferenceException/80004003' \
         'field read call: System.NullReferenceException/80004003' \
         'field read callvirt: System.NullReferenceException/80004003' \
-        'null receivers of instance body calls end' \
-        '== null receivers of shared generic bodies ==' 'generic shape=holder' \
-        'int identity=System.Int32' 'string identity: System.NullReferenceException/80004003' \
+        'null receivers of instance body calls end' '== null receivers of shared generic bodies ==' \
+        'generic shape=holder' 'int identity=System.Int32' \
+        'string identity: System.NullReferenceException/80004003' \
         'object identity: System.NullReferenceException/80004003' 'generic forward body entered' \
         'forward identity: System.NullReferenceException/80004003' 'generic lookup body entered' \
-        'entered identity: System.NullReferenceException/80004003' \
-        'string array length' 'object array length' \
+        'entered identity: System.NullReferenceException/80004003' 'string array length' 'object array length' \
         'string array: System.NullReferenceException/80004003' \
         'object array: System.NullReferenceException/80004003' \
-        'array callvirt: System.NullReferenceException/80004003' \
-        'int null array length' 'int null array lengths' 'mixed array lengths' \
-        'mixed arrays: System.NullReferenceException/80004003' \
+        'array callvirt: System.NullReferenceException/80004003' 'int null array length' \
+        'int null array lengths' 'mixed array lengths' 'mixed arrays: System.NullReferenceException/80004003' \
         'null receivers of shared generic bodies end' '== overridden default interface bodies ==' \
-        'plain call=cold default' 'generic call=cold default:9' \
-        'plain callvirt=cold override' 'generic callvirt=cold override:9' \
-        'plain null call=cold default' 'generic null call=cold default:9' \
-        'overridden default interface bodies end' \
-        '== context passed to static generic bodies ==' 'static string forward length' \
-        'static string forward: System.NullReferenceException/80004003' \
-        'static int null forward length' \
-        'static forward callvirt: System.NullReferenceException/80004003' \
-        'context passed to static generic bodies end'; do
-        gate_output witness "$output" "$line" --count 1 --policy crlf \
-            || { echo "FAIL: instance body witness must run once: $line" >&2; return 1; }
-    done
+        'plain call=cold default' 'generic call=cold default:9' 'plain callvirt=cold override' \
+        'generic callvirt=cold override:9' 'plain null call=cold default' 'generic null call=cold default:9' \
+        'overridden default interface bodies end' '== context passed to static generic bodies ==' \
+        'static string forward length' 'static string forward: System.NullReferenceException/80004003' \
+        'static int null forward length' 'static forward callvirt: System.NullReferenceException/80004003' \
+        'context passed to static generic bodies end' || return 1
     gate_output witness "$output" 'field read body entered' --count 2 --policy crlf \
         || { echo 'FAIL: field read must enter through each call, and never through null callvirt' >&2; return 1; }
     gate_output witness "$output" 'generic array body entered' --count 7 --policy crlf \

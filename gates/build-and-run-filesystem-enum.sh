@@ -63,8 +63,9 @@ gate_extra_asserts() {
     gate_output byte-witness "$output" 'cwdNulTruncated=True' --count any --policy crlf || { echo "FAIL: IO validation witness missing" >&2; return 1; }
     gate_output byte-witness "$output" 'cwdRestored=True' --count any --policy crlf || { echo "FAIL: IO validation witness missing" >&2; return 1; }
     gate_output byte-witness "$output" '-- System.IO path arguments end --' --count any --policy crlf || { echo "FAIL: IO validation witness missing" >&2; return 1; }
-    gate_output byte-witness "$output" 'cwd failure relative=DirectoryNotFoundException original=True' --count any --policy crlf || return 1
-    gate_output byte-witness "$output" 'cwd failure nul=DirectoryNotFoundException original=True' --count any --policy crlf || return 1
+    gate_output byte-witness "$output" --count any --policy crlf \
+        'cwd failure relative=DirectoryNotFoundException original=True' \
+        'cwd failure nul=DirectoryNotFoundException original=True' || return 1
     before_scratch=$(mktemp -d artifacts/io-before.XXXXXX)
     DN2CPP_BEFORE_IO_VALIDATION=1 gate_capture_ok "$out/assert-before-1" run_bounded dotnet "samples/dotnet/FileSystemEnumCore/bin/$CONFIG/$TFM/FileSystemEnumCore.dll" "$before_scratch"
     before="$out/assert-before-1.stdout"
@@ -72,8 +73,8 @@ gate_extra_asserts() {
 
     prefix="$out/prefix-System.IO-path-arguments.stdout"
 
-    gate_output select "$output" "$prefix" --before '-- System.IO path arguments --' --policy crlf
-    gate_output compare "$prefix" "$before"
+    gate_output select "$output" "$prefix" --before '-- System.IO path arguments --' --policy crlf \
+        --compare-exact "$before"
     before_scratch=$(mktemp -d artifacts/path-before.XXXXXX)
     gate_capture_ok "$out/assert-before-2" run_bounded dotnet "$_CG_APP" "$before_scratch" before-managed-path
     before="$out/assert-before-2.stdout"
@@ -99,29 +100,21 @@ gate_extra_asserts() {
     if [ "$DN2CPP_OS" = windows ]; then
         trailing_error=IOException
     fi
-    for line in '-- managed UTF16 full paths --' \
+    gate_output byte-witness "$output" --count any --policy crlf '-- managed UTF16 full paths --' \
         'lexical 0 units=006D 0069 0073 0073 0069 006E 0067 D800 absoluteSame=True' \
         'lexical 1 units=006D 0069 0073 0073 0069 006E 0067 DFFF absoluteSame=True' \
         'lexical 2 units=0063 0061 0066 00E9 002D D83D DE00 absoluteSame=True' \
-        'lexical dot-root=True parent-root=True' \
-        '-- managed UTF16 full paths end --' \
-        '-- lexical file operation paths --' \
-        'dot exists=True direct=True trailing=False' 'dot text=keep' 'dot bytes=4/107' \
-        'dot written=written' 'dot bytes written=2' 'dot absolute=written' \
-        "dot read trailing=$trailing_error" 'dot deleted=True' \
-        'dot directory exists=True' 'dot info=7' 'dot stream=119' \
-        '-- lexical file operation paths end --'; do
-        gate_output byte-witness "$output" "$line" --count any --policy crlf \
-            || { echo "FAIL: managed path witness missing: $line" >&2; return 1; }
-    done
+        'lexical dot-root=True parent-root=True' '-- managed UTF16 full paths end --' \
+        '-- lexical file operation paths --' 'dot exists=True direct=True trailing=False' 'dot text=keep' \
+        'dot bytes=4/107' 'dot written=written' 'dot bytes written=2' 'dot absolute=written' \
+        "dot read trailing=$trailing_error" 'dot deleted=True' 'dot directory exists=True' 'dot info=7' \
+        'dot stream=119' '-- lexical file operation paths end --' || return 1
     gate_output view "$output" "$out/path-witnesses.lf" --policy crlf
     grep -Eq '^missing high=FileNotFoundException units=.* D800 0027 002E$' "$out/path-witnesses.lf" || return 1
     grep -Eq '^missing low=FileNotFoundException units=.* DFFF 0027 002E$' "$out/path-witnesses.lf" || return 1
-    for line in '-- Unicode file names --' 'text=text exists=True' 'bytes=2/7' \
-        'directory exists=True' 'deleted=True/True' '-- Unicode file names end --'; do
-        gate_output byte-witness "$output" "$line" --count any --policy crlf \
-            || { echo "FAIL: Unicode file witness missing: $line" >&2; return 1; }
-    done
+    gate_output byte-witness "$output" --count any --policy crlf '-- Unicode file names --' \
+        'text=text exists=True' 'bytes=2/7' 'directory exists=True' 'deleted=True/True' \
+        '-- Unicode file names end --' || return 1
     if [ "$DN2CPP_OS" = linux ]; then
         gate_output byte-witness "$output" --count 1 --policy crlf \
             'write text=IOException' 'write bytes=IOException' 'write large bytes=IOException' || return 1

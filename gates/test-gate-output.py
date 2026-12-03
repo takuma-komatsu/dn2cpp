@@ -123,6 +123,52 @@ class OutputContract(unittest.TestCase):
         self.actual.write_bytes(b"a\0\n")
         self.invoke("view", self.actual, self.expected, "--policy", "crlf", ok=False)
 
+    def test_batched_witnesses_preserve_counts(self):
+        self.actual.write_bytes(b"a\r\na\r\nb\0\r\nb\r\n")
+        self.invoke("byte-witness", self.actual, "a", "b", "--count", "any", "--policy", "crlf")
+        self.invoke("byte-witness", self.actual, "b", "a", "--policy", "crlf", ok=False)
+        self.invoke("byte-witness", self.actual, "a", "missing", "--count", "any", "--policy", "crlf", ok=False)
+        self.invoke("witness", self.actual, "a", "b", "--count", "any", "--policy", "crlf", ok=False)
+        self.invoke("byte-witness", self.actual, "absent", "missing", "--count", "0", "--policy", "crlf")
+
+    def test_select_with_exact_comparison(self):
+        selected = self.actual.with_name("selected")
+        raw = b"header\0\r\nmarker\r\n"
+        self.actual.write_bytes(raw)
+        self.expected.write_bytes(b"header\0\r\n")
+        args = ("select", self.actual, selected, "--before", "marker", "--policy", "crlf",
+                "--compare-exact", self.expected)
+        self.invoke(*args)
+        self.assertEqual(selected.read_bytes(), self.expected.read_bytes())
+        self.expected.write_bytes(b"header\0\n")
+        self.invoke(*args, ok=False)
+        self.assertEqual(selected.read_bytes(), b"header\0\r\n")
+        self.assertEqual(self.actual.read_bytes(), raw)
+
+    def test_select_does_not_overwrite_exact_expectation(self):
+        self.actual.write_bytes(b"changed\nmarker\n")
+
+        def reject(destination, expected):
+            result = self.invoke("select", self.actual, destination,
+                                 "--before", "marker", "--policy", "exact",
+                                 "--compare-exact", expected, ok=False)
+            self.assertIn(b"view destination must not overwrite expected input", result.stderr)
+
+        self.invoke("select", self.actual, self.expected, "--before", "marker",
+                    "--policy", "exact", "--compare-exact", self.expected, ok=False)
+        self.assertFalse(self.expected.exists())
+
+        original = b"original\n"
+        self.expected.write_bytes(original)
+        reject(self.expected, self.expected)
+        self.assertEqual(self.expected.read_bytes(), original)
+
+        alias = self.directory / "expected-link.out"
+        alias.hardlink_to(self.expected)
+        reject(alias, self.expected)
+        self.assertEqual(self.expected.read_bytes(), original)
+        self.assertEqual(alias.read_bytes(), original)
+
     def test_select(self):
         raw = b"header\r\n\r\nmarker\r\ntail\r\n\r\n"
         self.actual.write_bytes(raw)

@@ -146,8 +146,9 @@ gate_extra_asserts() {
     gate_output compare "$out/runtime-type-oracle.stdout" "$out/runtime-type-native.stdout"
     gate_output compare "$out/runtime-type-oracle.stderr" "$out/runtime-type-native.stderr"
     gate_capture_ok "$out/runtime-field-boundary" run_bounded "$out/SelfHostPrimSubset$EXE_EXT" native-boundary
-    gate_output byte-witness "$out/runtime-field-boundary.stdout" 'field-handle-GetAttributes-direct:PlatformNotSupportedException:System.RuntimeFieldHandle.GetAttributes requires CoreCLR field descriptors. Use FieldInfo instead.' --count 1 --policy crlf
-    gate_output byte-witness "$out/runtime-field-boundary.stdout" 'field-handle-GetAttributes-reflection:PlatformNotSupportedException:System.RuntimeFieldHandle.GetAttributes requires CoreCLR field descriptors. Use FieldInfo instead.' --count 1 --policy crlf
+    gate_output byte-witness "$out/runtime-field-boundary.stdout" --policy crlf \
+        'field-handle-GetAttributes-direct:PlatformNotSupportedException:System.RuntimeFieldHandle.GetAttributes requires CoreCLR field descriptors. Use FieldInfo instead.' \
+        'field-handle-GetAttributes-reflection:PlatformNotSupportedException:System.RuntimeFieldHandle.GetAttributes requires CoreCLR field descriptors. Use FieldInfo instead.'
 }
 
 corelib_diff_gate SelfHostPrimSubset System.Linq System.Diagnostics.TraceSource \
