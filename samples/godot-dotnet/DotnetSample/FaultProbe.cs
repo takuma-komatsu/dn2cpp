@@ -19,10 +19,8 @@ public partial class FaultProbe : Node
 
     public override void _Ready()
     {
-        // Frame-callback boundary. Dispatcher.SynchronizationContext is the native
-        // main-thread singleton, so unlike SynchronizationContext.Current it cannot
-        // be null this early. The callback runs on a later frame, from inside the
-        // frame callback's drain stage — a native C frame.
+        // Frame-callback boundary: the posted callback runs on a later frame,
+        // from inside the frame callback's drain stage — a native C frame.
         Dispatcher.SynchronizationContext.Post(
             _ =>
             {

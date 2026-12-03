@@ -178,8 +178,7 @@ void dn2cpp_dm_frame_callback()
     dm_frame_stage("scheduler pump", &dn2cpp_sched_pump);
     // Drain the main-thread SynchronizationContext after the scheduler pump: a
     // continuation the pump resumed may Post follow-up work, which then still
-    // runs this same frame. The first call also creates + installs the
-    // singleton, binding it to this (the engine main) thread.
+    // runs this same frame.
     //
     // This stage is the one with no managed handler anywhere beneath it:
     // GodotSynchronizationContext.ExecutePendingContinuations runs each queued
