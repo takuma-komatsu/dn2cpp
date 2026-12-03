@@ -65,6 +65,7 @@ internal sealed class Module
     public bool BackendMemberLevelRetention;
     public bool ExcludesTypeWideRetention => IsTargetFramework || BackendMemberLevelRetention;
     public bool IsILDietRewritten;
+    public NumberBigIntegerLayout? NumberBigInteger;
     /// <summary>The compilation this module belongs to; a <see cref="ClassInfo"/> reaches it
     /// through here to decode its own members on demand. A field rather than a static for the
     /// same reason <see cref="TemplateDescs"/> is: the transpiler builds more than one
@@ -2323,6 +2324,8 @@ internal sealed partial class Compilation
             var td = reader.GetTypeDefinition(cls.Handle);
             cls.IsByRefLike = IsByRefLikeType(reader, td);
             cls.InlineArrayLength = InlineArrayLength(reader, td);
+            if (cls.Name == "BlocksBuffer" && NumberBigIntegerLayout.FromBuffer(cls) is { } numberLayout)
+                module.NumberBigInteger = numberLayout;
             cls.IsExplicitLayout = (td.Attributes & TypeAttributes.LayoutMask) == TypeAttributes.ExplicitLayout;
             cls.IsAutoLayout = (td.Attributes & TypeAttributes.LayoutMask) == TypeAttributes.AutoLayout;
             var typeLayout = td.GetLayout();

@@ -963,6 +963,18 @@ internal sealed class ClassInfo
     /// declared field provides storage for N contiguous elements, so the struct is
     /// laid out as that field repeated N times. 0 = not an inline array.</summary>
     public int InlineArrayLength;
+    public int InlineLengthAt(int pointerSize) =>
+        pointerSize == PointerWidth.Bytes32 && Module.NumberBigInteger?.Buffer == this
+            ? NumberBigIntegerLayout.Blocks32 : InlineArrayLength;
+    public string InlineLengthExpression
+    {
+        get
+        {
+            int narrow = InlineLengthAt(PointerWidth.Bytes32);
+            return narrow == InlineArrayLength ? InlineArrayLength.ToString()
+                : $"(sizeof(uintptr_t) == 4 ? {narrow} : {InlineArrayLength})";
+        }
+    }
     /// <summary>[StructLayout(LayoutKind.Explicit)]: every instance field carries an
     /// explicit byte offset, so the emitted C++ layout must honor the offsets exactly
     /// (overlapping fields form unions). See CppEmitter's explicit-layout emission.</summary>

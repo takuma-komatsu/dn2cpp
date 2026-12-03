@@ -767,8 +767,6 @@ internal sealed partial class MethodCompiler : IEvalStack
             Emit($"return {DirectCallSym(ordinal)}();");
             return RenderWrapperBody("StringComparer.Ordinal");
         }
-        if (CoreIntrinsics.BrDecimal128Significand.Matches(_method))
-            return CompileDecimal128Significand();
         if (CoreIntrinsics.BrStringRawByteReference.Matches(_method))
             return CompileStringRawByteReferenceBody();
         if (CoreIntrinsics.IsGuardedVectorAs(_method))
@@ -813,6 +811,8 @@ internal sealed partial class MethodCompiler : IEvalStack
             throw new NotSupportedException($"{_method.DeclaringClass.FullName}.{_method.Name}: {ex.Message}");
         }
 
+        var numberResults = _module.NumberBigInteger is { } number && number.Number == _method.DeclaringClass
+            ? number.NarrowResults(_method, insns) : null;
         BuildExceptionRegions(bodyBlock);
         BuildArgsAndLocals(bodyBlock);
         if (_method.IsRuntimeAsync)
@@ -1060,6 +1060,8 @@ internal sealed partial class MethodCompiler : IEvalStack
             if (_nullReceiverDictionaryChecks?.Contains(insn.Offset) == true)
                 Emit("dn2cpp_null_check(a0);");
             TranslateWithPendingReferenceBarriers(insn);
+            if (numberResults is not null && numberResults.TryGetValue(insn.Offset, out int narrow))
+                Push(StackKind.I4, "int32_t", $"(sizeof(uintptr_t) == 4 ? {narrow} : {Pop().Expr})");
         }
 
         if (_async is not null)
@@ -1190,6 +1192,8 @@ internal sealed partial class MethodCompiler : IEvalStack
             sb.AppendLine($"    return dn2cpp_synchronized((Dn2CppObject*){syncObject}, [&]() -> {returnType} {{");
         }
         AppendRgctxAnchor(sb, rgctxAnchor);
+        bool narrowInteger = _module.NumberBigInteger is { } number && number.Integer == _method.DeclaringClass
+            && number.AppendNarrowBody(sb, _method);
         // [HotPath(NoAlias)] span parameters: the element pointer hoisted once,
         // qualified. Only the entries an indexer route actually addressed are
         // declared (see SetupNoAliasSpanLocals), so a body that never indexes a
@@ -1199,6 +1203,8 @@ internal sealed partial class MethodCompiler : IEvalStack
                 sb.AppendLine($"    {elemSt}* __restrict {localName} = ({elemSt}*){argName}.f__reference;");
         AppendLocalDeclarations(sb);
         sb.Append(_body);
+        if (narrowInteger)
+            sb.AppendLine("#endif");
         if (synchronized)
             sb.AppendLine("    });");
         sb.AppendLine("}");
@@ -1444,8 +1450,6 @@ internal sealed partial class MethodCompiler : IEvalStack
                 EmitPrimitiveBigMul(_method);
                 return true;
             }, "primitive full-width multiplication");
-        if (CoreIntrinsics.BrDecimal128Significand.Matches(_method))
-            return CompileDecimal128Significand();
         if (CoreIntrinsics.IsUInt128Checked(_method))
             return SynthesizeWrapperBody(ReceiverCppType(_method.DeclaringClass), () =>
                 TryTokenFreeGenericIntrinsic(_method.DeclaringClass.FullName, _method.Name, _method.Context.MethodArgs),

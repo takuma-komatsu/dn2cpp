@@ -70,6 +70,15 @@ internal static partial class Program
         }
         bool parsed = Decimal128.TryParse("0.99999999999999999999999999999999995", CultureInfo.InvariantCulture, out var tie);
         Check("decimal128 round tie", parsed && tie == Decimal128.One);
+        Check("decimal128 from double", (Decimal128)0.1 == Decimal128.Parse(
+            "0.1000000000000000055511151231257827", CultureInfo.InvariantCulture));
+        Check("decimal128 exact binary fraction", (Decimal128)(3d / 2048) == Decimal128.Parse(
+            "0.00146484375", CultureInfo.InvariantCulture));
+        Console.WriteLine("half long=" + (float)Half.Parse("1.00048828125000000000000001", CultureInfo.InvariantCulture));
+        Console.WriteLine("bfloat16 long=" + (float)BFloat16.Parse("1.00390625000000000000000001", CultureInfo.InvariantCulture));
+        // One above the midpoint between the two adjacent BFloat16 values.
+        Check("bfloat16 wide integer round up", BitConverter.SingleToInt32Bits(
+            (float)BFloat16.Parse("18518801667747479553", CultureInfo.InvariantCulture)) == 0x5F810000);
         return;
     }
 }
