@@ -13,6 +13,12 @@ namespace StringCore
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
             CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
 
+            if (args.Length > 0 && args[0] == "ordinal-comparer")
+            {
+                OrdinalCultureComparerSubset.Program.RunDispatch("B", "a\0");
+                return;
+            }
+
             StringMethodSubset.Program.Run();
             StringCompareSubset.Program.Run();
             StringComparisonFoldSubset.Program.Run();
@@ -89,6 +95,7 @@ namespace StringCore
                 return;
             StringSplitMoreSubset.Program.RunSpanAndRune();
             StringSurfaceCoverageSubset.Run();
+            OrdinalCultureComparerSubset.Program.RunDispatch("b", new string('a', 1));
         }
     }
 }

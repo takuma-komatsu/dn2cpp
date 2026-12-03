@@ -1,15 +1,10 @@
 #nullable disable
 using System;
+using System.Collections;
 using System.Collections.Generic;
 
 namespace OrdinalCultureComparerSubset
 {
-    // StringComparer.CurrentCulture is intercepted to an ordinal GenericComparer<string>,
-    // which keeps the whole CompareInfo/GlobalizationMode/ICU subtree unreachable —
-    // System.Linq's OrderBy-over-string substitutes this same getter for
-    // Comparer<string>.Default. Test data is distinct lowercase ASCII, where ordinal and
-    // culture order agree, and only the SIGN of Compare is observed since dn2cpp returns
-    // the code-unit delta rather than a normalised -1/0/1.
     internal static class Program
     {
         private static void InsertionSort(string[] a, IComparer<string> c)
@@ -43,6 +38,27 @@ namespace OrdinalCultureComparerSubset
             Console.WriteLine(cmp.Compare("apple", "apple") == 0);   // True
             Console.WriteLine(cmp.Compare("apple", "avocado") < 0);  // True
             Console.WriteLine(cmp.Compare("ab", "abc") < 0);         // True (prefix shorter first)
+        }
+
+        internal static void RunDispatch(string right, string value)
+        {
+            CheckDispatch("invariant", StringComparer.InvariantCulture, right, value);
+            CheckDispatch("current", StringComparer.CurrentCulture, right, value);
+        }
+
+        private static void CheckDispatch(string name, StringComparer comparer, string right, string value)
+        {
+            IComparer<string> order = comparer;
+            IEqualityComparer<string> equality = comparer;
+            IComparer objectOrder = comparer;
+            IEqualityComparer objectEquality = comparer;
+
+            Console.WriteLine($"{name} compare {Math.Sign(comparer.Compare("a", right))} " +
+                $"{Math.Sign(order.Compare("a", right))} {Math.Sign(objectOrder.Compare("a", right))}");
+            Console.WriteLine($"{name} equals {comparer.Equals("a", value)} " +
+                $"{equality.Equals("a", value)} {objectEquality.Equals("a", value)}");
+            int hash = comparer.GetHashCode(value);
+            Console.WriteLine($"{name} hash {hash == equality.GetHashCode(value)} {hash == objectEquality.GetHashCode(value)}");
         }
     }
 }

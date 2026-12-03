@@ -2021,23 +2021,6 @@ internal sealed partial class MethodCompiler
             return;
         }
 
-        // StringComparer.CurrentCulture/InvariantCulture -> a freshly allocated ordinal
-        // GenericComparer<string> (see IsStringComparerCultureGetter). dn2cpp has no
-        // culture support, so culture-sensitive string ordering becomes ordinal, and the
-        // CultureAwareComparer -> CompareInfo -> ICU subtree stays unreachable. The result
-        // is only ever used as IComparer<string> (the EnumerableSorter sort path).
-        if (_c.IsStringComparerCultureGetter(callee)
-            && _c.GenericComparerFor(TypeDesc.MakePrimitive(PrimitiveTypeCode.String)) is { } sgc
-            && Compilation.ParameterlessCtor(sgc) is { } sgctor)
-        {
-            string o = NewTemp(sgc.CppStructName + "*");
-            Emit($"{o} = ({sgc.CppStructName}*)dn2cpp_alloc(sizeof({sgc.CppStructName}));");
-            Emit($"((Dn2CppObject*){o})->type = &{sgc.CppTypeInfoName};");
-            Emit($"{DirectCallSym(sgctor)}({ArgsWithRgctx(o, sgctor)});");
-            Push(StackKind.Ref, sgc.CppStructName + "*", o);
-            return;
-        }
-
         // Portable element support is independent of acceleration. Unsupported closed
         // elements keep their throwing bodies behind a false IsSupported guard, while
         // supported elements work with either Highway or scalar lane operations.
