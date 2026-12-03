@@ -127,7 +127,7 @@ internal sealed partial class MethodCompiler
             if (cls.InlineArrayLength > 0)
             {
                 string index = NewTemp("size_t");
-                Emit($"for ({index} = 0; {index} < {cls.InlineArrayLength}; {index}++) {{");
+                Emit($"for ({index} = 0; {index} < {cls.InlineLengthExpression}; {index}++) {{");
                 CopyTaskResultCacheFields(field.Type, $"({member})[{index}]", root, bits);
                 Emit("}");
             }

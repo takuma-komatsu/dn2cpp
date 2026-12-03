@@ -983,6 +983,8 @@ internal sealed partial class CppEmitter
         // (they reach it through the lane headers) the ~100k preprocessed lines of
         // hwy/highway.h under the default DN2CPP_USE_HIGHWAY=ON.
         o.Header.AppendLine("#include \"dn2cpp_vectors.h\"");
+        if (_c.Modules.Any(m => m.NumberBigInteger is { } layout && _emit.Contains(layout.Integer)))
+            o.Header.AppendLine("#include \"dn2cpp_number_biginteger.h\"");
         if (_c.UsesPlatformIsa)
         {
             o.Header.AppendLine("#include \"dn2cpp_cpu_features.h\"");
@@ -2135,7 +2137,6 @@ internal sealed partial class CppEmitter
         || CoreIntrinsics.BrInvariantCompareInfoInitializer.Matches(m)
         || CoreIntrinsics.BrStringComparerCultureGetter.Matches(m)
         || CoreIntrinsics.BrPrimitiveBigMul.Matches(m)
-        || CoreIntrinsics.BrDecimal128Significand.Matches(m)
         || CoreIntrinsics.BrNativeIntegerEndian.Matches(m)
         || CoreIntrinsics.BrNativeIntegerParse.Matches(m)
         || CoreIntrinsics.BrCoreClrTypeMaterialization.Matches(m)
@@ -2703,7 +2704,6 @@ internal sealed partial class CppEmitter
                                 || CoreIntrinsics.BrInvariantCompareInfoInitializer.Matches(m)
                                 || CoreIntrinsics.BrStringComparerCultureGetter.Matches(m)
                                 || CoreIntrinsics.BrPrimitiveBigMul.Matches(m)
-                                || CoreIntrinsics.BrDecimal128Significand.Matches(m)
                                 || CoreIntrinsics.BrNativeIntegerEndian.Matches(m)
                                 || CoreIntrinsics.BrNativeIntegerParse.Matches(m)
                                 || CoreIntrinsics.BrCoreClrTypeMaterialization.Matches(m)
@@ -8679,7 +8679,7 @@ internal sealed partial class CppEmitter
                 // Storage-width elements (FieldOf; InlineArray owners are
                 // exact-layout) — span windows over the buffer use the element's
                 // real stride.
-                sb.AppendLine($"    {FieldStorage(cls, instanceFields[0])} {instanceFields[0].CppName}[{cls.InlineArrayLength}];");
+                sb.AppendLine($"    {FieldStorage(cls, instanceFields[0])} {instanceFields[0].CppName}[{cls.InlineLengthExpression}];");
             else if (cls.IsExplicitLayout
                      && (instanceFields.Count > 0 || cls.LayoutSize > 0))
                 // Both value types and reference types: a class's explicit region
@@ -9202,7 +9202,7 @@ internal sealed partial class CppEmitter
             // body emission), so the extent must use the same stride.
             if (TryFieldExtent(fields[0].Type, ptr, taskCache) is not { } el)
                 return null;
-            return (el.Size * cls.InlineArrayLength, el.Align);
+            return (el.Size * cls.InlineLengthAt(ptr), el.Align);
         }
         if (cls.IsExplicitLayout)
         {

@@ -855,7 +855,7 @@ specialization), the following `\n`-terminated lines:
 ```
 P canon=<N> layout=<N>
 T <canonicalName> : <base canonicalName chain, comma-joined>
-L vt=<0|1> expl=<0|1> pack=<N> size=<N> inline=<N> enum=<0|1>
+L vt=<0|1> expl=<0|1> pack=<N> size=<N> inline=<N> [inline32=<N>] [blocks32=<N>] enum=<0|1>
 F <declIndex> <name> <type> static=<0|1> exploff=<N> byval=<N>
 V <slot> <SigKey>
 I <slot> <SigKey>
@@ -876,6 +876,10 @@ D <SigKey>
   regardless of version). Delegate list nodes include an original-entry
   reference and an atomic invocation cache after the method identity.
   Single-target interpreter delegates initialize both hidden fields to zero.
+- The `L` line includes `inline32` when the inline element count on a narrow
+  target differs from the count recorded in the input assembly. A recognized
+  CoreLib `Number.BigInteger` also records `blocks32` so its narrow buffer size
+  affects the hash even if the nested buffer type is not emitted.
 - `F` lines: instance and static fields in declaration order; `<type>` is the
   transpiler's `TypeDesc` rendering (`Int32`, `System.String`, `T[]`, …).
 - `V` lines: every vtable slot, with the slot owner's `SigKey`

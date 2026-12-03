@@ -79,8 +79,14 @@ internal static class AbiContract
               .Append(" expl=").Append(c.IsExplicitLayout ? 1 : 0)
               .Append(" pack=").Append(c.LayoutPack)
               .Append(" size=").Append(c.LayoutSize)
-              .Append(" inline=").Append(c.InlineArrayLength)
-              .Append(" enum=").Append(c.IsEnum ? 1 : 0)
+              .Append(" inline=").Append(c.InlineArrayLength);
+            int narrowLength = c.InlineLengthAt(PointerWidth.Bytes32);
+            if (narrowLength != c.InlineArrayLength)
+                sb.Append(" inline32=").Append(narrowLength);
+            // A metadata-only BigInteger can be emitted without its nested buffer.
+            if (c.Module.NumberBigInteger is { } number && number.Integer == c)
+                sb.Append(" blocks32=").Append(number.Buffer.InlineLengthAt(PointerWidth.Bytes32));
+            sb.Append(" enum=").Append(c.IsEnum ? 1 : 0)
               .Append('\n');
 
             // Declaration order; literals occupy no layout and never bind.

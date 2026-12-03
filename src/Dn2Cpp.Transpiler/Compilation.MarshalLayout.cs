@@ -276,7 +276,7 @@ internal sealed partial class Compilation
             if (!e.IsKnown)
                 return Bare(e);
             offsets[one] = 0;
-            return Bare(MarshalExtent.Ok(e.Size * cls.InlineArrayLength, e.Align));
+            return Bare(MarshalExtent.Ok(e.Size * cls.InlineLengthAt(ptr), e.Align));
         }
 
         // The field list. For a REFERENCE type the base chain's fields come FIRST: a

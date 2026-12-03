@@ -532,7 +532,6 @@ internal sealed partial class AssemblyDiet
         else if (IsCopiedDelegateCallableBody(method, owner)
             || DelegateCallableBodyContract.IsInvocationStorage(owner)
             || IsCopiedPrimitiveBigMul(method, owner)
-            || IsCopiedDecimal128Significand(method, owner)
             || IsCopiedNativeIntegerParse(method, owner)
             || BinaryIntegerEndianContract.IsNativeOwner(owner) && IsCopiedBinaryIntegerEndianBody(method, owner))
             traverse = false;

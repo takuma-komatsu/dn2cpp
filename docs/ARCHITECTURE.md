@@ -1004,6 +1004,13 @@ is not a target-independent implementation. Other signatures and the separate
 Int128/UInt128 full-width family are not intercepted. These replacements do not
 alter runtime-owned primitive reflection catalogs.
 
+CoreLib specializes the scratch integer used by `System.Number` for the word
+size of its runtime pack. When compiling a wide pack for wasm32, the C++
+target selects the narrow block capacity, arithmetic and decimal chunk size.
+Dragon4's exact narrow division needs no divisor normalization. Wide targets retain
+the pack's managed arithmetic and packed powers of ten. Decimal128 parsing
+uses the CoreLib significand body on both widths.
+
 The genuine CoreLib `DefaultInterpolatedStringHandler.HasCustomFormatter` and
 `GetDefaultLength` static helpers keep their field-free managed bodies across
 calls, retention, reflection-bound delegates and function addresses. They do not expose the
