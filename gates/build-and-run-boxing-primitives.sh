@@ -127,52 +127,37 @@ gate_extra_asserts() {
 
     prefix="$out/assert-prefix-6.stdout"
 
-    gate_output select "$native" "$prefix" --before '== default comparison validation ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== default comparison validation ==' \
-        '== constrained CompareTo(object) ==' \
-        'interface: 42 43 42 43 True False' \
+    gate_output select "$native" "$prefix" --before '== default comparison validation ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== default comparison validation ==' \
+        '== constrained CompareTo(object) ==' 'interface: 42 43 42 43 True False' \
         'constrained cross slots=23463/23452/456/-777/True/True/False' \
-        'constrained struct comparer=True/False/2' \
-        'default comparison validation end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: BoxingPrimitives comparison coverage missing: $line" >&2; exit 1; }
-    done
+        'constrained struct comparer=True/False/2' 'default comparison validation end' || exit 1
     gate_capture_ok "$out/assert-before-3" run_bounded dotnet "$_CG_APP" before-ordinary-object-leaves
     before="$out/assert-before-3.stdout"
 
     prefix="$out/assert-prefix-7.stdout"
 
-    gate_output select "$native" "$prefix" --before '== ordinary Object and value-type dispatch ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== ordinary Object and value-type dispatch ==' \
+    gate_output select "$native" "$prefix" --before '== ordinary Object and value-type dispatch ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== ordinary Object and value-type dispatch ==' \
         '== constrained typed calls in a generic class ==' \
-        '== null receivers of Object and IComparable members ==' \
-        '== boxed Nullable<T> dispatch ==' '== null receivers of GetType ==' \
-        'Equals override arguments end' 'constrained typed slots end' \
-        'framework box equality end' 'constrained interface shapes end' \
-        'GetType owner: System.String' 'GetType Array element: True/True' \
-        'enum value-type fold: True' 'ordinary closed casts and owner checks end' \
-        'ordinary Object and value-type dispatch end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: ordinary Object dispatch witness missing: $line" >&2; exit 1; }
-    done
+        '== null receivers of Object and IComparable members ==' '== boxed Nullable<T> dispatch ==' \
+        '== null receivers of GetType ==' 'Equals override arguments end' 'constrained typed slots end' \
+        'framework box equality end' 'constrained interface shapes end' 'GetType owner: System.String' \
+        'GetType Array element: True/True' 'enum value-type fold: True' \
+        'ordinary closed casts and owner checks end' 'ordinary Object and value-type dispatch end' || exit 1
     gate_capture_ok "$out/assert-before-4" run_bounded dotnet "$_CG_APP" before-string-interface-dispatch
     before="$out/assert-before-4.stdout"
 
     prefix="$out/assert-prefix-8.stdout"
 
-    gate_output select "$native" "$prefix" --before '== string typed interface dispatch ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== string typed interface dispatch ==' \
-        'generic cast string compare: 1 0 -1 1 NRE' \
-        'generic held string compare: 1 0 -1 1 NRE' \
-        'custom typed string comparison: 17' \
-        'string comparison relations: True False False' \
-        'string typed interface dispatch end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: string typed comparison witness missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$prefix" --before '== string typed interface dispatch ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== string typed interface dispatch ==' \
+        'generic cast string compare: 1 0 -1 1 NRE' 'generic held string compare: 1 0 -1 1 NRE' \
+        'custom typed string comparison: 17' 'string comparison relations: True False False' \
+        'string typed interface dispatch end' || exit 1
     if ! awk '
             { sub(/\r$/, "") }
             $0 == "// StringTypedComparisonSubset.Program::Cast" { subject = 1; next }
@@ -194,16 +179,11 @@ gate_extra_asserts() {
 
     prefix="$out/assert-prefix-9.stdout"
 
-    gate_output select "$native" "$prefix" --before '== constrained String ToString receiver ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== constrained String ToString receiver ==' \
-        'monomorphic string text: text NRE' \
-        'shared string text: text NRE' \
-        'constrained string text identity: True True' \
-        'constrained String ToString receiver end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: constrained String ToString witness missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$prefix" --before '== constrained String ToString receiver ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== constrained String ToString receiver ==' \
+        'monomorphic string text: text NRE' 'shared string text: text NRE' \
+        'constrained string text identity: True True' 'constrained String ToString receiver end' || exit 1
     if ! awk '
             { sub(/\r$/, "") }
             $0 == "// NullReceiverVirtualSubset.MonomorphicStringText_String::Read" { subject = 1; next }

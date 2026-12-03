@@ -41,8 +41,8 @@ gate_extra_asserts() {
         || { echo "FAIL: the program did not continue after the caught exceptions" >&2; exit 1; }
     DN2CPP_BEFORE_ORDINARY_CONSTRAINED_DEFAULT=1 gate_capture_ok "$out/before" run_bounded dotnet "$_CG_APP"
     before="$out/before.stdout"
-    gate_output select "$out/native.stdout" "$out/prefix.stdout" --before '== a constrained call on a struct ==' --policy crlf
-    gate_output compare "$out/prefix.stdout" "$before"
+    gate_output select "$out/native.stdout" "$out/prefix.stdout" --before '== a constrained call on a struct ==' --policy crlf \
+        --compare-exact "$before"
     grep -Fxq 'constrained plain: left' "$output" \
         || { echo "FAIL: the constrained unambiguous default body did not run" >&2; exit 1; }
     grep -Fxq '== virtual delegate creation ==' "$output" \
@@ -62,8 +62,8 @@ gate_extra_asserts() {
         || { echo "FAIL: unambiguous delegates did not remain callable" >&2; exit 1; }
     gate_capture_ok "$out/before-binding" run_bounded dotnet "$_CG_APP" before-binding
     before="$out/before-binding.stdout"
-    gate_output select "$out/native.stdout" "$out/prefix.stdout" --before '== virtual delegate creation ==' --policy crlf
-    gate_output compare "$out/prefix.stdout" "$before"
+    gate_output select "$out/native.stdout" "$out/prefix.stdout" --before '== virtual delegate creation ==' --policy crlf \
+        --compare-exact "$before"
     grep -Fxq '== generic interface ambiguity messages ==' "$output" \
         || { echo "FAIL: the generic interface message block did not run" >&2; exit 1; }
     for label in 'box ref/value' 'box value/ref' 'box pair' 'duo mixed single' \
@@ -81,8 +81,8 @@ gate_extra_asserts() {
         || { echo "FAIL: generic interface ambiguity was delayed until delegate invocation" >&2; exit 1; }
     gate_capture_ok "$out/before-generic-messages" run_bounded dotnet "$_CG_APP" before-generic-messages
     before="$out/before-generic-messages.stdout"
-    gate_output select "$out/native.stdout" "$out/prefix.stdout" --before '== generic interface ambiguity messages ==' --policy crlf
-    gate_output compare "$out/prefix.stdout" "$before"
+    gate_output select "$out/native.stdout" "$out/prefix.stdout" --before '== generic interface ambiguity messages ==' --policy crlf \
+        --compare-exact "$before"
     grep -Fxq '== constrained static interface calls ==' "$output" \
         && grep -Fxq 'static interface calls end' "$output" \
         || { echo "FAIL: the constrained static call block did not complete" >&2; exit 1; }
@@ -114,8 +114,8 @@ gate_extra_asserts() {
     done
     gate_capture_ok "$out/before-static-calls" run_bounded dotnet "$_CG_APP" before-static-calls
     before="$out/before-static-calls.stdout"
-    gate_output select "$out/native.stdout" "$out/prefix.stdout" --before '== constrained static interface calls ==' --policy crlf
-    gate_output compare "$out/prefix.stdout" "$before"
+    gate_output select "$out/native.stdout" "$out/prefix.stdout" --before '== constrained static interface calls ==' --policy crlf \
+        --compare-exact "$before"
     grep -Fq "'AmbiguousDefaultLib.IBase.Unused()' on interface 'AmbiguousDefaultLib.IBase' with type 'AmbiguousDefault.Both'" \
         "$out"/generated*.cpp \
         || { echo "FAIL: the unused ambiguous slot was not modelled" >&2; exit 1; }

@@ -66,8 +66,8 @@ gate_extra_asserts() {
     # Primitive parse inputs contain NUL; parity is raw and witness needles are text-only.
     native="$out/native.stdout"
     gate_capture_ok "$out/assert-before-int128" run_bounded dotnet "$_CG_APP" before-int128-checked
-    gate_output select "$native" "$out/assert-prefix-int128.stdout" --before '== Int128 checked widening ==' --policy crlf
-    gate_output compare "$out/assert-prefix-int128.stdout" "$out/assert-before-int128.stdout"
+    gate_output select "$native" "$out/assert-prefix-int128.stdout" --before '== Int128 checked widening ==' --policy crlf \
+        --compare-exact "$out/assert-before-int128.stdout"
     gate_output byte-witness "$native" 'Int128 checked widening end' 'UInt128 checked widening end' --count 1 --policy crlf
     gate_output status "$(cat "$out/native.status")" 0 || return 1
 
@@ -76,93 +76,57 @@ gate_extra_asserts() {
 
     prefix="$out/assert-prefix-10.stdout"
 
-    gate_output select "$native" "$prefix" --before '== Convert string char faults ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== Convert string char faults ==' \
-        'char:0 param=value' \
-        'char provider:0 param=value' \
-        'char:1 type=FormatException' \
-        'char:4 success' \
-        'char:5 success' \
-        'char after GC param=value' \
-        'char object:2 success' \
-        'object unit=97' \
-        'object unit=55' \
-        'char object:4 type=FormatException' \
-        'Convert string char faults end'; do
-        gate_output byte-witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: ConvertParse validation witness missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$prefix" --before '== Convert string char faults ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output byte-witness "$native" --count any --policy crlf '== Convert string char faults ==' \
+        'char:0 param=value' 'char provider:0 param=value' 'char:1 type=FormatException' 'char:4 success' \
+        'char:5 success' 'char after GC param=value' 'char object:2 success' 'object unit=97' 'object unit=55' \
+        'char object:4 type=FormatException' 'Convert string char faults end' || exit 1
     gate_capture_ok "$out/assert-before-3" run_bounded dotnet "$_CG_APP" before-conversion-fields
     before="$out/assert-before-3.stdout"
 
     prefix="$out/assert-prefix-11.stdout"
 
-    gate_output select "$native" "$prefix" --before '== Conversion validation fields ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== Conversion validation fields ==' \
-        'base64 range:2:-1:-1:2 param=length' \
-        'base64 chars:2:2:0:0:2147483647:0 success=0' \
-        'try null string:4:0 success=False:0' \
-        'try null string:4:4 type=NullReferenceException' \
-        'empty base64 array=True' \
-        'empty from hex=True' \
-        'empty from base64 string=True' \
-        'empty from base64 chars=True' \
-        'white from base64 chars=True' \
-        'conversion after GC:0 type=FormatException' \
-        'conversion after GC:3 type=OverflowException' \
-        'Conversion validation fields end'; do
-        gate_output byte-witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: ConvertParse validation witness missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$prefix" --before '== Conversion validation fields ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output byte-witness "$native" --count any --policy crlf '== Conversion validation fields ==' \
+        'base64 range:2:-1:-1:2 param=length' 'base64 chars:2:2:0:0:2147483647:0 success=0' \
+        'try null string:4:0 success=False:0' 'try null string:4:4 type=NullReferenceException' \
+        'empty base64 array=True' 'empty from hex=True' 'empty from base64 string=True' \
+        'empty from base64 chars=True' 'white from base64 chars=True' \
+        'conversion after GC:0 type=FormatException' 'conversion after GC:3 type=OverflowException' \
+        'Conversion validation fields end' || exit 1
     gate_capture_ok "$out/assert-before-4" run_bounded dotnet "$_CG_APP" before-span-conversions
     before="$out/assert-before-4.stdout"
 
     prefix="$out/assert-prefix-12.stdout"
 
-    gate_output select "$native" "$prefix" --before '== Boolean spans and hex destinations ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== Boolean spans and hex destinations ==' \
-        'bool span:0 success=False:False' \
-        'bool span:4 success=True:True' \
-        'bool span:5 success=True:False' \
-        'bool slice=True' \
-        'hex chars:5:False=False:0:?????' \
-        'hex chars:6:True=True:6:00abff' \
-        'hex bytes:6:False=True:6:30-30-41-42-46-46' \
-        'empty hex chars=True:0' \
-        'empty hex bytes=True:0' \
-        'Boolean spans and hex destinations end'; do
-        gate_output byte-witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: span conversion witness missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$prefix" --before '== Boolean spans and hex destinations ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output byte-witness "$native" --count any --policy crlf '== Boolean spans and hex destinations ==' \
+        'bool span:0 success=False:False' 'bool span:4 success=True:True' 'bool span:5 success=True:False' \
+        'bool slice=True' 'hex chars:5:False=False:0:?????' 'hex chars:6:True=True:6:00abff' \
+        'hex bytes:6:False=True:6:30-30-41-42-46-46' 'empty hex chars=True:0' 'empty hex bytes=True:0' \
+        'Boolean spans and hex destinations end' || exit 1
     gate_capture_ok "$out/assert-before-5" run_bounded dotnet "$_CG_APP" before-hex-decoding
     before="$out/assert-before-5.stdout"
 
     prefix="$out/assert-prefix-13.stdout"
 
-    gate_output select "$native" "$prefix" --before '== hex decoding overloads ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in 'hex array utf8:00aBff success=00-AB-FF' \
-        'hex decode utf8:00aBff:2=DestinationTooSmall:4:2:00-AB' \
-        'empty hex chars array=True' 'empty hex utf8 array=True' \
-        'hex decoding overloads end'; do
-        gate_output byte-witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: hex decoding witness missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$prefix" --before '== hex decoding overloads ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output byte-witness "$native" --count any --policy crlf 'hex array utf8:00aBff success=00-AB-FF' \
+        'hex decode utf8:00aBff:2=DestinationTooSmall:4:2:00-AB' 'empty hex chars array=True' \
+        'empty hex utf8 array=True' 'hex decoding overloads end' || exit 1
     gate_capture_ok "$out/assert-before-6" run_bounded dotnet "$_CG_APP" before-primitive-parses
     before="$out/assert-before-6.stdout"
 
     prefix="$out/assert-prefix-14.stdout"
 
-    gate_output select "$native" "$prefix" --before '== Primitive parse overloads ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in 'Boolean:Parse:chars=True' 'Char:Parse:string=漢' \
-        'Primitive parse overloads end'; do
-        gate_output byte-witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: scalar parsing witness missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$prefix" --before '== Primitive parse overloads ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output byte-witness "$native" --count any --policy crlf 'Boolean:Parse:chars=True' \
+        'Char:Parse:string=漢' 'Primitive parse overloads end' || exit 1
     local type
     for type in SByte Byte Int16 UInt16 Int32 UInt32 Int64 UInt64 IntPtr UIntPtr Single Double Half Decimal; do
         gate_output byte-witness "$native" "$type:TryParse:utf8/styles/provider/out=True:42" --count any --policy crlf \
@@ -177,21 +141,14 @@ gate_extra_asserts() {
 
     prefix="$out/assert-prefix-15.stdout"
 
-    gate_output select "$native" "$prefix" --before '== ChangeType format providers ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== ChangeType format providers ==' \
-        'provider Type:format Int32=minus12/1' \
-        'provider TypeCode:format Int32=minus12/1' \
-        'provider Type:parse fraction=-12.5/1' \
-        'provider TypeCode:parse decimal=-12.5/1' \
-        'provider Type:parse overflow=OverflowException/1' \
-        'provider TypeCode:numeric=-12/0' \
-        'provider Type:parse Char=x/0' \
-        'provider TypeCode:wrong format=-12.5/1' \
-        'ChangeType format providers end'; do
-        gate_output byte-witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: ChangeType provider witness missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$prefix" --before '== ChangeType format providers ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output byte-witness "$native" --count any --policy crlf '== ChangeType format providers ==' \
+        'provider Type:format Int32=minus12/1' 'provider TypeCode:format Int32=minus12/1' \
+        'provider Type:parse fraction=-12.5/1' 'provider TypeCode:parse decimal=-12.5/1' \
+        'provider Type:parse overflow=OverflowException/1' 'provider TypeCode:numeric=-12/0' \
+        'provider Type:parse Char=x/0' 'provider TypeCode:wrong format=-12.5/1' \
+        'ChangeType format providers end' || exit 1
     for type in Byte UInt16 UInt32 UInt64; do
         for line in "provider Type:parse $type=12/1" "provider TypeCode:parse $type=12/1"; do
             gate_output byte-witness "$native" "$line" --count any --policy crlf \
@@ -203,9 +160,9 @@ gate_extra_asserts() {
 
     prefix="$out/assert-prefix-16.stdout"
 
-    gate_output select "$native" "$prefix" --before '== ChangeType unsupported conversions ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== ChangeType unsupported conversions ==' \
+    gate_output select "$native" "$prefix" --before '== ChangeType unsupported conversions ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output byte-witness "$native" --count any --policy crlf '== ChangeType unsupported conversions ==' \
         'ChangeType fault Type:Int32 to DateTime=InvalidCastException' \
         'ChangeType fault TypeCode:Int32 to DateTime=InvalidCastException' \
         'ChangeType fault Type:DateTime to Decimal=InvalidCastException' \
@@ -216,14 +173,11 @@ gate_extra_asserts() {
         'ChangeType fault TypeCode:Boolean to Char=InvalidCastException' \
         'ChangeType fault Type:Char to Decimal=InvalidCastException' \
         'ChangeType fault TypeCode:Object to Int32=InvalidCastException' \
-        'ChangeType unsupported conversions end'; do
-        gate_output byte-witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: ChangeType fault witness missing: $line" >&2; exit 1; }
-    done
+        'ChangeType unsupported conversions end' || exit 1
     gate_capture_ok "$out/integer-utf8-before" run_bounded dotnet "$_CG_APP" before-invalid-integer-utf8
     gate_output select "$out/native.stdout" "$out/integer-utf8-prefix.stdout" \
-        --before '== integer UTF8 validation ==' --policy crlf
-    gate_output compare "$out/integer-utf8-prefix.stdout" "$out/integer-utf8-before.stdout"
+        --before '== integer UTF8 validation ==' --policy crlf \
+        --compare-exact "$out/integer-utf8-before.stdout"
     gate_output byte-witness "$out/native.stdout" '== integer UTF8 validation ==' \
         'valid replacement sign=True:-1' \
         'illegal lead try=False:0' \
@@ -236,36 +190,35 @@ gate_extra_asserts() {
     gate_output select "$native" "$out/currency-prefix.stdout" \
         --before='-- NumberStyles.Any / Currency (currency symbols) --' --policy crlf
     gate_output compare "$out/currency-prefix.stdout" "$out/currency-before.stdout"
-    gate_output byte-witness "$native" 'currency en-US = 1234.50' \
+    gate_output byte-witness "$native" --policy crlf 'currency en-US = 1234.50' \
         'currency signed en-US = -1234/-1234.5' 'currency suffix separators = 1234.50' \
         'currency suffix number fallback = 1234.50' 'currency prefix no number fallback ! FormatException' \
-        'currency duplicate = False:0' 'currency disallowed = False:0' --count 1 --policy crlf
-    gate_output byte-witness "$native" 'HexFloat parse=3/3' --count 1 --policy crlf
+        'currency duplicate = False:0' 'currency disallowed = False:0' 'HexFloat parse=3/3'
 
     gate_capture_ok "$out/converter-before" run_bounded dotnet "$_CG_APP" before-default-type-converter
     gate_output select "$native" "$out/converter-prefix.stdout" \
-        --before 'Default type converter: System.ComponentModel.TypeConverter' --policy crlf
-    gate_output compare "$out/converter-prefix.stdout" "$out/converter-before.stdout"
+        --before 'Default type converter: System.ComponentModel.TypeConverter' --policy crlf \
+        --compare-exact "$out/converter-before.stdout"
     gate_output byte-witness "$native" 'Default type converter: System.ComponentModel.TypeConverter' \
         --count 1 --policy crlf
 
     gate_capture_ok "$out/annotated-attributes-before" run_bounded dotnet "$_CG_APP" before-annotated-attributes
     gate_output select "$native" "$out/annotated-attributes-prefix.stdout" \
-        --before 'Annotated converter: SettingsConverter' --policy crlf
-    gate_output compare "$out/annotated-attributes-prefix.stdout" "$out/annotated-attributes-before.stdout"
+        --before 'Annotated converter: SettingsConverter' --policy crlf \
+        --compare-exact "$out/annotated-attributes-before.stdout"
     gate_output byte-witness "$native" 'Annotated converter: SettingsConverter' \
         'Attribute fixed: FixedPayload' 'Attribute named: NamedPayload' --count 1 --policy crlf
 
     gate_capture_ok "$out/generic-converter-before" run_bounded dotnet "$_CG_APP" before-generic-type-converter
     gate_output select "$native" "$out/generic-converter-prefix.stdout" \
-        --before 'Generic converter: GenericSettingsConverter' --policy crlf
-    gate_output compare "$out/generic-converter-prefix.stdout" "$out/generic-converter-before.stdout"
+        --before 'Generic converter: GenericSettingsConverter' --policy crlf \
+        --compare-exact "$out/generic-converter-before.stdout"
     gate_output byte-witness "$native" 'Generic converter: GenericSettingsConverter' --count 1 --policy crlf
 
     gate_capture_ok "$out/value-type-converter-before" run_bounded dotnet "$_CG_APP" before-value-type-converter
     gate_output select "$native" "$out/value-type-converter-prefix.stdout" \
-        --before 'Value type converter: Int32Converter 42' --policy crlf
-    gate_output compare "$out/value-type-converter-prefix.stdout" "$out/value-type-converter-before.stdout"
+        --before 'Value type converter: Int32Converter 42' --policy crlf \
+        --compare-exact "$out/value-type-converter-before.stdout"
     gate_output byte-witness "$native" 'Value type converter: Int32Converter 42' --count 1 --policy crlf
 
     numeric_signature_regressions checked
@@ -279,18 +232,13 @@ corelib_diff_gate ConvertParse System.Private.Uri System.ComponentModel.TypeConv
         native="$out/native.stdout"
         gate_output status "$(cat "$out/native.status")" 0 || return 1
 
-        gate_output byte-witness "$native" 'ChangeType unused provider=True' --count any --policy crlf
-        gate_output byte-witness "$native" 'ChangeType unused identity=-12/-12' --count any --policy crlf
-        gate_output byte-witness "$native" 'ChangeType unused numeric=-12/-12' --count any --policy crlf
-        gate_output byte-witness "$native" 'ChangeType unused Boolean=True/True' --count any --policy crlf
-        gate_output byte-witness "$native" 'ChangeType unused Char=x/x' --count any --policy crlf
-        gate_output byte-witness "$native" 'ChangeType unused parse Boolean=True/True' --count any --policy crlf
-        gate_output byte-witness "$native" 'ChangeType unused parse Char=x/x' --count any --policy crlf
-        gate_output byte-witness "$native" 'ChangeType NumberFormatInfo=minus12/minus12' --count any --policy crlf
-        gate_output byte-witness "$native" 'ChangeType unused Byte=12/12' --count any --policy crlf
-        gate_output byte-witness "$native" 'ChangeType unused UInt16=12/12' --count any --policy crlf
-        gate_output byte-witness "$native" 'ChangeType unused UInt32=4294967295/4294967295' --count any --policy crlf
-        gate_output byte-witness "$native" 'ChangeType unused UInt64=18446744073709551615/18446744073709551615' --count any --policy crlf
+        gate_output byte-witness "$native" --count any --policy crlf 'ChangeType unused provider=True' \
+            'ChangeType unused identity=-12/-12' 'ChangeType unused numeric=-12/-12' \
+            'ChangeType unused Boolean=True/True' 'ChangeType unused Char=x/x' \
+            'ChangeType unused parse Boolean=True/True' 'ChangeType unused parse Char=x/x' \
+            'ChangeType NumberFormatInfo=minus12/minus12' 'ChangeType unused Byte=12/12' \
+            'ChangeType unused UInt16=12/12' 'ChangeType unused UInt32=4294967295/4294967295' \
+            'ChangeType unused UInt64=18446744073709551615/18446744073709551615'
         if grep -Eq 'UnusedProvider_GetFormat_m[0-9]+[[:space:]]*\(' "$out/generated.h" "$out"/generated*.cpp; then
             echo 'FAIL: known ChangeType providers retained an unused GetFormat body' >&2
             exit 1

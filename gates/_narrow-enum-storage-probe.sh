@@ -20,11 +20,8 @@ narrow_enum_storage_asserts() {
     compile_console "$fixture" NarrowEnumStorage
     gate_capture_ok "$out/narrow-native" run_bounded "./$fixture/NarrowEnumStorage$EXE_EXT"
     gate_output compare "$out/narrow-native.stdout" "$out/narrow-oracle.stdout" --policy crlf
-    gate_output witness "$out/narrow-native.stdout" 'enum private runtime contracts end' \
-        'numeric-no-type:-1:FF' 'private-invalid-format=FormatException' --count 1 --policy crlf
-    gate_output witness "$out/narrow-native.stdout" 'byte=0,0,0,0,0' --count 1 --policy crlf
-    gate_output witness "$out/narrow-native.stdout" 'sbyte=-1,-1,-1,-1,-1' --count 1 --policy crlf
-    gate_output witness "$out/narrow-native.stdout" 'ushort=0,0,0,0,0' --count 1 --policy crlf
-    gate_output witness "$out/narrow-native.stdout" 'short=-1,-1,-1,-1,-1' --count 1 --policy crlf
-    gate_output witness "$out/narrow-native.stdout" 'int=305419896,305419896,305419896,305419896,305419896' --count 1 --policy crlf
+    gate_output witness "$out/narrow-native.stdout" --policy crlf 'enum private runtime contracts end' \
+        'numeric-no-type:-1:FF' 'private-invalid-format=FormatException' 'byte=0,0,0,0,0' \
+        'sbyte=-1,-1,-1,-1,-1' 'ushort=0,0,0,0,0' 'short=-1,-1,-1,-1,-1' \
+        'int=305419896,305419896,305419896,305419896,305419896'
 }

@@ -21,12 +21,9 @@ gate_extra_asserts() {
     gate_capture_ok "$out/assert-native-1" run_bounded "$out/KnownNullJoinsOnly$EXE_EXT"
     native="$out/assert-native-1.stdout"
 
-    for line in '== known null stack joins ==' 'join-null-forward=values/values' \
-        'mixed-comparer=False/True' 'backedge-comparer=False/True' \
-        'known null stack joins end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: null stack-join witness missing: $line" >&2; exit 1; }
-    done
+    gate_output witness "$native" --count any --policy crlf '== known null stack joins ==' \
+        'join-null-forward=values/values' 'mixed-comparer=False/True' 'backedge-comparer=False/True' \
+        'known null stack joins end' || exit 1
 }
 for null_join_sharing in --shared-generics --no-shared-generics; do
     DN2CPP_OUT_SUFFIX="-$CONFIG-${null_join_sharing#--}"

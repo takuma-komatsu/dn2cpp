@@ -84,76 +84,63 @@ echo "== Precise type initializers run on every trigger, and only on a trigger =
     gate_extra_asserts() {
         local native line
         native="$1/native.stdout"
-        for line in 'entry initializer before Main=True' 'base constructor call=True' \
-                'struct instance method=1/True' 'method pointer=42/True' 'default struct=0/False' \
-                'shared method pointer=8/registered' 'shared static call=9/registered' \
-                'constrained struct method=3/registered' 'constrained static method=4/registered' \
-                'constrained struct ToString=text/registered' 'constrained struct Equals=True/registered' \
-                'constrained struct GetHashCode=6/registered' 'initializer triggers end' \
-                'late initializer before its trigger=not-run' 'late static call=11/registered' \
-                'late static field=12/registered' 'late constructor call=registered' \
-                'late base constructor call=registered' 'late struct instance method=13/registered' \
-                'late method pointer=14/registered' 'late announcer initializer' \
-                'late announcer touch=15' 'untaken branch initializers=False/False/False' \
-                'late initializers end' 'generic activation=True/registered' \
-                'new constraint=True/registered' 'generic struct activation=16/registered' \
-                'constructor invoke=True/registered' 'type activation=True/registered' \
-                'type activation failure0=wrapped:True/TypeInitializationException:InitializerTriggersOnly.ActivationFailure/InvalidOperationException:activation initializer failed' \
-                'type activation failure1=wrapped:True/TypeInitializationException:InitializerTriggersOnly.ActivationFailure/InvalidOperationException:activation initializer failed' \
-                'method invoke=17/registered' 'static property=18/registered' \
-                'uninitialized object=True/registered' 'boxed before call=not-run' \
-                'boxed interface call=19/registered' 'boxed ToString=text/registered' \
-                'attribute instance=1/registered' 'generic delegate by name=20/20/registered/runs=1' \
-                'generic method invoke=21/21/registered/runs=1' 'reflective initializers end' \
-                'interpolated hole=text/registered' 'formatted hole=formatted:X/registered' \
-                'builder hole=builder/registered' 'default comparer GetHashCode=26/registered' \
-                'default comparer Equals=True/registered' \
-                'hashed key=True/registered' 'array search=0/registered' \
-                'list before search=not-run' 'list search=True/registered' \
-                'binary search=0/registered' 'array sort=2/registered' \
-                'non-generic array search=-1/registered' 'typed array before initialize=not-run' \
-                'typed array initialize=22/registered' 'empty array initialize=0/not-run' \
-                'run-time array initialize=23/registered' 'empty run-time array initialize=0/not-run' \
-                'type-only constructor=TypeOnlyInitialized/not-run' \
-                'boxed generic virtual before call=not-run' 'boxed generic virtual=24/registered' \
-                'boxed GetHashCode=25/registered' 'boxed Equals=True/registered' \
-                'field walk Equals=True/registered' 'field walk GetHashCode=registered' \
-                'lowered initializer entries end' 'struct method delegate before call=not-run' \
-                'struct method delegate=27/registered' \
-                'generic struct method delegate before call=not-run' \
-                'generic struct method delegate=28/registered' \
-                'shared struct method delegate before call=not-run' \
-                'shared struct method delegate=29/registered' 'delegate initializer entries end' \
-                'async builder Start=registered/True/30' \
-                'async iterator builder MoveNext=registered/31' \
-                'state machine initializer entries end' \
-                'beforefieldinit uninitialized object=True/not-run' \
-                'beforefieldinit static field=32/registered' 'beforefieldinit entries end' \
-                'async continuation MoveNext=registered/33' 'awaiter registration=registered/34' \
-                'continuation initializer entries end' \
-                'default interface method=36/registered/35' \
-                'shared default interface method=38/registered/37' \
-                'overridden default interface method=40/not-run/39' \
-                'default method initializer entries end' \
-                'static abstract implementation=41/registered/not-run/43/registered' \
-                'inherited static virtual=44/registered/not-run/45' \
-                'overridden static virtual=46/registered/not-run/47/registered' \
-                'static virtual initializer entries end' \
-                'uninitialized beforefieldinit leaf=True/ChainPreciseRoot' \
-                'uninitialized beforefieldinit leaf again=True/none' \
-                'uninitialized precise leaf=True/ChainPreciseLeaf,ChainPreciseBase' \
-                'uninitialized over beforefieldinit base=True/ChainOverRelaxed' \
-                'beforefieldinit base static field=48/ChainRelaxedBase' \
-                'uninitialized three precise levels=True/ChainThird,ChainSecond,ChainFirst' \
-                'uninitialized over beforefieldinit middle=True/ChainOuterLeaf,ChainOuterRoot' \
-                'uninitialized chain entries end' \
-                'static delegate binding=False/True' \
-                'generic delegate binding=not-run/registered' \
-                'shared delegate binding=not-run/registered' \
-                'reflection delegate binding=0/1'; do
-            gate_output byte-witness "$native" "$line" --count any --policy crlf \
-                || { echo "FAIL: initializer trigger witness missing: $line" >&2; return 1; }
-        done
+        gate_output byte-witness "$native" --count any --policy crlf 'entry initializer before Main=True' \
+            'base constructor call=True' 'struct instance method=1/True' 'method pointer=42/True' \
+            'default struct=0/False' 'shared method pointer=8/registered' 'shared static call=9/registered' \
+            'constrained struct method=3/registered' 'constrained static method=4/registered' \
+            'constrained struct ToString=text/registered' 'constrained struct Equals=True/registered' \
+            'constrained struct GetHashCode=6/registered' 'initializer triggers end' \
+            'late initializer before its trigger=not-run' 'late static call=11/registered' \
+            'late static field=12/registered' 'late constructor call=registered' \
+            'late base constructor call=registered' 'late struct instance method=13/registered' \
+            'late method pointer=14/registered' 'late announcer initializer' 'late announcer touch=15' \
+            'untaken branch initializers=False/False/False' 'late initializers end' \
+            'generic activation=True/registered' 'new constraint=True/registered' \
+            'generic struct activation=16/registered' 'constructor invoke=True/registered' \
+            'type activation=True/registered' \
+            'type activation failure0=wrapped:True/TypeInitializationException:InitializerTriggersOnly.ActivationFailure/InvalidOperationException:activation initializer failed' \
+            'type activation failure1=wrapped:True/TypeInitializationException:InitializerTriggersOnly.ActivationFailure/InvalidOperationException:activation initializer failed' \
+            'method invoke=17/registered' 'static property=18/registered' \
+            'uninitialized object=True/registered' 'boxed before call=not-run' \
+            'boxed interface call=19/registered' 'boxed ToString=text/registered' \
+            'attribute instance=1/registered' 'generic delegate by name=20/20/registered/runs=1' \
+            'generic method invoke=21/21/registered/runs=1' 'reflective initializers end' \
+            'interpolated hole=text/registered' 'formatted hole=formatted:X/registered' \
+            'builder hole=builder/registered' 'default comparer GetHashCode=26/registered' \
+            'default comparer Equals=True/registered' 'hashed key=True/registered' 'array search=0/registered' \
+            'list before search=not-run' 'list search=True/registered' 'binary search=0/registered' \
+            'array sort=2/registered' 'non-generic array search=-1/registered' \
+            'typed array before initialize=not-run' 'typed array initialize=22/registered' \
+            'empty array initialize=0/not-run' 'run-time array initialize=23/registered' \
+            'empty run-time array initialize=0/not-run' 'type-only constructor=TypeOnlyInitialized/not-run' \
+            'boxed generic virtual before call=not-run' 'boxed generic virtual=24/registered' \
+            'boxed GetHashCode=25/registered' 'boxed Equals=True/registered' \
+            'field walk Equals=True/registered' 'field walk GetHashCode=registered' \
+            'lowered initializer entries end' 'struct method delegate before call=not-run' \
+            'struct method delegate=27/registered' 'generic struct method delegate before call=not-run' \
+            'generic struct method delegate=28/registered' 'shared struct method delegate before call=not-run' \
+            'shared struct method delegate=29/registered' 'delegate initializer entries end' \
+            'async builder Start=registered/True/30' 'async iterator builder MoveNext=registered/31' \
+            'state machine initializer entries end' 'beforefieldinit uninitialized object=True/not-run' \
+            'beforefieldinit static field=32/registered' 'beforefieldinit entries end' \
+            'async continuation MoveNext=registered/33' 'awaiter registration=registered/34' \
+            'continuation initializer entries end' 'default interface method=36/registered/35' \
+            'shared default interface method=38/registered/37' \
+            'overridden default interface method=40/not-run/39' 'default method initializer entries end' \
+            'static abstract implementation=41/registered/not-run/43/registered' \
+            'inherited static virtual=44/registered/not-run/45' \
+            'overridden static virtual=46/registered/not-run/47/registered' \
+            'static virtual initializer entries end' \
+            'uninitialized beforefieldinit leaf=True/ChainPreciseRoot' \
+            'uninitialized beforefieldinit leaf again=True/none' \
+            'uninitialized precise leaf=True/ChainPreciseLeaf,ChainPreciseBase' \
+            'uninitialized over beforefieldinit base=True/ChainOverRelaxed' \
+            'beforefieldinit base static field=48/ChainRelaxedBase' \
+            'uninitialized three precise levels=True/ChainThird,ChainSecond,ChainFirst' \
+            'uninitialized over beforefieldinit middle=True/ChainOuterLeaf,ChainOuterRoot' \
+            'uninitialized chain entries end' 'static delegate binding=False/True' \
+            'generic delegate binding=not-run/registered' 'shared delegate binding=not-run/registered' \
+            'reflection delegate binding=0/1' || return 1
     }
     corelib_diff_gate InitializerTriggersOnly
     DN2CPP_OUT_SUFFIX=-no-ildiet

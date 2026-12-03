@@ -442,12 +442,12 @@ for L in $LOCALES; do
             || { echo "FAIL: Windows user numeric settings did not run" >&2; exit 1; }
         default_culture_run before native env LC_ALL="$L" LANG="$L" "./$out/$PROJECT$EXE_EXT" before-user-numbers
         prefix="$witness.prefix"
-        gate_output select "$witness" "$prefix" --before '== Windows user numeric settings ==' --policy crlf
-        gate_output compare "$prefix" "$before"
+        gate_output select "$witness" "$prefix" --before '== Windows user numeric settings ==' --policy crlf \
+            --compare-exact "$before"
         default_culture_run before oracle env LC_ALL="$L" LANG="$L" dotnet "$_CG_APP" before-user-numbers
         prefix="$oracle.prefix"
-        gate_output select "$oracle" "$prefix" --before '== Windows user numeric settings ==' --policy crlf
-        gate_output compare "$prefix" "$before"
+        gate_output select "$oracle" "$prefix" --before '== Windows user numeric settings ==' --policy crlf \
+            --compare-exact "$before"
     fi
     LC_ALL=C sed 's/^/   /' "$native"
     for name in ${FALLBACK_CASES[@]+"${FALLBACK_CASES[@]}"}; do

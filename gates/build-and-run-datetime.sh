@@ -66,23 +66,17 @@ gate_extra_asserts() {
     gate_capture_ok "$out/assert-before-2" run_bounded "./$out/DateTimeOps$EXE_EXT" before-date-validation
     before="$out/assert-before-2.stdout"
     prefix="$out/assert-prefix-12.stdout"
-    gate_output select "$native" "$prefix" --before '== datetime argument fields ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== datetime argument fields ==' 'datetime constructor order end' \
-        'datetime argument fields end' '== datetime offset boundaries ==' \
-        'datetime offset boundaries end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: date validation witness missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$prefix" --before '== datetime argument fields ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== datetime argument fields ==' \
+        'datetime constructor order end' 'datetime argument fields end' '== datetime offset boundaries ==' \
+        'datetime offset boundaries end' || exit 1
     gate_capture_ok "$out/assert-before-3" run_bounded "./$out/DateTimeOps$EXE_EXT" before-date-binary
     before="$out/assert-before-3.stdout"
     prefix="$out/assert-prefix-13.stdout"
-    gate_output select "$native" "$prefix" --before '== datetime binary ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== datetime binary ==' 'datetime binary end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: date binary witness missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$prefix" --before '== datetime binary ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== datetime binary ==' 'datetime binary end' || exit 1
     local zone expected
     for zone in Etc/UTC Asia/Tokyo America/New_York; do
         TZ="$zone" gate_capture_ok "$out/zone-$zone/assert-native-4" run_bounded "./$out/DateTimeOps$EXE_EXT" binary-only
@@ -98,22 +92,22 @@ gate_extra_asserts() {
 
     prefix="$out/assert-prefix-14.stdout"
 
-    gate_output select "$native" "$prefix" --before '== datetime exact spans ==' --policy crlf
-    gate_output compare "$prefix" "$before"
+    gate_output select "$native" "$prefix" --before '== datetime exact spans ==' --policy crlf \
+        --compare-exact "$before"
     gate_output witness "$native" 'datetime exact spans end' --count any --policy crlf \
         || { echo "FAIL: exact date span parsing did not run" >&2; exit 1; }
     gate_capture_ok "$out/assert-before-8" run_bounded dotnet "$_CG_APP" before-date-utf8
     before="$out/assert-before-8.stdout"
     prefix="$out/assert-prefix-15.stdout"
-    gate_output select "$native" "$prefix" --before '== UTF-8 date destinations ==' --policy crlf
-    gate_output compare "$prefix" "$before"
+    gate_output select "$native" "$prefix" --before '== UTF-8 date destinations ==' --policy crlf \
+        --compare-exact "$before"
     gate_output witness "$native" 'UTF-8 date destinations end' --count any --policy crlf \
         || { echo "FAIL: UTF-8 date formatting did not run" >&2; exit 1; }
     gate_capture_ok "$out/assert-before-9" run_bounded dotnet "$_CG_APP" before-daylight
     before="$out/assert-before-9.stdout"
     prefix="$out/assert-prefix-16.stdout"
-    gate_output select "$native" "$prefix" --before '== daylight saving time ==' --policy crlf
-    gate_output compare "$prefix" "$before"
+    gate_output select "$native" "$prefix" --before '== daylight saving time ==' --policy crlf \
+        --compare-exact "$before"
     gate_output witness "$native" 'daylight saving time end' --count any --policy crlf \
         || { echo 'FAIL: daylight saving time section did not run' >&2; exit 1; }
     if [ "$EXE_EXT" != .exe ]; then
@@ -141,14 +135,14 @@ gate_extra_asserts() {
         done
     fi
     gate_capture_ok "$out/dtfi-before" run_bounded "./$out/DateTimeOps$EXE_EXT" before-dtfi-names
-    gate_output select "$out/native.stdout" "$out/dtfi-prefix.stdout" --before '== DateTimeFormatInfo names ==' --policy crlf
-    gate_output compare "$out/dtfi-prefix.stdout" "$out/dtfi-before.stdout"
+    gate_output select "$out/native.stdout" "$out/dtfi-prefix.stdout" --before '== DateTimeFormatInfo names ==' --policy crlf \
+        --compare-exact "$out/dtfi-before.stdout"
     gate_output witness "$out/native.stdout" 'DateTimeFormatInfo names end' --count 1 --policy crlf
 
     gate_capture_ok "$out/intercepts-before" run_bounded dotnet "$_CG_APP" before-datetime-intercepts
     gate_output select "$out/native.stdout" "$out/intercepts-prefix.stdout" \
-        --before '== DateTimeFormatInfo intercepts ==' --policy crlf
-    gate_output compare "$out/intercepts-prefix.stdout" "$out/intercepts-before.stdout"
+        --before '== DateTimeFormatInfo intercepts ==' --policy crlf \
+        --compare-exact "$out/intercepts-before.stdout"
     gate_output witness "$out/native.stdout" 'DateTimeFormatInfo intercepts end' 'DTFI helpers end' \
         'DateOnly deconstruct end' 'DateTime private arithmetic end' 'CultureInfo string validator end' --count 1 --policy crlf
     for zone in Etc/UTC Asia/Tokyo America/New_York; do
@@ -161,14 +155,14 @@ gate_extra_asserts() {
 
     gate_capture_ok "$out/name-edges-before" run_bounded dotnet "$_CG_APP" before-dtfi-name-edges
     gate_output select "$out/native.stdout" "$out/name-edges-prefix.stdout" \
-        --before '== DateTimeFormatInfo name edges ==' --policy crlf
-    gate_output compare "$out/name-edges-prefix.stdout" "$out/name-edges-before.stdout"
+        --before '== DateTimeFormatInfo name edges ==' --policy crlf \
+        --compare-exact "$out/name-edges-before.stdout"
     gate_output witness "$out/native.stdout" 'DateTimeFormatInfo name edges end' --count 1 --policy crlf
 
     gate_capture_ok "$out/timespan-patterns-before" run_bounded dotnet "$_CG_APP" before-dtfi-timespan-patterns
     gate_output select "$out/native.stdout" "$out/timespan-patterns-prefix.stdout" \
-        --before '== DateTimeFormatInfo TimeSpan patterns ==' --policy crlf
-    gate_output compare "$out/timespan-patterns-prefix.stdout" "$out/timespan-patterns-before.stdout"
+        --before '== DateTimeFormatInfo TimeSpan patterns ==' --policy crlf \
+        --compare-exact "$out/timespan-patterns-before.stdout"
     gate_output witness "$out/native.stdout" 'DateTimeFormatInfo TimeSpan patterns end' --count 1 --policy crlf
 
     gate_capture_ok "$out/dto-local-before" run_bounded "./$out/DateTimeOps$EXE_EXT" before-dto-local-time
@@ -181,13 +175,12 @@ gate_extra_asserts() {
     gate_output select "$out/native.stdout" "$out/missing-date-prefix.stdout" \
         --before='== date parsing defaults ==' --policy crlf
     gate_output compare "$out/missing-date-prefix.stdout" "$out/missing-date-before.stdout"
-    gate_output byte-witness "$out/native.stdout" 'date exact today=True' 'date exact minimum=True' \
-        'date exact month-day=True/True' 'date exact day/year=True/True' \
-        'date general today=True' 'date general try=True/True' \
-        'offset exact today=True' 'offset exact relative date=True/True' 'offset exact incomplete=True' \
-        'offset exact style=styles' 'offset exact try style=styles' --count 1 --policy crlf
-    gate_output byte-witness "$out/native.stdout" \
-        "2025-06-01T12:34:56 | yyyy-MM-dd'T'HH:mm:ss.Fzzz -> False 00:00:00.0000000" --count 1 --policy crlf
+    gate_output byte-witness "$out/native.stdout" --policy crlf 'date exact today=True' \
+        'date exact minimum=True' 'date exact month-day=True/True' 'date exact day/year=True/True' \
+        'date general today=True' 'date general try=True/True' 'offset exact today=True' \
+        'offset exact relative date=True/True' 'offset exact incomplete=True' 'offset exact style=styles' \
+        'offset exact try style=styles' \
+        "2025-06-01T12:34:56 | yyyy-MM-dd'T'HH:mm:ss.Fzzz -> False 00:00:00.0000000"
 
     gate_capture_ok "$out/exact-offset-before" run_bounded "./$out/DateTimeOps$EXE_EXT" before-exact-offset-parse
     gate_output select "$out/native.stdout" "$out/exact-offset-prefix.stdout" \
@@ -199,8 +192,8 @@ gate_extra_asserts() {
 
     gate_capture_ok "$out/public-name-arrays-before" run_bounded dotnet "$_CG_APP" before-dtfi-public-arrays
     gate_output select "$out/native.stdout" "$out/public-name-arrays-prefix.stdout" \
-        --before '== DateTimeFormatInfo public name arrays ==' --policy crlf
-    gate_output compare "$out/public-name-arrays-prefix.stdout" "$out/public-name-arrays-before.stdout"
+        --before '== DateTimeFormatInfo public name arrays ==' --policy crlf \
+        --compare-exact "$out/public-name-arrays-before.stdout"
     gate_output byte-witness "$out/native.stdout" '== DateTimeFormatInfo public name arrays ==' \
         'DateTimeFormatInfo public name arrays end' --count 1 --policy crlf
     local property origin first_name
@@ -213,8 +206,8 @@ gate_extra_asserts() {
         done
     done
 
-    gate_output witness "$out/native.stdout" 'DateTime exact format arrays end' --count 1 --policy crlf
-    gate_output witness "$out/native.stdout" 'DateTime public surface end' --count 1 --policy crlf
+    gate_output witness "$out/native.stdout" --policy crlf 'DateTime exact format arrays end' \
+        'DateTime public surface end'
 
     local isolated="$out/direct-only" method
     mkdir -p "$isolated/input"

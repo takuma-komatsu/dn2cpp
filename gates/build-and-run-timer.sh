@@ -26,20 +26,13 @@ gate_extra_asserts() {
 
     prefix="$out/assert-prefix-5.stdout"
 
-    gate_output select "$native" "$prefix" --before '== Timer validation fields ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== Timer validation fields ==' \
-        'timer int:0:-2:-2 param=dueTime' \
-        'timer long:1:4294967295:-2 param=period' \
+    gate_output select "$native" "$prefix" --before '== Timer validation fields ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== Timer validation fields ==' \
+        'timer int:0:-2:-2 param=dueTime' 'timer long:1:4294967295:-2 param=period' \
         'timer span:1:9223372036854769999:-10000 actual=Int64:922337203685477' \
-        'change int:0:-2:-2 type=NullReferenceException' \
-        'timer fields GC actual=Int64:-9223372036854775808' \
-        'timer racing dispose:7 success=True' \
-        'timer self dispose success=True' \
-        'Timer validation fields end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: TimerSample validation witness missing: $line" >&2; exit 1; }
-    done
+        'change int:0:-2:-2 type=NullReferenceException' 'timer fields GC actual=Int64:-9223372036854775808' \
+        'timer racing dispose:7 success=True' 'timer self dispose success=True' 'Timer validation fields end' || exit 1
     local oracle="$out/direct-call-oracle" fixture="$out/direct-call" expected actual
     mkdir -p "$oracle"
     cp "$call_app" "$oracle/ThreadingDelayCall.dll"
@@ -52,17 +45,12 @@ gate_extra_asserts() {
     gate_capture_ok "$out/assert-actual-4" run_bounded "./$fixture/ThreadingDelayCall"
     actual="$out/assert-actual-4.stdout"
     gate_output compare "$actual" "$expected"
-    for line in 'timer direct int:-2:-1 param=dueTime' \
+    gate_output byte-witness "$actual" --count any --policy crlf 'timer direct int:-2:-1 param=dueTime' \
         'timer virtual int:-2:-1 type=NullReferenceException' \
         'timer direct span:-9223372036854775808:-10000 type=NullReferenceException' \
-        'cts direct int:-2 param=millisecondsDelay' \
-        'cts virtual int:-2 type=NullReferenceException' \
-        'parallel direct:0 param=MaxDegreeOfParallelism' \
-        'parallel virtual:0 type=NullReferenceException' \
-        'Threading delay call faults end'; do
-        gate_output byte-witness "$actual" "$line" --count any --policy crlf \
-            || { echo "FAIL: threading direct-call witness missing: $line" >&2; exit 1; }
-    done
+        'cts direct int:-2 param=millisecondsDelay' 'cts virtual int:-2 type=NullReferenceException' \
+        'parallel direct:0 param=MaxDegreeOfParallelism' 'parallel virtual:0 type=NullReferenceException' \
+        'Threading delay call faults end' || exit 1
 
 }
 

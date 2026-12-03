@@ -64,15 +64,15 @@ gate_extra_asserts() {
     DN2CPP_BEFORE_STATIC_IMPL_SELECTION=1 gate_capture_ok "$out/static-selection-before" \
         run_bounded "$out/GenericMathOpsSubset$EXE_EXT"
     gate_output select "$out/static-selection.stdout" "$out/static-selection-prefix.stdout" \
-        --before '== Static interface implementation selection ==' --policy crlf
-    gate_output compare "$out/static-selection-prefix.stdout" "$out/static-selection-before.stdout"
+        --before '== Static interface implementation selection ==' --policy crlf \
+        --compare-exact "$out/static-selection-before.stdout"
 
     gate_output witness "$out/native.stdout" '== Primitive span parsing done ==' --count 1 --policy crlf
     DN2CPP_BEFORE_SCALAR_NUMERIC_LEAVES=1 gate_capture_ok "$out/scalar-leaves-before" \
         run_bounded "$out/GenericMathOpsSubset$EXE_EXT"
     gate_output select "$out/native.stdout" "$out/scalar-leaves-prefix.stdout" \
-        --before '== Primitive span parsing managed bodies ==' --policy crlf
-    gate_output compare "$out/scalar-leaves-prefix.stdout" "$out/scalar-leaves-before.stdout"
+        --before '== Primitive span parsing managed bodies ==' --policy crlf \
+        --compare-exact "$out/scalar-leaves-before.stdout"
     DN2CPP_BEFORE_SCALAR_NUMERIC_LEAVES=1 gate_capture_ok "$out/scalar-leaves-oracle-before" \
         run_bounded dotnet "$_CG_APP"
     gate_output compare "$out/scalar-leaves-prefix.stdout" "$out/scalar-leaves-oracle-before.stdout"
@@ -81,8 +81,8 @@ gate_extra_asserts() {
     DN2CPP_BEFORE_NUMERIC_CORELIB=1 gate_capture_ok "$out/numeric-corelib-oracle-before" \
         run_bounded dotnet "$_CG_APP"
     gate_output select "$out/native.stdout" "$out/numeric-corelib-prefix.stdout" \
-        --before '== scalar numeric managed leaves ==' --policy crlf
-    gate_output compare "$out/numeric-corelib-prefix.stdout" "$out/numeric-corelib-before.stdout"
+        --before '== scalar numeric managed leaves ==' --policy crlf \
+        --compare-exact "$out/numeric-corelib-before.stdout"
     gate_output compare "$out/numeric-corelib-prefix.stdout" "$out/numeric-corelib-oracle-before.stdout"
     gate_output byte-witness "$out/native.stdout" --count 1 --policy crlf \
         'scalar numeric managed leaves end' '== endian complete ==' \

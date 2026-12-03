@@ -50,40 +50,33 @@ gate_extra_asserts() {
 
     prefix="$out/assert-prefix-4.stdout"
 
-    gate_output select "$native" "$prefix" --before '== default comparison validation ==' --policy crlf
-    gate_output compare "$prefix" "$before"
+    gate_output select "$native" "$prefix" --before '== default comparison validation ==' --policy crlf \
+        --compare-exact "$before"
     gate_capture_ok "$out/assert-before-3" run_bounded dotnet "$_CG_APP" before-nullable-equality
     before="$out/assert-before-3.stdout"
 
     prefix="$out/assert-prefix-5.stdout"
 
-    gate_output select "$native" "$prefix" --before '== nullable default equality ==' --policy crlf
-    gate_output compare "$prefix" "$before"
+    gate_output select "$native" "$prefix" --before '== nullable default equality ==' --policy crlf \
+        --compare-exact "$before"
     gate_capture_ok "$out/assert-before-pointer" run_bounded dotnet "$_CG_APP" before-structural-pointer
-    gate_output select "$native" "$out/assert-pointer-prefix.stdout" --before 'structural-pointer-reader-same:True' --policy crlf
-    gate_output compare "$out/assert-pointer-prefix.stdout" "$out/assert-before-pointer.stdout"
+    gate_output select "$native" "$out/assert-pointer-prefix.stdout" --before 'structural-pointer-reader-same:True' --policy crlf \
+        --compare-exact "$out/assert-before-pointer.stdout"
     gate_output witness "$native" 'structural-pointer-checks:39' --count 1 --policy crlf
     gate_capture_ok "$out/assert-before-gchandle" run_bounded dotnet "$_CG_APP" before-gchandle-equality
-    gate_output select "$native" "$out/assert-gchandle-prefix.stdout" --before 'gchandle-equality-copy:True' --policy crlf
-    gate_output compare "$out/assert-gchandle-prefix.stdout" "$out/assert-before-gchandle.stdout"
+    gate_output select "$native" "$out/assert-gchandle-prefix.stdout" --before 'gchandle-equality-copy:True' --policy crlf \
+        --compare-exact "$out/assert-before-gchandle.stdout"
     gate_output witness "$native" 'gchandle-equality-checks:39' --count 1 --policy crlf
     gate_capture_ok "$out/assert-before-integral-union" run_bounded dotnet "$_CG_APP" before-integral-union
-    gate_output select "$native" "$out/assert-integral-union-prefix.stdout" --before 'integral-union-mirror-equal:True' --policy crlf
-    gate_output compare "$out/assert-integral-union-prefix.stdout" "$out/assert-before-integral-union.stdout"
+    gate_output select "$native" "$out/assert-integral-union-prefix.stdout" --before 'integral-union-mirror-equal:True' --policy crlf \
+        --compare-exact "$out/assert-before-integral-union.stdout"
     gate_output witness "$native" 'integral-union-checks:38' --count 1 --policy crlf
-    for line in '== default comparison validation ==' \
-        '== default equality mouths ==' \
-        'default equality mouths end' \
+    gate_output witness "$native" --count any --policy crlf '== default comparison validation ==' \
+        '== default equality mouths ==' 'default equality mouths end' \
         'reference IEquatable nongeneric message: Type of argument is not compatible with the generic comparer.' \
-        'reference IEquatable nongeneric param: null' \
-        'default comparison validation end' \
-        '== nullable default equality ==' \
-        'typed equatable: True False False True False 2' \
-        'generic equatable calls: 2' \
-        'nullable default equality end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: DictCollections comparison coverage missing: $line" >&2; exit 1; }
-    done
+        'reference IEquatable nongeneric param: null' 'default comparison validation end' \
+        '== nullable default equality ==' 'typed equatable: True False False True False 2' \
+        'generic equatable calls: 2' 'nullable default equality end' || exit 1
 }
 
 corelib_diff_gate DictCollections System.Collections System.Collections.NonGeneric System.Collections.Immutable System.Linq System.Reflection.Metadata

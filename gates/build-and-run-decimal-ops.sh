@@ -46,14 +46,11 @@ gate_extra_asserts() {
     gate_capture_ok "$out/assert-before-2" run_bounded dotnet "$_CG_APP" before-decimal-bits
     before="$out/assert-before-2.stdout"
     prefix="$out/assert-prefix-3.stdout"
-    gate_output select "$native" "$prefix" --before '== decimal bit conversions ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== decimal bit conversions ==' \
-        'try bits:0:3=False:0:77,77,77' 'try bits:0:4=True:4:0,0,0,0' \
-        'parts:28=-1,-1,-1,-2145648640' 'decimal bit conversions end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: decimal bits witness missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$prefix" --before '== decimal bit conversions ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== decimal bit conversions ==' \
+        'try bits:0:3=False:0:77,77,77' 'try bits:0:4=True:4:0,0,0,0' 'parts:28=-1,-1,-1,-2145648640' \
+        'decimal bit conversions end' || exit 1
     gate_capture_ok "$out/assert-before-oa-currency" run_bounded dotnet "$_CG_APP" before-oa-currency || return 1
     before="$out/assert-before-oa-currency.stdout"
     prefix="$out/assert-prefix-oa-currency.stdout"
@@ -69,8 +66,8 @@ gate_extra_asserts() {
     gate_output byte-witness "$native" 'decimal scale end' --count 1 --policy crlf \
         || { echo 'FAIL: decimal scale section did not run' >&2; return 1; }
     gate_capture_ok "$out/assert-before-binary" run_bounded dotnet "$_CG_APP" before-decimal-binary
-    gate_output select "$native" "$out/assert-prefix-binary.stdout" --before '[DecimalBinarySubset]' --policy crlf
-    gate_output compare "$out/assert-prefix-binary.stdout" "$out/assert-before-binary.stdout"
+    gate_output select "$native" "$out/assert-prefix-binary.stdout" --before '[DecimalBinarySubset]' --policy crlf \
+        --compare-exact "$out/assert-before-binary.stdout"
     gate_output byte-witness "$native" 'decimal-binary.done' --count 1 --policy crlf
     gate_capture_ok "$out/assert-before-divmod" run_bounded dotnet "$_CG_APP" before-decimal-divmod || return 1
     gate_output select "$native" "$out/assert-prefix-divmod.stdout" --before '== decimal coefficient divmod ==' --policy crlf || return 1

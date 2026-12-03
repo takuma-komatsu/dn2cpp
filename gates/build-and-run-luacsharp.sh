@@ -36,14 +36,12 @@ gate_extra_asserts() {
     assert_exit_code "$3" 0
     [ ! -s "$out/expected.err" ] && [ ! -s "$out/native.err" ] \
         || { echo "FAIL: Lua-CSharp must run with empty stderr on both sides" >&2; return 1; }
-    for line in 'language end' 'tables and libraries end' 'interop end' \
-        'coroutines end' 'modules end' 'errors end' 'LuaCSharp end' 'Lua standard libraries end'; do
-        gate_output byte-witness "$out/native.out" "$line" --count any --policy crlf \
-            || { echo "FAIL: missing Lua-CSharp section witness: $line" >&2; return 1; }
-    done
+    gate_output byte-witness "$out/native.out" --count any --policy crlf 'language end' \
+        'tables and libraries end' 'interop end' 'coroutines end' 'modules end' 'errors end' 'LuaCSharp end' \
+        'Lua standard libraries end' || return 1
     gate_capture_ok "$out/before-standard-libraries.dotnet" run_bounded dotnet "$_CG_APP" before-standard-libraries
-    gate_output select "$out/native.out" "$out/standard-libraries-prefix.stdout" --before '== Lua standard libraries ==' --policy crlf
-    gate_output compare "$out/standard-libraries-prefix.stdout" "$out/before-standard-libraries.dotnet.stdout"
+    gate_output select "$out/native.out" "$out/standard-libraries-prefix.stdout" --before '== Lua standard libraries ==' --policy crlf \
+        --compare-exact "$out/before-standard-libraries.dotnet.stdout"
     while IFS= read -r symbol; do
         [ -n "$symbol" ] || continue
         grep -qw -- "$symbol" "$out/generated.h" \

@@ -60,6 +60,22 @@ def write_view(source, destination, data):
     destination.write_bytes(data)
 
 
+def save_selection(args, selected):
+    expected_bytes = None
+    if args.compare_exact is not None:
+        expected = Path(args.compare_exact)
+        expected_bytes = expected.read_bytes()
+        try:
+            aliases_expected = expected.samefile(args.output)
+        except FileNotFoundError:
+            aliases_expected = False
+        if aliases_expected:
+            raise OutputError("view destination must not overwrite expected input")
+    write_view(args.actual, args.output, selected)
+    if expected_bytes is not None:
+        mismatch(selected, expected_bytes, "output bytes")
+
+
 def read(path):
     return Path(path).read_bytes()
 
@@ -74,12 +90,27 @@ def mismatch(actual, expected, subject):
                           f"expected {expected[index:index + 80]!r}")
 
 
-def assert_witness(lines, witness, count):
+def check_witness_count(witness, count, found):
     if b"\n" in witness or b"\0" in witness:
         raise OutputError("a witness must be one NUL-free record")
-    found = lines.count(witness)
     if (found == 0 if count == "any" else found != count):
         raise OutputError(f"record {witness!r}: expected {count} occurrence(s), found {found}")
+
+
+def assert_witness(lines, witness, count):
+    check_witness_count(witness, count, lines.count(witness))
+
+
+def assert_witness_batch(lines, witnesses, count):
+    if len(witnesses) == 1:
+        assert_witness(lines, witnesses[0], count)
+        return
+    counts = dict.fromkeys(witnesses, 0)
+    for line in lines:
+        if line in counts:
+            counts[line] += 1
+    for witness in witnesses:
+        check_witness_count(witness, count, counts[witness])
 
 
 def assert_ordered_witnesses(lines, expected):
@@ -200,6 +231,7 @@ def parser():
     command.add_argument("--through")
     selection.add_argument("--exclude-start")
     command.add_argument("--exclude-end")
+    command.add_argument("--compare-exact", metavar="EXPECTED")
     command = commands.add_parser("omit-prefix")
     command.add_argument("actual")
     command.add_argument("output")
@@ -304,7 +336,7 @@ def run(args):
             if not data:
                 raise OutputError("first record is missing")
             end = data.find(b"\n")
-            write_view(args.actual, args.output, data if end < 0 else data[:end + 1])
+            save_selection(args, data if end < 0 else data[:end + 1])
             return
         if not any(value is not None for value in (args.before, args.before_prefix, args.from_record, args.through, args.exclude_start)):
             raise OutputError("select requires --before, --before-prefix, --from, --through or --exclude-start")
@@ -313,10 +345,7 @@ def run(args):
         data = read(args.actual)
         # Selection preserves raw bytes, including binary records outside the
         # marker. Only downstream text assertions require NUL-free content.
-        matching = data.replace(b"\r\n", b"\n") if args.policy == "crlf" else data
-        lines = matching.split(b"\n") if matching else []
-        if matching.endswith(b"\n"):
-            lines.pop()
+        lines = framed_records(data, args.policy)
         if args.exclude_start is not None:
             if args.exclude_end is None:
                 raise OutputError("--exclude-start requires --exclude-end")
@@ -357,7 +386,7 @@ def run(args):
                 selected = data[offset if args.from_record is not None else 0:right]
             else:
                 selected = data[:offset] if args.before is not None or args.before_prefix is not None else data[offset:]
-        write_view(args.actual, args.output, selected)
+        save_selection(args, selected)
         return
     if args.command == "compare":
         mismatch(normalize(read(args.actual), args.policy, args.terminal_newline),
@@ -379,8 +408,7 @@ def run(args):
     else:
         actual = records(read(args.actual), args.policy)
     if args.command in ("witness", "byte-witness"):
-        for record in args.record:
-            assert_witness(actual, record.encode("utf-8"), args.count)
+        assert_witness_batch(actual, [record.encode("utf-8") for record in args.record], args.count)
         return
     expected = records(read(args.expected), args.policy)
     if args.command == "witnesses":
@@ -411,7 +439,7 @@ def main(argv=None):
         run(args)
     except (OSError, OutputError) as error:
         paths = []
-        for name in ("actual", "expected", "output"):
+        for name in ("actual", "expected", "output", "compare_exact"):
             value = getattr(args, name, None)
             if isinstance(value, str):
                 paths.append(f"{name}={value!r}")

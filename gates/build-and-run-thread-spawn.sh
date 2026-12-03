@@ -39,35 +39,27 @@ gate_extra_asserts() {
 
     prefix="$out/assert-prefix-2.stdout"
 
-    gate_output select "$native" "$prefix" --before '== init cycle ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== init cycle ==' \
-        'init cycle joined=True' \
-        'init cycle worker reads=1/2' \
-        'init cycle values=1/2' \
-        'init cycle end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: init cycle witness missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$prefix" --before '== init cycle ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== init cycle ==' 'init cycle joined=True' \
+        'init cycle worker reads=1/2' 'init cycle values=1/2' 'init cycle end' || exit 1
     gate_capture_ok "$out/before-thread-names" run_bounded dotnet "$_CG_APP" before-thread-names
-    gate_output select "$native" "$out/thread-name-prefix.stdout" --before '== thread names ==' --policy crlf
-    gate_output compare "$out/thread-name-prefix.stdout" "$out/before-thread-names.stdout"
+    gate_output select "$native" "$out/thread-name-prefix.stdout" --before '== thread names ==' --policy crlf \
+        --compare-exact "$out/before-thread-names.stdout"
     gate_output witness "$native" 'thread fresh name=null' 'thread worker names=worker-before/worker-after' \
         'thread cleared name=null' 'thread empty name=True' 'thread names end' --count 1 --policy crlf
 
     gate_capture_ok "$out/thread-name-clr" run_bounded dotnet "$_CG_APP" threading-private-boundary
-    gate_output witness "$out/thread-name-clr.stdout" \
+    gate_output witness "$out/thread-name-clr.stdout" --policy crlf \
         'thread notify direct=returned|unchanged=True' 'thread notify null name=returned|unchanged=True' \
         'thread notify address=returned|unchanged=True' 'thread notify reflection=returned|unchanged=True' \
         'thread notify null direct=NullReferenceException|unchanged=True' \
-        'thread notify null address=NullReferenceException|unchanged=True' \
-        'thread notify name effects=2' 'thread notification boundary end' --count 1 --policy crlf
-    gate_output witness "$out/thread-name-clr.stdout" \
-        'lock waiter direct=False' 'lock waiter address=False' 'lock waiter reflection=False' \
-        'lock waiter null direct=NullReferenceException' 'lock waiter null address=NullReferenceException' \
-        'lock reset direct=False' 'lock reset address=False' 'lock record direct=False' 'lock record address=False' \
-        'lock reset null=NullReferenceException' 'lock record null=NullReferenceException' \
-        'lock waiter boundary end' --count 1 --policy crlf
+        'thread notify null address=NullReferenceException|unchanged=True' 'thread notify name effects=2' \
+        'thread notification boundary end' 'lock waiter direct=False' 'lock waiter address=False' \
+        'lock waiter reflection=False' 'lock waiter null direct=NullReferenceException' \
+        'lock waiter null address=NullReferenceException' 'lock reset direct=False' 'lock reset address=False' \
+        'lock record direct=False' 'lock record address=False' 'lock reset null=NullReferenceException' \
+        'lock record null=NullReferenceException' 'lock waiter boundary end'
     gate_capture_ok "$out/thread-name-native" run_bounded "./$out/ThreadSpawn$EXE_EXT" threading-private-boundary
     gate_output witness "$out/thread-name-clr.stdout" 'scheduler inline address=True/False/True/42' --count 1 --policy crlf
     gate_output compare "$out/thread-name-native.stdout" gates/expected/threading-private-boundary.txt --policy crlf

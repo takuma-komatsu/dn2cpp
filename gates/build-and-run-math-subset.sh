@@ -94,8 +94,8 @@ gate_extra_asserts() {
 
     prefix="$out/assert-prefix-4.stdout"
 
-    gate_output select "$native" "$prefix" --before '== default comparison validation ==' --policy crlf
-    gate_output compare "$prefix" "$before"
+    gate_output select "$native" "$prefix" --before '== default comparison validation ==' --policy crlf \
+        --compare-exact "$before"
     for line in '== default comparison validation ==' \
         '== generic clamp bounds ==' \
         'Int128='"'"'5'"'"' cannot be greater than 2.' \
@@ -106,52 +106,39 @@ gate_extra_asserts() {
     gate_capture_ok "$out/assert-before-3" run_bounded dotnet "$_CG_APP" before-scalar-divrem
     before="$out/assert-before-3.stdout"
     prefix="$out/assert-prefix-5.stdout"
-    gate_output select "$native" "$prefix" --before '== scalar DivRem ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== scalar DivRem ==' 'int:17:5=3:2' \
-        'long:-9223372036854775808:-1=OverflowException' \
-        'nuint:17:0=DivideByZeroException' 'scalar DivRem end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: scalar DivRem coverage missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$prefix" --before '== scalar DivRem ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== scalar DivRem ==' 'int:17:5=3:2' \
+        'long:-9223372036854775808:-1=OverflowException' 'nuint:17:0=DivideByZeroException' \
+        'scalar DivRem end' || exit 1
     gate_capture_ok "$out/assert-before-unchecked" run_bounded dotnet "$_CG_APP" before-unchecked-arithmetic
     before="$out/assert-before-unchecked.stdout"
     prefix="$out/assert-unchecked-prefix.stdout"
-    gate_output select "$native" "$prefix" --before '== unchecked integer arithmetic ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== unchecked integer arithmetic ==' \
-        'i4 add=-2147483648' 'i4 sub=2147483647' 'i4 mul=2147483645' \
-        'u4 hash mul=84696351' 'i8 add=-9223372036854775808' \
-        'i8 sub=9223372036854775807' 'i8 mul=9223372036854775805' \
-        'u8 mul=18446744073709551613' 'unchecked integer arithmetic end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: unchecked arithmetic coverage missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$prefix" --before '== unchecked integer arithmetic ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== unchecked integer arithmetic ==' \
+        'i4 add=-2147483648' 'i4 sub=2147483647' 'i4 mul=2147483645' 'u4 hash mul=84696351' \
+        'i8 add=-9223372036854775808' 'i8 sub=9223372036854775807' 'i8 mul=9223372036854775805' \
+        'u8 mul=18446744073709551613' 'unchecked integer arithmetic end' || exit 1
     gate_capture_ok "$out/assert-before-hash" run_bounded dotnet "$_CG_APP" before-integer-hash-wrapping
     before="$out/assert-before-hash.stdout"
     prefix="$out/assert-hash-prefix.stdout"
-    gate_output select "$native" "$prefix" --before '== integer hash wrapping ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== integer hash wrapping ==' \
+    gate_output select "$native" "$prefix" --before '== integer hash wrapping ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== integer hash wrapping ==' \
         'char hash empty=811c9dc5' 'char hash shape=5174e87e' 'char hash nul=b909fe5a' \
-        'char hash wide=f9f5964d' 'byte hash=84657fcd' \
-        'i4 min neg=-2147483648' 'i8 min neg=-9223372036854775808' \
-        'u4 max squared=1' 'u8 max squared=1' \
-        'native min neg=True' 'native mixed wrap=True' 'unative wrap=True' \
-        'r4 multiply=True' 'r8 multiply=True' 'r4 infinity=True' 'r8 nan=True' \
-        'checked i4=OverflowException' 'checked u4=OverflowException' \
-        'checked i8=OverflowException' 'checked u8=OverflowException' \
-        'checked native=OverflowException' 'checked unative=OverflowException' \
-        'checked nonoverflow=True' 'integer hash wrapping end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: integer hash wrapping coverage missing: $line" >&2; exit 1; }
-    done
+        'char hash wide=f9f5964d' 'byte hash=84657fcd' 'i4 min neg=-2147483648' \
+        'i8 min neg=-9223372036854775808' 'u4 max squared=1' 'u8 max squared=1' 'native min neg=True' \
+        'native mixed wrap=True' 'unative wrap=True' 'r4 multiply=True' 'r8 multiply=True' 'r4 infinity=True' \
+        'r8 nan=True' 'checked i4=OverflowException' 'checked u4=OverflowException' \
+        'checked i8=OverflowException' 'checked u8=OverflowException' 'checked native=OverflowException' \
+        'checked unative=OverflowException' 'checked nonoverflow=True' 'integer hash wrapping end' || exit 1
     gate_capture_ok "$out/assert-before-floating-point-comparisons" run_bounded dotnet "$_CG_APP" before-floating-point-comparisons
     before="$out/assert-before-floating-point-comparisons.stdout"
     prefix="$out/assert-floating-point-comparisons-prefix.stdout"
-    gate_output select "$native" "$prefix" --before '== floating-point comparisons ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== floating-point comparisons ==' \
+    gate_output select "$native" "$prefix" --before '== floating-point comparisons ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output byte-witness "$native" --policy crlf '== floating-point comparisons ==' \
         'double nan-left compare=000001 branch=000001 negated=1111' \
         'double nan-right compare=000001 branch=000001 negated=1111' \
         'double nan-both compare=000001 branch=000001 negated=1111' \
@@ -161,32 +148,27 @@ gate_extra_asserts() {
         'double fraction-less compare=110001 branch=110001 negated=0011' \
         'single fraction-greater compare=001101 branch=001101 negated=1100' \
         'double infinities-equal compare=010110 branch=010110 negated=1010' \
-        'single negative-zero-left compare=010110 branch=010110 negated=1010' \
-        'comparison i4=110001' 'comparison u4=001101' \
-        'comparison i8=110001' 'comparison u8=001101' \
-        'comparison native=110001' 'comparison unative=001101' \
-        'comparison same-reference=1011' 'comparison distinct-references=0111' \
-        'comparison null-left=0101' 'comparison null-right=0110' \
-        'comparison null-both=1000' 'floating-point comparisons end'; do
-        gate_output byte-witness "$native" "$line" --policy crlf \
-            || { echo "FAIL: floating-point comparison coverage missing: $line" >&2; exit 1; }
-    done
+        'single negative-zero-left compare=010110 branch=010110 negated=1010' 'comparison i4=110001' \
+        'comparison u4=001101' 'comparison i8=110001' 'comparison u8=001101' 'comparison native=110001' \
+        'comparison unative=001101' 'comparison same-reference=1011' 'comparison distinct-references=0111' \
+        'comparison null-left=0101' 'comparison null-right=0110' 'comparison null-both=1000' \
+        'floating-point comparisons end' || exit 1
 
     gate_capture_ok "$out/assert-before-mixed-bigmul" run_bounded dotnet "$_CG_APP" before-mixed-bigmul
     before="$out/assert-before-mixed-bigmul.stdout"
     prefix="$out/assert-mixed-bigmul-prefix.stdout"
-    gate_output select "$native" "$prefix" --before 'math null output ulong=NullReferenceException long=NullReferenceException' --policy crlf
-    gate_output compare "$prefix" "$before"
+    gate_output select "$native" "$prefix" --before 'math null output ulong=NullReferenceException long=NullReferenceException' --policy crlf \
+        --compare-exact "$before"
     gate_output byte-witness "$native" 'math null output ulong=NullReferenceException long=NullReferenceException' --count 1 --policy crlf
     gate_capture_ok "$out/assert-before-primitive-bigmul" run_bounded dotnet "$_CG_APP" before-primitive-bigmul
-    gate_output select "$native" "$out/assert-primitive-bigmul-prefix.stdout" --before '== primitive BigMul ==' --policy crlf
-    gate_output compare "$out/assert-primitive-bigmul-prefix.stdout" "$out/assert-before-primitive-bigmul.stdout"
+    gate_output select "$native" "$out/assert-primitive-bigmul-prefix.stdout" --before '== primitive BigMul ==' --policy crlf \
+        --compare-exact "$out/assert-before-primitive-bigmul.stdout"
     gate_output byte-witness "$native" --count 1 --policy crlf \
         'primitive BigMul end' \
         'primitive null output direct=NullReferenceException address=NullReferenceException'
     gate_capture_ok "$out/assert-before-mixed-width-bigmul" run_bounded dotnet "$_CG_APP" before-mixed-width-bigmul
-    gate_output select "$native" "$out/assert-mixed-width-bigmul-prefix.stdout" --before '== mixed-width BigMul ==' --policy crlf
-    gate_output compare "$out/assert-mixed-width-bigmul-prefix.stdout" "$out/assert-before-mixed-width-bigmul.stdout"
+    gate_output select "$native" "$out/assert-mixed-width-bigmul-prefix.stdout" --before '== mixed-width BigMul ==' --policy crlf \
+        --compare-exact "$out/assert-before-mixed-width-bigmul.stdout"
     gate_output byte-witness "$native" 'mixed-width BigMul end' --count 1 --policy crlf
     gate_capture_ok "$out/single-arithmetic-before" run_bounded dotnet "$_CG_APP" before-single-arithmetic
     gate_output select "$native" "$out/single-arithmetic-prefix.stdout" \

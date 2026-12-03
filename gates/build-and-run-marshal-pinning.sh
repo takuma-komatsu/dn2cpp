@@ -199,14 +199,12 @@ gate_capture_diff_files() {
     for route in direct calli reflection; do
         gate_output witness "$native" "marshal-structure-to-ptr-route:$route:checks=7" --count 1 --policy crlf
     done
-    gate_output witness "$native" 'marshal-structure-to-ptr-checks:23' --count 1 --policy crlf
-    gate_output witness "$native" 'Marshal StructureToPtr callable routes end' --count 1 --policy crlf
+    gate_output witness "$native" --policy crlf 'marshal-structure-to-ptr-checks:23' \
+        'Marshal StructureToPtr callable routes end'
     gate_capture_ok "$out/before-check-uninitialized" run_bounded "./$out/MarshalPinning$EXE_EXT" before-check-uninitialized
     gate_output prefix "$native" "$out/before-check-uninitialized.stdout" --before '== GCHandle.CheckUninitialized ==' --policy crlf
-    gate_output witness "$native" 'default:NullReferenceException:NullReferenceException' --count 1 --policy crlf
-    gate_output witness "$native" 'allocated:passed:passed' --count 1 --policy crlf
-    gate_output witness "$native" 'GCHandle.CheckUninitialized end' --count 1 --policy crlf
-    gate_output witness "$native" 'typed-pinned-token:True' --count 1 --policy crlf
+    gate_output witness "$native" --policy crlf 'default:NullReferenceException:NullReferenceException' \
+        'allocated:passed:passed' 'GCHandle.CheckUninitialized end' 'typed-pinned-token:True'
 }
 
 corelib_diff_gate MarshalPinning

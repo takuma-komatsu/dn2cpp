@@ -19,13 +19,9 @@ gate_extra_asserts() {
     gate_capture_ok "$out/assert-native-1" run_bounded "$out/WidthTypedSlotsOnly$EXE_EXT"
     native="$out/assert-native-1.stdout"
 
-    for line in '== same-width constrained interface slots ==' \
-        'width typed slots=True,True,False/1,-1' \
-        'width typed comparer=True:3/True:40' \
-        'same-width constrained interface slots end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: same-width interface witness missing: $line" >&2; exit 1; }
-    done
+    gate_output witness "$native" --count any --policy crlf '== same-width constrained interface slots ==' \
+        'width typed slots=True,True,False/1,-1' 'width typed comparer=True:3/True:40' \
+        'same-width constrained interface slots end' || exit 1
 }
 for width_slot_sharing in --shared-generics --no-shared-generics; do
     DN2CPP_OUT_SUFFIX="-$CONFIG-${width_slot_sharing#--}"

@@ -852,98 +852,36 @@ box_prefix="${box_native%.stdout}.box_prefix.stdout"
 gate_output select "$box_native" "$box_prefix" --before '== array search copy and type provenance ==' --policy crlf
 gate_output compare "$box_prefix" "$box_previous" --policy crlf
 box_lines="$box_native"
-for line in \
-    '== framework box provenance ==' \
-    '== array search copy and type provenance ==' \
-    'framework-box-forward=0:1:False' \
-    'framework-box-backward=0:1' \
-    'framework-box-null=-1:0' \
-    'list-box-forward=0:1:False' \
-    'list-box-backward=0:1' \
-    'copy-box-forward=0:1:False' \
-    'copy-box-backward=0:1' \
-    'copy-box-other=-1:1' \
-    'reflected-box-forward=0:1:False' \
-    'reflected-box-backward=0:1' \
-    'object-field-box=0:1' \
-    'reflected-set-box=0:1' \
-    'object-field-overwrite=0:1:True' \
-    'reflected-set-overwrite=0:1:True' \
-    'unused-box=True' \
-    'unused-newarr=1' \
-    'unused-user-box=UnusedUserBoxMatch' \
-    'field-stored=0:1:1' \
-    'instance-snapshot=0:1:1' \
-    'static-snapshot=0:1:1' \
-    'helper-snapshot=0:1:1' \
-    'reflected-snapshot=0:1:True' \
-    'array-get-holder-alias=0:1:1:True' \
-    'shared-donor=0:1,0:1' \
-    'array-set-box=-1:1' \
-    'array-clone=0:1' \
-    'byref-array=0:1' \
-    'array-copy-box=-1:1' \
-    'array-copyto-box=-1:1' \
+gate_output byte-witness "$box_lines" --count any --policy crlf '== framework box provenance ==' \
+    '== array search copy and type provenance ==' 'framework-box-forward=0:1:False' \
+    'framework-box-backward=0:1' 'framework-box-null=-1:0' 'list-box-forward=0:1:False' \
+    'list-box-backward=0:1' 'copy-box-forward=0:1:False' 'copy-box-backward=0:1' 'copy-box-other=-1:1' \
+    'reflected-box-forward=0:1:False' 'reflected-box-backward=0:1' 'object-field-box=0:1' \
+    'reflected-set-box=0:1' 'object-field-overwrite=0:1:True' 'reflected-set-overwrite=0:1:True' \
+    'unused-box=True' 'unused-newarr=1' 'unused-user-box=UnusedUserBoxMatch' 'field-stored=0:1:1' \
+    'instance-snapshot=0:1:1' 'static-snapshot=0:1:1' 'helper-snapshot=0:1:1' 'reflected-snapshot=0:1:True' \
+    'array-get-holder-alias=0:1:1:True' 'shared-donor=0:1,0:1' 'array-set-box=-1:1' 'array-clone=0:1' \
+    'byref-array=0:1' 'array-copy-box=-1:1' 'array-copyto-box=-1:1' \
     'constrained-copy-rejected=ArrayTypeMismatchException:-1:True' \
     'array-copy-rejected=ArrayTypeMismatchException:0:True' \
-    'array-copyto-rejected=ArrayTypeMismatchException:0:True' \
-    'constrained-copy-box=0:1' \
-    'array-copy-zero=-1:True' \
-    'array-copy-rank=RankException:-1:True' \
+    'array-copyto-rejected=ArrayTypeMismatchException:0:True' 'constrained-copy-box=0:1' \
+    'array-copy-zero=-1:True' 'array-copy-rank=RankException:-1:True' \
     'array-copy-value-rejected=ArrayTypeMismatchException:-1:0' \
-    'array-copy-created-rejected=ArrayTypeMismatchException:0:True' \
-    'constrained-copy-byref-source=-1:1' \
-    'byref-before-write=0:1' \
-    'byref-nonvoid-write=7:0' \
-    'byref-nonvoid-return=0:1' \
-    'generic-ref-before=0:1' \
-    'generic-ref-after=0:1' \
-    'empty-type-signature=0:1' \
-    'signature-pair-forward=0:1' \
-    'signature-pair-reverse=0:1' \
-    'hidden-method=0:1' \
-    'indexed-property=0:1' \
-    'generic-arity=0:1' \
-    'hidden-reflected-field=-1:1:HiddenReflectedFieldDerived' \
-    'helper-copy-box=-1:1' \
-    'helper-copyto-box=-1:1' \
-    'ref-write=0:1' \
-    'ref-field-write=0:1' \
-    'ref-static-write=0:1' \
-    'array-get-type=0:1' \
-    'make-array-type=0:1:True' \
-    'object-get-type=0:Object' \
-    'nested-array-get-type=0:1' \
-    'ranked-array-type=0:1' \
-    'helper-ranked-array-type=0:1' \
-    'repeated-ranked-array-type=0:1' \
-    'ref-stobj=0:1' \
-    'ref-ldobj=0:1' \
-    'copied-object-get-type=0:Object' \
-    'md-get-type=0:1:2' \
-    'type-handle=0:1' \
-    'field-alias=0:1' \
-    'field-overwrite=0:1:1' \
-    'field-virtual=0:1' \
-    'type-overwrite=0:1:TypeOverwrittenDeadMatch' \
-    'type-snapshot=0:1:TypeSnapshotUnselectedMatch' \
-    'signature-overwrite=0:1' \
-    'signature-runtime-overwrite=0:1' \
-    'static-erased=0:1' \
-    'static-declared=0:1' \
-    'static-overwrite=0:1:1' \
-    'generic-static=0:1,0:1' \
-    'struct-field=0:1' \
-    'box-overwrite=0:1:True' \
-    'cctor-static=0:1' \
-    'constructor-field=0:1' \
-    'constructor-overwrite=0:1:1' \
-    'cctor-overwrite=0:1:1' \
-    'framework box provenance end' \
-    'array search copy and type provenance end'; do
-    gate_output byte-witness "$box_lines" "$line" --count any --policy crlf \
-        || { echo "FAIL: isolated boxed equality witness missing: $line" >&2; exit 1; }
-done
+    'array-copy-created-rejected=ArrayTypeMismatchException:0:True' 'constrained-copy-byref-source=-1:1' \
+    'byref-before-write=0:1' 'byref-nonvoid-write=7:0' 'byref-nonvoid-return=0:1' 'generic-ref-before=0:1' \
+    'generic-ref-after=0:1' 'empty-type-signature=0:1' 'signature-pair-forward=0:1' \
+    'signature-pair-reverse=0:1' 'hidden-method=0:1' 'indexed-property=0:1' 'generic-arity=0:1' \
+    'hidden-reflected-field=-1:1:HiddenReflectedFieldDerived' 'helper-copy-box=-1:1' 'helper-copyto-box=-1:1' \
+    'ref-write=0:1' 'ref-field-write=0:1' 'ref-static-write=0:1' 'array-get-type=0:1' \
+    'make-array-type=0:1:True' 'object-get-type=0:Object' 'nested-array-get-type=0:1' 'ranked-array-type=0:1' \
+    'helper-ranked-array-type=0:1' 'repeated-ranked-array-type=0:1' 'ref-stobj=0:1' 'ref-ldobj=0:1' \
+    'copied-object-get-type=0:Object' 'md-get-type=0:1:2' 'type-handle=0:1' 'field-alias=0:1' \
+    'field-overwrite=0:1:1' 'field-virtual=0:1' 'type-overwrite=0:1:TypeOverwrittenDeadMatch' \
+    'type-snapshot=0:1:TypeSnapshotUnselectedMatch' 'signature-overwrite=0:1' \
+    'signature-runtime-overwrite=0:1' 'static-erased=0:1' 'static-declared=0:1' 'static-overwrite=0:1:1' \
+    'generic-static=0:1,0:1' 'struct-field=0:1' 'box-overwrite=0:1:True' 'cctor-static=0:1' \
+    'constructor-field=0:1' 'constructor-overwrite=0:1:1' 'cctor-overwrite=0:1:1' \
+    'framework box provenance end' 'array search copy and type provenance end' || exit 1
 for name in FrameworkBoxMatch FrameworkListBoxMatch FrameworkCopyBoxMatch ReflectedFieldBoxMatch \
         ObjectFieldBoxMatch ReflectedSetBoxMatch ReflectedOverwriteSelectedMatch \
         ReflectedSetOverwriteSelectedMatch \
@@ -1004,15 +942,9 @@ return_box_oracle="$return_box_root/return_box_oracle.stdout"
 gate_capture_ok "${return_box_oracle%.stdout}" run_bounded dotnet "$return_box_app"
 gate_output compare "$return_box_native" "$return_box_oracle"
 return_box_lines="$return_box_native"
-for line in \
-    '== reflection and array return boxes ==' \
-    'method-box=0:1:False' \
-    'property-box=0:1:False' \
-    'array-get-box=0:1:False' \
-    'reflection and array return boxes end'; do
-    gate_output byte-witness "$return_box_lines" "$line" --count any --policy crlf \
-        || { echo "FAIL: reflected return equality witness missing: $line" >&2; exit 1; }
-done
+gate_output byte-witness "$return_box_lines" --count any --policy crlf \
+    '== reflection and array return boxes ==' 'method-box=0:1:False' 'property-box=0:1:False' \
+    'array-get-box=0:1:False' 'reflection and array return boxes end' || exit 1
 for name in ReflectedMethodBoxMatch ReflectedPropertyBoxMatch ArrayGetValueBoxMatch; do
     if ! grep -Eq "^int32_t ${name}_Equals_m[0-9]+\\(" "$return_box_root/gen"/generated*.cpp; then
         echo "FAIL: reflected return value equality body was not emitted: $name" >&2
@@ -1033,13 +965,8 @@ diamond_oracle="$diamond_root/diamond_oracle.stdout"
 gate_capture_ok "${diamond_oracle%.stdout}" run_bounded dotnet "$diamond_app"
 gate_output compare "$diamond_native" "$diamond_oracle"
 diamond_lines="$diamond_native"
-for line in \
-    '== array search provenance diamond ==' \
-    'diamond=0:1' \
-    'array search provenance diamond end'; do
-    gate_output byte-witness "$diamond_lines" "$line" --count any --policy crlf \
-        || { echo "FAIL: Type-provider call graph witness missing: $line" >&2; exit 1; }
-done
+gate_output byte-witness "$diamond_lines" --count any --policy crlf '== array search provenance diamond ==' \
+    'diamond=0:1' 'array search provenance diamond end' || exit 1
 grep -Eq '^int32_t DiamondMatch_Equals_m[0-9]+\(' "$diamond_root/gen"/generated*.cpp \
     || { echo 'FAIL: diamond-selected value equality body was not emitted' >&2; exit 1; }
 
@@ -1056,15 +983,8 @@ field_alias_oracle="$field_alias_root/field_alias_oracle.stdout"
 gate_capture_ok "${field_alias_oracle%.stdout}" run_bounded dotnet "$field_alias_app"
 gate_output compare "$field_alias_native" "$field_alias_oracle"
 field_alias_lines="$field_alias_native"
-for line in \
-    '== array search field aliases ==' \
-    'opaque-holder=0:1' \
-    'array-get-holder=0:1' \
-    'static-holder-overwrite=0:1' \
-    'array search field aliases end'; do
-    gate_output byte-witness "$field_alias_lines" "$line" --count any --policy crlf \
-        || { echo "FAIL: field alias equality witness missing: $line" >&2; exit 1; }
-done
+gate_output byte-witness "$field_alias_lines" --count any --policy crlf '== array search field aliases ==' \
+    'opaque-holder=0:1' 'array-get-holder=0:1' 'static-holder-overwrite=0:1' 'array search field aliases end' || exit 1
 for name in OpaqueHolderMatch ArrayGetHolderMatch StaticHolderSelectedMatch; do
     grep -Eq "^int32_t ${name}_Equals_m[0-9]+\\(" "$field_alias_root/gen"/generated*.cpp \
         || { echo "FAIL: field alias equality body was not emitted: $name" >&2; exit 1; }
@@ -1189,25 +1109,19 @@ gate_output compare "$lower_bounds_prefix" "$lower_bounds_before" --policy crlf
 lower_bounds_native_before="$lower_bounds_root/lower_bounds_native_before.stdout"
 gate_capture_ok "${lower_bounds_native_before%.stdout}" run_bounded "./$lower_bounds_root/gen/ArrayLowerBoundsOnly$EXE_EXT" before-extreme-collection
 gate_output compare "$lower_bounds_prefix" "$lower_bounds_native_before" --policy crlf
-for line in '== rank1 non-SZ collection search ==' \
-    'rank1-only=System.Int32[*]:False:36:17:-1:-3:True:False' \
-    'copied=17/19' 'cleared=0/0' 'rank1 non-SZ collection search end' \
-    '== rank1 collection virtual equality ==' 'rank1 collection virtual equality end' \
-    'collection null=-2:-2/1' 'collection contains null=-2:True/1' \
-    'collection self=-2:-3/1' 'collection contains self=-2:False/1' \
-    'collection null=5:5/1' 'collection contains null=5:True/1' \
-    'collection self=5:4/1' 'collection contains self=5:False/1' \
+gate_output byte-witness "$lower_bounds_native" --policy crlf '== rank1 non-SZ collection search ==' \
+    'rank1-only=System.Int32[*]:False:36:17:-1:-3:True:False' 'copied=17/19' 'cleared=0/0' \
+    'rank1 non-SZ collection search end' '== rank1 collection virtual equality ==' \
+    'rank1 collection virtual equality end' 'collection null=-2:-2/1' 'collection contains null=-2:True/1' \
+    'collection self=-2:-3/1' 'collection contains self=-2:False/1' 'collection null=5:5/1' \
+    'collection contains null=5:True/1' 'collection self=5:4/1' 'collection contains self=5:False/1' \
     '== rank1 collection extreme bounds ==' 'rank1 collection extreme bounds end' \
     "collection extreme=2147483647/1 index hit=ArgumentOutOfRangeException/startIndex/Index was out of range. Must be non-negative and less than or equal to the size of the collection. (Parameter 'startIndex')" \
     "collection extreme=2147483647/1 index miss=ArgumentOutOfRangeException/startIndex/Index was out of range. Must be non-negative and less than or equal to the size of the collection. (Parameter 'startIndex')" \
     "collection extreme=2147483647/1 contains hit=ArgumentOutOfRangeException/startIndex/Index was out of range. Must be non-negative and less than or equal to the size of the collection. (Parameter 'startIndex')" \
     "collection extreme=2147483647/1 contains miss=ArgumentOutOfRangeException/startIndex/Index was out of range. Must be non-negative and less than or equal to the size of the collection. (Parameter 'startIndex')" \
-    'collection extreme=-2147483648/1 contains miss=True' \
-    'collection extreme=-2147483648/0 contains hit=True' \
-    'collection extreme=-2147483648/0 contains miss=True'; do
-    gate_output byte-witness "$lower_bounds_native" "$line" --count 1 --policy crlf \
-        || { echo "FAIL: rank1 collection witness must run once: $line" >&2; exit 1; }
-done
+    'collection extreme=-2147483648/1 contains miss=True' 'collection extreme=-2147483648/0 contains hit=True' \
+    'collection extreme=-2147483648/0 contains miss=True' || exit 1
 
 # Static TypeSpecs and reflective creation intern the same non-SZ rank-one identity.
 # ILDiet preserves ARRAY kind without lower bounds through fields, tokens, calls and locals.
@@ -1260,16 +1174,14 @@ DN2CPP_BEFORE_MD_ADDRESS=1 gate_capture_ok "${static_rank1_address_clr_before%.s
     --runtimeconfig "$static_rank1_root/generator/Generate.runtimeconfig.json" "$static_rank1_app"
 gate_output compare "$static_rank1_address_prefix" "$static_rank1_address_before" --policy crlf
 gate_output compare "$static_rank1_address_prefix" "$static_rank1_address_clr_before" --policy crlf
-for line in '== rank1 writable MD address identity ==' 'rank1 writable MD address identity end' \
-    'rank1 address exact=True' 'rank1 address covariance=ArrayTypeMismatchException/80131503' \
+gate_output byte-witness "$static_rank1_native" --policy crlf '== rank1 writable MD address identity ==' \
+    'rank1 writable MD address identity end' 'rank1 address exact=True' \
+    'rank1 address covariance=ArrayTypeMismatchException/80131503' \
     'rank1 address type before bounds=ArrayTypeMismatchException/80131503' \
     'rank1 address exact bounds=IndexOutOfRangeException/80131508' \
-    'rank1 address null before bounds=NullReferenceException/80004003' \
-    'rank1 address readonly=True' 'rank1 address readonly bounds=IndexOutOfRangeException/80131508' \
-    'rank1 address readonly null=NullReferenceException/80004003' 'rank1 address retained=True'; do
-    gate_output byte-witness "$static_rank1_native" "$line" --count 1 --policy crlf \
-        || { echo "FAIL: rank1 MD address witness must run once: $line" >&2; exit 1; }
-done
+    'rank1 address null before bounds=NullReferenceException/80004003' 'rank1 address readonly=True' \
+    'rank1 address readonly bounds=IndexOutOfRangeException/80131508' \
+    'rank1 address readonly null=NullReferenceException/80004003' 'rank1 address retained=True' || exit 1
 static_vector_prefix="${static_rank1_native%.stdout}.static_vector_prefix.stdout"
 gate_output select "$static_rank1_native" "$static_vector_prefix" --before '== vector Address member identity ==' --policy crlf
 static_vector_before="$static_rank1_root/static_vector_before.stdout"
@@ -1279,36 +1191,29 @@ DN2CPP_BEFORE_VECTOR_ADDRESS=1 gate_capture_ok "${static_vector_clr_before%.stdo
     --runtimeconfig "$static_rank1_root/generator/Generate.runtimeconfig.json" "$static_rank1_app"
 gate_output compare "$static_vector_prefix" "$static_vector_before" --policy crlf
 gate_output compare "$static_vector_prefix" "$static_vector_clr_before" --policy crlf
-for line in '== vector Address member identity ==' 'vector Address member identity end' \
-    'vector member exact=True' 'rank1 address vector covariance=ArrayTypeMismatchException/80131503' \
+gate_output byte-witness "$static_rank1_native" --policy crlf '== vector Address member identity ==' \
+    'vector Address member identity end' 'vector member exact=True' \
+    'rank1 address vector covariance=ArrayTypeMismatchException/80131503' \
     'rank1 address vector type before bounds=ArrayTypeMismatchException/80131503' \
-    'rank1 address vector null=NullReferenceException/80004003' \
-    'vector member readonly=True' 'vector member value slots=29:11:-123:13'; do
-    gate_output byte-witness "$static_rank1_native" "$line" --count 1 --policy crlf \
-        || { echo "FAIL: vector Address MemberRef witness missing or repeated: $line" >&2; exit 1; }
-done
-for line in '== static rank1 MD identity ==' \
-    'static=System.Int32[*]/Int32[*]/False/1' 'identity=True/True/False' \
-    'static clone=True/23' 'static rank1 MD identity end' \
-    '== unsized rank1 array signatures ==' 'unsized rank1 array signatures end' \
+    'rank1 address vector null=NullReferenceException/80004003' 'vector member readonly=True' \
+    'vector member value slots=29:11:-123:13' '== static rank1 MD identity ==' \
+    'static=System.Int32[*]/Int32[*]/False/1' 'identity=True/True/False' 'static clone=True/23' \
+    'static rank1 MD identity end' '== unsized rank1 array signatures ==' 'unsized rank1 array signatures end' \
     'Unsized=System.Int32[*]/False/False' 'Unsized identity=True/True/True' \
-    'Sized=System.Int32[*]/False/False' 'Sized identity=True/True/True' \
-    'Vector=System.Int32[]/True/False' 'Vector identity=True/True/True' \
-    'VectorOfUnsized=System.Int32[*][]/True/False' 'VectorOfUnsized identity=True/True/True' \
-    'UnsizedOfVector=System.Int32[][*]/False/True' 'UnsizedOfVector identity=True/True/True' \
-    '== nested MD array identities ==' 'nested MD array identities end' \
-    'UnsizedOfUnsized=System.Int32[*][*]/False/False' 'UnsizedOfUnsized identity=True/True/True' \
-    'UnsizedOfRectangle=System.Int32[,][*]/False/False' 'UnsizedOfRectangle identity=True/True/True' \
-    'UnsizedOfUnsizedOfUnsized=System.Int32[*][*][*]/False/False' 'UnsizedOfUnsizedOfUnsized identity=True/True/True' \
-    'nested chain=1/1/True/True' 'nested reflected=True/23' \
-    'nested is=True/False/False/False/True' 'nested covariance rejection=False/False' 'nested cast=True/True' \
+    'Sized=System.Int32[*]/False/False' 'Sized identity=True/True/True' 'Vector=System.Int32[]/True/False' \
+    'Vector identity=True/True/True' 'VectorOfUnsized=System.Int32[*][]/True/False' \
+    'VectorOfUnsized identity=True/True/True' 'UnsizedOfVector=System.Int32[][*]/False/True' \
+    'UnsizedOfVector identity=True/True/True' '== nested MD array identities ==' \
+    'nested MD array identities end' 'UnsizedOfUnsized=System.Int32[*][*]/False/False' \
+    'UnsizedOfUnsized identity=True/True/True' 'UnsizedOfRectangle=System.Int32[,][*]/False/False' \
+    'UnsizedOfRectangle identity=True/True/True' 'UnsizedOfUnsizedOfUnsized=System.Int32[*][*][*]/False/False' \
+    'UnsizedOfUnsizedOfUnsized identity=True/True/True' 'nested chain=1/1/True/True' \
+    'nested reflected=True/23' 'nested is=True/False/False/False/True' \
+    'nested covariance rejection=False/False' 'nested cast=True/True' \
     'nested cast mismatch=InvalidCastException' 'nested value cast mismatch=InvalidCastException' \
     'nested allocation=True/System.Int32[,][,]/2/2/True/31' \
     'nested rectangular is=True/False/False/False/False' 'nested rectangular cast=True/True' \
-    'nested rectangular cast mismatch=InvalidCastException'; do
-    gate_output byte-witness "$static_rank1_native" "$line" --count 1 --policy crlf \
-        || { echo "FAIL: static rank1 MD witness must run once: $line" >&2; exit 1; }
-done
+    'nested rectangular cast mismatch=InvalidCastException' || exit 1
 
 # The raw ARRAY TypeSpec path must agree with the ILDiet path.
 invoke_cli "$static_rank1_app" -r "$corelib" -r "$static_rank1_root/app/ArrayRankOneLibrary.dll" \
@@ -1331,22 +1236,17 @@ gate_capture_ok "${static_rank1_metadata%.stdout}" run_bounded dotnet "$static_r
 gate_capture_ok "${static_rank1_metadata_diet%.stdout}" run_bounded dotnet "$static_rank1_root/generator/Generate.dll" --inspect \
     "$(ildiet_generation "$static_rank1_root/metadata-diet")/ArrayRankOneLibrary.dll"
 gate_output compare "$static_rank1_metadata" "$static_rank1_metadata_diet"
-for line in 'field GenericUnsized=System.Collections.Generic.List`1<System.Int32[*]>;optional=' \
+gate_output witness "$static_rank1_metadata_diet" --policy crlf \
+    'field GenericUnsized=System.Collections.Generic.List`1<System.Int32[*]>;optional=' \
     'field ModifiedUnsized=System.Int32[*];optional=System.Object' \
     'field PointerUnsized=System.Int32[*]*;optional=' \
     'field FunctionUnsized=fn(System.Int32[*][]&)->System.Int32[*];optional=' \
     'field UnsizedOfUnsized=System.Int32[*][*];optional=' \
     'method EchoUnsizedOfUnsized=System.Int32[*][*](System.Int32[*][*])' \
-    'token UnsizedOfUnsizedType=System.Int32[*][*]' \
-    'field Sized=System.Int32[*];optional=' \
-    'local EchoSized/0=System.Int32[*]/True' \
-    'property IndexedUnsized=System.Int32[*](System.Int32[*])' \
-    'method get_IndexedUnsized=System.Int32[*](System.Int32[*])' \
-    'token MethodSpecType=System.Int32[*]' \
-    'local EchoUnsized/0=System.Int32[*]/True'; do
-    gate_output witness "$static_rank1_metadata_diet" "$line" --count 1 --policy crlf \
-        || { echo "FAIL: wrapped rank1 MD witness must run once: $line" >&2; exit 1; }
-done
+    'token UnsizedOfUnsizedType=System.Int32[*][*]' 'field Sized=System.Int32[*];optional=' \
+    'local EchoSized/0=System.Int32[*]/True' 'property IndexedUnsized=System.Int32[*](System.Int32[*])' \
+    'method get_IndexedUnsized=System.Int32[*](System.Int32[*])' 'token MethodSpecType=System.Int32[*]' \
+    'local EchoUnsized/0=System.Int32[*]/True' || exit 1
 
 # Direct entrypoint calls keep overload resolution independent of reflection roots.
 md_overload_root="artifacts/arraycore-md-overload"
@@ -1377,14 +1277,10 @@ gate_capture_ok "${md_overload_clr_before%.stdout}" run_bounded dotnet exec \
     --runtimeconfig "$static_rank1_root/generator/Generate.runtimeconfig.json" "$md_overload_app" before-md-overload
 gate_output compare "$md_overload_prefix" "$md_overload_before" --policy crlf
 gate_output compare "$md_overload_prefix" "$md_overload_clr_before" --policy crlf
-for line in '== array overload baseline ==' '10' 'array overload baseline end' \
-    '== rank1 MD overload resolution ==' 'rank1 MD overload resolution end' \
-    'explicit-zero' '20' 'unsized' '21' 'nested' '22' 'generic-argument' '23' \
-    'byref' '24' 'MD-first vector' '26' \
-    'cross-assembly generic-owner' '40' 'cross-assembly generic-method' '42'; do
-    gate_output byte-witness "$md_overload_native" "$line" --count 1 --policy crlf \
-        || { echo "FAIL: MD overload witness must run once: $line" >&2; exit 1; }
-done
+gate_output byte-witness "$md_overload_native" --policy crlf '== array overload baseline ==' '10' \
+    'array overload baseline end' '== rank1 MD overload resolution ==' 'rank1 MD overload resolution end' \
+    'explicit-zero' '20' 'unsized' '21' 'nested' '22' 'generic-argument' '23' 'byref' '24' 'MD-first vector' \
+    '26' 'cross-assembly generic-owner' '40' 'cross-assembly generic-method' '42' || exit 1
 
 # An is-test keeps a comparer shell without making its static fields callable.
 comparer_type_root="artifacts/arraycore-comparer-type-only"
@@ -1398,10 +1294,7 @@ gate_capture_ok "${comparer_type_native%.stdout}" run_bounded "./$comparer_type_
 comparer_type_oracle="$comparer_type_root/comparer_type_oracle.stdout"
 gate_capture_ok "${comparer_type_oracle%.stdout}" run_bounded dotnet "$comparer_type_app"
 gate_output compare "$comparer_type_native" "$comparer_type_oracle"
-for line in 'opaque-comparer/is-null:False' 'opaque-comparer/is-string:False' \
-    'opaque comparer type checks end'; do
-    gate_output byte-witness "$comparer_type_native" "$line" --count 1 --policy crlf \
-        || { echo "FAIL: comparer type-only witness must run once: $line" >&2; exit 1; }
-done
+gate_output byte-witness "$comparer_type_native" --policy crlf 'opaque-comparer/is-null:False' \
+    'opaque-comparer/is-string:False' 'opaque comparer type checks end' || exit 1
 
 (md_readonly_byrefs_gate native)

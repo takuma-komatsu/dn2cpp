@@ -19,26 +19,16 @@ gate_capture_ok "$loop_root/before-oracle" run_bounded dotnet "$loop_app" before
 gate_output compare "$loop_root/prefix.stdout" "$loop_root/before-oracle.stdout"
 gate_capture_ok "$loop_root/before-native" run_bounded "./$loop_root/gen/ArraySearchLoopsOnly$EXE_EXT" before-array-search-additions
 gate_output compare "$loop_root/prefix.stdout" "$loop_root/before-native.stdout"
-for line in '== array search loop provenance ==' \
-        'loop-local=0:1:1' 'loop-argument=0:1:1' 'loop-type=0' \
-        'loop-type-unwrapped=0:1' 'loop-unsearched-leaf=0' \
-        'array search loop provenance end' \
-        '== array search deep types and late signatures ==' \
-        'deep-acyclic-type=0:1:True' 'late-signature-lookup=0:1' \
-        'array search deep types and late signatures end' \
-        '== array search shared callsite provenance ==' \
-        'shared-callsite=0:0:1:1' \
-        'array search shared callsite provenance end' \
-        '== array search interface provenance ==' \
-        'interface-arraylist=0:1' 'contravariant-array-search=0:1' \
-        'array search interface provenance end' \
-        '== array search shared read writes ==' \
-        'shared-read-write-first=Int32:0:1:True' \
-        'shared-read-write-second=String:0:1:True' \
-        'array search shared read writes end'; do
-    gate_output byte-witness "$loop_root/native.stdout" "$line" --count any --policy crlf \
-        || { echo "FAIL: array loop witness missing: $line" >&2; exit 1; }
-done
+gate_output byte-witness "$loop_root/native.stdout" --count any --policy crlf \
+    '== array search loop provenance ==' 'loop-local=0:1:1' 'loop-argument=0:1:1' 'loop-type=0' \
+    'loop-type-unwrapped=0:1' 'loop-unsearched-leaf=0' 'array search loop provenance end' \
+    '== array search deep types and late signatures ==' 'deep-acyclic-type=0:1:True' \
+    'late-signature-lookup=0:1' 'array search deep types and late signatures end' \
+    '== array search shared callsite provenance ==' 'shared-callsite=0:0:1:1' \
+    'array search shared callsite provenance end' '== array search interface provenance ==' \
+    'interface-arraylist=0:1' 'contravariant-array-search=0:1' 'array search interface provenance end' \
+    '== array search shared read writes ==' 'shared-read-write-first=Int32:0:1:True' \
+    'shared-read-write-second=String:0:1:True' 'array search shared read writes end' || exit 1
 for name in LoopFirstMatch LoopSecondMatch LoopTypeMatch DeepTypeMatch LateLookupMatch \
         SharedCallsiteFirstMatch SharedCallsiteSecondMatch \
         InterfaceListMatch ContravariantSearchMatch SharedReadWriteMatch; do

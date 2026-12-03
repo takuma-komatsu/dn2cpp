@@ -82,18 +82,12 @@ gate_extra_asserts() {
 
     prefix="$out/assert-prefix-3.stdout"
 
-    gate_output select "$native" "$prefix" --before '== ThreadPool callback fields ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== ThreadPool callback fields ==' \
-        'pool plain param=callBack' \
-        'pool generic param=callBack' \
-        'pool unsafe generic param=callBack' \
-        'pool item param=callBack' \
-        'pool fields GC type=ArgumentNullException' \
-        'ThreadPool callback fields end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: ThreadPoolQueue validation witness missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$prefix" --before '== ThreadPool callback fields ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== ThreadPool callback fields ==' \
+        'pool plain param=callBack' 'pool generic param=callBack' 'pool unsafe generic param=callBack' \
+        'pool item param=callBack' 'pool fields GC type=ArgumentNullException' \
+        'ThreadPool callback fields end' || exit 1
     gate_output witness "$native" 'task result from entry thread: 7' --policy crlf
 }
 

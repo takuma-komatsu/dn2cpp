@@ -86,14 +86,11 @@ local covariant_body line
 local native_file="$hp_out/hotpath-check.stdout"
 gate_capture_ok "$hp_out/hotpath-check" run_bounded "$hp_out/HotPath$EXE_EXT"
 DN2CPP_BEFORE_COVARIANT_STORES=1 gate_capture_ok "$hp_out/covariant-before.dotnet" run_bounded dotnet "$_CG_APP"
-gate_output select "$native_file" "$hp_out/covariant-prefix.stdout" --before '== unchecked covariant reference stores ==' --policy crlf
-gate_output compare "$hp_out/covariant-prefix.stdout" "$hp_out/covariant-before.dotnet.stdout"
-for line in '== unchecked covariant reference stores ==' \
+gate_output select "$native_file" "$hp_out/covariant-prefix.stdout" --before '== unchecked covariant reference stores ==' --policy crlf \
+    --compare-exact "$hp_out/covariant-before.dotnet.stdout"
+gate_output witness "$native_file" --count any --policy crlf '== unchecked covariant reference stores ==' \
     'unchecked rejected=ArrayTypeMismatchException/80131503' 'unchecked retained=True' \
-    'unchecked compatible=True' 'unchecked null=True' 'unchecked covariant reference stores end'; do
-    gate_output witness "$native_file" "$line" --count any --policy crlf \
-        || { echo "FAIL: unchecked covariant store witness missing: $line" >&2; return 1; }
-done
+    'unchecked compatible=True' 'unchecked null=True' 'unchecked covariant reference stores end' || return 1
 covariant_body="$(hot_bodies 'HotPathBoundsSubset.Program::StoreCovariantUnchecked')"
 grep -Fq 'dn2cpp_stelem_ref_unchecked(' <<< "$covariant_body" \
     || { echo 'FAIL: unchecked reference store lost its runtime type check' >&2; return 1; }
@@ -106,16 +103,12 @@ echo "== [HotPath] TU placement asserts =="
 local address_body
 DN2CPP_BEFORE_VECTOR_ADDRESS=1 gate_capture_ok "$hp_out/address-before.dotnet" run_bounded dotnet "$_CG_APP"
 DN2CPP_BEFORE_VECTOR_ADDRESS=1 gate_capture_ok "$hp_out/address-before.native" run_bounded "$hp_out/HotPath$EXE_EXT"
-gate_output select "$native_file" "$hp_out/address-prefix.stdout" --before '== unchecked writable vector addresses ==' --policy crlf
-gate_output compare "$hp_out/address-prefix.stdout" "$hp_out/address-before.dotnet.stdout"
+gate_output select "$native_file" "$hp_out/address-prefix.stdout" --before '== unchecked writable vector addresses ==' --policy crlf \
+    --compare-exact "$hp_out/address-before.dotnet.stdout"
 gate_output compare "$hp_out/address-prefix.stdout" "$hp_out/address-before.native.stdout"
-for line in '== unchecked writable vector addresses ==' \
-    'unchecked address rejected=ArrayTypeMismatchException/80131503' \
-    'unchecked address retained=True' 'unchecked address exact=True' \
-    'unchecked writable vector addresses end'; do
-    gate_output witness "$native_file" "$line" --count 1 --policy crlf \
-        || { echo "FAIL: unchecked address witness missing or repeated: $line" >&2; return 1; }
-done
+gate_output witness "$native_file" --policy crlf '== unchecked writable vector addresses ==' \
+    'unchecked address rejected=ArrayTypeMismatchException/80131503' 'unchecked address retained=True' \
+    'unchecked address exact=True' 'unchecked writable vector addresses end' || return 1
 address_body=$(hot_bodies 'HotPathBoundsSubset.Program::AddressCovariantUnchecked')
 grep -Fq 'dn2cpp_sz_require_address_element(' <<< "$address_body" \
     || { echo 'FAIL: unchecked address lost its element check' >&2; return 1; }
@@ -143,10 +136,8 @@ done
 readonly_bodies="$(hot_bodies 'HotPathNoAllocSubset.Program::ReadReference')"
 [ "$(grep -Fc 'dn2cpp_byref_load_ref(' <<<"$readonly_bodies")" = 2 ] \
     || { echo 'FAIL: NoAlloc reference and generic readers lost their managed load helper' >&2; return 1; }
-for line in '== NoAlloc readonly reference reads ==' 'NoAlloc readonly reference reads end'; do
-    gate_output witness "$native_file" "$line" --count 1 --policy crlf \
-        || { echo "FAIL: NoAlloc readonly witness missing or repeated: $line" >&2; return 1; }
-done
+gate_output witness "$native_file" --policy crlf '== NoAlloc readonly reference reads ==' \
+    'NoAlloc readonly reference reads end' || return 1
 gate_output select "$native_file" "$hp_out/readonly-prefix.stdout" --before '== NoAlloc readonly reference reads ==' --policy crlf
 DN2CPP_BEFORE_READONLY_BYREF=1 gate_capture_ok "$hp_out/readonly-before.native" run_bounded "./$hp_out/HotPath$EXE_EXT"
 DN2CPP_BEFORE_READONLY_BYREF=1 gate_capture_ok "$hp_out/readonly-before.dotnet" run_bounded dotnet "$_CG_APP"
@@ -164,8 +155,8 @@ gate_output witness "$native_file" '== NoAlloc reflection reads ==' --count any 
 gate_output witness "$native_file" 'NoAlloc reflection reads end' --count any --policy crlf \
     || { echo "FAIL: NoAlloc metadata section did not finish" >&2; exit 1; }
 DN2CPP_BEFORE_REFLECTION_NOALLOC=1 gate_capture_ok "$hp_out/reflection-noalloc-before.native" run_bounded "./$hp_out/HotPath$EXE_EXT"
-gate_output select "$native_file" "$hp_out/reflection-noalloc-prefix.stdout" --before '== NoAlloc reflection reads ==' --policy crlf
-gate_output compare "$hp_out/reflection-noalloc-prefix.stdout" "$hp_out/reflection-noalloc-before.native.stdout"
+gate_output select "$native_file" "$hp_out/reflection-noalloc-prefix.stdout" --before '== NoAlloc reflection reads ==' --policy crlf \
+    --compare-exact "$hp_out/reflection-noalloc-before.native.stdout"
 
 if grep -q "rgctx" "$hot"; then
     echo "FAIL: rgctx machinery in generated_hot.cpp — a marked generic body was shared instead of monomorphized" >&2

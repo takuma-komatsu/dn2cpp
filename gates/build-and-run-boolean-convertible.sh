@@ -19,22 +19,18 @@ gate_extra_asserts() {
     gate_capture_ok "$out/assert-native-1" run_bounded "$out/BooleanConvertibleOnly$EXE_EXT"
     native="$out/assert-native-1.stdout"
 
-    for line in '== constrained Boolean conversion ==' \
-        'constrained boolean=False/True' \
-        'constrained boolean siblings=False/True/False/True' \
+    gate_output witness "$native" --count any --policy crlf '== constrained Boolean conversion ==' \
+        'constrained boolean=False/True' 'constrained boolean siblings=False/True/False/True' \
         'constrained boolean reference=False/True/False/True' \
         'constrained boolean scalar-context=Int32/False/Int32/True/Shade/False/Shade/True' \
         'constrained boolean reference-context=String/False/String/True/Object/False/Object/True' \
-        'constrained Boolean conversion end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: constrained Boolean witness missing: $line" >&2; exit 1; }
-    done
+        'constrained Boolean conversion end' || exit 1
     gate_capture_ok "$out/assert-before-2" run_bounded dotnet "$_CG_APP" before-boolean-receivers
     before="$out/assert-before-2.stdout"
 
     prefix="$out/boolean-prefix.stdout"
-    gate_output select "$native" "$prefix" --before '== constrained Boolean conversion ==' --policy crlf
-    gate_output compare "$prefix" "$before"
+    gate_output select "$native" "$prefix" --before '== constrained Boolean conversion ==' --policy crlf \
+        --compare-exact "$before"
     if [ "$boolean_sharing" = --shared-generics ]; then
         for canonical in CnInt32 CnRef; do
             body=$(awk -v owner="// ConstrainedObjectInterfaceSubset.BooleanReceiverContext_\$$canonical::Convert" \

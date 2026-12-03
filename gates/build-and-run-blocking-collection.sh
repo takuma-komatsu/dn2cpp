@@ -30,49 +30,38 @@ gate_extra_asserts() {
 
     prefix="$out/assert-prefix-8.stdout"
 
-    gate_output select "$native" "$prefix" --before '== dispose checks ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== dispose checks ==' \
-        'dispose checks end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: BlockingCollectionSubset lifecycle witness missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$prefix" --before '== dispose checks ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== dispose checks ==' 'dispose checks end' || exit 1
     gate_capture_ok "$out/assert-before-3" run_bounded dotnet "$_CG_APP" before-collection-validation
     before="$out/assert-before-3.stdout"
 
     prefix="$out/assert-prefix-9.stdout"
 
-    gate_output select "$native" "$prefix" --before '== argument checks ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== argument checks ==' \
-        'argument checks end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: BlockingCollectionSubset validation witness missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$prefix" --before '== argument checks ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== argument checks ==' 'argument checks end' || exit 1
     gate_capture_ok "$out/assert-before-4" run_bounded dotnet "$_CG_APP" before-closed-nested-names
     before="$out/assert-before-4.stdout"
 
     prefix="$out/assert-prefix-10.stdout"
 
-    gate_output select "$native" "$prefix" --before '== closed nested reflection names ==' --policy crlf
-    gate_output compare "$prefix" "$before"
+    gate_output select "$native" "$prefix" --before '== closed nested reflection names ==' --policy crlf \
+        --compare-exact "$before"
     gate_capture_ok "$out/assert-before-5" run_bounded "./$out/BlockingCollectionSubset" before-closed-nested-names
     before="$out/assert-before-5.stdout"
     gate_output compare "$prefix" "$before"
-    for line in '== closed nested reflection names ==' \
-        'global Name=Program' 'global Namespace=<null>' \
-        'plain Namespace=NestedTypeNameProbe' \
-        'outer-reference Name=Outer`1' 'outer-value Name=Outer`1' \
-        'nested-definition Name=Node' 'nested-definition Namespace=NestedTypeNameProbe' \
-        'nested-reference Name=Node' 'nested-reference Namespace=NestedTypeNameProbe' \
-        'nested-value Name=Node' 'nested-value Namespace=NestedTypeNameProbe' \
-        'nested-generic Name=Inner`1' 'nested-generic-value Name=Inner`1' \
-        'nested-deep Name=Leaf`1' 'nested-array-arguments Name=Inner`1' \
+    gate_output witness "$native" --count any --policy crlf '== closed nested reflection names ==' \
+        'global Name=Program' 'global Namespace=<null>' 'plain Namespace=NestedTypeNameProbe' \
+        'outer-reference Name=Outer`1' 'outer-value Name=Outer`1' 'nested-definition Name=Node' \
+        'nested-definition Namespace=NestedTypeNameProbe' 'nested-reference Name=Node' \
+        'nested-reference Namespace=NestedTypeNameProbe' 'nested-value Name=Node' \
+        'nested-value Namespace=NestedTypeNameProbe' 'nested-generic Name=Inner`1' \
+        'nested-generic-value Name=Inner`1' 'nested-deep Name=Leaf`1' 'nested-array-arguments Name=Inner`1' \
         'nested-array Name=Node[]' 'nested-array Namespace=NestedTypeNameProbe' \
         'nested-jagged-array Name=Node[][]' 'nested-jagged-array Namespace=NestedTypeNameProbe' \
         'nested-rank2-array Name=Node[,]' 'nested-rank2-array Namespace=NestedTypeNameProbe' \
-        'nested-user-array-arguments Name=Inner`1' \
-        'plain disposed type=ObjectDisposedException' \
+        'nested-user-array-arguments Name=Inner`1' 'plain disposed type=ObjectDisposedException' \
         'outer-reference disposed type=ObjectDisposedException' \
         'nested-reference disposed type=ObjectDisposedException' \
         'nested-value disposed type=ObjectDisposedException' \
@@ -84,22 +73,17 @@ gate_extra_asserts() {
         'nested-jagged-array disposed type=ObjectDisposedException' \
         'nested-rank2-array disposed type=ObjectDisposedException' \
         'nested-user-array-arguments disposed type=ObjectDisposedException' \
-        'closed nested reflection names end' \
-        '== array assembly ownership ==' 'array assembly ownership end' \
+        'closed nested reflection names end' '== array assembly ownership ==' 'array assembly ownership end' \
         'plain-array assembly roundtrip=True' 'plain-array assembly explicit=True' \
         'plain-array assembly throwing=True' 'plain-array assembly ignore-case=True' \
-        'plain-array member module=True' \
-        'plain-jagged-array assembly roundtrip=True' 'plain-jagged-array assembly explicit=True' \
-        'plain-jagged-array assembly throwing=True' 'plain-jagged-array assembly ignore-case=True' \
-        'plain-jagged-array member module=True' \
+        'plain-array member module=True' 'plain-jagged-array assembly roundtrip=True' \
+        'plain-jagged-array assembly explicit=True' 'plain-jagged-array assembly throwing=True' \
+        'plain-jagged-array assembly ignore-case=True' 'plain-jagged-array member module=True' \
         'plain-rank2-array assembly roundtrip=True' 'plain-rank2-array assembly explicit=True' \
         'plain-rank2-array assembly throwing=True' 'plain-rank2-array assembly ignore-case=True' \
-        'plain-rank2-array member module=True' \
-        'closed-generic assembly roundtrip=True' 'closed-generic assembly explicit=True' \
-        'closed-generic assembly throwing=True' 'closed-generic member module=True'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: closed nested reflection name witness missing: $line" >&2; exit 1; }
-    done
+        'plain-rank2-array member module=True' 'closed-generic assembly roundtrip=True' \
+        'closed-generic assembly explicit=True' 'closed-generic assembly throwing=True' \
+        'closed-generic member module=True' || exit 1
     local fixture="$out/message-only" expected actual
     invoke_cli "$message_app" -r "$_CG_CORELIB" -r "$(dirname "$_CG_CORELIB")/System.Collections.Concurrent.dll" -o "$fixture"
     compile_console "$fixture" BlockingDisposalMessage

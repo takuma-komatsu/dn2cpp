@@ -42,20 +42,13 @@ gate_extra_asserts() {
 
     prefix="$out/assert-prefix-3.stdout"
 
-    gate_output select "$native" "$prefix" --before '== Cancellation delay fields ==' --policy crlf
-    gate_output compare "$prefix" "$before"
-    for line in '== Cancellation delay fields ==' \
-        'cts int:-2 param=millisecondsDelay' \
-        'cts span:9223372036854775807 param=delay' \
-        'cts null int:-2 type=NullReferenceException' \
-        'cts state int:0:-2 param=millisecondsDelay' \
-        'cts state int:0:-1 type=ObjectDisposedException' \
-        'cts state int:1:-1 success=armed' \
-        'cancellation delay fields GC actual=null' \
-        'Cancellation delay fields end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: CancellationRegister validation witness missing: $line" >&2; exit 1; }
-    done
+    gate_output select "$native" "$prefix" --before '== Cancellation delay fields ==' --policy crlf \
+        --compare-exact "$before"
+    gate_output witness "$native" --count any --policy crlf '== Cancellation delay fields ==' \
+        'cts int:-2 param=millisecondsDelay' 'cts span:9223372036854775807 param=delay' \
+        'cts null int:-2 type=NullReferenceException' 'cts state int:0:-2 param=millisecondsDelay' \
+        'cts state int:0:-1 type=ObjectDisposedException' 'cts state int:1:-1 success=armed' \
+        'cancellation delay fields GC actual=null' 'Cancellation delay fields end' || exit 1
     gate_capture_ok "$out/token-identity-before" run_bounded dotnet "$_CG_APP" before-token-identity
     gate_output select "$out/native.stdout" "$out/token-identity-prefix.stdout" \
         --before '== Cancellation identity and delegate faults ==' --policy crlf

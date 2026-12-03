@@ -206,8 +206,8 @@ fi
 before_dir=$(mktemp -d "${TMPDIR:-/tmp}/dn2cpp_filereal_before.XXXXXX")
 DN2CPP_BEFORE_IO_VALIDATION=1 gate_capture_ok "$out/before-io" run_bounded dotnet "$app" "$before_dir"
 rm -rf "$before_dir"
-gate_output select "$out/native.stdout" "$out/io-prefix.stdout" --before '== io missing paths ==' --policy crlf
-gate_output compare "$out/io-prefix.stdout" "$out/before-io.stdout"
+gate_output select "$out/native.stdout" "$out/io-prefix.stdout" --before '== io missing paths ==' --policy crlf \
+    --compare-exact "$out/before-io.stdout"
 
 
 echo "== 5/7 Asserting the PAL symbol set =="

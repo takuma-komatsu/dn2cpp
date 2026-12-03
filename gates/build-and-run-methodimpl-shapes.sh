@@ -20,25 +20,19 @@ gate_extra_asserts() {
     gate_capture_ok "$out/assert-native-1" run_bounded "$out/MethodImplShapesOnly$EXE_EXT"
     native="$out/assert-native-1.stdout"
 
-    for line in '== ordinary MethodImpl definition shapes ==' \
-        'methodimpl-interface-object=X/object/X/object' \
-        'methodimpl-interface-string=X/object' \
-        'methodimpl-single-default=default-X/single-object' \
-        'methodimpl-single-string=default-X/single-object' \
+    gate_output witness "$native" --count any --policy crlf '== ordinary MethodImpl definition shapes ==' \
+        'methodimpl-interface-object=X/object/X/object' 'methodimpl-interface-string=X/object' \
+        'methodimpl-single-default=default-X/single-object' 'methodimpl-single-string=default-X/single-object' \
         'methodimpl-derived-default=derived-X/derived-object' \
         'methodimpl-projected-object=projected-default-A/projected-B' \
         'methodimpl-projected-string=projected-default-A/projected-B' \
         'methodimpl-static-object=static-X/static-object/static-X' \
-        'methodimpl-static-string=static-X/static-object' \
-        'ordinary MethodImpl definition shapes end'; do
-        gate_output witness "$native" "$line" --count any --policy crlf \
-            || { echo "FAIL: MethodImpl definition witness missing: $line" >&2; exit 1; }
-    done
+        'methodimpl-static-string=static-X/static-object' 'ordinary MethodImpl definition shapes end' || exit 1
 
     gate_capture_ok "$out/static-groups-before" run_bounded "$out/MethodImplShapesOnly$EXE_EXT" before-static-method-groups
     gate_output select "$native" "$out/static-groups-prefix.stdout" \
-        --before '== constrained static method groups ==' --policy crlf
-    gate_output compare "$out/static-groups-prefix.stdout" "$out/static-groups-before.stdout"
+        --before '== constrained static method groups ==' --policy crlf \
+        --compare-exact "$out/static-groups-before.stdout"
     gate_output byte-witness "$native" 'first:RefFirst.SA' 'second:RefSecond.SA' \
         'value:ValueImpl.SA' --count 1 --policy crlf
 }
