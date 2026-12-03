@@ -8764,6 +8764,8 @@ Dn2CppDecimal dn2cpp_decimal_min_magnitude(Dn2CppDecimal x, Dn2CppDecimal y);
 // Conversions out (explicit casts). The integer forms truncate toward zero.
 double  dn2cpp_decimal_to_double(Dn2CppDecimal a);
 float   dn2cpp_decimal_to_float(Dn2CppDecimal a);
+uint16_t dn2cpp_decimal_to_half_bits(Dn2CppDecimal a);
+uint16_t dn2cpp_decimal_to_bfloat16_bits(Dn2CppDecimal a);
 int64_t dn2cpp_decimal_to_i8(Dn2CppDecimal a);
 uint64_t dn2cpp_decimal_to_u8(Dn2CppDecimal a);
 

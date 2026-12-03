@@ -185,6 +185,16 @@ internal static class Program
                         nullOut = "NullReferenceException";
                     }
                     Console.WriteLine($"bfloat16 saturating={(float)rounded} source={converted}/{(float)output} null={nullOut}");
+
+                    static ushort HalfBits(decimal value) => BitConverter.HalfToUInt16Bits((Half)value);
+                    decimal negativeZero = new decimal(0, 0, 0, true, 1);
+                    Console.WriteLine($"decimal half subnormal={HalfBits(0.0000000298023223876953125000m):X4}/{HalfBits(0.0000000298023223876953125001m):X4}"
+                        + $" overflow={HalfBits(65519.999999999999999999999999m):X4}/{HalfBits(65520m):X4} negative-zero={HalfBits(negativeZero):X4}");
+                    BFloat16 aboveMidpoint = (BFloat16)1.0039062500000000000000000001m;
+                    Console.WriteLine($"decimal bfloat16 above-midpoint={BitConverter.BFloat16ToUInt16Bits(aboveMidpoint):X4}");
+                    BFloat16 saturating = BFloat16.CreateSaturating(7);
+                    BFloat16 truncating = BFloat16.CreateTruncating(7);
+                    Console.WriteLine($"bfloat16 int saturating={BitConverter.BFloat16ToUInt16Bits(saturating):X4} truncating={BitConverter.BFloat16ToUInt16Bits(truncating):X4}");
                 }
             }
         }
