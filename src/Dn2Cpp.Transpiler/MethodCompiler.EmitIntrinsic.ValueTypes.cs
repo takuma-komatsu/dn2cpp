@@ -574,6 +574,28 @@ internal sealed partial class MethodCompiler
             return true;
         }
 
+        if (name is "VarHalfFromDec" or "VarBFloat16FromDec"
+            && sig.Header.RawValue == 0 && sig.GenericParameterCount == 0
+            && ps is [{ Kind: TypeKind.ByRef, Element: { Kind: TypeKind.Class, Class: {
+                FullName: "System.Decimal", Module.AssemblyName: "System.Private.CoreLib" } source } }]
+            && sig.ReturnType is { Kind: TypeKind.Class, Class: { IsValueType: true } target }
+            && target.Module == source.Module
+            && target.FullName == (name == "VarHalfFromDec" ? "System.Half" : "System.Numerics.BFloat16"))
+        {
+            // A foreign type named System.Decimal can still take the CoreLib decimal by reference.
+            var declaring = _callSiteToken == 0
+                ? (Method.DeclaringClass.Module, Method.DeclaringClass.Handle)
+                : Comp.DeclaringDefinitionOf(Module, SRME.EntityHandle(_callSiteToken));
+            if (declaring is not { } owner || owner.Module != source.Module || owner.Handle != source.Handle)
+                return false;
+            string helper = name == "VarHalfFromDec" ? "dn2cpp_decimal_to_half_bits" : "dn2cpp_decimal_to_bfloat16_bits";
+            string value = Cast(Pop(), "const Dn2CppDecimal*");
+            NoteBuiltStructLayout(sig.ReturnType);
+            string resultType = CppTypes.Of(sig.ReturnType);
+            Push(StackKind.Struct, resultType, $"{resultType}{{ {helper}(*dn2cpp_null_check({value})) }}");
+            return true;
+        }
+
         // Decimal.TryFormat(Span<char/byte> dest, out int charsWritten, ReadOnlySpan<char>
         // format, IFormatProvider): render into the destination span (fits -> copy + count
         // + true; too short -> false). An empty/default format takes the "G" round-trip

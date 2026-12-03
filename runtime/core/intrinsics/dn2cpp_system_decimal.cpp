@@ -611,6 +611,46 @@ static double dec_to_fp(Dn2CppDecimal a, bool single)
 }
 double dn2cpp_decimal_to_double(Dn2CppDecimal a) { return dec_to_fp(a, false); }
 float dn2cpp_decimal_to_float(Dn2CppDecimal a) { return (float)dec_to_fp(a, true); }
+
+static uint16_t dec_to_fp16_bits(Dn2CppDecimal a, int fractionBits, int exponentBias)
+{
+    uint16_t sign = (uint16_t)(a.sign() << 15);
+    dec_u128 numerator = dec_mant(a);
+    if (numerator == 0)
+        return sign;
+
+    int scale = a.scale();
+    dec_u128 denominator = dec_pow5(scale) << scale;
+    int exponent = 0;
+    while (numerator >= (denominator << 1))
+    {
+        denominator <<= 1;
+        ++exponent;
+    }
+    if (exponent > exponentBias)
+        return (uint16_t)(sign | ((2 * exponentBias + 1) << fractionBits));
+
+    // Stop at the minimum normal exponent so subnormals use their fixed spacing.
+    while (numerator < denominator && exponent > 1 - exponentBias)
+    {
+        numerator <<= 1;
+        --exponent;
+    }
+    // Both normalized operands fit in 96 bits, leaving room for the fraction bits.
+    numerator <<= fractionBits;
+    uint32_t significand = (uint32_t)(numerator / denominator);
+    dec_u128 twiceRemainder = (numerator - denominator * significand) << 1;
+    if (twiceRemainder > denominator || (twiceRemainder == denominator && (significand & 1u)))
+        ++significand;
+
+    // The significand includes the implicit bit. Adding it carries across the
+    // subnormal/normal boundary and rounds the largest finite magnitude to infinity.
+    return (uint16_t)(sign | (((exponent + exponentBias - 1) << fractionBits) + significand));
+}
+
+uint16_t dn2cpp_decimal_to_half_bits(Dn2CppDecimal a) { return dec_to_fp16_bits(a, 10, 15); }
+uint16_t dn2cpp_decimal_to_bfloat16_bits(Dn2CppDecimal a) { return dec_to_fp16_bits(a, 7, 127); }
+
 int64_t dn2cpp_decimal_to_i8(Dn2CppDecimal a)
 {
     dec_u128 m = dec_mant(a);
