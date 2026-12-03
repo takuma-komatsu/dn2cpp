@@ -44,7 +44,8 @@ void dn2cpp_dm_shutdown_callback();
 //   - dn2cpp_dm_sync_ctx() (DEFINED BY THE GENERATED EPILOGUE, declared here so
 //     any body TU can reference it) lazily creates the singleton, installs it
 //     as the creating thread's SynchronizationContext.Current, and returns it.
-//     The first caller is the frame pump below, on the engine main thread.
+//     The first caller is the module entry, on the engine main thread, so
+//     Current is set before any script callback runs.
 //   - the pump registered here runs once per frame after dn2cpp_sched_pump():
 //     it ensures the singleton exists and drains its queue by running the
 //     transpiled ExecutePendingContinuations — the missing half of

@@ -26,6 +26,8 @@ public partial class ParityNode : Node2D
     public override void _EnterTree()
     {
         GD.Print("DN2CPP_DM_ENTER_TREE");
+        // Scripts run before frame 1 and capture the context here.
+        GD.Print($"DN2CPP_DM_ETSYNC ctx={System.Threading.SynchronizationContext.Current is not null}");
     }
 
     public override void _Ready()
