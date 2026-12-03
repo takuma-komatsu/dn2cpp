@@ -761,6 +761,12 @@ internal sealed partial class MethodCompiler : IEvalStack
         CoreIntrinsics.ValidateVectorAsCallable(_method);
         if (CoreIntrinsics.BrInvariantCompareInfoInitializer.Matches(_method))
             return CompileInvariantCompareInfoInitializer();
+        if (CoreIntrinsics.BrStringComparerCultureGetter.Matches(_method))
+        {
+            var ordinal = CoreIntrinsics.OrdinalStringComparerGetter(_method.DeclaringClass);
+            Emit($"return {DirectCallSym(ordinal)}();");
+            return RenderWrapperBody("StringComparer.Ordinal");
+        }
         if (CoreIntrinsics.BrDecimal128Significand.Matches(_method))
             return CompileDecimal128Significand();
         if (CoreIntrinsics.BrStringRawByteReference.Matches(_method))
@@ -1390,6 +1396,7 @@ internal sealed partial class MethodCompiler : IEvalStack
         CoreIntrinsics.ValidateThreadingPrivate(_method);
         CoreIntrinsics.ValidateUnsupportedAlignedDefault(_method);
         if (CoreIntrinsics.BrUnsupportedAlignedDefault.Matches(_method)) return Compile();
+        if (CoreIntrinsics.BrStringComparerCultureGetter.Matches(_method)) return Compile();
         if (CoreIntrinsics.BrDelegateCallable.Matches(_method)) return CompileDelegateCallableBody();
         if (CoreIntrinsics.BrArrayNativeLength.Matches(_method))
             return CompileArrayNativeLengthBody();

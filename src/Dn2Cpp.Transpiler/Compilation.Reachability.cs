@@ -160,6 +160,7 @@ internal sealed partial class Compilation
         }
         if (CoreIntrinsics.BrDelegateClone.Matches(m.DeclaringClass.FullName, m.Name)
             || CoreIntrinsics.BrInvariantCompareInfoInitializer.Matches(m)
+            || CoreIntrinsics.BrStringComparerCultureGetter.Matches(m)
             || CoreIntrinsics.BrPrimitiveBigMul.Matches(m)
             || CoreIntrinsics.BrDecimal128Significand.Matches(m)
             || CoreIntrinsics.BrNativeIntegerEndian.Matches(m)
@@ -190,6 +191,8 @@ internal sealed partial class Compilation
             {
                 _predTrace.TryAdd(m, _currentScan);
                 m.EnsureSignature();
+                if (CoreIntrinsics.BrStringComparerCultureGetter.Matches(m))
+                    Reach(CoreIntrinsics.OrdinalStringComparerGetter(m.DeclaringClass));
                 if (CoreIntrinsics.BrAttributeArguments.Matches(m))
                     ReachAttributeArgumentMethods(m);
                 if (CoreIntrinsics.BrUnsupportedAlignedDefault.Matches(m)
@@ -3298,20 +3301,6 @@ internal sealed partial class Compilation
         m.Name == "get_Default"
         && m.DeclaringClass.GenericArity == 1
         && GenericDefFullName(m.DeclaringClass) == "System.Collections.Generic.Comparer";
-
-    /// <summary>True if the call target is a culture-sensitive <c>StringComparer</c>
-    /// factory getter (<c>CurrentCulture</c>/<c>InvariantCulture</c>). Its real getter
-    /// allocates a <c>CultureAwareComparer</c> wrapping a <c>CompareInfo</c> (ICU); we
-    /// intercept it to an ordinal <c>GenericComparer&lt;string&gt;</c> instead — dn2cpp
-    /// has no culture support, so string ordering is ordinal (matching the
-    /// <c>Comparer&lt;string&gt;.Default</c> / <c>string.CompareTo</c> lowering). This is
-    /// what makes the real <c>System.Linq</c> <c>OrderBy</c>-over-<c>string</c> path
-    /// transpilable: its <c>EnumerableSorter</c> substitutes <c>StringComparer.CurrentCulture</c>
-    /// for <c>Comparer&lt;string&gt;.Default</c>, and cutting it here keeps the whole
-    /// <c>CompareInfo</c>/<c>GlobalizationMode</c>/ICU subtree unreachable.</summary>
-    internal bool IsStringComparerCultureGetter(MethodInfo m) =>
-        m.DeclaringClass.FullName == "System.StringComparer"
-        && m.Name is "get_CurrentCulture" or "get_InvariantCulture";
 
     /// <summary>True if the handle is a <c>System.Activator.CreateInstance&lt;T&gt;()</c>
     /// MethodSpec — the generic factory lowered inline to <c>new T()</c>.</summary>
@@ -6548,20 +6537,6 @@ internal sealed partial class Compilation
                             if (ParameterlessCtor(gc) is { } gctor)
                                 Reach(gctor);
                             ReachAllocatedType(gc);
-                            constrained = null;
-                            continue;
-                        }
-                        // StringComparer.CurrentCulture/InvariantCulture -> an ordinal
-                        // GenericComparer<string> (see IsStringComparerCultureGetter): reach
-                        // its ctor and allocate it exactly like Comparer<T>.Default, so the
-                        // real culture getter (CultureAwareComparer -> CompareInfo -> ICU) is
-                        // never a reachability edge.
-                        if (t is not null && IsStringComparerCultureGetter(t)
-                            && GenericComparerFor(TypeDesc.MakePrimitive(PrimitiveTypeCode.String)) is { } sgc)
-                        {
-                            if (ParameterlessCtor(sgc) is { } sgctor)
-                                Reach(sgctor);
-                            ReachAllocatedType(sgc);
                             constrained = null;
                             continue;
                         }

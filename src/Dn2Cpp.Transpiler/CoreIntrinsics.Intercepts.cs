@@ -315,6 +315,7 @@ internal enum InterceptEmitArm
     NativeIntegerEndianBody,
     NativeIntegerParseBody,
     InvariantCompareInfoInitializerBody,
+    OrdinalStringComparerGetterBody,
     StringRawByteReferenceBody,
     UnsupportedAlignedDefaultBody,
     /// <summary>A synthesized System.Enum instance ToString/GetTypeCode body —
@@ -4260,6 +4261,22 @@ internal static partial class CoreIntrinsics
         InterceptCutKind.BodyReplace, InterceptEmitArm.InvariantCompareInfoInitializerBody,
         typeGate: "System.Globalization.CompareInfo", extra: static m => IsInvariantCompareInfoInitializer(m));
 
+    // CoreLib's ordinal singleton supplies the StringComparer vtable and interface
+    // implementations without reaching a culture-aware comparer or ICU.
+    public static readonly MethodDefIntercept BrStringComparerCultureGetter = new(
+        InterceptCutKind.BodyReplace, InterceptEmitArm.OrdinalStringComparerGetterBody,
+        typeGate: "System.StringComparer", extra: static m =>
+            (m.Name is "get_CurrentCulture" or "get_InvariantCulture") && IsStringComparerGetter(m));
+
+    private static bool IsStringComparerGetter(MethodInfo m) =>
+        m.IsStatic && m.Module.AssemblyName == "System.Private.CoreLib"
+        && m.Rva != 0 && m.Signature.GenericParameterCount == 0
+        && m.Signature.ParameterTypes.Length == 0 && m.Signature.ReturnType.Class == m.DeclaringClass;
+
+    internal static MethodInfo OrdinalStringComparerGetter(ClassInfo owner) =>
+        owner.MethodsNamed("get_Ordinal")?.FirstOrDefault(IsStringComparerGetter)
+        ?? throw new NotSupportedException("The selected CoreLib must provide StringComparer.Ordinal.");
+
     /// <summary>CompareInfo instances use the synthetic invariant representation from
     /// CultureInfo.CompareInfo; deserialization preserves it without creating ICU state.</summary>
     public static readonly NameKeyedIntercept BrInvariantCompareInfoCallback = new(
@@ -4471,6 +4488,11 @@ internal static partial class CoreIntrinsics
             BrInvariantCompareInfoInitializer.TypeGate, BrInvariantCompareInfoInitializer.NameGate);
         if (BrInvariantCompareInfoInitializer.CutKind != InterceptCutKind.BodyReplace)
             throw new InvalidOperationException("Invariant CompareInfo initialization must retain a callable body");
+
+        CheckRow(nameof(BrStringComparerCultureGetter), 0, BrStringComparerCultureGetter.EmitArm,
+            BrStringComparerCultureGetter.TypeGate, BrStringComparerCultureGetter.NameGate);
+        if (BrStringComparerCultureGetter.CutKind != InterceptCutKind.BodyReplace)
+            throw new InvalidOperationException("StringComparer culture getters must retain callable bodies");
 
         CheckRow(nameof(BrPrimitiveBigMul), 0, BrPrimitiveBigMul.EmitArm,
             BrPrimitiveBigMul.TypeGate, BrPrimitiveBigMul.NameGate);

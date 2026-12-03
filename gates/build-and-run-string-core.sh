@@ -8,9 +8,9 @@
 # ReadOnlySpan<char>), the broad string method surface, building strings from
 # chars, and String.Create.
 # Also covers string.Join/Concat over a List<T> that arrives as a CALL RESULT or
-# a FIELD rather than a local (JoinCallResultSubset), and the
-# StringComparer.CurrentCulture -> ordinal interception
-# (OrdinalCultureComparerSubset).
+# a FIELD rather than a local (JoinCallResultSubset). OrdinalCultureComparerSubset
+# checks both culture getters through StringComparer and its generic and
+# nongeneric comparison and equality interfaces.
 # StringJoinSubset.RunSequences asserts string.Join and string.Concat over
 # IEnumerable<string>: the ArgumentNullException a null List, collection or bare
 # interface raises, Concat(object) formatting a collection argument as itself
@@ -397,7 +397,16 @@ gate_extra_asserts() {
         'rune-bad-count ArgumentOutOfRangeException:count' 'rune-bad-options ArgumentException:options'; do
         gate_output witness "$native" "$line" --count 1 --policy crlf || return 1
     done
-    gate_output witness "$native" 'String public API coverage end' --count 1 --policy crlf
+    gate_output witness "$native" 'String public API coverage end' --count 1 --policy crlf || return 1
+
+    # Ordinal ordering puts 'a' after 'B', and ordinal equality counts embedded NULs.
+    gate_capture_ok "$out/ordinal-comparer" run_bounded "./$out/StringCore$EXE_EXT" ordinal-comparer || return 1
+    local comparer
+    for comparer in invariant current; do
+        gate_output witness "$native" "$comparer hash True True" --count 1 --policy crlf || return 1
+        gate_output witness "$out/ordinal-comparer.stdout" "$comparer compare 1 1 1" --count 1 --policy crlf || return 1
+        gate_output witness "$out/ordinal-comparer.stdout" "$comparer equals False False False" --count 1 --policy crlf || return 1
+    done
 }
 
 corelib_diff_gate StringCore System.Linq
