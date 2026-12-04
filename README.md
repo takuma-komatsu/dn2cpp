@@ -386,6 +386,9 @@ The same Unity-compatible rules apply to ILDiet and C++ emission. Apply
 property, field, event, or delegate, or define your own attribute whose type or
 base type has the exact simple name `PreserveAttribute`. The latter avoids a
 managed dependency and is recognized regardless of namespace or assembly.
+On a type, `[Preserve]` keeps the type and its parameterless constructor, if
+present. For a parameterized constructor used through reflection, put
+`[Preserve]` on that constructor or select its signature in `link.xml`.
 
 The built-in attribute is in `Dn2Cpp.Runtime.dll`. Reference the copy produced
 by this checkout under `src/Dn2Cpp.Runtime/bin/<configuration>/<framework>/`,

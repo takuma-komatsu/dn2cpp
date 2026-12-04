@@ -177,4 +177,5 @@ internal static class Routes
     internal static IntPtr VirtualFinalAddress(Delegate receiver) => throw new InvalidOperationException("IL fixture not rewritten");
     internal static Func<object, bool> VirtualBoundEquals(Delegate receiver) => throw new InvalidOperationException("IL fixture not rewritten");
     internal static Func<object, bool> VirtualBoundEqualsLocal(Delegate receiver) => throw new InvalidOperationException("IL fixture not rewritten");
+    internal static Func<string> VirtualBoundAggregateText(AggregateException receiver) => throw new InvalidOperationException("IL fixture not rewritten");
 }

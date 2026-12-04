@@ -32,5 +32,7 @@ internal static class Program
         DelegateValueSubset.Program.RunOwnerContracts();
         DelegateValueSubset.Program.RunVirtualBindings();
         DelegateValueSubset.Program.RunVirtualBoundaries();
+        if (route == "ldvirtftn")
+            Console.WriteLine("aggregate virtual delegate=" + Routes.VirtualBoundAggregateText(new AggregateException("bound"))());
     }
 }

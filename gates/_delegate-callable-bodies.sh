@@ -24,6 +24,7 @@ delegate_callable_prepare_app() {
         'delegate virtual null and argument-order fixtures verified' \
         'VirtualBoundEquals=ldvirtftn+delegate:System.Boolean System.Delegate::Equals(System.Object)' \
         'VirtualBoundEqualsLocal=ldvirtftn+local+delegate:System.Boolean System.Delegate::Equals(System.Object)' \
+        'VirtualBoundAggregateText=ldvirtftn+delegate:System.String System.AggregateException::ToString()' \
         --count 1 --policy crlf
 }
 
@@ -56,6 +57,8 @@ delegate_callable_asserts() {
         done
     done
     for side in native oracle; do
+        gate_output prefix "$out/delegate-ldvirtftn-$side.stdout" "$out/delegate-callvirt-$side.stdout" \
+            --before 'aggregate virtual delegate=System.AggregateException: bound' --policy crlf || return 1
         if [ "$side" = native ]; then
             gate_capture_ok "$out/delegate-prefix-$side" run_bounded "$out/SelfHostPrimSubset$EXE_EXT" delegate-callable before-virtual-delegates
         else

@@ -51,6 +51,7 @@
 # UInt32 and Int32 bound messages retain their suffixes after a collection.
 # Aggregate messages evaluate virtual inner getters lazily on each read.
 # Enumerable aggregate constructors preserve collection and enumerator semantics.
+# Aggregate ToString preserves nested virtual detail and each sibling's original index.
 # Derived aggregate constructors retain snapshots and cached read-only collections;
 # user fields and virtual or non-virtual Message reads preserve the aggregate prefix.
 # Reflective constructor reachability retains unused legacy aggregate serialization bodies.
@@ -70,7 +71,7 @@ DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|exception-message-full
 DN2CPP_GATE_EXTRA_INPUTS="${DN2CPP_GATE_EXTRA_INPUTS:-} samples/dotnet/ExceptionMessageSubset/OrdinaryReflectionArgumentSubset.cs"
 DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|ordinary-reflection-arguments:${DN2CPP_BEFORE_ORDINARY_REFLECTION_ARGUMENTS:-}"
 DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|before-array-shape-fields|before-runtime-hresult|before-lazy-aggregate-message|before-aggregate-enumerable|before-derived-aggregate|before-aggregate-serialization"
-DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|before-member-access-constructors"
+DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|before-member-access-constructors|before-aggregate-details"
 
 ancestry_app="gates/fixtures/runtime-exception-ancestry/bin/$CONFIG/$TFM/RuntimeExceptionAncestry.dll"
 fields_app="gates/fixtures/runtime-argument-fields/bin/$CONFIG/$TFM/RuntimeArgumentFields.dll"
@@ -93,6 +94,10 @@ gate_extra_asserts() {
     local out="$1" native before prefix line app name fixture expected actual
     gate_capture_ok "$out/assert-native-1" run_bounded "./$out/ExceptionMessageSubset"
     native="$out/assert-native-1.stdout"
+
+    gate_capture_ok "$out/before-aggregate-details" run_bounded dotnet "$_CG_APP" before-aggregate-details
+    gate_output select "$native" "$out/aggregate-details-prefix.stdout" --before-prefix 'aggregate details=' \
+        --policy crlf --compare-exact "$out/before-aggregate-details.stdout" || return 1
 
     prefix="$out/assert-prefix-22.stdout"
 

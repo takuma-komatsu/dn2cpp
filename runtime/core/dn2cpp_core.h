@@ -4528,10 +4528,9 @@ int32_t dn2cpp_exception_hresult(Dn2CppObject* ex);
 // System.Exception.GetBaseException(): the innermost exception of the inner-chain,
 // or the exception itself when it has no inner (exactly real .NET's identity case).
 Dn2CppObject* dn2cpp_exception_get_base(Dn2CppObject* ex);
-// System.Exception.ToString(): "FullTypeName: Message" with the " ---> " inner
-// chain, then the stack-trace section ('\n' + the get_StackTrace lines) when a
-// trace was captured at throw — absent for an unthrown exception, as in
-// real .NET.
+// The nonvirtual Exception.ToString body still dispatches ToString on its inner exception.
+Dn2CppString* dn2cpp_exception_base_tostring(Dn2CppObject* ex);
+// Built-in exception formatting, including the other branches of an AggregateException.
 Dn2CppString* dn2cpp_exception_tostring(Dn2CppObject* ex);
 // The console main wrapper's last-resort diagnostic: "Unhandled managed
 // exception: <type>: <Message>" on stderr (Message via dn2cpp_exception_message,
