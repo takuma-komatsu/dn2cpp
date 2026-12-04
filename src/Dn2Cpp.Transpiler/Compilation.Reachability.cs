@@ -6024,10 +6024,22 @@ internal sealed partial class Compilation
         }
         // An enum's underlying integer type, read as Pass 2 reads a non-generic enum's: its
         // instance field's type, a primitive, so this one decode mints nothing.
-        if (spec.IsEnum
-            && spec.Fields.FirstOrDefault(f => !f.IsStatic && !f.IsLiteral) is { Type.Kind: TypeKind.Primitive } vf)
-            spec.EnumUnderlying = vf.Type.Primitive;
+        NoteEnumStorage(spec);
         ApplyPreservationAfterShape(spec);
+    }
+
+    private static void NoteEnumStorage(ClassInfo cls)
+    {
+        if (!cls.IsEnum)
+            return;
+        var field = cls.Fields.FirstOrDefault(f => !f.IsStatic && !f.IsLiteral && f.Name == "value__");
+        if (field?.Type is not { Kind: TypeKind.Primitive, Primitive:
+            PrimitiveTypeCode.SByte or PrimitiveTypeCode.Byte or
+            PrimitiveTypeCode.Int16 or PrimitiveTypeCode.UInt16 or
+            PrimitiveTypeCode.Int32 or PrimitiveTypeCode.UInt32 or
+            PrimitiveTypeCode.Int64 or PrimitiveTypeCode.UInt64 } underlying)
+            throw new NotSupportedException($"Enum {cls.FullName} has no supported value__ type.");
+        cls.EnumUnderlying = underlying.Primitive;
     }
 
     /// <summary>Populates what a specialization can <em>do</em>: its methods, the vtable

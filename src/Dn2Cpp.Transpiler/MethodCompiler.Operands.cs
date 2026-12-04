@@ -550,6 +550,8 @@ internal sealed partial class MethodCompiler
     /// element identity), so it taints the trial compile.</summary>
     internal string PreciseArrayTypeInfoExpr(TypeDesc element)
     {
+        if (!_c.HasResolvedArrayLeaf(element))
+            throw UnresolvedRuntimeType("array element", element);
         TaintIfCanonical(element, "array-ti");
         if (CppEmitter.HasSignatureShape(element))
             return SignatureArrayTypeInfoExpr(element);
@@ -651,11 +653,11 @@ internal sealed partial class MethodCompiler
     /// target: the precise per-element array handle for an SZArray target (noting
     /// the element so the symbol is emitted), so an array cast checks element covariance
     /// against the exact type rather than the shared object[] handle; otherwise
-    /// <see cref="TypeInfoExpr"/>. Null when the target has no runtime type-info
-    /// (System.Object / an external exception type) — the caller treats that as an
-    /// unconditional/identity match.</summary>
+    /// <see cref="TypeInfoExpr"/>. Callers that require a runtime check must refuse
+    /// when no identity can be emitted.</summary>
     private string? CastTargetTypeInfoExpr(TypeDesc target, int token = 0)
     {
+        RequireResolvedArrayIdentity(target, token);
         if (token != 0 && CppEmitter.HasSignatureShape(target))
         {
             _c.NoteMdArrayUse();
@@ -678,8 +680,8 @@ internal sealed partial class MethodCompiler
             _c.NoteMdArrayType(target);
             if (mdel.Kind is TypeKind.Class && mdel.Class is { } mdCls)
                 NoteReferencedType(mdCls);
-            string mdElemTi = MdArrayElementTypeInfoExpr(mdel)
-                ?? TypeInfoExpr(mdel) ?? "nullptr";
+            string mdElemTi = MdArrayElementTypeInfoExpr(mdel) ?? TypeInfoExpr(mdel)
+                ?? throw UnresolvedRuntimeType("multidimensional array element", mdel, token);
             return $"dn2cpp_mdarr_ti({mdElemTi}, {mdrank})";
         }
         // A runtime cast to a closed SZArray collection interface (IEnumerable<E>/
@@ -714,7 +716,27 @@ internal sealed partial class MethodCompiler
         if (target is { Kind: TypeKind.Class, Class: { IsInterface: true } enic }
             && Compilation.IsEnumDispatchInterface(enic))
             _c.NoteEnumInterfaces();
+        // A boxed value type used only as a test target still needs its identity.
+        if (target is { Kind: TypeKind.Class, Class: { IsValueType: true, IntrinsicCppName: null } value })
+            _c.NoteReferencedType(value);
         return token != 0 ? TypeInfoExpr(target, token) : TypeInfoExpr(target);
+    }
+
+    private void RequireResolvedArrayIdentity(TypeDesc array, int token)
+    {
+        if (!_c.HasResolvedArrayIdentity(array))
+            throw UnresolvedRuntimeType("array type", array, token);
+    }
+
+    private NotSupportedException UnresolvedRuntimeType(string operation, TypeDesc type, int token = 0)
+    {
+        var leaf = type;
+        while (leaf.Kind is TypeKind.SZArray or TypeKind.MDArray)
+            leaf = leaf.Element!;
+        string reference = leaf.ExternalAssembly is { } assembly ? $" (assembly '{assembly}')"
+            : token != 0 && leaf.Kind == TypeKind.External ? ExternalTokenAssemblyNote(token) : "";
+        return new NotSupportedException(
+            $"{operation} requires the runtime identity of '{type}'{reference}");
     }
 
     /// <summary>Whether <see cref="FormatElement"/> formats an element of

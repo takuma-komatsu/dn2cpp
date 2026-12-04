@@ -344,6 +344,8 @@ struct Dn2CppTypeReflection
 // A declared .cctor no compiled initializer runs, in an image that runs class constructors
 // from runtime type handles. Its absence means the image has nothing to run.
 #define DN2CPP_TA_UNRETAINED_CCTOR 0x800000
+// A class layout ends at an unloaded base type.
+#define DN2CPP_TA_UNRESOLVED_BASE 0x1000000
 
 inline constexpr Dn2CppTypeReflection dn2cpp_empty_type_reflection{};
 
@@ -1776,6 +1778,8 @@ Dn2CppObject* dn2cpp_delegate_dynamic_invoke(Dn2CppObject* d, Dn2CppArrayRef* ar
 // delegate identity).
 int32_t dn2cpp_delegate_equal(Dn2CppObject* a, Dn2CppObject* b);
 int32_t dn2cpp_delegate_hash(Dn2CppObject* d);
+// A row can exist before the image can answer its exact signature.
+extern const Dn2CppTypeInfo dn2cpp_unresolved_metadata_type;
 // Mutex-interned fallback for a type-info whose typeObject was never wired
 // (defensive: statically-emitted and runtime tis all bake/stamp one).
 Dn2CppType* dn2cpp_get_type_from_handle_slow(const Dn2CppTypeInfo* handle);
@@ -1865,7 +1869,8 @@ int32_t dn2cpp_type_get_type_code(const Dn2CppTypeInfo* ti);
 // System.Object, matching .NET (our user-type chains stop instead of pointing at the
 // object handle); object/interfaces report null. An array reports System.Array when
 // the program carries its type-info (registry lookup), else degrades to System.Object.
-Dn2CppType* dn2cpp_type_base_type(Dn2CppType* a);
+Dn2CppType* dn2cpp_type_base_type(Dn2CppType* a, const Dn2CppTypeInfo* arrayBase);
+const Dn2CppTypeInfo* dn2cpp_enum_storage_type(const Dn2CppTypeInfo* type);
 // Type.GetElementType() — the SZArray element's Type for a per-element array type-info,
 // or null for a non-array type (and for the shared array handles, whose element typing
 // is not yet precise). Type.GetArrayRank() — the array rank (1 for SZArray), throwing
@@ -3355,6 +3360,7 @@ extern const Dn2CppTypeInfo dn2cpp_exception_type;
 extern Dn2CppTypeInfo dn2cpp_overflow_exception_type;
 extern Dn2CppTypeInfo dn2cpp_index_out_of_range_exception_type;
 extern Dn2CppTypeInfo dn2cpp_argument_exception_type;
+extern Dn2CppTypeInfo dn2cpp_invalid_enum_argument_exception_type;
 extern Dn2CppTypeInfo dn2cpp_duplicate_wait_object_exception_type;
 extern Dn2CppTypeInfo dn2cpp_culture_not_found_exception_type;
 // System.Runtime.InteropServices.COMException. Marshal.GetExceptionForHR uses

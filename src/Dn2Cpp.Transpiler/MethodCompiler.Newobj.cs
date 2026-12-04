@@ -2064,7 +2064,8 @@ internal sealed partial class MethodCompiler
             // and its ctor body has nothing we model to write.
             if (CoreIntrinsics.IsIntrinsicType(cls.FullName))
             {
-                string opaqueTi = CoreIntrinsics.RuntimeExceptionTypeInfo(cls.FullName) ?? "&dn2cpp_exception_type";
+                string opaqueTi = CoreIntrinsics.RuntimeExceptionTypeInfo(cls.FullName)
+                    ?? throw UnresolvedRuntimeType("intrinsic exception construction", TypeDesc.MakeClass(cls), insn.Token);
                 string e = NewTemp("Dn2CppObject*");
                 Emit($"{e} = dn2cpp_exception_new({opaqueTi}, {message}, {inner});");
                 _stack.Add(new StackEntry(e, StackKind.Ref, "Dn2CppObject*",

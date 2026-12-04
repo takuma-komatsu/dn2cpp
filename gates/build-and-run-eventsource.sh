@@ -40,5 +40,7 @@ source "$(dirname "$0")/_common.sh"
 # unmarshallable (CppTypes.NativeAbiType). The POSIX arm never names it
 # (SystemNative_GetHostName returns a plain int32), so it costs nothing there:
 # the reference is tree-shaken away.
+# SocketException can actually be allocated on the error path. Include the
+# assembly that defines its Win32Exception base rather than omitting the layout.
 corelib_freeze_gate EventSourceProbe "$(dirname "$0")/expected/eventsource.txt" \
-    System.Net.NameResolution System.Diagnostics.DiagnosticSource System.Net.Primitives
+    System.Net.NameResolution System.Diagnostics.DiagnosticSource System.Net.Primitives Microsoft.Win32.Primitives

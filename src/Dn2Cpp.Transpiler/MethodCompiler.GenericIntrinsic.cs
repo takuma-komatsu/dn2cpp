@@ -614,12 +614,10 @@ internal sealed partial class MethodCompiler
             string inherit = msig.ParameterTypes.Length == 2 ? Pop().Expr : "1";
             string element = Cast(Pop(), "Dn2CppObject*");
             var t = methodArgs[0];
-            // A placeholder T bakes the FILTER's identity: the canonical body would
-            // fall back to the object type-info and answer every group member with
-            // ALL attributes — silently. Same rule as the non-generic funnels'
-            // TaintPlaceholderAttrFilter.
+            // A shared placeholder cannot stand in for the attribute filter's identity.
             TaintIfCanonical(t, "type-identity");
-            string tti = TypeInfoExpr(t) ?? "&dn2cpp_object_type";
+            string tti = TypeInfoExpr(t)
+                ?? throw UnresolvedRuntimeType("GetCustomAttributes<T>", t, _callSiteToken);
             Comp.NoteArrayEnumerableElement(t); // wire ti_arr_<T> + its SZArray interface map
             string arrTmp = NewTemp("Dn2CppArrayRef*");
             Emit($"{arrTmp} = dn2cpp_get_custom_attributes_typed({element}, dn2cpp_get_type_from_handle({tti}), {inherit});");

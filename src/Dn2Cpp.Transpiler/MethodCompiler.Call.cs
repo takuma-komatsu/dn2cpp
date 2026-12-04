@@ -4192,7 +4192,7 @@ internal sealed partial class MethodCompiler
             string ti = SharedTrial && Compilation.ContainsCanonPlaceholder(keyType)
                 ? "(const Dn2CppTypeInfo*)" + RgctxSlotAccess(
                     RgctxSlotKind.EqualityElementType, _callSiteToken, "equality element", keyType)
-                : TypeInfoExpr(keyType) ?? "&dn2cpp_object_type";
+                : TypeInfoExpr(keyType) ?? throw UnresolvedRuntimeType("default equality", keyType, _callSiteToken);
             return $"dn2cpp_object_equals_default_t({Cast(a, "Dn2CppObject*")}, {Cast(b, "Dn2CppObject*")}, {ti})";
         }
         // An intrinsic value-type key (Decimal/TimeSpan/DateTime) compares by its

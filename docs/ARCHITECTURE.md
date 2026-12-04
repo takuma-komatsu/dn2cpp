@@ -990,6 +990,15 @@ refuses the virtual helper, which can call arbitrary managed overrides.
 
 ### B. A BCL intrinsic (a `System.*` call) — core lane
 
+A generated operation that needs an exact type identity must diagnose its
+absence instead of substituting a different type. Optional reflection rows may
+retain names and other metadata without materializing unreachable signatures;
+an operation that needs their unavailable signature type reports the error
+rather than treating it as `System.Object`. An unloaded base likewise stays
+unknown: allocations requiring its layout fail at generation, and metadata-only
+types diagnose base or assignability queries whose answers depend on that
+missing base.
+
 The exact CoreLib `Math.ThrowNegateTwosCompOverflow` declaration retains its
 metadata when selected by reflection; lookup alone retains no body. Invocation
 uses the existing Math call lowering. `RuntimeFieldHandle` FieldDesc operations

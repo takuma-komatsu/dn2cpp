@@ -805,6 +805,18 @@ extern const Dn2CppType dn2cpp_argument_exception_type_obj;
 Dn2CppTypeInfo dn2cpp_argument_exception_type =
     dn2cpp_ti_with_typeobject({ "System.ArgumentException", &dn2cpp_exception_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, dn2cpp_default_ctor_reflection }, &dn2cpp_argument_exception_type_obj);
 const Dn2CppType dn2cpp_argument_exception_type_obj = { { &dn2cpp_type_type }, &dn2cpp_argument_exception_type };
+
+// The partial-reference HotUpdate image models this known base's identity;
+// constructor/method metadata is available only when its assembly is loaded.
+extern const Dn2CppType dn2cpp_invalid_enum_argument_exception_type_obj;
+static constexpr auto dn2cpp_invalid_enum_argument_exception_reflection =
+    dn2cpp_native_type_identity("System.ComponentModel.Primitives", DN2CPP_TA_OMITTED_PUBLIC_DEFAULT_CTOR);
+Dn2CppTypeInfo dn2cpp_invalid_enum_argument_exception_type =
+    dn2cpp_ti_with_typeobject({ "System.ComponentModel.InvalidEnumArgumentException", &dn2cpp_argument_exception_type,
+        nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, &dn2cpp_invalid_enum_argument_exception_reflection },
+        &dn2cpp_invalid_enum_argument_exception_type_obj);
+const Dn2CppType dn2cpp_invalid_enum_argument_exception_type_obj =
+    { { &dn2cpp_type_type }, &dn2cpp_invalid_enum_argument_exception_type };
 extern const Dn2CppType dn2cpp_duplicate_wait_object_exception_type_obj;
 Dn2CppTypeInfo dn2cpp_duplicate_wait_object_exception_type =
     dn2cpp_ti_with_typeobject({ "System.DuplicateWaitObjectException", &dn2cpp_argument_exception_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, dn2cpp_default_ctor_reflection }, &dn2cpp_duplicate_wait_object_exception_type_obj);
@@ -1047,8 +1059,13 @@ static std::mutex& g_type_intern_mtx = dn2cpp_never_destroyed<std::mutex>();
 static std::unordered_map<const Dn2CppTypeInfo*, Dn2CppType*>& g_type_intern =
     dn2cpp_never_destroyed<std::unordered_map<const Dn2CppTypeInfo*, Dn2CppType*>>();
 
+// Marker for an optional metadata row that has no resolved signature type.
+const Dn2CppTypeInfo dn2cpp_unresolved_metadata_type{};
+
 Dn2CppType* dn2cpp_get_type_from_handle_slow(const Dn2CppTypeInfo* handle)
 {
+    if (handle == &dn2cpp_unresolved_metadata_type)
+        dn2cpp_throw_platform_not_supported("Reflection: unresolved signature type.");
     std::lock_guard<std::mutex> lk(g_type_intern_mtx);
     Dn2CppType*& slot = g_type_intern[handle];
     if (slot == nullptr)
@@ -1224,7 +1241,7 @@ const Dn2CppTypeInfo* dn2cpp_compound_type(int32_t kind, int32_t convention,
     if (kind < 1 || kind > 3 || count < 1 || (kind != 3 && count != 1))
         dn2cpp_throw_invalid_operation();
     for (int32_t i = 0; i < count; i++)
-        if (children[i] == nullptr)
+        if (children[i] == nullptr || children[i] == &dn2cpp_unresolved_metadata_type)
             dn2cpp_throw_platform_not_supported("Reflection: unresolved signature type");
     // Companions and their strings live for the process, like array TypeInfos.
     static std::mutex& mutex = dn2cpp_never_destroyed<std::mutex>();
@@ -1595,12 +1612,19 @@ int32_t dn2cpp_type_is_by_ref(const Dn2CppTypeInfo* ti)
 // map to their codes; every other type (incl. IntPtr/UIntPtr, arrays, structs and
 // reference types) is TypeCode.Object. Null is TypeCode.Empty. The static
 // typeof(T) fold (TypeCodeStatic) serves the real path; this covers a runtime Type.
+const Dn2CppTypeInfo* dn2cpp_enum_storage_type(const Dn2CppTypeInfo* type)
+{
+    if (type == nullptr || type->enumUnderlying == nullptr)
+        dn2cpp_throw_platform_not_supported("Enum underlying type is unavailable.");
+    return type->enumUnderlying;
+}
+
 int32_t dn2cpp_type_get_type_code(const Dn2CppTypeInfo* ti)
 {
     if (ti == nullptr)
         return 0; // TypeCode.Empty
-    if (ti->enumUnderlying != nullptr)
-        ti = ti->enumUnderlying; // enum -> underlying integer type
+    if ((ti->flags & DN2CPP_TF_ENUM) != 0)
+        ti = dn2cpp_enum_storage_type(ti);
     const char* n = ti->name;
     if (n == nullptr)
         return 1; // TypeCode.Object
@@ -1649,11 +1673,13 @@ int32_t dn2cpp_type_is_primitive(const Dn2CppTypeInfo* ti)
     return (ti->flags & DN2CPP_TF_PRIMITIVE) != 0 ? 1 : 0;
 }
 
-Dn2CppType* dn2cpp_type_base_type(Dn2CppType* a)
+Dn2CppType* dn2cpp_type_base_type(Dn2CppType* a, const Dn2CppTypeInfo* arrayBase)
 {
     const Dn2CppTypeInfo* ti = dn2cpp_type_require(a);
     if (const auto* base = dn2cpp_type_reflection_base(ti))
         return dn2cpp_get_type_from_handle(base);
+    if ((ti->reflection().activation & DN2CPP_TA_UNRESOLVED_BASE) != 0)
+        dn2cpp_throw_platform_not_supported("Reflection: the declared base type is unavailable.");
     // Chain ended. A reference type's chain stops here instead of pointing at the
     // object handle, but .NET's base IS System.Object — synthesize it. Object
     // itself, interfaces, and value types report null/their own base (the latter
@@ -1663,14 +1689,13 @@ Dn2CppType* dn2cpp_type_base_type(Dn2CppType* a)
         return nullptr;
     if ((ti->flags & (DN2CPP_TF_INTERFACE | DN2CPP_TF_VALUETYPE)) != 0)
         return nullptr;
-    // An array's .NET base is System.Array (then Object). Array type-infos carry
-    // base=nullptr and the runtime has no static handle for the abstract Array
-    // class (the emitter stamps DN2CPP_TF_SYSTEM_ARRAY on the emitted one), so
-    // resolve it from the type registry — present whenever the program names
-    // System.Array — and degrade to the System.Object synthesis when it is not.
+    // Array metadata omits the physical base pointer; its managed base is always System.Array.
     if ((ti->flags & DN2CPP_TF_ARRAY) != 0)
-        if (const Dn2CppTypeInfo* arrTi = dn2cpp_type_registry_find("System.Array", 12))
-            return dn2cpp_get_type_from_handle(arrTi);
+    {
+        if (arrayBase == nullptr)
+            dn2cpp_throw_platform_not_supported("Reflection: the CoreLib System.Array base type is unavailable.");
+        return dn2cpp_get_type_from_handle(arrayBase);
+    }
     return dn2cpp_get_type_from_handle(&dn2cpp_object_type);
 }
 
@@ -1720,8 +1745,13 @@ int32_t dn2cpp_type_is_assignable_from(Dn2CppType* a, Dn2CppType* b)
     // collection interfaces with element covariance, array-to-array covariance).
     // A private walk here answered arrays with False while the cast succeeded,
     // which mis-classified string[] members in Newtonsoft's contract resolver.
-    return dn2cpp_typeinfo_assignable(source, target) != 0
-        || dn2cpp_is_nullable_of(target, source) ? 1 : 0;
+    if (dn2cpp_typeinfo_assignable(source, target) != 0
+        || dn2cpp_is_nullable_of(target, source))
+        return 1;
+    if ((source->reflection().activation & DN2CPP_TA_UNRESOLVED_BASE) != 0
+        && (target->flags & (DN2CPP_TF_VALUETYPE | DN2CPP_TF_SEALED)) == 0)
+        dn2cpp_throw_platform_not_supported("Reflection: the declared base type is unavailable.");
+    return 0;
 }
 
 // Raw calls return false for a null source before observing the receiver.
@@ -1790,6 +1820,13 @@ int32_t dn2cpp_type_is_subclass_of(Dn2CppType* a, Dn2CppType* c)
     for (const Dn2CppTypeInfo* t = dn2cpp_type_reflection_base(ta); t != nullptr; t = dn2cpp_type_reflection_base(t))
         if (t == tc)
             return 1;
+    if ((ta->reflection().activation & DN2CPP_TA_UNRESOLVED_BASE) != 0)
+    {
+        if (tc == &dn2cpp_object_type)
+            return 1;
+        if ((tc->flags & (DN2CPP_TF_INTERFACE | DN2CPP_TF_VALUETYPE | DN2CPP_TF_SEALED)) == 0)
+            dn2cpp_throw_platform_not_supported("Reflection: the declared base type is unavailable.");
+    }
     return 0;
 }
 

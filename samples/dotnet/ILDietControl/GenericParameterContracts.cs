@@ -35,7 +35,10 @@ internal static class GenericParameterContracts
         var row = typeof(GenericParameterContracts).GetMethod(nameof(AttributeArgument), BindingFlags.NonPublic | BindingFlags.Static)!
             .GetParameters()[0].GetCustomAttributesData()[0];
         var derived = (Type)row.ConstructorArguments[0].Value!;
-        Console.WriteLine("generic attribute base=" + CreatedName(derived.BaseType!.GetGenericArguments()[0]));
+        var arguments = derived.BaseType!.GetGenericArguments();
+        if (arguments[1].FullName != "ILDietControlLib.AttributeContractUnused")
+            throw new InvalidOperationException("The unconstructed generic argument lost its identity.");
+        Console.WriteLine("generic attribute base=" + CreatedName(arguments[0]));
     }
 
     // These helpers receive the target only at run time. The generic uses supply its contract.

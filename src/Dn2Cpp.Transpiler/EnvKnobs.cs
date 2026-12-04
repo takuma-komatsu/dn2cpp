@@ -90,14 +90,6 @@ internal static class EnvKnobs
     /// <c>--max-heap-mb</c> overrides it. See <see cref="MemoryGuard"/>.</summary>
     internal const string MaxHeapMb = "DN2CPP_MAX_HEAP_MB";
 
-    /// <summary>Ceiling on the number of member types / attribute-argument allocations that
-    /// degrade because the precise <c>ti_arr_&lt;element&gt;</c> handle was never declared —
-    /// default <b>0</b>, i.e. one is a failure. See
-    /// <c>CppEmitter.AssertArrayTypeInfoDegradesWithinCap</c>, which measures the zero and
-    /// says why neither degrade is benign. Within the cap the tally is printed rather than
-    /// thrown, so the number is never invisible either way.</summary>
-    internal const string MaxArrayTypeInfoDegrades = "DN2CPP_MAX_ARRAY_TI_DEGRADES";
-
     // --- the three documented edges (see the class doc) ---
 
     /// <summary>=lifo drains the specialization queue LIFO instead of FIFO — an order

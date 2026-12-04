@@ -1140,8 +1140,12 @@ internal static partial class CoreIntrinsics
     /// copy.) SafeHandle follows the same ownership split: the runtime wrapper needs a
     /// stable base chain through SafeHandleZeroOrMinusOneIsInvalid, while emitted CoreLib
     /// metadata supplies both types' layout, vtable and ancestors.</summary>
+    private const string InvalidEnumArgumentException = "System.ComponentModel.InvalidEnumArgumentException";
+    private const string ComponentModelPrimitives = "System.ComponentModel.Primitives";
+
     private static readonly Dictionary<string, string> s_runtimeBoundTypeInfo = new()
     {
+        [InvalidEnumArgumentException] = "&dn2cpp_invalid_enum_argument_exception_type",
         ["System.Enum"] = "&dn2cpp_enum_type",
         ["System.Runtime.InteropServices.SafeHandle"] = "&dn2cpp_safehandle_type",
         ["Microsoft.Win32.SafeHandles.SafeHandleZeroOrMinusOneIsInvalid"] =
@@ -1186,14 +1190,56 @@ internal static partial class CoreIntrinsics
     private static string? RuntimeTypeName(ClassInfo cls)
     {
         string name = cls.FullName;
+        if (name == InvalidEnumArgumentException)
+        {
+            var reader = cls.Module.Reader;
+            if (cls.Module.AssemblyName != ComponentModelPrimitives || !reader.IsAssembly)
+                return null;
+            var assembly = reader.GetAssemblyDefinition();
+            return assembly.Culture.IsNil
+                && TargetFrameworkAssets.PublicKeyToken(reader, assembly) == 0xb03f5f7f11d50a3aUL ? name : null;
+        }
         return NeedsCoreLibTypeIdentity(name) && cls.Module.AssemblyName is not ("System.Private.CoreLib" or "mscorlib")
             ? null : name;
     }
 
-    internal static string? ExternalRuntimeTypeInfoSymbol(TypeDesc type) =>
-        NeedsCoreLibTypeIdentity(type.ExternalName)
+    internal static string? ExternalRuntimeTypeInfoSymbol(TypeDesc type)
+    {
+        if (type.ExternalName == InvalidEnumArgumentException)
+            return MatchesComponentModelScope(type) ? RuntimeTypeInfoSymbol(InvalidEnumArgumentException) : null;
+        return NeedsCoreLibTypeIdentity(type.ExternalName)
             && (type.ExternalModule is not { } module || !module.Owner.AssemblyTypeResolver.CanBindUnresolvedCoreType(module, type.ExternalHandle))
             ? null : RuntimeTypeInfoSymbol(type.ExternalName);
+    }
+
+    // An omitted base supplies instance ancestry, not merely a textual signature.
+    // Only the modeled exception hierarchy is backed by the runtime here; a matching
+    // name in an unrelated assembly must not wire up a different base.
+    internal static string? ExternalRuntimeBaseTypeInfoSymbol(TypeDesc type)
+    {
+        if (type.ExternalName == InvalidEnumArgumentException)
+            return MatchesComponentModelScope(type) ? RuntimeTypeInfoSymbol(InvalidEnumArgumentException) : null;
+        return type.ExternalModule is { } module
+            && RuntimeExceptionTypeInfo(type.ExternalName) is { } exception
+            && module.Owner.AssemblyTypeResolver.CanBindUnresolvedCoreType(module, type.ExternalHandle)
+            ? exception : null;
+    }
+
+    private static bool MatchesComponentModelScope(TypeDesc type)
+    {
+        if (type.ExternalModule is not { } module || type.ExternalHandle.IsNil
+            || type.ExternalAssembly != ComponentModelPrimitives)
+            return false;
+        var reader = module.Reader;
+        var scope = reader.GetTypeReference(type.ExternalHandle).ResolutionScope;
+        if (scope.Kind != HandleKind.AssemblyReference)
+            return false;
+        var reference = reader.GetAssemblyReference((AssemblyReferenceHandle)scope);
+        if (!reference.Culture.IsNil || (reference.Flags & System.Reflection.AssemblyFlags.PublicKey) != 0)
+            return false;
+        var token = reader.GetBlobReader(reference.PublicKeyOrToken);
+        return token.Length == 8 && token.ReadUInt64() == 0x3a0ad5117f5f3fb0UL;
+    }
 
     public static string? RuntimeTypeInfoSymbol(ClassInfo cls) =>
         RuntimeTypeInfoSymbol(RuntimeTypeName(cls)) ?? RuntimeOwnedNestedHandle(cls);

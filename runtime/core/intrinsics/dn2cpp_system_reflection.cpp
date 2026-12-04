@@ -1039,7 +1039,7 @@ Dn2CppObject* dn2cpp_get_uninitialized_object(Dn2CppType* t)
 // do not fit the int32 model every narrower enum rides (CppTypes.Of).
 static bool dn2cpp_enum_is_wide(const Dn2CppTypeInfo* ti)
 {
-    const Dn2CppTypeInfo* u = ti->enumUnderlying;
+    const Dn2CppTypeInfo* u = dn2cpp_enum_storage_type(ti);
     return u == &dn2cpp_int64_type || u == &dn2cpp_uint64_type;
 }
 
@@ -1049,7 +1049,7 @@ static bool dn2cpp_enum_is_wide(const Dn2CppTypeInfo* ti)
 // and the range Enum.Parse's numeric token has to fit.
 static void enum_underlying_shape(const Dn2CppTypeInfo* ti, int32_t* byteWidth, bool* isUnsigned)
 {
-    const Dn2CppTypeInfo* u = ti->enumUnderlying;
+    const Dn2CppTypeInfo* u = dn2cpp_enum_storage_type(ti);
     if (u == &dn2cpp_byte_type)        { *byteWidth = 1; *isUnsigned = true;  }
     else if (u == &dn2cpp_sbyte_type)  { *byteWidth = 1; *isUnsigned = false; }
     else if (u == &dn2cpp_int16_type)  { *byteWidth = 2; *isUnsigned = false; }
@@ -1057,7 +1057,8 @@ static void enum_underlying_shape(const Dn2CppTypeInfo* ti, int32_t* byteWidth, 
     else if (u == &dn2cpp_uint32_type) { *byteWidth = 4; *isUnsigned = true;  }
     else if (u == &dn2cpp_int64_type)  { *byteWidth = 8; *isUnsigned = false; }
     else if (u == &dn2cpp_uint64_type) { *byteWidth = 8; *isUnsigned = true;  }
-    else                               { *byteWidth = 4; *isUnsigned = false; } // Int32 (default)
+    else if (u == &dn2cpp_int32_type)  { *byteWidth = 4; *isUnsigned = false; }
+    else dn2cpp_throw_platform_not_supported("Enum underlying storage is not supported.");
 }
 
 static Dn2CppObject* dn2cpp_enum_box(const Dn2CppTypeInfo* ti, int64_t v)
@@ -1081,12 +1082,10 @@ static const Dn2CppTypeInfo* dn2cpp_enum_type_require(Dn2CppType* t)
     return ti;
 }
 
-// Enum.GetUnderlyingType(Type): the enum's underlying primitive type (defaulting to
-// Int32 when the metadata is absent).
+// Enum.GetUnderlyingType(Type) exposes the actual underlying primitive.
 Dn2CppType* dn2cpp_enum_get_underlying_type(Dn2CppType* t)
 {
-    const Dn2CppTypeInfo* u = dn2cpp_enum_type_require(t)->enumUnderlying;
-    return dn2cpp_get_type_from_handle(u != nullptr ? u : &dn2cpp_int32_type);
+    return dn2cpp_get_type_from_handle(dn2cpp_enum_storage_type(dn2cpp_enum_type_require(t)));
 }
 
 Dn2CppType* dn2cpp_type_get_enum_underlying(Dn2CppType* t)
@@ -1174,8 +1173,7 @@ Dn2CppObject* dn2cpp_type_get_enum_values(Dn2CppType* t)
 Dn2CppObject* dn2cpp_enum_get_values_underlying(Dn2CppType* t)
 {
     const Dn2CppTypeInfo* ti = dn2cpp_enum_type_require(t);
-    const Dn2CppTypeInfo* underlyingTi = ti->enumUnderlying != nullptr
-        ? ti->enumUnderlying : &dn2cpp_int32_type;
+    const Dn2CppTypeInfo* underlyingTi = dn2cpp_enum_storage_type(ti);
     const auto reflection = ti->reflection();
     int32_t n = reflection.enumMemberCount;
     Dn2CppObject* obj = dn2cpp_array_create_instance(dn2cpp_get_type_from_handle(underlyingTi), &n, 1);
@@ -2426,6 +2424,13 @@ static Dn2CppMetadataHandle<Dn2CppAttrInfo> dn2cpp_attrdataref_require(Dn2CppAtt
 // like a real answer at the call site. Equality is deliberately NOT routed here:
 // `a.Equals(null)` and `a == null` are legal calls whose null is the ARGUMENT, so
 // dn2cpp_memberinfo_equals keeps its own null arm.
+static const Dn2CppTypeInfo* dn2cpp_require_signature_identity(const Dn2CppTypeInfo* type)
+{
+    if (type == &dn2cpp_unresolved_metadata_type)
+        dn2cpp_throw_platform_not_supported("Reflection: unresolved signature type.");
+    return type;
+}
+
 static Dn2CppObject* dn2cpp_memberref_require(Dn2CppObject* m)
 {
     if (m == nullptr)
@@ -3064,7 +3069,7 @@ const Dn2CppTypeInfo* dn2cpp_signature_type(const Dn2CppBindingSignature* signat
     {
         if (sig.type == nullptr || (sig.type->flags & (DN2CPP_TF_SHARED_CANON | DN2CPP_TF_GENERICDEF | DN2CPP_TF_GENERICPARAM)) != 0)
             dn2cpp_throw_platform_not_supported("Reflection: unresolved signature type");
-        return sig.type;
+        return dn2cpp_require_signature_identity(sig.type);
     }
     if (sig.kind == 5)
     {
@@ -3105,7 +3110,7 @@ static const Dn2CppTypeInfo* dn2cpp_reflection_parameter_type(const Dn2CppParamI
     const Dn2CppTypeInfo* declaring)
 {
     return parameter.reflectionSignature != nullptr
-        ? dn2cpp_signature_type(parameter.reflectionSignature, declaring) : parameter.paramType;
+        ? dn2cpp_signature_type(parameter.reflectionSignature, declaring) : dn2cpp_require_signature_identity(parameter.paramType);
 }
 
 static const Dn2CppTypeInfo* dn2cpp_method_definition_type(
@@ -3128,7 +3133,7 @@ static const Dn2CppTypeInfo* dn2cpp_invoke_parameter_type(const Dn2CppParamInfo&
 {
     if (const auto* signature = dn2cpp_parameter_array_signature(parameter, referent))
         return dn2cpp_signature_type(signature, declaring);
-    return referent ? parameter.passType : parameter.paramType;
+    return dn2cpp_require_signature_identity(referent ? parameter.passType : parameter.paramType);
 }
 
 // Exact parameter identities, including a formal parameter of this MethodDef.
@@ -3192,7 +3197,8 @@ static bool dn2cpp_candidates_sig_equal(Dn2CppMetadataHandle<Dn2CppMethodInfo> a
         const Dn2CppParamInfo pa = *a.parameters[j];
         const Dn2CppParamInfo pb = *b.parameters[j];
         if (pa.genericDefinitionKey != nullptr || pb.genericDefinitionKey != nullptr
-            || pa.paramType != pb.paramType)
+            || dn2cpp_reflection_parameter_type(pa, a.declaringType)
+                != dn2cpp_reflection_parameter_type(pb, b.declaringType))
             return false;
     }
     return true;
@@ -3735,7 +3741,7 @@ static const Dn2CppTypeInfo* dn2cpp_constraint_type(const Dn2CppBindingSignature
         const auto& arguments = recipe.kind == 5 ? types : methods;
         if (recipe.value < 0 || static_cast<size_t>(recipe.value) >= arguments.size())
             dn2cpp_throw_invalid_operation();
-        return arguments[recipe.value];
+        return dn2cpp_require_signature_identity(arguments[recipe.value]);
     }
     if (recipe.kind == 0 || recipe.kind == 8)
     {
@@ -3743,7 +3749,7 @@ static const Dn2CppTypeInfo* dn2cpp_constraint_type(const Dn2CppBindingSignature
             ? dn2cpp_type_registry_find(recipe.name, static_cast<int32_t>(std::strlen(recipe.name))) : nullptr;
         if (type == nullptr)
             dn2cpp_throw_platform_not_supported("Reflection: generic constraint type is not retained");
-        return type;
+        return dn2cpp_require_signature_identity(type);
     }
     std::vector<const Dn2CppTypeInfo*> children;
     for (int32_t i = 0; i < recipe.childCount; i++)
@@ -5407,7 +5413,7 @@ static const Dn2CppTypeInfo* dn2cpp_enum_underlying_or_self(const Dn2CppTypeInfo
 {
     if ((ti->flags & DN2CPP_TF_ENUM) == 0)
         return ti;
-    return ti->enumUnderlying != nullptr ? ti->enumUnderlying : &dn2cpp_int32_type;
+    return dn2cpp_enum_storage_type(ti);
 }
 
 // An erased culture argument can still carry a headerless native pointer.
@@ -5521,6 +5527,8 @@ static Dn2CppObject** dn2cpp_invoke_check_args(Dn2CppMetadataHandle<Dn2CppMethod
     Dn2CppArrayRef* copy = nullptr;
     for (int32_t i = 0; i < argc; i++)
     {
+        const auto* type = types != nullptr ? dn2cpp_require_signature_identity(types[i])
+            : dn2cpp_invoke_parameter_type(*parameters[i], declaring);
         if (args[i] == nullptr)
             continue;
         Dn2CppObject* arg = args[i];
@@ -5531,8 +5539,7 @@ static Dn2CppObject** dn2cpp_invoke_check_args(Dn2CppMetadataHandle<Dn2CppMethod
             arg = dn2cpp_invoke_default(*parameters[i].operator->().operator->(), arg, i, argc, defaultCopyBack);
         }
         if (arg != nullptr)
-            arg = dn2cpp_invoke_check_arg(arg, types != nullptr ? types[i]
-                : dn2cpp_invoke_parameter_type(*parameters[i], declaring));
+            arg = dn2cpp_invoke_check_arg(arg, type);
         if (arg == args[i])
             continue;
         if (copy == nullptr)
@@ -6014,7 +6021,7 @@ static Dn2CppObject* dn2cpp_field_check_value(const Dn2CppFieldInfo* row, Dn2Cpp
     if (row->valueCheck != nullptr)
         return row->valueCheck(value);
     const auto* type = row->reflectionSignature != nullptr
-        ? dn2cpp_signature_type(row->reflectionSignature, declaring) : row->fieldType;
+        ? dn2cpp_signature_type(row->reflectionSignature, declaring) : dn2cpp_require_signature_identity(row->fieldType);
     if (value == nullptr)
         return dn2cpp_binder_adapt_arg(nullptr, type);
     return dn2cpp_invoke_check_arg(value, type);
@@ -6046,7 +6053,7 @@ static Dn2CppObject* dn2cpp_field_literal_as(const Dn2CppFieldInfo* row, const D
 
 static Dn2CppObject* dn2cpp_field_literal(const Dn2CppFieldInfo* row)
 {
-    return dn2cpp_field_literal_as(row, row->fieldType);
+    return dn2cpp_field_literal_as(row, dn2cpp_require_signature_identity(row->fieldType));
 }
 
 // MdFieldInfo.SetValue refuses a constant before it looks at the receiver or the value.
@@ -6663,6 +6670,8 @@ static Dn2CppObject* dn2cpp_invoke_row(Dn2CppMetadataHandle<Dn2CppMethodInfo> mi
         self = reinterpret_cast<Dn2CppObject*>(reinterpret_cast<char*>(obj) + sizeof(Dn2CppObject));
     if ((row.attrs & DN2CPP_MTHA_CONTEXTARG) != 0)
         self = dn2cpp_invoke_context_arg(declaring, reflected);
+    if (invoke)
+        dn2cpp_require_signature_identity(row.returnType);
     if (invoke && (row.flags & Dn2CppInvokePlan::kUnallocatedBox) != 0)
         dn2cpp_throw_invoke_unallocated_box(mi, row, dn2cpp_invoke_declaring(declaring, reflected));
     Dn2CppObject* result;
@@ -6910,7 +6919,9 @@ static bool dn2cpp_dgbind_pass(const Dn2CppTypeInfo* from, int32_t fromKind,
         | DN2CPP_PASS_FNPTR_POINTEE | DN2CPP_PASS_BYREFLIKE | (0xff << DN2CPP_PASS_POINTER_DEPTH_SHIFT);
     if ((fromKind & shape) != (toKind & shape))
         return false;
-    if (((fromKind | toKind) & DN2CPP_PASS_SIGNATURE_UNKNOWN) != 0
+    if (from == &dn2cpp_unresolved_metadata_type || to == &dn2cpp_unresolved_metadata_type
+        || fromPass == &dn2cpp_unresolved_metadata_type || toPass == &dn2cpp_unresolved_metadata_type
+        || ((fromKind | toKind) & DN2CPP_PASS_SIGNATURE_UNKNOWN) != 0
         || ((fromKind & DN2CPP_PASS_FNPTR) != 0
             && (fromPass == nullptr || toPass == nullptr
                 || fromPass == &dn2cpp_void_type || toPass == &dn2cpp_void_type)))
@@ -6945,7 +6956,7 @@ static const Dn2CppTypeInfo* dn2cpp_dgbind_signature_type(const Dn2CppBindingSig
         return nullptr;
     const auto& sig = *signature;
     if (sig.kind == 0)
-        return sig.type != nullptr && (sig.type->flags
+        return sig.type != nullptr && sig.type != &dn2cpp_unresolved_metadata_type && (sig.type->flags
             & (DN2CPP_TF_SHARED_CANON | DN2CPP_TF_GENERICPARAM | DN2CPP_TF_GENERICDEF)) == 0 ? sig.type : nullptr;
     if (sig.kind == 5)
     {
@@ -9688,7 +9699,18 @@ static const Dn2CppTypeInfo* dn2cpp_property_signature_type(Dn2CppMetadataHandle
         return dn2cpp_method_definition_type(accessor, "symbolic", property->propType,
             dn2cpp_invoke_declaring(property->declaringType, reflected), parameter >= 0 ? parameter
                 : property->getter != nullptr ? -1 : accessor->paramCount - 1);
-    return parameter < 0 ? property->propType : accessor->parameters[parameter]->paramType;
+    const auto* declaring = dn2cpp_invoke_declaring(property->declaringType, reflected);
+    if (parameter >= 0)
+        return dn2cpp_reflection_parameter_type(*accessor->parameters[parameter], declaring);
+    if (property->getter != nullptr && property->getter->returnReflectionSignature != nullptr)
+        return dn2cpp_signature_type(property->getter->returnReflectionSignature, declaring);
+    if (property->getter == nullptr && accessor != nullptr && accessor->paramCount != 0)
+    {
+        const Dn2CppParamInfo value = *accessor->parameters[accessor->paramCount - 1];
+        if (value.reflectionSignature != nullptr)
+            return dn2cpp_signature_type(value.reflectionSignature, declaring);
+    }
+    return dn2cpp_require_signature_identity(property->propType);
 }
 
 static bool dn2cpp_props_sig_equal(Dn2CppMetadataHandle<Dn2CppPropInfo> a, Dn2CppMetadataHandle<Dn2CppPropInfo> b,
@@ -9782,7 +9804,8 @@ Dn2CppPropRef* dn2cpp_type_get_property_full(Dn2CppType* t, Dn2CppString* name, 
                 if (!match)
                     continue;
             }
-            if (returnType != nullptr && dn2cpp_property_signature_type(p, t->typeInfo) != dn2cpp_type_require(returnType))
+            if (returnType != nullptr
+                && dn2cpp_require_signature_identity(dn2cpp_property_signature_type(p, t->typeInfo)) != dn2cpp_type_require(returnType))
                 continue;
             cands.push_back(p);
         }
@@ -12038,7 +12061,7 @@ Dn2CppObject* dn2cpp_type_get_enum_values_as_underlying(Dn2CppType* t)
     if ((dn2cpp_type_require(t)->flags & DN2CPP_TF_ENUM) == 0)
         dn2cpp_throw_argument_param(DN2CPP_SR_MUST_BE_ENUM, "enumType");
     const Dn2CppTypeInfo* ti = t->typeInfo;
-    const Dn2CppTypeInfo* u = ti->enumUnderlying != nullptr ? ti->enumUnderlying : &dn2cpp_int32_type;
+    const Dn2CppTypeInfo* u = dn2cpp_enum_storage_type(ti);
     const auto reflection = ti->reflection();
     int32_t n = reflection.enumMemberCount;
     const Dn2CppTypeInfo* arrTi = dn2cpp_find_array_ti(u);
@@ -12605,7 +12628,7 @@ static int32_t enum_cor_element_type(const Dn2CppTypeInfo* type)
         || (type->flags & DN2CPP_TF_GENERICPARAM) != 0)
         dn2cpp_throw_not_supported_msg("Enum element type requires a runtime MethodTable type");
     if ((type->flags & DN2CPP_TF_ENUM) != 0)
-        type = type->enumUnderlying != nullptr ? type->enumUnderlying : &dn2cpp_int32_type;
+        type = dn2cpp_enum_storage_type(type);
     int32_t primitive = dn2cpp_prim_code(type);
     if (primitive >= 0) return primitive + 2;
     if (type == &dn2cpp_void_type) return 0x01;
@@ -12641,7 +12664,7 @@ Dn2CppType* dn2cpp_enum_internal_get_underlying_type(Dn2CppType* type)
         return nullptr;
     const Dn2CppTypeInfo* underlying = type->typeInfo;
     if ((underlying->flags & DN2CPP_TF_ENUM) != 0)
-        underlying = underlying->enumUnderlying != nullptr ? underlying->enumUnderlying : &dn2cpp_int32_type;
+        underlying = dn2cpp_enum_storage_type(underlying);
     return dn2cpp_get_type_from_handle(underlying);
 }
 
@@ -12657,15 +12680,10 @@ Dn2CppType* dn2cpp_enum_internal_get_underlying_type(Dn2CppType* type)
 Dn2CppObject* dn2cpp_enum_get_value(Dn2CppObject* e)
 {
     dn2cpp_memberref_require(e);
-    const Dn2CppTypeInfo* u = e->type != nullptr ? e->type->enumUnderlying : nullptr;
-    int32_t byteWidth = 4;
-    if (e->type != nullptr)
-    {
-        bool isUnsigned;
-        enum_underlying_shape(e->type, &byteWidth, &isUnsigned);
-    }
-    if (u == nullptr)
-        u = &dn2cpp_int32_type;
+    const Dn2CppTypeInfo* u = dn2cpp_enum_storage_type(e->type);
+    int32_t byteWidth;
+    bool isUnsigned;
+    enum_underlying_shape(e->type, &byteWidth, &isUnsigned);
     return dn2cpp_box(u, e + 1, static_cast<size_t>(byteWidth));
 }
 
@@ -12784,7 +12802,7 @@ static bool dn2cpp_read_boxed_num(Dn2CppObject* v, int32_t* code, int64_t* i, do
     const Dn2CppTypeInfo* ti = v->type;
     bool isEnum = (ti->flags & DN2CPP_TF_ENUM) != 0;
     const Dn2CppTypeInfo* eff = isEnum
-        ? (ti->enumUnderlying != nullptr ? ti->enumUnderlying : &dn2cpp_int32_type)
+        ? (dn2cpp_enum_storage_type(ti))
         : ti;
     int32_t c = dn2cpp_prim_code(eff);
     if (c < 0)
@@ -12889,12 +12907,12 @@ static int32_t enum_is_defined_boxed(Dn2CppType* t, Dn2CppObject* value)
         if (source != ti)
             dn2cpp_throw_sr2(&dn2cpp_argument_exception_type, DN2CPP_SR_ENUM_AND_OBJECT_MUST_BE_SAME_TYPE,
                 dn2cpp_type_tostring(source), dn2cpp_type_tostring(ti));
-        source = source->enumUnderlying != nullptr ? source->enumUnderlying : &dn2cpp_int32_type;
+        source = dn2cpp_enum_storage_type(source);
     }
     int32_t code = dn2cpp_prim_code(source);
     if (code < DN2CPP_PC_CHAR || code > DN2CPP_PC_U8)
         dn2cpp_throw_sr0(&dn2cpp_invalid_operation_exception_type, DN2CPP_SR_UNKNOWN_ENUM_TYPE);
-    const Dn2CppTypeInfo* underlying = ti->enumUnderlying != nullptr ? ti->enumUnderlying : &dn2cpp_int32_type;
+    const Dn2CppTypeInfo* underlying = dn2cpp_enum_storage_type(ti);
     if (source != underlying)
         dn2cpp_throw_sr2(&dn2cpp_argument_exception_type, DN2CPP_SR_ENUM_UNDERLYING_AND_OBJECT_MUST_BE_SAME_TYPE,
             dn2cpp_type_tostring(source), dn2cpp_type_tostring(underlying));
@@ -13016,7 +13034,7 @@ static bool dn2cpp_nullable_layout(const Dn2CppTypeInfo* nullable, const Dn2CppT
 {
     const Dn2CppTypeInfo* eff = u;
     if ((u->flags & DN2CPP_TF_ENUM) != 0)
-        eff = u->enumUnderlying != nullptr ? u->enumUnderlying : &dn2cpp_int32_type;
+        eff = dn2cpp_enum_storage_type(u);
     int32_t c = dn2cpp_prim_code(eff);
     if (c >= 0)
     {
@@ -13224,7 +13242,7 @@ Dn2CppObject* dn2cpp_array_box_element(const Dn2CppTypeInfo* elem, const void* s
     }
     bool isEnum = (elem->flags & DN2CPP_TF_ENUM) != 0;
     const Dn2CppTypeInfo* eff = isEnum
-        ? (elem->enumUnderlying != nullptr ? elem->enumUnderlying : &dn2cpp_int32_type)
+        ? (dn2cpp_enum_storage_type(elem))
         : elem;
     int32_t c = dn2cpp_prim_code(eff);
     if (c < 0)
@@ -13480,10 +13498,10 @@ void dn2cpp_array_copy_checked(Dn2CppObject* src, int32_t srcIdx,
     if (sv && dv)
     {
         const Dn2CppTypeInfo* es = (se->flags & DN2CPP_TF_ENUM) != 0
-            ? (se->enumUnderlying != nullptr ? se->enumUnderlying : &dn2cpp_int32_type)
+            ? (dn2cpp_enum_storage_type(se))
             : se;
         const Dn2CppTypeInfo* ed = (de->flags & DN2CPP_TF_ENUM) != 0
-            ? (de->enumUnderlying != nullptr ? de->enumUnderlying : &dn2cpp_int32_type)
+            ? (dn2cpp_enum_storage_type(de))
             : de;
         if (es == ed)
         {
@@ -13553,7 +13571,7 @@ void dn2cpp_array_copy_checked(Dn2CppObject* src, int32_t srcIdx,
             refuse();
         const Dn2CppTypeInfo* u = dn2cpp_nullable_underlying_ti(de);
         const Dn2CppTypeInfo* eff = (de->flags & DN2CPP_TF_ENUM) != 0
-            ? (de->enumUnderlying != nullptr ? de->enumUnderlying : &dn2cpp_int32_type)
+            ? (dn2cpp_enum_storage_type(de))
             : de;
         int32_t c = u != nullptr ? DN2CPP_PC_NONE : dn2cpp_prim_code(eff);
         for (int32_t k = 0; k < len; k++)
@@ -13640,7 +13658,7 @@ static bool dn2cpp_binder_arg_matches(Dn2CppObject* a, const Dn2CppTypeInfo* p)
     if (pc < 0)
         return false;
     const Dn2CppTypeInfo* aeff = (at->flags & DN2CPP_TF_ENUM) != 0
-        ? (at->enumUnderlying != nullptr ? at->enumUnderlying : &dn2cpp_int32_type)
+        ? (dn2cpp_enum_storage_type(at))
         : at;
     int32_t ac = dn2cpp_prim_code(aeff);
     return ac >= 0 && dn2cpp_binder_prim_widens(ac, pc);
@@ -13847,7 +13865,7 @@ static Dn2CppObject* dn2cpp_binder_adapt_arg(Dn2CppObject* a, const Dn2CppTypeIn
     // The box-payload width of `p` (the width the invoker thunk reads).
     bool isEnum = (p->flags & DN2CPP_TF_ENUM) != 0;
     const Dn2CppTypeInfo* eff = isEnum
-        ? (p->enumUnderlying != nullptr ? p->enumUnderlying : &dn2cpp_int32_type)
+        ? (dn2cpp_enum_storage_type(p))
         : p;
     int32_t pc = dn2cpp_prim_code(eff);
     int32_t payloadW = pc < 0

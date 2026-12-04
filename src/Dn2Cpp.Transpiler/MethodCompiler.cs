@@ -1855,27 +1855,12 @@ internal sealed partial class MethodCompiler : IEvalStack
             string? ti = null;
             if (!r.CatchType.IsNil)
             {
-                var catchType = ResolveCastTarget(System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(r.CatchType));
-                // catch (Exception)/(object) catches every managed exception. The
-                // runtime exception hierarchy is flat (each trap type has no base
-                // chain), and a transpiled corelib emits its own `ti_System_Exception`
-                // distinct from the runtime `dn2cpp_exception_type`, so an isinst
-                // against the System.Exception base never matches a derived exception.
-                // Treat the root type as catch-all (null ti) instead — this is what
-                // the compiler-generated async builder `catch (Exception)` relies on,
-                // so an exception faults the awaiting task rather than escaping the
-                // scheduler. A bare C# `catch {}` compiles to `catch (object)`, whose
-                // System.Object token decodes to the PRIMITIVE Object TypeDesc (not a
-                // Class/External) — it must be catch-all too, or the emitted
-                // `dn2cpp_isinst(ex, &dn2cpp_object_type)` never matches an exception
-                // ti and the clause silently rethrows (the managed-vs-native
-                // self-host divergence).
-                bool catchAll = catchType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Object }
-                    || (catchType is { Kind: TypeKind.Class }
-                        && CoreIntrinsics.IsIntrinsicType(catchType.Class!.FullName))
-                    || catchType is { Kind: TypeKind.Class, Class.FullName: "System.Exception" }
-                    || catchType is { Kind: TypeKind.External, ExternalName: "System.Exception" or "System.Object" };
-                ti = catchAll ? null : TypeInfoExpr(catchType);
+                int token = System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(r.CatchType);
+                var catchType = ResolveCastTarget(token);
+                string identity = TypeInfoExpr(catchType)
+                    ?? throw UnresolvedRuntimeType("catch", catchType, token);
+                // Only the managed object/exception roots match every wrapper.
+                ti = identity is "&dn2cpp_object_type" or "&dn2cpp_exception_type" ? null : identity;
             }
             var group = _catchGroups.FirstOrDefault(g => g.TryStart == r.TryOffset && g.TryEnd == r.TryOffset + r.TryLength);
             if (group is null)
@@ -3709,6 +3694,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 // typeof(Regex) from a user assembly). Runtime-raised exception
                 // types stay External and keep their shared runtime handle.
                 var target = ResolveCastTarget(insn.Token);
+                RequireResolvedArrayIdentity(target, insn.Token);
                 if (CppEmitter.HasSignatureShape(target))
                 {
                     var signature = CppEmitter.DecodeReflectionType(_c, _method, insn.Token);
@@ -3736,7 +3722,9 @@ internal sealed partial class MethodCompiler : IEvalStack
                         TypeKind.Class or TypeKind.Primitive => TypeInfoExpr(target, insn.Token),
                         _ => null,
                     };
-                    Push(StackKind.Ptr, "const Dn2CppTypeInfo*", slotTi ?? "nullptr", target);
+                    if (slotTi is null)
+                        ThrowSharedTaint("type-identity", "unsupported shared type token");
+                    Push(StackKind.Ptr, "const Dn2CppTypeInfo*", slotTi!, target);
                     break;
                 }
                 // typeof(value type) names its ti_ even when the struct is never used as a
@@ -3775,8 +3763,8 @@ internal sealed partial class MethodCompiler : IEvalStack
                     _c.NoteMdArrayType(target);
                     if (mdElem.Kind is TypeKind.Class && mdElem.Class is { } mdCls)
                         NoteReferencedType(mdCls);
-                    string mdElemTi = MdArrayElementTypeInfoExpr(mdElem)
-                        ?? TypeInfoExpr(mdElem, insn.Token) ?? "nullptr";
+                    string mdElemTi = MdArrayElementTypeInfoExpr(mdElem) ?? TypeInfoExpr(mdElem, insn.Token)
+                        ?? throw UnresolvedRuntimeType("typeof (multidimensional array element)", mdElem, insn.Token);
                     Push(StackKind.Ptr, "const Dn2CppTypeInfo*",
                         $"dn2cpp_mdarr_ti({mdElemTi}, {mdRank})", target);
                     break;
@@ -3846,23 +3834,15 @@ internal sealed partial class MethodCompiler : IEvalStack
                 // verified reference is typed as the generic object pointer.
                 // Cast wraps a headerless operand before checking its managed type.
                 string cppType = target.Kind == TypeKind.External ? "Dn2CppObject*" : CppTypes.Of(target);
-                string? ti = CastTargetTypeInfoExpr(target, insn.Token);
-                Push(StackKind.Ref, cppType, ti is null
-                    ? Cast(obj, cppType) // System.Object etc.: statically safe
-                    : $"({cppType})dn2cpp_castclass({Cast(obj, "Dn2CppObject*")}, {ti})");
+                string ti = CastTargetTypeInfoExpr(target, insn.Token)
+                    ?? throw UnresolvedRuntimeType("castclass", target, insn.Token);
+                Push(StackKind.Ref, cppType, $"({cppType})dn2cpp_castclass({Cast(obj, "Dn2CppObject*")}, {ti})");
                 break;
             }
             case ILOpCode.Isinst:
             {
                 var target = ResolveCastTarget(insn.Token);
                 var obj = Pop();
-                // Only when the target genuinely carries no runtime type-info (System.
-                // Object, or a reference type with no loaded definition AND no runtime
-                // handle) does the cast degrade to an identity match (the managed
-                // reference itself). ResolveCastTarget has already promoted a loadable
-                // reference TypeRef to its ClassInfo and the runtime-raised exception set
-                // maps to a shared handle, so a real `dn2cpp_isinst` runs below for them
-                // — `o is T` no longer folds to "always true".
                 // NFI-mapped target: same wrapper-aware split as the Castclass arm
                 // above (verify and unwrap; an NFI-typed source keeps the erased
                 // identity — non-null iff the reference is, which is what the
@@ -3880,11 +3860,8 @@ internal sealed partial class MethodCompiler : IEvalStack
                         $"(({nct})dn2cpp_nfi_isinst({Cast(obj, "Dn2CppObject*")}, {NfiKindOf(target)}, {nti ?? "nullptr"}))");
                     break;
                 }
-                if (CastTargetTypeInfoExpr(target, insn.Token) is not { } ti)
-                {
-                    Push(StackKind.Ref, "Dn2CppObject*", Cast(obj, "Dn2CppObject*"));
-                    break;
-                }
+                string ti = CastTargetTypeInfoExpr(target, insn.Token)
+                    ?? throw UnresolvedRuntimeType("isinst", target, insn.Token);
                 // isinst always yields a managed reference — the object cast to the
                 // target type, or null. For a value-type target that reference is the
                 // BOXED form (a subsequent unbox.any recovers the value), so the stack

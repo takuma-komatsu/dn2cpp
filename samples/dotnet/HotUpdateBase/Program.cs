@@ -1102,6 +1102,22 @@ internal static class Program
             Console.WriteLine("external parent child=" + typeof(UnloadedComponentProbe).FullName);
             return;
         }
+        // Native-only partial image: the CLR oracle loads Component normally.
+        if (args.Length == 1 && args[0] == "--unavailable-external-parent")
+        {
+            var child = typeof(UnloadedComponentProbe);
+            int refused = 0;
+            try { _ = child.BaseType; }
+            catch (PlatformNotSupportedException) { refused |= 1; }
+            try { _ = child.IsSubclassOf(typeof(ArgumentException)); }
+            catch (PlatformNotSupportedException) { refused |= 2; }
+            try { _ = typeof(ArgumentException).IsAssignableFrom(child); }
+            catch (PlatformNotSupportedException) { refused |= 4; }
+            Console.WriteLine("unavailable external parent=" + refused + "/"
+                + child.IsSubclassOf(typeof(object)) + "/" + typeof(object).IsAssignableFrom(child)
+                + "/" + child.IsSubclassOf(typeof(string)) + "/" + typeof(string).IsAssignableFrom(child));
+            return;
+        }
         if (args.Length == 1 && args[0] == "--object-groups-oracle")
         {
             ObjectVirtualProbe.Groups(new Plaque(), new Slate());
@@ -1232,7 +1248,8 @@ internal static class Program
         {
             Console.WriteLine(e.Describe());
             object probe = e;
-            Console.WriteLine(probe is Exception);
+            Console.WriteLine(probe is InvalidEnumArgumentException && probe is ArgumentException
+                && probe.GetType().BaseType == typeof(InvalidEnumArgumentException));
         }
         try
         {
