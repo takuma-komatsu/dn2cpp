@@ -3,8 +3,73 @@ using System.Reflection.Metadata;
 
 namespace Dn2Cpp;
 
+// Even when the getter is reached only by a reflection binding, a missing concrete
+// Task type is an invalid input contract, not an unsupported optional callable.
+internal sealed class CompletedTaskContractException(string message) : NotSupportedException(message) { }
+
 internal sealed partial class Compilation
 {
+    internal const string CompletedTaskAccessor = "dn2cpp_cached_completed_task";
+    internal ClassInfo? CompletedTaskRuntimeType { get; private set; }
+
+    private Module? CompletedTaskCoreLib(Module caller, EntityHandle handle)
+    {
+        if (handle.IsNil) return null;
+        var reader = caller.Reader;
+        var name = handle.Kind switch
+        {
+            HandleKind.MethodDefinition => reader.GetMethodDefinition((MethodDefinitionHandle)handle).Name,
+            HandleKind.MemberReference => reader.GetMemberReference((MemberReferenceHandle)handle).Name,
+            _ => default,
+        };
+        if (name.IsNil || !reader.StringComparer.Equals(name, "get_CompletedTask")
+            || DeclaringDefinitionOf(caller, handle) is not ({ AssemblyName: "System.Private.CoreLib" } corelib, var owner))
+            return null;
+        var definition = corelib.Reader.GetTypeDefinition(owner);
+        var names = corelib.Reader.StringComparer;
+        if (!names.Equals(definition.Namespace, "System.Threading.Tasks")
+            || !(names.Equals(definition.Name, "Task") || names.Equals(definition.Name, "Task`1")))
+            return null;
+        var sig = handle.Kind == HandleKind.MethodDefinition
+            ? reader.GetMethodDefinition((MethodDefinitionHandle)handle).DecodeSignature(RawSignatureProvider.Instance, null)
+            : reader.GetMemberReference((MemberReferenceHandle)handle).DecodeMethodSignature(RawSignatureProvider.Instance, null);
+        if (sig.Header.RawValue != 0 || sig.GenericParameterCount != 0 || sig.ParameterTypes.Length != 0
+            || sig.ReturnType != "System.Threading.Tasks.Task")
+            throw new CompletedTaskContractException("CoreLib Task.CompletedTask requires its static parameterless Task getter.");
+        return corelib;
+    }
+
+    private void NoteCompletedTaskRuntimeType(Module caller, EntityHandle handle)
+    {
+        if (CompletedTaskRuntimeType is not null || CompletedTaskCoreLib(caller, handle) is not { } corelib)
+            return;
+
+        TypeDefinitionHandle Definition(string name)
+        {
+            if (TypeIndex().TryGetValue(("System.Threading.Tasks", name), out var candidates))
+                foreach (var (module, definition) in candidates)
+                    if (module == corelib) return definition;
+            throw new CompletedTaskContractException("CoreLib Task.CompletedTask requires Task<VoidTaskResult> in the loaded CoreLib.");
+        }
+
+        var result = GetClass(corelib, Definition("VoidTaskResult"));
+        var task = Instantiate(corelib, Definition("Task`1"), [TypeDesc.MakeClass(result)]);
+        CompletedTaskRuntimeType = task;
+        NoteTypeIdentityClosure(TypeDesc.MakeClass(task));
+        NoteIntrinsicInterfaces("System.Threading.Tasks.Task");
+    }
+
+    internal bool IsAdoptedCompletedTask(Module caller, EntityHandle handle, TypeDesc result) =>
+        result.Class is { } owner && AdoptedAsyncKey(owner) == "System.Threading.Tasks.Task"
+        && DeclaringDefinitionOf(caller, handle) is { } definition
+        && definition.Module == owner.Module && definition.Handle == owner.Handle;
+
+    internal void RequireCompletedTaskAccessor(Module caller, EntityHandle handle)
+    {
+        if (CompletedTaskCoreLib(caller, handle) is null || CompletedTaskRuntimeType is null)
+            throw new CompletedTaskContractException("CoreLib Task.CompletedTask requires the resolved getter and Task<VoidTaskResult>.");
+    }
+
     internal bool IsTaskExceptionDelegateArgument(TypeDesc argument) => IsReferenceArg(argument);
 
     internal bool IsTaskSchedulerDelegateArgument(TypeDesc argument, ClassInfo parameter)

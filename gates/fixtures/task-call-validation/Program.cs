@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Threading.Tasks;
 
 internal static class Program
@@ -108,5 +109,17 @@ internal static class Program
         Observe("virtual-start-null-null", () => { task!.Start(null!); return "returned"; });
         Observe("virtual-sync-null-null", () => { task!.RunSynchronously(null!); return "returned"; });
         Console.WriteLine("task direct scheduling end");
+        var completed = (Func<Task>)Delegate.CreateDelegate(typeof(Func<Task>), typeof(Task), "get_CompletedTask");
+        using var ready = new ManualResetEventSlim();
+        using var start = new ManualResetEventSlim();
+        Task? other = null;
+        var worker = new Thread(() => { ready.Set(); start.Wait(); other = completed(); });
+        worker.Start();
+        ready.Wait();
+        start.Set();
+        Task first = completed();
+        worker.Join();
+        Console.WriteLine("completed task getter delegate: " + first.GetType());
+        Console.WriteLine("completed task getter shared: " + (ReferenceEquals(first, other) && ReferenceEquals(first, completed())));
     }
 }

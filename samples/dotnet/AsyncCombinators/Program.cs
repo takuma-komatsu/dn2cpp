@@ -151,6 +151,7 @@ namespace AsyncCombinators
             TaskCancellationTokenSubset.Program.RunPendingContinuationCancellation();
             ColdTaskScheduleSubset.Program.RunQueuedWait();
             ColdTaskScheduleSubset.Program.RunAwaitScheduler();
+            TaskOriginSubset.Program.RunCompletedTaskIdentity();
         }
     }
 }

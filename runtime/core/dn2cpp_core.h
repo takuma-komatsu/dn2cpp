@@ -8122,7 +8122,7 @@ int32_t dn2cpp_task_public_status(Dn2CppTask* task);
 void dn2cpp_task_init_promise(Dn2CppTask* task, Dn2CppObject* state, int32_t options);
 void dn2cpp_task_dispose(Dn2CppTask* task);
 Dn2CppObject* dn2cpp_task_async_wait_handle(Dn2CppTask* task);
-// The shared already-completed (void-result) task behind Task.CompletedTask.
+// Allocate a fresh, non-disposable completed task; the CoreLib getter caches it per image.
 Dn2CppTask* dn2cpp_task_completed();
 // A completed Task<T> carrying a result (behind Task.FromResult). The raw slot
 // is reinterpreted by T at the get_Result/GetResult intrinsics.
