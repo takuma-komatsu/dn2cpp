@@ -400,14 +400,20 @@ internal sealed partial class MethodCompiler
         // receiver) can rediscover the shape. Shared allocations need the real
         // array identity too: a later writable Address validates its element.
         bool signatureArray = CppEmitter.HasSignatureShape(arrayType);
-        string elemTi = signatureArray ? "nullptr" : MdArrayElementTypeInfoExpr(arrayType.Element!)
-            ?? (SharedTrial && Compilation.ContainsCanonPlaceholder(arrayType.Element!)
-                ? null : TypeInfoExpr(arrayType.Element!)) ?? "nullptr";
-        string arrayTi = signatureArray
-            ? SignatureTypeInfoExpr(System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(mr.Parent))
-            : SharedTrial && Compilation.ContainsCanonPlaceholder(arrayType)
-            ? MdArrayTypeInfoExpr(arrayType, mr)
-            : $"dn2cpp_mdarr_ti({elemTi}, {rank})";
+        int token = System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(mr.Parent);
+        TypeDesc element = arrayType.Element!;
+        RequireResolvedArrayIdentity(arrayType, token);
+        string arrayTi;
+        if (signatureArray)
+            arrayTi = SignatureTypeInfoExpr(token);
+        else if (SharedTrial && Compilation.ContainsCanonPlaceholder(arrayType))
+            arrayTi = MdArrayTypeInfoExpr(arrayType, mr);
+        else
+        {
+            string elemTi = MdArrayElementTypeInfoExpr(element) ?? TypeInfoExpr(element)
+                ?? throw UnresolvedRuntimeType("new multidimensional array", element, token);
+            arrayTi = $"dn2cpp_mdarr_ti({elemTi}, {rank})";
+        }
         // dn2cpp_i32s(...).v, not the C99 compound literal (const int32_t[]){...}:
         // that form is a GNU extension in C++ that real MSVC rejects (C4576). The
         // helper's temporary lives to the end of the full expression, and

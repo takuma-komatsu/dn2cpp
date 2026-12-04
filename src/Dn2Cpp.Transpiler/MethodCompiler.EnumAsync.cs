@@ -628,39 +628,19 @@ internal sealed partial class MethodCompiler
         return result;
     }
 
-    /// <summary>The (byte width, signedness) of an enum's underlying type, read
-    /// from the instance <c>value__</c> field's signature. Drives the enum hole's
-    /// hex zero-pad width (.NET pads enum <c>:X</c> to 2 digits per underlying byte)
-    /// and the decimal sign. A byte width of 0 marks a native-int-backed enum
-    /// (see <see cref="ByteWidthExpr"/>). Defaults to int32 if not found.</summary>
-    private static (int byteWidth, bool isSigned) EnumUnderlyingInfo(ClassInfo enumClass)
-    {
-        var reader = enumClass.Module.Reader;
-        var td = reader.GetTypeDefinition(enumClass.Handle);
-        foreach (var fdh in td.GetFields())
+    private static (int byteWidth, bool isSigned) EnumUnderlyingInfo(ClassInfo enumClass) =>
+        enumClass.EnumUnderlying switch
         {
-            var fd = reader.GetFieldDefinition(fdh);
-            if ((fd.Attributes & System.Reflection.FieldAttributes.Literal) != 0)
-                continue; // the literal members; we want the instance value__ field
-            var blob = reader.GetBlobReader(fd.Signature);
-            blob.ReadSignatureHeader(); // FIELD header
-            return blob.ReadSignatureTypeCode() switch
-            {
-                SignatureTypeCode.SByte => (1, true),
-                SignatureTypeCode.Byte => (1, false),
-                SignatureTypeCode.Int16 => (2, true),
-                SignatureTypeCode.UInt16 => (2, false),
-                SignatureTypeCode.Int32 => (4, true),
-                SignatureTypeCode.UInt32 => (4, false),
-                SignatureTypeCode.Int64 => (8, true),
-                SignatureTypeCode.UInt64 => (8, false),
-                SignatureTypeCode.IntPtr => (0, true),
-                SignatureTypeCode.UIntPtr => (0, false),
-                _ => (4, true),
-            };
-        }
-        return (4, true);
-    }
+            PrimitiveTypeCode.SByte => (1, true),
+            PrimitiveTypeCode.Byte => (1, false),
+            PrimitiveTypeCode.Int16 => (2, true),
+            PrimitiveTypeCode.UInt16 => (2, false),
+            PrimitiveTypeCode.Int32 => (4, true),
+            PrimitiveTypeCode.UInt32 => (4, false),
+            PrimitiveTypeCode.Int64 => (8, true),
+            PrimitiveTypeCode.UInt64 => (8, false),
+            _ => throw new InvalidOperationException($"Enum {enumClass.FullName} has an unsupported underlying type."),
+        };
 
     /// <summary>True if the enum carries [Flags], so an interpolation hole
     /// combines its set bits into a name list.</summary>

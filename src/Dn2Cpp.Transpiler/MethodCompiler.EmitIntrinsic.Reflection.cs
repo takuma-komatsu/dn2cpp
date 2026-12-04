@@ -1772,8 +1772,17 @@ internal sealed partial class MethodCompiler
             }
             case ("System.Type", "get_BaseType"):
             {
+                // A Type receiver may be an array even if its caller never names System.Array.
+                string arrayBase = "nullptr";
+                if (Comp.CoreLibArrayIdentity() is { } array)
+                {
+                    var type = TypeDesc.MakeClass(array);
+                    Comp.NoteTypeIdentityClosure(type, keepSeed: false);
+                    arrayBase = TypeInfoExpr(type)
+                        ?? throw UnresolvedRuntimeType("array base type", type);
+                }
                 var a = Pop();
-                Push(StackKind.Ref, "Dn2CppType*", $"dn2cpp_type_base_type({Cast(a, "Dn2CppType*")})");
+                Push(StackKind.Ref, "Dn2CppType*", $"dn2cpp_type_base_type({Cast(a, "Dn2CppType*")}, {arrayBase})");
                 return true;
             }
             // Type.GetElementType/GetArrayRank: read the per-element array

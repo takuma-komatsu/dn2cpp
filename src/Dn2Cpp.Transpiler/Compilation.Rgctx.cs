@@ -2296,8 +2296,8 @@ internal sealed partial class Compilation
                 var t = RgctxResolveTypeToken(module, handle, ctx);
                 var elem = slot.Kind == RgctxSlotKind.ArrayTypeInfo && t.Kind == TypeKind.SZArray
                     ? t.Element! : t;
-                if (CppEmitter.HasSignatureShape(elem))
-                    throw new NotSupportedException("rgctx: signature array allocation requires its closed body");
+                if (CppEmitter.HasSignatureShape(elem) || !HasResolvedArrayLeaf(elem))
+                    throw new NotSupportedException("rgctx: exact array identity requires its closed body");
                 NoteArrayElementType(elem);
                 return "&ti_arr_" + ArrayElemMangle(elem);
             }
@@ -2550,8 +2550,8 @@ internal sealed partial class Compilation
     /// object-protocol overrides the boxed form can dispatch reached.</summary>
     private string RgctxTypeInfoEntry(TypeDesc t)
     {
-        if (CppEmitter.HasSignatureShape(t))
-            throw new NotSupportedException("rgctx: signature type identity requires its closed body");
+        if (CppEmitter.HasSignatureShape(t) || !HasResolvedArrayIdentity(t))
+            throw new NotSupportedException("rgctx: exact type identity requires its closed body");
         NoteTypeIdentityClosure(t);
         if (t.Kind == TypeKind.MDArray)
         {

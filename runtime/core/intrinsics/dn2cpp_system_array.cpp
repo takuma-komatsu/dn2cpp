@@ -466,11 +466,8 @@ static void dn2cpp_array_view_rt(Dn2CppObject* a, Dn2CppArrayViewRT* v)
         v->length = arr->length;
         return;
     }
-    bool isI4 = el == &dn2cpp_int32_type || el == &dn2cpp_uint32_type
-        || ((el->flags & DN2CPP_TF_ENUM) != 0
-            && (el->enumUnderlying == &dn2cpp_int32_type
-                || el->enumUnderlying == &dn2cpp_uint32_type
-                || el->enumUnderlying == nullptr));
+    const auto* storage = (el->flags & DN2CPP_TF_ENUM) != 0 ? dn2cpp_enum_storage_type(el) : el;
+    bool isI4 = storage == &dn2cpp_int32_type || storage == &dn2cpp_uint32_type;
     if (isI4)
     {
         auto* arr = reinterpret_cast<Dn2CppArrayI4*>(a);
@@ -749,6 +746,8 @@ const Dn2CppTypeInfo* dn2cpp_array_ti(const Dn2CppTypeInfo* elem, int32_t rank, 
 {
     if (elem == nullptr || rank < 1)
         return nullptr;
+    if (elem == &dn2cpp_unresolved_metadata_type)
+        dn2cpp_throw_platform_not_supported("Reflection: unresolved array element type.");
     nonSz = nonSz && rank == 1;
     if (const Dn2CppTypeInfo* st = dn2cpp_find_array_ti_rank(elem, rank, nonSz))
         return st;
@@ -851,7 +850,7 @@ static Dn2CppObject* dn2cpp_array_create_instance_bounds(Dn2CppType* t, const in
     bool isPointer = dn2cpp_signature_kind(el) != 0;
     bool isEnum = (el->flags & DN2CPP_TF_ENUM) != 0;
     const Dn2CppTypeInfo* eff = isEnum
-        ? (el->enumUnderlying != nullptr ? el->enumUnderlying : &dn2cpp_int32_type)
+        ? dn2cpp_enum_storage_type(el)
         : el;
     int32_t code = isRef ? -1 : dn2cpp_prim_code(eff); // -1: not a primitive (dn2cpp_prim_code's miss value)
     int32_t elemSize;

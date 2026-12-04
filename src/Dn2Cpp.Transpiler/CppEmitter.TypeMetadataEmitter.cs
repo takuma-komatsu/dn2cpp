@@ -770,6 +770,10 @@ internal sealed partial class CppEmitter
     /// class-major loop in <see cref="Emit"/>).</summary>
     private sealed partial class TypeMetadataEmitter
     {
+        private static string EnumStorageTypeInfo(ClassInfo type) =>
+            MethodCompiler.TypeInfoExprOf(TypeDesc.MakePrimitive(type.EnumUnderlying))
+                ?? throw new InvalidOperationException($"Enum {type.FullName} has no runtime identity for its underlying type.");
+
         private readonly CppEmitter _e;
         private readonly Compilation _c;
         private readonly CppOutput _o;
@@ -1253,11 +1257,13 @@ internal sealed partial class CppEmitter
             }
             if (t.Kind == TypeKind.External && _c.ResolveExternalClass(t) is { } xc)
                 t = TypeDesc.MakeClass(xc);
-            if (definitionSignature && t is { Kind: TypeKind.Class, Class.IntrinsicCppName: not null }
+            if (t is { Kind: TypeKind.Class, Class: { } signatureClass }
+                && (signatureClass.IntrinsicCppName is not null || signatureClass.IsByRefLike)
                 && !Compilation.ContainsGenericVar(t) && !Compilation.ContainsCanonPlaceholder(t))
             {
-                // Added definitions need intrinsic signature identities, not managed layouts.
-                _c.NoteTypeIdentityClosure(t, keepSeed: false);
+                // A reflected signature can report the real identity without
+                // acquiring a managed layout or making the member invokable.
+                _e.NoteQueryIdentity(t);
                 return;
             }
             if (t is { Kind: TypeKind.Class, Class: { IsEnum: true } en })
@@ -1275,7 +1281,8 @@ internal sealed partial class CppEmitter
             }
             if (t is not { Kind: TypeKind.SZArray, Element: { Kind: TypeKind.Primitive or TypeKind.Class or TypeKind.External or TypeKind.SZArray or TypeKind.MDArray } el })
                 return;
-            _c.NoteArrayElementType(el);
+            if (TryNoteArrayElementIdentity(el))
+                _c.NoteArrayElementType(el);
             NoteReflectedType(el, definitionSignature);
         }
 
@@ -1303,7 +1310,7 @@ internal sealed partial class CppEmitter
                     foreach (var f in cls.Fields)
                     {
                         NoteReflectedType(f.Type);
-                        if (IsReflectionSignatureArray(f.Type))
+                        if (HasReflectionSignatureShape(f.Type))
                             _e.NoteReflectionSignatureLeaves(_e.ReflectionFieldSignature(f).Binding, leaf => NoteReflectedType(leaf));
                     }
                 // RenderTypeInfo's generic-argument vector gate (its _genericDefSyms
@@ -1817,7 +1824,7 @@ internal sealed partial class CppEmitter
                 // (name, value) member table pre-sorted by unsigned underlying magnitude
                 // (matching .NET's Enum.GetNames/GetValues order). Backs the non-generic
                 // Enum.GetNames/GetName/IsDefined/Parse(Type, …) + GetEnumUnderlyingType.
-                string underlying = MethodCompiler.TypeInfoExprOf(TypeDesc.MakePrimitive(en.EnumUnderlying)) ?? "&dn2cpp_int32_type";
+                string underlying = EnumStorageTypeInfo(en);
                 var ordered = SortedEnumMembers(en);
                 string membersExpr = "nullptr";
                 if (ordered.Count > 0)
@@ -2526,7 +2533,7 @@ internal sealed partial class CppEmitter
             foreach (var p in method.Signature.ParameterTypes)
                 if (p.Kind is TypeKind.Class or TypeKind.External && !p.IsObject
                     && p.Class?.FullName != "System.Object"
-                    && _e.ReflectionAbiTypeInfoExpr(p, _emittedEnums) == "&dn2cpp_object_type")
+                    && IsErasedReflectionIdentity(_e.ReflectionAbiTypeInfoExpr(p, _emittedEnums)))
                     return false;
             return true;
         }
@@ -3323,14 +3330,38 @@ internal sealed partial class CppEmitter
             FirstNonPubCtorVarArg = TypeNameSnapshot.FirstNonPubCtorVarArg,
             NonPubCtorBeforePubCtor = TypeNameSnapshot.NonPubCtorBeforePubCtor,
             InvalidCctor = TypeNameSnapshot.InvalidCctor,
-            UnretainedCctor = 0x800000; // DN2CPP_TA_UNRETAINED_CCTOR
+            UnretainedCctor = 0x800000, // DN2CPP_TA_UNRETAINED_CCTOR
+            UnresolvedBase = 0x1000000; // DN2CPP_TA_UNRESOLVED_BASE
 
         // Dn2CppTypeReflection::activation: the constructors without a row, declared
         // initializer visibility, and whether reflection may make an instance of the
         // type (for a struct, a box of it; for a class, whether the image allocates it).
+        private string? ExternalBaseIdentity(ClassInfo cls)
+        {
+            if (cls.ExternalBaseName is null || cls.BaseClass is not null)
+                return null;
+            var handle = cls.Module.Reader.GetTypeDefinition(cls.Handle).BaseType;
+            return handle.Kind == HandleKind.TypeReference
+                ? CoreIntrinsics.ExternalRuntimeBaseTypeInfoSymbol(_c.ExternalTypeRef(cls.Module, (TypeReferenceHandle)handle))
+                : null;
+        }
+
+        private bool HasUnresolvedBaseOnChain(ClassInfo cls)
+        {
+            if (cls.IsValueType || cls.IsInterface)
+                return false;
+            for (ClassInfo? current = cls; current is not null; current = current.BaseClass)
+                if (current.ExternalBaseName is not null && !Compilation.HasRuntimeObjectBase(current)
+                    && ExternalBaseIdentity(current) is null)
+                    return true;
+            return false;
+        }
+
         private int ActivationBits(ClassInfo cls)
         {
             int bits = OmittedCtorBits(cls) | DeclaredCctorBits(cls);
+            if (HasUnresolvedBaseOnChain(cls))
+                bits |= AllocationUnsupported | UnresolvedBase;
             // A permanent runtime capability refusal, independent of retention/hot-update.
             if (CoreIntrinsics.IsGen2GcCallbackType(cls))
                 bits |= AllocationUnsupported; // DN2CPP_TA_ALLOCATION_UNSUPPORTED
@@ -3693,8 +3724,7 @@ internal sealed partial class CppEmitter
             {
                 var reader = en.Module.Reader;
                 var td = reader.GetTypeDefinition(en.Handle);
-                string underlyingTi = MethodCompiler.TypeInfoExprOf(
-                    TypeDesc.MakePrimitive(en.EnumUnderlying)) ?? "&dn2cpp_int32_type";
+                string underlyingTi = EnumStorageTypeInfo(en);
                 bool userFldCls = _c.KeepsTypeAttributeMetadata(en);
                 foreach (var fdh in td.GetFields())
                 {
@@ -3957,9 +3987,9 @@ internal sealed partial class CppEmitter
             foreach (var f in cls.Fields)
             {
                 int attrs = MetadataFieldAttrs((int)f.Attributes);
-                var arraySignature = IsReflectionSignatureArray(f.Type) ? _e.ReflectionFieldSignature(f) : null;
-                string querySignature = arraySignature is not null
-                    ? _e.EmitBindingSignature(_sb, _e.QuerySignature(arraySignature.Binding), query: true) : "nullptr";
+                var fieldSignature = HasReflectionSignatureShape(f.Type) ? _e.ReflectionFieldSignature(f) : null;
+                string querySignature = fieldSignature is not null
+                    ? _e.EmitBindingSignature(_sb, _e.QuerySignature(fieldSignature.Binding), query: true) : "nullptr";
                 string ftInfo = _e.FieldTypeInfoExpr(f.Type, _emittedEnums);
                 // GetValue/SetValue accessor thunks, emitted only when the
                 // field is a real member of the emitted layout: a non-literal field of
@@ -4121,7 +4151,7 @@ internal sealed partial class CppEmitter
                     MetadataValue.Text(f.Name), MetadataValue.Ref(_e.TypeInfoRef(cls, "field row's declaring type")), MetadataValue.Ref(ftInfo),
                     MetadataValue.ExplicitSigned(attrs), MetadataValue.Ref(get), MetadataValue.Ref(set), MetadataValue.Ref(ca.Expr), MetadataValue.Signed(ca.Count),
                     MetadataValue.Signed((int)f.Attributes), MetadataValue.Signed(fldToken), MetadataValue.Signed(literalBits),
-                    MetadataValue.Display((arraySignature?.Name ?? _e.ReflectionSignatureType(f.Type)) + " " + f.Name),
+                    MetadataValue.Display((fieldSignature?.Name ?? _e.ReflectionSignatureType(f.Type)) + " " + f.Name),
                     MetadataValue.Ref(valueCheck), MetadataValue.Ref(querySignature),
                 }));
             }
@@ -4873,17 +4903,10 @@ internal sealed partial class CppEmitter
                 ? _e.TypeInfoRef(bc, "base type-info of an emitted class")
                 : !cls.IsValueType && cls.BaseClass is null && Compilation.HasRuntimeObjectBase(cls)
                     ? "&dn2cpp_object_type"
-                // An UNLOADED BCL exception base (a corelib-less `MyEx : SystemException`):
-                // no ClassInfo exists to chain through, so chain straight to the shared
-                // runtime handle — the per-type one when the runtime raises that base, else
-                // the root Exception handle. This is what makes `is Exception` / catch-walks
-                // and the hot-update loader's type_is_exception see an exception where the
-                // absent base would otherwise cut the chain at nullptr.
-                : !cls.IsValueType && cls.BaseClass is null
-                        && cls.ExternalBaseName is { } extBase
-                        && CoreIntrinsics.IsExternalBclExceptionName(extBase)
-                    ? CoreIntrinsics.RuntimeExceptionTypeInfo(extBase) ?? "&dn2cpp_exception_type"
-                    : "nullptr";
+                : !cls.IsValueType && cls.BaseClass is null ? ExternalBaseIdentity(cls) ?? "nullptr" : "nullptr";
+            if (!cls.IsValueType && cls.BaseClass is null && cls.ExternalBaseName is { } missingBase
+                && baseExpr == "nullptr" && _c.AllocatedLayoutDependsOn(cls))
+                throw new NotSupportedException($"{cls.FullName}: cannot resolve base type '{missingBase}'; load its assembly with -r");
             string vt = cls.IsValueType || cls.IsInterface || cls.IsDelegate || _e.IsOpaque(cls) ? "nullptr" : cls.CppVtableName;
             bool hasInterfaces = _itfTables.ContainsKey(cls);
             string itfs = hasInterfaces ? _itfTabSyms[cls] : "nullptr";

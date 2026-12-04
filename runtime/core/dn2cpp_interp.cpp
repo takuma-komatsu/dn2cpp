@@ -2229,7 +2229,7 @@ Dn2CppInterpImage* dn2cpp_patch_load(const void* blobPtr, size_t len)
                     if (bi >= img->importCount)
                         interp_fail("BPI: patch base-type import out of bounds");
                     base = img->bindings[bi].type;
-                    if (base == nullptr)
+                    if (base == nullptr || (base->reflection().activation & DN2CPP_TA_UNRESOLVED_BASE) != 0)
                         interp_fail("BPI bind: unresolved patch base type (not in the base image)");
                     if ((base->flags & (DN2CPP_TF_VALUETYPE | DN2CPP_TF_INTERFACE
                             | DN2CPP_TF_SEALED | DN2CPP_TF_ARRAY | DN2CPP_TF_DELEGATE)) != 0)

@@ -817,6 +817,9 @@ gate_output witness "$normalized" '== inherited Object virtuals end ==' --count 
 hotupdate_capture inherited_object_native _hotupdate_status stdout run_bounded "./$OUT/HotUpdateBase" --object-inheritance-oracle
 gate_output status "$_hotupdate_status" 0
 gate_output compare "$inherited_object_native" "$inherited_object_oracle"
+hotupdate_capture unavailable_parent _hotupdate_status stdout run_bounded "./$OUT/HotUpdateBase" --unavailable-external-parent
+gate_output status "$_hotupdate_status" 0
+gate_output witness "$unavailable_parent" 'unavailable external parent=7/True/True/False/False' --count 1 --policy crlf
 gate_output compare "$(hotupdate_before "$normalized" '== Object virtual method groups ==')" "$expected_before_object_groups" --policy crlf
 gate_output witness "$normalized" '== Object virtual method groups end ==' --count any --policy crlf \
     || { echo "FAIL: Object virtual method groups over patch receivers did not complete" >&2; exit 1; }

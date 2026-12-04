@@ -2432,7 +2432,7 @@ internal sealed partial class Compilation
 
             // An enum's underlying integer type is the type of its single instance
             // (non-literal) field, `value__`. Captured so a packed enum array uses the
-            // underlying width; defaults to Int32 when not found.
+            // underlying width. Never guess an enum's storage from a missing field.
             //
             // This DOES decode — one field type, for every enum the run loads, and the only
             // decode Pass 2 still makes. It is left eager because it is the cheap end of the
@@ -2441,9 +2441,7 @@ internal sealed partial class Compilation
             // first consumer, which is every packed enum array. The FirstOrDefault's predicate
             // reads only the attribute bits, so a non-enum decodes nothing and an enum's
             // literals are never touched.
-            if (cls.IsEnum
-                && cls.Fields.FirstOrDefault(f => !f.IsStatic && !f.IsLiteral) is { Type.Kind: TypeKind.Primitive } vf)
-                cls.EnumUnderlying = vf.Type.Primitive;
+            NoteEnumStorage(cls);
 
             foreach (var iih in td.GetInterfaceImplementations())
             {
@@ -3248,6 +3246,31 @@ internal sealed partial class Compilation
     /// <c>ti_arr_&lt;key&gt;</c> per entry and registers its <c>"Elem[]"</c> name.</summary>
     public Dictionary<string, TypeDesc> ArrayElementTypes { get; } = new(System.StringComparer.Ordinal);
 
+    internal ClassInfo? CoreLibArrayIdentity()
+    {
+        if (TypeIndex().TryGetValue(("System", "Array"), out var candidates))
+            foreach (var (module, handle) in candidates)
+                if (module.AssemblyName is "System.Private.CoreLib" or "mscorlib"
+                    && module.ClassMap.TryGetValue(handle, out var array))
+                    return array;
+        return null;
+    }
+
+    internal bool HasResolvedArrayLeaf(TypeDesc type)
+    {
+        while (type.Kind is TypeKind.SZArray or TypeKind.MDArray or TypeKind.Pointer or TypeKind.ByRef
+            && type.Element is { } element)
+            type = element;
+        if (type is { Kind: TypeKind.Class, Class: { } cls })
+            return cls.Context.TypeArgs.All(HasResolvedArrayLeaf);
+        return type.Kind != TypeKind.External
+            || CoreIntrinsics.ExternalRuntimeTypeInfoSymbol(type) is not null
+            || ResolveExternalClass(type) is not null;
+    }
+
+    internal bool HasResolvedArrayIdentity(TypeDesc type) =>
+        type.Kind is not (TypeKind.SZArray or TypeKind.MDArray) || HasResolvedArrayLeaf(type);
+
     /// <summary>Records that <paramref name="element"/><c>[]</c> can exist at runtime, so
     /// a per-element array type-info is emitted for it. A jagged element (itself
     /// an SZArray) recurses so the whole GetElementType chain has precise handles; an
@@ -3267,7 +3290,7 @@ internal sealed partial class Compilation
         // a shared-body candidate; such a site taints the body (no shared body
         // ever allocates a placeholder array), so its synthetic ti_arr_ handle
         // must never be emitted.
-        if (ContainsCanonPlaceholder(element))
+        if (ContainsCanonPlaceholder(element) || !HasResolvedArrayLeaf(element))
             return;
         if (!ArrayElementTypes.TryAdd(ArrayElemMangle(element), element))
             return;
@@ -3299,7 +3322,7 @@ internal sealed partial class Compilation
     {
         if (CppEmitter.HasSignatureShape(md))
             return;
-        if (ContainsCanonPlaceholder(md) || !MdArrayTypes.TryAdd(ArrayElemMangle(md), md))
+        if (ContainsCanonPlaceholder(md) || !HasResolvedArrayIdentity(md) || !MdArrayTypes.TryAdd(ArrayElemMangle(md), md))
             return;
         NoteMdArrayUse();
         var el = md.Element!;
@@ -6114,6 +6137,15 @@ internal sealed partial class Compilation
     /// interface dispatch table in its type-info, unlike one only ever dispatched
     /// via direct constrained calls.</summary>
     public bool IsAllocated(ClassInfo c) => _allocatedRefTypes.Contains(c);
+
+    internal bool AllocatedLayoutDependsOn(ClassInfo cls)
+    {
+        foreach (var allocated in _allocatedRefTypes)
+            for (ClassInfo? current = allocated; current is not null; current = current.BaseClass)
+                if (current == cls)
+                    return true;
+        return false;
+    }
 
     internal IEnumerable<ClassInfo> AllocatedRefTypes => _allocatedRefTypes;
 

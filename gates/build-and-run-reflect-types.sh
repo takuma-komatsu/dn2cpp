@@ -519,15 +519,8 @@ else
 fi
 
 # ── The precise ti_arr_ funnel: exercised, and degrade-free ───────────────────
-# CppEmitter.ArrayTypeInfoDeclared is the one answer in the emitter's type-info
-# funnel whose "no" is not a throw: the two mouths that ask it — a reflected
-# member type and a custom-attribute array argument's allocation tag — degrade
-# to the System.Object handle / an untagged object[] and emit well-formed C++
-# either way. The transpile FAILS on the first such degrade
-# (DN2CPP_MAX_ARRAY_TI_DEGRADES, default 0), which is why the transpiles above
-# passing is already half the assertion. The other half is that it is not
-# vacuous: a bucket where the funnel is never ASKED would satisfy a zero the
-# same way an intact one does. So read the artifact, on both mouths.
+# Missing precise array handles are a hard error. The emitted metadata and
+# typed allocation below also prove the known identities are still exercised.
 #
 # This bucket is where the ask lives — ReflectArrayTypeSubset reflects over
 # array-typed members, ReflectAttrEnumerableSubset LINQs over an attribute's

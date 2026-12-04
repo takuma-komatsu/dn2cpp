@@ -861,6 +861,19 @@ internal sealed partial class CppEmitter
                     if (t is { Kind: TypeKind.Class, Class: { IntrinsicCppName: null } tc })
                         _c.NoteReferencedType(tc);
                 }
+        // Reading GetGenericArguments materializes every element. Preserve the
+        // identity of closed arguments before building the opaque base closure.
+        var notedGenericOwners = new HashSet<ClassInfo>();
+        foreach (var seed in _emit.Concat(_c.ReferencedTypes).Distinct().ToList())
+            for (ClassInfo? owner = seed; owner is not null && notedGenericOwners.Add(owner); owner = owner.BaseClass)
+                foreach (var argument in owner.Context.TypeArgs)
+                {
+                    if (Compilation.ContainsGenericVar(argument) || Compilation.ContainsCanonPlaceholder(argument))
+                        continue;
+                    var resolved = argument.Kind == TypeKind.External && _c.ResolveExternalClass(argument) is { } loaded
+                        ? TypeDesc.MakeClass(loaded) : argument;
+                    _c.NoteTypeIdentityClosure(resolved, keepSeed: false);
+                }
         // Reference-only types not otherwise emitted become opaque empty layouts
         // (forward-declared struct + minimal type-info), so dead-branch casts
         // compile without dragging in their real field/interface closure.
@@ -1195,7 +1208,7 @@ internal sealed partial class CppEmitter
         // tables, the attribute rows, the assembly registry and the backend's epilogue — so
         // the degrade tally is complete and can be answered for. Kept here rather than beside
         // AssertNamedTypeInfosDefined for exactly that reason.
-        AssertArrayTypeInfoDegradesWithinCap();
+        AssertArrayTypeInfosResolved();
 
         // Flush the last chunk of each stream.
         // Header and Data stay as builders — the driver ToString()s and releases them
@@ -1537,7 +1550,7 @@ internal sealed partial class CppEmitter
     /// handle / the untagged <c>object[]</c> allocation) and the emission that follows is
     /// well-formed C++ either way. A "no" is nevertheless RECORDED
     /// (<see cref="_arrayTiDegrades"/>) and answered for at the end of the emission by
-    /// <see cref="AssertArrayTypeInfoDegradesWithinCap"/> — see that method for why a degrade
+    /// <see cref="AssertArrayTypeInfosResolved"/> — see that method for why a degrade
     /// nobody counts is the one outcome of this funnel a reader of the output cannot
     /// detect.</para></summary>
     private bool ArrayTypeInfoDeclared(TypeDesc element, string site)
@@ -1562,32 +1575,12 @@ internal sealed partial class CppEmitter
     /// <summary>Every "no" <see cref="ArrayTypeInfoDeclared"/> has answered, keyed
     /// <c>"&lt;site&gt; -&gt; &lt;ti_arr_ symbol&gt;"</c> and counted — the site because the two
     /// mouths degrade differently, the symbol because it is what a fix has to make declared.
-    /// Read by <see cref="AssertArrayTypeInfoDegradesWithinCap"/>.</summary>
+    /// Read by <see cref="AssertArrayTypeInfosResolved"/>.</summary>
     private readonly Dictionary<string, int> _arrayTiDegrades = new(System.StringComparer.Ordinal);
 
-    /// <summary>The ceiling on <see cref="ArrayTypeInfoDeclared"/> degrades, default
-    /// <b>zero</b>: past it the transpile fails naming every one of them. It is the answer to
-    /// the one degradation in the type-info funnel that a reader of the emitted C++ cannot
-    /// see — the emission is well-formed either way, and what is lost is a fact about a type.
-    ///
-    /// <para>Zero holds because for both mouths the declared set is filled by a PAIRING that
-    /// mirrors the mouth: <c>TypeMetadataEmitter.NoteReflectedMemberTypes</c>
-    /// pre-notes exactly the member types the reflection tables go on to render, and
-    /// <c>Compilation.NoteAttrArg</c> notes an attribute argument's element in the
-    /// same loop that reaches the attribute's ctor. A "no" means a pairing has come
-    /// apart.</para>
-    ///
-    /// <para>Neither degrade is benign, which is why the default fails rather than warns. A
-    /// degraded member type reports <c>object</c> where .NET reports <c>Elem[]</c> — a JSON
-    /// contract resolver classifying a member by its reflected type then deserializes an
-    /// untyped JArray and the setter thunk's blind cast stores it. A degraded
-    /// attribute-argument allocation carries the shared <c>object[]</c> handle, whose missing
-    /// interface-dispatch map aborts the first collection-interface dispatch inside the
-    /// attribute ctor. Both are latent wrong answers in the shipped binary, reported by
-    /// nothing. <see cref="EnvKnobs.MaxArrayTypeInfoDegrades"/> raises the ceiling — a cap, so
-    /// it can only turn a run into an abort or back, never change the C++ a successful
-    /// transpile emits — and the run then prints the tally as a warning.</para></summary>
-    private void AssertArrayTypeInfoDegradesWithinCap()
+    /// <summary>Named array handles are required by reflected member types and
+    /// typed attribute arguments. Report every missing declaration deterministically.</summary>
+    private void AssertArrayTypeInfosResolved()
     {
         if (_arrayTiDegrades.Count == 0)
             return;
@@ -1597,25 +1590,17 @@ internal sealed partial class CppEmitter
         var sb = new StringBuilder();
         sb.AppendLine($"array type-info backstop: {total} reference(s) to a precise ti_arr_ handle "
                       + $"this emission never declared, across {_arrayTiDegrades.Count} (site, element) "
-                      + "pair(s) — each one silently degraded to System.Object / an untagged object[]:");
+                      + "pair(s); refusing to substitute an erased array type:");
         // A List + Sort rather than an OrderBy pipeline: this file is transpiler input
         // (self-host), and the plain shapes are the ones that pipeline cleanly there.
         var keys = new List<string>(_arrayTiDegrades.Keys);
         keys.Sort(StringComparer.Ordinal);
         foreach (string key in keys)
             sb.AppendLine($"  {_arrayTiDegrades[key]}x  {key}");
-        int cap = EnvKnobs.Int(EnvKnobs.MaxArrayTypeInfoDegrades) is { } v && v > 0 ? v : 0;
-        if (total <= cap)
-        {
-            Console.WriteLine("dn2cpp: " + sb.ToString().TrimEnd());
-            return;
-        }
         sb.AppendLine("Note the element where the mouth's pairing does: a reflected member type "
                       + "through TypeMetadataEmitter.NoteReflectedMemberTypes, an attribute "
                       + "argument through Compilation.NoteAttrArg. Both run before the "
                       + "declaration loops, which is what makes the handle exist.");
-        sb.Append($"Raise {EnvKnobs.MaxArrayTypeInfoDegrades}=<n> to accept them (cap is {cap}) — the "
-                  + "degrade is then reported instead of thrown.");
         throw new InvalidOperationException(sb.ToString());
     }
 
@@ -4799,29 +4784,21 @@ internal sealed partial class CppEmitter
         cls.Context.TypeArgs.Length == 1
         && _c.GenericVarianceMask(cls) == Compilation.VarianceCovariant;
 
-    /// <summary>A field's FieldType as a Dn2CppTypeInfo* expression. References
-    /// a per-type ti_ only when that type is actually emitted; an un-emitted/opaque BCL
-    /// field type falls back to System.Object so the field table always links (its
-    /// FieldType then best-effort reports object). Primitives/string/decimal/exception
-    /// route to their stable runtime handles. An SZArray member type names the precise
-    /// per-element <c>ti_arr_&lt;elem&gt;</c> handle — the same identity <c>typeof(T[])</c>
-    /// and a <c>newarr T</c>'s GetType carry — so a reflected FieldType/PropertyType/
-    /// ParameterType reports "Elem[]" with a real element, like .NET (a JSON contract
-    /// resolver classifying a member by its reflected type is the load-bearing consumer:
-    /// an object-degraded array member deserializes as an untyped JArray and the setter
-    /// thunk's blind cast stores it — silent corruption). Gated on
-    /// <see cref="ArrayTypeInfoDeclared"/> so only a forward-declared handle is ever named;
-    /// <c>TypeMetadataEmitter.NoteReflectedMemberTypes</c> is what puts reflected
-    /// member elements in that set — a mirror of this emitter's own filters, so a "no" here
-    /// means the mirror came apart, which is why it is counted and fails the transpile
-    /// (<see cref="AssertArrayTypeInfoDegradesWithinCap"/>) rather than degrading in
-    /// silence. An MDArray type whose identity closure was noted names the same static
-    /// <c>ti_md_</c> handle the runtime interner registers for that element/rank shape.
-    /// An enum names its own ti_, which the same pre-note emits for every enum a member
-    /// row or a closed generic-argument vector names.</summary>
+    // Uncalled member rows and recursively open shells can exist without a
+    // materialized signature type. Keep absence distinct from System.Object;
+    // only an operation requiring that identity reports the diagnostic.
+    private const string UnresolvedReflectionType = "&dn2cpp_unresolved_metadata_type";
+
+    private static bool IsErasedReflectionIdentity(string identity) =>
+        identity is "&dn2cpp_object_type" or UnresolvedReflectionType;
+
+    /// <summary>Runtime identity for a reflected member or array element.
+    /// A descriptor-backed signature carries its identity separately.</summary>
     private string FieldTypeInfoExpr(TypeDesc t, HashSet<ClassInfo> emittedEnums)
     {
         t = ReflectionIdentityType(t);
+        if (!_c.HasResolvedArrayIdentity(t))
+            return UnresolvedReflectionType;
         if (IsReflectionSignatureArray(t))
             return "&dn2cpp_object_type";
         if (t is { Kind: TypeKind.SZArray, Element: { Kind: TypeKind.Primitive or TypeKind.Class or TypeKind.External or TypeKind.SZArray or TypeKind.MDArray } el }
@@ -4850,12 +4827,12 @@ internal sealed partial class CppEmitter
             if (CoreIntrinsics.RuntimeTypeInfoSymbol(fc) is { } rt) return rt;
             if (_referencedIntrinsicTis.Contains(fc))
                 return TypeInfoRef(fc, "reflected signature custom modifier");
-            if (fc.IsEnum) return emittedEnums.Contains(fc) ? TypeInfoRef(fc, "reflected member type (enum)") : "&dn2cpp_object_type";
+            if (fc.IsEnum) return emittedEnums.Contains(fc) ? TypeInfoRef(fc, "reflected member type (enum)") : UnresolvedReflectionType;
             // TopoOrder also declares bases pulled in by a derived type's layout.
             return _emit.Contains(fc) || TypeInfoSymbolDefined(fc.CppTypeInfoName)
-                ? TypeInfoRef(fc, "reflected member type") : "&dn2cpp_object_type";
+                ? TypeInfoRef(fc, "reflected member type") : UnresolvedReflectionType;
         }
-        return MethodCompiler.TypeInfoExprOf(t) ?? "&dn2cpp_object_type";
+        return MethodCompiler.TypeInfoExprOf(t) ?? UnresolvedReflectionType;
     }
 
     /// <summary>A method's return/parameter type as a Dn2CppTypeInfo* expression.
@@ -4869,6 +4846,10 @@ internal sealed partial class CppEmitter
     private string ReflectionAbiTypeInfoExpr(TypeDesc t, HashSet<ClassInfo> emittedEnums)
     {
         t = ReflectionIdentityType(t);
+        // The exact by-ref/pointer identity travels in a signature or pass descriptor,
+        // not in the ordinary object ABI column.
+        if (t.Kind is TypeKind.ByRef or TypeKind.Pointer)
+            return "&dn2cpp_object_type";
         return t is { Kind: TypeKind.Class, Class: { } cls } && IsQueryOnlyIntrinsic(cls)
             && CoreIntrinsics.RuntimeTypeInfoSymbol(cls) is null
             ? "&dn2cpp_object_type" : MemberTypeInfoExpr(t, emittedEnums);
@@ -4928,7 +4909,8 @@ internal sealed partial class CppEmitter
                 if (binding is not null)
                     for (int i = 0; i < further.Length; i++)
                         binding = new BindingSignature(1, children: new[] { binding });
-                type = PointeeStandIn(type + further, name + further, binding);
+                string key = type == UnresolvedReflectionType ? Compilation.IdentityMangle(pointee) : type;
+                type = PointeeStandIn(key + further, name + further, binding);
                 levels = ReturnPointerDepthMask;
             }
             return (kind | PassPointer | (levels << PassPointerDepthShift), type);
@@ -4949,6 +4931,7 @@ internal sealed partial class CppEmitter
             TypeKind.SZArray or TypeKind.MDArray => false,
             _ => null,
         };
+        bool erased = IsErasedReflectionIdentity(referent);
         bool copyable;
         try
         {
@@ -4956,8 +4939,8 @@ internal sealed partial class CppEmitter
             bool pointerShaped = cpp.EndsWith("*", StringComparison.Ordinal);
             copyable = valueType switch
             {
-                true => !pointerShaped && referent != "&dn2cpp_object_type",
-                false => pointerShaped && !MethodCompiler.IsNfiCppType(cpp),
+                true => !pointerShaped && !erased,
+                false => referent != UnresolvedReflectionType && pointerShaped && !MethodCompiler.IsNfiCppType(cpp),
                 null => false,
             };
         }
@@ -4966,7 +4949,7 @@ internal sealed partial class CppEmitter
             copyable = false;
         }
         // Missing marshalling metadata must not erase an unsupported by-ref identity.
-        if (!copyable && referent == "&dn2cpp_object_type")
+        if (!copyable && erased)
             referent = PointeeStandIn(Compilation.IdentityMangle(t), ReflectionSignatureType(t, qualifyPrimitive: true));
         return (kind | (copyable ? 0 : PassUnsupported), referent);
     }
@@ -5040,7 +5023,7 @@ internal sealed partial class CppEmitter
         }
         if (t.Kind == TypeKind.External && _c.ResolveExternalClass(t) is { } external)
             t = TypeDesc.MakeClass(external);
-        if (t.IsFunctionPointer || t.IsObject || ReflectionAbiTypeInfoExpr(t, emittedEnums) != "&dn2cpp_object_type")
+        if (t.IsFunctionPointer || t.IsObject || !IsErasedReflectionIdentity(ReflectionAbiTypeInfoExpr(t, emittedEnums)))
             return "nullptr";
         int remainder = Math.Max(0, levels - ReturnPointerDepthMask);
         string further = new('*', remainder);
@@ -5788,7 +5771,7 @@ internal sealed partial class CppEmitter
         // loudly. The gate is ArrayTypeInfoDeclared — the same one FieldTypeInfoExpr's
         // SZArray arm asks — so an element noted by nothing else degrades to the untagged
         // allocation rather than naming a symbol with no header extern; that arm keeps this
-        // emission well-formed while AssertArrayTypeInfoDegradesWithinCap decides, at the
+        // emission well-formed while AssertArrayTypeInfosResolved decides, at the
         // end of the run, whether the degrade is reported or fatal (default: fatal).
         bool tagged = ArrayTypeInfoDeclared(element, "custom-attribute array argument");
         string ti = MethodCompiler.PreciseArrayTypeInfoExprOf(element);

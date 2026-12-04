@@ -135,6 +135,45 @@ transpiler_limits_measure_contract() {
         --output "$(native_path "$root/measure-contract")" || return 1
 }
 
+check_loaded_type_identity() {
+    local tma_app="$1" corelib="$2" identity_out="$3" numerics_dll tma_rc tma_err
+    numerics_dll="$(dirname "$corelib")/System.Runtime.Numerics.dll"
+    tma_rc=0
+    tma_err=$(invoke_cli "$tma_app" -r "$corelib" -o "$identity_out" 2>&1 >/dev/null) || tma_rc=$?
+    if [ "$tma_rc" -ne 2 ]; then
+        echo "FAIL: a typeof naming an unloaded assembly's type exited $tma_rc (expected 2)" >&2
+        echo "$tma_err" >&2
+        return 1
+    fi
+    # The type AND the assembly to pass: the type alone would not tell the caller what
+    # to add to the command line, which is the whole content of the diagnostic.
+    if ! grep -q "System.Numerics.Complex" <<<"$tma_err"; then
+        echo "FAIL: the refusal does not name the type:" >&2
+        echo "$tma_err" >&2
+        return 1
+    fi
+    if ! grep -q "System.Runtime.Numerics" <<<"$tma_err"; then
+        echo "FAIL: the refusal does not name the assembly to pass with -r:" >&2
+        echo "$tma_err" >&2
+        return 1
+    fi
+    # Supplied, the same program must transpile — and the emitted token must be a real
+    # type-info, not the nullptr the refusal replaced.
+    invoke_cli "$tma_app" -r "$corelib" -r "$numerics_dll" -o "$identity_out" >/dev/null
+    grep -q "ti_System_Numerics_Complex" "$identity_out"/generated*.cpp "$identity_out"/generated.h \
+        || { echo "FAIL: with the reference supplied, typeof(Complex) named no type-info" >&2; return 1; }
+    grep -q 'dn2cpp_isinst(.*&ti_System_Numerics_Complex' "$identity_out"/generated*.cpp "$identity_out"/generated.h \
+        || { echo "FAIL: with the reference supplied, the cast did not test Complex" >&2; return 1; }
+    # The normal refusal stops at the first error. Measure must also diagnose the
+    # independent isinst body, where omitting the check silently answers true.
+    invoke_cli "$tma_app" -r "$corelib" --measure -o "$identity_out/measure" >/dev/null
+    grep -Fq "isinst requires the runtime identity of 'System.Numerics.Complex'" "$identity_out/measure/s0-gaps.tsv" \
+        || { echo "FAIL: isinst on an unloaded type was not diagnosed" >&2; return 1; }
+    grep -Fq "array type requires the runtime identity of" "$identity_out/measure/s0-gaps.tsv" \
+        || { echo "FAIL: array type tokens with unloaded elements were not diagnosed" >&2; return 1; }
+    echo "OK (required type identities reject missing references and retain loaded types)"
+}
+
 transpiler_limits_representative_gate() (
     local root corelib sig_app rec_app big_app rc sym
     mkdir -p artifacts
@@ -211,6 +250,10 @@ transpiler_limits_representative_gate() (
     }
     DN2CPP_SAMPLE_PROJECT_DIR=gates/fixtures/transpiler-limits/ReflectionDepthSummary \
         DN2CPP_SKIP_BUILD=1 corelib_diff_gate ReflectionDepthSummary
+    echo '== Unloaded types must not acquire a substitute runtime identity =='
+    build_gate_proj samples/dotnet/TypeofMissingAsmBad/TypeofMissingAsmBad.csproj
+    check_loaded_type_identity "samples/dotnet/TypeofMissingAsmBad/bin/$CONFIG/$TFM/TypeofMissingAsmBad.dll" \
+        "$corelib" "$root/identity"
     echo 'OK (representative transpiler bounds, lazy signatures, cuts and reflection depth)'
 )
 
@@ -1212,43 +1255,8 @@ if [ ! -s "$late_array_gaps" ] \
 fi
 echo 'OK (--measure inventories the late reflected-signature equality gap)'
 
-echo "== 8/9 A typeof naming an unloaded assembly's type must REFUSE, not fold to null =="
-# `typeof(System.Numerics.Complex)` with System.Runtime.Numerics absent fails OPEN
-# without this: the TypeRef degrades to an External, TypeInfoExprOf has no arm for
-# it, and the ldtoken folds to a literal `nullptr`. Nothing downstream could
-# see it — the fold names no symbol, so the C++ compiled and LINKED (unlike every
-# other External use, which CppTypes.Of rejects loudly), and the shipped binary
-# answered a NULL Type. That is the failure mode the --reflection-root typo hard
-# error exists to prevent, one level down: a diagnostic that only ever fires in a
-# customer's game reaches nobody.
-#
-# Both directions are asserted, and the second is what keeps the first honest — a
-# refusal that fired on every typeof would pass the negative arm alone.
-tma_rc=0
-tma_err=$(invoke_cli "$tma_app" -r "$corelib" -o "$out" 2>&1 >/dev/null) || tma_rc=$?
-if [ "$tma_rc" -ne 2 ]; then
-    echo "FAIL: a typeof naming an unloaded assembly's type exited $tma_rc (expected 2)" >&2
-    echo "$tma_err" >&2
-    exit 1
-fi
-# The type AND the assembly to pass: the type alone would not tell the caller what
-# to add to the command line, which is the whole content of the diagnostic.
-if ! grep -q "System.Numerics.Complex" <<<"$tma_err"; then
-    echo "FAIL: the refusal does not name the type:" >&2
-    echo "$tma_err" >&2
-    exit 1
-fi
-if ! grep -q "System.Runtime.Numerics" <<<"$tma_err"; then
-    echo "FAIL: the refusal does not name the assembly to pass with -r:" >&2
-    echo "$tma_err" >&2
-    exit 1
-fi
-# Supplied, the same program must transpile — and the emitted token must be a real
-# type-info, not the nullptr the refusal replaced.
-invoke_cli "$tma_app" -r "$corelib" -r "$numerics_dll" -o "$out" >/dev/null
-grep -q "ti_System_Numerics_Complex" "$out"/generated*.cpp "$out"/generated.h \
-    || { echo "FAIL: with the reference supplied, typeof(Complex) named no type-info" >&2; exit 1; }
-echo "OK (refused without the reference naming both, transpiled with it)"
+echo "== 8/9 Unloaded types must not acquire a substitute runtime identity =="
+check_loaded_type_identity "$tma_app" "$corelib" "$out/identity"
 
 echo "== 9/9 A recognized reflection target admits only the selected member of a self-nesting definition =="
 # Nest<T>'s A-D each name a deeper Nest, so admitting them alongside the invoked Name

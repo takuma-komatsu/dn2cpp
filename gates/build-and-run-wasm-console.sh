@@ -166,7 +166,7 @@ for thunk in \
 done
 echo "PAL reach OK: MonotonicClock still lowers both clocks to libSystem.Native"
 
-wasm_console_diff_gate PalSurface System.Net.Primitives
+wasm_console_diff_gate PalSurface System.Net.Primitives Microsoft.Win32.Primitives
 
 gate_capture_ok "$_CG_OUT/temp-before" run_bounded "${_WC_ORACLE[@]}" before-temp-file
 gate_capture_ok "$_CG_OUT/temp-native" run_bounded "${_WC_NATIVE[@]}"
@@ -325,7 +325,7 @@ if [ "$DN2CPP_WASM_CONSOLE_FULL" = 1 ]; then
 else
     _wasm_console_corelib=$(locate_corelib_cross_posix pinned)
     _CG_CORELIB_IN="$_wasm_console_corelib" \
-        _corelib_gate_core WasmConsole artifacts/wasmconsole-wasm System.Linq System.Net.Primitives
+        _corelib_gate_core WasmConsole artifacts/wasmconsole-wasm System.Linq System.Net.Primitives Microsoft.Win32.Primitives
     if _corelib_gate_check "$_CG_OUT" "wasm-console-sections|host:$DN2CPP_OS|$_CG_CORELIB$(_gate_ctx_extras)"; then
         gate_cache_hit_msg
     else
