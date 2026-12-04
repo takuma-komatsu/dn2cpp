@@ -128,7 +128,15 @@ internal static class DelegateCallableFixture
             il.Emit(OpCodes.Ldvirtftn, module.ImportReference(target));
             il.Emit(OpCodes.Ret);
         }
-        foreach (string name in new[] { "VirtualBoundEquals", "VirtualBoundEqualsLocal" })
+        var aggregateText = core.MainModule.GetType("System.AggregateException").Methods.Single(method => method.Name == "ToString");
+        const string equalsDelegate = "System.Func`2<System.Object,System.Boolean>";
+        var virtualBindings = new[]
+        {
+            ("VirtualBoundEquals", baseEquals, equalsDelegate),
+            ("VirtualBoundEqualsLocal", baseEquals, equalsDelegate),
+            ("VirtualBoundAggregateText", aggregateText, "System.Func`1<System.String>"),
+        };
+        foreach (var (name, target, _) in virtualBindings)
         {
             var stub = owner.Methods.Single(method => method.Name == name);
             bool local = name.EndsWith("Local", StringComparison.Ordinal);
@@ -137,7 +145,7 @@ internal static class DelegateCallableFixture
             var il = stub.Body.GetILProcessor();
             il.Emit(OpCodes.Ldarg_0);
             il.Emit(OpCodes.Ldarg_0);
-            il.Emit(OpCodes.Ldvirtftn, module.ImportReference(baseEquals));
+            il.Emit(OpCodes.Ldvirtftn, module.ImportReference(target));
             if (local)
             {
                 il.Emit(OpCodes.Stloc_0);
@@ -197,22 +205,22 @@ internal static class DelegateCallableFixture
                 throw new InvalidOperationException("delegate address fixture lost its isolated ldvirtftn: " + name);
         }
         Console.WriteLine("delegate virtual null and argument-order fixtures verified");
-        foreach (string name in new[] { "VirtualBoundEquals", "VirtualBoundEqualsLocal" })
+        foreach (var (name, target, delegateType) in virtualBindings)
         {
             var body = checkedOwner.Methods.Single(method => method.Name == name).Body;
             var load = body.Instructions.Single(item => item.OpCode == OpCodes.Ldvirtftn);
             var constructor = (MethodReference)body.Instructions.Single(item => item.OpCode == OpCodes.Newobj).Operand;
             bool local = name.EndsWith("Local", StringComparison.Ordinal);
-            if (((MethodReference)load.Operand).FullName != baseEquals.FullName
+            if (((MethodReference)load.Operand).FullName != target.FullName
                 || body.Variables.Count != (local ? 1 : 0)
                 || local && (body.Variables[0].VariableType.MetadataType != MetadataType.IntPtr
                     || load.Next.OpCode != OpCodes.Stloc_0 || load.Next.Next.OpCode != OpCodes.Ldloc_0)
                 || !local && load.Next.OpCode != OpCodes.Newobj
-                || constructor.DeclaringType.FullName != "System.Func`2<System.Object,System.Boolean>"
+                || constructor.DeclaringType.FullName != delegateType
                 || constructor.Parameters.Count != 2 || constructor.Parameters[0].ParameterType.MetadataType != MetadataType.Object
                 || constructor.Parameters[1].ParameterType.MetadataType != MetadataType.IntPtr)
                 throw new InvalidOperationException("delegate fixture lost virtual binding provenance: " + name);
-            Console.WriteLine(name + "=ldvirtftn+" + (local ? "local+" : "") + "delegate:" + baseEquals.FullName);
+            Console.WriteLine(name + "=ldvirtftn+" + (local ? "local+" : "") + "delegate:" + target.FullName);
         }
         return true;
     }

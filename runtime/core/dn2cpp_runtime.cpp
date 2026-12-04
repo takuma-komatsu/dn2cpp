@@ -142,13 +142,7 @@ Dn2CppString* dn2cpp_object_tostring(Dn2CppObject* obj)
     const Dn2CppTypeInfo* t = obj->type;
     if (t != nullptr && t->tostring != nullptr)
         return t->tostring(obj); // overridden ToString
-    // An exception reached through Object.ToString: the C# compiler emits every
-    // virtual `ex.ToString()` against the least-overridden System.Object::ToString,
-    // so the ("System.Exception", "ToString") intrinsic only ever sees non-virtual
-    // BCL `call`s — the virtual path lands here. Same text either way (Exception's
-    // "FullTypeName: Message" shape plus the throw-time trace section); without this
-    // arm it would fall through to the bare-type-name default, which real .NET never
-    // prints for an exception.
+    // The opaque Exception and AggregateException overrides have no emitted ToString slot.
     if (t != nullptr && dn2cpp_type_is_exception(t))
         return dn2cpp_exception_tostring(obj);
     if (t == &dn2cpp_string_type)

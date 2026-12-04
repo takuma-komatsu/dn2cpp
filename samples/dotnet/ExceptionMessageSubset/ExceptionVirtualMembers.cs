@@ -59,6 +59,20 @@ namespace ExceptionMessageSubset
             internal string BaseMessage() => base.Message;
         }
 
+        private sealed class DetailAggregate : AggregateException
+        {
+            internal DetailAggregate(string message, params Exception[] errors) : base(message, errors) { }
+            public override string ToString() => "detail " + base.ToString();
+        }
+
+        internal static void RunAggregateDetails()
+        {
+            var first = new DetailAggregate("first");
+            var second = new DetailAggregate("second", new Exception("", first), new Exception("last"));
+            Exception aggregate = new AggregateException("batch", first, first, second);
+            Console.WriteLine("aggregate details=" + aggregate.ToString().Replace(Environment.NewLine, "|"));
+        }
+
         private class DerivedAggregate : AggregateException
         {
             internal int Code = 37;

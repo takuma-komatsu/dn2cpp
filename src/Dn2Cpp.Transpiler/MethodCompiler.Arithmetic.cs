@@ -2183,12 +2183,13 @@ internal sealed partial class MethodCompiler
 
     internal const string ObjectToStringBody = "dn2cpp_object_tostring_nonvirtual";
 
-    /// <summary>The runtime helper a call of System.Object's ToString(), Equals(object) or
-    /// GetHashCode() lowers to, whose signature is the method's with the receiver first;
-    /// null for any other method.</summary>
+    /// <summary>The helper for an Object method address. A virtual address naming an
+    /// opaque exception's ToString override shares Object.ToString's dispatch.</summary>
     private static string? ObjectDispatchHelper(MethodInfo m, bool virtualBinding = true)
     {
-        if (m.IsStatic || m.DeclaringClass.FullName != "System.Object"
+        bool exceptionOverride = virtualBinding && m.Name == "ToString"
+            && m.DeclaringClass.FullName is "System.Exception" or "System.AggregateException";
+        if (m.IsStatic || (m.DeclaringClass.FullName != "System.Object" && !exceptionOverride)
             || !CoreIntrinsics.IsObjectVirtualFunctionShape(m.Name, m.Signature))
             return null;
         return (m.Name, virtualBinding) switch

@@ -1503,40 +1503,74 @@ Dn2CppString* dn2cpp_exception_stacktrace(Dn2CppObject* ex)
     return dn2cpp_string_from_utf8(s.c_str(), static_cast<int32_t>(s.size()));
 }
 
-// Exception.ToString(): the .NET shape — "FullTypeName: Message" plus the
-// nested " ---> inner.ToString()" chain, then the stack-trace section when a
-// trace was captured at throw (INTENTIONAL DIVERGENCES, declared at
-// dn2cpp_exc_trace_render: frame format differs from real .NET's, and the
-// "--- End of inner exception stack trace ---" line real .NET ends the inner
-// chain with is not emitted).
-Dn2CppString* dn2cpp_exception_tostring(Dn2CppObject* ex)
+#ifdef _WIN32
+static constexpr char16_t kExceptionNewline[] = u"\r\n";
+#else
+static constexpr char16_t kExceptionNewline[] = u"\n";
+#endif
+
+static void dn2cpp_append_exception_text(std::u16string& out, Dn2CppString* text)
+{
+    if (text != nullptr)
+        out.append(text->chars, static_cast<size_t>(text->length));
+}
+
+Dn2CppString* dn2cpp_exception_base_tostring(Dn2CppObject* ex)
 {
     if (ex == nullptr)
         dn2cpp_throw_null_reference();
-    std::string s = (ex->type != nullptr && ex->type->name != nullptr)
-        ? ex->type->name : "System.Exception";
-    s += ": ";
+    std::u16string s;
+    if (ex->type != nullptr && ex->type->name != nullptr)
+        dn2cpp_append_exception_text(s, dn2cpp_type_tostring(ex->type));
+    else
+        s = u"System.Exception";
     Dn2CppString* msg = dn2cpp_exception_message(ex);
-    int32_t n = dn2cpp_string_to_utf8(msg, nullptr, 0);
-    size_t base = s.size();
-    s.resize(base + static_cast<size_t>(n));
-    dn2cpp_string_to_utf8(msg, &s[base], n);
+    if (msg != nullptr && msg->length != 0)
+    {
+        s += u": ";
+        dn2cpp_append_exception_text(s, msg);
+    }
     if (Dn2CppObject* inner = dn2cpp_exception_inner(ex); inner != nullptr)
     {
-        s += "\n ---> ";
-        Dn2CppString* it = dn2cpp_exception_tostring(inner);
-        int32_t m = dn2cpp_string_to_utf8(it, nullptr, 0);
-        base = s.size();
-        s.resize(base + static_cast<size_t>(m));
-        dn2cpp_string_to_utf8(it, &s[base], m);
+        s += kExceptionNewline;
+        s += u" ---> ";
+        dn2cpp_append_exception_text(s, dn2cpp_object_tostring_virtual(inner));
+        s += kExceptionNewline;
+        s += u"   --- End of inner exception stack trace ---";
     }
-    std::string trace;
-    if (dn2cpp_exc_trace_render(ex, trace))
+    if (Dn2CppString* trace = dn2cpp_exception_stacktrace(ex); trace != nullptr)
     {
-        s += '\n';
-        s += trace;
+        s += kExceptionNewline;
+        dn2cpp_append_exception_text(s, trace);
     }
-    return dn2cpp_string_from_utf8(s.c_str(), static_cast<int32_t>(s.size()));
+    return dn2cpp_string_from_chars(s.data(), dn2cpp_string_checked_length(static_cast<int64_t>(s.size())));
+}
+
+Dn2CppString* dn2cpp_exception_tostring(Dn2CppObject* ex)
+{
+    Dn2CppString* base = dn2cpp_exception_base_tostring(ex);
+    if (!dn2cpp_is_aggregate_exception_type(ex->type))
+        return base;
+    auto* aggregate = static_cast<Dn2CppAggregateExceptionObject*>(ex);
+    auto* children = aggregate->innerExceptions;
+    if (children == nullptr || children->length <= 1)
+        return base;
+    std::u16string s(base->chars, static_cast<size_t>(base->length));
+    for (int32_t i = 0; i < children->length; i++)
+    {
+        // The base formatter already wrote InnerException, even if its reference recurs.
+        if (children->data[i] == aggregate->inner)
+            continue;
+        s += kExceptionNewline;
+        s += u" ---> (Inner Exception #";
+        const std::string index = std::to_string(i);
+        s.append(index.begin(), index.end());
+        s += u") ";
+        dn2cpp_append_exception_text(s, dn2cpp_object_tostring_virtual(children->data[i]));
+        s += u"<---";
+        s += kExceptionNewline;
+    }
+    return dn2cpp_string_from_chars(s.data(), dn2cpp_string_checked_length(static_cast<int64_t>(s.size())));
 }
 
 // Appends a managed string's UTF-8 bytes to `s`.
