@@ -141,4 +141,16 @@ internal static class Program
         Joins();
         Console.WriteLine("task origin end");
     }
+
+    internal static void RunCompletedTaskIdentity()
+    {
+        Task completed = Task.CompletedTask;
+        Console.WriteLine("completed task type: " + completed.GetType().Name + "," + (completed.GetType() == typeof(Task)));
+        Console.WriteLine("completed task string: " + completed.ToString());
+        var handle = ((IAsyncResult)completed).AsyncWaitHandle;
+        completed.Dispose();
+        Task again = Task.CompletedTask;
+        Console.WriteLine("completed task cached: " + ReferenceEquals(completed, again)
+            + ", wait handle: " + (ReferenceEquals(handle, ((IAsyncResult)again).AsyncWaitHandle) && handle.WaitOne(0)));
+    }
 }

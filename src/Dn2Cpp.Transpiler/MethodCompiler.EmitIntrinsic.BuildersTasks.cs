@@ -983,8 +983,18 @@ internal sealed partial class MethodCompiler
                 return true;
 
             case ("System.Threading.Tasks.Task", "get_CompletedTask"):
-                PushStampedTask("dn2cpp_task_completed()", sig.ReturnType);
+            {
+                // An adopted reference-type task keeps its own identity, not CoreLib's cache.
+                var getter = _callSiteToken == 0 ? Method.Handle : SRME.EntityHandle(_callSiteToken);
+                if (Comp.IsAdoptedCompletedTask(Module, getter, sig.ReturnType))
+                    PushStampedTask("dn2cpp_task_completed()", sig.ReturnType);
+                else
+                {
+                    Comp.RequireCompletedTaskAccessor(Module, getter);
+                    Push(StackKind.Ref, "Dn2CppTask*", Compilation.CompletedTaskAccessor + "()");
+                }
                 return true;
+            }
             // Task.ThrowAsync(Exception, SynchronizationContext) — the async-void
             // unhandled-exception re-raise. AsyncVoidMethodBuilder.SetException calls it to
             // surface the exception off the synchronous stack (an async void fault crashes

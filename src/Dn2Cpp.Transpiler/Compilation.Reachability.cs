@@ -3382,6 +3382,7 @@ internal sealed partial class Compilation
         var cls = target.DeclaringClass;
         if (CoreIntrinsics.MdComparerDefault.Matches(target))
             ReachDefaultComparer(target);
+        NoteCompletedTaskRuntimeType(target.Module, target.Handle);
         // A generic owner is a TypeSpec parent, which the token's parent-name reads skip.
         string? owner = cls.GenericArity == 0 ? cls.FullName : null;
         string name = target.Name;
@@ -7150,6 +7151,8 @@ internal sealed partial class Compilation
                         if (insn.OpCode == ILOpCode.Call
                             && TaskCombinatorEnumerableElement(module, handle, m.Context) is { } tc)
                             ReachTaskCombinatorEnumeration(tc);
+                        if (insn.OpCode is ILOpCode.Call or ILOpCode.Ldftn)
+                            NoteCompletedTaskRuntimeType(module, handle);
                         // A program touching CancellationTokenSource / CancellationToken
                         // can produce a CANCELED task / ThrowIfCancellationRequested,
                         // which throws an OperationCanceledException built in the runtime

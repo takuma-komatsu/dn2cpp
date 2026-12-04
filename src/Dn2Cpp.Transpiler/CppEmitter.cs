@@ -1040,6 +1040,7 @@ internal sealed partial class CppEmitter
         // The Console.Error managed-writer singleton accessor: after the type
         // infos (ti_ handles) and method forward decls (the ctor prototype) it references.
         EmitConsoleErrorWriterAccessor(o);
+        EmitCompletedTaskAccessor(o);
         EmitInvariantCompareInfoFactories(o);
         EmitTaskExceptionHolderHooks(o);
         EmitTaskSchedulerQueue(o);
@@ -4486,6 +4487,19 @@ internal sealed partial class CppEmitter
             _metadataHeader.AppendLine($"extern const Dn2CppInterfaceEntry {map}[];");
         sb.AppendLine($"{(externalMap ? "extern" : "static")} const Dn2CppInterfaceEntry {map}[] = {{ {string.Join(", ", entries)} }};");
         return (map, entries.Count);
+    }
+
+    private void EmitCompletedTaskAccessor(CppOutput o)
+    {
+        if (_c.CompletedTaskRuntimeType is not { } task) return;
+        // The cache belongs to this generated image and its closed Task type. C++ local
+        // static initialization publishes the GC root only after the task has its final type.
+        string name = Compilation.CompletedTaskAccessor;
+        o.Header.AppendLine($"Dn2CppTask* {name}();");
+        o.Data.AppendLine($"Dn2CppTask* {name}() {{");
+        o.Data.AppendLine($"    static DN2CPP_GC_STATIC_ROOT Dn2CppTask* const cached = dn2cpp_task_stamp(dn2cpp_task_completed(), {TypeInfoRef(task, "Task.CompletedTask")});");
+        o.Data.AppendLine("    return cached;");
+        o.Data.AppendLine("}");
     }
 
     /// <summary>Emits the lazy, cached <c>Console.Error</c> managed-writer singleton

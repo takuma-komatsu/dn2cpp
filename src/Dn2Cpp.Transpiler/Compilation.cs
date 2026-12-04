@@ -2740,16 +2740,11 @@ internal sealed partial class Compilation
                 + InstantiationDriver());
     }
 
-    /// <summary>Whether <paramref name="e"/> is one of the two exceptions no swallowing
-    /// arm may eat. <see cref="StrictCompletionException"/>: swallowed, a strict-mode
-    /// violation would not fail the run, it would quietly change which bodies get shared.
-    /// <see cref="InstantiationBoundException"/>: recording an overrun and carrying on
-    /// would not merely defeat the monomorphization bound, it would feed it. Every broad
-    /// catch is filtered with <c>when (!IsMustEscape(e))</c> so these two escape — note
-    /// InstantiationBoundException IS a NotSupportedException (so TranspileDriver renders
-    /// it as an <c>error:</c> line), which is why type-list filters need this test too.</summary>
+    /// <summary>Optional bindings and measurement may skip an unsupported member, but
+    /// must not hide an invalid required type, a strict-completion violation or a
+    /// monomorphization overrun.</summary>
     internal static bool IsMustEscape(Exception e) =>
-        e is StrictCompletionException or InstantiationBoundException;
+        e is StrictCompletionException or InstantiationBoundException or CompletedTaskContractException;
 
     /// <summary>The member whose signature is being decoded right now — a field, in
     /// <see cref="CompleteShape"/>'s field loop, or a method, in

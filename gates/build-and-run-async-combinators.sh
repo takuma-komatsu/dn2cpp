@@ -151,6 +151,9 @@ gate_extra_asserts() {
         'queued Wait unaided=True previously queued=True on waiter=True: complete=True queue=1 inline=1 calls=1 current=True' \
         'await scheduler: entered=True pending=True yield=True queues=3' \
         'await context preference: posts=1/0 default scheduler=True/True' \
+        'completed task type: Task`1,False' \
+        'completed task string: System.Threading.Tasks.Task`1[System.Threading.Tasks.VoidTaskResult]' \
+        'completed task cached: True, wait handle: True' \
         > "$out/managed-scheduler-and-cancellation.expected"
     gate_output suffix "$native" "$out/managed-scheduler-and-cancellation.expected" \
         --after '== managed scheduler dispatch ==' --policy crlf || return 1
@@ -436,7 +439,9 @@ gate_extra_asserts() {
     gate_output compare "$actual" "$expected"
     gate_output byte-witness "$actual" --count any --policy crlf 'direct-get-awaiter-null|ok:constructed' \
         'direct-configure-null|ok:constructed' 'task direct-call validation end' \
-        '== task direct scheduling ==' 'task direct scheduling end' || exit 1
+        '== task direct scheduling ==' 'task direct scheduling end' \
+        'completed task getter delegate: System.Threading.Tasks.Task`1[System.Threading.Tasks.VoidTaskResult]' \
+        'completed task getter shared: True' || exit 1
 }
 
 corelib_diff_gate AsyncCombinators

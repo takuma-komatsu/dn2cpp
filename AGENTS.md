@@ -153,6 +153,9 @@ symmetric. Put `--no-default-ref` and `--keep-symbols` in gate-cache context.
 - Intercepts obey `cut ⟹ route`. Define descriptor rows in
   `CoreIntrinsics.Intercepts.cs` and use them from every reachability/emission
   asker. Predicates stay pure and allocation-free.
+- If an otherwise supported operation cannot resolve information required for
+  correct code generation, fail compilation with a diagnostic. Do not silently
+  substitute a different type, member, or behavior.
 - A type stripped by `--trim-reflection` throws through
   `dn2cpp_require_metadata`; it never reports an empty member set.
 
