@@ -47,6 +47,7 @@
 # DefaultBinder primitive widening and specificity differ from Invoke's ushort-to-char policy.
 # Parameterless Activator binding respects constructor visibility and declared type initializers.
 # A lookup by name selects invocable rows for intrinsic types' members, bound to their call lowering.
+# Int32.GetTypeCode uses the same value directly and through a boxed reflection result.
 # The metadata codec probe checks shared missing-body/invoker refusals through every entry.
 # Generic method lookups and enumeration return one definition with stable parameter identities.
 # Closed generic methods check constructor and interface constraints before reporting missing AOT code.

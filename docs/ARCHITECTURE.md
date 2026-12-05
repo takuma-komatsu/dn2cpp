@@ -1005,6 +1005,11 @@ uses the existing Math call lowering. `RuntimeFieldHandle` FieldDesc operations
 likewise reuse their call intercept when invoked by reflection, so their explicit
 CoreCLR descriptor boundary is not mistaken for an unretained body.
 
+An intrinsic-mapped primitive's CoreLib `GetTypeCode()` uses the static type
+classification for direct and reflection calls. A selected reflection row
+retains the declared `System.TypeCode` return identity and boxes it as that enum.
+Primitives whose own IL already serves the call keep that body.
+
 1. Add a case to the `switch (declType, name)` in
    `MethodCompiler.TranslateIntrinsic`.
 2. Implement any `dn2cpp_*` helper in `runtime/core`.

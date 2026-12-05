@@ -82,6 +82,20 @@ dotnet run --project src/Dn2Cpp.Cli -- <assembly.dll> --auto-ref [-r <ref.dll>] 
   without Xcode satisfies the merge check for Windows and Linux changes.
 - Never trust hosted smoke CI as the merge verdict; see `CONTRIBUTING.md`.
 
+### AOT reflection parity
+
+Use measured NativeAOT behavior as the baseline for reflection discovery,
+retention, and callability. Compare the same .NET version and equivalent
+trimming settings, explicit roots, and annotations. When support is in
+question, run a minimal reflection-only probe and keep direct calls that could
+root the member in a separate probe.
+
+For supported operations, follow the .NET API contract for values, type
+identity, and exceptions, normally checked against CoreCLR. Do not reproduce
+incidental NativeAOT retention or implementation-specific behavior. Document
+unsupported cases and diagnose them instead of substituting a result.
+Existing CLR parity gates remain in place.
+
 ## Adding regression coverage
 
 - Minimize compilation passes. In principle, each gate builds one aggregate

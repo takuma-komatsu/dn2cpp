@@ -36,4 +36,16 @@ internal static class RuntimeOwnedPrimitiveMethodsSubset
         }
         Console.WriteLine("runtime Byte.Parse by name: no unique overload");
     }
+
+    internal static void RunTypeCode()
+    {
+        int value = 11;
+        var direct = value.GetTypeCode();
+        var method = typeof(int).GetMethod(nameof(int.GetTypeCode), Type.EmptyTypes);
+        if (method?.ReturnType != typeof(TypeCode)
+            || method.Invoke(value, null) is not TypeCode reflected || reflected != direct)
+            throw new InvalidOperationException("Int32.GetTypeCode() did not return the same boxed TypeCode.");
+
+        Console.WriteLine($"runtime Int32.GetTypeCode(): {(int)direct}/{(int)reflected}");
+    }
 }
