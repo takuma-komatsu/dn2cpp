@@ -221,7 +221,8 @@ internal static unsafe class BitReader
             br->val_ = BrotliBitReaderLoadBits(br->val_,
                 Bits.BROTLI_UNALIGNED_LOAD32LE(br->next_in), 32, bit_pos);
             br->bit_pos_ = bit_pos + 32;
-            br->next_in += BROTLI_SHORT_FILL_BIT_WINDOW_READ;
+            /* Compound updates lower through an integer lvalue, not the pointer field. */
+            br->next_in = br->next_in + BROTLI_SHORT_FILL_BIT_WINDOW_READ;
         }
     }
 
@@ -245,7 +246,7 @@ internal static unsafe class BitReader
         }
         br->val_ = BrotliBitReaderLoadBits(br->val_, *br->next_in, 8, br->bit_pos_);
         br->bit_pos_ += 8;
-        ++br->next_in;
+        br->next_in = br->next_in + 1;
         return 1;
     }
 
@@ -418,7 +419,7 @@ internal static unsafe class BitReader
     {
         /* Detour is only legal when the accumulator is empty
            (bit_pos_ == 0 && val_ == 0). */
-        br->next_in += num;
+        br->next_in = br->next_in + num;
     }
 
     /// <summary><c>BrotliCopyBytes</c>: copies remaining input bytes stored in the bit

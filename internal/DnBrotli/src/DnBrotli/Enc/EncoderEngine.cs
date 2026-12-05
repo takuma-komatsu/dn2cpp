@@ -210,37 +210,31 @@ internal static unsafe class EncoderEngine
         return table;
     }
 
-    private static void EncodeWindowBits(int lgwin, int large_window,
-        ushort* last_bytes, byte* last_bytes_bits)
+    private static ushort EncodeWindowBits(int lgwin, int large_window, out int last_bytes_bits)
     {
         if (large_window != 0)
         {
-            *last_bytes = (ushort)(((lgwin & 0x3F) << 8) | 0x11);
-            *last_bytes_bits = 14;
+            last_bytes_bits = 14;
+            return (ushort)(((lgwin & 0x3F) << 8) | 0x11);
         }
-        else
+        if (lgwin == 16)
         {
-            if (lgwin == 16)
-            {
-                *last_bytes = 0;
-                *last_bytes_bits = 1;
-            }
-            else if (lgwin == 17)
-            {
-                *last_bytes = 1;
-                *last_bytes_bits = 7;
-            }
-            else if (lgwin > 17)
-            {
-                *last_bytes = (ushort)(((lgwin - 17) << 1) | 0x01);
-                *last_bytes_bits = 4;
-            }
-            else
-            {
-                *last_bytes = (ushort)(((lgwin - 8) << 4) | 0x01);
-                *last_bytes_bits = 7;
-            }
+            last_bytes_bits = 1;
+            return 0;
         }
+        if (lgwin == 17)
+        {
+            last_bytes_bits = 7;
+            return 1;
+        }
+        if (lgwin > 17)
+        {
+            last_bytes_bits = 4;
+            return (ushort)(((lgwin - 17) << 1) | 0x01);
+        }
+
+        last_bytes_bits = 7;
+        return (ushort)(((lgwin - 8) << 4) | 0x01);
     }
 
     private static readonly byte[] kDefaultCommandDepths =  /* [128] */
@@ -784,14 +778,10 @@ internal static unsafe class EncoderEngine
             }
             if (s->@params.stream_offset == 0)
             {
-                /* dn2cpp: locals instead of `&s->last_bytes_(_bits_)` — the backend
-                   widens sub-int32 struct fields; see Command.InitCommand. */
-                ushort last_bytes = 0;
-                byte last_bytes_bits = 0;
-                EncodeWindowBits(lgwin, s->@params.large_window,
-                                 &last_bytes, &last_bytes_bits);
-                s->last_bytes_ = last_bytes;
-                s->last_bytes_bits_ = last_bytes_bits;
+                /* Match the generated local's storage width for the address-taken count. */
+                s->last_bytes_ = EncodeWindowBits(lgwin, s->@params.large_window,
+                                                 out int last_bytes_bits);
+                s->last_bytes_bits_ = (byte)last_bytes_bits;
             }
             else
             {
