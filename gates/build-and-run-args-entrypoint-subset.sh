@@ -18,6 +18,7 @@
 # of the types it touches, and that making `<Module>` a real type did not make it a
 # visible one (it stays out of Assembly.GetTypes(), as in .NET, while Type.GetType
 # still resolves it — also as in .NET).
+# RuntimeHelpers.RunModuleConstructor(ModuleHandle.EmptyHandle) throws ArgumentException for parameter "module".
 #
 # A type initializer that THROWS is owned here too — see
 # samples/dotnet/ArgsEntrypointSubset/FailedCctorSubset.cs. The failed type must stay

@@ -429,6 +429,25 @@ internal sealed partial class MethodCompiler
                 return true;
             }
 
+            case ("System.Runtime.CompilerServices.RuntimeHelpers", "RunModuleConstructor")
+                when sig.Header.RawValue == 0 && sig.GenericParameterCount == 0 && sig.ReturnType.IsVoid
+                    && sig.ParameterTypes is [{ Kind: TypeKind.Class, Class: { FullName: "System.ModuleHandle",
+                        Module.AssemblyName: "System.Private.CoreLib" } moduleHandle }]:
+            {
+                var handle = Pop();
+                if (handle.Kind != StackKind.Struct)
+                    throw new NotSupportedException($"RunModuleConstructor requires a ModuleHandle value, got {handle.CppType}");
+                Comp.EnsureCompleted(moduleHandle);
+                var module = moduleHandle.Fields.FirstOrDefault(f => !f.IsStatic && f.Name == "m_ptr"
+                    && f.Type.Class is { FullName: "System.Reflection.RuntimeModule", Module.AssemblyName: "System.Private.CoreLib" })
+                    ?? throw new NotSupportedException("ModuleHandle has no CoreCLR runtime module field");
+                Comp.NoteForceEmit(moduleHandle);
+                Emit($"if ({StructLValue(handle)}.{module.CppName} == nullptr) dn2cpp_throw_argument_param(DN2CPP_SR_HANDLE_NOT_INITIALIZED, \"module\");");
+                // Startup runs linked module initializers. Module.ModuleHandle cannot supply a CoreCLR handle.
+                Emit("dn2cpp_throw_platform_not_supported(\"RuntimeHelpers.RunModuleConstructor requires a CoreCLR module handle.\");");
+                return true;
+            }
+
             // RuntimeHelpers.RunClassConstructor(typeof(T).TypeHandle): force T's
             // static constructor (the pattern a generic type's cctor uses so that
             // T's registration side effects run before the generic code needs

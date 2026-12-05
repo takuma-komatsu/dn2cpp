@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 
 namespace ArgsEntrypointSubset;
 
@@ -44,6 +45,15 @@ internal static class Program
         ModuleInitSubset.Program.Run();
         FailedCctorSubset.Program.Run();
         GenericCctorFirstUseSubset.Program.Run();
+
+        try
+        {
+            RuntimeHelpers.RunModuleConstructor(ModuleHandle.EmptyHandle);
+        }
+        catch (ArgumentException error)
+        {
+            Console.WriteLine("moduleInit.emptyHandle=" + error.GetType().Name + ":" + error.ParamName);
+        }
 
         return 0;
     }
