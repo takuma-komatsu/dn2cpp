@@ -13,6 +13,15 @@ internal static partial class CoreIntrinsics
         method.Name == "get_ConstructorArguments" && method.DeclaringClass.FullName == "System.Reflection.CustomAttributeData"
         && IsReflectionManagedBody(method);
 
+    internal static bool IsAssemblyGetExecutingAssembly(MethodInfo method) =>
+        method.Name == "GetExecutingAssembly"
+        && method.DeclaringClass.FullName == "System.Reflection.Assembly"
+        && method.DeclaringClass.Module == method.Module && method.Module.AssemblyName == "System.Private.CoreLib"
+        && method.IsPublic && method.IsStatic && !method.Handle.IsNil && !method.IsSynthetic && method.PInvoke is null
+        && method.Signature is { Header.RawValue: 0, GenericParameterCount: 0, ParameterTypes.Length: 0,
+            ReturnType: { Kind: TypeKind.Class, Class: { } result } }
+        && result == method.DeclaringClass;
+
     internal static bool IsAssemblyCollectibilitySlot(MethodInfo method) =>
         method.Name == "get_IsCollectible" && method.DeclaringClass.FullName == "System.Reflection.Assembly"
         && IsReflectionManagedBody(method);

@@ -1437,6 +1437,12 @@ internal sealed partial class MethodCompiler : IEvalStack
                 Push(StackKind.Ref, result, $"({result})dn2cpp_attrdata_constructor_arguments({Cast(Pop(), "Dn2CppObject*")})");
                 return true;
             }, "custom attribute constructor arguments");
+        if (CoreIntrinsics.IsAssemblyGetExecutingAssembly(_method))
+        {
+            // Only direct calls know their caller; this body preserves the callable's identity.
+            Emit("dn2cpp_throw_platform_not_supported(\"Assembly.GetExecutingAssembly requires a direct call; pass the assembly explicitly instead of binding this method.\");");
+            return RenderWrapperBody("caller-sensitive assembly query");
+        }
         if (CoreIntrinsics.BrRuntimeAssemblyCollectibility.Matches(_method))
             return SynthesizeWrapperBody(ReceiverCppType(_method.DeclaringClass), () =>
             {
