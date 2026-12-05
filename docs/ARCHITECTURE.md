@@ -2682,25 +2682,35 @@ one `(type, method)` tuple at a time in `GodotApi.BridgedBuiltinMethods`.
 
 ### E. A `[HotPath]` optimization knob — core lane
 
-`[Dn2Cpp.Runtime.HotPathAttribute]` opts a method into stronger code generation.
-The **bare attribute changes no semantics**: it routes the body into a dedicated
-TU (`generated_hot.cpp`) compiled with `-O3` + `DN2CPP_HOT_ARCH`, forces
-per-instantiation monomorphic bodies, and keeps the body out of inline header
-promotion. Everything that changes behavior is an opt-in named argument —
-`SkipBoundsChecks`, `NoAlloc`, `FastMath`, `NoAlias`. A fifth touches four seams:
+`[Dn2Cpp.Runtime.HotPathAttribute]` requests per-instantiation bodies for generic
+methods. With the default options, bodies follow the ordinary translation-unit
+and header-inlining rules. `ForceInlining = true` requests the same header
+definition as `[Dn2Cpp.Runtime.ForceInlining]`. The CLR ignores both attributes.
 
-1. **The attribute** (`src/Dn2Cpp.Runtime/HotPath.cs`): one `public bool`
-   auto-property whose doc comment is the contract — what the knob permits the
-   compiler to assume, what becomes UB if the caller breaks it, and that the
-   attribute is inert under a normal .NET runtime.
-2. **The bit** (`Model.cs`, `MethodInfo`): a `private const byte HotPathXxx`, a
-   `public bool Xxx` accessor, a decode arm in `ComputeHotPathBits`. An
-   undecodable blob keeps `HotPathPresent` and drops every knob — the safe
-   direction.
-3. **The consumer.** An *emission* knob reads `_method.Xxx` where it emits
-   (`SkipBoundsChecks` in `src/Dn2Cpp.Transpiler/MethodCompiler.Arithmetic.cs`,
-   `NoAlias` in `MethodCompiler.Signature()`); a *routing* knob forks
-   `CppEmitter.Emit`'s `EmitBody` local function (`FastMath` → a second TU).
+`CppEmitter.Emit` groups bodies with explicit per-file options so each source
+gets the matching CMake flags.
+
+| OptimizationLevel | FastMath | Generated source | Additional options |
+|---|---|---|---|
+| Default | false | Ordinary body or shared header | None |
+| Default | true | `generated_fast.cpp` | `-ffast-math` or MSVC `/fp:fast` |
+| Speed | false | `generated_hot.cpp` | `-O3` on GCC/Clang and any `DN2CPP_HOT_ARCH` flags |
+| Speed | true | `generated_hot_fast.cpp` | Both the Speed and FastMath options |
+
+MSVC already builds the application at `/O2`. An explicit force-inline request
+combined with `Speed`, `FastMath`, or `NoInlining` fails during transpilation.
+
+When adding a HotPath option, update its public contract, metadata reader,
+code generator and gate together.
+
+1. **The attribute** (`src/Dn2Cpp.Runtime/HotPath.cs`). A public named property
+   documents what the compiler may assume and what the caller must guarantee.
+2. **The metadata** (`Model.cs`, `MethodInfo`). Decode the named argument,
+   cache the setting, and validate conflicts when a method becomes reachable.
+3. **The consumer.** Read a method-local option where it affects emission
+   (`SkipBoundsChecks` in `MethodCompiler.Arithmetic.cs`, `NoAlias` in
+   `MethodCompiler.Signature()`). Route options that change native compiler
+   flags through `CppEmitter` and `runtime/CMakeLists.txt`.
 4. **The sample section + gate** (`samples/dotnet/HotPath`,
    `gates/build-and-run-hotpath.sh`): a new `*.cs` bucket with its own namespace
    and `__GateEntry()`, wired into `Program.cs`. The gate exact-diffs the program

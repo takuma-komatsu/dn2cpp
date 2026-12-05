@@ -1,5 +1,6 @@
 #nullable disable
 using System;
+using System.Runtime.CompilerServices;
 using Dn2Cpp.Runtime;
 
 namespace HotPathBasicSubset
@@ -16,10 +17,7 @@ namespace HotPathBasicSubset
         }
     }
 
-    // Bare [HotPath] on plain numeric kernels: results stay bit-identical to
-    // real .NET (floats are printed as raw bit patterns, so the diff is
-    // culture-proof and rounding-proof) — the attribute only relocates the
-    // bodies into generated_hot.cpp.
+    // Default and Speed keep the same checked accesses and IEEE results.
     internal static class Program
     {
         [HotPath]
@@ -31,7 +29,7 @@ namespace HotPathBasicSubset
             return sum;
         }
 
-        [HotPath]
+        [HotPath(OptimizationLevel = HotPathOptimizationLevel.Speed)]
         private static float DotProduct(float[] a, float[] b)
         {
             float acc = 0f;
@@ -51,6 +49,7 @@ namespace HotPathBasicSubset
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void __GateEntry()
         {
             var ints = new int[257];

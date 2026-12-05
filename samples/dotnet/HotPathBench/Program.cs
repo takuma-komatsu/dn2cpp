@@ -23,7 +23,7 @@ namespace HotPathBench
         // which is what lets the measure script cross-check the two builds for
         // equality before it believes either timing.
 #if !DN2CPP_HOTPATH_OFF
-        [HotPath(SkipBoundsChecks = true, NoAlias = true)]
+        [HotPath(OptimizationLevel = HotPathOptimizationLevel.Speed, SkipBoundsChecks = true, NoAlias = true)]
 #endif
         private static void Axpy(int[] dst, int[] src, int scale)
         {
@@ -32,7 +32,7 @@ namespace HotPathBench
         }
 
 #if !DN2CPP_HOTPATH_OFF
-        [HotPath(SkipBoundsChecks = true, NoAlias = true)]
+        [HotPath(OptimizationLevel = HotPathOptimizationLevel.Speed, SkipBoundsChecks = true, NoAlias = true)]
 #endif
         private static long DotSpans(ReadOnlySpan<int> a, ReadOnlySpan<int> b)
         {
@@ -47,7 +47,7 @@ namespace HotPathBench
         // and vectorize. Its result is therefore NOT bit-stable across the two
         // builds, so it is printed separately from the exact checksum.
 #if !DN2CPP_HOTPATH_OFF
-        [HotPath(FastMath = true, SkipBoundsChecks = true, NoAlias = true)]
+        [HotPath(OptimizationLevel = HotPathOptimizationLevel.Speed, FastMath = true, SkipBoundsChecks = true, NoAlias = true)]
 #endif
         private static float Poly(float[] xs, float[] ws)
         {

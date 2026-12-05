@@ -762,7 +762,7 @@ for TRIM in "$EMSDK_TRIM" "$BUILDTOOLS_TRIM"; do
        "a kept directory keeps its whole subtree, so naming something inside one narrows nothing"
 done
 
-echo "== 11/15 README.md — the vendored set against third_party/ =="
+echo "== 11/15 README.md — vendored libraries and native inlining =="
 # README's License section is the only inventory of what this repository vendors
 # and under what terms, so a tree added without a row ships with its license
 # unstated — and one whose row outlived it credits a license nothing carries.
@@ -777,6 +777,11 @@ doc_vendored=$(awk '/^## /{s = ($0 == "## License")} s' README.md \
                | sed 's|^third_party/||; s|/$||' | sort -u)
 set_eq "README.md's vendored license list vs third_party/" \
        "licensed by README.md" "$doc_vendored" "present under third_party/" "$tree_vendored"
+
+inline_doc=$(sed -nE 's/^- \*\*Native inlining\.\*\*.* at most ([0-9]+) IL bytes,.*/\1/p' README.md)
+inline_tree=$(sed -nE 's/^[[:space:]]*private const int PromoteInlineIlBytes = ([0-9]+);$/\1/p' \
+    src/Dn2Cpp.Transpiler/Model.cs)
+eq "README.md AggressiveInlining IL-byte limit" "${inline_doc:-?}" "$inline_tree"
 
 echo "== 12/15 BPI versions, opcode count and dangling path references in every doc =="
 bpi_layout_doc=$(sed -n 's/.*LayoutPolicyVersion` (currently \([0-9][0-9]*\)).*/\1/p' \

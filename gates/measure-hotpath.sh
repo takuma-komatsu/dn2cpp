@@ -44,8 +44,10 @@ invoke_cli "$BIN_OFF/HotPathBench.dll" -r "$CORELIB" -o "$OUT_OFF"
 # Placement, printed rather than asserted: which TUs the knobs actually produced is
 # the first thing to check when a ratio looks wrong.
 hot_tus() {
-    local files
-    files="$(cd "$1" && ls generated_hot*.cpp 2>/dev/null | tr '\n' ' ')"
+    local files="" file
+    for file in "$1"/generated_hot*.cpp "$1"/generated_fast.cpp; do
+        if [ -f "$file" ]; then files="$files${file##*/} "; fi
+    done
     printf '%s' "${files:-none}"
 }
 echo

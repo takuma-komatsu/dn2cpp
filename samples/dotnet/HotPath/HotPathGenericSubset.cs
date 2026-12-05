@@ -10,7 +10,7 @@ namespace HotPathGenericSubset
     // rgctx machinery); value-type instantiations were monomorphic already.
     internal static class Program
     {
-        [HotPath]
+        [HotPath(OptimizationLevel = HotPathOptimizationLevel.Speed)]
         private static T PickLast<T>(T[] items)
         {
             T last = items[0];
@@ -19,6 +19,7 @@ namespace HotPathGenericSubset
             return last;
         }
 
+        [ForceInlining]
         internal static void __GateEntry()
         {
             Console.WriteLine(PickLast(new[] { "alpha", "beta", "gamma" }));

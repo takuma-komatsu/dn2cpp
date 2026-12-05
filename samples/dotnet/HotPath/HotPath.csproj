@@ -10,4 +10,8 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
+  <ItemGroup>
+    <Compile Include="../../../src/Dn2Cpp.Runtime/ForceInliningAttribute.cs" Link="ForceInliningAttribute.cs" />
+  </ItemGroup>
+
 </Project>

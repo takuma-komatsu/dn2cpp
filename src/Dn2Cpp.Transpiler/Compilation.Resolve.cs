@@ -804,7 +804,7 @@ internal sealed partial class Compilation
                 if (mrParent == "System.Exception" && mrName == "get_Message")
                 {
                     try { ReachExceptionGetMessage(ResolveMemberRefMethod(module, (MemberReferenceHandle)handle, ctx)); }
-                    catch (NotSupportedException) { }
+                    catch (NotSupportedException e) when (!IsMustEscape(e)) { }
                     return null;
                 }
                 // Non-generic parent: reach the real method when it resolves to a

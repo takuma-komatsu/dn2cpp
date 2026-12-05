@@ -701,9 +701,9 @@ internal sealed partial class CppEmitter
         // (SlotTrapThunk), minted lazily wherever a table needs one.
         _trapThunkHeader = o.Header;
         _metadataHeader = o.Header;
-        // Inline-promoted bodies close the header, so they alone are buffered. They are
-        // bounded by construction: only bodies of at most 128 IL bytes are promoted.
-        var inlineBodies = new StringBuilder();
+        // Only header-promoted bodies need buffering. ForceInlining explicitly opts a body
+        // out of the IL-size limit that otherwise bounds each promoted definition.
+        var inlineBodies = new List<(MethodInfo Method, string Text)>();
         // Single-TU mode (DN2CPP_SPLIT_BYTES=0) cannot stream: bodies share generated.cpp
         // with the data definitions they must follow, and those are not emitted yet. It
         // keeps the old collect-then-replay path, byte-identically.
@@ -724,27 +724,30 @@ internal sealed partial class CppEmitter
             _c.RecordHotBodyFacts(m, body);
             if (teeCanonical && Compilation.IsCanonicalMethod(m))
                 canonicalBodies.Add((m, body));
-            if (MethodCompiler.EmitsInline(m))
-                inlineBodies.AppendLine(body);
-            else if (m.FastMath)
-                // FastMath implies IsHotPath (one attribute), so this arm sits
-                // ahead of the plain one: the two hot TUs partition the marked
-                // set and a body lands in exactly one of them.
-                o.AppendHotFastBody(body);
-            else if (m.IsHotPath)
-                // Routed even in single-TU mode: the dedicated TU is what the
-                // build attaches the stronger per-file flags to, and that
-                // contract must not silently dissolve under DN2CPP_SPLIT_BYTES=0.
-                o.AppendHotBody(body);
+            string? file = (m.HotPathSpeed, m.FastMath) switch
+            {
+                (true, true) => CppOutput.HotFastFile,
+                (true, false) => CppOutput.HotFile,
+                (false, true) => CppOutput.FastFile,
+                _ => null,
+            };
+            if (file is not null)
+                // Per-file flags apply even when ordinary bodies share generated.cpp.
+                o.AppendHotPathBody(file, body);
+            else if (MethodCompiler.EmitsInline(m))
+            {
+                inlineBodies.Add((m, body));
+                file = "generated.h";
+            }
             else if (unsplitBodies is not null)
+            {
                 unsplitBodies.Add(body);
+                file = "generated.cpp";
+            }
             else
                 o.AppendBody(body);
             if (_c.ObfuscationEnabled)
-                _obfuscationBodyFiles[m] = m.FastMath ? "generated_hot_fast.cpp"
-                    : m.IsHotPath ? "generated_hot.cpp"
-                    : unsplitBodies is not null ? "generated.cpp"
-                    : $"generated_b{o.BodyChunks}.cpp";
+                _obfuscationBodyFiles[m] = file ?? $"generated_b{o.BodyChunks}.cpp";
         }
 
         // Compile bodies first: they record reference-only types (dead-branch
@@ -802,17 +805,6 @@ internal sealed partial class CppEmitter
             _c.ResetSharedPlanningState();
             Timing.Mark("finalize-shared");
         }
-        // Decode reachable methods' HotPath bits before the audit arms below, so the
-        // arming decision sees their roots. The planning pass does NOT guarantee it:
-        // a body synthesized without
-        // Compile() — a P/Invoke forwarder, an intrinsic ftn wrapper, an HTTP shim — never
-        // touches IsHotPath, so a [HotPath(NoAlloc)] root among those would leave recording
-        // unarmed while EmitBody's own read still registers the root, tripping
-        // AssertNoAllocClosures' unarmed-recording invariant on what is user input.
-        // IsHotPath reads only custom attributes, so this grows nothing and changes no
-        // output.
-        foreach (var m in _c.Reachable)
-            _ = m.IsHotPath;
         // The real pass streams the first translation unit, so a refusal here spares the
         // emission. An empty target set is final here only after a planning pass, whose
         // rounds grew reachability to its fixpoint; without one the real pass's rounds can
@@ -822,11 +814,14 @@ internal sealed partial class CppEmitter
         // and so it is the only one whose named symbols the linker will ever be handed,
         // which is why the audit is armed here and nowhere else.
         _c.BeginCallSymbolAudit();
+        var forceInlineGraph = _c.ForceInlineGraph = new ForceInlineGraph();
         CompileReachableBodies(_literals, EmitBody, compiledMethods, diagnostics: null);
         // Bodies can retain further interface types through signatures and fields.
         // Close their callable defaults before freezing the defined-symbol set.
         while (_hotUpdateBase && _c.ReachPatchCallableInterfaceBodies(ComputeEmitted().ToList()))
             CompileReachableBodies(_literals, EmitBody, compiledMethods, diagnostics: null);
+        _c.ForceInlineGraph = null;
+        var inlineCycles = forceInlineGraph.CyclicSymbols();
         if (_c.SharedGenericsEnabled)
             AssertSharedBodySymbols(canonicalBodies);
         // The defined set, materialized ONCE and read by two consumers: the named-symbol
@@ -1029,7 +1024,7 @@ internal sealed partial class CppEmitter
         // a method defined in another TU.
         o.Header.AppendLine("// ---- method forward declarations ----");
         foreach (var m in compiledMethods)
-            o.Header.AppendLine($"{MethodCompiler.Signature(m)};");
+            o.Header.AppendLine($"{MethodCompiler.Signature(m, inlineCycles.Contains(m.CppName))};");
         o.Header.AppendLine();
 
         // The reflection keep-set (--trim-reflection), materialized HERE and not earlier:
@@ -1138,7 +1133,7 @@ internal sealed partial class CppEmitter
         EmitGvmDispatchers(o);
 
         // The method bodies are already out: EmitBody routed each one as it compiled —
-        // inline-promoted ones (AggressiveInlining or tiny IL) into the header buffer that
+        // inline-promoted ones into the header buffer that
         // closes generated.h below, the rest into body chunks that streamed to disk as they
         // sealed. A body may land in any TU, so it only ever names header-visible symbols;
         // that is what makes routing it before the header exists sound.
@@ -1194,13 +1189,14 @@ internal sealed partial class CppEmitter
         // A wrapper for every compiled initializer and every guarded one: guards, hooks and
         // the startup pass all run an initializer only through it.
         EmitCctorEnsures(o, allCctors, compiledMethods);
-        // Inline-promoted bodies (AggressiveInlining + tiny-IL) close the header —
+        // Inline-promoted bodies close the header —
         // after the cctor __ensure guards just above, the last header-declared
         // symbols a body can name.
-        if (inlineBodies.Length > 0)
+        if (inlineBodies.Count > 0)
         {
             o.Header.AppendLine("// ---- inline-promoted method bodies ----");
-            o.Header.Append(inlineBodies);
+            foreach (var (method, text) in inlineBodies)
+                ForceInlineGraph.AppendDefinition(o.Header, text, inlineCycles.Contains(method.CppName));
         }
         // The entry point / Godot tables are definitions, so they land in the primary
         // Data TU (generated.cpp); they reference only header-visible symbols.
@@ -1232,8 +1228,8 @@ internal sealed partial class CppEmitter
         if (_c.ObfuscationEnabled)
             writeChunk("obfuscation-targets.json", BuildObfuscationTargets());
         ReportParallelBodyStats();
-        return new EmittedSources(o.Header, o.Data, o.BodyChunks, o.MetadataChunks, o.DataChunks, o.HotChunks,
-            o.HotFastChunks, baseAbiJson);
+        return new EmittedSources(o.Header, o.Data, o.BodyChunks, o.MetadataChunks, o.DataChunks,
+            o.HotPathChunks, baseAbiJson);
     }
 
     /// <summary>Hands what emission still holds to <see cref="EmitCensus"/> — the two
@@ -2861,6 +2857,7 @@ internal sealed partial class CppEmitter
                             // boundary (vtable, interface table, ldftn, reflection) uses.
                             if (m.SharedImpl is { } fwdImpl)
                             {
+                                _c.ForceInlineGraph?.Record(m, fwdImpl);
                                 string fwd = RgctxForwarderBody(m, fwdImpl);
                                 emitBody?.Invoke(m, fwd);
                                 compiledMethods.Add(m);
@@ -10029,11 +10026,10 @@ internal sealed class CppOutput
     private int _metaBytes;
     private StringBuilder? _dataCur;
     private int _dataHeaderLength;
-    // The two [HotPath] TUs; buffered whole until SealChunks (see AppendHotBody).
-    // They partition the marked set — FastMath routes here, everything else to
-    // _hotCur — so no body is ever defined in both.
-    private StringBuilder? _hotCur;
-    private StringBuilder? _hotFastCur;
+    public const string HotFile = "generated_hot.cpp";
+    public const string HotFastFile = "generated_hot_fast.cpp";
+    public const string FastFile = "generated_fast.cpp";
+    private readonly Dictionary<string, StringBuilder> _hotPathBodies = new(StringComparer.Ordinal);
 
     public CppOutput(int splitBytes, Action<string, string> write)
     {
@@ -10069,12 +10065,7 @@ internal sealed class CppOutput
         return _dataCur!;
     }
 
-    /// <summary>1 once a [HotPath] TU (generated_hot.cpp) has been opened, else 0.</summary>
-    public int HotChunks { get; private set; }
-
-    /// <summary>1 once a [HotPath(FastMath)] TU (generated_hot_fast.cpp) has been
-    /// opened, else 0.</summary>
-    public int HotFastChunks { get; private set; }
+    public int HotPathChunks { get; private set; }
 
     private static string BodyName(int k) => $"generated_b{k}.cpp";
     private static string MetadataName(int j) => $"generated_m{j}.cpp";
@@ -10104,41 +10095,18 @@ internal sealed class CppOutput
         _bodyBytes += body.Length + 1;
     }
 
-    /// <summary>Append one [HotPath] method body to the dedicated hot TU
-    /// (<c>generated_hot.cpp</c>) — the fixed-name unit runtime/CMakeLists.txt
-    /// attaches stronger per-file optimization flags to, and one TU on purpose:
-    /// marked kernels calling each other stay visible to the optimizer. Buffered
-    /// whole until <see cref="SealChunks"/> rather than streamed — like the
-    /// inline-promoted bodies, the marked set is a user-selected handful of
-    /// kernels, never the whole program's text, so the no-full-program-buffer
-    /// streaming rule is not at stake.</summary>
-    public void AppendHotBody(string body)
+    // Methods requesting the same per-file flags share a translation unit so the
+    // native optimizer can see calls between them. Ordinary bodies still stream.
+    public void AppendHotPathBody(string file, string body)
     {
-        if (_hotCur is null)
+        if (!_hotPathBodies.TryGetValue(file, out var buffer))
         {
-            _hotCur = new StringBuilder();
-            _hotCur.AppendLine("#include \"generated.h\"");
-            HotChunks = 1;
+            buffer = new StringBuilder();
+            buffer.AppendLine("#include \"generated.h\"");
+            _hotPathBodies.Add(file, buffer);
+            HotPathChunks++;
         }
-        _hotCur.AppendLine(body);
-    }
-
-    /// <summary>Append one <c>[HotPath(FastMath = true)]</c> method body to the
-    /// second hot TU (<c>generated_hot_fast.cpp</c>), which carries the plain hot
-    /// TU's flags plus relaxed floating-point semantics. It is a separate unit
-    /// rather than a flag on the first because <c>-ffast-math</c> / <c>/fp:fast</c>
-    /// is a translation-unit property: a body that opts out of IEEE-exact
-    /// arithmetic must not drag every other marked kernel with it. Buffered whole
-    /// for the reason given at <see cref="AppendHotBody"/>.</summary>
-    public void AppendHotFastBody(string body)
-    {
-        if (_hotFastCur is null)
-        {
-            _hotFastCur = new StringBuilder();
-            _hotFastCur.AppendLine("#include \"generated.h\"");
-            HotFastChunks = 1;
-        }
-        _hotFastCur.AppendLine(body);
+        buffer.AppendLine(body);
     }
 
     /// <summary>Whether the next <see cref="AppendMetadata"/> call will open a fresh
@@ -10198,16 +10166,9 @@ internal sealed class CppOutput
                 DataChunks--;
             _dataCur = null;
         }
-        if (_hotCur is not null)
-        {
-            _write("generated_hot.cpp", _hotCur.ToString());
-            _hotCur = null;
-        }
-        if (_hotFastCur is not null)
-        {
-            _write("generated_hot_fast.cpp", _hotFastCur.ToString());
-            _hotFastCur = null;
-        }
+        foreach (var entry in _hotPathBodies)
+            _write(entry.Key, entry.Value.ToString());
+        _hotPathBodies.Clear();
     }
 }
 
@@ -10215,13 +10176,8 @@ internal sealed class CppOutput
 /// shared <c>generated.h</c> and the primary <c>generated.cpp</c>, both still
 /// unmaterialized builders (the driver ToString()s and releases one at a time), plus how
 /// many chunks Emit wrote for the driver's output summary.
-/// <para><paramref name="HotChunks"/> is 1 when a <c>[HotPath]</c> TU
-/// (generated_hot.cpp) was written, <paramref name="HotFastChunks"/> 1 when the
-/// <c>[HotPath(FastMath)]</c> TU (generated_hot_fast.cpp) was. Both sweeps are
-/// rewrite-or-remove on a fixed name (the driver deletes them up front), so the
-/// counts only feed the console chunk total.</para>
 /// <para><paramref name="BaseAbiJson"/> is the base-abi.json sidecar body of a
 /// <c>--hotupdate-base</c> build (null otherwise).</para></summary>
 internal sealed record EmittedSources(
     StringBuilder Header, StringBuilder Data, int BodyChunks, int MetadataChunks, int DataChunks,
-    int HotChunks = 0, int HotFastChunks = 0, string? BaseAbiJson = null);
+    int HotPathChunks = 0, string? BaseAbiJson = null);

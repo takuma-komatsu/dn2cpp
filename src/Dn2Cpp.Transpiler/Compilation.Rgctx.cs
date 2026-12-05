@@ -526,6 +526,7 @@ internal sealed partial class Compilation
     internal void NoteNamedBodySymbol(MethodInfo caller, MethodInfo callee)
     {
         NamedBodySymbols?.TryAdd(callee, caller);
+        ForceInlineGraph?.Record(caller, callee);
         // The same funnel is the direct-call closure the NoAlloc BFS walks. Keyed by
         // caller SYMBOL (not identity), because a minted twin absent from compiledMethods
         // shares its symbol with the compiled body that defines it — the reason the
@@ -591,6 +592,7 @@ internal sealed partial class Compilation
     /// edge already flows through (direct calls, ldftn/ldvirtftn, the async continuation,
     /// an intrinsic body delegating to a real one).</summary>
     internal Dictionary<string, List<MethodInfo>>? HotCallEdges;
+    internal ForceInlineGraph? ForceInlineGraph;
 
     /// <summary>Per-emitted-body allocation/dispatch facts, keyed by body CppName. Filled
     /// by <see cref="RecordHotBodyFacts"/> as bodies stream through emission. Null while

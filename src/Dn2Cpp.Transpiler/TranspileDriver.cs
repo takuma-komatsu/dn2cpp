@@ -367,8 +367,7 @@ public static class TranspileDriver
             // printed after the output is already written.
             int emitted = compilation.Reachable.Count(m => m.Rva != 0);
             string asms = paths.Count == 1 ? "1 assembly" : $"{paths.Count} assemblies";
-            int chunks = sources.BodyChunks + sources.MetadataChunks + sources.DataChunks + sources.HotChunks
-                + sources.HotFastChunks;
+            int chunks = sources.BodyChunks + sources.MetadataChunks + sources.DataChunks + sources.HotPathChunks;
             string splitNote = chunks > 0 ? $" (+{chunks} split TUs, generated.h)" : " (+generated.h)";
             Console.WriteLine($"dn2cpp: {asms}, {compilation.Classes.Count} types, {emitted} reachable methods -> {outPath}{splitNote}");
             ReportBoundedImports(compilation, options.Verbose);
@@ -568,7 +567,7 @@ public static class TranspileDriver
 
         foreach (string fixedName in new[]
             {
-                "generated_hot.cpp", "generated_hot_fast.cpp", "generated_platform_isa.cpp",
+                CppOutput.HotFile, CppOutput.HotFastFile, CppOutput.FastFile, "generated_platform_isa.cpp",
                 "generated.h", "generated.cpp", "generated-fp-mode.txt", "obfuscation-targets.json",
             })
         {

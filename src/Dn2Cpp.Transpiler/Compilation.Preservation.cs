@@ -421,6 +421,9 @@ internal sealed partial class Compilation
     {
         if (!Reachable.Add(method))
             return false;
+        // Validate explicit options and register NoAlloc roots even for synthesized wrappers
+        // and --measure, before a backend can skip their IL or start parallel workers.
+        _ = method.IsHotPath;
         if (_mediumOwner is not null)
             _mediumMethodOwners.TryAdd(method, _mediumOwner);
         NoteConditionalPreservationUse(method.DeclaringClass);

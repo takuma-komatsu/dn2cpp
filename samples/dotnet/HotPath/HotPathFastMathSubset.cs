@@ -4,8 +4,7 @@ using Dn2Cpp.Runtime;
 
 namespace HotPathFastMathSubset
 {
-    // [HotPath(FastMath = true)]: the marked kernels are routed into a second hot
-    // TU (generated_hot_fast.cpp) compiled with relaxed floating-point semantics,
+    // The default and Speed FastMath kernels both use relaxed floating-point semantics,
     // so their results are permitted to differ from IEEE-exact .NET by a few ULP
     // (reassociation, FMA contraction) — by an amount that varies with the host
     // compiler and ISA. A frozen snapshot of a marked kernel's output is therefore
@@ -33,7 +32,7 @@ namespace HotPathFastMathSubset
         private const double FloatRelEps = 1e-4;
         private const double DoubleRelEps = 1e-9;
 
-        [HotPath(FastMath = true)]
+        [HotPath(OptimizationLevel = HotPathOptimizationLevel.Speed, FastMath = true)]
         private static float DotFast(float[] a, float[] b)
         {
             float acc = 0f;

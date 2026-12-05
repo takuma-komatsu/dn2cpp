@@ -95,11 +95,11 @@ option(DN2CPP_USE_ZSTD    "Compile and link the vendored Zstandard for System.IO
 option(DN2CPP_USE_CURL    "Compile and link the vendored libcurl (over vendored Mbed TLS + CA bundle) for HTTP/HTTPS transport" ON)
 option(DN2CPP_USE_HIGHWAY "Back the portable-SIMD ops with vendored Google Highway (static single-ISA, header-only)" ON)
 # DN2CPP_HIGHWAY_ARCH (PUBLIC: every TU linking the runtime) and DN2CPP_HOT_ARCH
-# (the [HotPath] TU) widen the ISA the compiler may assume; there the
+# (Speed-optimized HotPath TUs) widen the ISA the compiler may assume; there the
 # target-attributed ISA helpers may inline into their generated callers, which
 # is acceptable because that code already requires the ISA everywhere it runs.
 set(DN2CPP_HIGHWAY_ARCH   ""    CACHE STRING   "Extra -march/-mcpu flags for the Highway build (e.g. -mavx2); empty = compiler default ISA")
-set(DN2CPP_HOT_ARCH       ""    CACHE STRING   "Extra ISA flags for the [HotPath] TU generated_hot.cpp (e.g. -mavx2, /arch:AVX2, -msimd128); empty = compiler default ISA")
+set(DN2CPP_HOT_ARCH       ""    CACHE STRING   "Extra ISA flags for Speed-optimized HotPath translation units (e.g. -mavx2, /arch:AVX2, -msimd128); empty = compiler default ISA")
 set(DN2CPP_CPU_FEATURES   ""    CACHE STRING   "Default DN2CPP_CPU_FEATURES mask compiled into an ISA-using app, consulted when the environment variable is unset (browsers have no environment block); same grammar as the variable")
 # The wasm SIMD axis. PackedSimd's detection is the compile-time __wasm_simd128__
 # of the app's generated platform-ISA TU, while the selected helper headers
@@ -391,12 +391,10 @@ endfunction()
 # they always have — they are not ours to fix.
 function(_dn2cpp_stack_frame_limit target)
     if(DN2CPP_MAX_STACK_FRAME AND NOT MSVC)
-        # GCC's option name keeps its trailing '=', clang takes the group name
-        # without one. Spelling it clang's way on GCC does not merely lose the
-        # ceiling: cc1plus rejects the -Werror= itself and every TU fails. A clang
-        # host never sees it, so the whole Linux lane is what breaks.
+        # GCC requires the numeric threshold in the -Werror option too.
+        # Clang promotes the warning by its group name.
         if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-            set(_werror_frame "-Werror=frame-larger-than=")
+            set(_werror_frame "-Werror=frame-larger-than=${DN2CPP_MAX_STACK_FRAME}")
         else()
             set(_werror_frame "-Werror=frame-larger-than")
         endif()
@@ -1118,43 +1116,29 @@ if(DN2CPP_APP_DIR)
         dn2cpp_declang_sources()
     endif()
 
-    # [HotPath]-attributed method bodies land in dedicated TUs so stronger
-    # per-file optimization flags can attach without touching the flat -O2 the
-    # rest of the build compiles under: generated_hot.cpp carries the plain
-    # marked set, generated_hot_fast.cpp the [HotPath(FastMath = true)] subset,
-    # which adds relaxed floating-point semantics on top. FastMath is a second
-    # unit rather than a flag on the first because -ffast-math / /fp:fast is a
-    # translation-unit property — one kernel opting out of IEEE-exact arithmetic
-    # must not drag every other marked kernel with it. Both TUs opt out of the
-    # shared PCH: a PCH is only reusable under the exact flags it was built with,
-    # and these flags diverge by design (each carries its own
-    # #include "generated.h").
+    # A per-file option changes the compilation environment of the entire TU,
+    # including its headers. Each combination therefore compiles its own copy of
+    # generated.h instead of using the application PCH.
+    function(_dn2cpp_hotpath_options file)
+        set(source "${DN2CPP_APP_DIR}/${file}")
+        if(EXISTS "${source}")
+            set_source_files_properties("${source}" PROPERTIES
+                SKIP_PRECOMPILE_HEADERS ON
+                COMPILE_OPTIONS "${ARGN}")
+        endif()
+    endfunction()
     if(MSVC)
-        # /O2 is already cl.exe's top optimization tier; ISA widening comes
-        # from DN2CPP_HOT_ARCH (e.g. /arch:AVX2).
-        set(_hot_opts "")
-        set(_hot_fast_opts "/fp:fast")
+        # The application's /O2 is already cl.exe's speed optimization level.
+        set(_speed_opt "")
+        set(_fast_math_opt "/fp:fast")
     else()
-        set(_hot_opts "-O3")
-        set(_hot_fast_opts "-O3" "-ffast-math")
+        set(_speed_opt "-O3")
+        set(_fast_math_opt "-ffast-math")
     endif()
-    if(DN2CPP_HOT_ARCH)
-        separate_arguments(_hot_arch NATIVE_COMMAND "${DN2CPP_HOT_ARCH}")
-        list(APPEND _hot_opts ${_hot_arch})
-        list(APPEND _hot_fast_opts ${_hot_arch})
-    endif()
-    set(DN2CPP_HOT_TU "${DN2CPP_APP_DIR}/generated_hot.cpp")
-    if(EXISTS "${DN2CPP_HOT_TU}")
-        set_source_files_properties("${DN2CPP_HOT_TU}" PROPERTIES
-            SKIP_PRECOMPILE_HEADERS ON
-            COMPILE_OPTIONS "${_hot_opts}")
-    endif()
-    set(DN2CPP_HOT_FAST_TU "${DN2CPP_APP_DIR}/generated_hot_fast.cpp")
-    if(EXISTS "${DN2CPP_HOT_FAST_TU}")
-        set_source_files_properties("${DN2CPP_HOT_FAST_TU}" PROPERTIES
-            SKIP_PRECOMPILE_HEADERS ON
-            COMPILE_OPTIONS "${_hot_fast_opts}")
-    endif()
+    separate_arguments(_hot_arch NATIVE_COMMAND "${DN2CPP_HOT_ARCH}")
+    _dn2cpp_hotpath_options(generated_hot.cpp ${_speed_opt} ${_hot_arch})
+    _dn2cpp_hotpath_options(generated_hot_fast.cpp ${_speed_opt} ${_fast_math_opt} ${_hot_arch})
+    _dn2cpp_hotpath_options(generated_fast.cpp ${_fast_math_opt})
     set(DN2CPP_PLATFORM_ISA_TU "${DN2CPP_APP_DIR}/generated_platform_isa.cpp")
     if(EXISTS "${DN2CPP_PLATFORM_ISA_TU}")
         # This TU defines detection/policy once and needs none of the app's managed

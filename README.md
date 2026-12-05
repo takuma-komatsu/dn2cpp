@@ -1133,8 +1133,22 @@ optimization changed no results. All are on by default except
 - **GC modes and unscanned allocation** — stop-the-world or incremental
   (bounded frame pauses); arrays with no reference fields allocate through
   the unscanned allocator, so the collector never traces them.
-- **`MethodImplOptions` respected** — `AggressiveInlining` / `NoInlining`
-  reach the generated C++.
+- **Native inlining.** For eligible methods of at most 128 IL bytes,
+  `MethodImplOptions.AggressiveInlining` places the body in the shared C++
+  header with the native compiler's force-inline qualifier when available.
+  Apply `[Dn2Cpp.Runtime.ForceInlining]` or `[HotPath(ForceInlining = true)]`
+  to bypass the size limit. Promoted methods that use `stackalloc` (IL
+  `localloc`) use ordinary C++ `inline` to preserve per-call stack allocation
+  lifetimes inside loops. The same applies to cycles of direct calls or
+  known method-address references among force-inline candidates.
+  An explicit force-inline request conflicts with `NoInlining`, `FastMath`,
+  or the `Speed` optimization level. The CLR ignores both dn2cpp attributes.
+- **Per-method optimization.** A bare `[HotPath]` specializes generic
+  instantiations and uses the normal compilation flags and inlining rules.
+  Use `[HotPath(OptimizationLevel = HotPathOptimizationLevel.Speed)]` to
+  request `-O3` on GCC/Clang and apply any ISA flags from `DN2CPP_HOT_ARCH`.
+  MSVC uses its usual `/O2` with those ISA flags. `FastMath = true` relaxes
+  floating-point semantics independently at either optimization level.
 - **The transpiler's own resource use is bounded.** Monomorphization is
   capped on nesting depth and on total count and fails loudly naming what
   drove it; emission streams its translation units to disk rather than
@@ -1142,7 +1156,7 @@ optimization changed no results. All are on by default except
   field type nothing asks about is never decoded. `--max-heap-mb` is an
   opt-in managed-heap ceiling that fails naming the phase.
 
-Planned: devirtualization and inlining hints, unused-method elimination
+Planned: devirtualization, unused-method elimination
 via ILLink integration, incremental transpilation (per-method differential
 C++ generation), and `#line` debug info mapping generated C++ back to C#.
 

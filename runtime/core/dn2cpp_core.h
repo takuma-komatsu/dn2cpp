@@ -59,6 +59,15 @@
 #define DN2CPP_NOINLINE [[gnu::noinline]]
 #endif
 
+// The fallback keeps definitions in the generated header valid across translation units.
+#if defined(_MSC_VER)
+#define DN2CPP_FORCE_INLINE __forceinline
+#elif defined(__clang__) || defined(__GNUC__)
+#define DN2CPP_FORCE_INLINE inline __attribute__((always_inline))
+#else
+#define DN2CPP_FORCE_INLINE inline
+#endif
+
 // A use after a potential collection keeps an earlier nested-call operand live
 // across that collection. Binaryen's SpillPointers pass can then move the wasm
 // operand-stack value into GC-scanned linear memory. Native collectors already
