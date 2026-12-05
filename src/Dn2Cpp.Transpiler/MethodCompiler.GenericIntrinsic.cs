@@ -350,9 +350,11 @@ internal sealed partial class MethodCompiler
                 }
                 case "OffsetOf": // OffsetOf<T>(string fieldName) -> IntPtr
                 {
-                    // The MARSHALLED offset, the same constant the Type-based spelling
-                    // folds to — the two agree by asking one model rather than by two
-                    // lowerings happening to match.
+                    var sig = MethodSpecSig(msh, methodArgs);
+                    if (methodArgs.Length != 1 || sig.Header.IsInstance
+                        || sig.ParameterTypes is not [{ IsString: true }]
+                        || sig.ReturnType is not { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.IntPtr })
+                        throw new NotSupportedException("Marshal.OffsetOf<T> requires the (string) -> IntPtr signature");
                     var field = Pop();
                     Push(StackKind.I8, "intptr_t", $"(intptr_t)({MarshalFieldOffset(t, field)})");
                     return;

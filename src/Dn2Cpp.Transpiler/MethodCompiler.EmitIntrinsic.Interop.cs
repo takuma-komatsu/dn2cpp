@@ -2215,12 +2215,9 @@ internal sealed partial class MethodCompiler
                 Emit($"*({ct}*)({addr}) = ({ct})({val.Expr});");
                 return true;
             }
-            // OffsetOf(Type t, string fieldName) -> IntPtr. The non-generic Type form of
-            // OffsetOf<T>: the type rides the stack as a typeof handle (its TypeToken), the
-            // field name as a string literal. The answer is the field's MARSHALLED offset
-            // from the layout model — never offsetof() of the emitted C++ struct, which is a
-            // different layout for anything non-blittable.
-            case "OffsetOf" when sig.ParameterTypes is [{ } tp, _] && IsSystemTypeParam(tp):
+            // Only a TypeToken identifies the owner here; the name may be a runtime string.
+            case "OffsetOf" when sig.ParameterTypes is [{ } tp, { IsString: true }] && IsSystemTypeParam(tp)
+                && sig.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.IntPtr }:
             {
                 var field = Pop();
                 var typeArg = Pop();
@@ -2753,23 +2750,21 @@ internal sealed partial class MethodCompiler
         Push(StackKind.I4, "int32_t", $"(int32_t)sizeof({CppTypes.StorageOf(t)})");
     }
 
-    /// <summary>Lowers <c>Marshal.OffsetOf</c> — both spellings — to the field's MARSHALLED
-    /// offset, as a C++ constant expression from the marshalled-layout model
-    /// (<c>Compilation.MarshalLayout.cs</c>). A non-literal runtime field name is carved
-    /// out, which is what lets the answer be a constant at all. The text may be a
-    /// <c>sizeof(void*)</c> sum, so every caller parenthesises it.
-    ///
-    /// <para>Never <c>offsetof</c> of the emitted C++ struct: that is the right number only
-    /// for a blittable struct, and for a REFERENCE type is not a number at all
-    /// (<c>StorageOf</c> a reference type is <c>t_X*</c>). The model computes the unmanaged
-    /// layout from the metadata rows instead, so a <c>[StructLayout(Sequential)]</c> class
-    /// answers, base chain's fields first.</para></summary>
+    /// <summary>Both spellings use the unmanaged layout, never the generated C++ layout.
+    /// A literal folds to one number; a runtime name needs only its exact owner's rows.</summary>
     private string MarshalFieldOffset(TypeDesc t, StackEntry field)
     {
         if (field.StrLiteral is not { } fname)
-            throw new NotSupportedException(
-                $"{Method.DeclaringClass.FullName}.{Method.Name}: Marshal.OffsetOf needs a "
-                + "string-literal field name (a runtime string is carved out)");
+        {
+            TaintIfCanonical(t, "Marshal.OffsetOf owner");
+            if (t.Class is not { GenericArity: 0, Handle.IsNil: false } owner)
+                throw new NotSupportedException(
+                    $"{Method.DeclaringClass.FullName}.{Method.Name}: Marshal.OffsetOf<{t}> needs a "
+                    + "concrete non-generic layout owner for a runtime field name");
+            RequireCoordinator("a marshalled field-offset lookup");
+            _c.NoteMarshalOffsetLookup(owner);
+            return $"{Compilation.MarshalOffsetLookupSymbol(owner)}({Cast(field, "Dn2CppString*")})";
+        }
         if (t.Class is not { } cls)
             throw new NotSupportedException(
                 $"{Method.DeclaringClass.FullName}.{Method.Name}: Marshal.OffsetOf<{t}> is not a struct type");

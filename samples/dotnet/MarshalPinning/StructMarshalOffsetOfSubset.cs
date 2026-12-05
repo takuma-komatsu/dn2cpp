@@ -1,17 +1,9 @@
 using System;
 using System.Runtime.InteropServices;
 
-// The layout-dependent struct-marshalling overloads carved out
-// of the generic SizeOf<T>/PtrToStructure<T>/StructureToPtr<T>:
-//   * Marshal.OffsetOf<T>(string) / OffsetOf(Type, string) -> IntPtr. A value-type
-//     struct is a standard-layout POD, so the field's byte offset folds at transpile
-//     time to offsetof(t_<Name>, f_<field>). The field name must be a string literal
-//     (a nameof() compiles to the same ldstr); a runtime field name is carved out.
-//   * the non-generic Type/object overloads of SizeOf / PtrToStructure / StructureToPtr,
-//     which read the runtime type-info's instanceSize (== the C++ struct sizeof for a
-//     blittable sequential value type) instead of a compile-time sizeof.
-// Carve-outs: runtime (non-literal) field names, SizeOf(object), non-blittable /
-// explicit StructLayout types. Diffed exact vs real .NET.
+// Marshal.OffsetOf reads the unmanaged layout with literal or runtime field names.
+// The Type overload still needs a known owner. Size and copies below use a blittable
+// value type, whose unmanaged layout equals its native representation.
 namespace StructMarshalOffsetOfSubset;
 
 struct Point3
@@ -23,6 +15,29 @@ struct Point3
 
 unsafe class Program
 {
+    internal static void RuntimeFieldOffsets(string boolName, string pointerName)
+    {
+        Func<string, IntPtr> bound = Marshal.OffsetOf<SizeOfOffsetOfSubset.ByteThenBool>;
+        Console.WriteLine("runtime offset: bool=" + (long)Marshal.OffsetOf<SizeOfOffsetOfSubset.ByteThenBool>(boolName)
+            + " bound=" + (long)bound(boolName)
+            + " pointer=" + (long)Marshal.OffsetOf(typeof(SizeOfOffsetOfSubset.PtrThenInt), pointerName));
+        ReportOffsetFailure<SizeOfOffsetOfSubset.ByteThenBool>(null);
+        ReportOffsetFailure<SizeOfOffsetOfSubset.ByteThenBool>(boolName + "\0");
+        ReportOffsetFailure<SizeOfOffsetOfSubset.AutoLaidOut>("A");
+    }
+
+    private static void ReportOffsetFailure<T>(string name)
+    {
+        try
+        {
+            Console.WriteLine("runtime offset: unexpected value " + (long)Marshal.OffsetOf<T>(name));
+        }
+        catch (ArgumentException e)
+        {
+            Console.WriteLine("runtime offset: " + e.GetType().Name + ":" + (e.ParamName ?? "<none>"));
+        }
+    }
+
     internal static void __GateEntry()
     {
         // OffsetOf<T>(string): the field byte offsets of a blittable sequential struct.

@@ -49,8 +49,40 @@ internal sealed class MarshalLayoutText
     internal required Dictionary<FieldInfo, ModeledSize> Offsets;
 }
 
+internal sealed record MarshalOffsetLookup(
+    MarshalSizeVerdict Verdict, List<(string Name, ModeledSize? Offset)> Fields);
+
 internal sealed partial class Compilation
 {
+    // Populated by bodies that query a runtime field name, not by reflection retention.
+    internal Dictionary<ClassInfo, MarshalOffsetLookup> MarshalOffsetLookups { get; } = new();
+
+    internal static string MarshalOffsetLookupSymbol(ClassInfo cls) => "dn2cpp_marshal_offset_" + cls.CppName;
+
+    internal void NoteMarshalOffsetLookup(ClassInfo cls)
+    {
+        if (MarshalOffsetLookups.ContainsKey(cls))
+            return;
+
+        // The model does not place a derived class after the base's tail padding.
+        if (!cls.IsValueType && !HasRuntimeObjectBase(cls)
+            && cls.BaseClass is not { FullName: "System.Object", Module.AssemblyName: "System.Private.CoreLib" or "mscorlib" })
+            throw new NotSupportedException($"Marshal.OffsetOf<{cls.FullName}> does not support an inherited layout with a runtime field name");
+
+        var verdict = TopLevelMarshalExtent(cls).Verdict;
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        var rows = new List<(string Name, ModeledSize? Offset)>();
+        foreach (var field in cls.Fields)
+        {
+            if (field.IsStatic || field.IsLiteral)
+                continue;
+            if (!names.Add(field.Name))
+                throw new NotSupportedException($"Marshal.OffsetOf<{cls.FullName}> cannot select an ambiguous field '{field.Name}'");
+            rows.Add((field.Name, verdict == MarshalSizeVerdict.Known ? TopLevelMarshalOffsetText(cls, field) : null));
+        }
+        MarshalOffsetLookups.Add(cls, new(verdict, rows));
+    }
+
     // ---- the MARSHALLED layout, beside the C++ one ----
     //
     // There are two layout models. The other one is the emitted C++ struct's, which
