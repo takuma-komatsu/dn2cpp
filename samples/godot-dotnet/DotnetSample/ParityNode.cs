@@ -1,3 +1,5 @@
+using System;
+using System.Runtime.InteropServices;
 using Godot;
 
 // A Node2D covering the full engine-virtual set plus headless input injection,
@@ -46,6 +48,30 @@ public partial class ParityNode : Node2D
         bool hasSelf = HasNode(".");
         bool selfAncestor = IsAncestorOf(this);
         GD.Print($"DN2CPP_DM_ENGINE inTree={inTree} class={klass} pos=({pos.X}, {pos.Y}) desc={descOk} parent={parent.Name} path={pathOk} hasSelf={hasSelf} selfAncestor={selfAncestor}");
+    }
+
+    public static void ProbeBackendCallables()
+    {
+        // A missing callable lowering can silently return a default GCHandle.
+        var payload = new object();
+        GCHandle direct = default, bound = default;
+        bool directOk, boundOk;
+        try
+        {
+            direct = CustomGCHandle.AllocStrong(payload);
+            Func<object, GCHandle> alloc = CustomGCHandle.AllocStrong;
+            bound = alloc(payload);
+            directOk = direct.IsAllocated && ReferenceEquals(direct.Target, payload);
+            boundOk = bound.IsAllocated && ReferenceEquals(bound.Target, payload);
+        }
+        finally
+        {
+            if (bound.IsAllocated)
+                CustomGCHandle.Free(bound);
+            if (direct.IsAllocated)
+                CustomGCHandle.Free(direct);
+        }
+        GD.Print($"DN2CPP_DM_BACKEND_CALLABLES direct={directOk} bound={boundOk}");
     }
 
     public override void _Process(double delta)
