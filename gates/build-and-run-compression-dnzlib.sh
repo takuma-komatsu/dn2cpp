@@ -65,11 +65,11 @@ dnzlib_diff_gate() {
     # DnZlib row as AlreadyLoaded. If that rule ever broke, the shim would be
     # loaded twice under one simple name and this transpile would fail.
     invoke_cli "$app" -r "$corelib" "${refs[@]}" -r "$dnzlib" \
-        --no-default-ref DnBrotli --auto-ref -o "$out"
+        --no-default-ref DnBrotli --no-default-ref DnZstd --auto-ref -o "$out"
 
     # The --no-default-ref token above is folded into the CONTEXT: a green
     # recorded before it existed must not be replayed for a run that passes it.
-    if gate_cache_check "$out" "dnzlib_diff_gate|$project|$require_brotli|$*|$corelib|nodefault:DnBrotli" \
+    if gate_cache_check "$out" "dnzlib_diff_gate|$project|$require_brotli|$*|$corelib|nodefault:DnBrotli,DnZstd|keepsyms" \
             "$app" "$dnzlib" "${app%.dll}.runtimeconfig.json" "${app%.dll}.deps.json"; then
         gate_cache_hit_msg
         return 0

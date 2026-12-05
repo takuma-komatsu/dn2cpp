@@ -138,6 +138,7 @@ Existing CLR parity gates remain in place.
 |------|------------------|------|
 | `DnZlib` | `System.IO.Compression` | replaces native zlib imports |
 | `DnBrotli` | `System.IO.Compression.Brotli` | replaces native Brotli imports |
+| `DnZstd` | `System.IO.Compression` | replaces native Zstandard and dictionary training imports |
 | `DnHttp` | `System.Net.Http` | backs intercepted HTTP sends |
 
 Every shim must be shipped beside `dn2cpp.dll` in each destination:

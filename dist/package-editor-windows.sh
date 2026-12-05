@@ -296,6 +296,8 @@ for f in \
     "GodotSharp/Dn2Cpp/bin/Dn2Cpp.Runtime.dll" \
     "GodotSharp/Dn2Cpp/bin/DnZlib.dll" \
     "GodotSharp/Dn2Cpp/bin/DnBrotli.dll" \
+    "GodotSharp/Dn2Cpp/bin/DnZstd.dll" \
+    "GodotSharp/Dn2Cpp/bin/DnZstd.NOTICES.txt" \
     "GodotSharp/Dn2Cpp/bin/DnHttp.dll" \
     ; do
     # ref-posix/ is on this list and on no macOS one: every cross-compiled export

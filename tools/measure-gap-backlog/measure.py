@@ -111,7 +111,7 @@ def input_context(command):
         if ((k.startswith('DN2CPP_') and k != 'DN2CPP_RESTORE_CONFIG')
             or k.startswith(('COMPlus_', 'DOTNET_SYSTEM_', 'DOTNET_Enable', 'DOTNET_Jit')))}
     default_shims = []
-    for name in ('DnZlib.dll', 'DnBrotli.dll', 'DnHttp.dll'):
+    for name in ('DnZlib.dll', 'DnBrotli.dll', 'DnZstd.dll', 'DnHttp.dll'):
         candidate = compiler_dir / name
         default_shims.append(input_identity(candidate) if candidate.is_file() else {'name': name, 'sha256': None})
     # TranspileDriver also injects this support assembly into the input load set.

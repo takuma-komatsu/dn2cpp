@@ -53,13 +53,13 @@ rm -f "$tsv"  # drop any stale report from a prior run
 # --measure returns 0 normally; --auto-ref keeps Build() from aborting on an
 # external generic. Tolerate a nonzero exit so the TSV summary below still
 # prints whatever was written.
-# --no-default-ref declines the DnZlib/DnBrotli shims the transpiler now injects
+# --no-default-ref declines the managed compression backends injected
 # whenever System.IO.Compression[.Brotli] is in the load set. This harness exists
 # to count the gaps the REAL Zip/BCL path drags in; with DnZlib injected the
 # CompressionNative_* rows (deflate and the CRC-32 every entry goes through) stop
 # being reachable and the numbers would silently describe a different subject.
 dotnet exec "$CLI" "$app" -r "$corelib" -r "$REAL_COMPRESSION" -r "$REAL_ZIPFILE" \
-    --no-default-ref DnZlib --no-default-ref DnBrotli --auto-ref --measure -o "$OUT" \
+    --no-default-ref DnZlib --no-default-ref DnBrotli --no-default-ref DnZstd --auto-ref --measure -o "$OUT" \
     || true
 
 echo "  -> $tsv ($([ -f "$tsv" ] && wc -l < "$tsv" || echo 0) rows)"

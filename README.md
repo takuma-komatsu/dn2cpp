@@ -723,7 +723,7 @@ through two hooks: `IEmitBackend` (tail-output) and `ICallIntrinsics`
 | **Managed pre-stripper** | `src/ILDiet/` — standalone CLI; rewrites the resolved managed load set before model construction | — |
 | **CLI (composition root)** | `src/Dn2Cpp.Cli/` (output assembly `dn2cpp`) — arg parsing, backend selection; `src/Dn2Cpp.Cli.Console/` — Godot-free self-host trimmed CLI | — |
 | **Reference-assembly shim** | `src/GodotSharpShim/` (builtin value types + `GD`/`Mathf`, generated from `extension_api.json`) | — |
-| **Managed-swap backends** | `internal/DnZlib/` (pure-C# zlib), `internal/DnBrotli/` (pure-C# brotli), `internal/DnHttp/` (managed HTTP transport). All three are **conditional default references** — they ship beside the CLI and are injected only when the BCL assembly each one serves is in the load set; `-r` overrides, `--no-default-ref <Name>` declines | — |
+| **Managed-swap backends** | `internal/DnZlib/` (pure-C# zlib), `internal/DnBrotli/` (pure-C# brotli), `internal/DnZstd/` (pure-C# Zstandard), `internal/DnHttp/` (managed HTTP transport). These are **conditional default references** — they ship beside the CLI and are injected only when the BCL assembly each one serves is in the load set; `-r` overrides, `--no-default-ref <Name>` declines | — |
 
 The CLI selects the backend by flag: default → `ConsoleBackend`;
 `--gdextension` → `GodotBackend`; `--dotnet-module` →
@@ -857,11 +857,10 @@ tree-shaken to reachable methods, with real BCL IL bodies transpiled;
 `[Dn2Cpp.Runtime.NativeImplementation(module, entryPoint)]` static method
 in any referenced assembly replaces calls to the matching bodyless
 `[DllImport]` at transpile time — the call site lowers to a direct managed
-call and the native symbol is never linked. `internal/DnZlib/` and
-`internal/DnBrotli/` use it to provide the zlib and Brotli codecs in pure C#
-by default. Pass `--no-default-ref DnZlib` or `--no-default-ref DnBrotli`
-to select the corresponding vendored native codec. The .NET 11 Zstandard
-APIs link directly to the vendored `third_party/zstd/` library.
+call and the native symbol is never linked. The zlib, Brotli and Zstandard
+codecs run in pure C# by default, including Zstandard dictionary training.
+Pass `--no-default-ref DnZlib`, `--no-default-ref DnBrotli` or
+`--no-default-ref DnZstd` to select the corresponding vendored native codec.
 
 ### Real third-party libraries
 
@@ -1278,7 +1277,7 @@ selection never retains a type or member removed by ILDiet or
 | `runtime/core/` | Object model, strings, arrays, exceptions, GC integration; `intrinsics/` (native intrinsic TUs); `platform/` (PAL: `posix/`, `wasm/`, `windows/`, `reference/`); `dn2cpp_interp.cpp` (hot-update loader + interpreter) |
 | `runtime/godot/`, `runtime/dotnetmodule/` | Table-driven GDExtension bridge; `modules/mono` drop-in glue |
 | `runtime/CMakeLists.txt` | Sole native build backend (Ninja); gates thin-wrap it |
-| `internal/DnZlib/`, `internal/DnBrotli/`, `internal/DnHttp/` | Managed-swap libraries shipped as conditional default references |
+| `internal/DnZlib/`, `internal/DnBrotli/`, `internal/DnZstd/`, `internal/DnHttp/` | Managed-swap libraries shipped as conditional default references |
 | `third_party/` | Vendored: `bdwgc/`, `bdwgc-upstream/` (alternate GC source tree, `DN2CPP_GC_BACKEND=upstream`), `zlib/`, `brotli/`, `zstd/`, `highway/`, `curl/`, `mbedtls/`, `nghttp2/`, `cacert/`, `gdextension_interface.h` (see License) |
 | `samples/dotnet/` | Themed feature buckets — one `*.cs` per feature, driven by a themed gate |
 | `samples/godot/`, `samples/godot-dotnet/`, `samples/native/` | GDExtension + Godot.NET.Sdk + hot-update projects; drop-in and editor-export projects; a small C library for P/Invoke testing |
@@ -1565,8 +1564,7 @@ Vendored third-party components keep their own licenses:
 - `third_party/gdextension_interface.h` — Godot GDExtension header,
   **MIT** (license text embedded in the file header)
 
-The managed-swap libraries under `internal/` each take the licence its
-upstream forces, which is not one licence for all three:
+The managed backends under `internal/` carry the following licenses.
 
 - `internal/DnZlib/` — a pure-C# zlib ported from zlib 1.3.2, so it ships
   under the **zlib License**, its upstream's own terms, and carries
@@ -1576,10 +1574,13 @@ upstream forces, which is not one licence for all three:
 - `internal/DnBrotli/` — a pure-C# brotli ported from google/brotli 1.2.1,
   whose upstream is MIT, so it ships under **MIT**
   ([`internal/DnBrotli/LICENSE`](internal/DnBrotli/LICENSE))
+- `internal/DnZstd/` — pure-C# Zstandard based on ZstdSharp (**MIT**) and
+  Zstandard (**BSD 3-Clause**). Distribute the bundled `DnZstd.NOTICES.txt`
+  with applications that embed this codec. See the [license](internal/DnZstd/LICENSE)
+  and [component notices](internal/DnZstd/THIRD-PARTY-NOTICES.txt).
 - `internal/DnHttp/` — original dn2cpp code (a managed transport swap for
   `System.Net.Http`), ported from nothing, so it carries no upstream notices
   and ships under **MIT** like dn2cpp itself
   ([`internal/DnHttp/LICENSE`](internal/DnHttp/LICENSE))
 
-All three ship in the NuGet tool and the toolchain bundle, beside the CLI —
-they are conditional default references, not optional extras.
+The NuGet tool and toolchain bundle ship these assemblies beside the CLI.

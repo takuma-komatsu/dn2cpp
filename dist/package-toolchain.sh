@@ -19,7 +19,7 @@
 #                     needs the shim and cannot find it now fails outright, rather
 #                     than emitting arrays with no IEnumerable<T> interface map that
 #                     link, export the entry point and die in dn2cpp_resolve_interface.
-#   bin/DnZlib.dll bin/DnBrotli.dll bin/DnHttp.dll
+#   bin/DnZlib.dll bin/DnBrotli.dll bin/DnZstd.dll bin/DnHttp.dll
 #                     the managed backends the transpiler references CONDITIONALLY,
 #                     resolved from the same AppContext.BaseDirectory as the shim. A
 #                     game that reaches none of them pays one extra row in the emitted
@@ -214,10 +214,8 @@ build_proj src/Dn2Cpp.Runtime/Dn2Cpp.Runtime.csproj
 echo "-- managed support shim: $SHIM"
 
 # 1c. The conditionally-referenced managed backends, which sit beside the CLI for the
-# same reason the shim does (see the header). Each lives in its own internal/ solution
-# with a uniform layout — internal/<N>/src/<N>/<N>.csproj — so the paths are derived
-# from one name apiece rather than written out three times.
-MANAGED_BACKENDS="DnZlib DnBrotli DnHttp"
+# same reason the shim does (see the header).
+MANAGED_BACKENDS="DnZlib DnBrotli DnZstd DnHttp"
 for be in $MANAGED_BACKENDS; do
     be_dll="internal/$be/src/$be/bin/$CONFIG/$TFM/$be.dll"
     [ -f "$be_dll" ] || build_proj "internal/$be/src/$be/$be.csproj"
@@ -253,6 +251,7 @@ install -m 0644 "$SHIM" "$LAYOUT/bin/Dn2Cpp.Runtime.dll"
 for be in $MANAGED_BACKENDS; do
     install -m 0644 "internal/$be/src/$be/bin/$CONFIG/$TFM/$be.dll" "$LAYOUT/bin/$be.dll"
 done
+install -m 0644 internal/DnZstd/THIRD-PARTY-NOTICES.txt "$LAYOUT/bin/DnZstd.NOTICES.txt"
 
 # Everything the CLI carries as a SIBLING has to be here, and the required set is
 # derived from the CLI's own csproj rather than from the list above — the same move
@@ -260,7 +259,7 @@ done
 # hardcoded-enumeration failure has already shipped once in this file: the
 # DN2CPP_USE_CURL arm landed naming third_party/{curl,mbedtls,cacert} while the copy
 # loop still copied four trees, and the miss surfaced only inside a forked editor's
-# export. A fourth conditionally-referenced backend added to Dn2Cpp.Cli.csproj and
+# export. A conditionally-referenced backend added to Dn2Cpp.Cli.csproj and
 # forgotten here would fail the same way — a bundle that packages, installs and
 # transpiles most games perfectly, and dies on the first game whose IL reaches the
 # assembly nobody copied, in a log nobody reads. Deriving means forgetting this file

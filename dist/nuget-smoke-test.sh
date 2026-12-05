@@ -108,10 +108,12 @@ done
 # The DnHttp row matters most: without it in the package, a tool-installed dn2cpp cannot
 # transpile an HttpClient program at all, because the transport swap's managed body is not
 # on disk anywhere the transpiler can reach.
-for sib in Dn2Cpp.Runtime DnZlib DnBrotli DnHttp; do
+for sib in Dn2Cpp.Runtime DnZlib DnBrotli DnZstd DnHttp; do
     [ -f "$ROOT_DIR/$sib.dll" ] || {
         echo "error: $sib.dll is not beside the installed CLI" >&2; exit 1; }
 done
+[ -s "$ROOT_DIR/DnZstd.NOTICES.txt" ] || {
+    echo "error: installed tool is missing the DnZstd notices" >&2; exit 1; }
 for companion in ILDiet.dll ILDiet.deps.json ILDiet.runtimeconfig.json Mono.Cecil.dll Mono.Cecil.LICENSE.txt; do
     [ -f "$ROOT_DIR/ildiet/$companion" ] || {
         echo "error: installed tool is missing ildiet/$companion" >&2; exit 1; }

@@ -41,6 +41,7 @@ internal sealed record StackEntry(string Expr, StackKind Kind, string CppType, T
 {
     // The IL F kind is shared; a join may store a known binary32 value in the common double slot.
     public bool IsSinglePrecision => Kind == StackKind.R8 && (CppType == "float" || SpilledSingle);
+    public bool IsNativeWidth => Kind == StackKind.Ptr || CppType is "intptr_t" or "uintptr_t";
 }
 
 /// <summary>
@@ -2542,8 +2543,8 @@ internal sealed partial class MethodCompiler : IEvalStack
         (a == StackKind.Ptr && b == StackKind.I8)
         || (b == StackKind.Ptr && a == StackKind.I8);
 
-    /// <summary>Whether a Struct/Ref or Struct/Ptr join is two spellings of ONE pointer
-    /// value — what `cond ? tok.Register(cb) : default` meets. An intrinsic
+    /// <summary>Whether the slot spellings at a join carry the same pointer bits.
+    /// A Struct/Ref or Struct/Ptr join arises for `cond ? tok.Register(cb) : default`. An intrinsic
     /// value type modeled as a raw pointer is Struct-kinded by
     /// <see cref="CppTypes.KindOf"/>, which is what the <c>initobj</c>'d local reads as,
     /// while the other arm carries the same value under its producer's kind: Ref where a
@@ -2553,9 +2554,16 @@ internal sealed partial class MethodCompiler : IEvalStack
     /// <c>t_*</c> aggregate — and ECMA-335 never joins a genuine object or byref with a
     /// genuine struct. Every slot involved holds a pointer, so the round trip through
     /// either is bit-exact, as in <see cref="IsPtrIntMerge"/>.</summary>
-    private static bool IsPointerSpellingMerge(StackEntry a, StackEntry b) =>
-        IsPointerStruct(a) ? b.Kind is StackKind.Ref or StackKind.Ptr
-        : IsPointerStruct(b) && a.Kind is StackKind.Ref or StackKind.Ptr;
+    private static bool IsPointerSpellingMerge(StackEntry a, StackEntry b)
+    {
+        // A raw pointer is void*, while adding a byte offset produces int8_t*.
+        // Other byref slots can carry storage information used by ldind.ref.
+        if (a.Kind == StackKind.Ptr && b.Kind == StackKind.Ptr)
+            return (a.CppType is "void*" or "int8_t*") && (b.CppType is "void*" or "int8_t*");
+
+        return IsPointerStruct(a) ? b.Kind is StackKind.Ref or StackKind.Ptr
+            : IsPointerStruct(b) && a.Kind is StackKind.Ref or StackKind.Ptr;
+    }
 
     private static bool IsPointerStruct(StackEntry e) =>
         e.Kind == StackKind.Struct && e.CppType.EndsWith('*');
@@ -2828,8 +2836,8 @@ internal sealed partial class MethodCompiler : IEvalStack
             case ILOpCode.Conv_u8: ConvertWiden(unsigned: true); break;
             case ILOpCode.Conv_r4: Convert("float", StackKind.R8, "(float)"); break;
             case ILOpCode.Conv_r8: Convert("double", StackKind.R8, "(double)"); break;
-            case ILOpCode.Conv_i: ConvertWiden(unsigned: false); break;
-            case ILOpCode.Conv_u: ConvertWiden(unsigned: true); break;
+            case ILOpCode.Conv_i: ConvertWiden(unsigned: false, native: true); break;
+            case ILOpCode.Conv_u: ConvertWiden(unsigned: true, native: true); break;
             case ILOpCode.Conv_r_un:
                 Convert("double", StackKind.R8, "(double)(uint64_t)");
                 break;
@@ -3144,7 +3152,7 @@ internal sealed partial class MethodCompiler : IEvalStack
             case ILOpCode.Ldelem_i2: EmitLdelemPrim("int16_t", StackKind.I4, "int32_t"); break;
             case ILOpCode.Ldelem_u2: EmitLdelemPrim("uint16_t", StackKind.I4, "int32_t"); break;
             case ILOpCode.Ldelem_i8: EmitLdelemPrim("int64_t", StackKind.I8, "int64_t"); break;
-            case ILOpCode.Ldelem_i: EmitLdelemPrim("intptr_t", StackKind.I8, "int64_t"); break;
+            case ILOpCode.Ldelem_i: EmitLdelemPrim("intptr_t", StackKind.I8, "intptr_t"); break;
             case ILOpCode.Ldelem_r4: EmitLdelemPrim("float", StackKind.R8, "float"); break;
             case ILOpCode.Ldelem_r8: EmitLdelemPrim("double", StackKind.R8, "double"); break;
             case ILOpCode.Stelem_i1: EmitStelemPrim("int8_t"); break;
@@ -3523,7 +3531,7 @@ internal sealed partial class MethodCompiler : IEvalStack
             case ILOpCode.Ldind_i4: LoadIndirect("int32_t", StackKind.I4, "int32_t"); break;
             case ILOpCode.Ldind_u4: LoadIndirect("uint32_t", StackKind.I4, "int32_t"); break;
             case ILOpCode.Ldind_i8: LoadIndirect("int64_t", StackKind.I8, "int64_t"); break;
-            case ILOpCode.Ldind_i: LoadIndirect("intptr_t", StackKind.I8, "int64_t"); break;
+            case ILOpCode.Ldind_i: LoadIndirect("intptr_t", StackKind.I8, "intptr_t"); break;
             case ILOpCode.Ldind_r4: LoadIndirect("float", StackKind.R8, "float"); break;
             case ILOpCode.Ldind_r8: LoadIndirect("double", StackKind.R8, "double"); break;
             case ILOpCode.Ldind_ref: LoadIndirectRef(); break;

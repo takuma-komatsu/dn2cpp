@@ -81,25 +81,14 @@ dotnet exec "$CLI" "$CLI" "${refs[@]}" --auto-ref -o "$managed_out"
 compile_console "$managed_out" dn2cpp
 SELFHOST_BIN="$managed_out/dn2cpp"
 [ -x "$SELFHOST_BIN" ] || { echo "error: native self-host binary not produced" >&2; exit 1; }
-# Lay the binary out the way an installed toolchain is — bin/dn2cpp beside the
-# managed support shim and the conditionally-referenced backends — so this side
-# resolves the same sibling set from its own base directory as the other two do
-# from theirs (managed: src/Dn2Cpp.Cli/bin/…; aot: the publish output, which carries
-# all four itself). Same copies, same reason, as gates/selfhost-emit.sh step 4/5.
-#
-# Equalizing the LOAD SET is the point, and it is not a fidelity nicety: what the
-# transpiler emits is a function of the load set, not of reachability, and one of
-# these IS loaded here without a single reachable call — the --auto-ref closure pulls
-# System.IO.Compression in through Dn2Cpp.Transpiler -> System.Reflection.Metadata,
-# which is precisely DnZlib's injection trigger. A side missing the file records
-# DefaultRefOutcome.NotFound, which prints NOTHING by design (falling back to the
-# native route is normal behaviour), so the three would silently transpile three
-# different programs and this script would report their speeds as comparable.
-# gates/selfhost-emit.sh's header carries the argument in full, including why all
-# three backends are copied when only DnZlib is injected today.
+# The assembly registry depends on the CLI's sibling load set, including
+# DnZlib and DnZstd via System.Reflection.Metadata. Match the layout used by
+# the managed CLI and NativeAOT publish, as in selfhost-emit.sh.
 cp -f "$BIN/Dn2Cpp.Runtime.dll" "$managed_out/Dn2Cpp.Runtime.dll"
 cp -f "$BIN/DnZlib.dll"   "$managed_out/DnZlib.dll"
 cp -f "$BIN/DnBrotli.dll" "$managed_out/DnBrotli.dll"
+cp -f "$BIN/DnZstd.dll"   "$managed_out/DnZstd.dll"
+cp -f "$BIN/DnZstd.NOTICES.txt" "$managed_out/DnZstd.NOTICES.txt"
 cp -f "$BIN/DnHttp.dll"   "$managed_out/DnHttp.dll"
 echo "self-host native binary: $SELFHOST_BIN"
 

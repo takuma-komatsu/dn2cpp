@@ -48,10 +48,14 @@ internal static class CoreIntrinsicTypeMaps
         _ => null,
     };
 
+    public static bool IsNativeIntegerLimit(string? fullTypeName, string name) =>
+        fullTypeName is "System.IntPtr" or "System.UIntPtr" && name is "get_MinValue" or "get_MaxValue";
+
     public static bool IsInlineLoweredPrimitiveMember(string? fullTypeName, string name) =>
         (fullTypeName is "System.Byte" or "System.SByte" or "System.Int16" or "System.UInt16"
             && name is "ToString" or "Parse" or "TryParse" or "TryFormat")
         || (name == "CompareTo" && IsScalarPrimitive(fullTypeName))
+        || IsNativeIntegerLimit(fullTypeName, name)
         || (name == "DivRem" && fullTypeName is "System.Byte" or "System.SByte"
             or "System.Int16" or "System.UInt16" or "System.Int32" or "System.UInt32"
             or "System.Int64" or "System.UInt64" or "System.IntPtr" or "System.UIntPtr");

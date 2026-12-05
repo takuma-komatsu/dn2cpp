@@ -21,6 +21,8 @@ internal static partial class Program
         Console.WriteLine(label + "=True");
     }
 
+    private static uint ReadHighBits(ref nuint word) => (uint)((word << 1) >> 28);
+
     private static void Run<T>(string label, bool signed, T min, T max, T high, T negativeOne,
         T signedMax, T before, T after) where T : unmanaged, IBinaryInteger<T>
     {
@@ -79,6 +81,13 @@ internal static partial class Program
         // One above the midpoint between the two adjacent BFloat16 values.
         Check("bfloat16 wide integer round up", BitConverter.SingleToInt32Bits(
             (float)BFloat16.Parse("18518801667747479553", CultureInfo.InvariantCulture)) == 0x5F810000);
+        uint word = 0xE1234567;
+        nuint nativeWord = word;
+        Console.WriteLine("native high bits=" + (oracle ? (word << 1) >> 28 : ReadHighBits(ref nativeWord)));
+        long wide = 0x1C2468ACE;
+        Console.WriteLine("native signed high bits=" + (oracle ? (int)wide >> 28 : (int)((nint)wide >> 28)));
+        Check("native integer bounds", oracle || (nint.MinValue == int.MinValue && nint.MaxValue == int.MaxValue
+            && nuint.MinValue == 0 && nuint.MaxValue == uint.MaxValue));
         return;
     }
 }

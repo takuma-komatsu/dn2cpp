@@ -71,19 +71,17 @@ dnbrotli_diff_gate() {
     # on either backend, so dropping this flag would empty the assertion while
     # the gate stayed green. Variant 2 wants DnZlib and passes it explicitly as
     # a real -r, which wins (InjectDefaultRefs skips an AlreadyLoaded name), so
-    # it needs no opt-out.
-    local nodefault=()
-    [ "$with_dnzlib" = 1 ] || nodefault=(--no-default-ref DnZlib)
+    # it needs no zlib opt-out. Keep Zstandard native in both variants.
+    local nodefault=(--no-default-ref DnZstd)
+    [ "$with_dnzlib" = 1 ] || nodefault+=(--no-default-ref DnZlib)
     invoke_cli "$app" -r "$corelib" "${refs[@]}" \
-        ${nodefault[@]+"${nodefault[@]}"} --auto-ref -o "$out"
+        "${nodefault[@]}" --auto-ref -o "$out"
     local key_files=("$app" "$dnbrotli" "${app%.dll}.runtimeconfig.json" "${app%.dll}.deps.json")
     [ "$with_dnzlib" = 1 ] && key_files+=("$dnzlib")
     # The opt-out is spelled into the CONTEXT rather than left implied by
     # $with_dnzlib: a green recorded before the flag existed must not be
     # replayed for a run that passes it.
-    local nodefault_ctx="none"
-    [ "$with_dnzlib" = 1 ] || nodefault_ctx="DnZlib"
-    if gate_cache_check "$out" "dnbrotli_diff_gate|$project|$with_dnzlib|$corelib|nodefault:$nodefault_ctx" \
+    if gate_cache_check "$out" "dnbrotli_diff_gate|$project|$with_dnzlib|$corelib|nodefault:${nodefault[*]}|keepsyms" \
             "${key_files[@]}"; then
         gate_cache_hit_msg
         return 0

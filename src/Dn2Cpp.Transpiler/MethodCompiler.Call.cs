@@ -2861,14 +2861,7 @@ internal sealed partial class MethodCompiler
                 "get_Zero" or "get_AdditiveIdentity" => "0",
                 "get_One" or "get_MultiplicativeIdentity" => "1",
                 "get_NegativeOne" => "-1",
-                // float MinValue is the most-negative finite value (lowest), NOT the
-                // smallest positive (numeric_limits::min) — match .NET's TSelf.MinValue.
-                // The limits are taken at TSelf's REAL storage width (a sub-word
-                // operand rides the stack int32-promoted, whose limits would be the
-                // int32 ones — byte.MaxValue is 255, not 2147483647) and re-enter the
-                // stack slot through the cast below.
-                "get_MinValue" => $"std::numeric_limits<{CppTypes.StorageOf(rt)}>::lowest()",
-                "get_MaxValue" => $"std::numeric_limits<{CppTypes.StorageOf(rt)}>::max()",
+                "get_MinValue" or "get_MaxValue" => PrimitiveLimit(rt, callee.Name),
                 // IEEE-754 constants (IFloatingPointIeee754<T>): the Double/Single
                 // impls are explicit property impls, invisible to the static-virtual
                 // resolver, so lower them from the interface side here. .NET's
