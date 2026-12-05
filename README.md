@@ -1115,6 +1115,11 @@ optimization changed no results. All are on by default except
   property's row with its declared accessors. Property enumeration includes
   those rows and the native catalog, not every property declared by CoreLib.
   Accessor bodies still require the usual reflection invocation reachability.
+  On a runtime-owned boxed primitive, a recognized typed `GetMethod` can
+  retain an exact non-generic overload with an ordinary primitive signature.
+  These additional rows are not exposed to name-only lookup or enumeration,
+  which cannot assume the retained overload is the only one. A typed lookup
+  alone does not retain the method's body.
 - **Reflection metadata storage** defaults to packed records. Types marked with
   `[NoCompressMetadata]` (including derived classes), or named by
   a surviving `typeof` in reachable IL, use native rows for their own reflection

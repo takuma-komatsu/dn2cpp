@@ -547,6 +547,42 @@ internal sealed partial class Compilation
     internal IEnumerable<MethodInfo> IntrinsicCallableRows() =>
         _reflectionListedRowOrder.Where(ListsIntrinsicCallableRow);
 
+    // Only a recognized GetMethod with a known exact parameter tuple selects these
+    // additional rows; a name alone cannot stand for an incomplete overload family.
+    private readonly HashSet<MethodInfo> _reflectionTypedRuntimePrimitiveRows = new();
+
+    private static bool IsRuntimePrimitiveMethodOwner(ClassInfo owner) =>
+        owner.IntrinsicCppName is null && CoreIntrinsics.RuntimeOwnsTypeInfo(owner)
+        && !CoreIntrinsics.IsIntrinsicType(owner.FullName) && CoreIntrinsics.IsScalarNumericLeafOwner(owner)
+        && CoreIntrinsicTypeMaps.WellKnownPrimitiveCode(owner.FullName) is not
+            (null or PrimitiveTypeCode.Object or PrimitiveTypeCode.String);
+
+    /// <summary>Named methods selected on immutable runtime type-info. For the ordinary
+    /// boxed primitive ABI, a metadata row can use the existing method body/adapter when
+    /// reached, or remain metadata-only. Selection does not reach any bodies.</summary>
+    internal IEnumerable<MethodInfo> RuntimeOwnedSelectedMethodRows() =>
+        _reflectionListedRowOrder.Where(m => CoreIntrinsics.RuntimeOwnsTypeInfo(m.DeclaringClass)
+            && (ListsIntrinsicCallableRow(m) || ListsNamedRuntimePrimitiveRow(m)));
+
+    internal bool ListsNamedRuntimePrimitiveRow(MethodInfo m)
+    {
+        var owner = m.DeclaringClass;
+        if (!_reflectionTypedRuntimePrimitiveRows.Contains(m) || LowersThroughIntrinsicOwner(m)
+            || m.Module != owner.Module || m.Handle.IsNil || m.IsSynthetic || !m.IsPublic
+            || m.IsAbstract || m.Rva == 0 || m.PInvoke is not null || m.IsUnmanagedCallersOnly
+            || (m.ImplAttributes & (MethodImplAttributes.CodeTypeMask | MethodImplAttributes.ManagedMask)) != MethodImplAttributes.IL
+            || m.Context.MethodArgs.Length != 0 || GenericParameterCount(m) != 0
+            || CoreIntrinsics.RuntimeCatalogAnswers(m) || TrapsCallableBody(m))
+            return false;
+        return m.Module.Reader.GetMethodDefinition(m.Handle).GetDeclaringType() == owner.Handle
+            && m.Signature.Header.CallingConvention == SignatureCallingConvention.Default
+            && Plain(m.Signature.ReturnType)
+            && m.Signature.ParameterTypes.All(p => Plain(p) && !p.IsVoid);
+
+        static bool Plain(TypeDesc t) =>
+            t.Kind == TypeKind.Primitive && !t.IsCanonPlaceholder && t.Primitive != PrimitiveTypeCode.TypedReference;
+    }
+
     /// <summary>Lists the method and constructor rows a lookup or enumeration site reads on
     /// its known owners, however its result is consumed.</summary>
     private void NoteListedSiteRows(ReflectionApplication app, RSite site, RResolved owners)
@@ -586,13 +622,44 @@ internal sealed partial class Compilation
         var indexTypes = namedProperty && api.Types >= 0 ? Operand(app, site, api.Types) : null;
         var returns = namedProperty && api.ReturnType >= 0 ? Operand(app, site, api.ReturnType) : null;
         foreach (var cls in ClassesOf(owners))
+        {
+            RResolved? types = indexTypes;
+            List<TypeDesc[]>? exactTuples = null;
+            if (names is not null && api.Op == ReflectionOp.GetMethod && api.Types >= 0
+                && IsRuntimePrimitiveMethodOwner(cls)
+                && (api.Arity < 0 || SingleInt(Operand(app, site, api.Arity)) == 0))
+            {
+                types = Operand(app, site, api.Types);
+                var tuples = ArgumentTuples(types, out bool known);
+                if (known)
+                    exactTuples = tuples;
+            }
             foreach (int flags in flagSet)
                 if (names is null)
                     NoteListedRows(SelectMembers(cls, kind, null, flags, null, -1));
                 else
                     foreach (string name in names)
-                        NoteListedRows(SelectMembers(cls, kind, name, flags, indexTypes, -1, api.Op == ReflectionOp.GetMember, returns),
-                            namedProperty);
+                    {
+                        var members = NoteListedRows(SelectMembers(cls, kind, name, flags, types, -1,
+                            api.Op == ReflectionOp.GetMember, returns), namedProperty);
+                        if (exactTuples is not null)
+                            foreach (var member in members)
+                                if (member.Method is { } method && method.DeclaringClass == cls
+                                    && exactTuples.Any(tuple => ExactRuntimePrimitiveParameters(method, tuple)))
+                                    _reflectionTypedRuntimePrimitiveRows.Add(method);
+                    }
+        }
+    }
+
+    private static bool ExactRuntimePrimitiveParameters(MethodInfo method, TypeDesc[] types)
+    {
+        var parameters = method.Signature.ParameterTypes;
+        if (parameters.Length != types.Length)
+            return false;
+        for (int i = 0; i < types.Length; i++)
+            if (!BinderSame(parameters[i], types[i]))
+                return false;
+        return true;
     }
 
     /// <summary>An assembly listing returns each generic definition's handle as typeof(G&lt;&gt;)

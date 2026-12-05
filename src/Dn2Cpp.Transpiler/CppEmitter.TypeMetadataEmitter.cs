@@ -1397,7 +1397,7 @@ internal sealed partial class CppEmitter
                         NoteReflectedType(parameter);
                 }
             }
-            foreach (var method in _c.IntrinsicCallableRows().ToList())
+            foreach (var method in _c.RuntimeOwnedSelectedMethodRows().ToList())
             {
                 if (!IsRuntimeOwnedSelectedRow(method))
                     continue;
@@ -2518,7 +2518,7 @@ internal sealed partial class CppEmitter
             }
             // A runtime-owned owner's type-info carries no emitted table, so a member a
             // lookup selects is listed through the named-lookup hook.
-            foreach (var method in _c.IntrinsicCallableRows().ToList())
+            foreach (var method in _c.RuntimeOwnedSelectedMethodRows().ToList())
             {
                 var cls = method.DeclaringClass;
                 if (!IsRuntimeOwnedSelectedRow(method) || !RendersSelectedRow(method))
@@ -4578,7 +4578,9 @@ internal sealed partial class CppEmitter
                     MetadataValue.Ref(RenderMethodDefinitionSignature(m)),
                     MetadataValue.Ref(initializer),
                     MetadataValue.Ref(rca.Expr), MetadataValue.Signed(rca.Count),
-                    MetadataValue.Signed(ConstructorBindingFlags(m.Name, m.Signature.Header,
+                    // Named lookup can reuse a delegate row. Put DN2CPP_MTHB_NAMED_TYPED_ONLY
+                    // on the member itself, in the existing binding word, regardless of its table.
+                    MetadataValue.Signed(_c.ListsNamedRuntimePrimitiveRow(m) ? 4 : ConstructorBindingFlags(m.Name, m.Signature.Header,
                         ps.Length != 0 && ps[ps.Length - 1].Kind == TypeKind.SZArray,
                         m.Module.Reader, paramHandles.GetValueOrDefault(ps.Length - 1))),
                 }));

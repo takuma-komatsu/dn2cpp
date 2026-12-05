@@ -1237,13 +1237,15 @@ struct Dn2CppMethodInfo
     // ECMA parameter sequence zero belongs to the return, not the method itself.
     Dn2CppMetadataTable<Dn2CppAttrInfo> returnCustomAttrs;
     int32_t returnCustomAttrCount;
-    // A constructor's VarArgs convention and ParamArrayAttribute on its final
-    // SZ-array parameter remain available to the binder on a declaration-only row.
+    // Binding-only flags; the field's historic name refers to its constructor
+    // use (VarArgs and final SZ-array ParamArray, including declaration-only rows).
+    // A named method row can instead limit its visibility to typed lookup.
     int32_t constructorBinding;
 };
 
 inline constexpr int32_t DN2CPP_CTOR_PARAM_ARRAY = 1;
 inline constexpr int32_t DN2CPP_CTOR_VARARGS = 2;
+inline constexpr int32_t DN2CPP_MTHB_NAMED_TYPED_ONLY = 4;
 
 // A synthesized constructor differs only in its allocation's declaring type.
 struct Dn2CppMethodDelta

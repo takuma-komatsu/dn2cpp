@@ -78,5 +78,7 @@
     <Compile Include="ExactParameterIdentitySubset.cs" />
     <Compile Remove="RuntimeOwnedPropertiesSubset.cs" />
     <Compile Include="RuntimeOwnedPropertiesSubset.cs" />
+    <Compile Remove="RuntimeOwnedPrimitiveMethodsSubset.cs" />
+    <Compile Include="RuntimeOwnedPrimitiveMethodsSubset.cs" />
   </ItemGroup>
 </Project>
