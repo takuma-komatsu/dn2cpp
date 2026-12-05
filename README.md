@@ -1111,6 +1111,10 @@ optimization changed no results. All are on by default except
   flag, an unrecognized lookup is reported with that remedy. Unknown method or
   constructor lookups also warn without the flag: unreached library members can
   lack rows. Explicit roots keep those rows without making their bodies executable.
+  A concrete named property lookup on a runtime-owned type can retain that
+  property's row with its declared accessors. Property enumeration includes
+  those rows and the native catalog, not every property declared by CoreLib.
+  Accessor bodies still require the usual reflection invocation reachability.
 - **Reflection metadata storage** defaults to packed records. Types marked with
   `[NoCompressMetadata]` (including derived classes), or named by
   a surviving `typeof` in reachable IL, use native rows for their own reflection

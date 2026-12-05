@@ -1462,6 +1462,14 @@ struct Dn2CppDelegateMethodCatalog
 void dn2cpp_set_delegate_method_catalog(const Dn2CppDelegateMethodCatalog* rows, int32_t count);
 // Selected named rows leave runtime-owned reflection handles immutable.
 void dn2cpp_set_named_runtime_methods(const Dn2CppMetadataHandle<Dn2CppMethodInfo>* rows, int32_t count);
+// Selected PropertyDefs on immutable runtime-owned type-info handles.
+struct Dn2CppRuntimePropertyTable
+{
+    const Dn2CppTypeInfo* owner;
+    Dn2CppMetadataTable<Dn2CppPropInfo> props;
+    int32_t count;
+};
+void dn2cpp_set_runtime_property_tables(const Dn2CppRuntimePropertyTable* tables, int32_t count);
 // Exact retained CultureInfo getter; no general intrinsic-type metadata mutation.
 void dn2cpp_set_culture_compare_info_row(Dn2CppMetadataHandle<Dn2CppMethodInfo> method);
 void dn2cpp_set_task_private_row(int32_t slot, Dn2CppMetadataHandle<Dn2CppMethodInfo> method);

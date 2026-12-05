@@ -9654,6 +9654,47 @@ static Dn2CppPropRef* dn2cpp_make_propref(Dn2CppMetadataHandle<Dn2CppPropInfo> p
 static bool dn2cpp_props_sig_equal(Dn2CppMetadataHandle<Dn2CppPropInfo> a, Dn2CppMetadataHandle<Dn2CppPropInfo> b,
     const Dn2CppTypeInfo* reflected);
 
+static const Dn2CppRuntimePropertyTable* g_runtime_property_tables;
+static int32_t g_runtime_property_table_count;
+
+void dn2cpp_set_runtime_property_tables(const Dn2CppRuntimePropertyTable* tables, int32_t count)
+{
+    g_runtime_property_tables = tables;
+    g_runtime_property_table_count = count;
+}
+
+struct Dn2CppPropertyTables
+{
+    const Dn2CppTypeInfo* owner;
+    Dn2CppMetadataTable<Dn2CppPropInfo> own;
+    int32_t ownCount;
+    const Dn2CppRuntimePropertyTable* additional;
+
+    int32_t count() const { return ownCount + (additional == nullptr ? 0 : additional->count); }
+    Dn2CppMetadataHandle<Dn2CppPropInfo> at(int32_t index) const
+    {
+        if (index < ownCount)
+            return own[index];
+        const auto property = additional->props[index - ownCount];
+        // An existing native descriptor is already used by the runtime's
+        // property and method lookups. Keep it as their single identity.
+        for (int32_t i = 0; i < ownCount; ++i)
+            if (std::strcmp(own[i]->name, property->name) == 0
+                && dn2cpp_props_sig_equal(own[i], property, owner))
+                return {};
+        return property;
+    }
+};
+
+static Dn2CppPropertyTables dn2cpp_property_tables(const Dn2CppTypeInfo* type)
+{
+    const auto reflection = type->reflection();
+    for (int32_t i = 0; i < g_runtime_property_table_count; ++i)
+        if (g_runtime_property_tables[i].owner == type)
+            return { type, reflection.props, reflection.propCount, &g_runtime_property_tables[i] };
+    return { type, reflection.props, reflection.propCount, nullptr };
+}
+
 // Hide only matching names and signatures, preserving other indexer overloads
 // and same-name properties whose return types differ.
 static int32_t dn2cpp_collect_props(const Dn2CppTypeInfo* type, int32_t flags, Dn2CppObject** out)
@@ -9663,11 +9704,13 @@ static int32_t dn2cpp_collect_props(const Dn2CppTypeInfo* type, int32_t flags, D
     for (const Dn2CppTypeInfo* ti = type; ti != nullptr; ti = dn2cpp_reflection_base(ti))
     {
         dn2cpp_require_metadata(ti);
-        const auto reflection = ti->reflection();
+        const auto tables = dn2cpp_property_tables(ti);
         bool inherited = (ti != type);
-        for (int32_t i = 0; i < reflection.propCount; i++)
+        for (int32_t i = 0; i < tables.count(); i++)
         {
-            const auto p = reflection.props[i];
+            const auto p = tables.at(i);
+            if (p == nullptr)
+                continue;
             const auto row = p.operator->();
             if (!dn2cpp_member_matches(row->attrs, flags, inherited))
                 continue;
@@ -9802,11 +9845,13 @@ Dn2CppPropRef* dn2cpp_type_get_property_full(Dn2CppType* t, Dn2CppString* name, 
     for (const Dn2CppTypeInfo* ti = t->typeInfo; ti != nullptr; ti = dn2cpp_reflection_base(ti))
     {
         dn2cpp_require_metadata(ti);
-        const auto reflection = ti->reflection();
+        const auto tables = dn2cpp_property_tables(ti);
         bool inherited = (ti != t->typeInfo);
-        for (int32_t i = 0; i < reflection.propCount; i++)
+        for (int32_t i = 0; i < tables.count(); i++)
         {
-            const auto p = reflection.props[i];
+            const auto p = tables.at(i);
+            if (p == nullptr)
+                continue;
             const auto row = p.operator->();
             if (!dn2cpp_member_matches(row->attrs, bindingFlags, inherited)
                 || !dn2cpp_member_name_matches(row->name, name, bindingFlags, false))
@@ -10292,11 +10337,13 @@ static int32_t dn2cpp_collect_member_matches(const Dn2CppTypeInfo* type, Dn2CppS
         for (const Dn2CppTypeInfo* ti = type; ti != nullptr; ti = dn2cpp_reflection_base(ti))
         {
             dn2cpp_require_metadata(ti);
-            const auto reflection = ti->reflection();
+            const auto tables = dn2cpp_property_tables(ti);
             bool inherited = (ti != type);
-            for (int32_t i = 0; i < reflection.propCount; i++)
+            for (int32_t i = 0; i < tables.count(); i++)
             {
-                const auto p = reflection.props[i];
+                const auto p = tables.at(i);
+                if (p == nullptr)
+                    continue;
                 const auto row = p.operator->();
                 if (!dn2cpp_member_matches(row->attrs, flags, inherited))
                     continue;
@@ -10739,17 +10786,18 @@ Dn2CppObject* dn2cpp_type_get_member_same_metadata(Dn2CppType* t, Dn2CppObject* 
     {
         Dn2CppMetadataHandle<Dn2CppPropInfo> p = reinterpret_cast<Dn2CppPropRef*>(member)->prop;
         const auto memberRow = p.operator->();
-        const char* assembly = memberRow->declaringType != nullptr
-            ? memberRow->declaringType->reflection().assemblyName : nullptr;
+        const char* assembly = dn2cpp_ti_assembly_name(memberRow->declaringType);
         for (const Dn2CppTypeInfo* ti = t->typeInfo; ti != nullptr; ti = dn2cpp_reflection_base(ti))
         {
             dn2cpp_require_metadata(ti);
-            const auto reflection = ti->reflection();
-            for (int32_t i = 0; i < reflection.propCount; i++)
+            const auto tables = dn2cpp_property_tables(ti);
+            for (int32_t i = 0; i < tables.count(); i++)
             {
-                const auto pi = reflection.props[i];
+                const auto pi = tables.at(i);
+                if (pi == nullptr)
+                    continue;
                 if (pi == p || dn2cpp_same_metadata_def(
-                        pi->metadataToken, reflection.assemblyName, memberRow->metadataToken, assembly))
+                        pi->metadataToken, dn2cpp_ti_assembly_name(ti), memberRow->metadataToken, assembly))
                     return reinterpret_cast<Dn2CppObject*>(
                         dn2cpp_make_propref(pi, t->typeInfo));
             }
