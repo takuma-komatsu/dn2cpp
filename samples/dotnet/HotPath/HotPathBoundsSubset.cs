@@ -25,7 +25,8 @@ namespace HotPathBoundsSubset
     // The emitted unchecked kernels are checked for raw element access even when promoted.
     internal static class Program
     {
-        [HotPath(ForceInlining = true, SkipBoundsChecks = true)]
+        [ForceInlining]
+        [HotPath(SkipBoundsChecks = true)]
         private static long SumIntsUnchecked(int[] values) // ldelem.i4 (I4 rep)
         {
             long sum = 0;
@@ -179,7 +180,8 @@ namespace HotPathBoundsSubset
             Console.WriteLine("unchecked covariant reference stores end");
         }
 
-        [HotPath(ForceInlining = true, SkipBoundsChecks = true)]
+        [ForceInlining]
+        [HotPath(SkipBoundsChecks = true)]
         private static int SumSpanUnchecked(ReadOnlySpan<int> values) // ReadOnlySpan<int>.get_Item
         {
             int sum = 0;

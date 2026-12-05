@@ -2684,8 +2684,9 @@ one `(type, method)` tuple at a time in `GodotApi.BridgedBuiltinMethods`.
 
 `[Dn2Cpp.Runtime.HotPathAttribute]` requests per-instantiation bodies for generic
 methods. With the default options, bodies follow the ordinary translation-unit
-and header-inlining rules. `ForceInlining = true` requests the same header
-definition as `[Dn2Cpp.Runtime.ForceInlining]`. The CLR ignores both attributes.
+and header-inlining rules. To force inline expansion with unchecked indexing,
+apply both `[Dn2Cpp.Runtime.ForceInlining]` and `[HotPath(SkipBoundsChecks = true)]`.
+The CLR ignores both attributes.
 
 `CppEmitter.Emit` groups bodies with explicit per-file options so each source
 gets the matching CMake flags.

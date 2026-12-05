@@ -1136,13 +1136,13 @@ optimization changed no results. All are on by default except
 - **Native inlining.** For eligible methods of at most 128 IL bytes,
   `MethodImplOptions.AggressiveInlining` places the body in the shared C++
   header with the native compiler's force-inline qualifier when available.
-  Apply `[Dn2Cpp.Runtime.ForceInlining]` or `[HotPath(ForceInlining = true)]`
-  to bypass the size limit. Promoted methods that use `stackalloc` (IL
-  `localloc`) use ordinary C++ `inline` to preserve per-call stack allocation
-  lifetimes inside loops. The same applies to cycles of direct calls or
+  Apply `[Dn2Cpp.Runtime.ForceInlining]` to bypass the size limit.
+  Promoted methods that use `stackalloc` (IL `localloc`) use ordinary C++
+  `inline` to preserve per-call stack allocation lifetimes inside loops.
+  The same applies to cycles of direct calls or
   known method-address references among force-inline candidates.
   An explicit force-inline request conflicts with `NoInlining`, `FastMath`,
-  or the `Speed` optimization level. The CLR ignores both dn2cpp attributes.
+  or the `Speed` optimization level. The CLR ignores `[ForceInlining]`.
 - **Per-method optimization.** A bare `[HotPath]` specializes generic
   instantiations and uses the normal compilation flags and inlining rules.
   Use `[HotPath(OptimizationLevel = HotPathOptimizationLevel.Speed)]` to

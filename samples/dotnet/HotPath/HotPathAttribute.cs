@@ -17,7 +17,6 @@ namespace Dn2Cpp.Runtime
     internal sealed class HotPathAttribute : Attribute
     {
         public HotPathOptimizationLevel OptimizationLevel { get; set; }
-        public bool ForceInlining { get; set; }
 
         // Opt-in knob (see src/Dn2Cpp.Runtime/HotPath.cs): elide bounds checks
         // in the marked body; out-of-range becomes UB by the caller's contract.

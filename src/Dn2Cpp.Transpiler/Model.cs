@@ -605,9 +605,7 @@ internal sealed class MethodInfo
     private const byte HotPathFastMath = 8;
     private const byte HotPathNoAlias = 16;
     private const byte HotPathSpeedFlag = 32;
-    private const byte HotPathForceInlining = 64;
-    private const byte StandaloneForceInlining = 128;
-    private const byte ExplicitForceInlining = HotPathForceInlining | StandaloneForceInlining;
+    private const byte ExplicitForceInlining = 64;
     private byte HotPathBits => _hotPathBits ??= ComputeHotPathBits();
     private byte? _hotPathBits;
 
@@ -622,7 +620,7 @@ internal sealed class MethodInfo
             var ca = reader.GetCustomAttribute(cah);
             string? typeName = Compilation.AttributeTypeName(reader, ca);
             if (typeName == "Dn2Cpp.Runtime.ForceInliningAttribute")
-                bits |= StandaloneForceInlining;
+                bits |= ExplicitForceInlining;
             if (typeName != "Dn2Cpp.Runtime.HotPathAttribute")
                 continue;
             bits |= HotPathPresent;
@@ -638,8 +636,6 @@ internal sealed class MethodInfo
                         bits |= HotPathFastMath;
                     else if (na is { Name: "NoAlias", Value: true })
                         bits |= HotPathNoAlias;
-                    else if (na is { Name: "ForceInlining", Value: true })
-                        bits |= HotPathForceInlining;
                     else if (na.Name == "OptimizationLevel")
                     {
                         if (na.Value is not int level || level is not (0 or 1))
@@ -658,18 +654,12 @@ internal sealed class MethodInfo
         if ((bits & ExplicitForceInlining) != 0
             && (IsNoInlining || (bits & (HotPathSpeedFlag | HotPathFastMath)) != 0))
         {
-            string request = (bits & ExplicitForceInlining) switch
-            {
-                ExplicitForceInlining => "[ForceInlining] and HotPath.ForceInlining",
-                StandaloneForceInlining => "[ForceInlining]",
-                _ => "HotPath.ForceInlining",
-            };
             var conflicts = new List<string>();
             if (IsNoInlining) conflicts.Add("MethodImplOptions.NoInlining");
             if ((bits & HotPathSpeedFlag) != 0) conflicts.Add("HotPath.OptimizationLevel = Speed");
             if ((bits & HotPathFastMath) != 0) conflicts.Add("HotPath.FastMath = true");
             throw new MethodOptimizationException($"{DeclaringClass.FullName}.{Name}: "
-                + $"{request} cannot be combined with {string.Join(", ", conflicts)}");
+                + $"[ForceInlining] cannot be combined with {string.Join(", ", conflicts)}");
         }
         if ((bits & HotPathNoAlloc) != 0)
             Module.Owner.NoteNoAllocMethod(this);

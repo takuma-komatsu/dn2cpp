@@ -36,7 +36,8 @@ namespace HotPathInlineSubset
         private static int SumPrevious(int n) => Fibonacci(n - 1) + Fibonacci(n - 2);
 
         // The rejection invocation selects this otherwise unreachable method via link.xml.
-        [HotPath(ForceInlining = true, FastMath = true)]
+        [ForceInlining]
+        [HotPath(FastMath = true)]
         private static float ForceWithFastMath(float value) => value * value;
 
         internal static void __GateEntry()
