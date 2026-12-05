@@ -7,6 +7,13 @@ internal static class ReflectionManagedBodyContract
 {
     internal static bool IsName(string? owner, string name) =>
         owner == "System.Reflection.MemberInfo" && name == ".ctor"
+        || owner == "System.RuntimeType" && name == "IsAssignableFrom"
+        || owner == "System.Reflection.TypeInfo" && name is
+            "AsType" or "GetDeclaredMethod" or "GetDeclaredProperty" or "GetDeclaredField"
+            or "GetDeclaredEvent" or "GetDeclaredNestedType" or "get_DeclaredMethods"
+            or "get_DeclaredProperties" or "get_DeclaredMembers" or "get_DeclaredEvents"
+            or "get_DeclaredNestedTypes" or "get_ImplementedInterfaces" or "get_GenericTypeParameters"
+            or "IsAssignableFrom"
         || owner == "System.Reflection.MethodBase" && name == "GetMethodBody"
         || owner == "System.Reflection.Assembly" && name is ".ctor" or "get_IsCollectible"
         || owner == "System.Reflection.RuntimeAssembly" && name == "get_IsCollectible"
@@ -49,6 +56,8 @@ internal static class ReflectionManagedBodyContract
         string typeName = owner switch
         {
             "System.Type" => "Type",
+            "System.RuntimeType" => "RuntimeType",
+            "System.Reflection.TypeInfo" => "TypeInfo",
             "System.Reflection.MemberInfo" => "MemberInfo",
             "System.Reflection.MethodBase" => "MethodBase",
             "System.Reflection.Assembly" => "Assembly",
@@ -59,7 +68,7 @@ internal static class ReflectionManagedBodyContract
             _ => "RuntimeCustomAttributeData",
         };
         if (!type.GetDeclaringType().IsNil || type.GetGenericParameters().Count != 0
-            || !reader.StringComparer.Equals(type.Namespace, typePredicate ? "System" : "System.Reflection")
+            || !reader.StringComparer.Equals(type.Namespace, owner is "System.Type" or "System.RuntimeType" ? "System" : "System.Reflection")
             || !reader.StringComparer.Equals(type.Name, typeName) || !reader.StringComparer.Equals(method.Name, name)
             || method.GetGenericParameters().Count != 0 || method.RelativeVirtualAddress == 0
             || method.ImplAttributes != MethodImplAttributes.IL)
@@ -67,6 +76,18 @@ internal static class ReflectionManagedBodyContract
         var signature = reader.GetBlobReader(method.Signature);
         const MethodAttributes newVirtual = MethodAttributes.Public | MethodAttributes.Virtual
             | MethodAttributes.NewSlot | MethodAttributes.HideBySig;
+        // TypeInfo declares concrete virtual APIs forwarding to Type. Runtime Type
+        // objects have no managed vtable: dispatch to the CoreLib body on those
+        // receivers, but retain normal override dispatch for managed subclasses.
+        if (owner is "System.Reflection.TypeInfo" or "System.RuntimeType")
+        {
+            if (name == "IsAssignableFrom")
+                return method.Attributes == (owner == "System.RuntimeType" ? newVirtual & ~MethodAttributes.NewSlot : newVirtual)
+                    && signature.RemainingBytes >= 5 && signature.ReadByte() == 0x20 && signature.ReadByte() == 1
+                    && signature.ReadByte() == (byte)SignatureTypeCode.Boolean
+                    && ReadClass(reader, ref signature, "System.Reflection", "TypeInfo") && signature.RemainingBytes == 0;
+            return method.Attributes == (newVirtual | (name.StartsWith("get_", StringComparison.Ordinal) ? MethodAttributes.SpecialName : 0));
+        }
         if (name == "GetMethodBody")
             return method.Attributes == newVirtual && signature.RemainingBytes >= 4
                 && signature.ReadByte() == 0x20 && signature.ReadByte() == 0

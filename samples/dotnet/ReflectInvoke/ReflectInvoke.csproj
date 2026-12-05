@@ -72,5 +72,7 @@
     <Compile Include="RuntimeHeldInterfacesSubset.cs" />
     <Compile Remove="ReturnParameterAttributesSubset.cs" />
     <Compile Include="ReturnParameterAttributesSubset.cs" />
+    <Compile Remove="TypeInfoDispatchSubset.cs" />
+    <Compile Include="TypeInfoDispatchSubset.cs" />
   </ItemGroup>
 </Project>

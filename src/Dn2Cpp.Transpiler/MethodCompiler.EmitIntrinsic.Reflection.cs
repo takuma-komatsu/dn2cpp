@@ -100,13 +100,13 @@ internal sealed partial class MethodCompiler
     private string ReflectionManagedVirtualCall(MethodInfo method, IReadOnlyList<string> args)
     {
         string receiver = args[0];
-        string result = CppTypes.Of(method.Signature.ReturnType);
-        string receiverType = ReceiverCppType(method.DeclaringClass);
+        string pointer = FnPtrType(method, ReceiverCppType(method.DeclaringClass));
         var fallback = Comp.ReflectionManagedVirtualFallback(method);
-        string direct = fallback == method ? DirectCall(method, args)
-            : DirectCall(fallback, new[] { $"({ReceiverCppType(fallback.DeclaringClass)}){receiver}" });
+        var nativeArgs = args.ToList();
+        nativeArgs[0] = $"({ReceiverCppType(fallback.DeclaringClass)}){receiver}";
+        string direct = DirectCall(fallback, nativeArgs);
         return $"(((Dn2CppObject*){receiver})->type->vtable == nullptr ? {direct} : "
-            + $"(({result} (*)({receiverType}))((Dn2CppObject*){receiver})->type->vtable[{method.VtableSlot}])({receiver}))";
+            + $"(({pointer})((Dn2CppObject*){receiver})->type->vtable[{method.VtableSlot}])({string.Join(", ", args)}))";
     }
 
     private void EmitTypeAttributeFlags(MethodInfo method)
