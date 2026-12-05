@@ -74,5 +74,7 @@
     <Compile Include="ReturnParameterAttributesSubset.cs" />
     <Compile Remove="TypeInfoDispatchSubset.cs" />
     <Compile Include="TypeInfoDispatchSubset.cs" />
+    <Compile Remove="ExactParameterIdentitySubset.cs" />
+    <Compile Include="ExactParameterIdentitySubset.cs" />
   </ItemGroup>
 </Project>

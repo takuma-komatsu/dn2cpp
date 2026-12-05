@@ -4279,7 +4279,8 @@ internal sealed partial class CppEmitter
                             MetadataValue.Signed(pass.Kind), MetadataValue.Ref(pass.Type),
                             MetadataValue.Ref(defaultValue),
                             MetadataValue.Ref(symbolic ? "nullptr" : _e.ReflectionBindingPointee(ps[i], _emittedEnums)),
-                            MetadataValue.Ref(_e.EmitReflectionSignature(_sb, m, i)),
+                            MetadataValue.Ref(_e.EmitReflectionSignature(_sb, m, i,
+                                keepUnavailableName: !symbolic && ptInfo == UnresolvedReflectionType)),
                         }));
                     }
                     // Intern byte-identical parameter tables across the whole

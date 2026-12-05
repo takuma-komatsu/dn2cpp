@@ -441,6 +441,7 @@ namespace ReflectInvoke
             return;
         ReflectIntrinsicSizeOfSubset.Program.RunSelectedMembers();
         TypeInfoDispatchSubset.Run();
+        ExactParameterIdentitySubset.Run();
         }
     }
 }
