@@ -618,10 +618,10 @@ internal sealed partial class MethodCompiler
         return (false, false);
     }
 
-    private static string FnPtrType(MethodInfo callee)
+    private static string FnPtrType(MethodInfo callee, string? receiverType = null)
     {
         string retC = callee.Signature.ReturnType.IsVoid ? "void" : CppTypes.Of(callee.Signature.ReturnType);
-        var paramCs = new List<string> { callee.DeclaringClass.CppStructName + "*" };
+        var paramCs = new List<string> { receiverType ?? callee.DeclaringClass.CppStructName + "*" };
         paramCs.AddRange(callee.Signature.ParameterTypes.Select(CppTypes.Of));
         return $"{retC} (*)({string.Join(", ", paramCs)})";
     }
