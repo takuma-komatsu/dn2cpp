@@ -443,6 +443,7 @@ namespace ReflectInvoke
         TypeInfoDispatchSubset.Run();
         ExactParameterIdentitySubset.Run();
         RuntimeOwnedPropertiesSubset.Run();
+        RuntimeOwnedPrimitiveMethodsSubset.Run();
         }
     }
 }

@@ -4914,7 +4914,11 @@ static void dn2cpp_meta_lookup(const Dn2CppTypeInfo* queried, Dn2CppString* name
     for (int32_t i = 0; i < g_named_runtime_method_count; i++)
     {
         const auto method = g_named_runtime_methods[i];
-        if (dn2cpp_member_name_matches(method->name, name, bindingFlags, false))
+        const auto row = method.operator->();
+        // The exact selected overload does not establish that a name-only
+        // search of this runtime-owned overload family is unique.
+        if ((paramTypes != nullptr || (row->constructorBinding & DN2CPP_MTHB_NAMED_TYPED_ONLY) == 0)
+            && dn2cpp_member_name_matches(row->name, name, bindingFlags, false))
             namedTypeMethods.push_back(method);
     }
     const auto dateOnly = g_dateonly_deconstruct_row;

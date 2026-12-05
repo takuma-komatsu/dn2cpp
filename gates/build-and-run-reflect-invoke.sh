@@ -2303,6 +2303,11 @@ bash gates/fixtures/reflection-gate-inputs.sh "${DN2CPP_PYTHON:-}"
 DN2CPP_STRICT_COMPLETION=1 DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|strict-completion" \
     corelib_diff_gate ReflectInvoke --no-ildiet --link-xml samples/dotnet/ReflectInvoke/link.xml System.ComponentModel.TypeConverter System.Linq System.Threading.Tasks.Parallel \
         --reflection-metadata 'ReflectInvoke.ReturnParameterAttributesSubset+PackedReturnRows`1=packed'
+# The default driver's existing CLR comparison checks parity; pin the new
+# witness so a skipped tail cannot make both outputs look successful.
+gate_output byte-witness "$_CG_OUT/gate.native.stdout" --count 1 --policy crlf \
+    'runtime Int16.CompareTo(Int16): 4' 'runtime Byte.Parse(String): 42' \
+    'runtime IntPtr.ToInt64(): -17' 'runtime Byte.Parse by name: no unique overload'
 for axis in native dotnet; do
     if [ "$axis" = native ]; then
         gate_capture_ok "$_CG_OUT/private-accessors-before.$axis" run_bounded "$_CG_OUT/ReflectInvoke$EXE_EXT" before-inherited-private-accessors
