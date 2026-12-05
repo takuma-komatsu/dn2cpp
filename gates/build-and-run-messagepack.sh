@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
-# The real MessagePack-CSharp 3.1.8 NuGet package and its source generator:
+# The real MessagePack-CSharp 4.0.0 NuGet packages and source generator:
 # indexed and map-keyed objects, ignored members and serialization constructors,
-# collection formatters, interface unions, a local composite resolver with a custom
+# collection formatters, interface unions, a composite factory with a custom
 # formatter, direct reader/writer use, ReadOnlySequence input and Lz4BlockArray
 # compression, exact-diffed against real .NET.
 #
-# The generated resolver and formatters land in the driver assembly. Their IL is part
+# The generated factory and formatters land in the driver assembly. Their IL is part
 # of the subject and the machinery-symbol assertion proves it reached the native tree.
 source "$(dirname "$0")/_common.sh"
 
 project=MessagePackSample
+project_file="samples/dotnet/$project/$project.csproj"
 out="artifacts/messagepack"
 measure="artifacts/messagepack-measure"
 DLLS_EXPECTED=gates/expected/messagepack-dlls.sha256
+LZ4_EXPECTED=gates/expected/messagepack-lz4-pin.txt
 MARKERS_EXPECTED=gates/expected/messagepack-markers.txt
 
 echo "== 1/7 Locating the real pinned CoreLib =="
@@ -21,17 +23,26 @@ echo "corelib: $corelib"
 
 echo "== 2/7 Building the driver against the real NuGet MessagePack-CSharp =="
 nuget_packages="$(nuget_global_packages_root)"
-if { [ ! -d "$nuget_packages/messagepack/3.1.8" ] \
-        || [ ! -d "$nuget_packages/messagepack.annotations/3.1.8" ] \
-        || [ ! -d "$nuget_packages/messagepackanalyzer/3.1.8" ] \
-        || [ ! -d "$nuget_packages/microsoft.net.stringtools/17.11.4" ]; } \
-    && ! curl -fsI --max-time 15 https://api.nuget.org/v3/index.json >/dev/null 2>&1; then
-    gate_skip "MessagePack-CSharp 3.1.8 and its pinned dependencies are not all in the NuGet cache and nuget.org is unreachable"
-fi
-build_gate_proj "samples/dotnet/$project/$project.csproj"
+packages=(messagepack/4.0.0 messagepack.lz4/4.0.0 serializerfoundation/1.4.2
+    nativecompressions.lz4{,.core,.runtime}/1.3.4
+    nativecompressions.lz4.runtime.{android-arm,android-arm64,android-x64,ios-arm64,ios-x64}/1.3.4
+    nativecompressions.lz4.runtime.{linux,linux-musl,maccatalyst,osx,win}-{arm64,x64}/1.3.4)
+for package in "${packages[@]}"; do
+    [ -d "$nuget_packages/$package" ] && continue
+    curl -fsI --max-time 15 https://api.nuget.org/v3/index.json >/dev/null 2>&1 \
+        || gate_skip "$package is missing from the NuGet cache and nuget.org is unreachable"
+    break
+done
+build_gate_proj "$project_file"
 app="samples/dotnet/$project/bin/$CONFIG/$TFM/$project.dll"
 appbin="samples/dotnet/$project/bin/$CONFIG/$TFM"
 [ -f "$app" ] || { echo "FAIL: not built: $app" >&2; exit 1; }
+rid=$(dotnet msbuild "$project_file" -nologo -getProperty:NETCoreSdkPortableRuntimeIdentifier)
+rid=${rid%$'\r'}
+lz4="$appbin/runtimes/$rid/native/$(lib_name lz4)"
+lz4_sha=$(pin_field "$LZ4_EXPECTED" "$rid")
+[ "$(file_hash "$lz4")" = "$lz4_sha" ] \
+    || { echo "FAIL: $lz4 does not match the $rid pin in $LZ4_EXPECTED" >&2; exit 1; }
 
 package_refs=()
 package_dlls=()
@@ -54,15 +65,16 @@ echo "OK: ${#package_dlls[@]} pinned assemblies verified against $DLLS_EXPECTED"
 
 echo "== 3/7 Transpiling the real package =="
 prepare_cli
-refs=(-r "$corelib" "${package_refs[@]}")
+args=(-r "$corelib" "${package_refs[@]}" --auto-ref --direct-pinvoke lz4 --max-heap-mb 1024)
 rm -rf "$out"
 ( export DN2CPP_MAX_INSTANTIATIONS=30000
-  invoke_cli "$app" "${refs[@]}" --auto-ref --max-heap-mb 1024 -o "$out" )
+  invoke_cli "$app" "${args[@]}" -o "$out" )
+native_path "$PWD/$lz4" > "$out/native-assets.txt"
 echo "OK (bounded: <=30,000 instantiations, <=1,024 MB heap)"
 
 if gate_cache_check "$out" \
-        "messagepack|cli:$(_gate_cli_hash)|corelib=$corelib" \
-        "$app" "$DLLS_EXPECTED" "${package_dlls[@]}" "$MARKERS_EXPECTED" \
+        "messagepack|cli:$(_gate_cli_hash)|corelib=$corelib|--direct-pinvoke lz4" \
+        "$app" "$DLLS_EXPECTED" "${package_dlls[@]}" "$MARKERS_EXPECTED" "$LZ4_EXPECTED" "$lz4" \
         "${app%.dll}.runtimeconfig.json" "${app%.dll}.deps.json"; then
     gate_cache_hit_msg
     exit 0
@@ -71,8 +83,7 @@ fi
 echo "== 4/7 ASSERT: ZERO gaps, ZERO cuts =="
 rm -rf "$measure"
 ( export DN2CPP_MAX_INSTANTIATIONS=30000
-  invoke_cli "$app" "${refs[@]}" --auto-ref --max-heap-mb 1024 \
-      --measure -o "$measure" >/dev/null 2>&1 ) || true
+  invoke_cli "$app" "${args[@]}" --measure -o "$measure" >/dev/null )
 [ -f "$measure/s0-gaps.tsv" ] \
     || { echo "FAIL: --measure produced no gap report ($measure/s0-gaps.tsv)" >&2; exit 1; }
 gaps=$(wc -l < "$measure/s0-gaps.tsv" | tr -d ' ')
@@ -90,9 +101,14 @@ while IFS= read -r sym; do
         || { echo "FAIL: generated tree lacks $sym" >&2; exit 1; }
 done < "$MARKERS_EXPECTED"
 echo "OK ($(grep -c . "$MARKERS_EXPECTED") machinery symbols present)"
+gate_output witness "$out/pinvoke-symbols.txt" --count any --policy crlf \
+    $'lz4\tLZ4_compress_default' $'lz4\tLZ4_decompress_safe'
 
 echo "== 6/7 Compiling C++ =="
 compile_console "$out" "$project"
+generation=$(cat "$out/.native-generation-current.txt")
+[ -f "$out/.dn2cpp-native/$generation/$(basename "$lz4")" ] \
+    || { echo "FAIL: the native binary's LZ4 library was not staged" >&2; exit 1; }
 
 echo "== 7/7 Running (exact diff vs real .NET) =="
 gate_run_logs_init messagepack MessagePack
@@ -130,4 +146,4 @@ if [ "$assertions_failed" -ne 0 ]; then
 fi
 echo "stderr: empty on both sides"
 gate_cache_commit
-echo "OK — the real MessagePack-CSharp 3.1.8 ran byte-identically to real .NET."
+echo "OK — the real MessagePack-CSharp 4.0.0 ran byte-identically to real .NET."

@@ -10,9 +10,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- The real package carries the source generator. Its generated resolver and
-         formatters are part of the driver assembly that dn2cpp transpiles. -->
-    <PackageReference Include="MessagePack" Version="3.1.8" />
+    <!-- The source-generated formatters are part of the driver assembly that dn2cpp transpiles. -->
+    <PackageReference Include="MessagePack" Version="4.0.0" />
+    <PackageReference Include="MessagePack.LZ4" Version="4.0.0" />
   </ItemGroup>
 
 </Project>

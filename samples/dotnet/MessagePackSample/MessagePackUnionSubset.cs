@@ -4,8 +4,9 @@ using MessagePack;
 
 namespace MessagePackUnionSubset;
 
-[Union(3, typeof(Circle))]
-[Union(7, typeof(Rectangle))]
+[MessagePackObject]
+[UnionTag<Circle>(3)]
+[UnionTag<Rectangle>(7)]
 public interface IShape
 {
     string Describe();

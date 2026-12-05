@@ -1,7 +1,6 @@
 using System.Globalization;
 using MessagePack;
-using MessagePack.Formatters;
-using MessagePack.Resolvers;
+using MessagePackResolverSubset;
 
 namespace MessagePackSample;
 
@@ -12,14 +11,9 @@ internal static class Program
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
 
-        IFormatterResolver resolver = CompositeResolver.Create(
-            new IMessagePackFormatter[] { new MessagePackResolverSubset.WrappedIntFormatter() },
-            new IFormatterResolver[]
-            {
-                global::MessagePack.GeneratedMessagePackResolver.Instance,
-                BuiltinResolver.Instance,
-            });
-        MessagePackSerializerOptions options = MessagePackSerializerOptions.Standard.WithResolver(resolver);
+        var factory = MessagePackFormatterFactory.Combine(
+            new WrappedIntFormatterFactory(), MessagePackFormatterFactory.DefaultAot);
+        var options = new MessagePackSerializerOptions(factory);
 
         MessagePackObjectSubset.Program.__GateEntry(options);
         MessagePackCollectionsSubset.Program.__GateEntry(options);
