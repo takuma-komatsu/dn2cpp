@@ -76,5 +76,7 @@
     <Compile Include="TypeInfoDispatchSubset.cs" />
     <Compile Remove="ExactParameterIdentitySubset.cs" />
     <Compile Include="ExactParameterIdentitySubset.cs" />
+    <Compile Remove="RuntimeOwnedPropertiesSubset.cs" />
+    <Compile Include="RuntimeOwnedPropertiesSubset.cs" />
   </ItemGroup>
 </Project>

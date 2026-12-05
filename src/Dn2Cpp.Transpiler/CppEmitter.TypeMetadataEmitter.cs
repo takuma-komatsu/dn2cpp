@@ -1405,6 +1405,14 @@ internal sealed partial class CppEmitter
                 foreach (var parameter in method.Signature.ParameterTypes)
                     NoteReflectedType(parameter);
             }
+            foreach (var (owner, properties) in _c.NamedIntrinsicProperties)
+                if (_c.KeepsReflectionMetadata(owner))
+                    foreach (var method in properties.Values.SelectMany(methods => methods).Distinct())
+                    {
+                        NoteReflectedType(method.Signature.ReturnType);
+                        foreach (var parameter in method.Signature.ParameterTypes)
+                            NoteReflectedType(parameter);
+                    }
             // EmitReferencedIntrinsicTypeInfos' generic-argument vectors: those rows are
             // outside the emit set, so the walk above never reaches them.
             foreach (var cls in _e._referencedIntrinsicTis)
@@ -1522,16 +1530,21 @@ internal sealed partial class CppEmitter
             }
             foreach (var c in _e._referencedIntrinsicTis)
             {
-                var helperRows = ReferencedIntrinsicHelperRows(c).Where(RendersSelectedRow).ToList();
+                var properties = _c.NamedIntrinsicProperties.GetValueOrDefault(c);
+                var helperRows = ReferencedIntrinsicHelperRows(c);
+                if (properties is not null)
+                    helperRows = helperRows.Concat(SelectedPropertyAccessors(properties)).Distinct();
+                var rows = helperRows.Where(RendersSelectedRow).ToList();
                 // Each closed owner with callable rows needs its own registered table extent.
-                if (helperRows.Count != 0)
+                if (rows.Count != 0)
                     _e.BeginMetadataBlock(_c.UsesNativeReflectionMetadata(c));
-                var helperMethods = helperRows.Where(m => !IsRuntimeConstructor(m) && !IsRuntimeInitializer(m)).ToList();
-                var helperCtors = helperRows.Where(m => IsRuntimeConstructor(m) || IsRuntimeInitializer(m)).ToList();
+                var helperMethods = rows.Where(m => !IsRuntimeConstructor(m) && !IsRuntimeInitializer(m)).ToList();
+                var helperCtors = rows.Where(m => IsRuntimeConstructor(m) || IsRuntimeInitializer(m)).ToList();
                 var helperTable = BuildMemberTable(c, helperMethods,
                     c.FullName == "System.Runtime.CompilerServices.DefaultInterpolatedStringHandler" ? "interpolationhelpertab"
                     : CoreIntrinsics.IsTaskCompletionSourceOwner(c) ? "tcstransfertab" : "methtab");
                 var helperConstructors = BuildMemberTable(c, helperCtors, "ctortab");
+                var helperProperties = properties is null ? null : BuildPropTable(c, helperMethods, selected: properties);
                 bool hasListedPublicDefault = false;
                 bool hasListedNonPublicDefault = false;
                 foreach (var m in helperCtors)
@@ -1544,7 +1557,7 @@ internal sealed partial class CppEmitter
                     else
                         hasListedNonPublicDefault = true;
                 }
-                if (helperRows.Count != 0)
+                if (rows.Count != 0)
                     _e.EndMetadataBlock(_sb);
                 bool isTask = _c.GenericDefFullName(c) == "System.Threading.Tasks.Task";
                 string interfaces = "nullptr";
@@ -1676,6 +1689,7 @@ internal sealed partial class CppEmitter
                     GenericDef = genericDef, GenericArgs = genericArgs, GenericArgCount = genericCount,
                     Methods = helperTable?.Expr ?? "nullptr", MethodCount = helperTable?.Count ?? 0,
                     Ctors = helperConstructors?.Expr ?? "nullptr", CtorCount = helperConstructors?.Count ?? 0,
+                    Props = helperProperties?.Expr ?? "nullptr", PropCount = helperProperties?.Count ?? 0,
                     IlAttrs = unchecked((uint)attrs), MetadataToken = token,
                     AssemblyName = string.IsNullOrEmpty(c.Module.AssemblyName) ? null : c.Module.AssemblyName,
                     Activation = (CoreIntrinsics.IsGen2GcCallbackType(c) ? AllocationUnsupported
@@ -2141,6 +2155,7 @@ internal sealed partial class CppEmitter
             EmitAdditionalTaskPrivateRows();
             EmitTaskSchedulerRows();
             EmitRuntimeObjectDefinitions();
+            EmitNamedRuntimePropertyRows();
             _e.EmitArrayTypeInfos(_o, _emittedEnums);
             _e.EmitMdArrayItfMap(_sb);
             _e.EmitArrayNongenericItfRows(_sb);
@@ -2518,6 +2533,40 @@ internal sealed partial class CppEmitter
             }
         }
 
+        private IEnumerable<MethodInfo> SelectedPropertyAccessors(
+            Dictionary<PropertyDefinitionHandle, List<MethodInfo>>? properties) =>
+            properties is null ? Enumerable.Empty<MethodInfo>() : properties.Values.SelectMany(methods => methods)
+                .Where(IsRetainedMember).OrderBy(m => System.Reflection.Metadata.Ecma335.MetadataTokens.GetRowNumber(m.Handle));
+
+        private void EmitNamedRuntimePropertyRows()
+        {
+            var tables = new List<string>();
+            foreach (var (owner, properties) in _c.NamedIntrinsicProperties.OrderBy(p => p.Key.CppName, StringComparer.Ordinal))
+            {
+                // A generated closed intrinsic handle already has its own tables.
+                if (!CoreIntrinsics.RuntimeOwnsTypeInfo(owner))
+                    continue;
+                var accessors = SelectedPropertyAccessors(properties).Where(RendersSelectedRow).Distinct().ToList();
+                if (accessors.Count == 0)
+                    continue;
+                _e.BeginMetadataBlock(_c.UsesNativeReflectionMetadata(owner));
+                BuildMemberTable(owner, accessors.Where(m => !_memberAddr.ContainsKey(m)).ToList(), "runtimepropaccessors");
+                var table = BuildPropTable(owner, accessors, "runtimeprops", properties);
+                _e.EndMetadataBlock(_sb);
+                if (table is not { } props)
+                    continue;
+                tables.Add($"{{ {_e.TypeInfoRef(owner, "runtime property table owner")}, {props.Expr}, {props.Count} }}");
+                foreach (var accessor in accessors)
+                    if (_memberAddr.TryGetValue(accessor, out var row))
+                        _e._namedRuntimeMethodRows.TryAdd(row, accessor);
+            }
+            if (tables.Count == 0)
+                return;
+            const string symbol = "named_runtime_properties";
+            _sb.AppendLine($"static const Dn2CppRuntimePropertyTable {symbol}[] = {{ {string.Join(", ", tables)} }};");
+            _e._namedRuntimePropertyTables = (symbol, tables.Count);
+        }
+
         private bool IsRuntimeOwnedSelectedRow(MethodInfo method) =>
             CoreIntrinsics.RuntimeOwnsTypeInfo(method.DeclaringClass)
             && !_e._referencedIntrinsicTis.Contains(method.DeclaringClass) && IsRetainedMember(method);
@@ -2594,6 +2643,10 @@ internal sealed partial class CppEmitter
                         if (target.DeclaringClass == cls && !methods.Contains(target))
                             methods.Add(target);
                 }
+                if (_c.NamedIntrinsicProperties.TryGetValue(cls, out var properties))
+                    // A closed intrinsic handle's ordinary table already owns these
+                    // accessors; Delegate.Method can read the same handles there.
+                    methods.RemoveAll(m => _memberAddr.ContainsKey(m) && properties.Values.Any(p => p.Contains(m)));
                 methods = methods.Where(_e.HasReflectableMethodArguments)
                     .OrderBy(m => m.CppName, System.StringComparer.Ordinal).ToList();
                 if (BuildMemberTable(cls, methods, "delegatetab") is { } table)
@@ -4585,7 +4638,8 @@ internal sealed partial class CppEmitter
 
         // Accessors refer to retained method-table descriptions; unreachable
         // bodies remain uncallable. Row conditions mirror NoteReflectedMemberTypes.
-        private (string Expr, int Count)? BuildPropTable(ClassInfo cls, List<MethodInfo> methods, string prefix = "proptab")
+        private (string Expr, int Count)? BuildPropTable(ClassInfo cls, List<MethodInfo> methods, string prefix = "proptab",
+            Dictionary<PropertyDefinitionHandle, List<MethodInfo>>? selected = null)
         {
             var byHandle = new Dictionary<MethodDefinitionHandle, MethodInfo>();
             foreach (var m in methods)
@@ -4597,6 +4651,8 @@ internal sealed partial class CppEmitter
                 var td = reader.GetTypeDefinition(cls.Handle);
                 foreach (var ph in td.GetProperties())
                 {
+                    if (selected is not null && !selected.ContainsKey(ph))
+                        continue;
                     var pd = reader.GetPropertyDefinition(ph);
                     var acc = pd.GetAccessors();
                     MethodInfo? getter = null, setter = null;
@@ -4611,6 +4667,9 @@ internal sealed partial class CppEmitter
                     string propType = _e.MemberTypeInfoExpr(psig.ReturnType, _emittedEnums);
                     string getterExpr = getter is not null && _memberAddr.TryGetValue(getter, out var ga) ? ga : "nullptr";
                     string setterExpr = setter is not null && _memberAddr.TryGetValue(setter, out var sa) ? sa : "nullptr";
+                    if (selected is not null && (!acc.Getter.IsNil && getterExpr == "nullptr"
+                        || !acc.Setter.IsNil && setterExpr == "nullptr"))
+                        continue;
                     int attrs = PropertyAccessorAttrs(reader, acc.Getter, acc.Setter);
                     (string Expr, int Count) pca = ("nullptr", 0);
                     if (_c.KeepsTypeAttributeMetadata(cls) && !_e.IsOpaque(cls))
@@ -4736,10 +4795,16 @@ internal sealed partial class CppEmitter
                 if (BuildMemberTable(cls, activationCtors, "ctortab") is { } table)
                     _ctorTabs[cls] = table;
                 NoteListedCtors(cls, activationCtors);
-                var valueMethods = cls.Methods.Where(m => !IsRuntimeConstructor(m) && !IsRuntimeInitializer(m)
-                    && IsRetainedOpaqueMemberRow(m) && RendersSelectedRow(m)).ToList();
+                var properties = _c.NamedIntrinsicProperties.GetValueOrDefault(cls);
+                var methodsWithRows = cls.Methods.Where(m => !IsRuntimeConstructor(m) && !IsRuntimeInitializer(m)
+                    && IsRetainedOpaqueMemberRow(m));
+                if (properties is not null)
+                    methodsWithRows = methodsWithRows.Concat(SelectedPropertyAccessors(properties)).Distinct();
+                var valueMethods = methodsWithRows.Where(RendersSelectedRow).ToList();
                 if (BuildMemberTable(cls, valueMethods, "methtab") is { } values)
                     _methodTabs[cls] = values;
+                if (properties is not null && BuildPropTable(cls, valueMethods, selected: properties) is { } opaqueProps)
+                    _propTabs[cls] = opaqueProps;
                 return;
             }
             // Dedupe by CppName: a class can list the same method twice (e.g. an

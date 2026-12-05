@@ -3251,6 +3251,8 @@ internal sealed partial class CppEmitter
             sb.AppendLine("    };");
             sb.AppendLine($"    dn2cpp_set_named_runtime_methods(namedRuntimeMethods, {_namedRuntimeMethodRows.Count});");
         }
+        if (_namedRuntimePropertyTables is { } properties)
+            sb.AppendLine($"    dn2cpp_set_runtime_property_tables({properties.Sym}, {properties.Count});");
         if (_objectVirtualInheritance is { } objectVirtuals)
             sb.AppendLine($"    dn2cpp_set_object_virtual_inheritance({objectVirtuals.Sym}, {objectVirtuals.Count});");
         // The shared reference-element SZArray fallback table goes in before any managed
@@ -4104,6 +4106,7 @@ internal sealed partial class CppEmitter
     private readonly List<string> _runtimeObjectMetadata = new();
     private (string Methods, string Props, int PropertyCount)? _schedulerIdentityMetadata;
     private readonly List<(string Assembly, string Getter, string Property)> _assemblyCollectibilityMetadata = new();
+    private (string Sym, int Count)? _namedRuntimePropertyTables;
     private string? _cultureNameValidatorRow;
     private string? _stringRawByteReferenceRow;
     private string? _stringNullTerminatedLengthRow;

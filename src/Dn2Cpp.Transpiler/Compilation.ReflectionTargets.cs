@@ -461,6 +461,54 @@ internal sealed partial class Compilation
     /// <summary>Methods a lookup selects by name.</summary>
     private readonly HashSet<MethodInfo> _reflectionNamedSelections = new();
 
+    private readonly Dictionary<ClassInfo, Dictionary<PropertyDefinitionHandle, List<MethodInfo>>> _namedIntrinsicProperties = new();
+    internal IReadOnlyDictionary<ClassInfo, Dictionary<PropertyDefinitionHandle, List<MethodInfo>>> NamedIntrinsicProperties =>
+        _namedIntrinsicProperties;
+
+    // A selected PropertyDef describes both declared accessors. Listing an
+    // accessor does not make its body reachable; the invocation site does.
+    private void NoteNamedIntrinsicProperty(REntity property)
+    {
+        if (property.Owner is not { } owner || owner.IsInterface || _reflectionMetadataViews.Contains(owner)
+            || owner.IntrinsicCppName is null && !CoreIntrinsics.RuntimeOwnsTypeInfo(owner)
+            || ContainsCanonPlaceholder(owner) || ContainsGenericVar(owner))
+            return;
+        var handle = (PropertyDefinitionHandle)property.Member;
+        if (_namedIntrinsicProperties.TryGetValue(owner, out var properties) && properties.ContainsKey(handle))
+            return;
+        var reader = owner.Module.Reader;
+        var accessors = reader.GetPropertyDefinition(handle).GetAccessors();
+        var getter = ResolveAccessor(accessors.Getter);
+        var setter = ResolveAccessor(accessors.Setter);
+        if (getter is null && setter is null || getter is null && !accessors.Getter.IsNil
+            || setter is null && !accessors.Setter.IsNil)
+            return;
+        var methods = new List<MethodInfo>(2);
+        if (getter is not null) methods.Add(getter);
+        if (setter is not null) methods.Add(setter);
+        foreach (var method in methods)
+        {
+            ListReflectionRow(method);
+            _reflectionNamedSelections.Add(method);
+        }
+        if (properties is null)
+            _namedIntrinsicProperties.Add(owner, properties = new());
+        properties.Add(handle, methods);
+        NoteReflectionMetadataOwner(owner);
+
+        MethodInfo? ResolveAccessor(MethodDefinitionHandle accessor)
+        {
+            if (accessor.IsNil)
+                return null;
+            if (IsMethodShell(owner) && !owner.MethodByTemplate.ContainsKey(accessor))
+            {
+                var definition = reader.GetMethodDefinition(accessor);
+                AddShellMethod(owner, accessor, definition, reader.GetString(definition.Name));
+            }
+            return MethodOf(owner, accessor);
+        }
+    }
+
     private void ListReflectionRow(MethodInfo m)
     {
         if (_reflectionListedRows.Add(m))
@@ -528,13 +576,17 @@ internal sealed partial class Compilation
                     foreach (int flags in flagSet)
                         foreach (string? name in (IEnumerable<string?>?)names ?? new string?[] { null })
                             SelectNestedTypes(module, e.Definition, name, flags, false, true);
+        bool namedProperty = api.Op == ReflectionOp.GetProperty && names is not null;
+        var indexTypes = namedProperty && api.Types >= 0 ? Operand(app, site, api.Types) : null;
+        var returns = namedProperty && api.ReturnType >= 0 ? Operand(app, site, api.ReturnType) : null;
         foreach (var cls in ClassesOf(owners))
             foreach (int flags in flagSet)
                 if (names is null)
                     NoteListedRows(SelectMembers(cls, kind, null, flags, null, -1));
                 else
                     foreach (string name in names)
-                        NoteListedRows(SelectMembers(cls, kind, name, flags, null, -1, api.Op == ReflectionOp.GetMember));
+                        NoteListedRows(SelectMembers(cls, kind, name, flags, indexTypes, -1, api.Op == ReflectionOp.GetMember, returns),
+                            namedProperty);
     }
 
     /// <summary>An assembly listing returns each generic definition's handle as typeof(G&lt;&gt;)
@@ -552,7 +604,7 @@ internal sealed partial class Compilation
     /// <summary>Keeps the rows a lookup or enumeration selects. A row's declaring class is
     /// emitted in full: an opaque shell carries no member table, so a row the lookup found
     /// on a type-token-only owner or one of its bases would answer null.</summary>
-    private List<REntity> NoteListedRows(List<REntity> members)
+    private List<REntity> NoteListedRows(List<REntity> members, bool namedProperty = false)
     {
         foreach (var e in members)
         {
@@ -570,6 +622,8 @@ internal sealed partial class Compilation
                         && !IsBoundedMethod(getter.DeclaringClass.FullName, getter.Name))
                         ListReflectionRow(getter);
             }
+            if (namedProperty && e.Kind == REntityKind.Property)
+                NoteNamedIntrinsicProperty(e);
             if (e.Kind is REntityKind.Method or REntityKind.Field or REntityKind.Property or REntityKind.Event
                 && e.Owner is { IntrinsicCppName: null } owner && !CoreIntrinsics.IsIntrinsicType(owner.FullName)
                 && !ContainsCanonPlaceholder(owner) && !ContainsGenericVar(owner))
@@ -5338,7 +5392,7 @@ internal sealed partial class Compilation
                             {
                                 var members = LookupOwnerMembers(owners, e, cls, new TemplateLookup(kind, name, flags, types, arity,
                                     op == ReflectionOp.GetMember, returns, op is ReflectionOp.GetMethod or ReflectionOp.GetField));
-                                result.AddRange(NoteListedRows(OfMemberTypes(members, memberTypes)));
+                                result.AddRange(NoteListedRows(OfMemberTypes(members, memberTypes), op == ReflectionOp.GetProperty));
                             }
                         continue;
                     }
