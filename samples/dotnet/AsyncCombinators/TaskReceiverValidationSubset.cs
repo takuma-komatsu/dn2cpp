@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -98,5 +99,59 @@ internal static class Program
         Run("void SetException(null)", () => voidSource.SetException((Exception)null));
         Console.WriteLine("sources still pending: " + source.Task.Status + " " + voidSource.Task.Status);
         Console.WriteLine("task receivers end");
+    }
+
+    internal static void RunEnumerableExceptions()
+    {
+        var first = new OperationCanceledException("first");
+        var second = new InvalidOperationException("second");
+        var generic = new TaskCompletionSource<int>();
+        var ordinary = new TaskCompletionSource();
+        Console.WriteLine("enumerable TrySetException: " + generic.TrySetException(new Exception[] { first, second, first }));
+        int moves = 0, disposals = 0;
+        ordinary.SetException(Sequence(second, first, second));
+        ShowFaults("enumerable try", generic.Task, first, second);
+        ShowFaults("enumerable set", ordinary.Task, second, first);
+
+        var pending = new TaskCompletionSource<int>();
+        Fault("enumerable null receiver", () => s_source.TrySetException((IEnumerable<Exception>)null));
+        Fault("enumerable null", () => pending.TrySetException((IEnumerable<Exception>)null));
+        Run("enumerable empty", () => pending.SetException(Array.Empty<Exception>()));
+        moves = disposals = 0;
+        Fault("enumerable null element", () => pending.TrySetException(Sequence(first, null, second)));
+        Console.WriteLine("invalid sequence: " + moves + "/" + disposals + "/" + pending.Task.Status);
+        Fault("enumerable settled try", () => generic.TrySetException(Sequence(second, first, second)));
+        Run("enumerable settled set", () => ordinary.SetException(Sequence(second, first, second)));
+        Console.WriteLine("settled sequences: " + moves + "/" + disposals);
+        Console.WriteLine("enumerable overloads: " + typeof(TaskCompletionSource<int>).GetMember("TrySetExc*").Length
+            + "/" + typeof(TaskCompletionSource).GetMember("TrySetExc*").Length);
+
+        IEnumerable<Exception> Sequence(Exception a, Exception b, Exception c)
+        {
+            try
+            {
+                moves++;
+                yield return a;
+                moves++;
+                yield return b;
+                moves++;
+                yield return c;
+            }
+            finally
+            {
+                disposals++;
+            }
+        }
+    }
+
+    private static void ShowFaults(string label, Task task, Exception first, Exception second)
+    {
+        var inner = task.Exception.InnerExceptions;
+        Exception awaited = null;
+        try { task.GetAwaiter().GetResult(); }
+        catch (Exception ex) { awaited = ex; }
+        bool order = inner.Count == 3 && ReferenceEquals(inner[0], first)
+            && ReferenceEquals(inner[1], second) && ReferenceEquals(inner[2], first);
+        Console.WriteLine(label + ": " + task.Status + "/" + order + "/" + ReferenceEquals(awaited, first));
     }
 }

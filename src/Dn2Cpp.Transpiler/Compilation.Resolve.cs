@@ -128,6 +128,10 @@ internal sealed partial class Compilation
                 // receiver (which folds to the dispatching runtime helper) finds it. Over-
                 // reaching on the non-virtual form is harmless.
                 ReachExceptionGetMessage(mi);
+                if (CoreIntrinsics.IsTaskExceptionSetterName(mi.Name)
+                    && CoreIntrinsics.IsTaskCompletionSourceDefinition(mi.Module,
+                        mi.Module.Reader.GetMethodDefinition(h).GetDeclaringType()))
+                    ReachTaskExceptionSequence(mi.Name, mi.Signature);
                 if (CoreIntrinsics.MdMemberInfoProperty.Matches(mi)
                     || CoreIntrinsics.MdTypeAttributeFlags.Matches(mi))
                     ReachUsedVirtual(mi);
@@ -521,6 +525,10 @@ internal sealed partial class Compilation
                 RejectBareVectorAsReference(module, (MemberReferenceHandle)handle, ctx);
                 var mr = module.Reader.GetMemberReference((MemberReferenceHandle)handle);
                 string mrName = module.Reader.GetString(mr.Name);
+                if (CoreIntrinsics.IsTaskExceptionSetterName(mrName)
+                    && DeclaringDefinitionOf(module, handle) is { } exceptionOwner
+                    && CoreIntrinsics.IsTaskCompletionSourceDefinition(exceptionOwner.Module, exceptionOwner.Handle))
+                    ReachTaskExceptionSequence(mrName, mr.DecodeMethodSignature(SigProvider, ctx));
                 if (FeatureGuardReferenceValue(module, mr, mrName) is not null)
                     return null;
                 if (mr.Parent.Kind == HandleKind.TypeSpecification)

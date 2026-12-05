@@ -3496,6 +3496,8 @@ internal sealed partial class Compilation
             ReachComparerKeyEquality(cls);
         if (IsTaskCombinator(owner, name) && TaskCombinatorEnumerableElement(name, target.Signature) is { } tc)
             ReachTaskCombinatorEnumeration(tc);
+        if (CoreIntrinsics.IsTaskExceptionSetterName(name) && CoreIntrinsics.IsTaskCompletionSourceOwner(cls))
+            ReachTaskExceptionSequence(name, target.Signature);
         string ownerDefinition = GenericDefFullName(cls);
         if (IsCancellationType(owner) || IsCanceledTaskFactory(owner, name)
             || IsCompletionSourceCancel(ownerDefinition, name) || name == "SetException" && IsAsyncTaskBuilder(cls))
@@ -4248,6 +4250,13 @@ internal sealed partial class Compilation
             && col.Context.TypeArgs.Length == 1
             ? (col.Context.TypeArgs[0], name == "WhenAny")
             : null;
+
+    private void ReachTaskExceptionSequence(string name, MethodSignature<TypeDesc> signature)
+    {
+        if (CoreIntrinsics.TaskExceptionSequenceElement(name, signature) is { } element
+            && EnumerationDispatch(element) is { } enumeration)
+            ReachForEach(enumeration);
+    }
 
     private void ReachTaskCombinatorEnumeration((TypeDesc Elem, bool WhenAny) tc)
     {

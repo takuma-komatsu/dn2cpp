@@ -511,8 +511,14 @@ internal sealed partial class Compilation
 
     private void ListReflectionRow(MethodInfo m)
     {
-        if (_reflectionListedRows.Add(m))
-            _reflectionListedRowOrder.Add(m);
+        if (!_reflectionListedRows.Add(m))
+            return;
+        _reflectionListedRowOrder.Add(m);
+        // Listing the overload needs the exact parameter identity, not its enumeration bodies.
+        if (CoreIntrinsics.IsTaskExceptionSetterName(m.Name)
+            && CoreIntrinsics.IsTaskCompletionSourceOwner(m.DeclaringClass)
+            && CoreIntrinsics.TaskExceptionSequenceElement(m.Name, m.Signature) is not null)
+            NoteTypeIdentityClosure(m.Signature.ParameterTypes[0], keepSeed: false);
     }
 
     /// <summary>Generic method definitions a lookup or enumeration lists, by owner and
