@@ -5492,6 +5492,7 @@ internal sealed partial class Compilation
         // starts can produce more of both (a field's Equals override is a body, and a body
         // can box), exactly as the used×allocated cross product it stands in for does.
         int admitted, classes, selections;
+        bool boundAttributesChanged;
         do
         {
             admitted = Reachable.Order.Count;
@@ -5509,10 +5510,12 @@ internal sealed partial class Compilation
                 DrainReachability();
             if (ReachNonGenericArrayElementEquality())
                 DrainReachability();
+            boundAttributesChanged = ReachBoundAttributeRows();
         }
         while (Reachable.Order.Count != admitted
                || Classes.Count != classes
-               || _reflectionSelectionCount != selections);
+               || _reflectionSelectionCount != selections
+               || boundAttributesChanged);
 
         // The emit side renders an attribute row whatever reached its ctor. Note what every
         // row names once ctor reachability has settled.
@@ -5825,16 +5828,16 @@ internal sealed partial class Compilation
 
     /// <summary><see cref="ReachAttributesOf"/> over a class's own attributes and those of
     /// its fields, methods, parameters and properties.</summary>
-    private void ReachClassAttributes(ClassInfo cls, bool reach, bool unretained = true)
+    private void ReachClassAttributes(ClassInfo cls, bool reach, bool unretained = true, bool bound = false)
     {
         try
         {
             var reader = cls.Module.Reader;
             var td = reader.GetTypeDefinition(cls.Handle);
             // A library type used only through reflection can expose fields without a reachable method.
-            if (FieldNullabilityDataUsed && (unretained || ReferencedTypes.Contains(cls) || _reflectionMetadataOwnersSeen.Contains(cls)))
+            if (!bound && FieldNullabilityDataUsed && (unretained || ReferencedTypes.Contains(cls) || _reflectionMetadataOwnersSeen.Contains(cls)))
                 NoteFieldNullabilityDefinition(cls.Module, cls.Handle);
-            var rows = unretained ? AttributeRows.All : AttributeRows.ReachedConstructors;
+            var rows = bound ? AttributeRows.Bound : unretained ? AttributeRows.All : AttributeRows.ReachedConstructors;
             ReachAttributesOf(cls.Module, td.GetCustomAttributes(), reach, rows);
             foreach (var fh in td.GetFields())
                 ReachAttributesOf(cls.Module, reader.GetFieldDefinition(fh).GetCustomAttributes(), reach, rows);
@@ -5847,6 +5850,9 @@ internal sealed partial class Compilation
             }
             foreach (var ph in td.GetProperties())
                 ReachAttributesOf(cls.Module, reader.GetPropertyDefinition(ph).GetCustomAttributes(), reach, rows);
+            if (bound)
+                foreach (var eh in td.GetEvents())
+                    ReachAttributesOf(cls.Module, reader.GetEventDefinition(eh).GetCustomAttributes(), reach, rows);
         }
         catch (Exception e) when (!IsMustEscape(e))
         {
@@ -5878,13 +5884,13 @@ internal sealed partial class Compilation
     /// materialize them. DecodeCustomAttributes bounds this to attribute types defined in
     /// non-framework modules (plus the user-typeof-named framework ones), so a real CoreLib
     /// pulled in with -r contributes almost nothing.</summary>
-    private void ReachAssemblyAttributes(bool reach)
+    private void ReachAssemblyAttributes(bool reach, AttributeRows rows = AttributeRows.All)
     {
         foreach (var module in Modules)
             try
             {
-                ReachAttributesOf(module, module.Reader.GetAssemblyDefinition().GetCustomAttributes(), reach);
-                ReachAttributesOf(module, module.Reader.GetModuleDefinition().GetCustomAttributes(), reach);
+                ReachAttributesOf(module, module.Reader.GetAssemblyDefinition().GetCustomAttributes(), reach, rows);
+                ReachAttributesOf(module, module.Reader.GetModuleDefinition().GetCustomAttributes(), reach, rows);
             }
             catch (Exception e) when (!IsMustEscape(e))
             {
@@ -5906,6 +5912,11 @@ internal sealed partial class Compilation
         bool keep = reach || _reflectionAttrUsed;
         foreach (var da in DecodeCustomAttributes(module, handles, rows))
         {
+            if (rows == AttributeRows.Bound)
+            {
+                ConstructAttributeRow(da);
+                continue;
+            }
             if (!reach && rows != AttributeRows.ReachedConstructors && KeepsUnretainedAttributeRow(da))
             {
                 EnsureCompleted(da.AttrClass);

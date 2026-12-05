@@ -405,7 +405,8 @@ gate_extra_asserts() {
     gate_output select "$1/closed-constraints-native.stdout" "$1/closed-constraints-native.prefix" --before "$custom_type" --policy crlf
     gate_output select "$1/closed-constraints-oracle.stdout" "$1/closed-constraints-oracle.prefix" --before "$custom_type" --policy crlf
     gate_output compare "$1/closed-constraints-native.prefix" "$1/closed-constraints-oracle.prefix" --policy crlf
-    gate_output select "$EXPFILE" "$1/custom-type-native.expected" --from "$custom_type" --policy crlf
+    gate_output select "$EXPFILE" "$1/custom-type-native.expected" --from "$custom_type" \
+        --through 'subclass argument=PlatformNotSupportedException' --policy crlf
     gate_output suffix "$1/closed-constraints-native.stdout" "$1/custom-type-native.expected" --policy crlf
     printf '%s\n' 'equals=True' 'equals Type argument=True' 'equals object argument=False' \
         'handle=True' 'subclass argument=False' > "$1/custom-type-oracle.expected"

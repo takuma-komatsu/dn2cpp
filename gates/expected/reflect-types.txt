@@ -1600,3 +1600,6 @@ equals Type argument=PlatformNotSupportedException
 equals object argument=False
 handle=PlatformNotSupportedException
 subclass argument=PlatformNotSupportedException
+bound attribute method group=True
+bound attribute CreateDelegate=41
+bound event attribute=True

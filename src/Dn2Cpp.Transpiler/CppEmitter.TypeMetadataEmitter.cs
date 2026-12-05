@@ -5217,12 +5217,14 @@ internal sealed partial class CppEmitter
             var (eventsExpr, eventCount) = _eventTabs.TryGetValue(cls, out var etv) ? (etv.Expr, etv.Count) : ("nullptr", 0);
             (string Expr, int Count) typeAttrs = ("nullptr", 0);
             bool opaque = _e.IsOpaque(cls);
-            if (_c.KeepsTypeAttributeMetadata(cls) && (!opaque || _c.FieldNullabilityDataUsed))
+            bool boundAttrs = opaque && _c.ReadsBoundAttributesOn(cls);
+            if (_c.KeepsTypeAttributeMetadata(cls) && (!opaque || _c.FieldNullabilityDataUsed || boundAttrs))
                 try
                 {
                     var td = cls.Module.Reader.GetTypeDefinition(cls.Handle);
                     typeAttrs = _e.BuildAttrTable(_sb, cls.CppName, cls.Module, td.GetCustomAttributes(),
-                        opaque ? Compilation.AttributeRows.FieldNullability : Compilation.AttributeRows.All);
+                        !opaque ? Compilation.AttributeRows.All : boundAttrs
+                            ? Compilation.AttributeRows.FieldNullabilityOrBound : Compilation.AttributeRows.FieldNullability);
                 }
                 catch (Exception e) when (!Compilation.IsMustEscape(e))
                 { /* no decodable type metadata -> no attributes */ }

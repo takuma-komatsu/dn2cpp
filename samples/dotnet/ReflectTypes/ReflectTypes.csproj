@@ -36,4 +36,10 @@
     <Compile Remove="ClosedGenericDiagnosticsOnlyProgram.cs" />
   </ItemGroup>
 
+  <!-- Keep the existing method and type tokens stable. -->
+  <ItemGroup>
+    <Compile Remove="BoundAttributeReadsSubset.cs" />
+    <Compile Include="BoundAttributeReadsSubset.cs" />
+  </ItemGroup>
+
 </Project>

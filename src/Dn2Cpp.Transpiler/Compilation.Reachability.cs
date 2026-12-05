@@ -3472,6 +3472,7 @@ internal sealed partial class Compilation
                 ReachMinMaxBoundFormatting(margs);
             if (IsGenericJoinCall(owner, name))
                 ReachJoinEnumeration(margs);
+            NoteBoundAttributeReader(target);
         }
         else
         {
@@ -5692,11 +5693,16 @@ internal sealed partial class Compilation
                 || AttributeTypeName(module.Reader, ca) != NullableContextAttributeName))
             return null;
         bool scopedFrameworkRow = _selectedConverterAttributes.Contains((module, handle));
-        MethodInfo? ctor = ResolveAttributeConstructor(module, ca.Constructor, fieldNullability, scopedFrameworkRow);
+        // A bound filter is a CLR identity, not a full name. Its admission
+        // and the eventual factory must resolve the same external declaration.
+        MethodInfo? ctor = ResolveAttributeConstructor(module, ca.Constructor, fieldNullability, scopedFrameworkRow,
+            exactScope: _boundAttributeFilters.Count != 0);
         if (ctor is null
             || (IsFrameworkAssemblyName(ctor.DeclaringClass.Module.AssemblyName)
                 && !fieldNullability && !scopedFrameworkRow && !IsUserTypeofNamedFrameworkType(ctor.DeclaringClass.FullName))
-            || filter == AttributeRows.ReachedConstructors && !Reachable.Contains(ctor))
+            || filter == AttributeRows.ReachedConstructors && !Reachable.Contains(ctor)
+            || (filter == AttributeRows.Bound || filter == AttributeRows.FieldNullabilityOrBound && !fieldNullability)
+                && !Admits(_boundAttributeFilters, ctor.DeclaringClass))
             return null;
         CustomAttributeValue<TypeDesc> val;
         try { val = ca.DecodeValue(AttrProvider); }
@@ -5711,10 +5717,10 @@ internal sealed partial class Compilation
     }
 
     private MethodInfo? ResolveAttributeConstructor(Module module, EntityHandle handle,
-        bool fieldNullability = false, bool scopedFrameworkRow = false) => handle.Kind switch
+        bool fieldNullability = false, bool scopedFrameworkRow = false, bool exactScope = false) => handle.Kind switch
     {
         HandleKind.MethodDefinition => module.MethodMap.GetValueOrDefault((MethodDefinitionHandle)handle),
-        HandleKind.MemberReference => ResolveAttrCtorRef(module, (MemberReferenceHandle)handle, fieldNullability, scopedFrameworkRow),
+        HandleKind.MemberReference => ResolveAttrCtorRef(module, (MemberReferenceHandle)handle, fieldNullability, scopedFrameworkRow, exactScope),
         _ => null,
     };
 
@@ -5731,7 +5737,8 @@ internal sealed partial class Compilation
     /// the runtime's pointer-identity match works unchanged). The ctor is then picked by
     /// decoded parameter arity + type shape. Null when the class isn't loaded or no overload
     /// matches.</summary>
-    private MethodInfo? ResolveAttrCtorRef(Module module, MemberReferenceHandle handle, bool fieldNullability, bool scopedFrameworkRow)
+    private MethodInfo? ResolveAttrCtorRef(Module module, MemberReferenceHandle handle, bool fieldNullability,
+        bool scopedFrameworkRow, bool exactScope)
     {
         ClassInfo cls;
         MethodSignature<TypeDesc> sig;
@@ -5771,7 +5778,8 @@ internal sealed partial class Compilation
                     return null;
                 string full = TypeRefFullName(reader, (TypeReferenceHandle)mr.Parent);
                 // Keep the recorded assembly identity across forwarding facades.
-                var found = fieldNullability || scopedFrameworkRow || _strippingLevel.UsesTypeWideRetention() && full == DebuggerProxyRetention.AttributeName
+                var found = exactScope || fieldNullability || scopedFrameworkRow
+                    || _strippingLevel.UsesTypeWideRetention() && full == DebuggerProxyRetention.AttributeName
                     ? ResolveTypeRef(module, (TypeReferenceHandle)mr.Parent)?.Class : FindClassByFullName(full);
                 if (found is null)
                     return null;

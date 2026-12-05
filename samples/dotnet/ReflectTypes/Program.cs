@@ -120,6 +120,7 @@ namespace ReflectTypes
             ReflectGenericSubset.Program.RunOpenInterfaces();
             ReflectGenericSubset.Program.RunClosedConstraints();
             ReflectNullableSubset.Program.RunTypeQuery();
+            BoundAttributeReadsSubset.Run();
         }
     }
 }
