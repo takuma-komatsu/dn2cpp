@@ -972,6 +972,7 @@ internal static partial class CoreIntrinsics
             || IsRuntimeTypeGenericParameterPosition(mi)
             || IsRuntimeTypeHandleInstantiate(mi)
             || (IsRuntimeTypeArrayRank(mi) || IsRuntimeTypeEnumName(mi) || IsRuntimeTypeEnumDefined(mi) || IsRuntimeTypeAssignableFrom(mi) || IsRuntimeTypeTypeCode(mi))
+            || PrimitiveGetTypeCodeReceiver(mi) is not null
             || IsRuntimeTypeMakeGenericType(mi)
             || IsRuntimeTypeHandleConstructor(mi)
             || IsRuntimeTypeCacheHandleBridge(mi)
@@ -3097,6 +3098,42 @@ internal static partial class CoreIntrinsics
             && signature.ParameterTypes.Length == 0
             && signature.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Int32 };
     }
+
+    // The direct and replayed calls on already intrinsic-mapped primitive value types
+    // return the same code as the static type classification, without reading the value.
+    internal static PrimitiveTypeCode? PrimitiveGetTypeCodeOwner(string? owner) =>
+        owner is not null && IsIntrinsicType(owner)
+        && CoreIntrinsicTypeMaps.WellKnownPrimitiveCode(owner) is { } code
+        && code is >= PrimitiveTypeCode.Boolean and <= PrimitiveTypeCode.Double ? code : null;
+
+    internal static PrimitiveTypeCode? PrimitiveGetTypeCodeReceiver(MethodInfo method)
+    {
+        var owner = method.DeclaringClass;
+        if (method.Name != "GetTypeCode" || PrimitiveGetTypeCodeOwner(owner.FullName) is not { } primitive
+            || !IsScalarNumericLeafOwner(owner) || !owner.IsSealed || method.Module != owner.Module
+            || method.Handle.IsNil || method.IsSynthetic || method.Rva == 0 || method.PInvoke is not null
+            || method.Context.TypeArgs.Length != 0 || method.Context.MethodArgs.Length != 0
+            || method.Attributes != (System.Reflection.MethodAttributes.Public | System.Reflection.MethodAttributes.Final
+                | System.Reflection.MethodAttributes.Virtual | System.Reflection.MethodAttributes.HideBySig
+                | System.Reflection.MethodAttributes.NewSlot)
+            || method.ImplAttributes != System.Reflection.MethodImplAttributes.IL)
+            return null;
+        var reader = method.Module.Reader;
+        var definition = reader.GetMethodDefinition(method.Handle);
+        return definition.GetDeclaringType() == owner.Handle && definition.RelativeVirtualAddress == method.Rva
+            && IsPrimitiveGetTypeCodeSignature(method.Module, method.Signature, reader.GetBlobReader(definition.Signature))
+            ? primitive : null;
+    }
+
+    internal static bool IsPrimitiveGetTypeCodeSignature(Module core, MethodSignature<TypeDesc> signature, BlobReader blob) =>
+        signature.Header.RawValue == 0x20 && signature.GenericParameterCount == 0
+        && signature.ParameterTypes.Length == 0
+        && signature.ReturnType is { Kind: TypeKind.Class, Class: { FullName: "System.TypeCode", IsEnum: true,
+            EnumUnderlying: PrimitiveTypeCode.Int32, Handle.IsNil: false } result }
+        && result.Module == core
+        && blob.RemainingBytes >= 4 && blob.ReadByte() == 0x20 && blob.ReadByte() == 0
+        && blob.ReadByte() == 0x11 && blob.TryReadCompressedInteger(out int token)
+        && (token >> 2) != 0 && (token & 3) <= 1 && blob.RemainingBytes == 0;
 
     // Native type classification does not use CoreCLR's RuntimeTypeCache.
     internal static bool IsRuntimeTypeTypeCode(MethodInfo method)

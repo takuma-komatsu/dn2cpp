@@ -829,7 +829,8 @@ internal sealed partial class Compilation
                     NoteObfuscationMethod(resolved);
                 if (resolved is not null
                     && (resolved.DeclaringClass.FullName == "System.Runtime.InteropServices.NativeLibrary"
-                        || CoreIntrinsics.IsCultureInfoBaseConstructor(resolved))
+                        || CoreIntrinsics.IsCultureInfoBaseConstructor(resolved)
+                        || mrName == "GetTypeCode" && CoreIntrinsics.PrimitiveGetTypeCodeOwner(mrParent) is not null)
                     && CoreIntrinsics.MdRuntimePrimitive.Matches(resolved))
                     return null;
                 return resolved;
@@ -1694,6 +1695,11 @@ internal sealed partial class Compilation
                     : candidates.FirstOrDefault(x => ParameterIdentityKey(x.Signature.ParameterTypes) == want) ?? candidates[0];
             }
         }
+        if (name == "GetTypeCode" && CoreIntrinsics.PrimitiveGetTypeCodeOwner(cls.FullName) is not null
+            && (mr.Parent.Kind is not (HandleKind.TypeDefinition or HandleKind.TypeReference)
+                || CoreIntrinsics.PrimitiveGetTypeCodeReceiver(resolved) is null
+                || !CoreIntrinsics.IsPrimitiveGetTypeCodeSignature(resolved.Module, sig, reader.GetBlobReader(mr.Signature))))
+            throw new NotSupportedException("Primitive GetTypeCode requires its exact CoreLib declaration and reference");
         if (resolved.Rva == 0 && resolved.IsStatic && resolved.PInvoke is null)
             ValidateUnsafeAccessorReference(module, mr, resolved, sig);
         if (DelegateCallableBodyContract.IsName(cls.FullName, name)
@@ -2425,6 +2431,10 @@ internal sealed partial class Compilation
         if (mr.Parent.Kind is not (HandleKind.TypeReference or HandleKind.TypeDefinition))
             return null;
         string? full = MemberRefParentTypeName(module, handle);
+        // The lowering and its callable replay need the exact definition, not the owner name.
+        if (reader.StringComparer.Equals(mr.Name, "GetTypeCode")
+            && CoreIntrinsics.PrimitiveGetTypeCodeOwner(full) is not null)
+            return ResolveMemberRefMethod(module, handle, callerCtx);
         if (full == "System.Globalization.CultureInfo" && reader.StringComparer.Equals(mr.Name, ".ctor")
             && (mr.Parent.Kind == HandleKind.TypeDefinition
                 || ResolveTypeRef(module, (TypeReferenceHandle)mr.Parent)?.Class is not null))

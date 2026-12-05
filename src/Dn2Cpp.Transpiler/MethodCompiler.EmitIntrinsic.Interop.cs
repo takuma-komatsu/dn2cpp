@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection.Metadata;
 using System.Text;
 using SRME = System.Reflection.Metadata.Ecma335.MetadataTokens;
@@ -742,6 +743,12 @@ internal sealed partial class MethodCompiler
             return;
         }
 
+        if (CoreIntrinsics.PrimitiveGetTypeCodeReceiver(callee) is { } primitive)
+        {
+            Pop();
+            Push(StackKind.I4, "int32_t", PrimitiveTypeCodeToTypeCode(primitive).ToString(CultureInfo.InvariantCulture));
+            return;
+        }
         if (CoreIntrinsics.IsRuntimeTypeTypeCode(callee))
         {
             string receiver = CallIsVirtual && _constrained is not null
