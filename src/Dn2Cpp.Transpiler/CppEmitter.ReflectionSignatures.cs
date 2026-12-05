@@ -231,13 +231,24 @@ internal sealed partial class CppEmitter
         return _typedReferenceIdentity;
     }
 
-    private string EmitReflectionSignature(StringBuilder sb, MethodInfo method, int parameter)
+    private string EmitReflectionSignature(StringBuilder sb, MethodInfo method, int parameter, bool keepUnavailableName = false)
     {
         var type = parameter < 0 ? method.Signature.ReturnType : method.Signature.ParameterTypes[parameter];
         if (type is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.TypedReference })
             return EmitBindingSignature(sb, new BindingSignature(type: type), query: true);
         if (!HasReflectionSignatureShape(type))
-            return "nullptr";
+        {
+            if (!keepUnavailableName)
+                return "nullptr";
+            if (type.Kind == TypeKind.External && _c.ResolveExternalClass(type) is { } loaded)
+                type = TypeDesc.MakeClass(loaded);
+            // A loaded declaration can prove a different CLR name without retaining
+            // its type-info. A same-name type is not proof of identity.
+            return type is { Kind: TypeKind.Class,
+                Class: { Handle.IsNil: false, GenericArity: 0, Context.TypeArgs.Length: 0 } }
+                ? EmitBindingSignature(sb, new BindingSignature(type: type), query: true)
+                : "nullptr";
+        }
         var signature = ReflectionSignature(method);
         var spelled = signature is { } decoded
             ? parameter < 0 ? decoded.ReturnType : decoded.ParameterTypes[parameter] : null;

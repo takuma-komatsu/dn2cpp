@@ -3106,10 +3106,17 @@ const Dn2CppTypeInfo* dn2cpp_signature_type(const Dn2CppBindingSignature* signat
     dn2cpp_throw_platform_not_supported("Reflection: unresolved signature type");
 }
 
+static bool dn2cpp_parameter_identity_unavailable(const Dn2CppParamInfo& parameter)
+{
+    const auto* signature = parameter.reflectionSignature;
+    return parameter.paramType == &dn2cpp_unresolved_metadata_type
+        && (signature == nullptr || (signature->kind == 8 && signature->name != nullptr));
+}
+
 static const Dn2CppTypeInfo* dn2cpp_reflection_parameter_type(const Dn2CppParamInfo& parameter,
     const Dn2CppTypeInfo* declaring)
 {
-    return parameter.reflectionSignature != nullptr
+    return parameter.reflectionSignature != nullptr && !dn2cpp_parameter_identity_unavailable(parameter)
         ? dn2cpp_signature_type(parameter.reflectionSignature, declaring) : dn2cpp_require_signature_identity(parameter.paramType);
 }
 
@@ -3136,6 +3143,16 @@ static const Dn2CppTypeInfo* dn2cpp_invoke_parameter_type(const Dn2CppParamInfo&
     return dn2cpp_require_signature_identity(referent ? parameter.passType : parameter.paramType);
 }
 
+// An absent-TI named leaf has only a CLR name, not a resolved type identity.
+static bool dn2cpp_parameter_name_excludes(const Dn2CppBindingSignature* signature, const Dn2CppTypeInfo* type)
+{
+    constexpr int32_t nonPlain = DN2CPP_TF_ARRAY | DN2CPP_TF_GENERICDEF | DN2CPP_TF_GENERICPARAM
+        | DN2CPP_TF_SHARED_CANON | DN2CPP_TF_DEFAULT_EQ_COMPARER;
+    return signature != nullptr && type->name != nullptr && type != &dn2cpp_unresolved_metadata_type
+        && (type->flags & nonPlain) == 0 && type->genericDef == nullptr && dn2cpp_signature_kind(type) == 0
+        && std::strcmp(signature->name, type->name) != 0;
+}
+
 // Exact parameter identities, including a formal parameter of this MethodDef.
 // Composed open signatures are not modeled. A null Type element throws like .NET.
 static bool dn2cpp_params_match_types(Dn2CppMetadataHandle<Dn2CppMethodInfo> mi, Dn2CppArrayRef* types,
@@ -3144,6 +3161,7 @@ static bool dn2cpp_params_match_types(Dn2CppMetadataHandle<Dn2CppMethodInfo> mi,
     const Dn2CppMethodInfo row = *mi;
     if (row.paramCount != types->length)
         return false;
+    bool unavailable = false;
     for (int32_t j = 0; j < types->length; j++)
     {
         auto* argument = reinterpret_cast<Dn2CppType*>(types->data[j]);
@@ -3165,9 +3183,18 @@ static bool dn2cpp_params_match_types(Dn2CppMetadataHandle<Dn2CppMethodInfo> mi,
             if (index < 0 || dn2cpp_method_parameter_type(mi, index) != pt)
                 return false;
         }
+        else if (dn2cpp_parameter_identity_unavailable(param))
+        {
+            if (dn2cpp_parameter_name_excludes(param.reflectionSignature, pt))
+                return false;
+            // A later, known parameter can disqualify the whole candidate.
+            unavailable = true;
+        }
         else if (dn2cpp_reflection_parameter_type(param, row.declaringType) != pt)
             return false;
     }
+    if (unavailable)
+        dn2cpp_require_signature_identity(&dn2cpp_unresolved_metadata_type);
     return true;
 }
 
