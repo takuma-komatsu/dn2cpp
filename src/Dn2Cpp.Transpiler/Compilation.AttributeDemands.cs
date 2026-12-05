@@ -8,7 +8,7 @@ internal sealed partial class Compilation
     private HashSet<(int Module, TypeDefinitionHandle Handle)>? _fieldNullabilityDefinitions;
     private Dictionary<string, (Module Module, TypeDefinitionHandle Handle)>? _nullableContextEnclosures;
 
-    internal enum AttributeRows { All, ReachedConstructors, FieldNullability, NullableContext }
+    internal enum AttributeRows { All, ReachedConstructors, FieldNullability, NullableContext, Bound, FieldNullabilityOrBound }
     private const string NullableContextAttributeName = "System.Runtime.CompilerServices.NullableContextAttribute";
 
     private static bool ReadsFieldNullability(MethodInfo method) =>
@@ -94,6 +94,59 @@ internal sealed partial class Compilation
         foreach (var (name, owner) in _nullableContextEnclosures)
             NoteTypeofOpenGenericDef(name, ResolveOpenGenericDefKind(owner.Module, owner.Handle),
                 GenericParamNames(owner.Module, owner.Handle));
+    }
+
+    private readonly List<ClassInfo> _boundAttributeFilters = new();
+    private readonly HashSet<(int Module, TypeDefinitionHandle Type)> _boundAttributeProviders = new();
+    private int _appliedBoundAttributeFilters;
+    internal bool ReadsBoundAttributesOn(ClassInfo owner) =>
+        _boundAttributeProviders.Contains((owner.Module.Index, owner.Handle));
+
+    private void NoteBoundAttributeReader(MethodInfo target)
+    {
+        if (!CoreIntrinsics.MsCustomAttributesOfT.Matches(target.DeclaringClass.FullName, target.Name)
+            || target.Module.AssemblyName is not ("System.Private.CoreLib" or "mscorlib")
+            || target.Context.MethodArgs is not [{ Kind: TypeKind.Class, Class: { } filter }]
+            || ContainsGenericVar(filter) || ContainsCanonPlaceholder(filter)
+            // The catch-all admits every retained attribute and has no bounded filter.
+            || filter.FullName == "System.Attribute" && IsFrameworkAssemblyName(filter.Module.AssemblyName)
+            || _boundAttributeFilters.Contains(filter))
+            return;
+        _boundAttributeFilters.Add(filter);
+    }
+
+    private bool ReachBoundAttributeRows()
+    {
+        if (_boundAttributeFilters.Count == 0)
+            return false;
+        bool changed = _appliedBoundAttributeFilters != _boundAttributeFilters.Count;
+        if (changed)
+        {
+            // A constructor may discover another bound reader. Revisit carried
+            // providers for the new batch, never every assembly type per bind.
+            _appliedBoundAttributeFilters = _boundAttributeFilters.Count;
+            _boundAttributeProviders.Clear();
+            ReachAssemblyAttributes(reach: false, AttributeRows.Bound);
+        }
+        foreach (var cls in Classes.ToList())
+        {
+            if (!(CarriesUnretainedRows(cls) || ReferencedTypes.Contains(cls)
+                || ForceEmittedClasses.Contains(cls) || _reflectionMetadataOwnersSeen.Contains(cls)))
+                continue;
+            // Reference-only types carry their bases' identities too. A bound
+            // read can observe an inherited attribute on one of those bases.
+            for (ClassInfo? provider = cls; provider is { Handle.IsNil: false } && IsUserModule(provider.Module);
+                 provider = EnsureShape(provider).BaseClass)
+            {
+                if (!_boundAttributeProviders.Add((provider.Module.Index, provider.Handle)))
+                    break;
+                ReachClassAttributes(provider, reach: false, bound: true);
+                changed = true;
+            }
+        }
+        if (changed)
+            DrainReachability();
+        return changed;
     }
 
     private readonly Dictionary<string, List<(Module Module, CustomAttributeHandle Handle)>> _backendAttributeDemands = new(StringComparer.Ordinal);
