@@ -1,7 +1,6 @@
 using System;
 using System.Buffers;
 using MessagePack;
-using MessagePack.Formatters;
 
 namespace MessagePackResolverSubset;
 
@@ -15,18 +14,27 @@ public readonly struct WrappedInt
     }
 }
 
-public sealed class WrappedIntFormatter : IMessagePackFormatter<WrappedInt>
+public sealed partial class WrappedIntFormatterFactory : MessagePackFormatterFactory
 {
-    public void Serialize(ref MessagePackWriter writer, WrappedInt value,
-        MessagePackSerializerOptions options)
+    public override object CreateFormatter<TWriteBuffer, TReadBuffer>(Type type)
     {
-        writer.Write(value.Value + 1000);
+        return type == typeof(WrappedInt) ? new WrappedIntFormatter<TWriteBuffer, TReadBuffer>() : null;
+    }
+}
+
+public sealed partial class WrappedIntFormatter<TWriteBuffer, TReadBuffer>
+    : IMessagePackFormatter<TWriteBuffer, TReadBuffer, WrappedInt>
+{
+    public void Initialize(MessagePackFormatterResolver resolver) { }
+
+    public void Serialize(ref TWriteBuffer buffer, ref SerializeState state, WrappedInt value)
+    {
+        buffer.WriteInt32(value.Value + 1000);
     }
 
-    public WrappedInt Deserialize(ref MessagePackReader reader,
-        MessagePackSerializerOptions options)
+    public void Deserialize(ref TReadBuffer buffer, ref DeserializeState state, ref WrappedInt value)
     {
-        return new WrappedInt(reader.ReadInt32() - 1000);
+        value = new WrappedInt(buffer.ReadInt32() - 1000);
     }
 }
 
@@ -40,14 +48,14 @@ internal static class Program
             + " back=" + customBack.Value);
 
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        using var writer = new MessagePackWriter();
         writer.WriteArrayHeader(3);
-        writer.Write(17);
-        writer.Write("direct");
-        writer.Write(true);
-        writer.Flush();
+        writer.WriteInt32(17);
+        writer.WriteString("direct");
+        writer.WriteBoolean(true);
+        writer.WriteTo(buffer);
         byte[] direct = buffer.WrittenSpan.ToArray();
-        var reader = new MessagePackReader(direct);
+        using var reader = new MessagePackReader(direct);
         int count = reader.ReadArrayHeader();
         Console.WriteLine("[writer-reader] hex=" + Convert.ToHexString(direct)
             + " back=" + count + ":" + reader.ReadInt32() + ":" + reader.ReadString()
@@ -66,8 +74,7 @@ internal static class Program
         {
             repeated[i] = i % 4;
         }
-        MessagePackSerializerOptions compressedOptions = options.WithCompression(
-            MessagePackCompression.Lz4BlockArray);
+        MessagePackSerializerOptions compressedOptions = options.WithLz4BlockArray();
         byte[] compressed = MessagePackSerializer.Serialize(repeated, compressedOptions);
         int[] compressedBack = MessagePackSerializer.Deserialize<int[]>(compressed, compressedOptions);
         Console.WriteLine("[lz4-block-array] bytes=" + compressed.Length
