@@ -1823,6 +1823,72 @@ internal sealed partial class Compilation
             ReachSynthesizedValueEquality(fc, includeHash: hash, includeEquals: !hash);
     }
 
+    private readonly HashSet<ClassInfo> _boxedToStringCandidates = new();
+    private bool _boxedToStringUsed;
+
+    private void ReachValueBox(ClassInfo c)
+    {
+        ReachAllocatedType(c);
+        if (c.IsEnum || c.IsByRefLike || ContainsCanonPlaceholder(c) || ContainsGenericVar(c)
+            || CoreIntrinsics.RuntimeOwnsTypeInfo(c))
+            return;
+
+        // A lowered producer need not leave a reachable ctor or signature.
+        // Boxing still requires the exact handle and the payload's real layout.
+        if (c.IntrinsicCppName is not null)
+        {
+            NoteTypeIdentityClosure(TypeDesc.MakeClass(c), keepSeed: false);
+            return;
+        }
+        NoteForceEmit(c);
+
+        // A runtime-shaped payload cannot enter CoreLib's managed field layout.
+        // For a real managed layout, reach its override only when object dispatch
+        // can actually enter the box.
+        if (!CoreIntrinsics.IsIntrinsicType(c.FullName) && !IsRuntimeFormattedPrimitive(c)
+            && _boxedToStringCandidates.Add(c) && _boxedToStringUsed
+            && EffectiveToString(c) is { } toString)
+            Reach(toString);
+    }
+
+    private void NoteBoxedToStringDispatch()
+    {
+        _boxedToStringUsed = true;
+        foreach (var c in _boxedToStringCandidates.OrderBy(c => c.CppName, StringComparer.Ordinal))
+            if (EffectiveToString(c) is { } toString)
+                Reach(toString);
+    }
+
+    private bool IsObjectToStringTarget(Module module, EntityHandle handle)
+    {
+        var reader = module.Reader;
+        BlobHandle signature;
+        string? owner;
+        if (handle.Kind == HandleKind.MemberReference)
+        {
+            var mr = reader.GetMemberReference((MemberReferenceHandle)handle);
+            if (!reader.StringComparer.Equals(mr.Name, "ToString"))
+                return false;
+            owner = MemberRefParentTypeName(module, (MemberReferenceHandle)handle);
+            signature = mr.Signature;
+        }
+        else if (handle.Kind == HandleKind.MethodDefinition)
+        {
+            var md = reader.GetMethodDefinition((MethodDefinitionHandle)handle);
+            if (!reader.StringComparer.Equals(md.Name, "ToString"))
+                return false;
+            owner = MethodDefParentTypeName(module, (MethodDefinitionHandle)handle);
+            signature = md.Signature;
+        }
+        else
+            return false;
+        if (owner is not ("System.Object" or "System.ValueType"))
+            return false;
+        var blob = reader.GetBlobReader(signature);
+        return blob.RemainingBytes == 3 && blob.ReadByte() == 0x20 && blob.ReadByte() == 0
+            && blob.ReadByte() == (byte)SignatureTypeCode.String;
+    }
+
     /// <summary>Wires the structural equality of every BOXED value type that overrides
     /// neither <c>Equals(object)</c> nor <c>GetHashCode</c> — the used×allocated cross
     /// product for the one virtual pair whose declaring type (System.ValueType) is
@@ -6684,6 +6750,10 @@ internal sealed partial class Compilation
                     case ILOpCode.Ldvirtftn:
                     {
                         NoteObfuscationCall(module, handle, m.Context);
+                        if (!_boxedToStringUsed && insn.OpCode is ILOpCode.Callvirt or ILOpCode.Ldvirtftn
+                            && (constrained is null || CppTypes.KindOf(constrained) == StackKind.Ref)
+                            && IsObjectToStringTarget(module, handle))
+                            NoteBoxedToStringDispatch();
                         if (insn.OpCode is ILOpCode.Ldftn or ILOpCode.Ldvirtftn
                             && handle.Kind == HandleKind.MemberReference
                             && TryRuntimeObjectFunction(module, (MemberReferenceHandle)handle,
@@ -7305,16 +7375,15 @@ internal sealed partial class Compilation
                         {
                             var held = NullableUnderlying(boxedType) is { Kind: TypeKind.Class } nt
                                 && EnsureShape(nt.Class!) is { IsValueType: true } nu ? nu : bc;
-                            ReachAllocatedType(held);
+                            ReachValueBox(held);
                             // A boxed struct dispatches its ToString through the
                             // type-info's tostring slot wherever the box is formatted: a
                             // callvirt, a method group, string.Join or a formatting call.
                             // A non-framework struct's override is reached at the box. A
-                            // framework struct's is reached only when a formatting call
-                            // directly follows the box (below): framework structs are
-                            // boxed for equality, interface dispatch and storage far more
-                            // often than formatted, and their overrides drag the BCL
-                            // formatting code in. Primitives are excluded — the runtime
+                            // framework struct's is reached by virtual object dispatch
+                            // or an adjacent formatting consumer. Framework structs are
+                            // boxed far more often than formatted. Primitives are
+                            // excluded — the runtime
                             // formats boxed primitives directly, and their real ToString
                             // pulls culture/Calli.
                             if (IsUserModule(held.Module) && EffectiveToString(held) is { } heldToString)

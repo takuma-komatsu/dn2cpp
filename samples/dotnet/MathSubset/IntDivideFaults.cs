@@ -144,4 +144,16 @@ static class Program
         Console.WriteLine("uconst=" + (u / 7) + "," + (u % 7));
         Console.WriteLine("done");
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static string FormatBox(object value) => value.ToString();
+
+    internal static void RunBoxedIntrinsics()
+    {
+        object handle = typeof(int).TypeHandle;
+        Console.WriteLine("boxed type handle: " + handle.GetType().Name);
+        object result = Math.DivRem((short)7, (short)7);
+        Console.WriteLine("boxed DivRem: " + FormatBox(result) + "/" + ((ITuple)result).Length);
+        Console.WriteLine("boxed tuple: " + FormatBox(((short)3, (short)4)));
+    }
 }

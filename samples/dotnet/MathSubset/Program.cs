@@ -66,6 +66,7 @@ namespace MathSubset
             if (args.Length > 0 && args[0] == "before-single-arithmetic")
                 return;
             FloatingPointComparisons.Program.RunSingleArithmetic();
+            IntDivideFaults.Program.RunBoxedIntrinsics();
         }
     }
 }
