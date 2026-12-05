@@ -72,7 +72,7 @@ internal sealed partial class MethodCompiler
     {
         var amount = Pop();
         var value = Pop();
-        bool native = value.Kind == StackKind.Ptr;
+        bool native = value.IsNativeWidth;
         bool wide = value.Kind == StackKind.I8;
         string ut = native ? "uintptr_t" : wide ? "uint64_t" : "uint32_t";
         string st = native ? "intptr_t" : wide ? "int64_t" : "int32_t";
@@ -306,27 +306,25 @@ internal sealed partial class MethodCompiler
         _ => null,
     };
 
-    // conv.i8/conv.u8/conv.i/conv.u widen to 64 bits. ECMA-335 sign-extends the
-    // signed forms and zero-extends the unsigned forms. A 32-bit source must be
-    // narrowed to the matching signedness *first*: a bare (uint64_t)int32_t in
-    // C++ sign-extends through int64_t, so e.g. conv.u8 of -15 would wrongly
-    // become 0xFFFF_FFFF_FFFF_FFF1 instead of 0x0000_0000_FFFF_FFF1.
-    private void ConvertWiden(bool unsigned)
+    // Reinterpret a narrower source at its own width before sign- or zero-extension.
+    // The native forms truncate a wider source to the target's pointer width.
+    private void ConvertWiden(bool unsigned, bool native = false)
     {
         var a = Pop();
+        string result = native ? "intptr_t" : "int64_t";
+        string target = unsigned ? (native ? "uintptr_t" : "uint64_t") : result;
         // Float source: the same defined saturating semantics as Convert above
         // ((long)1e19 == long.MaxValue, (ulong)-5.0 == 0, NaN -> 0), where the
         // plain C++ cast is UB out of range.
         if (a.Kind == StackKind.R8)
         {
-            string target = unsigned ? "uint64_t" : "int64_t";
-            Push(StackKind.I8, "int64_t",
-                $"(int64_t)dn2cpp_convert_to_integer_native<{target}>({a.Expr})");
+            Push(StackKind.I8, result,
+                $"({result})dn2cpp_convert_to_integer_native<{target}>({a.Expr})");
             return;
         }
-        string narrow = a.Kind == StackKind.I4 ? (unsigned ? "(uint32_t)" : "(int32_t)") : "";
-        string mid = unsigned ? "(uint64_t)" : "(int64_t)";
-        Push(StackKind.I8, "int64_t", $"(int64_t)({mid}({narrow}({a.Expr})))");
+        string source = a.Kind == StackKind.I4 ? (unsigned ? "(uint32_t)" : "(int32_t)")
+            : a.IsNativeWidth && !native ? (unsigned ? "(uintptr_t)" : "(intptr_t)") : "";
+        Push(StackKind.I8, result, $"({result})(({target})({source}({a.Expr})))");
         if (a.Kind is (StackKind.Ptr or StackKind.I8) && a.DelegateTag is not null)
             _stack[^1] = _stack[^1] with { DelegateTag = a.DelegateTag };
     }

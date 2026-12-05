@@ -516,17 +516,14 @@ empty because the editor loads GodotTools from a stream.
   `Dn2CppExporter` do, because an explicit path survives a relocated binary.
   Missing, a transpile that needs it fails with an actionable error
   (`Compilation.RequireShimType`) instead of dying at run time.
-- `bin/DnZlib.dll`, `bin/DnBrotli.dll`, `bin/DnHttp.dll` — the **conditional
+- `bin/DnZlib.dll`, `bin/DnBrotli.dll`, `bin/DnZstd.dll`, `bin/DnHttp.dll` — the **conditional
   default references**, beside the CLI for the same reason, injected only when
   the BCL assembly each serves is in the load set
   (`AssemblyLoadSet.InjectDefaultRefs`). A game exporter passes nothing:
   `GodotSharp → System.Diagnostics.StackTrace → System.Reflection.Metadata →
-  System.IO.Compression` puts every Godot-lane transpile in DnZlib's trigger
-  set, and an unreached shim costs one assembly-registry row. All three ship
-  unconditionally, since which a game needs is decided by its IL.
-  `dist/package-toolchain.sh` derives the required set from
-  `src/Dn2Cpp.Cli/Dn2Cpp.Cli.csproj` rather than listing it, so a fourth shim
-  forgotten here fails at packaging time, not inside an export log.
+  System.IO.Compression` triggers DnZlib and DnZstd for Godot exports.
+  `dist/package-toolchain.sh` checks the bundled assemblies against the CLI
+  project references. `bin/DnZstd.NOTICES.txt` accompanies the Zstandard codec.
 - `runtime/` — `runtime/core` (with intrinsics and PAL), `runtime/dotnetmodule`,
   `runtime/CMakeLists.txt` verbatim, and `runtime/cmake/`, the `cmake -P`
   helpers the CMakeLists runs at **build** time (today

@@ -4249,20 +4249,15 @@ stage_editor_toolchain() {
     fi
     _toolchain_stage_unlock "$lock_parent"
 
-    # bin/ must carry every assembly the CLI auto-references from its OWN
-    # directory: the runtime shim plus the three conditional backends. A missing
-    # one is SILENT — InjectDefaultRefs prints nothing on NotFound, this lane
-    # meets DnZlib's trigger via GodotSharp regardless, and the emitted C++ is a
-    # function of the LOAD SET, so the gate would assert against a DIFFERENT
-    # program. Hard FAIL, not gate_skip: the bundle came from this tree above,
-    # so a missing file means broken packaging, not an under-provisioned box.
+    # GodotSharp triggers the compression shims. A missing sibling silently
+    # changes the assembly registry emitted by the staged CLI.
     source "$_DN2CPP_GATE_ROOT/gates/_ildiet.sh"
     ildiet_assert_native "$dest/bin/ildiet" || {
         echo "FAIL: the staged toolchain is missing its ILDiet companion: $dest/bin/ildiet" >&2
         echo "      Re-package the toolchain with dist/package-toolchain.sh." >&2
         exit 1; }
     local bundle_missing="" sib
-    for sib in Dn2Cpp.Runtime DnZlib DnBrotli DnHttp; do
+    for sib in Dn2Cpp.Runtime DnZlib DnBrotli DnZstd DnHttp; do
         [ -f "$dest/bin/$sib.dll" ] || bundle_missing="$bundle_missing $sib"
     done
     [ -z "$bundle_missing" ] || {

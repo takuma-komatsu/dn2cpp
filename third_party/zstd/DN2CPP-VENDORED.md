@@ -1,7 +1,8 @@
 # Vendored Zstandard
 
 The `dn2cpp_zstd` static library provides the `ZSTD_*` and `ZDICT_*`
-symbols imported by .NET's `System.IO.Compression`. Its source matches
+symbols imported by .NET's `System.IO.Compression` when the CLI is
+invoked with `--no-default-ref DnZstd`. Its source matches
 [the zstd tree in dotnet/runtime v11.0.0](https://github.com/dotnet/runtime/tree/v11.0.0/src/native/external/zstd).
 
 ## Source and updates

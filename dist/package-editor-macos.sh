@@ -298,6 +298,8 @@ for f in \
     "Contents/MacOS/GodotSharp/Dn2Cpp/bin/Dn2Cpp.Runtime.dll" \
     "Contents/MacOS/GodotSharp/Dn2Cpp/bin/DnZlib.dll" \
     "Contents/MacOS/GodotSharp/Dn2Cpp/bin/DnBrotli.dll" \
+    "Contents/MacOS/GodotSharp/Dn2Cpp/bin/DnZstd.dll" \
+    "Contents/MacOS/GodotSharp/Dn2Cpp/bin/DnZstd.NOTICES.txt" \
     "Contents/MacOS/GodotSharp/Dn2Cpp/bin/DnHttp.dll" \
     ; do
     [ -f "$APP/$f" ] || die "the assembled bundle is missing $f"

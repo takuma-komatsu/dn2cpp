@@ -924,7 +924,7 @@ instantiation's converter-computable lookup key to its mangled registry name
 (§Generics on the patch surface).
 
 `defaultRefs` records what the base build's **conditional default-reference**
-pass decided for each shipped shim (`DnZlib`, `DnBrotli`, `DnHttp`) — the
+pass decided for each shipped shim (`DnZlib`, `DnBrotli`, `DnZstd`, `DnHttp`) — the
 `Compilation.DefaultRefOutcome` name: `Injected`, `AlreadyLoaded`,
 `TriggerAbsent`, `Suppressed`, or `NotFound`. A base build injects a shim
 whenever a trigger assembly is in its reference closure; the patch converter

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Native-integer endian reads, parsing and atomics execute through C# -> C++ -> wasm32.
+# Native-integer endian reads, parsing, atomics and shifts execute through C# -> C++ -> wasm32.
 # Long Half and BFloat16 parses and binary-to-Decimal128 conversion exercise Number.BigInteger.
 # The same generic fixtures run as CLR int/uint and Wasm nint/nuint: a host's
 # native integer width must never choose the expected wasm32 range or storage.
@@ -41,7 +41,8 @@ for observation in native clr; do
         'signed parsing native32 end' 'unsigned parsing native32 end' 'generic native32 end' \
         'signed atomics native32 end' 'unsigned atomics native32 end' 'decimal128 round tie=True' \
         'decimal128 from double=True' 'decimal128 exact binary fraction=True' \
-        'half long=1.0009766' 'bfloat16 long=1.0078125' 'bfloat16 wide integer round up=True'
+        'half long=1.0009766' 'bfloat16 long=1.0078125' 'bfloat16 wide integer round up=True' \
+        'native high bits=12' 'native signed high bits=-4' 'native integer bounds=True'
 done
 cat "$_CG_OUT/native.stdout"
 gate_cache_commit

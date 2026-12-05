@@ -23,18 +23,12 @@
 # side-by-side shared runtimes and the System.IO.Compression native surface
 # can shift shape across them.
 #
-# THE --no-default-ref FLAGS ARE WHAT KEEP THIS GATE NATIVE, and they look
-# removable because the round-trip diff passes without them. Referencing
-# System.IO.Compression makes the transpiler inject the DnZlib shim by default
-# (AssemblyLoadSet.InjectDefaultRefs), substituting the CompressionNative_*
-# P/Invokes — deflate and the CRC-32 — with pure C#. Drop the flags and the
-# real-filesystem Zip face stops exercising the native codec, silently: nothing
-# in this gate's output changes. DnBrotli is declined too although Zip never
-# uses brotli: --auto-ref pulls the Brotli assembly into the closure, so
-# without the flag that shim rides in for nothing.
+# Use the vendored codecs for this arm. The DnZlib gate exercises the managed
+# implementation of ZIP compression and CRC-32.
 source "$(dirname "$0")/_common.sh"
 
 bcl_diff_gate \
     --cli-arg --no-default-ref --cli-arg DnZlib \
     --cli-arg --no-default-ref --cli-arg DnBrotli \
+    --cli-arg --no-default-ref --cli-arg DnZstd \
     ZipFileCore System.IO.Compression System.IO.Compression.ZipFile

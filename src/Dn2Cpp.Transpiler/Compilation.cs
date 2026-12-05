@@ -1524,7 +1524,7 @@ internal sealed partial class Compilation
     /// <summary>Canonicalizes a P/Invoke module name for <see cref="NativeImpls"/>'s
     /// dictionary key: strips a leading <c>lib</c> (case-sensitively, the same
     /// prefix rule <see cref="LinkLibToken"/> applies) and lowercases. A [NativeImplementation]
-    /// backend (DnZlib/DnBrotli) is written once against the POSIX spelling
+    /// compression backend is written once against the POSIX spelling
     /// (<c>libSystem.IO.Compression.Native</c>) that <c>System.IO.Compression.dll</c> /
     /// <c>System.IO.Compression.Brotli.dll</c> — not CoreLib — declare on macOS/Linux;
     /// on win-x64 those same assemblies spell the identical native shim
@@ -5764,9 +5764,8 @@ internal sealed partial class Compilation
     /// <para><b>This list is for platform assemblies, whose roots, attribute rows and
     /// boxes belong to the runtime rather than to the application — a name does not
     /// belong here merely because dn2cpp ships it.</b> The
-    /// conditional default references (<c>DnZlib</c>, <c>DnBrotli</c>, <c>DnHttp</c> —
-    /// see <see cref="AssemblyLoadSet"/>) are shipped and are deliberately absent: they
-    /// are ordinary IL on ordinary types (<c>DnHttp.DnHttpBackend</c> is an
+    /// conditional default references (see <see cref="AssemblyLoadSet"/>) are
+    /// ordinary IL on ordinary types (<c>DnHttp.DnHttpBackend</c> is an
     /// <c>internal static class</c> with no ctor at all), and their
     /// <c>[NativeImplementation]</c> adapters already satisfy
     /// <see cref="RegisterNativeImpl"/>'s shape constraints. Adding them would take
@@ -6734,7 +6733,7 @@ internal sealed partial class Compilation
         // lazy binding, which is observable (notably a user "libc" resolver on Windows).
         string assembly = method.DeclaringClass.Module.AssemblyName;
         bool framework = IsFrameworkAssemblyName(assembly)
-            || assembly is "DnZlib" or "DnBrotli" or "DnHttp";
+            || assembly is "DnZlib" or "DnBrotli" or "DnZstd" or "DnHttp";
         return framework && (IsRuntimeProvidedPInvokeModule(pinv.ModuleName)
             || IsRuntimeProvidedPInvokeEntry(pinv.ModuleName, pinv.RawEntryPoint));
     }
@@ -7001,24 +7000,22 @@ internal sealed partial class Compilation
     /// <c>Brotli*</c> imports, which absent the shim link straight to the vendored
     /// brotli's own exports (that assembly's <c>EntryPoint</c>s are the raw brotli API
     /// names, so there is no shim TU on the native side at all).</item>
+    /// <item><c>DnZstd</c> / <c>System.IO.Compression</c> replaces the Zstandard
+    /// <c>ZSTD_*</c> and <c>ZDICT_*</c> imports. Opting out selects the vendored
+    /// Zstandard library independently of zlib.</item>
     /// <item><c>DnHttp</c> / <c>System.Net.Http</c> — the transport the intercepted
     /// <c>SocketsHttpHandler.Send</c>/<c>SendAsync</c> forwards to
     /// (<see cref="HttpShimTarget"/>); it P/Invokes the runtime's <c>dn2cpp_http_*</c>
     /// surface in place of the socket subtree the intercept cut.</item>
     /// </list>
-    /// <b>The first two swap a working path for another working path; only the third is
-    /// load-bearing.</b> Injecting a codec shim moves compression from the vendored C
-    /// library into transpiled C#, which is a choice about which implementation ships,
-    /// not the difference between compressing and not — so the gates that assert the
-    /// NATIVE codec still works have to opt out by name (<c>--no-default-ref</c>), and
-    /// their round-trip diffs pass either way, which is exactly why that opt-out looks
-    /// removable and is not. DnHttp is the asymmetric one: an <c>HttpClient</c> program
-    /// whose handler was cut with no shim to forward to fails the transpile outright
-    /// (MethodCompiler.CompileHttpShimBody, naming the remedy).</summary>
+    /// Codec gates opt out by name (<c>--no-default-ref</c>) to exercise the native
+    /// implementations. An <c>HttpClient</c> program requires the DnHttp shim once
+    /// its handler has been cut (see MethodCompiler.CompileHttpShimBody).</summary>
     internal static readonly (string Shim, string Trigger)[] DefaultReferences =
     {
         ("DnZlib",   "System.IO.Compression"),
         ("DnBrotli", "System.IO.Compression.Brotli"),
+        ("DnZstd",   "System.IO.Compression"),
         ("DnHttp",   "System.Net.Http"),
     };
 

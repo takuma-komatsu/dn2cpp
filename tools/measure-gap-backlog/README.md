@@ -99,7 +99,7 @@ stay `null`. No estimate of engineer time is inferred from method counts.
 ## Comparing runs
 
 The runner binds target/reference files, sibling DLL contents (for auto-reference
-resolution), default-shim candidates (`DnZlib`, `DnBrotli`, `DnHttp`) and the
+resolution), default-shim candidates (`DnZlib`, `DnBrotli`, `DnZstd`, `DnHttp`) and the
 auto-added `Dn2Cpp.Runtime` support assembly beside the compiler, and non-output
 policies by content. These candidates are bound conservatively even when a
 particular run does not inject them. Runtime-support bytes are input identity,

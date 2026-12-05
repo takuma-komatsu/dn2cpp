@@ -107,8 +107,26 @@ internal sealed partial class MethodCompiler
         _ => CppTypes.Of(prim),
     };
 
+    // CoreLib folds native limits for its build architecture. Compute them at the
+    // target's storage width before converting back to the CLI evaluation stack.
+    private static string PrimitiveLimit(TypeDesc type, string getter)
+    {
+        string storage = type.Primitive == PrimitiveTypeCode.UIntPtr ? "uintptr_t" : CppTypes.StorageOf(type);
+        return getter == "get_MinValue" ? $"std::numeric_limits<{storage}>::lowest()" : $"std::numeric_limits<{storage}>::max()";
+    }
+
     private bool TryEmitNumbersIntrinsic(string declType, string name, MethodSignature<TypeDesc> sig)
     {
+        if (CoreIntrinsicTypeMaps.IsNativeIntegerLimit(declType, name))
+        {
+            var result = sig.ReturnType;
+            if (sig.Header.RawValue != 0 || sig.ParameterTypes.Length != 0 || result.Kind != TypeKind.Primitive
+                || result.Primitive != CoreIntrinsicTypeMaps.WellKnownPrimitiveCode(declType))
+                throw new NotSupportedException($"Unsupported native integer limit signature for {declType}.{name}");
+            string ct = CppTypes.Of(result);
+            Push(CppTypes.KindOf(result), ct, $"(({ct})({PrimitiveLimit(result, name)}))");
+            return true;
+        }
         if (CoreIntrinsics.BrInvariantCompareInfoCallback.Matches(declType, name))
         {
             Pop(); // sender

@@ -32,21 +32,11 @@
 # a missing shim now fails the transpile outright, step 5 doubles as the regression
 # oracle for the native binary resolving its own base directory.
 #
-# The same holds for the conditionally-referenced managed backends (DnZlib, DnBrotli,
-# DnHttp), and for them it is not merely a fidelity point — the fixpoint cannot hold
-# without it. The emitted output is a function of the LOAD SET, not of reachability:
-# CppEmitter.EmitAssemblyRegistry lists every entry of _c.Modules without consulting
-# reachability at all, so one extra loaded module that nothing calls still changes
-# generated.cpp byte for byte. And one of them IS loaded here — the --auto-ref closure
-# pulls System.IO.Compression in through Dn2Cpp.Transpiler -> System.Reflection.Metadata,
-# without a single reachable method, which is precisely the condition DnZlib's injection
-# keys on. The two sides have DIFFERENT base directories (managed: src/Dn2Cpp.Cli/bin/…,
-# native: this $OUT), so absent the copies below the native side would load one module
-# fewer than the managed side and step 5's diff would fail every time.
-# All three are copied, though only DnZlib is injected today: leaving the other two out
-# would make the symmetry depend on an EXTERNAL fact — the BCL's own reverse-reference
-# graph — and it would break on the day an SDK update starts pulling System.Net.Http
-# into the closure, on one side only. Three files make it structural.
+# The emitted assembly registry includes every loaded module. The reference
+# closure of System.Reflection.Metadata includes System.IO.Compression, so the
+# self-host loads DnZlib and DnZstd even when no codec body is reachable. Copy
+# every conditional default reference beside the native CLI so both stages
+# resolve the same inputs as the framework closure changes.
 #
 # The real BCL System.Linq is referenced directly, mirroring how samples
 # transpile since the transpiler closed the gap on it. Both stages (the managed
@@ -110,6 +100,8 @@ compile_console "$OUT" dn2cpp
 cp -f "$BIN/Dn2Cpp.Runtime.dll" "$OUT/Dn2Cpp.Runtime.dll"
 cp -f "$BIN/DnZlib.dll"   "$OUT/DnZlib.dll"
 cp -f "$BIN/DnBrotli.dll" "$OUT/DnBrotli.dll"
+cp -f "$BIN/DnZstd.dll"   "$OUT/DnZstd.dll"
+cp -f "$BIN/DnZstd.NOTICES.txt" "$OUT/DnZstd.NOTICES.txt"
 cp -f "$BIN/DnHttp.dll"   "$OUT/DnHttp.dll"
 ildiet_stage_native "$OUT/ildiet"
 # Stamp the binary with the source tree it was built from, beside it. This is what

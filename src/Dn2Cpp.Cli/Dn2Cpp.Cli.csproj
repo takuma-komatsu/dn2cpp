@@ -113,6 +113,11 @@
                       OutputItemType="Content"
                       CopyToOutputDirectory="PreserveNewest"
                       Pack="false" />
+    <ProjectReference Include="../../internal/DnZstd/src/DnZstd/DnZstd.csproj"
+                      ReferenceOutputAssembly="false"
+                      OutputItemType="Content"
+                      CopyToOutputDirectory="PreserveNewest"
+                      Pack="false" />
     <ProjectReference Include="../../internal/DnHttp/src/DnHttp/DnHttp.csproj"
                       ReferenceOutputAssembly="false"
                       OutputItemType="Content"

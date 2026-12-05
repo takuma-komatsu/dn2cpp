@@ -65,13 +65,15 @@ done
 # exporter does. Assert they are there: a bundle without the shim cannot transpile a
 # program that enumerates an array — the emit needs SZArrayEnumerable<T> for the array's
 # IEnumerable<T> interface map — and one missing a backend cannot transpile a game whose
-# IL reaches the swapped-out surface (zlib/brotli decompression, HttpClient). In both
+# IL reaches the swapped-out surface (compression, HttpClient). In both
 # cases this script would otherwise report a wiring accident as a downstream failure,
 # blaming the transpile or the native build for a file the packaging never copied.
-for sib in Dn2Cpp.Runtime DnZlib DnBrotli DnHttp; do
+for sib in Dn2Cpp.Runtime DnZlib DnBrotli DnZstd DnHttp; do
     [ -f "$BUNDLE/bin/$sib.dll" ] || {
         echo "error: bundle bin/ is missing $sib.dll" >&2; exit 1; }
 done
+[ -s "$BUNDLE/bin/DnZstd.NOTICES.txt" ] || {
+    echo "error: bundle bin/ is missing the DnZstd notices" >&2; exit 1; }
 # Game projects compile against this file, so it must be the net8.0 build: a
 # project on a framework older than the build's cannot reference it (CS1705).
 LC_ALL=C grep -q -a -F '.NETCoreApp,Version=v8.0' "$BUNDLE/bin/Dn2Cpp.Runtime.dll" || {
