@@ -1105,7 +1105,7 @@ internal static unsafe class DecoderEngine
        reading can't be continued with ReadBlockLength. */
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int SafeReadBlockLength(
-        BrotliDecoderState* s, nuint* result, HuffmanCode* table,
+        BrotliDecoderState* s, ulong* result, HuffmanCode* table,
         BrotliBitReader* br)
     {
         nuint index;
@@ -1385,7 +1385,7 @@ internal static unsafe class DecoderEngine
         HuffmanCode* len_tree = &s->block_len_trees[
             tree_type * BROTLI_HUFFMAN_MAX_SIZE_26];
         BrotliBitReader* br = &s->br;
-        nuint* ringbuffer = (nuint*)&s->block_type_rb[tree_type * 2];
+        ulong* ringbuffer = &s->block_type_rb[tree_type * 2];
         nuint block_type;
         if (max_block_type <= 1)
         {
@@ -1403,7 +1403,7 @@ internal static unsafe class DecoderEngine
             BrotliBitReaderState memento;
             BrotliBitReaderSaveState(br, &memento);
             if (SafeReadSymbol(type_tree, br, &block_type) == 0) return BROTLI_DECODER_NEEDS_MORE_INPUT;
-            if (SafeReadBlockLength(s, (nuint*)&s->block_length[tree_type], len_tree, br) == 0)
+            if (SafeReadBlockLength(s, &s->block_length[tree_type], len_tree, br) == 0)
             {
                 s->substate_read_block_length = BROTLI_STATE_READ_BLOCK_LENGTH_NONE;
                 BrotliBitReaderRestoreState(br, &memento);
@@ -1413,11 +1413,11 @@ internal static unsafe class DecoderEngine
 
         if (block_type == 1)
         {
-            block_type = ringbuffer[1] + 1;
+            block_type = (nuint)ringbuffer[1] + 1;
         }
         else if (block_type == 0)
         {
-            block_type = ringbuffer[0];
+            block_type = (nuint)ringbuffer[0];
         }
         else
         {
@@ -2994,14 +2994,17 @@ internal static unsafe class DecoderEngine
                 goto case BROTLI_STATE_HUFFMAN_CODE_0;
 
                 case BROTLI_STATE_HUFFMAN_CODE_0:
+                {
                     if (s->loop_counter >= 3)
                     {
                         s->state = BROTLI_STATE_METABLOCK_HEADER_2;
                         break;
                     }
                     /* Reads 1..11 bits. */
-                    result = DecodeVarLenUint8(s, br,
-                        (nuint*)&s->num_block_types[s->loop_counter]);
+                    nuint num_block_types = (nuint)s->num_block_types[s->loop_counter];
+                    result = DecodeVarLenUint8(s, br, &num_block_types);
+                    /* The long stage resumes with the partial value on NEEDS_MORE_INPUT. */
+                    s->num_block_types[s->loop_counter] = num_block_types;
                     if (result != BROTLI_DECODER_SUCCESS)
                     {
                         break;
@@ -3015,6 +3018,7 @@ internal static unsafe class DecoderEngine
                     s->state = BROTLI_STATE_HUFFMAN_CODE_1;
                     /* Fall through. */
                     goto case BROTLI_STATE_HUFFMAN_CODE_1;
+                }
 
                 case BROTLI_STATE_HUFFMAN_CODE_1:
                 {
@@ -3043,7 +3047,7 @@ internal static unsafe class DecoderEngine
                 case BROTLI_STATE_HUFFMAN_CODE_3:
                 {
                     int tree_offset = s->loop_counter * BROTLI_HUFFMAN_MAX_SIZE_26;
-                    if (SafeReadBlockLength(s, (nuint*)&s->block_length[s->loop_counter],
+                    if (SafeReadBlockLength(s, &s->block_length[s->loop_counter],
                         &s->block_len_trees[tree_offset], br) == 0)
                     {
                         result = BROTLI_DECODER_NEEDS_MORE_INPUT;

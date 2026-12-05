@@ -33,8 +33,11 @@ public layers (`Brotli.cs`, `Streams/`) use normal BCL idioms instead.
   `CmdLutElement` 8) either way. `sizeof`-based byte math, `memcpy`-as-image blob decoding and
   16-bit stores through sub-word field pointers (`&cmd->cmd_prefix_` as `ushort*`) may assume it.
 - `BROTLI_BOOL` is `int` (0/1) at every ABI-shaped surface; `bool` only for genuinely local logic.
-  `size_t` and `brotli_reg_t` are `nuint` (64-bit on every dn2cpp target); pointer arithmetic
-  stays pointer arithmetic.
+  Use `nuint` for `size_t` and native-sized indices, while pointer arithmetic stays pointer
+  arithmetic. The decoder's bit reservoir and its save/restore value use `ulong` on every
+  target; the 64-bit refill path still needs that width on wasm32. Refill and shift at the
+  reservoir's width; masked results of at most 32 bits fit in `nuint`. Index fixed buffers
+  at their declared element width even when their individual values fit in `nuint`.
 
 ## Control flow
 

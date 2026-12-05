@@ -5,9 +5,9 @@
 // struct BrotliDecoderState below; instances live in unmanaged memory only.
 //
 // Layout notes (PORTING.md):
-//   - brotli_reg_t / size_t fields are nuint; embedded brotli_reg_t arrays are
-//     fixed ulong buffers (identical on the 64-bit-only dn2cpp targets),
-//     because fixed buffers cannot have nuint elements.
+//   - Embedded brotli_reg_t arrays use fixed ulong buffers because fixed
+//     buffers cannot have nuint elements. Index them with their declared
+//     element width, even when individual values fit in nuint.
 //   - Embedded HuffmanCode arrays are fixed uint buffers (HuffmanCode is
 //     4 bytes) with HuffmanCode* accessor properties, keeping 4-byte alignment.
 //   - The C unions (buffer, arena) are LayoutKind.Explicit structs with both

@@ -2,8 +2,8 @@
 // (brotli v1.2.1).
 //
 // Choices, per PORTING.md:
-//   - brotli_reg_t is nuint; every dn2cpp target is 64-bit, so the
-//     BROTLI_64_BITS branches of the C are the only ones ported.
+//   - The bit reservoir uses ulong on all targets: only the BROTLI_64_BITS
+//     branches of the C are ported.
 //   - Little-endian is assumed (and asserted once here): the
 //     BROTLI_UNALIGNED_LOAD*LE macros map straight to Unsafe.ReadUnaligned.
 //   - BROTLI_UNALIGNED_READ_FAST is treated as true (Unsafe.ReadUnaligned is
