@@ -1409,8 +1409,6 @@ internal sealed partial class MethodCompiler
                     Push(StackKind.I4, "int32_t", $"dn2cpp_tcs_try_set_result(((Dn2CppTaskCompletionSource*)({t.Expr}))->task, {store})");
                 return true;
             }
-            // Only the single-Exception overloads; SetException(IEnumerable<Exception>)
-            // stays a loud unsupported-intrinsic error (no AggregateException model).
             case ("System.Threading.Tasks.TaskCompletionSource", "SetException")
                 when sig.ParameterTypes is [{ Kind: TypeKind.Class, Class.FullName: "System.Exception" }]:
             case ("System.Threading.Tasks.TaskCompletionSource", "TrySetException")
@@ -1426,6 +1424,30 @@ internal sealed partial class MethodCompiler
                 else
                     Push(StackKind.I4, "int32_t",
                         $"dn2cpp_tcs_try_set_exception(((Dn2CppTaskCompletionSource*)({t.Expr}))->task, {Cast(ex, "Dn2CppObject*")})");
+                return true;
+            }
+            case ("System.Threading.Tasks.TaskCompletionSource", "SetException" or "TrySetException")
+                when CoreIntrinsics.TaskExceptionSequenceElement(name, sig) is { } element:
+            {
+                if (_c.EnumerationDispatch(element) is not { } enumeration)
+                    throw new NotSupportedException("TaskCompletionSource.SetException requires IEnumerable<Exception> dispatch.");
+                var exceptions = Pop();
+                var source = Pop();
+                string sequence = NewTemp(exceptions.CppType);
+                Emit($"{sequence} = {exceptions.Expr};");
+                EmitArgumentRequired(exceptions with { Expr = sequence }, "exceptions");
+                string list = NewTemp("Dn2CppRefList*");
+                Emit($"{list} = dn2cpp_reflist_new();");
+                EmitForEach(exceptions with { Expr = sequence }, enumeration, element, item =>
+                {
+                    Emit($"    if ({item} == nullptr) dn2cpp_throw_argument_param(DN2CPP_SR_TCS_NULL_EXCEPTION, \"exceptions\");");
+                    Emit($"    dn2cpp_reflist_add({list}, (Dn2CppObject*)({item}));");
+                });
+                string args = $"{Cast(source, "Dn2CppTaskCompletionSource*")}, {list}";
+                if (name == "SetException")
+                    Emit($"dn2cpp_tcs_set_exceptions({args});");
+                else
+                    Push(StackKind.I4, "int32_t", $"dn2cpp_tcs_try_set_exceptions({args})");
                 return true;
             }
             // SetCanceled([CancellationToken]) — the transition allocates its own

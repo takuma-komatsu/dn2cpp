@@ -117,6 +117,9 @@ internal sealed partial class Compilation
                     definition.DecodeSignature(RawSignatureProvider.Instance, null)))
                 : CoreIntrinsics.IsTaskCompletionSourceOwner(owner)
                 ? name is not ("SetFromTask" or "TrySetFromTask")
+                    && !(CoreIntrinsics.IsTaskExceptionSetterName(name)
+                        && CoreIntrinsics.IsTaskExceptionSetterDeclaration(name,
+                            definition.DecodeSignature(RawSignatureProvider.Instance, null)))
                 : owner.FullName == "System.Threading.Tasks.TaskScheduler"
                 ? !(CoreIntrinsics.IsTaskSchedulerMemberName(owner.FullName, name) || CoreIntrinsics.IsManagedTaskEventName(name))
                 : !CoreIntrinsics.IsTaskLifecycleCandidate(name, reader.GetBlobReader(definition.Signature))) continue;

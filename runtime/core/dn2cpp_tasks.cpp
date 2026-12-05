@@ -3085,6 +3085,15 @@ int32_t dn2cpp_tcs_try_set_exception(Dn2CppTask* t, Dn2CppObject* exception)
     return dn2cpp_task_await_winner(t, dn2cpp_task_try_set_exception(t, exception));
 }
 
+int32_t dn2cpp_tcs_try_set_exceptions(Dn2CppTaskCompletionSource* source, Dn2CppRefList* exceptions)
+{
+    if (exceptions->count == 0)
+        dn2cpp_throw_argument_param(DN2CPP_SR_TCS_EMPTY_EXCEPTIONS, "exceptions");
+    auto* task = dn2cpp_null_check(source)->task;
+    return dn2cpp_task_await_winner(task, dn2cpp_task_finish_recorded(task, DN2CPP_TASK_FAULTED,
+        0, nullptr, nullptr, dn2cpp_reflist_to_array(exceptions)));
+}
+
 int32_t dn2cpp_tcs_try_set_canceled(Dn2CppTask* t, Dn2CppCancelSource* source)
 {
     return dn2cpp_task_await_winner(t, dn2cpp_task_try_set_canceled(t, source));
@@ -3134,6 +3143,12 @@ void dn2cpp_tcs_set_result(Dn2CppTask* t, uint64_t result)
 void dn2cpp_tcs_set_exception(Dn2CppTask* t, Dn2CppObject* exception)
 {
     if (!dn2cpp_tcs_try_set_exception(t, exception))
+        dn2cpp_tcs_throw_settled();
+}
+
+void dn2cpp_tcs_set_exceptions(Dn2CppTaskCompletionSource* source, Dn2CppRefList* exceptions)
+{
+    if (!dn2cpp_tcs_try_set_exceptions(source, exceptions))
         dn2cpp_tcs_throw_settled();
 }
 

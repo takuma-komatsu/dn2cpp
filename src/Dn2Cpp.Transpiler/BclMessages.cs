@@ -166,6 +166,8 @@ internal static class BclMessages
         "SemaphoreSlim_Wait_TimeSpanTimeoutWrong",
         "Task_Delay_InvalidMillisecondsDelay",
         "Task_MustBeCompleted",
+        "TaskCompletionSourceT_TrySetException_NoExceptions",
+        "TaskCompletionSourceT_TrySetException_NullException",
         "TaskT_ConfigureAwait_InvalidOptions",
         "Task_InvalidTimerTimeSpan",
         "ThreadState_NotStarted",

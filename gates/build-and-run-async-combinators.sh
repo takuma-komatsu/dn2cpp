@@ -155,8 +155,14 @@ gate_extra_asserts() {
         'completed task string: System.Threading.Tasks.Task`1[System.Threading.Tasks.VoidTaskResult]' \
         'completed task cached: True, wait handle: True' \
         > "$out/managed-scheduler-and-cancellation.expected"
-    gate_output suffix "$native" "$out/managed-scheduler-and-cancellation.expected" \
+    local before_enumerable="$out/before-enumerable-task-exceptions.native.stdout"
+    gate_output select "$native" "$before_enumerable" \
+        --before 'enumerable TrySetException: True' --policy crlf || return 1
+    gate_output suffix "$before_enumerable" "$out/managed-scheduler-and-cancellation.expected" \
         --after '== managed scheduler dispatch ==' --policy crlf || return 1
+    gate_output byte-witness "$native" 'enumerable try: Faulted/True/True' \
+        'enumerable set: Faulted/True/True' 'invalid sequence: 2/1/WaitingForActivation' \
+        'settled sequences: 8/3' 'enumerable overloads: 2/2' --policy crlf || return 1
     before="$out/before-pool-scheduler.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-pool-scheduler
     gate_output prefix "$native" "$before" --before '== pool scheduler and constructor types ==' --policy crlf || return 1

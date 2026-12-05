@@ -2397,6 +2397,8 @@ inline constexpr const char* DN2CPP_SR_SEMAPHORE_TIMEOUT = "SemaphoreSlim_Wait_T
 inline constexpr const char* DN2CPP_SR_SEMAPHORE_TIMESPAN_TIMEOUT = "SemaphoreSlim_Wait_TimeSpanTimeoutWrong";
 inline constexpr const char* DN2CPP_SR_TASK_DELAY_MS = "Task_Delay_InvalidMillisecondsDelay";
 inline constexpr const char* DN2CPP_SR_TASK_MUST_BE_COMPLETED = "Task_MustBeCompleted";
+inline constexpr const char* DN2CPP_SR_TCS_EMPTY_EXCEPTIONS = "TaskCompletionSourceT_TrySetException_NoExceptions";
+inline constexpr const char* DN2CPP_SR_TCS_NULL_EXCEPTION = "TaskCompletionSourceT_TrySetException_NullException";
 inline constexpr const char* DN2CPP_SR_TASK_DELAY_SPAN = "Task_InvalidTimerTimeSpan";
 inline constexpr const char* DN2CPP_SR_TASK_START_COMPLETED = "Task_Start_TaskCompleted";
 inline constexpr const char* DN2CPP_SR_TASK_START_PROMISE = "Task_Start_Promise";
@@ -8347,6 +8349,8 @@ void dn2cpp_tcs_set_canceled(Dn2CppTask* t, Dn2CppCancelSource* source = nullptr
 int32_t dn2cpp_tcs_try_set_result(Dn2CppTask* t, uint64_t result);
 int32_t dn2cpp_tcs_try_set_exception(Dn2CppTask* t, Dn2CppObject* exception);
 int32_t dn2cpp_tcs_try_set_canceled(Dn2CppTask* t, Dn2CppCancelSource* source = nullptr);
+int32_t dn2cpp_tcs_try_set_exceptions(Dn2CppTaskCompletionSource* source, Dn2CppRefList* exceptions);
+void dn2cpp_tcs_set_exceptions(Dn2CppTaskCompletionSource* source, Dn2CppRefList* exceptions);
 int32_t dn2cpp_tcs_try_set_from_task(Dn2CppTaskCompletionSource* source, Dn2CppTask* completed, bool copyResult);
 void dn2cpp_tcs_set_from_task(Dn2CppTaskCompletionSource* source, Dn2CppTask* completed, bool copyResult);
 // Enqueue a resumption on the cooperative run queue.

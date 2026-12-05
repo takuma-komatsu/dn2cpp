@@ -26,6 +26,47 @@ internal static partial class CoreIntrinsics
     internal static bool IsTaskCompletionTransfer(MethodInfo method) =>
         method.Name is ("SetFromTask" or "TrySetFromTask") && IsTaskCompletionSourceOwner(method.DeclaringClass);
 
+    internal static bool IsTaskCompletionSourceDefinition(Module module, TypeDefinitionHandle handle)
+    {
+        if (module.AssemblyName != "System.Private.CoreLib" || handle.IsNil)
+            return false;
+        var reader = module.Reader;
+        var definition = reader.GetTypeDefinition(handle);
+        var names = reader.StringComparer;
+        return names.Equals(definition.Namespace, "System.Threading.Tasks")
+            && (names.Equals(definition.Name, "TaskCompletionSource") || names.Equals(definition.Name, "TaskCompletionSource`1"));
+    }
+
+    internal static bool IsTaskExceptionSetterName(string name) => name is "SetException" or "TrySetException";
+
+    private static bool IsTaskExceptionSetterReturn(string name, bool returnsVoid, bool returnsBoolean) => name switch
+    {
+        "SetException" => returnsVoid,
+        "TrySetException" => returnsBoolean,
+        _ => false,
+    };
+
+    internal static bool IsTaskExceptionSetterDeclaration(string name, MethodSignature<string> sig) =>
+        sig.Header.RawValue == 0x20
+        && IsTaskExceptionSetterReturn(name, sig.ReturnType == "System.Void", sig.ReturnType == "System.Boolean")
+        && sig.ParameterTypes is ["System.Exception" or "System.Collections.Generic.IEnumerable`1<System.Exception>"];
+
+    internal static TypeDesc? TaskExceptionSequenceElement(string name, MethodSignature<TypeDesc> sig)
+    {
+        if (sig.Header.RawValue != 0x20
+            || !IsTaskExceptionSetterReturn(name, sig.ReturnType.IsVoid,
+                sig.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean })
+            || sig.ParameterTypes is not [{ Kind: TypeKind.Class, Class: { IsInterface: true, Handle.IsNil: false,
+                Module.AssemblyName: "System.Private.CoreLib" } sequence }]
+            || sequence.Context.TypeArgs is not [{ Kind: TypeKind.Class,
+                Class: { FullName: "System.Exception", Module.AssemblyName: "System.Private.CoreLib" } } element])
+            return null;
+        var reader = sequence.Module.Reader;
+        var definition = reader.GetTypeDefinition(sequence.Handle);
+        return reader.StringComparer.Equals(definition.Namespace, "System.Collections.Generic")
+            && reader.StringComparer.Equals(definition.Name, "IEnumerable`1") ? element : null;
+    }
+
     internal static bool IsTaskDefaultResultField(ClassInfo owner, string name)
     {
         if (name != "s_defaultResultTask" || owner.IntrinsicCppName != "Dn2CppTask*"
