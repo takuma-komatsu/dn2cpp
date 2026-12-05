@@ -27,6 +27,34 @@ namespace ReflectAssemblySubset
 
     static class Program
     {
+        internal static unsafe void RunIndirectExecutingAssembly()
+        {
+            Func<Assembly> group = Assembly.GetExecutingAssembly;
+            delegate* managed<Assembly> pointer = &Assembly.GetExecutingAssembly;
+            MethodInfo method = typeof(Assembly).GetMethod(nameof(Assembly.GetExecutingAssembly), Type.EmptyTypes);
+            var bound = (Func<Assembly>)Delegate.CreateDelegate(typeof(Func<Assembly>), method);
+            Console.WriteLine("binding=" + (group.Method == method) + "/" + (bound.Method == method) + "/" + (pointer != null));
+
+            PrintExecutingAssemblyCall("group", group);
+            PrintExecutingAssemblyCall("bound", bound);
+            try { Console.WriteLine("pointer=" + pointer().GetName().Name); }
+            catch (PlatformNotSupportedException e) { Console.WriteLine("pointer=" + DescribeRefusal(e)); }
+            try { Console.WriteLine("invoke=" + ((Assembly)method.Invoke(null, null)).GetName().Name); }
+            catch (TargetInvocationException e) when (e.InnerException is PlatformNotSupportedException refusal)
+            {
+                Console.WriteLine("invoke=TargetInvocationException:" + DescribeRefusal(refusal));
+            }
+        }
+
+        private static void PrintExecutingAssemblyCall(string route, Func<Assembly> call)
+        {
+            try { Console.WriteLine(route + "=" + call().GetName().Name); }
+            catch (PlatformNotSupportedException e) { Console.WriteLine(route + "=" + DescribeRefusal(e)); }
+        }
+
+        private static string DescribeRefusal(PlatformNotSupportedException refusal) =>
+            nameof(PlatformNotSupportedException) + ":" + refusal.Message;
+
         internal static void Run()
         {
             Console.WriteLine("== assembly identity ==");

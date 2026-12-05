@@ -1429,6 +1429,13 @@ exclude) and never widens it;
 `DN2CPP_CPU_FEATURES_DIAG=1` prints the detected, allowed and effective sets
 once on stderr. Portable SIMD remains available through Highway.
 
+Direct `Assembly.GetExecutingAssembly()` calls return the calling method's
+assembly. Invoking it through a delegate, managed function pointer, or reflection
+throws `PlatformNotSupportedException` instead of guessing the caller.
+`MethodInfo.Invoke` wraps that exception in `TargetInvocationException` by
+default; `BindingFlags.DoNotWrapExceptions` suppresses the wrapper. Call the
+method directly and pass the resulting assembly instead.
+
 ### Runtime quirks
 
 - **The first `godot --headless --import` may abort in editor doc-gen

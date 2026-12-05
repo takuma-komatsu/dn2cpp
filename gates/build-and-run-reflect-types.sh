@@ -334,7 +334,7 @@ DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|template-arguments-prefix-
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|template-signature-allocation-prefix-argv:before-template-signature-allocation|uninitialized-template-outcomes"
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|forbidden-generic-arguments-prefix-argv:before-forbidden-generic-arguments"
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|string-clone-copies-native-argv:string-clone-copies"
-DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|type-gettype-ignorecase|before-type-gettype-ignorecase"
+DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|type-gettype-ignorecase|before-type-gettype-ignorecase|indirect-executing-assembly"
 DN2CPP_GATE_EXTRA_INPUTS="$DN2CPP_GATE_EXTRA_INPUTS samples/dotnet/TypeGetTypeIgnoreCase/TypeGetTypeIgnoreCase.csproj samples/dotnet/TypeGetTypeIgnoreCase/Program.cs samples/dotnet/TypeGetTypeIgnoreCase/ShadowCoreType.cs samples/dotnet/TypeGetTypeIgnoreCase/PaddingTypes.cs samples/dotnet/TypeGetTypeIgnoreCase/ForwardedNestedTypes.cs samples/dotnet/TypeGetTypeIgnoreCaseForwarder/TypeGetTypeIgnoreCaseForwarder.csproj samples/dotnet/TypeGetTypeIgnoreCaseForwarder/Forwarder.cs samples/dotnet/TypeGetTypeIgnoreCaseForwarded/TypeGetTypeIgnoreCaseForwarded.csproj samples/dotnet/TypeGetTypeIgnoreCaseForwarded/Program.cs"
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|template-constraint-fallbacks-prefix-argv:before-template-constraint-fallbacks|nested-metadata|open-interfaces|closed-constraints|nullable-type-query"
 
@@ -395,8 +395,21 @@ gate_intrinsic_template_row_asserts() {
         && grep -Fq 'name the closed generic instantiation statically' <<<"$rows" \
         || { echo 'FAIL: runtime intrinsic argument must retain its static-name remedy' >&2; return 1; }
 }
+gate_indirect_executing_assembly_asserts() {
+    local out="$1" scenario=indirect-executing-assembly
+    local refused='PlatformNotSupportedException:Assembly.GetExecutingAssembly requires a direct call; pass the assembly explicitly instead of binding this method.'
+    gate_capture_ok "$out/$scenario-native" run_bounded "$out/ReflectTypes$EXE_EXT" "$scenario"
+    gate_capture_ok "$out/$scenario-clr" run_bounded dotnet "$_CG_APP" "$scenario"
+    printf '%s\n' 'binding=True/True/True' "group=$refused" "bound=$refused" "pointer=$refused" \
+        "invoke=TargetInvocationException:$refused" > "$out/$scenario-native.expected"
+    printf '%s\n' 'binding=True/True/True' 'group=ReflectTypes' 'bound=ReflectTypes' 'pointer=ReflectTypes' \
+        'invoke=ReflectTypes' > "$out/$scenario-clr.expected"
+    gate_output compare "$out/$scenario-native.stdout" "$out/$scenario-native.expected" --policy crlf
+    gate_output compare "$out/$scenario-clr.stdout" "$out/$scenario-clr.expected" --policy crlf
+}
 gate_extra_asserts() {
     local custom_type='== lowered custom Type =='
+    gate_indirect_executing_assembly_asserts "$1"
     gate_string_clone_prefix_asserts "$1"
     gate_type_gettype_ignorecase_asserts "$1"
     gate_intrinsic_template_row_asserts "$1"
