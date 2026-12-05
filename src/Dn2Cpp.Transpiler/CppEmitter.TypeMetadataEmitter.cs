@@ -1397,13 +1397,15 @@ internal sealed partial class CppEmitter
                         NoteReflectedType(parameter);
                 }
             }
-            foreach (var method in _c.RuntimeOwnedSelectedMethodRows().ToList())
+            foreach (var method in _c.RuntimeOwnedSelectedMethodRows().Concat(_c.NamedTaskFromResultClosures).ToList())
             {
                 if (!IsRuntimeOwnedSelectedRow(method))
                     continue;
                 NoteReflectedType(method.Signature.ReturnType);
                 foreach (var parameter in method.Signature.ParameterTypes)
                     NoteReflectedType(parameter);
+                foreach (var argument in method.Context.MethodArgs)
+                    NoteReflectedType(argument);
             }
             foreach (var (owner, properties) in _c.NamedIntrinsicProperties)
                 if (_c.KeepsReflectionMetadata(owner))
@@ -2531,6 +2533,13 @@ internal sealed partial class CppEmitter
                 }
                 _e._namedRuntimeMethodRows.TryAdd(address, method);
             }
+            // One view per definition, not one name entry per closed tuple. Both
+            // the view and MakeGenericMethod use the existing private method table.
+            foreach (var method in _c.NamedTaskFromResultClosures
+                         .OrderBy(m => m.CppName, StringComparer.Ordinal)
+                         .DistinctBy(m => (m.DeclaringClass, m.Handle)))
+                if (_memberAddr.TryGetValue(method, out var address))
+                    _e._namedRuntimeMethodRows.TryAdd(address, method);
         }
 
         private IEnumerable<MethodInfo> SelectedPropertyAccessors(
@@ -2609,7 +2618,9 @@ internal sealed partial class CppEmitter
 
         private void EmitDelegateMethodCatalog()
         {
-            if (!_c.ReadsDelegateMethod && !_c.NeedsReflectionDelegateBind && _c.HotUpdateGetType is null)
+            bool ordinaryCatalog = _c.ReadsDelegateMethod || _c.NeedsReflectionDelegateBind || _c.HotUpdateGetType is not null;
+            var knownTaskRows = _c.NamedTaskFromResultClosures.ToLookup(m => m.DeclaringClass);
+            if (!ordinaryCatalog && knownTaskRows.Count == 0)
                 return;
             var entries = new List<string>();
             if (_c.ReadsDelegateMethod)
@@ -2619,21 +2630,24 @@ internal sealed partial class CppEmitter
             {
                 // Object descriptors need their declaration tokens for delegate
                 // equality even when the program never reads Delegate.Method.
-                if (!_c.ReadsDelegateMethod && cls.FullName != "System.Object")
+                bool includeOrdinaryRows = _c.ReadsDelegateMethod || ordinaryCatalog && cls.FullName == "System.Object";
+                if (!includeOrdinaryRows && !knownTaskRows.Contains(cls))
                     continue;
                 if (_e.SkipsCanonicalMetadata(cls) || !_c.KeepsReflectionMetadata(cls)
                     || !_e.TypeInfoSymbolDefined(cls.CppTypeInfoName)
                     || (CoreIntrinsics.RuntimeTypeInfoSymbol(cls) is null && !_e.IsOpaque(cls)))
                     continue;
                 cls.EnsureMembers();
-                var methods = cls.Methods.Where(m => !m.Handle.IsNil
-                    && (_c.Reachable.Contains(m) || _c.KeepsUnreachedRow(m)
-                        || cls.FullName == "System.SZArrayHelper" && m.Context.MethodArgs.Length != 0)).ToList();
-                if (!_c.ReadsDelegateMethod)
+                var methods = includeOrdinaryRows
+                    ? cls.Methods.Where(m => !m.Handle.IsNil
+                        && (_c.Reachable.Contains(m) || _c.KeepsUnreachedRow(m)
+                            || cls.FullName == "System.SZArrayHelper" && m.Context.MethodArgs.Length != 0)).ToList()
+                    : new List<MethodInfo>();
+                if (includeOrdinaryRows && !_c.ReadsDelegateMethod)
                     methods = _c.GetDelegateIdentityDeclarations().Where(m => m.DeclaringClass == cls
                         && !m.Handle.IsNil && !m.IsStatic
                         && (m == _c.HotUpdateGetType || m.IsVirtual && m.Name is "ToString" or "Equals" or "GetHashCode")).Distinct().ToList();
-                else
+                else if (_c.ReadsDelegateMethod)
                 {
                     foreach (string name in new[] { "ToString", "Equals", "GetHashCode" })
                         if (_c.ObjectVirtualMetadataTarget(cls, name) is { } target
@@ -2647,6 +2661,9 @@ internal sealed partial class CppEmitter
                     // A closed intrinsic handle's ordinary table already owns these
                     // accessors; Delegate.Method can read the same handles there.
                     methods.RemoveAll(m => _memberAddr.ContainsKey(m) && properties.Values.Any(p => p.Contains(m)));
+                foreach (var method in knownTaskRows[cls])
+                    if (!methods.Contains(method))
+                        methods.Add(method);
                 methods = methods.Where(_e.HasReflectableMethodArguments)
                     .OrderBy(m => m.CppName, System.StringComparer.Ordinal).ToList();
                 if (BuildMemberTable(cls, methods, "delegatetab") is { } table)

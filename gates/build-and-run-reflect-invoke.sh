@@ -2307,7 +2307,8 @@ DN2CPP_STRICT_COMPLETION=1 DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEX
 # witness so a skipped tail cannot make both outputs look successful.
 gate_output byte-witness "$_CG_OUT/gate.native.stdout" --count 1 --policy crlf \
     'runtime Int16.CompareTo(Int16): 4' 'runtime Byte.Parse(String): 42' \
-    'runtime IntPtr.ToInt64(): -17' 'runtime Byte.Parse by name: no unique overload'
+    'runtime IntPtr.ToInt64(): -17' 'runtime Byte.Parse by name: no unique overload' \
+    'runtime Task.FromResult<int>: 73/True/True/True'
 for axis in native dotnet; do
     if [ "$axis" = native ]; then
         gate_capture_ok "$_CG_OUT/private-accessors-before.$axis" run_bounded "$_CG_OUT/ReflectInvoke$EXE_EXT" before-inherited-private-accessors

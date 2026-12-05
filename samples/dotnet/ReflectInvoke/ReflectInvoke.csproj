@@ -80,5 +80,7 @@
     <Compile Include="RuntimeOwnedPropertiesSubset.cs" />
     <Compile Remove="RuntimeOwnedPrimitiveMethodsSubset.cs" />
     <Compile Include="RuntimeOwnedPrimitiveMethodsSubset.cs" />
+    <Compile Remove="RuntimeOwnedTaskFromResultSubset.cs" />
+    <Compile Include="RuntimeOwnedTaskFromResultSubset.cs" />
   </ItemGroup>
 </Project>
