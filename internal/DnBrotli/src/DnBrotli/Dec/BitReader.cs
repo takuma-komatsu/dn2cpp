@@ -1,8 +1,8 @@
 // Port of c/dec/bit_reader.{h,c} (brotli v1.2.1).
 //
 // Configuration choices, fixed for every dn2cpp target (PORTING.md):
-//   - brotli_reg_t is nuint and BROTLI_64_BITS is true: only the 64-bit
-//     branches of the C are ported.
+//   - The accumulator is always 64-bit, including on wasm32: only the
+//     BROTLI_64_BITS branches of the C are ported.
 //   - BROTLI_UNALIGNED_READ_FAST is true (Unsafe.ReadUnaligned is a plain
 //     load), so BrotliWarmupBitReader's aligned_read_mask is always 0 — the
 //     alignment loop is retained but never iterates.
@@ -23,7 +23,7 @@ namespace DnBrotli.Dec;
 /// <summary><c>BrotliBitReader</c>, field-for-field.</summary>
 internal unsafe struct BrotliBitReader
 {
-    public nuint val_;       /* pre-fetched bits */
+    public ulong val_;       /* pre-fetched bits */
     public nuint bit_pos_;   /* current bit-reading position in val_ */
     public byte* next_in;    /* the byte we're reading from */
     public byte* guard_in;   /* position from which "fast-path" is prohibited */
@@ -33,7 +33,7 @@ internal unsafe struct BrotliBitReader
 /// <summary><c>BrotliBitReaderState</c>: the save/restore memento.</summary>
 internal unsafe struct BrotliBitReaderState
 {
-    public nuint val_;
+    public ulong val_;
     public nuint bit_pos_;
     public byte* next_in;
     public nuint avail_in;
@@ -64,7 +64,7 @@ internal static unsafe class BitReader
     {
         /* Masking with this expression turns to a single
            "Unsigned Bit Field Extract" UBFX instruction on ARM. */
-        return ~(~(nuint)0 << (int)n);
+        return (nuint)~(~0UL << (int)n);
     }
 
     /// <summary><c>BrotliInitBitReader</c>.</summary>
@@ -79,7 +79,7 @@ internal static unsafe class BitReader
     /// data is required but there is no input available.</summary>
     internal static int BrotliWarmupBitReader(BrotliBitReader* br)
     {
-        nuint aligned_read_mask = (nuint)((sizeof(nuint) >> 1) - 1);
+        nuint aligned_read_mask = (nuint)((sizeof(ulong) >> 1) - 1);
         /* Fixing alignment after unaligned BrotliFillWindow would result accumulator
            overflow. If unalignment is caused by BrotliSafeReadBits, then there is
            enough space in accumulator to fix alignment. */
@@ -201,7 +201,7 @@ internal static unsafe class BitReader
 
     /* Load more bits into accumulator. */
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static nuint BrotliBitReaderLoadBits(nuint val, nuint new_bits, nuint count, nuint offset)
+    internal static ulong BrotliBitReaderLoadBits(ulong val, ulong new_bits, nuint count, nuint offset)
     {
         _ = count;
         return val | (new_bits << (int)offset);
@@ -249,12 +249,12 @@ internal static unsafe class BitReader
         return 1;
     }
 
-    /// <summary><c>BrotliGetBitsUnmasked</c>: returns currently available bits. The number
-    /// of valid bits could be calculated by <see cref="BrotliGetAvailableBits"/>.</summary>
+    /// <summary><c>BrotliGetBitsUnmasked</c>: returns the low bits of the accumulator.
+    /// Consumers inspect at most 32 bits, so a native-width result suffices.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static nuint BrotliGetBitsUnmasked(BrotliBitReader* br)
     {
-        return br->val_;
+        return (nuint)br->val_;
     }
 
     /// <summary><c>BrotliGet16BitsUnmasked</c>: like <see cref="BrotliGetBits"/>, but does
@@ -306,9 +306,9 @@ internal static unsafe class BitReader
     internal static void BrotliBitReaderNormalize(BrotliBitReader* br)
     {
         /* Actually, it is enough to normalize when br->bit_pos_ == 0 */
-        if (br->bit_pos_ < (nuint)(sizeof(nuint) << 3))
+        if (br->bit_pos_ < (nuint)(sizeof(ulong) << 3))
         {
-            br->val_ &= ((nuint)1 << (int)br->bit_pos_) - 1;
+            br->val_ &= (1UL << (int)br->bit_pos_) - 1;
         }
     }
 

@@ -21,6 +21,7 @@ using System.Text;
 //      (never message text) — literal constant buffers, not mutated real
 //      compressed output, so the throw/no-throw outcome is governed by the
 //      brotli stream format, not by which encoder produced the bytes.
+//   4. Decode a fixed reference frame that switches literal block types.
 //
 // Determinism discipline (matches the CompressionCore gates): compressed byte
 // values and compressed LENGTHS are never printed — brotli's compressed
@@ -123,7 +124,35 @@ public static class Program
         bool garbageOk = BrotliDecoder.TryDecompress(Fill(32, 0x91), garbageOut, out int garbageLen);
         Console.WriteLine("brotli-invalid-oneshot: TryDecompress ok=" + garbageOk);
 
-        return 0;
+        // brotli 1.2.1 -q 11 -c applied to BuildReferenceBlockSwitchPayload().
+        // The two literal block types exercise the decoder's block-type ring.
+        byte[] referenceFrame = Convert.FromBase64String(
+            "H/8FEdWkH4BprKwfsF8DBAgMaJAQkRGowoFLBTE0AbjYMwRKPMlhgIUJMNaGFUwFADrbSyg0LuxB9ODFlTEpVv" +
+            "rcnbfp3YKKRNLQ8STkdo1nBvITkMjk649m8a6KuYdN7jENbRLOLhkxIhrn7S/MWaItihlSoAhfE/3RQIFgCx87" +
+            "oOizrcZIwgrG+nq5mP/s0/8QxjhJc39VnN2QiHdTdv5zDwuVpZe/KPFs2HKSuMhedkuewolv2/ieuSVcUqzuAM" +
+            "e2suXyRzNeb6MH+ymCYTmugBCasWxS/l8Mw+GvznTe2H3j0W7SlOMk2ziULGzRDZJiuTobrT1xkFeVeQkg4xX8" +
+            "7wFKnWa9JqGGYF0Np3y3sFmhlk/PYAWQhMC+UN/c1vMsA4J/TSk85E+edV8zrXqJ7Mt03g/04KKlotGut0Pooy" +
+            "S2o0Euiy/f60FF334WmViKM8FkLlXbUDsASBT4ddak1olvMj57RVIbtHujeJg5VZYgeqYR65zK/o9FCrzJ1Tpu" +
+            "ycctwrx0T8wT9N02N20lXsgHeq1bFmAzWzsLqCbsuh02CQA=");
+        bool referenceOk = BytesEqual(BuildReferenceBlockSwitchPayload(), DecompressStream(referenceFrame));
+        Console.WriteLine("Brotli reference block switch decode ok: " + referenceOk);
+
+        return referenceOk ? 0 : 1;
+    }
+
+    private static byte[] BuildReferenceBlockSwitchPayload()
+    {
+        byte[] bytes = new byte[1536];
+        uint state = 0x956u;
+        for (int i = 0; i < bytes.Length; i++)
+        {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            uint alphabet = i < bytes.Length / 2 ? 0u : 32u;
+            bytes[i] = (byte)(alphabet | (state & 3u));
+        }
+        return bytes;
     }
 
     private static byte[] Fill(int length, byte value)
