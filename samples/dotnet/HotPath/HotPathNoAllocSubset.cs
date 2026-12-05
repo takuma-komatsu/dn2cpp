@@ -4,14 +4,7 @@ using Dn2Cpp.Runtime;
 
 namespace HotPathNoAllocSubset
 {
-    // [HotPath(NoAlloc = true)]: the transpiler proves each marked kernel's
-    // direct-call closure allocates nothing and dispatches nothing dynamically.
-    // The knob is inert under real .NET, so results stay exact-diff-identical —
-    // the kernels here are integer-only, so the diff is culture- and rounding-
-    // proof. The gate script grep-asserts the marked bodies land in
-    // generated_hot.cpp; that a transpile completes at all is the verifier's own
-    // pass (a violation would fail it with error: / exit 2, covered by the
-    // HotPathNoAlloc*Bad negative mini-projects).
+    // The verifier follows direct calls from these roots, including the unmarked Fold helper.
     internal static class Program
     {
         // A value type folded by value — struct arithmetic reached through a

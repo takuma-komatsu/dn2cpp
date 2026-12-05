@@ -2,6 +2,12 @@ using System;
 
 namespace Dn2Cpp.Runtime
 {
+    internal enum HotPathOptimizationLevel
+    {
+        Default,
+        Speed
+    }
+
     // Internal copy of Dn2Cpp.Runtime.HotPathAttribute. The transpiler matches
     // the attribute by full name only (the IsExternalInit convention — see
     // src/Dn2Cpp.Runtime/HotPath.cs), so the sample needs no reference to
@@ -10,6 +16,9 @@ namespace Dn2Cpp.Runtime
     [AttributeUsage(AttributeTargets.Method | AttributeTargets.Constructor, AllowMultiple = false, Inherited = false)]
     internal sealed class HotPathAttribute : Attribute
     {
+        public HotPathOptimizationLevel OptimizationLevel { get; set; }
+        public bool ForceInlining { get; set; }
+
         // Opt-in knob (see src/Dn2Cpp.Runtime/HotPath.cs): elide bounds checks
         // in the marked body; out-of-range becomes UB by the caller's contract.
         public bool SkipBoundsChecks { get; set; }
@@ -19,9 +28,7 @@ namespace Dn2Cpp.Runtime
         // dynamically, or the transpile fails naming the offender and chain.
         public bool NoAlloc { get; set; }
 
-        // Opt-in knob (see src/Dn2Cpp.Runtime/HotPath.cs): route the body into
-        // generated_hot_fast.cpp, compiled with relaxed floating-point
-        // semantics; results may differ from IEEE-exact .NET.
+        // Relaxed floating-point semantics apply at either optimization level.
         public bool FastMath { get; set; }
 
         // Opt-in knob (see src/Dn2Cpp.Runtime/HotPath.cs): the body's array,

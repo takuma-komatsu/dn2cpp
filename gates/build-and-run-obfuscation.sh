@@ -52,8 +52,8 @@ for row in rows:
     assert pathlib.Path(row['cppFile']).name == row['cppFile']
     source = (root / row['cppFile']).read_text(encoding='utf-8')
     assert re.search(r'DN2CPP_NOINLINE [^\n]*\b' + re.escape(symbol) + r'\([^\n]*\)\n\{', source), row
-    assert not re.search(r'inline [^\n]*\b' + re.escape(symbol) + r'\(', header), row
-assert re.search(r'inline [^\n]*PlainTiny', header)
+    assert not re.search(r'\b(?:inline|DN2CPP_FORCE_INLINE) [^\n]*\b' + re.escape(symbol) + r'\(', header), row
+assert re.search(r'^DN2CPP_FORCE_INLINE int32_t Program_PlainTiny_m\d+\([^\n]*\)\n\{', header, re.M)
 array_rows = [row for row in rows if '::ArrayName' in row['managedMethod']]
 assert len(array_rows) == 2 and len({row['implementationSymbol'] for row in array_rows}) == 1, array_rows
 row = array_rows[0]

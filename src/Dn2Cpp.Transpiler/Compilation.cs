@@ -40,6 +40,9 @@ internal sealed class InstantiationBoundException : NotSupportedException
     public InstantiationBoundException(string message) : base(message) { }
 }
 
+/// <summary>Invalid explicit method options must also fail speculative and measurement passes.</summary>
+internal sealed class MethodOptimizationException(string message) : NotSupportedException(message) { }
+
 /// <summary>DN2CPP_STRICT_COMPLETION only: a specialization's members were read without
 /// anyone asking for them. Derives from Exception rather than NotSupportedException because
 /// the transpiler is full of arms that catch a NotSupportedException/InvalidOperationException
@@ -2739,10 +2742,11 @@ internal sealed partial class Compilation
     }
 
     /// <summary>Optional bindings and measurement may skip an unsupported member, but
-    /// must not hide an invalid required type, a strict-completion violation or a
-    /// monomorphization overrun.</summary>
+    /// must not hide invalid required types or method options, a strict-completion
+    /// violation or a monomorphization overrun.</summary>
     internal static bool IsMustEscape(Exception e) =>
-        e is StrictCompletionException or InstantiationBoundException or CompletedTaskContractException;
+        e is StrictCompletionException or InstantiationBoundException or CompletedTaskContractException
+            or MethodOptimizationException;
 
     /// <summary>The member whose signature is being decoded right now — a field, in
     /// <see cref="CompleteShape"/>'s field loop, or a method, in

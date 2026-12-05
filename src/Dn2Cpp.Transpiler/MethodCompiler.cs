@@ -375,7 +375,7 @@ internal sealed partial class MethodCompiler : IEvalStack
         return flat;
     }
 
-    /// <summary>The emitted symbol for a direct (non-virtual) call/address use of
+    /// <summary>The emitted symbol for a direct (non-virtual) call to
     /// <paramref name="target"/> — the shared canonical implementation when one
     /// is assigned, else the method itself — recording the cascade edge when a
     /// shared-body candidate binds another canonical method by symbol.</summary>
@@ -622,33 +622,21 @@ internal sealed partial class MethodCompiler : IEvalStack
         _c.NoteNamedStructSymbol(_method, CppTypes.StorageOf(element));
     }
 
-    /// <summary>Whether this method's body is emitted as an <c>inline</c>
-    /// definition in the shared header instead of a .cpp TU: an inlining hint
-    /// can only take effect across TU boundaries when the call site sees the
-    /// definition (bodies otherwise have external linkage in one TU, and the
-    /// native build has no LTO). Promoted: <c>[MethodImpl(AggressiveInlining)]</c>
-    /// bodies of at most <see cref="MethodInfo.IsSmallIlBody"/>'s IL-size cap
-    /// (an uncapped promotion lets a handful of giant attributed generic bodies
-    /// dominate the header and every TU's parse time — see the constant's doc),
-    /// and tiny IL bodies (field accessors, one-op operator wrappers —
-    /// see <see cref="MethodInfo.IsTinyIlBody"/>) whose out-of-line form costs a
-    /// real call per use in hot loops (e.g. Span.get_Length as a LINQ loop
-    /// condition). NoInlining wins when both flags are set. A selected DeClang
-    /// body also stays out of line so the pass can match its implementation; an
-    /// <c>[UnmanagedCallersOnly]</c> root is called from native code only, so
-    /// there is no managed call site to inline into. A <c>[HotPath]</c> body is
-    /// excluded too: promotion would compile it under every including TU's plain
-    /// flags instead of the hot TU's (see <see cref="MethodInfo.IsHotPath"/>). A
-    /// runtime-async body stays out of line as well: this verdict is a property of
-    /// the method, and only compiling the body finds whether a suspension site adds
-    /// a frame and resume trampoline beside the function, which the shared header
-    /// cannot carry. Array collection adapters stay out of line: interface
-    /// dispatch does not see their bodies, and value-element specializations
-    /// would put a separate copy of each body in the shared header.</summary>
-    public static bool EmitsInline(MethodInfo m)
-        => (m.IsAggressiveInlining && m.IsSmallIlBody || m.IsTinyIlBody)
-            && !m.IsNoInlining && !m.IsObfuscationTarget && !m.IsUnmanagedCallersOnly && !m.IsHotPath
-            && !m.IsRuntimeAsync && !IsArrayCollectionAdapter(m.DeclaringClass);
+    // All translation units must see the definition for cross-unit inlining without LTO.
+    // Per-TU flags require an out-of-line body, runtime-async may emit a resume trampoline,
+    // and interface calls do not benefit from promoting each array adapter specialization.
+    internal static MethodInlining InliningOf(MethodInfo m)
+    {
+        if (m.IsNoInlining || m.IsObfuscationTarget)
+            return MethodInlining.NoInline;
+        if (m.IsUnmanagedCallersOnly || m.IsRuntimeAsync
+            || m.HotPathSpeed || m.FastMath || IsArrayCollectionAdapter(m.DeclaringClass))
+            return MethodInlining.Default;
+        return m.RequestedInlining;
+    }
+
+    public static bool EmitsInline(MethodInfo m) =>
+        InliningOf(m) is MethodInlining.Inline or MethodInlining.ForceInline;
 
     private static bool IsArrayCollectionAdapter(ClassInfo cls)
         => cls.GenericArity == 1 && cls.Module.AssemblyName == "Dn2Cpp.Runtime"
@@ -664,7 +652,9 @@ internal sealed partial class MethodCompiler : IEvalStack
         : CoreIntrinsics.RuntimeOwnsTypeInfo(cls) || cls.IntrinsicCppName is not null ? CppTypes.Of(TypeDesc.MakeClass(cls))
         : cls.CppStructName + "*";
 
-    public static string Signature(MethodInfo m)
+    internal const string ForceInlineQualifier = "DN2CPP_FORCE_INLINE ";
+
+    public static string Signature(MethodInfo m, bool inForceInlineCycle = false)
     {
         var ps = new List<string>();
         int i = 0;
@@ -678,13 +668,14 @@ internal sealed partial class MethodCompiler : IEvalStack
         if (m.RgctxParam)
             ps.Add("const void* const* __rgctx");
         string ret = m.Signature.ReturnType.IsVoid ? "void" : CppTypes.Of(m.Signature.ReturnType);
-        // MethodImpl inlining hints: the qualifier rides on prototype and
-        // definition alike (every consumer is a declaration context). NoInlining
-        // goes through the DN2CPP_NOINLINE macro (dn2cpp.h), not a bare
-        // [[gnu::noinline]]: real MSVC (cl.exe) ignores the C++ attribute and
-        // would inline the body anyway, which breaks methods that are
-        // non-inlinable for conservative-GC correctness, not just for size.
-        string qual = m.IsNoInlining || m.IsObfuscationTarget ? "DN2CPP_NOINLINE " : EmitsInline(m) ? "inline " : "";
+        // NoInlining also protects conservative-GC boundaries on MSVC.
+        string qual = InliningOf(m) switch
+        {
+            MethodInlining.NoInline => "DN2CPP_NOINLINE ",
+            MethodInlining.Inline => "inline ",
+            MethodInlining.ForceInline => inForceInlineCycle ? "inline " : ForceInlineQualifier,
+            _ => "",
+        };
         return $"{qual}{ret} {m.CppName}({string.Join(", ", ps)})";
     }
 
@@ -778,11 +769,6 @@ internal sealed partial class MethodCompiler : IEvalStack
             && !CoreIntrinsics.IsVectorValueCallableMethod(_method))
             throw new NotSupportedException("Vector<T> value methods require an exact supported declaration");
         CoreIntrinsics.ValidateVectorExplicitBody(_method, "Compile");
-        // Decode the HotPath bits for every reachable body here. The planning pass compiles
-        // all of them before the emission phase arms its recording, so this guarantees
-        // Compilation.NoAllocMethods (populated by IsHotPath's decode) is complete at
-        // BeginCallSymbolAudit — the arming decision reads its count.
-        _ = _method.IsHotPath;
         // A [HotPath] body never donates itself as a shared canonical body — its
         // whole point is per-instantiation optimization — so the trial taints
         // immediately and every grouped user compiles its own monomorphic copy,

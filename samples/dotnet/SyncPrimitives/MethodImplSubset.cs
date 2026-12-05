@@ -83,8 +83,7 @@ internal static class Program
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int InlineFib(int n)
     {
-        // `inline` is only a linkage hint in the C++ output, so a recursive
-        // AggressiveInlining method must still compile and run.
+        // Non-tail recursion must keep working when the compiler cannot inline every call.
         return n < 2 ? n : InlineFib(n - 1) + InlineFib(n - 2);
     }
 

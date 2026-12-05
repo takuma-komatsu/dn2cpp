@@ -432,6 +432,14 @@ internal sealed class FieldInfo
         : CppStaticName;
 }
 
+internal enum MethodInlining : byte
+{
+    Default,
+    NoInline,
+    Inline,
+    ForceInline,
+}
+
 internal sealed class MethodInfo
 {
     public required ClassInfo DeclaringClass;
@@ -498,9 +506,8 @@ internal sealed class MethodInfo
 
     /// <summary>The MethodDef row's ImplFlags. Honored: <c>Synchronized</c>
     /// (RAII monitor guard around the body), <c>NoInlining</c>
-    /// (<c>[[gnu::noinline]]</c>), <c>AggressiveInlining</c> (the body is
-    /// emitted <c>inline</c> into the shared header so cross-TU call sites can
-    /// inline it), <c>Async</c> (the body follows the runtime-async contract —
+    /// (<c>DN2CPP_NOINLINE</c>), <c>AggressiveInlining</c> (eligible small bodies
+    /// are forced inline across translation units), <c>Async</c> (the body follows the runtime-async contract —
     /// see <see cref="IsRuntimeAsync"/>). Ignored: <c>InternalCall</c> (already modeled as
     /// <see cref="Rva"/> == 0 → intrinsic mapping or the unmapped-extern error),
     /// <c>ForwardRef</c>, <c>PreserveSig</c>, <c>NoOptimization</c>,
@@ -549,19 +556,13 @@ internal sealed class MethodInfo
     /// or null when the attribute carries no EntryPoint (address-only use).</summary>
     public string? UnmanagedEntryPoint;
 
-    /// <summary>True for a method carrying <c>[Dn2Cpp.Runtime.HotPathAttribute]</c>
-    /// (matched by full name only, like [NativeImplementation] — an assembly can
-    /// declare its own internal copy). A marked body is routed into the dedicated
-    /// <c>generated_hot.cpp</c> TU, which the build compiles with stronger
-    /// per-file optimization flags (runtime/CMakeLists.txt); it never donates
-    /// itself as a shared canonical body (every instantiation compiles its own
-    /// monomorphic copy), and it is excluded from inline header promotion (a
-    /// promoted body would compile under each including TU's plain flags instead
-    /// of the hot TU's). Read lazily off the method's own metadata row, so every
-    /// mint site — Pass 2, generic-method instantiation, specialization member
-    /// completion — answers identically without copying a flag around; a
-    /// synthetic body (nil handle) is never marked.</summary>
+    /// <summary>Every [HotPath] generic instantiation compiles its own body.
+    /// Read the original MethodDef so specializations also honor assembly-local
+    /// copies of the attribute with the same full name.</summary>
     public bool IsHotPath => (HotPathBits & HotPathPresent) != 0;
+
+    /// <summary>Requests per-translation-unit speed and architecture flags.</summary>
+    public bool HotPathSpeed => (HotPathBits & HotPathSpeedFlag) != 0;
 
     /// <summary>True when the [HotPath] attribute sets
     /// <c>SkipBoundsChecks = true</c>: the body's array element accesses compile
@@ -571,7 +572,7 @@ internal sealed class MethodInfo
     /// Span/ReadOnlySpan indexer read at the body's call sites lowers to raw
     /// <c>f__reference + index</c> arithmetic. An out-of-range index is UB by the
     /// knob's contract. Implies <see cref="IsHotPath"/> (it rides the same
-    /// attribute), so a marked body is already hot-TU-routed and never donates a
+    /// attribute), so a marked body never donates a
     /// shared canonical body — the raw accesses never serve a placeholder.</summary>
     public bool SkipBoundsChecks => (HotPathBits & HotPathSkipBounds) != 0;
 
@@ -580,19 +581,13 @@ internal sealed class MethodInfo
     /// allocates nothing and dispatches nothing dynamically, failing the transpile
     /// otherwise (see <c>CppEmitter.AssertNoAllocClosures</c>). Implies
     /// <see cref="IsHotPath"/> (it rides the same attribute), so a verified body is
-    /// already hot-TU-routed and compiled per instantiation — its own C++ symbol is
+    /// compiled per instantiation — its own C++ symbol is
     /// the closure root, never a shared canonical body's. Decoding the bit registers
     /// the method as a verification root via <c>Compilation.NoteNoAllocMethod</c>.</summary>
     public bool NoAlloc => (HotPathBits & HotPathNoAlloc) != 0;
 
-    /// <summary>True when the [HotPath] attribute sets <c>FastMath = true</c>: the
-    /// body is routed into a second dedicated TU (<c>generated_hot_fast.cpp</c>)
-    /// that the build compiles with relaxed floating-point semantics
-    /// (<c>-ffast-math</c> / <c>/fp:fast</c>) on top of the hot TU's flags, so
-    /// reassociation and contraction are permitted and results may differ from
-    /// IEEE-exact .NET. Implies <see cref="IsHotPath"/> (it rides the same
-    /// attribute) and takes routing precedence over it — the two hot TUs
-    /// partition the marked set, so no body is defined twice.</summary>
+    /// <summary>Requests a translation unit with relaxed floating-point semantics,
+    /// independently of the optimization level.</summary>
     public bool FastMath => (HotPathBits & HotPathFastMath) != 0;
 
     /// <summary>True when the [HotPath] attribute sets <c>NoAlias = true</c>: the
@@ -609,6 +604,10 @@ internal sealed class MethodInfo
     private const byte HotPathNoAlloc = 4;
     private const byte HotPathFastMath = 8;
     private const byte HotPathNoAlias = 16;
+    private const byte HotPathSpeedFlag = 32;
+    private const byte HotPathForceInlining = 64;
+    private const byte StandaloneForceInlining = 128;
+    private const byte ExplicitForceInlining = HotPathForceInlining | StandaloneForceInlining;
     private byte HotPathBits => _hotPathBits ??= ComputeHotPathBits();
     private byte? _hotPathBits;
 
@@ -617,12 +616,16 @@ internal sealed class MethodInfo
         if (Handle.IsNil || Module is null)
             return 0;
         var reader = Module.Reader;
+        byte bits = 0;
         foreach (var cah in reader.GetMethodDefinition(Handle).GetCustomAttributes())
         {
             var ca = reader.GetCustomAttribute(cah);
-            if (Compilation.AttributeTypeName(reader, ca) != "Dn2Cpp.Runtime.HotPathAttribute")
+            string? typeName = Compilation.AttributeTypeName(reader, ca);
+            if (typeName == "Dn2Cpp.Runtime.ForceInliningAttribute")
+                bits |= StandaloneForceInlining;
+            if (typeName != "Dn2Cpp.Runtime.HotPathAttribute")
                 continue;
-            byte bits = HotPathPresent;
+            bits |= HotPathPresent;
             try
             {
                 foreach (var na in ca.DecodeValue(Module.Owner.AttrProvider).NamedArguments)
@@ -635,22 +638,42 @@ internal sealed class MethodInfo
                         bits |= HotPathFastMath;
                     else if (na is { Name: "NoAlias", Value: true })
                         bits |= HotPathNoAlias;
+                    else if (na is { Name: "ForceInlining", Value: true })
+                        bits |= HotPathForceInlining;
+                    else if (na.Name == "OptimizationLevel")
+                    {
+                        if (na.Value is not int level || level is not (0 or 1))
+                            throw new MethodOptimizationException($"{DeclaringClass.FullName}.{Name}: "
+                                + $"invalid HotPath.OptimizationLevel value {na.Value} (expected Default or Speed)");
+                        if (level == 1)
+                            bits |= HotPathSpeedFlag;
+                    }
                 }
             }
             catch (Exception e) when (!Compilation.IsMustEscape(e))
             {
-                // An undecodable blob keeps the attribute's presence (hot-TU
-                // routing) and drops the knobs — the same degrade as the interop
-                // attribute reads in ReadMethodInteropAttributes. NoAlloc degrades
-                // the same way: a dropped verify claims nothing, the safe direction.
+                // An undecodable blob still marks the method for per-instantiation compilation.
             }
-            // Register the verification root once. ComputeHotPathBits is cached
-            // (_hotPathBits), so this appends to Compilation.NoAllocMethods exactly once.
-            if ((bits & HotPathNoAlloc) != 0)
-                Module.Owner.NoteNoAllocMethod(this);
-            return bits;
         }
-        return 0;
+        if ((bits & ExplicitForceInlining) != 0
+            && (IsNoInlining || (bits & (HotPathSpeedFlag | HotPathFastMath)) != 0))
+        {
+            string request = (bits & ExplicitForceInlining) switch
+            {
+                ExplicitForceInlining => "[ForceInlining] and HotPath.ForceInlining",
+                StandaloneForceInlining => "[ForceInlining]",
+                _ => "HotPath.ForceInlining",
+            };
+            var conflicts = new List<string>();
+            if (IsNoInlining) conflicts.Add("MethodImplOptions.NoInlining");
+            if ((bits & HotPathSpeedFlag) != 0) conflicts.Add("HotPath.OptimizationLevel = Speed");
+            if ((bits & HotPathFastMath) != 0) conflicts.Add("HotPath.FastMath = true");
+            throw new MethodOptimizationException($"{DeclaringClass.FullName}.{Name}: "
+                + $"{request} cannot be combined with {string.Join(", ", conflicts)}");
+        }
+        if ((bits & HotPathNoAlloc) != 0)
+            Module.Owner.NoteNoAllocMethod(this);
+        return bits;
     }
 
     /// <summary>Canonical shared generics: the layout-canonical owner
@@ -760,57 +783,49 @@ internal sealed class MethodInfo
     public bool IsNoInlining => (ImplAttributes & MethodImplAttributes.NoInlining) != 0;
     public bool IsAggressiveInlining => (ImplAttributes & MethodImplAttributes.AggressiveInlining) != 0;
 
-    /// <summary>IL-size ceiling for <see cref="IsTinyIlBody"/>: covers field
-    /// accessors (ldarg; ldfld; ret ≈ 7 B) and one-op arithmetic wrappers
-    /// (ldarg; ldarg; add.ovf; ret ≈ 5 B) while excluding anything with a
-    /// branch chain. A build-time constant, never environment-driven — the
-    /// emitted text must be identical across hosts for the self-host fixpoint.</summary>
+    // Tiny unmarked methods include field accessors and one-op arithmetic wrappers.
     private const int TinyInlineIlBytes = 16;
-    private bool? _tinyIlBody;
-    /// <summary>Whether the body is small enough to promote into the shared
-    /// header as an <c>inline</c> definition even without
-    /// <c>[MethodImpl(AggressiveInlining)]</c>: real IL of at most
-    /// <see cref="TinyInlineIlBytes"/> bytes and no exception regions. Decided
-    /// from the input-assembly bytes only (never the emitted text), so the
-    /// planning and emission passes agree; <c>.cctor</c> is excluded because
-    /// EmitCctorEnsures hand-writes its bare prototype. Cached — Signature()
-    /// re-reads it for every prototype, body, and trap-fallback emission.</summary>
-    public bool IsTinyIlBody => _tinyIlBody ??= ComputeInlineIlBody(TinyInlineIlBytes);
 
-    private bool ComputeInlineIlBody(int maxIlBytes)
+    // Every translation unit parses the shared header. The cap retains hot per-element
+    // helpers while keeping large AggressiveInlining generic instantiations out of it.
+    private const int PromoteInlineIlBytes = 128;
+    private MethodInlining? _requestedInlining;
+
+    // All specializations read the original MethodDef. Cache just its immutable policy:
+    // the obfuscation and sharing decisions that govern placement can still change.
+    public MethodInlining RequestedInlining => _requestedInlining ??= ComputeRequestedInlining();
+
+    private MethodInlining ComputeRequestedInlining()
     {
+        // EmitCctorEnsures declares .cctor separately. EH bodies need an out-of-line handler frame.
         if (Rva == 0 || Module is null || Name == ".cctor")
-            return false;
+            return MethodInlining.Default;
         var body = Module.PE.GetMethodBody(Rva);
-        return body.GetILBytes() is { } il && il.Length <= maxIlBytes
-            && body.ExceptionRegions.Length == 0;
+        if (body.ExceptionRegions.Length != 0)
+            return MethodInlining.Default;
+        int ilBytes = body.GetILReader().Length;
+        if ((IsAggressiveInlining && ilBytes <= PromoteInlineIlBytes)
+            || (HotPathBits & ExplicitForceInlining) != 0)
+            // Forcing alloca into a loop can extend its stack storage to the caller's return.
+            return MayContainLocalloc(body) ? MethodInlining.Inline : MethodInlining.ForceInline;
+        return ilBytes <= TinyInlineIlBytes ? MethodInlining.Inline : MethodInlining.Default;
     }
 
-    /// <summary>IL-size ceiling for <see cref="IsSmallIlBody"/>: caps which
-    /// <c>[MethodImpl(AggressiveInlining)]</c> bodies are promoted into the shared header as
-    /// <c>inline</c> definitions. The attribute is a per-call hint, but header promotion has a
-    /// global cost — every TU re-parses each promoted body — and the BCL stamps the attribute
-    /// on some huge generic bodies whose instantiations can dominate the header while clang
-    /// would never inline them anyway. 128 B keeps the genuinely inlinable wrappers (the
-    /// 65-128 B band is full of hot per-element helpers whose call sites sit inside byte/char
-    /// loops) and demotes the rest to ordinary single-TU definitions. A build-time constant,
-    /// never environment-driven — the emitted text must be identical across hosts for the
-    /// self-host fixpoint.</summary>
-    private const int PromoteInlineIlBytes = 128;
-    private bool? _smallIlBody;
-    /// <summary>Whether an <c>[MethodImpl(AggressiveInlining)]</c> body is
-    /// small enough to honor the hint with a header <c>inline</c> definition
-    /// (see <see cref="MethodCompiler.EmitsInline"/>): real IL of at most
-    /// <see cref="PromoteInlineIlBytes"/> bytes, mirroring the
-    /// <see cref="IsTinyIlBody"/> exclusions — no exception regions (a
-    /// try/catch body emits a multi-line handler frame far larger than its IL
-    /// length suggests, and a body clang must outline around is not worth
-    /// re-parsing in every TU) and not a <c>.cctor</c> (EmitCctorEnsures
-    /// hand-writes its bare prototype, which must not disagree with an inline
-    /// header definition). Decided from the input-assembly bytes only (never
-    /// the emitted text), so the planning and emission passes agree. Cached —
-    /// Signature() re-reads it for every prototype and body emission.</summary>
-    public bool IsSmallIlBody => _smallIlBody ??= ComputeInlineIlBody(PromoteInlineIlBytes);
+    private static bool MayContainLocalloc(MethodBodyBlock body)
+    {
+        var il = body.GetILReader();
+        byte previous = 0;
+        while (il.RemainingBytes > 0)
+        {
+            byte current = il.ReadByte();
+            // An operand can contain FE 0F. Force only when instruction decoding rules out localloc.
+            if (previous == 0xFE && current == 0x0F)
+                return ILDecoder.TryDecode(body.GetILBytes()!.ToImmutableArrayCompat())
+                    ?.Exists(instruction => instruction.OpCode == ILOpCode.Localloc) != false;
+            previous = current;
+        }
+        return false;
+    }
 
     // NameSuffix doubles as a distinct mangle key. Genuine generic-method
     // instantiations expose it before the unique suffix; synthetic bodies keep

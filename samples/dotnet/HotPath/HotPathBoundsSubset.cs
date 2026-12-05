@@ -22,12 +22,10 @@ namespace HotPathBoundsSubset
     // The kernels fan out across every element-access emission path (the I4 /
     // Ref / ArrayN reps, the sized ldelem/stelem prim opcodes, ldelema, the
     // generic ldelem/stelem token forms, and the Span/ReadOnlySpan indexer).
-    // The gate script grep-asserts that each *Unchecked body in
-    // generated_hot.cpp names no dn2cpp_bounds_check / checked element wrapper,
-    // while the plain-[HotPath] kernels still do.
+    // The emitted unchecked kernels are checked for raw element access even when promoted.
     internal static class Program
     {
-        [HotPath(SkipBoundsChecks = true)]
+        [HotPath(ForceInlining = true, SkipBoundsChecks = true)]
         private static long SumIntsUnchecked(int[] values) // ldelem.i4 (I4 rep)
         {
             long sum = 0;
@@ -181,7 +179,7 @@ namespace HotPathBoundsSubset
             Console.WriteLine("unchecked covariant reference stores end");
         }
 
-        [HotPath(SkipBoundsChecks = true)]
+        [HotPath(ForceInlining = true, SkipBoundsChecks = true)]
         private static int SumSpanUnchecked(ReadOnlySpan<int> values) // ReadOnlySpan<int>.get_Item
         {
             int sum = 0;

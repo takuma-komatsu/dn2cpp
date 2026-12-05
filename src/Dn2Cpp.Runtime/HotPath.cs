@@ -2,25 +2,37 @@ using System;
 
 namespace Dn2Cpp.Runtime;
 
+/// <summary>Selects the native optimization level for a hot-path method.</summary>
+public enum HotPathOptimizationLevel
+{
+    /// <summary>Use the build's normal optimization flags.</summary>
+    Default = 0,
+
+    /// <summary>Compile the method with the hot translation unit's speed and architecture flags.</summary>
+    Speed = 1,
+}
+
 /// <summary>
-/// Marks a method (or constructor) as a hot path: the transpiler routes its body
-/// into a dedicated translation unit (<c>generated_hot.cpp</c>) compiled with
-/// stronger per-file optimization flags (see <c>runtime/CMakeLists.txt</c>; the
-/// ISA is widened via the <c>DN2CPP_HOT_ARCH</c> CMake cache variable). The bare
-/// attribute changes no semantics: any method qualifies.
-///
-/// So that the flags actually apply, a marked body is never shared as a generic
-/// canonical body (each instantiation is monomorphic) and never promoted into the
-/// shared header as an <c>inline</c> definition — either would compile it under
-/// some other TU's plain flags.
-///
-/// Matched by full name only (<c>Dn2Cpp.Runtime.HotPathAttribute</c>), so an
+/// Selects code generation options for a method or constructor. Each generic
+/// instantiation compiles its own body. The default options use the build's
+/// normal flags and header-inlining policy.
+/// Matched by full name (<c>Dn2Cpp.Runtime.HotPathAttribute</c>), so an
 /// assembly that must not reference Dn2Cpp.Runtime may declare its own internal
 /// copy. Under a normal .NET runtime the attribute is inert.
 /// </summary>
 [AttributeUsage(AttributeTargets.Method | AttributeTargets.Constructor, AllowMultiple = false, Inherited = false)]
 public sealed class HotPathAttribute : Attribute
 {
+    /// <summary>Selects the native optimization level. Defaults to
+    /// <see cref="HotPathOptimizationLevel.Default"/>.</summary>
+    public HotPathOptimizationLevel OptimizationLevel { get; set; }
+
+    /// <summary>Requests forced native inlining of an eligible body at any IL size,
+    /// like <see cref="ForceInliningAttribute"/>. Incompatible with
+    /// <see cref="HotPathOptimizationLevel.Speed"/>, <see cref="FastMath"/> and
+    /// <see cref="System.Runtime.CompilerServices.MethodImplOptions.NoInlining"/>.</summary>
+    public bool ForceInlining { get; set; }
+
     /// <summary>Opt-in: elide bounds checks in the marked body. Array element
     /// loads, stores and address-taking compile to raw indexing (no index check,
     /// and no null check either — a null array faults like a field access), and a
@@ -43,15 +55,10 @@ public sealed class HotPathAttribute : Attribute
     /// Default false.</summary>
     public bool NoAlloc { get; set; }
 
-    /// <summary>Opt-in: compile the marked body with relaxed floating-point
-    /// semantics, in a second dedicated translation unit
-    /// (<c>generated_hot_fast.cpp</c>) carrying the hot TU's flags plus
-    /// <c>-ffast-math</c> / <c>/fp:fast</c>. Results may differ from IEEE-exact
-    /// .NET, so a marked kernel's output is not bit-reproducible and must not be
-    /// compared for equality against an unmarked one. A separate TU because
-    /// relaxed FP is a translation-unit property — one kernel opting out of exact
-    /// arithmetic must not drag the rest of the marked set with it. Inert under a
-    /// normal .NET runtime. Default false.</summary>
+    /// <summary>Compile the marked body with relaxed floating-point semantics
+    /// (<c>-ffast-math</c> or <c>/fp:fast</c>). Results may differ from IEEE-exact
+    /// .NET. The translation unit uses the selected <see cref="OptimizationLevel"/>.
+    /// Defaults to false.</summary>
     public bool FastMath { get; set; }
 
     /// <summary>Opt-in: declare that the marked body's pointer-like parameters do
