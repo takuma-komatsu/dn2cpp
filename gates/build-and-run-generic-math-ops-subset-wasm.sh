@@ -42,7 +42,12 @@ for observation in native clr; do
         'signed atomics native32 end' 'unsigned atomics native32 end' 'decimal128 round tie=True' \
         'decimal128 from double=True' 'decimal128 exact binary fraction=True' \
         'half long=1.0009766' 'bfloat16 long=1.0078125' 'bfloat16 wide integer round up=True' \
-        'native high bits=12' 'native signed high bits=-4' 'native integer bounds=True'
+        'native high bits=12' 'native signed high bits=-4' 'native integer bounds=True' \
+        'native join high bits=12' 'native sum high bits=12' \
+        'native sum to double=2147483648' 'native sum to checked uint=2147483648' \
+        'native producers join=True' \
+        'native unsigned order=False' 'native neg still negative=True' \
+        'native signed order=False' 'native pointer difference join=True'
 done
 cat "$_CG_OUT/native.stdout"
 gate_cache_commit

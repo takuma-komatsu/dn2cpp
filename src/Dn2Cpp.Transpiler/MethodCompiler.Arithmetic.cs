@@ -22,8 +22,7 @@ internal sealed partial class MethodCompiler
         if (kind != StackKind.R8 && op is ("+" or "-" or "*"))
         {
             // Unchecked IL arithmetic wraps; signed C++ overflow is undefined.
-            string unsignedType = type == "uintptr_t" ? type
-                : kind == StackKind.I8 ? "uint64_t" : "uint32_t";
+            string unsignedType = UnsignedArithmeticType(type);
             Push(kind, type, $"({type})({Cast(a, unsignedType)} {op} {Cast(b, unsignedType)})");
             return;
         }
@@ -43,18 +42,13 @@ internal sealed partial class MethodCompiler
                 Push(StackKind.Ptr, "int8_t*", $"((int8_t*)({p.Expr}) + ({n.Expr}))");
                 return;
             }
-            case "-" when a.Kind == StackKind.Ptr && b.Kind == StackKind.Ptr:
-                Push(StackKind.I8, "int64_t", $"((int64_t)((int8_t*)({a.Expr}) - (int8_t*)({b.Expr})))");
+            case "-" when b.Kind == StackKind.Ptr:
+                // The left address may already be a native int. Either way, the
+                // byte difference stays native-sized until an explicit widening.
+                Push(StackKind.I8, "intptr_t", $"((intptr_t)((int8_t*)({a.Expr}) - (int8_t*)({b.Expr})))");
                 return;
             case "-" when a.Kind == StackKind.Ptr:
                 Push(StackKind.Ptr, "int8_t*", $"((int8_t*)({a.Expr}) - ({b.Expr}))");
-                return;
-            case "-" when b.Kind == StackKind.Ptr:
-                // left operand is a native int that actually holds an address (e.g.
-                // `ldind.i` of a pointer-typed slot, then `sub charStart` in
-                // EncoderFallbackBuffer.InternalFallback): an address difference, same
-                // byte-addressed model as the both-Ptr case.
-                Push(StackKind.I8, "int64_t", $"((int64_t)((int8_t*)({a.Expr}) - (int8_t*)({b.Expr})))");
                 return;
             default:
                 throw new NotSupportedException($"pointer arithmetic '{op}' on this operand shape is not supported");
@@ -125,7 +119,7 @@ internal sealed partial class MethodCompiler
         var b = Pop();
         var a = Pop();
         var (kind, type) = Promote(a, b);
-        string ut = kind == StackKind.I8 ? "uint64_t" : "uint32_t";
+        string ut = UnsignedArithmeticType(type);
         string helper = rem ? "dn2cpp_rem_unsigned" : "dn2cpp_div_unsigned";
         Push(kind, type, $"({type}){helper}(({ut}){a.Expr}, ({ut}){b.Expr})");
     }
@@ -217,7 +211,9 @@ internal sealed partial class MethodCompiler
         }
         if (unsigned && a.Kind != StackKind.R8 && b.Kind != StackKind.R8)
         {
-            string ut = (a.Kind == StackKind.I8 || b.Kind == StackKind.I8) ? "uint64_t" : "uint32_t";
+            string ut = a.IsNativeWidth || b.IsNativeWidth
+                ? UnsignedArithmeticType(Promote(a, b).Item2)
+                : (a.Kind == StackKind.I8 || b.Kind == StackKind.I8) ? "uint64_t" : "uint32_t";
             return $"(({ut}){a.Expr}) {op} (({ut}){b.Expr})";
         }
         if (unsigned && (a.Kind == StackKind.R8 || b.Kind == StackKind.R8)
@@ -251,7 +247,9 @@ internal sealed partial class MethodCompiler
             && a.Kind != StackKind.R8 && b.Kind != StackKind.R8
             && (IsUnsignedCppInt(a.CppType) || IsUnsignedCppInt(b.CppType)))
         {
-            string st = (a.Kind == StackKind.I8 || b.Kind == StackKind.I8) ? "int64_t" : "int32_t";
+            string st = a.IsNativeWidth || b.IsNativeWidth
+                ? Promote(a, b).Item2
+                : (a.Kind == StackKind.I8 || b.Kind == StackKind.I8) ? "int64_t" : "int32_t";
             return $"(({st}){a.Expr}) {op} (({st}){b.Expr})";
         }
         // Equality and ordered comparisons retain ordinary C++ semantics.
@@ -262,10 +260,10 @@ internal sealed partial class MethodCompiler
     // ulong; the sub-word forms promote to int32_t but are matched too so any
     // unsigned-narrow entry a helper pushes is covered). Used by CompareCond to spot
     // a signed IL compare whose operand type would otherwise make C++ pick an
-    // unsigned comparison. Native-width unsigned (nuint / UIntPtr, `uintptr_t`) is
-    // deliberately not here: those go through the pointer branch above.
+    // unsigned comparison. A pointer converted to an integer by a bitwise op
+    // can arrive here as an I8 holding uintptr_t; actual pointers are tested first.
     private static bool IsUnsignedCppInt(string? t) =>
-        t is "uint8_t" or "uint16_t" or "uint32_t" or "uint64_t";
+        t is "uint8_t" or "uint16_t" or "uint32_t" or "uint64_t" or "uintptr_t";
 
     private void Convert(string cppType, StackKind kind, string castOp)
     {
@@ -1971,7 +1969,7 @@ internal sealed partial class MethodCompiler
         var b = Pop();
         var a = Pop();
         var (kind, type) = Promote(a, b);
-        string ut = kind == StackKind.I8 ? "uint64_t" : "uint32_t";
+        string ut = UnsignedArithmeticType(type);
         string opType = signed ? type : ut;
         string r = NewTemp(type);
         string ax = signed ? Cast(a, type) : $"({ut}){a.Expr}";
@@ -1982,13 +1980,33 @@ internal sealed partial class MethodCompiler
 
     /// <summary>Overflow-checked narrowing conversion (the conv.ovf.* opcodes).
     /// Bounds are compared in 64-bit to represent every target range exactly.</summary>
-    private void CheckedConv(string stackType, StackKind kind, string targetType, string lo, string hi)
+    private void CheckedConv(string stackType, StackKind kind, string targetType, string lo, string hi,
+        bool unsignedSource)
     {
+        if (Top.IsNativeWidth)
+        {
+            CheckedNativeWidthConv(stackType, kind, targetType, unsignedSource);
+            return;
+        }
         if (TryCheckedFloatConv(stackType, kind, targetType))
             return;
         var a = Pop();
         Push(kind, stackType,
             $"({stackType})dn2cpp_conv_ovf<{targetType}>((int64_t)({a.Expr}), (int64_t)({lo}), (int64_t)({hi}))");
+    }
+
+    // Native-width conversions take the source signedness from the IL opcode
+    // and the width from the actual source, not the emitter's host.
+    private void CheckedNativeWidthConv(string stackType, StackKind kind, string targetType, bool unsignedSource)
+    {
+        if (TryCheckedFloatConv(stackType, kind, targetType))
+            return;
+        var a = Pop();
+        string sourceType = a.IsNativeWidth ? "intptr_t" : a.Kind == StackKind.I8 ? "int64_t" : "int32_t";
+        if (unsignedSource)
+            sourceType = UnsignedArithmeticType(sourceType);
+        Push(kind, stackType,
+            $"({stackType})dn2cpp_create_checked<{targetType}, {sourceType}>({Cast(a, sourceType)})");
     }
 
     /// <summary>conv.ovf.* over a float source: NaN and a truncation toward zero
@@ -2319,7 +2337,7 @@ internal sealed partial class MethodCompiler
                     Push(StackKind.I8, "int64_t", $"(int64_t)__atomic_load_n((int64_t*)({p}), __ATOMIC_SEQ_CST)"); return;
                 case PrimitiveTypeCode.IntPtr:
                 case PrimitiveTypeCode.UIntPtr:
-                    Push(StackKind.I8, "int64_t", $"(int64_t)__atomic_load_n((intptr_t*)({p}), __ATOMIC_SEQ_CST)"); return;
+                    Push(StackKind.I8, "intptr_t", $"__atomic_load_n((intptr_t*)({p}), __ATOMIC_SEQ_CST)"); return;
                 case PrimitiveTypeCode.Single:
                     Push(StackKind.R8, "float", $"dn2cpp_volatile_read_r4((const float*)({p}))"); return;
                 case PrimitiveTypeCode.Double:
@@ -2378,6 +2396,13 @@ internal sealed partial class MethodCompiler
         BranchTo((int)insn.Operand, emitGoto: true, CompareCond(a, b, op, unsigned));
     }
 
+    private static string UnsignedArithmeticType(string type) => type switch
+    {
+        "intptr_t" or "uintptr_t" => "uintptr_t",
+        "int64_t" => "uint64_t",
+        _ => "uint32_t",
+    };
+
     private static (StackKind, string) Promote(StackEntry a, StackEntry b)
     {
         if (a.Kind == StackKind.Struct || b.Kind == StackKind.Struct)
@@ -2392,8 +2417,11 @@ internal sealed partial class MethodCompiler
             return (StackKind.I8, "uintptr_t");
         if (a.Kind == StackKind.R8 || b.Kind == StackKind.R8)
             return (StackKind.R8, a.IsSinglePrecision && b.IsSinglePrecision ? "float" : "double");
-        if (a.Kind == StackKind.I8 || b.Kind == StackKind.I8)
+        if ((a.Kind == StackKind.I8 && !a.IsNativeWidth)
+            || (b.Kind == StackKind.I8 && !b.IsNativeWidth))
             return (StackKind.I8, "int64_t");
+        if (a.IsNativeWidth || b.IsNativeWidth)
+            return (StackKind.I8, "intptr_t");
         return (StackKind.I4, "int32_t");
     }
 }

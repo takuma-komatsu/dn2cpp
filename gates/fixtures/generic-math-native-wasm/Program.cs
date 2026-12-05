@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace GenericMathNativeWasm;
 
@@ -22,6 +23,45 @@ internal static partial class Program
     }
 
     private static uint ReadHighBits(ref nuint word) => (uint)((word << 1) >> 28);
+
+    private static uint SelectedHighBits(bool first, nuint a, nuint b)
+        => (uint)((first ? a : b) >> 28);
+
+    private static uint SumHighBits(nuint a, nuint b) => (uint)((a + b) >> 28);
+
+    private static double SumAsDouble(nuint a, nuint b) => (double)(a + b);
+
+    private static uint SumAsCheckedUInt32(nuint a, nuint b) => checked((uint)unchecked(a + b));
+
+    private static int SelectVolatile(bool first, nint a, ref nint b)
+        => (int)((first ? a : Volatile.Read(ref b)) >> 28);
+
+    private static uint SelectAtomic(bool first, nuint a, ref nuint b)
+        => (uint)((first ? a : Interlocked.Exchange(ref b, 0)) >> 28);
+
+    private static int SelectCheckedSigned(bool first, nint a, long b)
+        => (int)((first ? a : checked((nint)b)) >> 28);
+
+    private static uint SelectCheckedUnsigned(bool first, nuint a, ulong b)
+        => (uint)((first ? a : checked((nuint)b)) >> 28);
+
+    private static unsafe bool GreaterThanMaskedPointer(nuint value, byte* address)
+        => value > ((nuint)address & value);
+
+    private static bool NegativeAfterNegation(nint a, nint b) => unchecked(-(a + b)) < 0;
+
+    private static unsafe bool LessThanMaskedPointer(nint a, nint b, byte* address)
+        => ((nint)address & a) < (a + b);
+
+    // Consume the conditional result before returning, so the alternatives
+    // actually join on the IL evaluation stack.
+    private static unsafe nint SelectPointerDifference(bool first, nint offset, byte* a, byte* b)
+        => (first ? offset : (nint)a - (nint)b) + 1;
+
+    private static unsafe nint SelectAddressDifference(bool first, nint offset, nint a, byte* b)
+        => (first ? offset : a - (nint)b) + 1;
+
+    private static unsafe long WidePointerDifference(byte* a, byte* b) => a - b;
 
     private static void Run<T>(string label, bool signed, T min, T max, T high, T negativeOne,
         T signedMax, T before, T after) where T : unmanaged, IBinaryInteger<T>
@@ -88,6 +128,47 @@ internal static partial class Program
         Console.WriteLine("native signed high bits=" + (oracle ? (int)wide >> 28 : (int)((nint)wide >> 28)));
         Check("native integer bounds", oracle || (nint.MinValue == int.MinValue && nint.MaxValue == int.MaxValue
             && nuint.MinValue == 0 && nuint.MaxValue == uint.MaxValue));
+        const uint high = 0xC2468ACE;
+        bool first = args.Length == (oracle ? 1 : 0);
+        Console.WriteLine("native join high bits=" + (oracle ? (first ? high : 0u) >> 28 : SelectedHighBits(first, high, 0)));
+        Console.WriteLine("native sum high bits=" + (oracle ? high >> 28 : SumHighBits(high, 0)));
+        const uint signedMax = 0x7FFF_FFFF;
+        Console.WriteLine("native sum to double="
+            + (oracle ? (double)(signedMax + 1u) : SumAsDouble(signedMax, 1)));
+        Console.WriteLine("native sum to checked uint="
+            + (oracle ? checked(signedMax + 1u) : SumAsCheckedUInt32(signedMax, 1)));
+        int signedWord = unchecked((int)high);
+        if (oracle)
+        {
+            uint atomic = high;
+            Check("native producers join", (Volatile.Read(ref signedWord) >> 28) == -4
+                && (Interlocked.Exchange(ref atomic, 0) >> 28) == 12 && atomic == 0
+                && (checked((int)(long)signedWord) >> 28) == -4
+                && (checked((uint)(ulong)high) >> 28) == 12);
+        }
+        else
+        {
+            nint volatileWord = signedWord;
+            nuint atomic = high;
+            Check("native producers join", SelectVolatile(!first, 0, ref volatileWord) == -4
+                && SelectAtomic(!first, 0, ref atomic) == 12 && atomic == 0
+                && SelectCheckedSigned(!first, 0, signedWord) == -4
+                && SelectCheckedUnsigned(!first, 0, high) == 12);
+        }
+        uint address = high;
+        Console.WriteLine("native unsigned order=" + (oracle
+            ? high > (address & high)
+            : GreaterThanMaskedPointer(high, (byte*)address)));
+        int max = (int)signedMax;
+        Check("native neg still negative", oracle
+            ? unchecked(-(max + 1)) < 0
+            : NegativeAfterNegation(max, 1));
+        Console.WriteLine("native signed order=" + LessThanMaskedPointer(-1, 0, (byte*)1));
+        byte* start = stackalloc byte[4];
+        byte* end = start + 3;
+        Check("native pointer difference join", SelectPointerDifference(!first, 0, start, end) == -2
+            && SelectAddressDifference(!first, 0, (nint)start, end) == -2
+            && WidePointerDifference(start, end) == -3);
         return;
     }
 }

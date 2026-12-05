@@ -1670,8 +1670,7 @@ internal sealed partial class MethodCompiler
         InterlockedWidth.I4 => ("i4", "int32_t", "", StackKind.I4, "int32_t"),
         InterlockedWidth.I8 => ("i8", "int64_t", "", StackKind.I8, "int64_t"),
         // Pointer-width: the _ip helpers pick the 4- or 8-byte atomic in C++.
-        InterlockedWidth.Native => ("ip", "intptr_t", "(int64_t)", StackKind.I8, "int64_t"),
-        InterlockedWidth.NativeU => ("ip", "intptr_t", "(int64_t)(uintptr_t)", StackKind.I8, "int64_t"),
+        InterlockedWidth.Native or InterlockedWidth.NativeU => ("ip", "intptr_t", "", StackKind.I8, "intptr_t"),
         InterlockedWidth.R4 => ("r4", "float", "", StackKind.R8, "float"),
         InterlockedWidth.R8 => ("r8", "double", "", StackKind.R8, "double"),
         _ => null,

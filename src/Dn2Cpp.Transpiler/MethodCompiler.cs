@@ -2335,10 +2335,12 @@ internal sealed partial class MethodCompiler : IEvalStack
         for (int i = 0; i < _stack.Count; i++)
         {
             var e = _stack[i];
-            // Struct/Ptr entries need exact-type canonical slots; other kinds
-            // share one slot per (depth, kind).
-            bool typed = e.Kind is StackKind.Struct or StackKind.Ptr;
-            string type = typed ? e.CppType : CppTypes.DefaultForKind(e.Kind);
+            // Native integers preserve their width without splitting the join
+            // by signedness; the consuming opcode decides how to interpret the bits.
+            bool nativeInteger = e.Kind == StackKind.I8 && e.IsNativeWidth;
+            bool typed = nativeInteger || e.Kind is StackKind.Struct or StackKind.Ptr;
+            string type = nativeInteger ? "intptr_t"
+                : typed ? e.CppType : CppTypes.DefaultForKind(e.Kind);
             string name = typed ? $"bs{i}_{CppNaming.Sanitize(type)}" : $"bs{i}_{e.Kind}";
             if (_declared.Add(name))
                 _decls.Add((type, name));
@@ -2810,7 +2812,10 @@ internal sealed partial class MethodCompiler : IEvalStack
             {
                 var a = Pop();
                 string type = a.IsSinglePrecision ? "float" : a.CppType;
-                Push(a.Kind, type, $"-({Cast(a, type)})");
+                // Negation wraps even at native MinValue; signed C++ negation would be UB.
+                Push(a.Kind, type, a.Kind == StackKind.I8 && a.IsNativeWidth
+                    ? $"({type})((uintptr_t)0 - {Cast(a, "uintptr_t")})"
+                    : $"-({Cast(a, type)})");
                 break;
             }
             case ILOpCode.Not:
@@ -2839,7 +2844,7 @@ internal sealed partial class MethodCompiler : IEvalStack
             case ILOpCode.Conv_i: ConvertWiden(unsigned: false, native: true); break;
             case ILOpCode.Conv_u: ConvertWiden(unsigned: true, native: true); break;
             case ILOpCode.Conv_r_un:
-                Convert("double", StackKind.R8, "(double)(uint64_t)");
+                Convert("double", StackKind.R8, Top.IsNativeWidth ? "(double)(uintptr_t)" : "(double)(uint64_t)");
                 break;
 
             case ILOpCode.Add_ovf: CheckedBinary("add", signed: true); break;
@@ -2849,10 +2854,14 @@ internal sealed partial class MethodCompiler : IEvalStack
             case ILOpCode.Mul_ovf: CheckedBinary("mul", signed: true); break;
             case ILOpCode.Mul_ovf_un: CheckedBinary("mul", signed: false); break;
 
-            case ILOpCode.Conv_ovf_i1: case ILOpCode.Conv_ovf_i1_un: CheckedConv("int32_t", StackKind.I4, "int8_t", "-128", "127"); break;
-            case ILOpCode.Conv_ovf_u1: case ILOpCode.Conv_ovf_u1_un: CheckedConv("int32_t", StackKind.I4, "uint8_t", "0", "255"); break;
-            case ILOpCode.Conv_ovf_i2: case ILOpCode.Conv_ovf_i2_un: CheckedConv("int32_t", StackKind.I4, "int16_t", "-32768", "32767"); break;
-            case ILOpCode.Conv_ovf_u2: case ILOpCode.Conv_ovf_u2_un: CheckedConv("int32_t", StackKind.I4, "uint16_t", "0", "65535"); break;
+            case ILOpCode.Conv_ovf_i1: case ILOpCode.Conv_ovf_i1_un:
+                CheckedConv("int32_t", StackKind.I4, "int8_t", "-128", "127", op == ILOpCode.Conv_ovf_i1_un); break;
+            case ILOpCode.Conv_ovf_u1: case ILOpCode.Conv_ovf_u1_un:
+                CheckedConv("int32_t", StackKind.I4, "uint8_t", "0", "255", op == ILOpCode.Conv_ovf_u1_un); break;
+            case ILOpCode.Conv_ovf_i2: case ILOpCode.Conv_ovf_i2_un:
+                CheckedConv("int32_t", StackKind.I4, "int16_t", "-32768", "32767", op == ILOpCode.Conv_ovf_i2_un); break;
+            case ILOpCode.Conv_ovf_u2: case ILOpCode.Conv_ovf_u2_un:
+                CheckedConv("int32_t", StackKind.I4, "uint16_t", "0", "65535", op == ILOpCode.Conv_ovf_u2_un); break;
             // int32 min is emitted as (-2147483647 - 1), computed in `int`, NOT the
             // bare literal -2147483648: `-(2147483648)` types the sub-literal
             // 2147483648 as unsigned (it overflows a 32-bit `long` on MSVC/LLP64),
@@ -2860,16 +2869,22 @@ internal sealed partial class MethodCompiler : IEvalStack
             // (int64_t) widen carries that wrong positive bound into dn2cpp_conv_ovf
             // — making every checked (int) conversion trap. The subtraction form is
             // INT_MIN on every compiler.
-            case ILOpCode.Conv_ovf_i4: case ILOpCode.Conv_ovf_i4_un: CheckedConv("int32_t", StackKind.I4, "int32_t", "-2147483647 - 1", "2147483647"); break;
-            case ILOpCode.Conv_ovf_u4: case ILOpCode.Conv_ovf_u4_un: CheckedConv("int32_t", StackKind.I4, "uint32_t", "0", "4294967295"); break;
+            case ILOpCode.Conv_ovf_i4: case ILOpCode.Conv_ovf_i4_un:
+                CheckedConv("int32_t", StackKind.I4, "int32_t", "-2147483647 - 1", "2147483647", op == ILOpCode.Conv_ovf_i4_un); break;
+            case ILOpCode.Conv_ovf_u4: case ILOpCode.Conv_ovf_u4_un:
+                CheckedConv("int32_t", StackKind.I4, "uint32_t", "0", "4294967295", op == ILOpCode.Conv_ovf_u4_un); break;
             case ILOpCode.Conv_ovf_i8: case ILOpCode.Conv_ovf_i8_un:
-            case ILOpCode.Conv_ovf_i: case ILOpCode.Conv_ovf_i_un:
-                if (!TryCheckedFloatConv("int64_t", StackKind.I8, "int64_t"))
+                if (Top.IsNativeWidth)
+                    CheckedNativeWidthConv("int64_t", StackKind.I8, "int64_t", op == ILOpCode.Conv_ovf_i8_un);
+                else if (!TryCheckedFloatConv("int64_t", StackKind.I8, "int64_t"))
                     Convert("int64_t", StackKind.I8, "(int64_t)");
                 break;
             case ILOpCode.Conv_ovf_u8: case ILOpCode.Conv_ovf_u8_un:
+                CheckedConv("int64_t", StackKind.I8, "uint64_t", "0", "9223372036854775807", op == ILOpCode.Conv_ovf_u8_un); break;
+            case ILOpCode.Conv_ovf_i: case ILOpCode.Conv_ovf_i_un:
+                CheckedNativeWidthConv("intptr_t", StackKind.I8, "intptr_t", op == ILOpCode.Conv_ovf_i_un); break;
             case ILOpCode.Conv_ovf_u: case ILOpCode.Conv_ovf_u_un:
-                CheckedConv("int64_t", StackKind.I8, "uint64_t", "0", "9223372036854775807"); break;
+                CheckedNativeWidthConv("intptr_t", StackKind.I8, "uintptr_t", op == ILOpCode.Conv_ovf_u_un); break;
 
             case ILOpCode.Ckfinite:
             {
