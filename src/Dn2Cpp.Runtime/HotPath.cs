@@ -27,12 +27,6 @@ public sealed class HotPathAttribute : Attribute
     /// <see cref="HotPathOptimizationLevel.Default"/>.</summary>
     public HotPathOptimizationLevel OptimizationLevel { get; set; }
 
-    /// <summary>Requests forced native inlining of an eligible body at any IL size,
-    /// like <see cref="ForceInliningAttribute"/>. Incompatible with
-    /// <see cref="HotPathOptimizationLevel.Speed"/>, <see cref="FastMath"/> and
-    /// <see cref="System.Runtime.CompilerServices.MethodImplOptions.NoInlining"/>.</summary>
-    public bool ForceInlining { get; set; }
-
     /// <summary>Opt-in: elide bounds checks in the marked body. Array element
     /// loads, stores and address-taking compile to raw indexing (no index check,
     /// and no null check either — a null array faults like a field access), and a

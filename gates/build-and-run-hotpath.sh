@@ -448,7 +448,7 @@ assert_hotpath_reject "$reflection_noalloc_app" "ordinary reflection allocation 
 force_link="$nb_out/force-fastmath.xml"
 printf '%s\n' '<linker><assembly fullname="HotPath"><type fullname="HotPathInlineSubset.Program"><method name="ForceWithFastMath" /></type></assembly></linker>' > "$force_link"
 assert_hotpath_reject "$hotpath_app" "FastMath and forced inlining" --link-xml "$force_link" \
-    "HotPathInlineSubset.Program.ForceWithFastMath" "HotPath.ForceInlining" "HotPath.FastMath = true"
+    "HotPathInlineSubset.Program.ForceWithFastMath" "[ForceInlining]" "HotPath.FastMath = true"
 
 gate_cache_commit
 echo "OK: NoAlloc verifier rejects direct/deep allocation, dynamic dispatch, and the intrinsic allocation-helper families"
