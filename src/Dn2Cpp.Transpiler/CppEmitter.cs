@@ -798,6 +798,7 @@ internal sealed partial class CppEmitter
             // retained shared bodies' slots in deterministic compile order.
             _c.ResetRgctxForEmission();
             _c.ResetLazyPInvokeCallsForEmission();
+            _c.MarshalOffsetLookups.Clear();
             _c.ResetSharedPlanningState();
             Timing.Mark("finalize-shared");
         }
@@ -1129,6 +1130,7 @@ internal sealed partial class CppEmitter
         // pointer conversion — explicit or a P/Invoke parameter marshal — goes through
         // this one persistent, GC-rooted pool.
         EmitMarshalFnPtrThunks(o);
+        EmitMarshalOffsetLookups(o);
 
         // Generic-virtual-method type-switch dispatchers (header prototype + body).
         // Emitted before the method bodies that call them; they reference only
@@ -7424,6 +7426,54 @@ internal sealed partial class CppEmitter
         }
         sb.AppendLine("}");
         return name;
+    }
+
+    private void EmitMarshalOffsetLookups(CppOutput o)
+    {
+        foreach (var (owner, lookup) in _c.MarshalOffsetLookups.OrderBy(x => x.Key.CppName, StringComparer.Ordinal))
+        {
+            string symbol = Compilation.MarshalOffsetLookupSymbol(owner);
+            string typeName = Compilation.ReflectionTypeName(owner);
+            string signature = $"intptr_t {symbol}(Dn2CppString* name)";
+            o.Header.AppendLine(signature + ";");
+            var sb = o.BeginDataBlock();
+            sb.AppendLine(signature);
+            sb.AppendLine("{");
+            sb.AppendLine("    if (name == nullptr) dn2cpp_throw_argument_null_param(\"name\");");
+            if (lookup.Fields.Count != 0)
+            {
+                for (int i = 0; i < lookup.Fields.Count; i++)
+                    if (!IsPlainAsciiLiteral(lookup.Fields[i].Name))
+                        sb.AppendLine($"    static constexpr char16_t field_{i}[] = {{ {EncodeUtf16(lookup.Fields[i].Name)} }};");
+                sb.AppendLine("    struct Field { const char16_t* name; int32_t length; intptr_t offset; };");
+                sb.AppendLine("    static constexpr Field fields[] = {");
+                for (int i = 0; i < lookup.Fields.Count; i++)
+                {
+                    var (name, offset) = lookup.Fields[i];
+                    string text = IsPlainAsciiLiteral(name) ? $"u\"{name}\"" : $"field_{i}";
+                    sb.AppendLine($"        {{ {text}, {name.Length}, {offset?.Text ?? "-1"} }},");
+                }
+                sb.AppendLine("    };");
+                sb.AppendLine("    for (const auto& field : fields) {");
+                sb.AppendLine("        if (name->length != field.length || std::memcmp(name->chars, field.name, field.length * sizeof(char16_t)) != 0) continue;");
+                if (lookup.Fields.All(f => f.Offset is not null))
+                    sb.AppendLine("        return field.offset;");
+                else if (lookup.Verdict == MarshalSizeVerdict.Refused)
+                    sb.AppendLine("        dn2cpp_throw_argument_msg(" + CppUtf8Literal(
+                        $"Type '{typeName}' cannot be marshaled as an unmanaged structure; no meaningful size or offset can be computed.") + ");");
+                else
+                {
+                    if (lookup.Verdict == MarshalSizeVerdict.Known)
+                        sb.AppendLine("        if (field.offset >= 0) return field.offset;");
+                    sb.AppendLine("        dn2cpp_throw_platform_not_supported(" + CppUtf8Literal(
+                        $"Marshal.OffsetOf<{typeName}>: marshalled field offset is not modeled") + ");");
+                }
+                sb.AppendLine("    }");
+            }
+            sb.AppendLine("    dn2cpp_throw_argument_text(&dn2cpp_argument_exception_type, " + CppUtf8Literal(
+                $"Field passed in is not a marshaled member of the type '{typeName}'.") + ", \"fieldName\");");
+            sb.AppendLine("}");
+        }
     }
 
     /// <summary>Per-delegate-type machinery for every managed delegate ⇔ raw native

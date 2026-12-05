@@ -46,6 +46,7 @@ namespace MarshalPinning
             GCHandleCheckUninitializedSubset.Program.Run();
             GCHandlePinSubset.Program.CheckTypedPinnedToken();
             SizeOfOffsetOfSubset.Program.GenericInstance();
+            StructMarshalOffsetOfSubset.Program.RuntimeFieldOffsets("B", "I");
         }
     }
 }
