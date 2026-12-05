@@ -2478,6 +2478,24 @@ internal sealed partial class Compilation
         return made;
     }
 
+    // A named lookup of the CoreLib Task factory can share the already-emitted
+    // closed rows as its generic definition view and its exact instantiations.
+    private readonly HashSet<MethodInfo> _reflectionNamedTaskFromResultClosures = new();
+    internal IEnumerable<MethodInfo> NamedTaskFromResultClosures =>
+        _reflectionNamedTaskFromResultClosures.Where(m => !TrapsCallableBody(m));
+
+    private bool IsNamedTaskFromResultDefinition(MethodInfo definition) =>
+        _reflectionNamedSelections.Contains(definition) && definition.Name == "FromResult"
+        && !definition.Handle.IsNil && definition.Module == definition.DeclaringClass.Module
+        && definition.Module.AssemblyName == "System.Private.CoreLib"
+        && definition.DeclaringClass.FullName == "System.Threading.Tasks.Task"
+        && CoreIntrinsics.RuntimeOwnsTypeInfo(definition.DeclaringClass)
+        && definition.IsPublic && definition.IsStatic && !definition.IsSynthetic
+        && definition.Module.Reader.GetMethodDefinition(definition.Handle).GetDeclaringType() == definition.DeclaringClass.Handle
+        && definition.Signature.Header.CallingConvention == SignatureCallingConvention.Default
+        && definition.Signature.GenericParameterCount == 1
+        && definition.Signature.ParameterTypes is [{ Kind: TypeKind.GenericVar, GenVarIsMethod: true, GenVarIndex: 0 }];
+
     /// <summary>A MakeGenericMethod site: known admitted arguments instantiate the method.
     /// Unknown arguments add no executable candidates and report ClosedGeneric; at run
     /// time they can still resolve independently retained instantiations. A receiver the
@@ -2498,7 +2516,14 @@ internal sealed partial class Compilation
             // executable instantiation is needed, even with unknown method arguments.
             if (_reflectionMetadataViews.Contains(generic.DeclaringClass))
                 continue;
-            MakeGenericMethods(generic, tuples, out bool undecided);
+            var closedMethods = MakeGenericMethods(generic, tuples, out bool undecided);
+            if (known && IsNamedTaskFromResultDefinition(generic))
+                foreach (var method in closedMethods)
+                    if (method.Context.MethodArgs is [var arg] && !ContainsCanonPlaceholder(arg) && !ContainsGenericVar(arg)
+                        && method.Signature.ReturnType.Class is { GenericArity: 1 } task && task.Module == generic.Module
+                        && GenericDefFullName(task) == generic.DeclaringClass.FullName
+                        && task.Context.TypeArgs is [var result] && BinderSame(arg, result))
+                        _reflectionNamedTaskFromResultClosures.Add(method);
             string reason;
             if (!known && ArgumentsUnknown(args) is { } unknown)
                 reason = "the type arguments come from " + unknown;

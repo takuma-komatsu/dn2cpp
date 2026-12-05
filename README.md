@@ -1120,6 +1120,10 @@ optimization changed no results. All are on by default except
   These additional rows are not exposed to name-only lookup or enumeration,
   which cannot assume the retained overload is the only one. A typed lookup
   alone does not retain the method's body.
+  A named `Task.FromResult<TResult>` lookup can reuse the closed rows selected
+  by a recognized `MakeGenericMethod` with known type arguments. This does not
+  add those rows to `GetMethods` or `GetMember`, or compile new instantiations
+  at run time.
 - **Reflection metadata storage** defaults to packed records. Types marked with
   `[NoCompressMetadata]` (including derived classes), or named by
   a surviving `typeof` in reachable IL, use native rows for their own reflection
