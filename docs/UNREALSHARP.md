@@ -10,8 +10,9 @@ the validation section distinguishes their evidence.
 The integration targets macOS arm64 Game Development and Shipping builds and
 Android arm64-v8a Game Development APKs. Android Shipping has not been
 validated. `UE_ROOT` identifies the installed engine.
-The ABI compatibility baseline is UE `5.8.3` and upstream UnrealSharp commit
-`b78e073ab4e81e6eae3c57ba1f5ecf5f29eef1f4`. The native ABI retains this upstream
+Win64 x64 Game packaging targets UE 5.8.4. The ABI accepts UE `5.8.3` and
+`5.8.4` and identifies upstream UnrealSharp commit
+`8073a021ee0455669dfa735cc3326b55c34708f0`. The native ABI retains this upstream
 identity; it is distinct from the integration commit selected by `prepare.sh`
 in the [UnrealSharp-dn2cpp fork](https://github.com/takuma-komatsu/UnrealSharp-dn2cpp).
 Changing the ABI baseline requires an audit and rerunning both the CLR baseline
@@ -28,7 +29,7 @@ integrations/unrealsharp/check-abi.sh /path/to/Game/Plugins/UnrealSharp
 ```
 
 The prepare script clones the fork and checks out integration commit
-[`9c1d4f5434ca4c5cba9934902acede8f6de757a4`](https://github.com/takuma-komatsu/UnrealSharp-dn2cpp/commit/9c1d4f5434ca4c5cba9934902acede8f6de757a4)
+[`cd019d6d4e69a9aeeb981b4a6ce4b89e3298f7f4`](https://github.com/takuma-komatsu/UnrealSharp-dn2cpp/commit/cd019d6d4e69a9aeeb981b4a6ce4b89e3298f7f4)
 in detached HEAD state. It refuses an existing destination and applies no local
 patches. Plugin implementation changes belong in the fork; this repository owns
 the backend, native ABI contract, packaging helper, and verification probes.
@@ -132,6 +133,17 @@ CMAKE_BUILD_PARALLEL_LEVEL=4 "$UE_ROOT/Engine/Build/BatchFiles/RunUAT.sh" \
   -ArchiveDirectory=/absolute/path/to/clean/staged/project
 ```
 
+On Windows, run `Engine\Build\BatchFiles\RunUAT.bat` with the same script and
+project options, `-TargetPlatform=Win64 -TargetArchitecture=x64`, and a clean
+archive or the default native stage. The dn2cpp CLI runs on .NET 11; the
+plugin builds Game IL and load-order manifests for .NET 10. Install the x64
+MSVC tools, Windows SDK, CMake, Ninja and Python. The packager builds
+`Binaries/Win64/UnrealSharpGame.dll`, checks its PE architecture and lifecycle
+exports, and stages the manifests under `Binaries/Managed/net10.0`. Native UE
+DLLs are allowed, managed PE images and CLR runtime DLLs are not. Run the
+packaged [Minimal game](../samples/unrealsharp/Minimal/README.md) to test the
+managed call, not just DLL construction.
+
 The staging helper can also be invoked with already generated Game IL:
 
 ```bash
@@ -166,9 +178,9 @@ library with load-order manifests. It
 generates a fixed plugin manifest ahead of generated bindings and user modules;
 the compiler and native loader receive the same ordered manifests. When
 the destination is inside a Mac application, it re-signs and verifies the outer
-application after writing the staged files. Neither platform stages execution
-DLLs or a CLR runtime. Non-system native dependencies are rejected rather
-than copied. On Mac, `--identity` or `DN2CPP_SIGN_IDENTITY` selects the signing
+application after writing the staged files. These native lanes do not stage managed execution DLLs or a CLR runtime.
+The Mac and Android helpers reject non-system native dependencies rather
+than copying them. On Mac, `--identity` or `DN2CPP_SIGN_IDENTITY` selects the signing
 identity; the default is ad-hoc signing. The helper selects the macOS SDK and
 compiler through `xcrun`, honoring explicit `SDKROOT` and
 `CMAKE_CXX_COMPILER` overrides. Successful staging alone does not prove

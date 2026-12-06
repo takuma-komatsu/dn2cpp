@@ -7,13 +7,14 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 
 PLUGIN_ASSEMBLIES = ['UnrealSharp.Binds', 'UnrealSharp.Log', 'UnrealSharp.Core', 'UnrealSharp.Plugins', 'UnrealSharp']
 PLUGIN_MANIFEST = '00UnrealSharp.LoadOrder.json'
 MANAGED_FRAMEWORK = 'net10.0'
-ANDROID_ABI_EXPORTS = {
+ABI_EXPORTS = {
     'dn2cpp_unrealsharp_initialize',
     'dn2cpp_unrealsharp_register_assembly',
     'dn2cpp_unrealsharp_tick',
@@ -24,27 +25,52 @@ ANDROID_SYSTEM_LIBRARIES = {'libc.so', 'libm.so', 'libdl.so', 'liblog.so', 'libz
 
 def validate_backend_config(path):
     config = configparser.ConfigParser(interpolation=None, strict=False, inline_comment_prefixes=(';',))
-    if not config.read(path):
+    if not config.read(path, encoding='utf-8-sig'):
         raise SystemExit('Missing UnrealSharp project config: ' + str(path))
     if config.get('/Script/UnrealSharpCore.CSUnrealSharpSettings', 'PackagingBackend', fallback='Clr') != 'Dn2Cpp':
         raise SystemExit('Set PackagingBackend=Dn2Cpp in DefaultUnrealSharp.ini before cooking the native archive')
 
 
-def validate_native_archive(root):
+def pe_image(path):
+    # The CLR data directory, not the .dll suffix, distinguishes managed PE images.
+    with path.open('rb') as image:
+        try:
+            if image.read(2) != b'MZ':
+                raise ValueError()
+            image.seek(0x3c)
+            image.seek(struct.unpack('<I', image.read(4))[0])
+            if image.read(4) != b'PE\0\0':
+                raise ValueError()
+            machine, _, _, _, _, size, flags = struct.unpack('<HHIIIHH', image.read(20))
+            optional = image.read(size)
+            directory = {0x10b: 96, 0x20b: 112}[struct.unpack_from('<H', optional)[0]]
+            count = struct.unpack_from('<I', optional, directory - 4)[0]
+            clr = count > 14 and any(struct.unpack_from('<II', optional, directory + 14 * 8))
+            return machine, flags, clr
+        except (KeyError, ValueError, struct.error) as error:
+            raise SystemExit('Invalid PE image: ' + str(path)) from error
+
+
+def validate_native_archive(root, win64=False):
     if not root.exists():
         return
     for path in root.rglob('*'):
         if not path.is_file():
             continue
         name, suffix = path.name.lower(), path.suffix.lower()
-        if suffix == '.dll' or (suffix in ('.dylib', '.so') and any(part in name for part in ('hostfxr', 'coreclr', 'hostpolicy', 'clrjit'))):
+        clr_host = path.stem.lower() in ('hostfxr', 'coreclr', 'hostpolicy', 'clrjit', 'mscoree', 'clr')
+        if win64 and suffix in ('.dll', '.exe'):
+            forbidden = clr_host or pe_image(path)[2]
+        else:
+            forbidden = suffix == '.dll'
+        if forbidden or (suffix in ('.dylib', '.so') and any(part in name for part in ('hostfxr', 'coreclr', 'hostpolicy', 'clrjit'))):
             raise SystemExit('Archive contains CLR binaries; use a clean native archive: ' + str(path))
 
 
 def load_manifests(managed):
     records = {}
     for path in sorted(managed.glob('*.LoadOrder.json')):
-        record = json.loads(path.read_text())
+        record = json.loads(path.read_text(encoding='utf-8-sig'))
         order = record.get('LoadOrder')
         if not isinstance(order, list) or not all(isinstance(name, str) and name for name in order):
             raise SystemExit('Invalid Game load order: ' + path.name)
@@ -78,6 +104,38 @@ def run(*arguments):
     subprocess.run([str(argument) for argument in arguments], check=True)
 
 
+def prepare_win64_tools():
+    if os.name != 'nt':
+        raise SystemExit('Win64 packaging requires a Windows host')
+    if not shutil.which('cl.exe'):
+        vswhere = Path(os.environ['ProgramFiles(x86)']) / 'Microsoft Visual Studio/Installer/vswhere.exe'
+        if not vswhere.is_file():
+            raise SystemExit('Install the Visual Studio x64 C++ tools or use the x64 developer prompt')
+        install = subprocess.check_output([str(vswhere), '-latest', '-products', '*', '-utf8',
+            '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
+            '-property', 'installationPath'], encoding='utf-8').strip()
+        if not install:
+            raise SystemExit('Visual Studio x64 C++ tools are required for Win64 packaging')
+        # UAT can start outside a developer prompt. Import the toolchain for this process only.
+        env = subprocess.check_output([os.environ['ComSpec'], '/d', '/u', '/c',
+            'call vcvars64.bat >nul && set'], cwd=Path(install) / 'VC/Auxiliary/Build',
+            encoding='utf-16-le')
+        os.environ.update(line.split('=', 1) for line in env.splitlines() if '=' in line and not line.startswith('='))
+    if not shutil.which('cl.exe') or not shutil.which('dumpbin.exe'):
+        raise SystemExit('The Win64 compiler and dumpbin are required; use the x64 developer prompt')
+
+
+def validate_win64_library(native):
+    machine, flags, clr = pe_image(native)
+    if machine != 0x8664 or not flags & 0x2000 or clr:
+        raise SystemExit('Win64 native library must be an x64 native DLL: ' + str(native))
+    listing = subprocess.check_output(['dumpbin.exe', '/nologo', '/exports', str(native)])
+    exports = set(re.findall(rb'\b(dn2cpp_unrealsharp_[a-z_]+)\b', listing))
+    missing = ABI_EXPORTS - {name.decode('ascii') for name in exports}
+    if missing:
+        raise SystemExit('Win64 native library lacks UnrealSharp ABI exports: ' + ', '.join(sorted(missing)))
+
+
 def android_tools():
     ndk = Path(os.environ.get('ANDROID_NDK_ROOT', ''))
     toolchain = ndk / 'build/cmake/android.toolchain.cmake'
@@ -105,7 +163,7 @@ def validate_android_library(native, readelf):
         fields = line.split()
         if len(fields) >= 8 and fields[4] == 'GLOBAL' and fields[5] == 'DEFAULT' and fields[6] != 'UND':
             exports.add(fields[7].split('@', 1)[0])
-    missing = ANDROID_ABI_EXPORTS - exports
+    missing = ABI_EXPORTS - exports
     if missing:
         raise SystemExit('Android native library lacks UnrealSharp ABI exports: ' + ', '.join(sorted(missing)))
     dynamic = subprocess.check_output([str(readelf), '-d', str(native)], text=True)
@@ -122,7 +180,7 @@ def main():
     parser.add_argument('--archive', required=True, type=Path)
     parser.add_argument('--work', required=True, type=Path)
     parser.add_argument('--configuration', required=True, choices=['Development', 'Shipping'])
-    parser.add_argument('--platform', choices=['Mac', 'Android'], default='Mac')
+    parser.add_argument('--platform', choices=['Mac', 'Android', 'Win64'], default='Mac')
     parser.add_argument('--unrealsharp-config', required=True, type=Path)
     parser.add_argument('--identity', default=os.environ.get('DN2CPP_SIGN_IDENTITY', '-'))
     args = parser.parse_args()
@@ -138,13 +196,13 @@ def main():
     if managed == archive / 'Binaries/Managed' or archive / 'Binaries/Managed' in managed.parents:
         raise SystemExit('Managed input must be outside the staged archive')
     scan_root = app_bundle or archive
-    if args.platform == 'Mac':
-        validate_native_archive(scan_root)
+    if args.platform in ('Mac', 'Win64'):
+        validate_native_archive(scan_root, win64=args.platform == 'Win64')
     managed_stage = archive / 'Binaries/Managed'
     if args.platform == 'Mac' and managed_stage.exists() and any(path.suffix.lower() in ('.dll', '.dylib', '.so') for path in managed_stage.rglob('*')):
         raise SystemExit('Archive already contains CLR binaries; use a clean archive')
     entry = managed / 'UnrealSharp.Plugins.dll'
-    cli = root / 'src/Dn2Cpp.Cli/bin/Release/net10.0/dn2cpp.dll'
+    cli = root / 'src/Dn2Cpp.Cli/bin/Release/net11.0/dn2cpp.dll'
     if not entry.is_file() or not cli.is_file():
         raise SystemExit('Build the patched Game IL and Release dn2cpp CLI before packaging')
     records, ordered_names = load_manifests(managed)
@@ -155,6 +213,8 @@ def main():
             raise SystemExit('Missing tool: ' + executable)
     if args.platform == 'Android':
         toolchain, readelf, strip = android_tools()
+    elif args.platform == 'Win64':
+        prepare_win64_tools()
     work.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix='native-', dir=work))
     manifest_directory = work / 'manifests'
@@ -162,7 +222,7 @@ def main():
     manifests = []
     for name, record in records.items():
         manifest = manifest_directory / name
-        manifest.write_text(json.dumps(record, ensure_ascii=False) + '\n')
+        manifest.write_text(json.dumps(record, ensure_ascii=False) + '\n', encoding='utf-8')
         manifests.append(manifest)
     generated = work / 'generated'
     build = work / 'native'
@@ -179,14 +239,21 @@ def main():
         compiler = os.environ.get('CMAKE_CXX_COMPILER') or os.environ.get('CXX') or subprocess.check_output(['xcrun', '--sdk', 'macosx', '--find', 'clang++'], text=True).strip()
         sdk = os.environ.get('SDKROOT') or subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip()
         configure.extend(['-DCMAKE_OSX_ARCHITECTURES=arm64', '-DCMAKE_CXX_COMPILER=' + compiler, '-DCMAKE_OSX_SYSROOT=' + sdk])
-    else:
+    elif args.platform == 'Android':
         configure.extend(['-DCMAKE_TOOLCHAIN_FILE=' + str(toolchain), '-DANDROID_ABI=arm64-v8a',
             '-DANDROID_PLATFORM=android-26', '-DANDROID_STL=c++_static'])
+    else:
+        configure.extend(['-DCMAKE_C_COMPILER=cl.exe', '-DCMAKE_CXX_COMPILER=cl.exe'])
     configure.extend(['-DDN2CPP_UNREALSHARP=ON', '-DDN2CPP_APP_NAME=UnrealSharpGame',
         '-DDN2CPP_APP_DIR=' + str(generated)])
     run(*configure)
     run('cmake', '--build', build, '--target', 'UnrealSharpGame')
-    native = build / ('libUnrealSharpGame.dylib' if args.platform == 'Mac' else 'libUnrealSharpGame.so')
+    library_name, binary_dir = {
+        'Mac': ('libUnrealSharpGame.dylib', 'Mac'),
+        'Android': ('libUnrealSharpGame.so', 'Android/arm64-v8a'),
+        'Win64': ('UnrealSharpGame.dll', 'Win64'),
+    }[args.platform]
+    native = build / library_name
     if args.platform == 'Mac':
         dependencies = subprocess.check_output(['otool', '-L', str(native)], text=True).splitlines()[2:]
         for line in dependencies:
@@ -196,10 +263,12 @@ def main():
         run('install_name_tool', '-id', '@rpath/libUnrealSharpGame.dylib', native)
         run('codesign', '--force', '--sign', args.identity, native)
         run('codesign', '--verify', '--strict', native)
-    else:
+    elif args.platform == 'Android':
         run(strip, '--strip-debug', native)
         validate_android_library(native, readelf)
-    destination = archive / ('Binaries/Mac' if args.platform == 'Mac' else 'Binaries/Android/arm64-v8a')
+    else:
+        validate_win64_library(native)
+    destination = archive / 'Binaries' / binary_dir
     destination.mkdir(parents=True, exist_ok=True)
     shutil.copy2(native, destination / native.name)
     # Native CSPathsUtilities uses the same runtime-version folder as the CLR lane.
@@ -210,8 +279,8 @@ def main():
     for manifest in manifests:
         shutil.copy2(manifest, stage / manifest.name)
     (stage / 'UnrealSharpBuild.flag').touch()
-    if args.platform == 'Mac':
-        validate_native_archive(scan_root)
+    if args.platform in ('Mac', 'Win64'):
+        validate_native_archive(scan_root, win64=args.platform == 'Win64')
     else:
         validate_native_archive(destination)
     if args.platform == 'Mac' and app_bundle is not None:

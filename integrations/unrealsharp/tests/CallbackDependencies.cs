@@ -8,7 +8,7 @@ namespace UnrealSharp.Core
 
     internal static class UnrealSharpObject
     {
-        public static nint Create(Type type, nint nativeObject) => throw new NotSupportedException();
+        public static nint Create(Type type, nint nativeObject, nint constructionTarget) => throw new NotSupportedException();
     }
 }
 

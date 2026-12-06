@@ -2,7 +2,7 @@
 #include <stdint.h>
 
 #define DN2CPP_UNREALSHARP_ABI_VERSION 1u
-#define DN2CPP_UNREALSHARP_REVISION "b78e073ab4e81e6eae3c57ba1f5ecf5f29eef1f4"
+#define DN2CPP_UNREALSHARP_REVISION "8073a021ee0455669dfa735cc3326b55c34708f0"
 
 /* All strings are UTF-8. The host owns callback storage until shutdown. */
 typedef struct Dn2CppUnrealSharpHost {
@@ -27,14 +27,18 @@ typedef struct Dn2CppUnrealSharpResult {
     char error[4096];
 } Dn2CppUnrealSharpResult;
 
+#ifndef DN2CPP_UNREALSHARP_API
+#define DN2CPP_UNREALSHARP_API
+#endif
+
 /* Lifecycle exports run on the initializing thread. Keep the image loaded after shutdown. */
 #ifdef __cplusplus
 extern "C" {
 #endif
-int32_t dn2cpp_unrealsharp_initialize(const Dn2CppUnrealSharpHost*, Dn2CppUnrealSharpResult*);
-int32_t dn2cpp_unrealsharp_register_assembly(const char*, Dn2CppUnrealSharpResult*);
-int32_t dn2cpp_unrealsharp_tick(float, Dn2CppUnrealSharpResult*);
-int32_t dn2cpp_unrealsharp_shutdown(Dn2CppUnrealSharpResult*);
+DN2CPP_UNREALSHARP_API int32_t dn2cpp_unrealsharp_initialize(const Dn2CppUnrealSharpHost*, Dn2CppUnrealSharpResult*);
+DN2CPP_UNREALSHARP_API int32_t dn2cpp_unrealsharp_register_assembly(const char*, Dn2CppUnrealSharpResult*);
+DN2CPP_UNREALSHARP_API int32_t dn2cpp_unrealsharp_tick(float, Dn2CppUnrealSharpResult*);
+DN2CPP_UNREALSHARP_API int32_t dn2cpp_unrealsharp_shutdown(Dn2CppUnrealSharpResult*);
 #ifdef __cplusplus
 }
 #endif

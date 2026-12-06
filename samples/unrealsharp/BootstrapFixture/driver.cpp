@@ -76,8 +76,8 @@ int main(int argc, char** argv)
     host.struct_size = sizeof(host);
     host.ue_major = 5;
     host.ue_minor = 8;
-    host.ue_patch = 3;
-    host.unrealsharp_revision = "b78e073ab4e81e6eae3c57ba1f5ecf5f29eef1f4";
+    host.ue_patch = 4;
+    host.unrealsharp_revision = DN2CPP_UNREALSHARP_REVISION;
     host.working_directory = ".";
     host.plugin_callbacks = plugin_callbacks;
     host.binds_callbacks = reinterpret_cast<void*>(&callback);

@@ -1,5 +1,6 @@
 #pragma once
 #include "dn2cpp.h"
+#define DN2CPP_UNREALSHARP_API DN2CPP_RT_EXPORT
 #include "dn2cpp_unrealsharp_abi.h"
 #include <cstdio>
 #include <cstring>

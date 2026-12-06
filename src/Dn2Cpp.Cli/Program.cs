@@ -509,7 +509,7 @@ for (int i = 0; i < args.Length; i++)
     }
 }
 
-if (unrealSharp && (generateBindings || checkWasmImports || printRuntimeDir))
+if (unrealSharp && (generateBindings || checkWasmImports || setWasmMemory || printRuntimeDir))
 {
     Console.Error.WriteLine("error: --unrealsharp cannot be combined with a utility command");
     return 1;

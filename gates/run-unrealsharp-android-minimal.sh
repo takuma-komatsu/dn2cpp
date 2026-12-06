@@ -44,7 +44,7 @@ for required in "$ue/Engine/Binaries/Android/UnrealGame-arm64.so" \
         exit 1
     }
 done
-[ -f src/Dn2Cpp.Cli/bin/Release/net10.0/dn2cpp.dll ] || {
+[ -f src/Dn2Cpp.Cli/bin/Release/net11.0/dn2cpp.dll ] || {
     echo "error: build the Release dn2cpp CLI first" >&2
     exit 1
 }

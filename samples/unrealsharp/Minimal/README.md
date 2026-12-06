@@ -1,7 +1,6 @@
-# UnrealSharp Android Minimal
+# UnrealSharp native Minimal
 
-This project checks the native UnrealSharp Game backend on an Android arm64
-Development APK. The Game module spawns `AMinimalManagedActor`, calls its C#
+This project checks the native UnrealSharp Game backend on Android arm64 and Windows x64. The Game module spawns `AMinimalManagedActor`, calls its C#
 `Answer` UFunction, and logs `result=42` with the process's CLR image state.
 The managed module logs `managed-start=OK` when registration runs. The app stays
 alive after the probe so the device gate can check process liveness.
@@ -28,3 +27,12 @@ and launches the APK, requires both managed startup and result markers in
 logcat, rejects fatal errors, and requires the same process to remain alive.
 Set `UNREALSHARP_ANDROID_RESULT_DIR` to place the working project and logs
 elsewhere.
+
+## Windows x64
+
+Use UE 5.8.4 and the Win64 native packaging steps in
+[the integration guide](../../../docs/UNREALSHARP.md#packaging-path). Launch
+the cooked Development game with `-nullrhi -nosound -unattended -log`. The
+success marker is `Dn2CppWin64Minimal result=42 clr=absent status=OK`; it
+requires a spawned managed actor, its C# UFunction result, and no loaded
+CoreCLR, hostfxr, hostpolicy, or JIT module.

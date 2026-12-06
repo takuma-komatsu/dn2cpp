@@ -3,6 +3,7 @@ import importlib.util
 import json
 from pathlib import Path
 import os
+import struct
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -21,7 +22,7 @@ class NativePackagingTests(unittest.TestCase):
             for name in (*module.PLUGIN_ASSEMBLIES, 'Game'):
                 (managed / (name + '.dll')).touch()
             (managed / 'Game.LoadOrder.json').write_text(json.dumps({'Priority': 0, 'Collectible': False, 'LoadOrder': ['Game']}))
-            cli = root / 'src/Dn2Cpp.Cli/bin/Release/net10.0/dn2cpp.dll'
+            cli = root / 'src/Dn2Cpp.Cli/bin/Release/net11.0/dn2cpp.dll'
             cli.parent.mkdir(parents=True)
             cli.touch()
             config = root / 'DefaultUnrealSharp.ini'
@@ -60,7 +61,7 @@ class NativePackagingTests(unittest.TestCase):
                     return 'Program Headers:\n  LOAD 0x000000 0x000000 0x000000 0x1000 0x1000 R E 0x4000\n  LOAD 0x001000 0x001000 0x001000 0x1000 0x1000 RW 0x4000\n'
                 if '--dyn-syms' in args:
                     return '\n'.join(f'  {index}: 000000 0 FUNC GLOBAL DEFAULT 12 {name}'
-                        for index, name in enumerate(sorted(module.ANDROID_ABI_EXPORTS)))
+                        for index, name in enumerate(sorted(module.ABI_EXPORTS)))
                 return ' 0x0000000000000001 (NEEDED) Shared library: [libc.so]\n'
 
             arguments = ['package-native.py', '--platform', 'Android', '--dn2cpp-root', str(root),
@@ -75,7 +76,7 @@ class NativePackagingTests(unittest.TestCase):
             self.assertIn('-DANDROID_PLATFORM=android-26', calls[1])
             self.assertIn('-DANDROID_STL=c++_static', calls[1])
             self.assertNotIn('-DCMAKE_OSX_ARCHITECTURES=arm64', calls[1])
-            self.assertEqual(calls[3], [str(strip), '--strip-debug', calls[2][2] + '/libUnrealSharpGame.so'])
+            self.assertEqual(calls[3], [str(strip), '--strip-debug', str(Path(calls[2][2]) / 'libUnrealSharpGame.so')])
             self.assertTrue((archive / 'Binaries/Android/arm64-v8a/libUnrealSharpGame.so').exists())
             self.assertEqual((archive / 'Binaries/Android/arm64-v8a/libUnrealSharpGame.so').read_bytes(), b'stripped')
             self.assertTrue((archive / 'Binaries/Managed/net10.0/Game.LoadOrder.json').exists())
@@ -101,10 +102,12 @@ class NativePackagingTests(unittest.TestCase):
             root = Path(directory)
             managed = root / 'input/custom-publish-folder'
             managed.mkdir(parents=True)
-            for name in (*module.PLUGIN_ASSEMBLIES, 'Game'):
+            game = 'Game\u65e5'
+            for name in (*module.PLUGIN_ASSEMBLIES, game):
                 (managed / (name + '.dll')).touch()
-            (managed / 'UserCode.LoadOrder.json').write_text(json.dumps({'Priority': 0, 'Collectible': False, 'LoadOrder': ['Game']}))
-            cli = root / 'src/Dn2Cpp.Cli/bin/Release/net10.0/dn2cpp.dll'
+            user_record = {'Priority': 0, 'Collectible': False, 'LoadOrder': [game]}
+            (managed / 'UserCode.LoadOrder.json').write_text(json.dumps(user_record, ensure_ascii=False), encoding='utf-8')
+            cli = root / 'src/Dn2Cpp.Cli/bin/Release/net11.0/dn2cpp.dll'
             cli.parent.mkdir(parents=True)
             cli.touch()
             config = root / 'DefaultUnrealSharp.ini'
@@ -121,16 +124,18 @@ class NativePackagingTests(unittest.TestCase):
                 '--archive', str(root / 'archive'), '--work', str(root / 'work'), '--configuration', 'Development', '--unrealsharp-config', str(config)]
             with patch('sys.argv', arguments), patch.object(module, 'run', run), patch.object(module.shutil, 'which', return_value='/tool'), patch.object(module.subprocess, 'check_output', return_value='library:\n\t@rpath/libUnrealSharpGame.dylib (id)\n\t/usr/lib/libSystem.B.dylib (system)\n'):
                 module.main()
-            self.assertEqual(calls[0][2], str((managed / 'Game.dll').resolve()))
+            self.assertEqual(calls[0][2], str((managed / (game + '.dll')).resolve()))
             self.assertIn('--auto-ref', calls[0])
             self.assertIn('--unrealsharp-load-order', calls[0])
             self.assertIn('-DCMAKE_BUILD_TYPE=RelWithDebInfo', calls[1])
             self.assertTrue((root / 'archive/Binaries/Mac/libUnrealSharpGame.dylib').exists())
-            self.assertTrue((root / 'archive/Binaries/Managed/net10.0/UserCode.LoadOrder.json').exists())
+            user_manifest = root / 'archive/Binaries/Managed/net10.0/UserCode.LoadOrder.json'
+            self.assertEqual(json.loads(user_manifest.read_text(encoding='utf-8')), user_record)
             plugin_manifest = root / 'archive/Binaries/Managed/net10.0' / module.PLUGIN_MANIFEST
             self.assertEqual(json.loads(plugin_manifest.read_text()), {'Priority': 100, 'Collectible': False, 'LoadOrder': module.PLUGIN_ASSEMBLIES})
             cli_manifests = [Path(calls[0][index + 1]) for index, arg in enumerate(calls[0]) if arg == '--unrealsharp-load-order']
             self.assertEqual(cli_manifests[0].read_bytes(), plugin_manifest.read_bytes())
+            self.assertEqual(cli_manifests[1].read_bytes(), user_manifest.read_bytes())
             self.assertFalse((managed / module.PLUGIN_MANIFEST).exists())
             self.assertFalse(list((root / 'archive').rglob('*.dll')))
             for component in ('hostfxr', 'coreclr', 'hostpolicy', 'clrjit'):
@@ -185,6 +190,34 @@ class NativePackagingTests(unittest.TestCase):
                 module.validate_native_archive(root / 'Game.app')
             plugin.unlink()
             module.validate_native_archive(root / 'Game.app')
+
+    def test_win64_archive_distinguishes_native_and_managed_pe(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            native = root / 'UnrealSharpGame.dll'
+            pe = bytearray(0x188)
+            pe[:2] = b'MZ'
+            struct.pack_into('<I', pe, 0x3c, 0x80)
+            pe[0x80:0x84] = b'PE\0\0'
+            struct.pack_into('<HHIIIHH', pe, 0x84, 0x8664, 1, 0, 0, 0, 240, 0x2000)
+            struct.pack_into('<H', pe, 0x98, 0x20b)
+            struct.pack_into('<I', pe, 0x98 + 108, 16)
+            native.write_bytes(pe)
+            module.validate_native_archive(root, win64=True)
+            with patch.object(module.subprocess, 'check_output', return_value=' '.join(module.ABI_EXPORTS).encode()):
+                module.validate_win64_library(native)
+            with patch.object(module.subprocess, 'check_output', return_value=b''):
+                with self.assertRaisesRegex(SystemExit, 'lacks UnrealSharp ABI exports'):
+                    module.validate_win64_library(native)
+            runtime = root / 'hostfxr.dll'
+            runtime.write_bytes(pe)
+            with self.assertRaisesRegex(SystemExit, 'CLR binaries'):
+                module.validate_native_archive(root, win64=True)
+            runtime.unlink()
+            struct.pack_into('<II', pe, 0x98 + 112 + 14 * 8, 0x2000, 72)
+            (root / 'renamed.dll').write_bytes(pe)
+            with self.assertRaisesRegex(SystemExit, 'CLR binaries'):
+                module.validate_native_archive(root, win64=True)
 
     def test_manifest_order_and_conflicts(self):
         with tempfile.TemporaryDirectory() as directory:

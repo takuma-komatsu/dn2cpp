@@ -202,7 +202,7 @@ internal sealed class UnrealSharpBackend : IEmitBackend
         sb.AppendLine("    if (!result) return 0;");
         sb.AppendLine("    if (dn2cpp_us_state != 0) return dn2cpp_us_result(result, \"initialization is one-shot\");");
         sb.AppendLine("    if (!host || host->abi_version != DN2CPP_UNREALSHARP_ABI_VERSION || host->struct_size != sizeof(*host)) return dn2cpp_us_result(result, \"UnrealSharp host ABI mismatch\");");
-        sb.AppendLine("    if (host->ue_major != 5 || host->ue_minor != 8 || host->ue_patch != 3 || !host->unrealsharp_revision || std::strcmp(host->unrealsharp_revision, DN2CPP_UNREALSHARP_REVISION)) return dn2cpp_us_result(result, \"UnrealSharp or UE compatibility mismatch\");");
+        sb.AppendLine("    if (host->ue_major != 5 || host->ue_minor != 8 || (host->ue_patch != 3 && host->ue_patch != 4) || !host->unrealsharp_revision || std::strcmp(host->unrealsharp_revision, DN2CPP_UNREALSHARP_REVISION)) return dn2cpp_us_result(result, \"UnrealSharp or UE compatibility mismatch\");");
         sb.AppendLine($"    if (host->plugin_callbacks_size != sizeof({_plugins.CppStructName}) || host->managed_callbacks_size != sizeof({_callbacks.CppStructName})) return dn2cpp_us_result(result, \"callback table size mismatch\");");
         sb.AppendLine("    if (host->reserved || !host->working_directory || !host->plugin_callbacks || !host->binds_callbacks || !host->managed_callbacks) return dn2cpp_us_result(result, \"missing host callbacks or invalid reserved field\");");
         sb.AppendLine("    dn2cpp_us_state = 5;");
@@ -218,7 +218,7 @@ internal sealed class UnrealSharpBackend : IEmitBackend
         sb.AppendLine("        if (dn2cpp_us_state == 4) return dn2cpp_us_result(result, \"bootstrap callback failed\");");
         foreach (string assembly in _preparedAssemblies)
         {
-            sb.AppendLine($"        {_prepare.CppName}(\"{assembly}\");");
+            sb.AppendLine($"        {_prepare.CppName}(dn2cpp_asm_wrap(\"{assembly}\", DN2CPP_ASM_KIND_ASSEMBLY));");
             sb.AppendLine("        if (dn2cpp_us_state == 4) return dn2cpp_us_result(result, \"assembly preparation callback failed\");");
         }
         sb.AppendLine($"        return dn2cpp_us_publish({(_assemblies.Count == 0 ? 2 : 1)}, result);");
@@ -234,10 +234,10 @@ internal sealed class UnrealSharpBackend : IEmitBackend
             sb.AppendLine($"        if (dn2cpp_us_next == {i} && std::strcmp(name, \"{name}\") == 0) {{");
             sb.AppendLine("            int expected = 1;");
             sb.AppendLine("            if (!dn2cpp_us_state.compare_exchange_strong(expected, 5)) return dn2cpp_us_result(result, \"registration callback failed\");");
-            sb.AppendLine($"            {_register.CppName}(\"{name}\");");
+            sb.AppendLine($"            {_register.CppName}(dn2cpp_asm_wrap(\"{name}\", DN2CPP_ASM_KIND_ASSEMBLY));");
             if (_initializers[i] is { } initializer)
                 sb.AppendLine($"            {initializer.CppName}__ensure();");
-            sb.AppendLine($"            {_complete.CppName}(\"{name}\");");
+            sb.AppendLine($"            {_complete.CppName}(dn2cpp_asm_wrap(\"{name}\", DN2CPP_ASM_KIND_ASSEMBLY));");
             sb.AppendLine("            if (dn2cpp_us_state == 4) return dn2cpp_us_result(result, \"registration callback failed\");");
             sb.AppendLine("            ++dn2cpp_us_next;");
             sb.AppendLine($"            return dn2cpp_us_publish(dn2cpp_us_next == {_assemblies.Count} ? 2 : 1, result);");

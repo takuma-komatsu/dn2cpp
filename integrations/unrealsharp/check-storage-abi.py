@@ -22,15 +22,17 @@ with tempfile.TemporaryDirectory(prefix='unreal-storage-abi-') as temporary:
     (root / 'probe.cpp').write_text('''#include <array>
 #include <cstddef>
 #include <type_traits>
+#include <cstring>
+struct FMemory { static void Memcpy(void* dst, const void* src, size_t size) { std::memcpy(dst, src, size); } };
 struct FRotator { double Pitch, Yaw, Roll; };
-struct FMatrix { double Data[16]; FRotator Rotator() const { return {Data[0], Data[5], Data[10]}; } };
+struct alignas(16) FMatrix { double Data[16]; FRotator Rotator() const { return {Data[0], Data[5], Data[10]}; } };
 ''' + union + '''
 struct Embedding { char Prefix; FNativeStructData Data; };
 static_assert(sizeof(FNativeStructData) == 64);
 static_assert(offsetof(Embedding, Data) == alignof(void*));
 extern "C" {
-''' + body + '\n}\nstatic_assert(std::is_same_v<decltype(&FromMatrix), void(*)(FRotator*, const FMatrix&)>);\n')
-    (root / 'CMakeLists.txt').write_text('cmake_minimum_required(VERSION 3.20)\nproject(StorageABI LANGUAGES CXX)\nadd_library(probe SHARED probe.cpp)\ntarget_compile_features(probe PRIVATE cxx_std_17)\n')
+''' + body + '\n}\nstatic_assert(std::is_same_v<decltype(&FromMatrix), void(*)(FRotator*, const void*)>);\n')
+    (root / 'CMakeLists.txt').write_text('cmake_minimum_required(VERSION 3.20)\nproject(StorageABI LANGUAGES CXX)\nset(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)\nadd_library(probe SHARED probe.cpp)\ntarget_compile_features(probe PRIVATE cxx_std_17)\n')
     configure = ['cmake', '-S', str(root), '-B', str(root / 'build'), '-G', 'Ninja']
     if sys.platform == 'darwin':
         for variable, query in [('CMAKE_OSX_SYSROOT', ['--show-sdk-path']), ('CMAKE_CXX_COMPILER', ['--find', 'clang++'])]:
@@ -66,6 +68,6 @@ static unsafe class Program {
  }
 }
 ''')
-    library = root / 'build' / ('libprobe.dylib' if sys.platform == 'darwin' else 'libprobe.so')
-    env = dict(os.environ, DOTNET_CLI_HOME='/tmp/dn2cpp-unreal-dotnet')
+    library = root / 'build' / ({'darwin': 'libprobe.dylib', 'win32': 'probe.dll'}.get(sys.platform, 'libprobe.so'))
+    env = dict(os.environ, DOTNET_NOLOGO='1')
     subprocess.run(['dotnet', 'run', '--project', str(root / 'Probe.csproj'), '-c', 'Release', '--', str(library)], env=env, check=True)

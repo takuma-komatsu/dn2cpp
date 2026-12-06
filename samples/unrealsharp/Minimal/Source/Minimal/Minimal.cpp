@@ -9,6 +9,8 @@
 
 #if PLATFORM_ANDROID
 #include <link.h>
+#elif PLATFORM_WINDOWS
+#include "Windows/WindowsHWrapper.h"
 #endif
 
 static bool IsClrLoaded()
@@ -27,6 +29,9 @@ static bool IsClrLoaded()
         return 0;
     }, &Loaded);
     return Loaded;
+#elif PLATFORM_WINDOWS
+    return ::GetModuleHandleW(L"coreclr.dll") || ::GetModuleHandleW(L"hostfxr.dll") ||
+        ::GetModuleHandleW(L"hostpolicy.dll") || ::GetModuleHandleW(L"clrjit.dll");
 #else
     return false;
 #endif
@@ -37,7 +42,12 @@ class FMinimalModule : public FDefaultGameModuleImpl
 public:
     virtual void StartupModule() override
     {
-#if PLATFORM_ANDROID && !WITH_EDITOR
+#if (PLATFORM_ANDROID || PLATFORM_WINDOWS) && !WITH_EDITOR
+#if PLATFORM_WINDOWS
+        static const TCHAR* const Marker = TEXT("Dn2CppWin64Minimal");
+#else
+        static const TCHAR* const Marker = TEXT("Dn2CppAndroidMinimal");
+#endif
         FCoreDelegates::GetOnPostEngineInit().AddLambda([]
         {
             FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda(
@@ -48,7 +58,7 @@ public:
                 if (!World || !World->IsGameWorld() || !World->HasBegunPlay())
                 {
                     if (Elapsed >= 30.0f)
-                        UE_LOG(LogTemp, Error, TEXT("Dn2CppAndroidMinimal status=FAIL reason=game-world-timeout"));
+                        UE_LOG(LogTemp, Error, TEXT("%s status=FAIL reason=game-world-timeout"), Marker);
                     return Elapsed < 30.0f;
                 }
 
@@ -71,7 +81,7 @@ public:
                     Value = Return->GetPropertyValue_InContainer(Parameters.GetStructMemory());
                 }
                 const bool ClrLoaded = IsClrLoaded();
-                UE_LOG(LogTemp, Display, TEXT("Dn2CppAndroidMinimal result=%d clr=%s status=%s"), Value,
+                UE_LOG(LogTemp, Display, TEXT("%s result=%d clr=%s status=%s"), Marker, Value,
                     ClrLoaded ? TEXT("present") : TEXT("absent"), Value == 42 && !ClrLoaded ? TEXT("OK") : TEXT("FAIL"));
                 return false;
             }), 0.25f);

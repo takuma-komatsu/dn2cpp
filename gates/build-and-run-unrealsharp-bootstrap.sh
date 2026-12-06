@@ -28,6 +28,8 @@ expect_rejected() {
     fi
 }
 expect_rejected missing-order 'requires --unrealsharp-load-order' 1 --unrealsharp
+expect_rejected utility-conflict 'cannot be combined with a utility command' 1 --unrealsharp \
+    --set-wasm-initial-memory artifacts/unrealsharp-bootstrap/unused.wasm 1
 expect_rejected duplicate-order 'duplicate load-order assembly' 2 --unrealsharp \
     --unrealsharp-load-order "$order" --unrealsharp-load-order "$order"
 expect_rejected backend-conflict 'mutually exclusive' 1 --unrealsharp --gdextension \
