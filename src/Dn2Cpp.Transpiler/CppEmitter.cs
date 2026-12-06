@@ -5929,6 +5929,8 @@ internal sealed partial class CppEmitter
             Module.AssemblyName: "System.Private.CoreLib" } }
         or { Kind: TypeKind.External, ExternalName: "System.RuntimeTypeHandle" };
 
+    private readonly Dictionary<string, string> _longInvokerNames = new(StringComparer.Ordinal);
+
     /// <summary>Emits (once per distinct C++ ABI shape) the signature-deduplicated
     /// invoker thunk for a reachable method and returns its name. The thunk
     /// unboxes/casts each boxed arg to the parameter's C++ type, calls the method's
@@ -5965,6 +5967,8 @@ internal sealed partial class CppEmitter
         var key = new StringBuilder(instance ? "i" : contextArg ? "c" : "s");
         var sigParams = new List<string>();   // function-pointer parameter types
         var callArgs = new List<string>();    // argument expressions
+        Dictionary<string, string>? structDefaults = null;
+        StringBuilder? argSetup = null;
         if (instance)
         {
             sigParams.Add("void*");
@@ -5999,8 +6003,26 @@ internal sealed partial class CppEmitter
             {
                 key.Append('_').Append(CppNaming.Sanitize(cpp));
                 sigParams.Add(cpp);
-                string empty = IsRuntimeTypeHandleValue(ps[i]) ? "nullptr" : $"{cpp}{{}}";
-                callArgs.Add($"(args[{i}] == nullptr ? {empty} : *({cpp}*)((char*)args[{i}] + sizeof(Dn2CppObject)))");
+                if (ps[i].Class is { IsValueType: true, IsEnum: false } valueType && cpp == valueType.CppStructName)
+                {
+                    // Choose the source before copying a by-value parameter. MSVC can
+                    // ICE when its conditional expression materializes a large struct.
+                    structDefaults ??= new(StringComparer.Ordinal);
+                    argSetup ??= new();
+                    if (!structDefaults.TryGetValue(cpp, out var empty))
+                    {
+                        empty = $"default_arg{i}";
+                        structDefaults.Add(cpp, empty);
+                        argSetup.Append($"static const {cpp} {empty}{{}}; ");
+                    }
+                    argSetup.Append($"const {cpp}* arg{i} = args[{i}] == nullptr ? &{empty} : (const {cpp}*)((const char*)args[{i}] + sizeof(Dn2CppObject)); ");
+                    callArgs.Add($"*arg{i}");
+                }
+                else
+                {
+                    string empty = IsRuntimeTypeHandleValue(ps[i]) ? "nullptr" : $"{cpp}{{}}";
+                    callArgs.Add($"(args[{i}] == nullptr ? {empty} : *({cpp}*)((char*)args[{i}] + sizeof(Dn2CppObject)))");
+                }
             }
         }
         // A static body taking the generic context gets it last, from `self`
@@ -6039,6 +6061,14 @@ internal sealed partial class CppEmitter
         key.Append("__r_").Append(retToken);
 
         string name = "inv_" + key;
+        if (name.Length > 1024)
+        {
+            // A constructor with many parameters can exceed MSVC's identifier limit.
+            string shape = name;
+            name = "inv_long_" + CppNaming.StableDecimalId(shape);
+            if (!_longInvokerNames.TryAdd(name, shape) && _longInvokerNames[name] != shape)
+                throw new InvalidOperationException("reflection invoker identifier collision: " + name);
+        }
         if (seen.Add(name))
         {
             string fnType = $"{retSig}(*)({string.Join(", ", sigParams)})";
@@ -6052,7 +6082,7 @@ internal sealed partial class CppEmitter
             };
             sb.AppendLine($"static Dn2CppObject* {name}(void* fn, [[maybe_unused]] Dn2CppObject* self, " +
                           $"[[maybe_unused]] Dn2CppObject** args, [[maybe_unused]] const Dn2CppTypeInfo* retType) " +
-                          $"{{ auto f = ({fnType})fn; {body} }}");
+                          $"{{ auto f = ({fnType})fn; {argSetup}{body} }}");
         }
         return name;
     }
