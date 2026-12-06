@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Consolidated unsafe/pointer gate: unsafe blocks, Unsafe.Read/Write, the broad
 # Unsafe surface, pointer arithmetic, pointer comparison, the fixed statement, and
-# C# function pointers (delegate*/calli). Diffed exactly vs real .NET.
+# C# function pointers (delegate*/calli), and primitive calls through pointers.
+# Diffed exactly vs real .NET.
 #
 # Also the `ldftn` section (LdftnExternalSubset, folded in from its own gate):
 # `ldftn` whose token is NOT a plain MethodDefinition — a MethodSpecification (a
@@ -73,6 +74,8 @@ gate_extra_asserts() {
         'nested return=True' \
         'pointer wrapper=True' \
         'function pointer assembly end' \
+        'x1' \
+        '[primitive pointer] True,0' \
         --count 1 --policy crlf
 
 }
