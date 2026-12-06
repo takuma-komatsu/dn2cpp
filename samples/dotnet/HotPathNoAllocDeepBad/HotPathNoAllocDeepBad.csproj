@@ -9,4 +9,8 @@
     <DebugType>none</DebugType>
   </PropertyGroup>
 
+  <ItemGroup>
+    <Compile Include="../../../src/Dn2Cpp.Runtime/InlineCppAttribute.cs" Link="InlineCppAttribute.cs" />
+  </ItemGroup>
+
 </Project>

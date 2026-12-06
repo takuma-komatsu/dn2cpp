@@ -12,6 +12,11 @@ namespace HotPath
         {
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
             CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
+            if (Environment.GetEnvironmentVariable("DN2CPP_INLINE_CPP_WITNESS") == "1")
+            {
+                HotPathInlineCppSubset.Program.__GateWitnessEntry();
+                return;
+            }
             HotPathBasicSubset.Program.__GateEntry();
             HotPathGenericSubset.Program.__GateEntry();
             HotPathMixedSubset.Program.__GateEntry();
@@ -32,6 +37,7 @@ namespace HotPath
             if (Environment.GetEnvironmentVariable("DN2CPP_BEFORE_READONLY_BYREF") == "1")
                 return;
             HotPathNoAllocSubset.Program.__GateReadonlyEntry();
+            HotPathInlineCppSubset.Program.__GateEntry();
         }
     }
 }
