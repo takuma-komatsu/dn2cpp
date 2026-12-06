@@ -10,6 +10,10 @@ internal sealed partial class CppEmitter
             foreach (var itf in owner.Interfaces.OrderBy(t => t.CppName, StringComparer.Ordinal))
             {
                 var declaration = _c.TypedGCHandleInterfaceMethod(owner, itf);
+                // Identity-only interfaces have metadata but no C++ layout.
+                // The boxed adapter needs only the declared receiver pointer.
+                if (!_e._emit.Contains(itf))
+                    _sb.AppendLine($"struct {itf.CppStructName};");
                 string stem = $"typed_gchandle_itf_{owner.CppName}_{itf.CppName}";
                 if (declaration.Name == "Dispose")
                     _sb.AppendLine($"static void {stem}({itf.CppStructName}* self) {{ auto* value = (Dn2CppGCHandle*)((Dn2CppObject*)self + 1); if (dn2cpp_gchandle_is_allocated(*value)) dn2cpp_gchandle_free(value); }}");
