@@ -628,6 +628,9 @@ internal sealed partial class MethodCompiler : IEvalStack
     // and interface calls do not benefit from promoting each array adapter specialization.
     internal static MethodInlining InliningOf(MethodInfo m)
     {
+        // The C++ body stays in its own translation unit, behind its preambles.
+        if (CoreIntrinsics.BrInlineCpp.Matches(m))
+            return MethodInlining.Default;
         if (m.IsNoInlining || m.IsObfuscationTarget)
             return MethodInlining.NoInline;
         if (m.IsUnmanagedCallersOnly || m.IsRuntimeAsync
@@ -655,14 +658,14 @@ internal sealed partial class MethodCompiler : IEvalStack
 
     internal const string ForceInlineQualifier = "DN2CPP_FORCE_INLINE ";
 
-    public static string Signature(MethodInfo m, bool inForceInlineCycle = false)
+    public static string Signature(MethodInfo m, bool inForceInlineCycle = false, string parameterName = "a")
     {
         var ps = new List<string>();
         int i = 0;
         if (!m.IsStatic)
-            ps.Add($"{ReceiverCppType(m.DeclaringClass)} a{i++}");
+            ps.Add($"{ReceiverCppType(m.DeclaringClass)} {parameterName}{i++}");
         foreach (var p in m.Signature.ParameterTypes)
-            ps.Add($"{CppTypes.Of(p)}{(NoAliasParam(m, p) ? " __restrict" : "")} a{i++}");
+            ps.Add($"{CppTypes.Of(p)}{(NoAliasParam(m, p) ? " __restrict" : "")} {parameterName}{i++}");
         // A shared canonical body with no receiver-derivable context source
         // takes its runtime generic context as a hidden trailing parameter;
         // per-instantiation forwarders append their class's table.

@@ -754,6 +754,11 @@ internal sealed class MethodInfo
     public bool IsRuntimeAsync => (ImplAttributes & MethodImplAttributes.Async) != 0;
     public bool HasObfuscateAttribute => HasMethodAttribute("Dn2Cpp.Runtime.ObfuscateAttribute");
 
+    /// <summary>The C++ body of an <c>[InlineCpp]</c> method, shared by every
+    /// instantiation of its definition, or null.</summary>
+    public string? InlineCppBody =>
+        Module?.InlineCppBodies is { } bodies && bodies.TryGetValue(Handle, out string? body) ? body : null;
+
     public bool ObfuscationHasIlBody;
 
     public bool IsObfuscationTarget => Module is not null && Module.Owner.ObfuscationEnabled

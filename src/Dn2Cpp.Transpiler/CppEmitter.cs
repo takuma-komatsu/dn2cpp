@@ -714,6 +714,8 @@ internal sealed partial class CppEmitter
         // looks at canonical bodies, so only those are teed.
         var canonicalBodies = new List<(MethodInfo M, string Text)>();
         bool teeCanonical = _c.SharedGenericsEnabled && SharedAssertEnabled;
+        // Held until every body has compiled: their preambles must precede all of them.
+        var inlineCppBodies = new List<(MethodInfo Method, string Text)>();
 
         void EmitBody(MethodInfo m, string body)
         {
@@ -724,6 +726,13 @@ internal sealed partial class CppEmitter
             _c.RecordHotBodyFacts(m, body);
             if (teeCanonical && Compilation.IsCanonicalMethod(m))
                 canonicalBodies.Add((m, body));
+            if (CoreIntrinsics.BrInlineCpp.Matches(m))
+            {
+                inlineCppBodies.Add((m, body));
+                if (_c.ObfuscationEnabled)
+                    _obfuscationBodyFiles[m] = CppOutput.InlineCppFile;
+                return;
+            }
             string? file = (m.HotPathSpeed, m.FastMath) switch
             {
                 (true, true) => CppOutput.HotFastFile,
@@ -1215,6 +1224,8 @@ internal sealed partial class CppEmitter
         Timing.Mark("emit-rest");
         if (EmitCensus.Enabled)
             EmitCensusReport(o);
+        if (inlineCppBodies.Count > 0)
+            writeChunk(CppOutput.InlineCppFile, RenderInlineCppUnit(inlineCppBodies));
         if (_c.UsesPlatformIsa)
         {
             // The detector is app-specific: a runtime archive is shared across outputs,
@@ -1746,7 +1757,8 @@ internal sealed partial class CppEmitter
     }
 
     /// <summary>The [HotPath(NoAlloc)] verifier: each NoAlloc method's direct-call closure
-    /// must allocate nothing and dispatch nothing dynamically. Runs right after
+    /// must allocate nothing, dispatch nothing dynamically, and be verifiable.
+    /// Runs right after
     /// <see cref="AssertCalledBodiesEmitted"/>, so every symbol a body names is known to be
     /// defined — every edge target therefore has recorded body facts. It consumes only what
     /// emission recorded (HotCallEdges + HotBodyFacts); it re-resolves nothing and reads no
@@ -1772,7 +1784,7 @@ internal sealed partial class CppEmitter
             return;
         }
 
-        var violations = new List<(MethodInfo Root, MethodInfo Offender, string Kind, string Token, List<MethodInfo> Chain)>();
+        var violations = new List<(MethodInfo Root, MethodInfo Offender, string Kind, string? Token, List<MethodInfo> Chain)>();
         var seen = new HashSet<(string, string)>();
         foreach (var root in _c.NoAllocMethods)
         {
@@ -1794,10 +1806,14 @@ internal sealed partial class CppEmitter
                         $"[HotPath(NoAlloc)] closure of {root.DeclaringClass.FullName}::{root.Name} "
                         + $"reached body symbol '{sym}' with no recorded facts, though the named-symbol "
                         + "backstop passed — RecordHotBodyFacts missed a routed body.");
-                if ((f.Allocates || f.Dispatches) && seen.Add((root.CppName, sym)))
+                // User C++ can call preamble helpers or expand macros. Neither the
+                // token scan nor the managed call edges prove those effects.
+                bool opaque = f.Method.InlineCppBody is not null;
+                if ((opaque || f.Allocates || f.Dispatches) && seen.Add((root.CppName, sym)))
                 {
-                    string kind = f.Allocates ? "allocates" : "dispatches dynamically";
-                    string token = f.Allocates ? f.AllocToken! : f.DispatchToken!;
+                    string kind = opaque ? "cannot verify [InlineCpp] body"
+                        : f.Allocates ? "allocates" : "dispatches dynamically";
+                    string? token = opaque ? null : f.Allocates ? f.AllocToken : f.DispatchToken;
                     violations.Add((root, f.Method, kind, token, ChainTo(pred, facts, root, sym)));
                 }
                 if (edges.TryGetValue(sym, out var callees))
@@ -1820,8 +1836,11 @@ internal sealed partial class CppEmitter
         const int more = 8;
         foreach (var v in ordered.Take(more))
         {
-            sb.AppendLine($"[HotPath(NoAlloc)] closure of {v.Root.DeclaringClass.FullName}::{v.Root.Name} "
-                          + $"{v.Kind}: {v.Offender.DeclaringClass.FullName}::{v.Offender.Name} emits {v.Token}");
+            sb.Append($"[HotPath(NoAlloc)] closure of {v.Root.DeclaringClass.FullName}::{v.Root.Name} "
+                      + $"{v.Kind}: {v.Offender.DeclaringClass.FullName}::{v.Offender.Name}");
+            if (v.Token is not null)
+                sb.Append($" emits {v.Token}");
+            sb.AppendLine();
             sb.AppendLine($"  call chain: {string.Join(" -> ", v.Chain.Select(m => m.DeclaringClass.FullName + "." + m.Name))}");
         }
         if (ordered.Count > more)
@@ -2153,6 +2172,7 @@ internal sealed partial class CppEmitter
         || CoreIntrinsics.BrGCHandleCheckUninitialized.Matches(m)
         || CoreIntrinsics.BrActivatorNamed.Matches(m)
         || CoreIntrinsics.BrActivatorDefault.Matches(m)
+        || CoreIntrinsics.BrInlineCpp.Matches(m)
         || _c.PInvokeFtnTargets.Contains(m) || _c.IntrinsicFtnTargets.Contains(m)
         || _c.InterceptFtnTargets.Contains(m) || CoreIntrinsics.MdComparerCompare.Matches(m)
         || _c.IsUnorderableComparerCompareBody(m)
@@ -2702,6 +2722,18 @@ internal sealed partial class CppEmitter
                                     .CompileCoreIntrinsicWrapper()
                                     ?? throw new NotSupportedException($"{cls.FullName}.{m.Name}: unsupported retained intrinsic body");
                                 emitBody?.Invoke(m, wrapper);
+                                compiledMethods.Add(m);
+                                continue;
+                            }
+                            // The BodyReplace row CoreIntrinsics.BrInlineCpp, whose other asker is
+                            // Compilation.Reach: the user's C++ body in place of the IL it never scanned.
+                            if (CoreIntrinsics.BrInlineCpp.Matches(m))
+                            {
+                                if (emitBody is not null || diagnostics is not null)
+                                {
+                                    string body = new MethodCompiler(_c, m, literals, _backend).CompileInlineCppBody();
+                                    emitBody?.Invoke(m, body);
+                                }
                                 compiledMethods.Add(m);
                                 continue;
                             }
@@ -10029,6 +10061,7 @@ internal sealed class CppOutput
     public const string HotFile = "generated_hot.cpp";
     public const string HotFastFile = "generated_hot_fast.cpp";
     public const string FastFile = "generated_fast.cpp";
+    public const string InlineCppFile = "generated_inlinecpp.cpp";
     private readonly Dictionary<string, StringBuilder> _hotPathBodies = new(StringComparer.Ordinal);
 
     public CppOutput(int splitBytes, Action<string, string> write)
