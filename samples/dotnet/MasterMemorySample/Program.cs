@@ -1,9 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using MasterMemory;
 using MessagePack;
-using MessagePack.Resolvers;
 
 namespace MasterMemorySample;
 
@@ -41,16 +41,10 @@ internal static class Program
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
 
-        StaticCompositeResolver.Instance.Register(
-            MasterMemoryResolver.Instance,
-            MessagePack.GeneratedMessagePackResolver.Instance,
-            BuiltinResolver.Instance);
-        IFormatterResolver resolver = StaticCompositeResolver.Instance;
-
-        var builder = new DatabaseBuilder(resolver);
+        var builder = new DatabaseBuilder();
         builder.Append(CreateRows());
         byte[] bytes = builder.Build();
-        var db = new MemoryDatabase(bytes, formatterResolver: resolver);
+        var db = new MemoryDatabase(bytes);
 
         Console.WriteLine("[build] bytes=" + bytes.Length + " count=" + db.CharacterTable.Count);
         Console.WriteLine("[primary] " + db.CharacterTable.FindById(3));
@@ -58,7 +52,7 @@ internal static class Program
             + " name=" + found.Name + " miss=" + db.CharacterTable.TryFindById(99, out _));
 
         Console.WriteLine("[secondary] mage=" + Join(db.CharacterTable.FindByKind(Kind.Mage)));
-        Console.WriteLine("[composite] " + Join(db.CharacterTable.FindByRankKindAndRank((Kind.Mage, 2))));
+        Console.WriteLine("[composite] " + Join(db.CharacterTable.FindByRankKindAndRank(Kind.Mage, 2)));
         Console.WriteLine("[range] " + Join(db.CharacterTable.FindRangeByLevel(15, 30)));
         Console.WriteLine("[closest-low] " + Join(db.CharacterTable.FindClosestByLevel(26)));
         Console.WriteLine("[closest-high] " + Join(db.CharacterTable.FindClosestByLevel(26, false)));
@@ -78,7 +72,11 @@ internal static class Program
         };
     }
 
-    private static string Join(RangeView<Character> rows)
+    private static string Join(RangeView<Character> rows) => JoinRows(rows.AsReadOnlyList());
+
+    private static string Join(ReverseRangeView<Character> rows) => JoinRows(rows.AsReadOnlyList());
+
+    private static string JoinRows(IEnumerable<Character> rows)
     {
         return string.Join(",", rows.Select(x => x.Id + ":" + x.Name));
     }

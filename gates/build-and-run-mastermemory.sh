@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
-# The real MasterMemory 3.0.4 NuGet package and its source generator, with its
-# MessagePack dependency raised to 3.1.8: database build/load, unique and non-unique
-# indexes, composite indexes, exact/range/closest queries and forward/reverse views,
-# exact-diffed against real .NET.
-# The driver takes MasterMemory's documented IL2CPP resolver route and passes the
-# composite resolver locally to both build and load; it never changes DefaultOptions.
+# The real MasterMemory 4.0.0 NuGet package and its source generator:
+# database build/load, unique and non-unique indexes, composite indexes,
+# exact/range/closest queries and forward/reverse views, checked against .NET.
 source "$(dirname "$0")/_common.sh"
 
 project=MasterMemorySample
@@ -19,15 +16,12 @@ echo "corelib: $corelib"
 
 echo "== 2/7 Building the driver against the real NuGet MasterMemory =="
 nuget_packages="$(nuget_global_packages_root)"
-if { [ ! -d "$nuget_packages/mastermemory/3.0.4" ] \
-        || [ ! -d "$nuget_packages/mastermemory.annotations/3.0.4" ] \
-        || [ ! -d "$nuget_packages/messagepack/3.1.8" ] \
-        || [ ! -d "$nuget_packages/messagepack.annotations/3.1.8" ] \
-        || [ ! -d "$nuget_packages/messagepackanalyzer/3.1.8" ] \
-        || [ ! -d "$nuget_packages/microsoft.net.stringtools/17.11.4" ]; } \
-    && ! curl -fsI --max-time 15 https://api.nuget.org/v3/index.json >/dev/null 2>&1; then
-    gate_skip "MasterMemory 3.0.4 and its pinned dependencies are not all in the NuGet cache and nuget.org is unreachable"
-fi
+for package in mastermemory/4.0.0 messagepack/4.0.0 serializerfoundation/1.4.2; do
+    [ -d "$nuget_packages/$package" ] && continue
+    curl -fsI --max-time 15 https://api.nuget.org/v3/index.json >/dev/null 2>&1 \
+        || gate_skip "$package is missing from the NuGet cache and nuget.org is unreachable"
+    break
+done
 build_gate_proj "samples/dotnet/$project/$project.csproj"
 app="samples/dotnet/$project/bin/$CONFIG/$TFM/$project.dll"
 appbin="samples/dotnet/$project/bin/$CONFIG/$TFM"
@@ -130,4 +124,4 @@ if [ "$assertions_failed" -ne 0 ]; then
 fi
 echo "stderr: empty on both sides"
 gate_cache_commit
-echo "OK — the real MasterMemory 3.0.4 ran byte-identically to real .NET."
+echo "OK — the real MasterMemory 4.0.0 ran byte-identically to real .NET."
