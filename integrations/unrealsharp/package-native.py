@@ -104,6 +104,34 @@ def run(*arguments):
     subprocess.run([str(argument) for argument in arguments], check=True)
 
 
+def win64_dotnet(cli):
+    override = os.environ.get('DN2CPP_DOTNET')
+    if override:
+        candidates = [Path(override)]
+    else:
+        found = shutil.which('dotnet.exe')
+        candidates = [Path(found)] if found else []
+        for variable in ('ProgramW6432', 'ProgramFiles'):
+            if program_files := os.environ.get(variable):
+                candidates.append(Path(program_files) / 'dotnet/dotnet.exe')
+    errors = []
+    # UAT prepends its own .NET SDK; only the dn2cpp subprocess needs .NET 11.
+    for host in dict.fromkeys(path.resolve() for path in candidates if path.is_file()):
+        try:
+            probe = subprocess.run([str(host), str(cli), '--print-runtime-dir'],
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors='replace')
+        except OSError as error:
+            errors.append(str(error))
+            continue
+        if probe.returncode == 0:
+            return host
+        if probe.stderr.strip():
+            errors.append(probe.stderr.strip())
+    hint = ('Check DN2CPP_DOTNET.' if override else
+        'Install the .NET 11 x64 runtime or set DN2CPP_DOTNET to its dotnet.exe.')
+    raise SystemExit('Cannot start the dn2cpp CLI. ' + hint + '\n' + '\n'.join(errors))
+
+
 def prepare_win64_tools():
     if os.name != 'nt':
         raise SystemExit('Win64 packaging requires a Windows host')
@@ -208,9 +236,12 @@ def main():
     records, ordered_names = load_manifests(managed)
     entry = managed / (ordered_names[-1] + '.dll')
     platform_tools = ('codesign', 'install_name_tool', 'otool', 'xcrun') if args.platform == 'Mac' else ()
-    for executable in ('dotnet', 'cmake', 'ninja', *platform_tools):
+    dotnet = win64_dotnet(cli) if args.platform == 'Win64' else 'dotnet'
+    for executable in ('cmake', 'ninja', *platform_tools):
         if shutil.which(executable) is None:
             raise SystemExit('Missing tool: ' + executable)
+    if args.platform != 'Win64' and shutil.which(dotnet) is None:
+        raise SystemExit('Missing tool: dotnet')
     if args.platform == 'Android':
         toolchain, readelf, strip = android_tools()
     elif args.platform == 'Win64':
@@ -226,7 +257,7 @@ def main():
         manifests.append(manifest)
     generated = work / 'generated'
     build = work / 'native'
-    command = ['dotnet', str(cli), str(entry), '--auto-ref', '--unrealsharp', '-o', str(generated)]
+    command = [str(dotnet), str(cli), str(entry), '--auto-ref', '--unrealsharp', '-o', str(generated)]
     for dll in sorted(managed.glob('*.dll')):
         if dll != entry:
             command.extend(['-r', str(dll)])

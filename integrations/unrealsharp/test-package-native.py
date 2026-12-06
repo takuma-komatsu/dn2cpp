@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import os
 import struct
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -190,6 +191,30 @@ class NativePackagingTests(unittest.TestCase):
                 module.validate_native_archive(root / 'Game.app')
             plugin.unlink()
             module.validate_native_archive(root / 'Game.app')
+
+    def test_win64_cli_ignores_uat_host_without_the_required_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundled = (root / 'UE dotnet.exe').resolve()
+            programs = (root / 'Program Files').resolve()
+            installed = programs / 'dotnet/dotnet.exe'
+            installed.parent.mkdir(parents=True)
+            bundled.touch()
+            installed.touch()
+            cli = root / 'dn2cpp.dll'
+            env = {'ProgramW6432': str(programs), 'DN2CPP_DOTNET': ''}
+            with patch.dict(os.environ, env), patch.object(module.shutil, 'which', return_value=str(bundled)), patch.object(module.subprocess, 'run') as probe:
+                probe.side_effect = [subprocess.CompletedProcess([], 1, stderr='Missing .NET 11'),
+                    subprocess.CompletedProcess([], 0, stderr='')]
+                self.assertEqual(module.win64_dotnet(cli), installed)
+                self.assertEqual([call.args[0] for call in probe.call_args_list],
+                    [[str(bundled), str(cli), '--print-runtime-dir'], [str(installed), str(cli), '--print-runtime-dir']])
+                with patch.dict(os.environ, {'DN2CPP_DOTNET': str(bundled)}):
+                    probe.reset_mock(side_effect=True)
+                    probe.return_value = subprocess.CompletedProcess([], 1, stderr='Missing .NET 11')
+                    with self.assertRaisesRegex(SystemExit, 'Check DN2CPP_DOTNET'):
+                        module.win64_dotnet(cli)
+                    self.assertEqual(probe.call_count, 1)
 
     def test_win64_archive_distinguishes_native_and_managed_pe(self):
         with tempfile.TemporaryDirectory() as directory:

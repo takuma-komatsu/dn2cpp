@@ -137,8 +137,10 @@ CMAKE_BUILD_PARALLEL_LEVEL=4 "$UE_ROOT/Engine/Build/BatchFiles/RunUAT.sh" \
 
 Use UE 5.8.4 with the Win64 target platform, x64 MSVC tools, Windows SDK,
 CMake, Ninja and Python. Install the .NET 10 SDK for UnrealSharp and .NET 11
-for the dn2cpp Release CLI. Prepare the plugin and set `PackagingBackend=Dn2Cpp`
-before cooking. For the Minimal sample, work on a copy of the project and
+for the dn2cpp Release CLI. The packager selects a separate .NET host for
+dn2cpp if UAT provides an older one; set `DN2CPP_DOTNET` to an absolute
+`dotnet.exe` path for a nonstandard installation. Prepare the plugin and set
+`PackagingBackend=Dn2Cpp` before cooking. For the Minimal sample, work on a copy of the project and
 copy `Script/ManagedMinimal/ManagedMinimal.csproj.template` to the same
 path without `.template`.
 
