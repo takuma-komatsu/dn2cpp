@@ -6,10 +6,12 @@
 
 ## 前回リリース（@@PREV_VERSION@@）からの変更
 
-- **.NET 11 の `StringBuilder` 公開 API に対応**しました。補間文字列、複合書式、`Rune`、ジェネリックな `AppendJoin` などをサポートします。
-- `Insert` 後の `Capacity` と、容量制限付きの `Append` の挙動を .NET に合わせました。
+- **`[InlineCpp]` に対応**しました。C# メソッドのネイティブ実装を C++ で記述でき、CLR 用の C# 実装も残せます。`[ForceInlining]` と HotPath の最適化指定も追加しました。
+- **圧縮と数値変換を改善**しました。純 C# の Zstandard バックエンドを追加し、Brotli の互換性・デコード性能と、Web（wasm32）の整数幅・丸め処理を改善しました。
+- **.NET 互換性を改善**しました。AOT でのリフレクション、`Task.CompletedTask` のキャッシュ、`TaskCompletionSource` の例外処理、GCHandle の型情報などを修正しました。
+- **Godot の C# エクスポートを修正**しました。dn2cpp を選ぶと、プロジェクトで ReadyToRun が有効でも変換用アセンブリを IL のみで発行します。
 
-全コミットは <https://github.com/takuma-komatsu/dn2cpp/compare/e5ba7fa595072b3a24a990744dee4c43cde6dd2e...@@DOCS_REF@@> を参照してください。
+全コミットは <https://github.com/takuma-komatsu/dn2cpp/compare/4d3b449b4460f7700b73b7fd02f2795f92d7e46a...@@DOCS_REF@@> を参照してください。
 
 ## ダウンロード
 
