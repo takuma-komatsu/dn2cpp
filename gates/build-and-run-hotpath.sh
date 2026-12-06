@@ -34,6 +34,10 @@
 #   - a NoAlloc Type-metadata reader retains its rank and assignability helpers
 #     inside the marked body and passes verification. This check applies to
 #     these two metadata reads; invocation remains a rejection case.
+#   - [InlineCpp] bodies run natively where CoreCLR runs the C# bodies: a
+#     witness run of the same binary prints what only the C++ bodies return
+#     through a direct call, a delegate, a function pointer and reflection, and
+#     their definitions and shared preamble live only in generated_inlinecpp.cpp.
 source "$(dirname "$0")/_common.sh"
 DN2CPP_EXTRA_CMAKE_ARGS="${DN2CPP_EXTRA_CMAKE_ARGS:-} -DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
 DN2CPP_GATE_EXTRA_INPUTS="${DN2CPP_GATE_EXTRA_INPUTS:-} gates/assert-fp-mode.py"
@@ -314,9 +318,29 @@ if grep -q 'get_Item' <<<"$sumtail_body"; then
 fi
 
 echo "OK: __restrict on the qualifying parameters only, and the span hoist with its reseat opt-out"
+
+echo "== [InlineCpp] body and translation-unit asserts =="
+local inline_cpp="$hp_out/generated_inlinecpp.cpp" sym
+gate_output witness "$native_file" --policy crlf '== inline C++ bodies ==' 'inline C++ bodies end' || return 1
+# The C# bodies return 0 and false; reaching them, or folding the constant one, prints those.
+DN2CPP_INLINE_CPP_WITNESS=1 gate_capture_ok "$hp_out/inline-cpp-witness" run_bounded "$hp_out/HotPath$EXE_EXT" || return 1
+gate_assert_text "$hp_out/inline-cpp-witness.stdout" $'direct 7\ndelegate 7\npointer 7\nreflection 7\nbool byte 1\n' || return 1
+for sym in Norm Widths Split Swap Half Seven Truthy; do
+    [ -n "$(method_bodies "HotPathInlineCppSubset.Program::$sym" "$inline_cpp")" ] \
+        || { echo "FAIL: $sym has no definition in generated_inlinecpp.cpp" >&2; return 1; }
+    [ -z "$(ordinary_bodies "HotPathInlineCppSubset.Program::$sym")" ] \
+        || { echo "FAIL: $sym is also defined in generated.h or a body chunk" >&2; return 1; }
+done
+[ "$(grep -c 'static float inline_cpp_square' "$inline_cpp")" = 1 ] \
+    || { echo "FAIL: the shared preamble is not in generated_inlinecpp.cpp exactly once" >&2; return 1; }
+if grep -q 'inline_cpp_square' "$hp_out/generated.h"; then
+    echo "FAIL: the preamble leaked into generated.h" >&2
+    return 1
+fi
+echo "OK: [InlineCpp] bodies run natively from their own translation unit, once per shared preamble"
 }
 
-unset DN2CPP_BEFORE_REFLECTION_NOALLOC
+unset DN2CPP_BEFORE_REFLECTION_NOALLOC DN2CPP_INLINE_CPP_WITNESS
 corelib_diff_gate HotPath
 
 # ── [HotPath(NoAlloc)] verifier: the negative side ────────────────────────────
@@ -401,10 +425,11 @@ assert_hotpath_reject() {
 # Depth-1 allocation: new int[n] in the marked body itself.
 assert_hotpath_reject "$arr_app" "a direct array allocation" \
     "HotPath(NoAlloc)" "MakeBuffer" "dn2cpp_newarr_"
-# Depth-2 allocation: the marked method is clean, its static helper allocates a
-# class — the chain must name the intermediate helper Build.
-assert_hotpath_reject "$deep_app" "a depth-2 allocation via a helper" \
-    "HotPath(NoAlloc)" "Compute" "dn2cpp_alloc" "Build"
+# A clean marked method can reach an allocation or opaque C++ via a helper.
+assert_hotpath_reject "$deep_app" "deep allocation and opaque C++" \
+    "HotPathNoAllocDeepBad.Program::Compute allocates: HotPathNoAllocDeepBad.Program::Build emits dn2cpp_alloc(" \
+    "HotPathNoAllocDeepBad.Program::ComputeNative cannot verify [InlineCpp] body: HotPathNoAllocDeepBad.Program::NativeLeaf" \
+    "HotPathNoAllocDeepBad.Program.ComputeNative -> HotPathNoAllocDeepBad.Program.CallNative -> HotPathNoAllocDeepBad.Program.NativeLeaf"
 # Dynamic dispatch: a virtual/abstract call or a runtime handle's initializer the
 # verifier cannot prove.
 assert_hotpath_reject "$virt_app" "a dynamic dispatch" \
@@ -450,6 +475,18 @@ printf '%s\n' '<linker><assembly fullname="HotPath"><type fullname="HotPathInlin
 assert_hotpath_reject "$hotpath_app" "FastMath and forced inlining" --link-xml "$force_link" \
     "HotPathInlineSubset.Program.ForceWithFastMath" "[ForceInlining]" "HotPath.FastMath = true"
 
+# assert_inline_cpp_reject METHOD DESC PATTERN... — roots one [InlineCpp] misuse.
+assert_inline_cpp_reject() {
+    local method="$1" desc="$2" link="$nb_out/inline-cpp-$1.xml"
+    shift 2
+    printf '%s\n' "<linker><assembly fullname=\"HotPath\"><type fullname=\"HotPathInlineCppSubset.Rejected\"><method name=\"$method\" /></type></assembly></linker>" > "$link"
+    assert_hotpath_reject "$hotpath_app" "$desc" --link-xml "$link" "HotPathInlineCppSubset.Rejected.$method: [InlineCpp]" "$@"
+}
+assert_inline_cpp_reject TextLength "an [InlineCpp] string parameter" "parameter 'text'" "a reference type"
+assert_inline_cpp_reject UnknownPlaceholder "an unknown [InlineCpp] placeholder" '$missing names no parameter'
+assert_inline_cpp_reject WithHotPath "[InlineCpp] with [HotPath]" "cannot be combined with [HotPath]"
+
 gate_cache_commit
-echo "OK: NoAlloc verifier rejects direct/deep allocation, dynamic dispatch, and the intrinsic allocation-helper families"
+echo "OK: NoAlloc verifier rejects direct/deep allocation, dynamic dispatch, opaque C++, and the intrinsic allocation-helper families"
 echo "OK: every NoAlloc refusal left no generated sources after streaming body chunks"
+echo "OK: [InlineCpp] refuses a reference-type parameter, an unknown placeholder and [HotPath]"

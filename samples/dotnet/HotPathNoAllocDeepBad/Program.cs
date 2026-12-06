@@ -24,7 +24,8 @@ namespace HotPathNoAllocDeepBad
     /// the marked <c>Compute</c> is itself clean, but the plain static helper it
     /// calls (<c>Build</c>) allocates a reference type (<c>new Node()</c>).
     /// Transpiling this must FAIL (error: / exit 2), and the reported call chain
-    /// must name the intermediate helper <c>Build</c>. The program is never built
+    /// must name the intermediate helper <c>Build</c>. A second call chain reaches
+    /// an opaque C++ body whose preamble allocates. The program is never built
     /// to native.</summary>
     internal static class Program
     {
@@ -39,9 +40,19 @@ namespace HotPathNoAllocDeepBad
             return new Node { V = n * 3 };
         }
 
+        [HotPath(NoAlloc = true)]
+        private static int ComputeNative() => CallNative();
+
+        private static int CallNative() => NativeLeaf();
+
+        [InlineCppPreamble("static int32_t allocate_for_probe() { return dn2cpp_alloc(sizeof(int32_t)) ? 42 : 0; }")]
+        [InlineCpp("return allocate_for_probe();")]
+        private static int NativeLeaf() => 42;
+
         private static void Main()
         {
             Console.WriteLine(Compute(7));
+            Console.WriteLine(ComputeNative());
         }
     }
 }
