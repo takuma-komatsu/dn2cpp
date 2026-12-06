@@ -366,6 +366,9 @@ internal enum InterceptEmitArm
     RuntimeAssemblyCollectibilityBody,
     CoreClrActivationInfoBody,
     RuntimeTypeDefaultStructCtorBody,
+    /// <summary>A user-supplied C++ body (<c>MethodCompiler.CompileInlineCppBody</c>) under
+    /// the method's own symbol, alone in its translation unit.</summary>
+    InlineCppBody,
     DelegateCloneBinding,
     ArrayCloneBinding,
     /// <summary>SafeHandle lifetime calls and bindings recognize the runtime SafeWaitHandle layout.
@@ -1564,6 +1567,11 @@ internal static partial class CoreIntrinsics
     public static readonly MethodDefIntercept BrGCHandleCheckUninitialized = new(
         InterceptCutKind.BodyReplace, InterceptEmitArm.GCHandleCheckUninitializedBody,
         typeGate: "System.Runtime.InteropServices.GCHandle", nameGate: "CheckUninitialized", extra: static m => IsGCHandleCheckUninitialized(m));
+
+    /// <summary>An <c>[Dn2Cpp.Runtime.InlineCpp]</c> method: its C++ body replaces the IL,
+    /// which is never scanned, and call sites learn nothing from that IL.</summary>
+    public static readonly MethodDefIntercept BrInlineCpp = new(
+        InterceptCutKind.BodyReplace, InterceptEmitArm.InlineCppBody, extra: static m => m.InlineCppBody is not null);
 
     internal static bool IsRuntimeTypeDefaultCtor(MethodInfo method)
     {
@@ -5362,6 +5370,10 @@ internal static partial class CoreIntrinsics
             BrEnumUnderlyingType.TypeGate, BrEnumUnderlyingType.NameGate);
         if (BrEnumUnderlyingType.CutKind != InterceptCutKind.BodyReplace)
             throw new InvalidOperationException("Enum underlying-type body must remain callable");
+
+        CheckRow(nameof(BrInlineCpp), 0, BrInlineCpp.EmitArm, BrInlineCpp.TypeGate, BrInlineCpp.NameGate);
+        if (BrInlineCpp.CutKind != InterceptCutKind.BodyReplace)
+            throw new InvalidOperationException("Inline C++ methods must keep their own callable symbol");
 
         CheckRow(nameof(PiAbsentGlobalizationNative), 0, PiAbsentGlobalizationNative.EmitArm,
             PiAbsentGlobalizationNative.TypeGate, PiAbsentGlobalizationNative.NameGate);

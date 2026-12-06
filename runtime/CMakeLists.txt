@@ -1146,6 +1146,11 @@ if(DN2CPP_APP_DIR)
         set_source_files_properties("${DN2CPP_PLATFORM_ISA_TU}" PROPERTIES
             SKIP_PRECOMPILE_HEADERS ON)
     endif()
+    if(EXISTS "${DN2CPP_APP_DIR}/generated_inlinecpp.cpp")
+        # An [InlineCpp] preamble must reach no other unit.
+        set_source_files_properties("${DN2CPP_APP_DIR}/generated_inlinecpp.cpp" PROPERTIES
+            SKIP_UNITY_BUILD_INCLUSION ON)
+    endif()
 
     # V8 caps a wasm function body at ~7.6 MB, and a side module's synthesized
     # __wasm_apply_data_relocs grows with every pointer in static data — past

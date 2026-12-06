@@ -82,6 +82,10 @@ internal sealed class Module
     public readonly Dictionary<MethodDefinitionHandle, bool> FeatureGuardValues = new();
     public readonly Dictionary<(TypeDefinitionHandle Owner, string Name), MethodDefinitionHandle> FeatureGuardGetters = new();
 
+    /// <summary>The <c>[InlineCpp]</c> body of each method definition carrying one, read
+    /// for every definition so a generic one is still recognized; null when none does.</summary>
+    public Dictionary<MethodDefinitionHandle, string>? InlineCppBodies;
+
     public bool? FeatureGuardValue(MethodDefinitionHandle getter) =>
         FeatureGuardValues.TryGetValue(getter, out bool value) ? value : null;
 
@@ -2512,6 +2516,8 @@ internal sealed partial class Compilation
                     RegisterNativeImpl(ni, mi);
             }
         }
+        foreach (var loaded in Modules)
+            ReadInlineCppBodies(loaded);
         Timing.Mark("build-pass2");
 
         // --cut specs validate against the Pass-2 member lists (a spec resolving

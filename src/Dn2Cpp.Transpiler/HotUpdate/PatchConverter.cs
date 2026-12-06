@@ -690,10 +690,13 @@ internal static class PatchConverter
     /// plain non-virtual instance method (virtuals were fenced at the type)
     /// over scalar/String/reference-type parameters and returns (a `.cctor`
     /// is parameterless void by definition); the entry point stays static,
-    /// parameterless, and void.</summary>
+    /// parameterless, and void. An <c>[InlineCpp]</c> method never bakes: the
+    /// interpreter would run the IL its C++ body replaces.</summary>
     private static void FenceMethod(Compilation compilation, MethodInfo m)
     {
         string full = $"{m.DeclaringClass.FullName}.{m.Name}";
+        if (CoreIntrinsics.BrInlineCpp.Matches(m))
+            throw new NotSupportedException($"emit-patch: {full} — [InlineCpp] methods are not supported: patch methods run in the interpreter, which cannot run a C++ body, so declare them in an assembly that is not hot-updated");
         if (m.IsRuntimeAsync)
             throw new NotSupportedException($"emit-patch: {full} — runtime-async methods are not supported");
         if (compilation.EntryPoint == m)

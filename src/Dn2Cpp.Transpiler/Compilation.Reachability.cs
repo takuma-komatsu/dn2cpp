@@ -106,6 +106,18 @@ internal sealed partial class Compilation
             AddReachable(m);
             return;
         }
+        // The C++ body replaces the IL, so nothing the C# body names enters the tree. Every
+        // route enters the body, which runs the precise initializer first.
+        if (CoreIntrinsics.BrInlineCpp.Matches(m))
+        {
+            if (AddReachable(m))
+            {
+                _predTrace.TryAdd(m, _currentScan);
+                ValidateInlineCpp(m);
+                ReachRootInitializer(m);
+            }
+            return;
+        }
         // A System.Net.Http method whose body dn2cpp replaces: the SocketsHttpHandler transport
         // overrides (Send/SendAsync/Dispose -> the SetupHandlerChain -> connection pool ->
         // socket/DNS/TLS/QUIC subtree) and HttpClientHandler's ClientCertificateOptions

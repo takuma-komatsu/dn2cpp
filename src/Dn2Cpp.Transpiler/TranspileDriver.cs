@@ -567,7 +567,8 @@ public static class TranspileDriver
 
         foreach (string fixedName in new[]
             {
-                CppOutput.HotFile, CppOutput.HotFastFile, CppOutput.FastFile, "generated_platform_isa.cpp",
+                CppOutput.HotFile, CppOutput.HotFastFile, CppOutput.FastFile, CppOutput.InlineCppFile,
+                "generated_platform_isa.cpp",
                 "generated.h", "generated.cpp", "generated-fp-mode.txt", "obfuscation-targets.json",
             })
         {
