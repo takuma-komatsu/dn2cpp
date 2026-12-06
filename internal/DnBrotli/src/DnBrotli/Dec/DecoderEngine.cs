@@ -2218,11 +2218,29 @@ internal static unsafe class DecoderEngine
         return BrotliCheckInputAmount(br);
     }
 
-    /* The BROTLI_SAFE(METHOD) macro of the C is expanded inline at every call
-       site below, exactly as the preprocessor does. */
-    private static BrotliDecoderErrorCode ProcessCommandsInternal(
-        int safe, BrotliDecoderState* s)
+    private interface ICommandMode
     {
+        static abstract int SafeFlag();
+    }
+
+    private readonly struct FastCommandMode : ICommandMode
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int SafeFlag() => 0;
+    }
+
+    private readonly struct SafeCommandMode : ICommandMode
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int SafeFlag() => 1;
+    }
+
+    /* Specialize the C decoder's two safety modes without forcing this
+       state machine inline. */
+    private static BrotliDecoderErrorCode ProcessCommandsInternal<TMode>(
+        BrotliDecoderState* s) where TMode : struct, ICommandMode
+    {
+        int safe = TMode.SafeFlag();
         int pos = s->pos;
         int i = s->loop_counter;
         BrotliDecoderErrorCode result = BROTLI_DECODER_SUCCESS;
@@ -2702,12 +2720,12 @@ internal static unsafe class DecoderEngine
 
     private static BrotliDecoderErrorCode ProcessCommands(BrotliDecoderState* s)
     {
-        return ProcessCommandsInternal(0, s);
+        return ProcessCommandsInternal<FastCommandMode>(s);
     }
 
     private static BrotliDecoderErrorCode SafeProcessCommands(BrotliDecoderState* s)
     {
-        return ProcessCommandsInternal(1, s);
+        return ProcessCommandsInternal<SafeCommandMode>(s);
     }
 
     /// <summary><c>BrotliDecoderDecompress</c>: one-shot decode over a caller-provided
