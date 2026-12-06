@@ -319,6 +319,7 @@ argument passing, alignment and allocation.
 | CLR cooked Development | Deterministic gameplay artifact from the self-contained baseline. |
 | Mac native cooked Development and Shipping | The same gameplay results in signed sandboxed apps, with CLR absent. |
 | Android native cooked Development | Minimal managed startup and C# result `42` in an APK on a device, with no loaded CLR image. |
+| Win64 native cooked Development | Packaged x64 Minimal reports managed startup and C# result `42`; the running process loads the staged native DLL and no CLR. |
 | Mac native shutdown | Reverse module shutdown, pending-worker completion with live handles, and harmless foreign callback arrival after shutdown. |
 | Mac native ILDiet disabled | Gameplay, lifecycle and shutdown artifact parity with the enabled image. |
 | Mac native Development and Shipping relocation | Gameplay and shutdown results from moved applications. |
@@ -337,9 +338,11 @@ and do not establish asynchronous loading of unloaded cooked assets.
 The Mac package gate scans staged files for managed execution DLLs and CLR
 runtime components, and the running sample checks loaded images. The Android
 gate inspects APK ZIP entries and packaged Pak contents with `UnrealPak -List`,
-then checks the running process. The Android Minimal check establishes the
-Development native path and one managed call; it does not cover the Mac
-EngineSmoke behavior matrix or Android Shipping.
+then checks the running process. The Win64 Minimal check also verifies that
+the process loads the archived `UnrealSharpGame.dll`, not a DLL from the
+development tree. The Android and Win64 Minimal checks cover the Development
+native path and one managed call; they do not cover the Mac EngineSmoke matrix
+or Shipping.
 
 The initial scope excludes dn2cpp Editor/PIE, native Hot Reload, runtime-added
 assemblies, comprehensive replication/RPC compatibility, and other platforms.
