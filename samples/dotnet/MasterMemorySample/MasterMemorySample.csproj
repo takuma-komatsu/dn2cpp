@@ -12,8 +12,7 @@
   <ItemGroup>
     <!-- The package carries the source generator; its generated database and table
          implementations are part of the driver assembly that dn2cpp transpiles. -->
-    <PackageReference Include="MasterMemory" Version="3.0.4" />
-    <PackageReference Include="MessagePack" Version="3.1.8" />
+    <PackageReference Include="MasterMemory" Version="4.0.0" />
   </ItemGroup>
 
 </Project>

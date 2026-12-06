@@ -890,18 +890,13 @@ Lua-CSharp registers all standard libraries. The gate also exercises basic
 protected calls, byte-stream output, fixed UTC dates and debug frame information.
 
 A source generator's output is part of the subject, not a detail of the build:
-Lua-CSharp's generated userdata bindings, MasterMemory's generated database,
-tables and resolver, MemoryPack's generated
-formatters, and MessagePack-CSharp's generated formatters and their registration code live in their
-driver assemblies, so the transpiled IL is code no human wrote. Where a library
-documents an AOT resolver route, the gate takes it:
-MasterMemory composes its resolver with MessagePack's generated and builtin
-resolvers, then passes the composite locally to database build and load. Where a
-library's own design reaches for reflection
-that no AOT target can serve — `MakeGenericType` plus `Activator` to mint a
-formatter for a shape nothing named — the driver takes the library's documented
-AOT route and registers the closed type instead; the gate says so at the call
-site rather than hiding it.
+Lua-CSharp's generated userdata bindings, MasterMemory's generated database and
+tables, and the generated formatters for MemoryPack and MessagePack-CSharp live
+in their driver assemblies, so the transpiled IL includes code no human wrote.
+MasterMemory uses the default AOT formatter factory without resolver registration.
+If a library would otherwise construct a formatter from an unknown runtime
+type, the driver uses the library's documented AOT route and registers the
+closed type explicitly.
 
 RE:Dox runs with `AllowDynamicGenericConverters = false` on both sides so its
 own reflection-based converters perform serialization without compiling
