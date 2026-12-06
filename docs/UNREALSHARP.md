@@ -29,7 +29,7 @@ integrations/unrealsharp/check-abi.sh /path/to/Game/Plugins/UnrealSharp
 ```
 
 The prepare script clones the fork and checks out integration commit
-[`cd019d6d4e69a9aeeb981b4a6ce4b89e3298f7f4`](https://github.com/takuma-komatsu/UnrealSharp-dn2cpp/commit/cd019d6d4e69a9aeeb981b4a6ce4b89e3298f7f4)
+[`37be8ace2ec870a71bc02503ef2ac69d271f4e90`](https://github.com/takuma-komatsu/UnrealSharp-dn2cpp/commit/37be8ace2ec870a71bc02503ef2ac69d271f4e90)
 in detached HEAD state. It refuses an existing destination and applies no local
 patches. Plugin implementation changes belong in the fork; this repository owns
 the backend, native ABI contract, packaging helper, and verification probes.
@@ -122,7 +122,7 @@ Android Development archive is at
 `-ArchiveDirectory` selects an explicit destination. Editor and Cook CLR files
 remain available in the project.
 
-Register the plugin automation scripts for the installed engine:
+On macOS, register the plugin automation scripts for the installed engine:
 
 ```bash
 CMAKE_BUILD_PARALLEL_LEVEL=4 "$UE_ROOT/Engine/Build/BatchFiles/RunUAT.sh" \
@@ -133,16 +133,80 @@ CMAKE_BUILD_PARALLEL_LEVEL=4 "$UE_ROOT/Engine/Build/BatchFiles/RunUAT.sh" \
   -ArchiveDirectory=/absolute/path/to/clean/staged/project
 ```
 
-On Windows, run `Engine\Build\BatchFiles\RunUAT.bat` with the same script and
-project options, `-TargetPlatform=Win64 -TargetArchitecture=x64`, and a clean
-archive or the default native stage. The dn2cpp CLI runs on .NET 11; the
-plugin builds Game IL and load-order manifests for .NET 10. Install the x64
-MSVC tools, Windows SDK, CMake, Ninja and Python. The packager builds
-`Binaries/Win64/UnrealSharpGame.dll`, checks its PE architecture and lifecycle
-exports, and stages the manifests under `Binaries/Managed/net10.0`. Native UE
-DLLs are allowed, managed PE images and CLR runtime DLLs are not. Run the
-packaged [Minimal game](../samples/unrealsharp/Minimal/README.md) to test the
-managed call, not just DLL construction.
+### Windows x64 Development archive
+
+Use UE 5.8.4 with the Win64 target platform, x64 MSVC tools, Windows SDK,
+CMake, Ninja and Python. Install the .NET 10 SDK for UnrealSharp and .NET 11
+for the dn2cpp Release CLI. Prepare the plugin and set `PackagingBackend=Dn2Cpp`
+before cooking. For the Minimal sample, work on a copy of the project and
+copy `Script/ManagedMinimal/ManagedMinimal.csproj.template` to the same
+path without `.template`.
+
+Build the Game target for the Win64 bindings, then the Editor target for Cook.
+Run these from the dn2cpp repository root in PowerShell, setting the three paths:
+
+```powershell
+$UE = 'C:\Path\To\UE_5.8'
+$Project = 'C:\Path\To\Minimal\Minimal.uproject'
+$Archive = 'C:\Path\To\Archive'
+$Dn2Cpp = (Get-Location).Path
+$Target = [IO.Path]::GetFileNameWithoutExtension($Project)
+$Plugin = Join-Path (Split-Path -Parent $Project) 'Plugins\UnrealSharp'
+$Batch = Join-Path $UE 'Engine\Build\BatchFiles'
+$UAT = Join-Path $Batch 'RunUAT.bat'
+$BuildFlags = @("-Project=$Project", '-UsePrecompiled', '-NoEngineChanges',
+    '-NoHotReload', '-NoUBA', '-NoUBTMakefiles', '-SkipDeploy', '-architecture=x64')
+
+& "$Batch\Build.bat" $Target Win64 Development @BuildFlags
+& "$Batch\Build.bat" "${Target}Editor" Win64 Development @BuildFlags
+```
+
+Run the Cook commandlet directly. While holding the UAT mutex,
+`BuildCookRun -cook` can wait for Cook, which launches an UnrealSharp managed
+build that waits for the same mutex. Running Cook before UAT avoids that wait.
+The following uses Minimal's entry map and Pak configuration; use the game's
+own maps and archive format for other projects.
+
+```powershell
+$CookArgs = @($Project, '-run=Cook', '-Map=/Engine/Maps/Entry',
+    '-TargetPlatform=Windows', '-unversioned', '-SkipZenStore', '-fileopenlog',
+    '-stdout', '-CrashForUAT', '-unattended')
+& "$UE\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" @CookArgs
+```
+
+After Cook succeeds, stage and archive with UAT without invoking another cook
+or build:
+
+```powershell
+$StageArgs = @("-project=$Project", '-noP4', '-unattended', '-utf8output',
+    '-platform=Win64', '-targetplatform=Win64', '-clientconfig=Development',
+    '-skipbuild', '-skipcook', '-stage', '-package', '-archive',
+    "-archivedirectory=$Archive", '-pak', '-skipiostore')
+& $UAT BuildCookRun @StageArgs
+```
+
+After archiving succeeds, run the fork's `PackageProject` command on the
+archived game directory, not the outer archive directory or the source project.
+This builds the .NET 10 Game IL, compiles it with dn2cpp, then stages
+`Binaries/Win64/UnrealSharpGame.dll` and the load-order manifests under
+`Binaries/Managed/net10.0`.
+
+```powershell
+$GameArchive = Join-Path $Archive "Windows\$Target"
+$NativeArgs = @("-ScriptDir=$Plugin\Build\Scripts", "-ScriptsForProject=$Project",
+    'PackageProject', "-Project=$Project", "-ArchiveDirectory=$GameArchive",
+    '-UETargetType=Game', '-UEBuildConfig=Development', '-TargetPlatform=Win64',
+    '-TargetArchitecture=x64', '-PackagingBackend=Dn2Cpp', "-Dn2CppRoot=$Dn2Cpp",
+    '-utf8output')
+& $UAT @NativeArgs
+```
+
+The Windows packager verifies the DLL's PE architecture and lifecycle exports.
+Native UE DLLs are allowed; managed PE images and CLR runtime DLLs are not.
+Run the packaged [Minimal game](../samples/unrealsharp/Minimal/README.md#windows-x64)
+to verify the C# call and absence of a loaded CLR.
+
+### Standalone staging helper
 
 The staging helper can also be invoked with already generated Game IL:
 

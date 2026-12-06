@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-revision=cd019d6d4e69a9aeeb981b4a6ce4b89e3298f7f4
+revision=37be8ace2ec870a71bc02503ef2ac69d271f4e90
 destination="${1:-$root/artifacts/unrealsharp/plugin}"
 if [[ -e "$destination" || -L "$destination" ]]; then
     echo "Refusing to modify an existing checkout: $destination" >&2
