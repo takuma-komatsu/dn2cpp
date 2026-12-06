@@ -1455,6 +1455,25 @@ general fallback for retained methods.
   are registries, not chains, and the chains' differing test order decides which
   line answers a token, hence the emitted bytes.
 
+**`[InlineCpp]` is a BodyReplace row whose body the user writes.**
+`CoreIntrinsics.BrInlineCpp` tests `MethodInfo.InlineCppBody`, a lookup in the
+map pass 2 fills from every method definition carrying the attribute, generic
+ones included, so a reachable generic or otherwise ineligible method is refused
+by `Compilation.ValidateInlineCpp` instead of compiling its IL. Reachability
+admits the method without scanning its IL and roots the precise initializer its
+entry guard runs. The method keeps its own symbol, so direct calls, addresses,
+delegate adapters and reflection rows reach the C++ body with no route of their
+own. Nothing a caller learns may come from the replaced IL: the trivial-constant
+fold and the inlining decision treat the callee as opaque, and the body never
+enters `generated.h`, a body chunk or a `[HotPath]` unit. `CppEmitter` holds the
+bodies until emission ends, then writes them in metadata order to
+`generated_inlinecpp.cpp` after `generated.h` and their preambles: the
+assembly's, each enclosing type's from the outermost, then the method's, each
+text once. That unit exists only when such a method is reachable, and the
+driver deletes a stale one before emitting. `--emit-patch` refuses to bake such
+a method, since the interpreter would run the IL; a patch calls a base-image
+one through its method row like any AOT method.
+
 **What cannot be a row** stays at its call site with a comment naming its
 counterpart, sharing the *predicate call* at both sites: a non-pure predicate
 (needs the `ClassInfo`, module or Compilation); a route-without-cut tested on the
