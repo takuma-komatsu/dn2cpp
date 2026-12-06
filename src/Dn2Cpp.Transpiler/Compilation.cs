@@ -1585,6 +1585,7 @@ internal sealed partial class Compilation
     /// (<see cref="CppEmitter.EmitMarshalFnPtrThunks"/>) — the single delegate-to-fnptr
     /// path for both callers.</summary>
     public HashSet<ClassInfo> MarshalFnPtrDelegates { get; } = new();
+    public HashSet<ClassInfo> ScopedMarshalFnPtrDelegates { get; } = new();
 
     /// <summary>Whether any CreateDelegate intrinsic (MethodInfo.CreateDelegate /
     /// Delegate.CreateDelegate) was lowered. When set, the emitter generates the
@@ -6955,8 +6956,8 @@ internal sealed partial class Compilation
             or "dn2cpp_http";
 
     /// <summary>Framework imports admitted one entry point at a time, from Windows
-    /// modules <see cref="IsRuntimeProvidedPInvokeModule"/> does not admit whole. Both
-    /// sets are what the win-x64 CoreLib's <c>LowLevelLock</c> stands on
+    /// modules <see cref="IsRuntimeProvidedPInvokeModule"/> does not admit whole.
+    /// The CRT and synchronization entries support the win-x64 CoreLib's <c>LowLevelLock</c>
     /// (<c>LowLevelThreadBlocker</c> allocates its state cache-line aligned and blocks
     /// in <c>LowLevelFutex</c>), reached through <c>RegisteredWaitHandle</c>'s static
     /// lock.
@@ -6971,13 +6972,17 @@ internal sealed partial class Compilation
     /// <para><c>api-ms-win-core-synch-l1-2-0.dll</c>: the address-wait pair. An API
     /// set has no import library of its own name; <c>synchronization.lib</c> exports
     /// it, and <c>runtime/CMakeLists.txt</c> links that on the WIN32 arm.</para>
-    /// Neither module yields a link token (<see cref="LinkLibToken"/>).</summary>
+    /// Neither module yields a link token (<see cref="LinkLibToken"/>).
+    /// <para><c>user32.dll</c>: <c>System.Drawing</c> uses the real Windows system
+    /// palette and high-contrast settings. Only the two queried APIs are admitted.</para>
+    /// </summary>
     public static bool IsRuntimeProvidedPInvokeEntry(string module, string entryPoint) =>
         module switch
         {
             "ucrtbase.dll" => entryPoint is "_aligned_malloc" or "_aligned_free",
             "api-ms-win-core-synch-l1-2-0.dll" =>
                 entryPoint is "WaitOnAddress" or "WakeByAddressSingle",
+            "user32.dll" => entryPoint is "GetSysColor" or "SystemParametersInfoW",
             _ => false,
         };
 

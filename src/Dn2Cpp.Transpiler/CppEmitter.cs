@@ -5929,6 +5929,8 @@ internal sealed partial class CppEmitter
             Module.AssemblyName: "System.Private.CoreLib" } }
         or { Kind: TypeKind.External, ExternalName: "System.RuntimeTypeHandle" };
 
+    private readonly Dictionary<string, string> _longInvokerNames = new(StringComparer.Ordinal);
+
     /// <summary>Emits (once per distinct C++ ABI shape) the signature-deduplicated
     /// invoker thunk for a reachable method and returns its name. The thunk
     /// unboxes/casts each boxed arg to the parameter's C++ type, calls the method's
@@ -5965,6 +5967,8 @@ internal sealed partial class CppEmitter
         var key = new StringBuilder(instance ? "i" : contextArg ? "c" : "s");
         var sigParams = new List<string>();   // function-pointer parameter types
         var callArgs = new List<string>();    // argument expressions
+        Dictionary<string, string>? structDefaults = null;
+        StringBuilder? argSetup = null;
         if (instance)
         {
             sigParams.Add("void*");
@@ -5999,8 +6003,26 @@ internal sealed partial class CppEmitter
             {
                 key.Append('_').Append(CppNaming.Sanitize(cpp));
                 sigParams.Add(cpp);
-                string empty = IsRuntimeTypeHandleValue(ps[i]) ? "nullptr" : $"{cpp}{{}}";
-                callArgs.Add($"(args[{i}] == nullptr ? {empty} : *({cpp}*)((char*)args[{i}] + sizeof(Dn2CppObject)))");
+                if (ps[i].Class is { IsValueType: true, IsEnum: false } valueType && cpp == valueType.CppStructName)
+                {
+                    // Choose the source before copying a by-value parameter. MSVC can
+                    // ICE when its conditional expression materializes a large struct.
+                    structDefaults ??= new(StringComparer.Ordinal);
+                    argSetup ??= new();
+                    if (!structDefaults.TryGetValue(cpp, out var empty))
+                    {
+                        empty = $"default_arg{i}";
+                        structDefaults.Add(cpp, empty);
+                        argSetup.Append($"static const {cpp} {empty}{{}}; ");
+                    }
+                    argSetup.Append($"const {cpp}* arg{i} = args[{i}] == nullptr ? &{empty} : (const {cpp}*)((const char*)args[{i}] + sizeof(Dn2CppObject)); ");
+                    callArgs.Add($"*arg{i}");
+                }
+                else
+                {
+                    string empty = IsRuntimeTypeHandleValue(ps[i]) ? "nullptr" : $"{cpp}{{}}";
+                    callArgs.Add($"(args[{i}] == nullptr ? {empty} : *({cpp}*)((char*)args[{i}] + sizeof(Dn2CppObject)))");
+                }
             }
         }
         // A static body taking the generic context gets it last, from `self`
@@ -6039,6 +6061,14 @@ internal sealed partial class CppEmitter
         key.Append("__r_").Append(retToken);
 
         string name = "inv_" + key;
+        if (name.Length > 1024)
+        {
+            // A constructor with many parameters can exceed MSVC's identifier limit.
+            string shape = name;
+            name = "inv_long_" + CppNaming.StableDecimalId(shape);
+            if (!_longInvokerNames.TryAdd(name, shape) && _longInvokerNames[name] != shape)
+                throw new InvalidOperationException("reflection invoker identifier collision: " + name);
+        }
         if (seen.Add(name))
         {
             string fnType = $"{retSig}(*)({string.Join(", ", sigParams)})";
@@ -6052,7 +6082,7 @@ internal sealed partial class CppEmitter
             };
             sb.AppendLine($"static Dn2CppObject* {name}(void* fn, [[maybe_unused]] Dn2CppObject* self, " +
                           $"[[maybe_unused]] Dn2CppObject** args, [[maybe_unused]] const Dn2CppTypeInfo* retType) " +
-                          $"{{ auto f = ({fnType})fn; {body} }}");
+                          $"{{ auto f = ({fnType})fn; {argSetup}{body} }}");
         }
         return name;
     }
@@ -7590,6 +7620,50 @@ internal sealed partial class CppEmitter
             sb.AppendLine($"    dn2cpp_fail(\"Marshal.GetFunctionPointerForDelegate: thunk pool exhausted for "
                 + $"{cls.FullName} ({poolSize} distinct function pointers per delegate type per process)\");");
             sb.AppendLine("}");
+
+            if (_c.ScopedMarshalFnPtrDelegates.Contains(cls))
+            {
+                const int scopedPoolSize = 32;
+                string scopedPool = pool + "_scoped";
+                string scopedLock = poolLock + "_scoped";
+                var scopedThunks = new List<string>();
+                sb.AppendLine($"static DN2CPP_GC_STATIC_ROOT Dn2CppObject* {scopedPool}[{scopedPoolSize}];");
+                sb.AppendLine($"static std::atomic_flag {scopedLock} = ATOMIC_FLAG_INIT;");
+                for (int i = 0; i < scopedPoolSize; ++i)
+                {
+                    string thunk = $"dn2cpp_scoped_fnptrtramp_{cls.CppName}_{i}";
+                    scopedThunks.Add("(void*)&" + thunk);
+                    sb.AppendLine($"static {nativeRet} {thunk}({string.Join(", ", sigParams)}) try {{");
+                    sb.AppendLine("    dn2cpp_native_callback_prologue();");
+                    sb.AppendLine($"    auto* dg = ({cls.CppStructName}*){scopedPool}[{i}];");
+                    string invokeCall = $"dginvoke_{cls.CppName}({string.Join(", ", callArgs)})";
+                    sb.AppendLine(rt.IsVoid ? $"    {invokeCall};" : $"    return ({nativeRet}){invokeCall};");
+                    sb.AppendLine("} catch (Dn2CppException& ex) {");
+                    sb.AppendLine("    dn2cpp_report_boundary_exception(ex.obj, \"a scoped native delegate callback\");");
+                    sb.AppendLine(rt.IsVoid ? "    return;" : "    return {};");
+                    sb.AppendLine("} catch (...) {");
+                    sb.AppendLine("    dn2cpp_report_boundary_exception(nullptr, \"a scoped native delegate callback\");");
+                    sb.AppendLine(rt.IsVoid ? "    return;" : "    return {};");
+                    sb.AppendLine("}");
+                }
+                string factory = $"dn2cpp_scoped_fnptr_for_delegate_{cls.CppName}";
+                o.Header.AppendLine($"Dn2CppScopedDelegateCallback {factory}(Dn2CppObject* dg);");
+                sb.AppendLine($"static void* const {thunks}_scoped[] = {{ {string.Join(", ", scopedThunks)} }};");
+                sb.AppendLine($"Dn2CppScopedDelegateCallback {factory}(Dn2CppObject* dg) {{");
+                sb.AppendLine("    if (!dg) return {};");
+                sb.AppendLine("    dn2cpp_enable_native_delegate_callback_gc_registration();");
+                sb.AppendLine($"    while ({scopedLock}.test_and_set(std::memory_order_acquire)) {{ }}");
+                sb.AppendLine($"    for (int32_t i = 0; i < {scopedPoolSize}; ++i) {{");
+                sb.AppendLine($"        if (!{scopedPool}[i]) {{");
+                sb.AppendLine($"            {scopedPool}[i] = dg;");
+                sb.AppendLine($"            {scopedLock}.clear(std::memory_order_release);");
+                sb.AppendLine($"            return {{ {thunks}_scoped[i], &{scopedPool}[i], &{scopedLock} }};");
+                sb.AppendLine("        }");
+                sb.AppendLine("    }");
+                sb.AppendLine($"    {scopedLock}.clear(std::memory_order_release);");
+                sb.AppendLine("    dn2cpp_throw_platform_not_supported(\"simultaneous native delegate callback capacity exceeded\");");
+                sb.AppendLine("}");
+            }
 
             // The reverse direction (Marshal.GetDelegateForFunctionPointer<T>): a
             // managed-ABI forwarder over a raw native pointer, plus the wrapper factory.
