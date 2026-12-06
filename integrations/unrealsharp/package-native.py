@@ -100,8 +100,16 @@ def load_manifests(managed):
     return records, ordered_names
 
 
-def run(*arguments):
-    subprocess.run([str(argument) for argument in arguments], check=True)
+def run(*arguments, env=None):
+    subprocess.run([str(argument) for argument in arguments], check=True, env=env)
+
+
+def win64_dotnet_environment(host):
+    # ILDiet can launch dotnet by name from the dn2cpp process.
+    root = str(host.parent)
+    env = dict(os.environ, DOTNET_HOST_PATH=str(host), DOTNET_ROOT=root, DOTNET_ROOT_X64=root)
+    env['PATH'] = os.pathsep.join(filter(None, (root, env.get('PATH'))))
+    return env
 
 
 def win64_dotnet(cli):
@@ -119,7 +127,8 @@ def win64_dotnet(cli):
     for host in dict.fromkeys(path.resolve() for path in candidates if path.is_file()):
         try:
             probe = subprocess.run([str(host), str(cli), '--print-runtime-dir'],
-                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors='replace')
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors='replace',
+                env=win64_dotnet_environment(host))
         except OSError as error:
             errors.append(str(error))
             continue
@@ -263,7 +272,10 @@ def main():
             command.extend(['-r', str(dll)])
     for manifest in manifests:
         command.extend(['--unrealsharp-load-order', str(manifest)])
-    run(*command)
+    if args.platform == 'Win64':
+        run(*command, env=win64_dotnet_environment(dotnet))
+    else:
+        run(*command)
     configure = ['cmake', '-S', root / 'runtime', '-B', build, '-G', 'Ninja',
         '-DCMAKE_BUILD_TYPE=' + ('Release' if args.configuration == 'Shipping' else 'RelWithDebInfo')]
     if args.platform == 'Mac':
