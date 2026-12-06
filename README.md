@@ -862,6 +862,81 @@ codecs run in pure C# by default, including Zstandard dictionary training.
 Pass `--no-default-ref DnZlib`, `--no-default-ref DnBrotli` or
 `--no-default-ref DnZstd` to select the corresponding vendored native codec.
 
+### Inline C++ method bodies
+
+`[Dn2Cpp.Runtime.InlineCpp(body)]` gives a method a C++ body that the native
+build runs instead of its IL, for a hot loop or a direct call into a platform
+SDK's C API without a P/Invoke boundary. CoreCLR ignores the attribute and runs
+the C# body.
+
+```csharp
+using System;
+using Dn2Cpp.Runtime;
+
+[InlineCppPreamble("""
+    #include <cmath>
+    """)]
+static unsafe class Native
+{
+    [InlineCpp("""
+        float s = 0;
+        for (int32_t i = 0; i < $n; i++) s += $xs[i] * $xs[i];
+        return std::sqrt(s);
+        """)]
+    public static float Norm(float* xs, int n)
+    {
+        float s = 0;
+        for (int i = 0; i < n; i++) s += xs[i] * xs[i];
+        return MathF.Sqrt(s);
+    }
+}
+```
+
+- **Methods.** Static, non-generic, outside generic types, with a C# body,
+  and not a static constructor. `[ForceInlining]`, `[HotPath]`,
+  `[UnmanagedCallersOnly]`, `MethodImplOptions.Synchronized` and `[Obfuscate]`
+  cannot be combined with it.
+- **Signatures.** Parameters and the return are primitives (`bool` and `char`
+  included), enums, pointers, function pointers, structs made only of these, or
+  `ref`/`in`/`out` of them. Reference types, arrays, strings, ref structs and
+  ref returns are rejected.
+- **Placeholders.** `$name` is the parameter `name` at its C# type and width:
+  `byte` is `uint8_t`, `char` is `char16_t`, an enum its underlying integer,
+  and a struct is its generated type with fields `f_<field>`. Pointers and
+  `ref`/`in`/`out` parameters point to these types, recursively: `bool*` stays
+  `bool*`, `ref nuint` is `uintptr_t*` and `int**` is `int32_t**`. A function
+  pointer is `void*`; cast it to its function type before calling it. `$$` is
+  `$`, and a `$` not followed by an identifier stays. The body is not lexed as
+  C++, so placeholders inside string literals and comments are replaced too.
+  Names that start with `dn2cpp_` are reserved.
+- **Returns.** Return the C# return type's natural C++ value; a nonzero integer
+  returned from a `bool` method is `true`.
+- **Preambles.** `[InlineCppPreamble(code)]` on the assembly, a type or the
+  method holds code outside any function: `#include`, `#if`, declarations and
+  helpers. A reachable `[InlineCpp]` method takes its assembly's, each
+  enclosing type's from the outermost, then its own; each text is emitted once.
+- **Translation unit.** The bodies and their preambles go to
+  `generated_inlinecpp.cpp`, after `generated.h`, so a preamble reaches no
+  other unit. A body is never inlined into its C# callers.
+- **Calls.** Direct calls, delegates, function pointers and reflection
+  `Invoke` all run the C++ body. The C# body is never compiled, so a constant
+  C# body does not fold the call. A type that is not `beforefieldinit` runs its
+  static constructor first, as a call does. `[HotPath(NoAlloc = true)]` rejects
+  a call chain reaching an `[InlineCpp]` body because its effects cannot be verified.
+- **Exceptions.** The body must not let a C++ exception escape; as with
+  P/Invoke, C# `catch` does not see one.
+- **Linking.** Name SDK libraries and frameworks with the CMake variables
+  `DN2CPP_APP_LINK_LIBS` and `DN2CPP_APP_LINK_FLAGS`, or the editor's
+  `dotnet/dn2cpp/extra_link_libs` and `dotnet/dn2cpp/extra_link_flags`. There
+  is no include-path setting.
+- **Hot update.** Patch methods run in the interpreter, so `--emit-patch`
+  refuses a patch that would bake an `[InlineCpp]` method. Declare them in an
+  assembly that is not hot-updated; patch code can call one in the base image.
+
+Misuse fails the transpile with an `error:` naming the method. Both attributes
+are matched by full name, so an assembly that does not reference
+`Dn2Cpp.Runtime` may declare its own copies under the same names.
+
 ### Real third-party libraries
 
 Not shims, not ports. Each of these gates restores the library's own package

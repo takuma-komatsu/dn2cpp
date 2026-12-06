@@ -1480,7 +1480,9 @@ to its frozen base vtable slot through the `base-abi.json` manifest (keyed by
 the nearest AOT ancestor) and bakes into the type's VtableDesc run. New virtual
 slot declarations (newslot) and the object overrides
 (ToString/GetHashCode/Equals/Finalize — dedicated type-info entries, not vtable
-slots) are rejected.
+slots) are rejected. So is a baked `[InlineCpp]` method: the interpreter would
+run the IL its C++ body replaces. A patch calls a base-image `[InlineCpp]`
+method through an import like any AOT method.
 
 **Fields and initializers.** Static fields bake into the FieldTable with
 image-consecutive staticSlot indices; instance fields bake with their per-type
