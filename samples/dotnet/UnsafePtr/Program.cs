@@ -29,6 +29,15 @@ namespace UnsafePtr
             if (args.Length > 0 && args[0] == "before-function-pointer-assembly")
                 return;
             FunctionPointerAssemblySubset.Run();
+            PrimitivePointerReceiver();
+        }
+
+        private static unsafe void PrimitivePointerReceiver()
+        {
+            bool b = true;
+            Console.WriteLine("x" + *(byte*)&b);
+            Console.WriteLine("[primitive pointer] " + (*(byte*)&b).Equals((object)(byte)1) + ","
+                + (*(byte*)&b).CompareTo((byte)1));
         }
     }
 }

@@ -682,21 +682,20 @@ internal sealed partial class MethodCompiler
         return false;
     }
 
-    /// <summary>Pops the receiver of a primitive instance call and yields its
-    /// value: a managed pointer (from ldloca) is dereferenced; a value is used
-    /// directly.</summary>
+    /// <summary>Pops an instance receiver and reads its value. A native-width
+    /// integer in this position is an address, e.g. after conv.u on a byref.</summary>
     private string DerefReceiver(string cppType)
     {
         var r = Pop();
-        return r.Kind == StackKind.Ptr ? $"(*({cppType}*)({r.Expr}))" : $"({cppType})({r.Expr})";
+        return r.IsNativeWidth ? $"(*({cppType}*)({r.Expr}))" : $"({cppType})({r.Expr})";
     }
 
     /// <summary>The real C++ storage width of a sub-word declaring type, used to
-    /// deref a managed-pointer receiver at exactly its element width (a byte*/short*/
+    /// deref an address receiver at exactly its element width (a byte*/short*/
     /// char16_t* into packed storage — an array element, a span ref, or
     /// a value type's narrowed sub-word field — must read one element, not an int32
     /// that splices in adjacent bytes). A value receiver keeps the int32 slot
-    /// (DerefReceiver casts it), so this only affects the Ptr-receiver case.</summary>
+    /// (DerefReceiver casts it), so this only affects address receivers.</summary>
     private static string SubWordCppType(string declType) => declType switch
     {
         "System.Byte" => "uint8_t",
