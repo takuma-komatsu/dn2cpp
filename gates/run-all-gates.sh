@@ -380,6 +380,7 @@ ok "Gate cache inputs: runtime-tree=$DN2CPP_RUNTIME_HASH dotnet-runtimes=$DN2CPP
 # shared project's obj/bin at once. Order matters — libraries before dependents.
 ORDERED_PROJECTS=(
     "src/Dn2Cpp.Runtime/Dn2Cpp.Runtime.csproj"
+    "samples/dotnet/HotPath/HotPath.csproj"
     "src/Dn2Cpp.Cli.Console/Dn2Cpp.Cli.Console.csproj"
     "samples/dotnet/ArgsEntrypointSubset/ThrowingModuleInitializer/ThrowingModuleInitializer.csproj"
     "samples/dotnet/ArgsEntrypointSubset/ArgsEntrypointSubset.csproj"

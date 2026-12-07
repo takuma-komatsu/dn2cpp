@@ -1212,6 +1212,12 @@ optimization changed no results. All are on by default except
   known method-address references among force-inline candidates.
   An explicit force-inline request conflicts with `NoInlining`, `FastMath`,
   or the `Speed` optimization level. The CLR ignores `[ForceInlining]`.
+- **Constant-specialized paths.** `Dn2Cpp.Runtime.CppIntrinsics.IsKnownConstant(int)`
+  asks whether Clang or GCC can prove the argument constant at a direct call site.
+  Put the probe inside a `[ForceInlining]` method to expose its callers' values.
+  A constant need not be recognized. The CLR, unsupported compilers and indirect
+  calls return false; both paths must compute the same result. The argument is
+  evaluated once even when the result is false.
 - **Per-method optimization.** A bare `[HotPath]` specializes generic
   instantiations and uses the normal compilation flags and inlining rules.
   Use `[HotPath(OptimizationLevel = HotPathOptimizationLevel.Speed)]` to

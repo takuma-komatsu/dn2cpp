@@ -1,5 +1,7 @@
 #nullable disable
+extern alias runtimeHints;
 using System;
+using CppIntrinsics = runtimeHints::Dn2Cpp.Runtime.CppIntrinsics;
 using System.Runtime.CompilerServices;
 using Dn2Cpp.Runtime;
 
@@ -39,6 +41,44 @@ namespace HotPathInlineSubset
         [ForceInlining]
         [HotPath(FastMath = true)]
         private static float ForceWithFastMath(float value) => value * value;
+
+        [ForceInlining]
+        private static bool IsKnown(int value) => CppIntrinsics.IsKnownConstant(value);
+
+        // The Speed caller is optimized even when testing a Debug CLI. Use the native
+        // compiler's own answer for a literal, and the managed false fallback on CLR.
+        [InlineCpp("""
+            #if defined(__clang__) || defined(__GNUC__)
+            return __builtin_constant_p(37);
+            #else
+            return false;
+            #endif
+            """)]
+        private static bool LiteralReference() => false;
+
+        private static int ReadInput(ref int reads)
+        {
+            reads++;
+            return Environment.TickCount;
+        }
+
+        [HotPath(OptimizationLevel = HotPathOptimizationLevel.Speed)]
+        internal static void __GateKnownConstantEntry()
+        {
+            int reads = 0;
+            Func<int, bool> indirect = CppIntrinsics.IsKnownConstant;
+            Console.WriteLine("constant hint matches compiler: " + (IsKnown(37) == LiteralReference()));
+            Console.WriteLine("runtime hint: " + IsKnown(ReadInput(ref reads)) + ", reads: " + reads);
+            Console.WriteLine("indirect hint: " + indirect(37));
+            try
+            {
+                _ = CppIntrinsics.IsKnownConstant(Array.Empty<int>()[0]);
+            }
+            catch (IndexOutOfRangeException)
+            {
+                Console.WriteLine("hint argument threw");
+            }
+        }
 
         internal static void __GateEntry()
         {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# [ForceInlining], MethodImpl inlining hints and [HotPath] TU placement.
+# [ForceInlining], native constant hints, MethodImpl inlining hints and [HotPath] TU placement.
 # Default and Speed kernels diff against real .NET, including unchecked array
 # and span indexing inside forced header bodies. All accesses stay in range.
 # Covariant reference stores retain their type check with bounds checks disabled.
@@ -81,6 +81,8 @@ gate_python gates/assert-fp-mode.py "$(_cmake_app_builddir "$hp_out")" strict --
 local covariant_body line
 local native_file="$hp_out/hotpath-check.stdout"
 gate_capture_ok "$hp_out/hotpath-check" run_bounded "$hp_out/HotPath$EXE_EXT"
+gate_output witness "$native_file" --policy crlf 'constant hint matches compiler: True' \
+    'runtime hint: False, reads: 1' 'indirect hint: False' 'hint argument threw' || return 1
 DN2CPP_BEFORE_COVARIANT_STORES=1 gate_capture_ok "$hp_out/covariant-before.dotnet" run_bounded dotnet "$_CG_APP"
 gate_output select "$native_file" "$hp_out/covariant-prefix.stdout" --before '== unchecked covariant reference stores ==' --policy crlf \
     --compare-exact "$hp_out/covariant-before.dotnet.stdout"
