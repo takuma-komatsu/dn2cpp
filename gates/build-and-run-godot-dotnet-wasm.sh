@@ -69,6 +69,10 @@ OUT=gates/out-godot-dotnet-wasm
 HOST_SRC=samples/godot-dotnet/DotnetSample/dm_wasm_host.cpp
 SO="$OUT/libDotnetSample.so"
 
+# Select the Godot game-module default before both the gate cache lookup and
+# the shared runtime lookup. An explicitly empty gate axis still means scalar.
+export DN2CPP_WASM_SIMD="${DN2CPP_WASM_SIMD-1}"
+
 # V8's hard ceiling on a single wasm function body (kV8MaxWasmFunctionSize). It is a
 # compiled-in constant, not a flag — no node option raises it, and Chrome enforces the
 # same one — so a module holding a bigger function is not merely rejected here, it is

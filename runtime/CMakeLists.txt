@@ -101,6 +101,7 @@ option(DN2CPP_USE_HIGHWAY "Back the portable-SIMD ops with vendored Google Highw
 set(DN2CPP_HIGHWAY_ARCH   ""    CACHE STRING   "Extra -march/-mcpu flags for the Highway build (e.g. -mavx2); empty = compiler default ISA")
 set(DN2CPP_HOT_ARCH       ""    CACHE STRING   "Extra ISA flags for Speed-optimized HotPath translation units (e.g. -mavx2, /arch:AVX2, -msimd128); empty = compiler default ISA")
 set(DN2CPP_CPU_FEATURES   ""    CACHE STRING   "Default DN2CPP_CPU_FEATURES mask compiled into an ISA-using app, consulted when the environment variable is unset (browsers have no environment block); same grammar as the variable")
+option(DN2CPP_DOTNET_MODULE "Build the Godot .NET-module host runtime library, and the app (DN2CPP_APP_DIR) as a mono-module shared library" OFF)
 # The wasm SIMD axis. PackedSimd's detection is the compile-time __wasm_simd128__
 # of the app's generated platform-ISA TU, while the selected helper headers
 # test the same macro in EVERY TU that includes them: a TU compiled without the
@@ -108,11 +109,16 @@ set(DN2CPP_CPU_FEATURES   ""    CACHE STRING   "Default DN2CPP_CPU_FEATURES mask
 # PUBLIC on dn2cpp_runtime, never per-target, and the whole build agrees. The
 # helpers may then inline everywhere, as under DN2CPP_HIGHWAY_ARCH above: every
 # TU requires the ISA.
-option(DN2CPP_WASM_SIMD   "Compile the wasm runtime and app with SIMD (-msimd128); PackedSimd answers true" OFF)
+# The shipped Godot Web templates already require SIMD. Standalone Wasm
+# binaries have no such host requirement.
+set(_dn2cpp_wasm_simd_default OFF)
+if(EMSCRIPTEN AND DN2CPP_DOTNET_MODULE)
+    set(_dn2cpp_wasm_simd_default ON)
+endif()
+option(DN2CPP_WASM_SIMD   "Compile the wasm runtime and app with SIMD (-msimd128); PackedSimd answers true" ${_dn2cpp_wasm_simd_default})
 option(DN2CPP_GODOT       "Build the Godot GDExtension runtime library"           OFF)
 option(DN2CPP_GDEXTENSION "Build the app (DN2CPP_APP_DIR) as a shared library"    OFF)
 option(DN2CPP_SHARED      "Build the app (DN2CPP_APP_DIR) as a plain shared library (no Godot runtime; exports the [UnmanagedCallersOnly] entry points)" OFF)
-option(DN2CPP_DOTNET_MODULE "Build the Godot .NET-module host runtime library, and the app (DN2CPP_APP_DIR) as a mono-module shared library" OFF)
 option(DN2CPP_GC_INCREMENTAL_DEFAULT "Default the .NET-module app to incremental GC" ON)
 set(DN2CPP_APP_DIR        ""    CACHE PATH     "Transpiler output dir to build into a final binary")
 set(DN2CPP_APP_NAME       "app" CACHE STRING   "Name of the app target (and of the output file in every lane but DN2CPP_GDEXTENSION)")
@@ -1058,7 +1064,6 @@ else()
         endif()
     endif()
     if(EMSCRIPTEN AND DN2CPP_WASM_SIMD)
-        # PUBLIC: see the option. The default wasm build is untouched by this arm.
         target_compile_options(dn2cpp_runtime PUBLIC -msimd128)
     endif()
     add_library(dn2cpp::dn2cpp_runtime ALIAS dn2cpp_runtime)

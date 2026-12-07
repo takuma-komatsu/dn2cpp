@@ -204,7 +204,7 @@ PlatformNotSupportedException, as in .NET), and the `#else` is a `[[noreturn]]` 
 `dn2cpp_isa_not_lowered`, so a foreign-arch or compiler-unavailable dead arm in generated
 code still compiles. The same compiler capability is part of the token, preserving the
 contract that a true getter always has a real helper body. wasm SIMD is a property of the
-whole module (the CMake option `DN2CPP_WASM_SIMD` adds `-msimd128` everywhere), so a default
+whole module (the CMake option `DN2CPP_WASM_SIMD` adds `-msimd128` everywhere), so a scalar
 wasm build compiles the stubs and its detector answers false. The macros come from
 `runtime/core/dn2cpp_cpu_features.h` and `runtime/core/isa/dn2cpp_isa_common.h`.
 `@targetonly` is the narrow exception for an API whose target, rather than its family token,

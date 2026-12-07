@@ -1152,6 +1152,13 @@ Every level retains `--flatten`, `--spill-pointers` and the side-module
 The selected toolchain bundle must support `DN2CPP_WASM_OPTIMIZATION_LEVEL`;
 updating the editor alone does not update a separately configured toolchain.
 
+The shipped Godot Web templates require fixed-width Wasm SIMD. The game
+module therefore defaults to `-msimd128` in both Debug and Release, including
+when it imports a packaged runtime. For a custom scalar Web template, configure
+the game's runtime and generated code with `-DDN2CPP_WASM_SIMD=OFF`; a SIMD
+prebuilt cannot be reused for that configure. This is a CMake setting, not an
+export preset option. Standalone Wasm console builds still default to scalar.
+
 Web diagnostic symbols are a separate, link-only lever. The Web export option
 `dotnet/dn2cpp/keep_symbols` defaults to `false`; when enabled,
 `Dn2CppExporter.BuildDropIn` appends `-g2` to `DN2CPP_APP_LINK_FLAGS`, after any
