@@ -143,10 +143,11 @@ each is settled, and each refuses out loud rather than answering wrong:
   exception naming the type and the remedy, never a silently wrong answer.
 
 **On the Web there is more:** no threads (`Task.Run`, `Thread` and `Timer`
-throw), no HTTP transport (a browser has no socket layer), the filesystem
-(`File.*`, `Directory.*`, `FileInfo`, `DirectoryInfo`, `FileStream`,
-`RandomAccess`) runs on ephemeral in-memory MEMFS (gone when the page unloads;
-persist via Godot's `user://` and `FileAccess`), and the GC is stop-the-world.
+throw), no HTTP transport (a browser has no socket layer), and the GC is
+stop-the-world. The default filesystem is in memory. In a Godot Web export,
+`System.IO` saves under `OS.GetUserDataDir()` or
+`ProjectSettings.GlobalizePath("user://")` persist in IndexedDB when browser
+storage is available.
 
 ### Preserving code from stripping
 
@@ -1469,9 +1470,10 @@ it does not come back as a ticket.
   subclass overriding *neither* async overload takes that path). There is
   no IOCP implementation and none is planned. Results are unaffected; what
   is lost is the *reported* asynchrony.
-- **On WASM the filesystem is MEMFS, so files are ephemeral.**
-  `FileStream` and the `File.*` surface work, but what a page writes lives
-  in that page's memory and is gone when it unloads.
+- **Web saves depend on the mount.** The default MEMFS lasts for the page
+  session. Godot Web exports synchronize `System.IO` changes under the
+  globalized `user://` directory to IndexedDB asynchronously. Reloading before
+  the browser commits a save can lose the latest changes.
 - **A user `[DllImport]` whose native side fills an `[Out] byte[]` with a
   syscall** would be unsafe under a collector that write-protects heap pages
   to recover dirty bits — a kernel store into such a page returns `EFAULT`

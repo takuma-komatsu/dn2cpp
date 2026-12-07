@@ -2,6 +2,9 @@
 // Godot .NET-module (mono module) host runtime — see dn2cpp_dotnetmodule.h.
 
 #include "dn2cpp_dotnetmodule.h"
+#ifdef __EMSCRIPTEN__
+#include "platform/wasm/dn2cpp_wasm_fs.h"
+#endif
 
 #include <cstdarg>
 #include <cstdio>
@@ -56,6 +59,20 @@ void dn2cpp_dotnetmodule_thread_guard()
 // starts), read once per frame on the engine's main thread — no synchronization
 // needed.
 static void (*g_managed_frame_callback)() = nullptr;
+
+#ifdef __EMSCRIPTEN__
+static Dn2CppDmPtrcall g_fs_ptrcall = nullptr;
+static void* g_fs_sync_method = nullptr;
+static void* g_js_bridge = nullptr;
+
+void dn2cpp_dm_set_web_fs_sync(Dn2CppDmPtrcall ptrcall, void* method, void* singleton)
+{
+    g_fs_ptrcall = ptrcall;
+    g_fs_sync_method = method;
+    g_js_bridge = singleton;
+    dn2cpp_wasm_watch_directory("/userfs");
+}
+#endif
 
 void dn2cpp_dm_set_managed_frame_callback(void (*callback)())
 {
@@ -199,4 +216,9 @@ void dn2cpp_dm_frame_callback()
     // guard costs an untaken branch.
     if (g_managed_frame_callback != nullptr)
         dm_frame_stage("managed frame callback", g_managed_frame_callback);
+#ifdef __EMSCRIPTEN__
+    // Godot queues the request alongside FileAccess writes and its final sync.
+    if (dn2cpp_wasm_take_directory_changes())
+        g_fs_ptrcall(g_fs_sync_method, g_js_bridge, nullptr, nullptr);
+#endif
 }

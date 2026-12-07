@@ -2918,9 +2918,9 @@ _corelib_gate_core() {
             shift
             continue
         fi
-        if [ "$name" = --cut ]; then
+        if [ "$name" = --cut ] || [ "$name" = --direct-pinvoke ]; then
             [ "$#" -gt 0 ] && [ -n "$1" ] \
-                || { echo "error: $name requires a method selector" >&2; return 1; }
+                || { echo "error: $name requires a selector" >&2; return 1; }
             refs+=("$name" "$1")
             shift
             continue

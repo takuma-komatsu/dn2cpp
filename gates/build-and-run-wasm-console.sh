@@ -87,7 +87,7 @@ for tool in em++ emcmake node; do
 done
 
 export WASM=1
-DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|readonly-raw-md-live-alias-wasm32|local-call-prefix+isolated|filesystem-pal-v3|wasm-console-full:$DN2CPP_WASM_CONSOLE_FULL"
+DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|readonly-raw-md-live-alias-wasm32|local-call-prefix+isolated|filesystem-pal:direct-pinvoke=__Internal|wasm-console-full:$DN2CPP_WASM_CONSOLE_FULL"
 DN2CPP_GATE_EXTRA_INPUTS="${DN2CPP_GATE_EXTRA_INPUTS:-} samples/dotnet/WasmConsole gates/_md-readonly-byrefs.sh gates/fixtures/md-readonly-byrefs/MdReadonlyByrefs.csproj gates/fixtures/md-readonly-byrefs/Program.cs gates/fixtures/md-readonly-byrefs/runtime-checks.cpp samples/dotnet/ArrayCore/ArrayCovariantStoreSubset.cs"
 # The combined image executes each original driver in its own process.
 wasm_console_diff_gate() {
@@ -166,7 +166,7 @@ for thunk in \
 done
 echo "PAL reach OK: MonotonicClock still lowers both clocks to libSystem.Native"
 
-wasm_console_diff_gate PalSurface System.Net.Primitives Microsoft.Win32.Primitives
+wasm_console_diff_gate PalSurface System.Net.Primitives Microsoft.Win32.Primitives --direct-pinvoke __Internal
 
 gate_capture_ok "$_CG_OUT/temp-before" run_bounded "${_WC_ORACLE[@]}" before-temp-file
 gate_capture_ok "$_CG_OUT/temp-native" run_bounded "${_WC_NATIVE[@]}"
@@ -191,7 +191,7 @@ fi
 # Wasm-only MEMFS self-check on the same compiled binary: symlinks (including
 # non-ASCII target and symlink-alias self-copy), ReadOnly denial, UserProfile,
 # pre-1970 timestamps, handle FUTimens across rename/unlink, renamed open
-# directory enumeration, NAME_MAX rejection, and FileStream.Lock.
+# directory enumeration, NAME_MAX rejection, FileStream.Lock and watched files.
 gate_capture_ok "$_CG_OUT/wasm-selfcheck" run_bounded "${_WC_NATIVE[@]}" wasm-selfcheck
 if [ "$_pal_corelib_flavor" = macos ]; then
     _ws_lock=PlatformNotSupportedException
@@ -218,7 +218,9 @@ renamedOpenDir=original.txt
 overlongName=IOException
 lock='"$_ws_lock"'
 cleaned=True
-wasm filesystem self-check end'
+wasm filesystem self-check end
+watchedOpen=created:True,existingRead:False,existingAppend:False
+watchedTruncate=changed:True,moved:True,replacement:True'
 gate_assert_text "$_CG_OUT/wasm-selfcheck.stdout" "$_ws_expected"
 
 # Same reason as the clock assert above: the section's output is identical whether or
@@ -325,7 +327,7 @@ if [ "$DN2CPP_WASM_CONSOLE_FULL" = 1 ]; then
 else
     _wasm_console_corelib=$(locate_corelib_cross_posix pinned)
     _CG_CORELIB_IN="$_wasm_console_corelib" \
-        _corelib_gate_core WasmConsole artifacts/wasmconsole-wasm System.Linq System.Net.Primitives Microsoft.Win32.Primitives
+        _corelib_gate_core WasmConsole artifacts/wasmconsole-wasm System.Linq System.Net.Primitives Microsoft.Win32.Primitives --direct-pinvoke __Internal
     if _corelib_gate_check "$_CG_OUT" "wasm-console-sections|host:$DN2CPP_OS|$_CG_CORELIB$(_gate_ctx_extras)"; then
         gate_cache_hit_msg
     else

@@ -21,6 +21,8 @@ using Godot;
 public partial class ExportProbe : Node
 {
 #if GODOT_WEB
+    private string _seedUserFile;
+
     [DllImport("libSystem.Security.Cryptography.Native.Apple", EntryPoint = "AppleCryptoNative_GetRandomBytes")]
     private static extern unsafe int AppleCryptoNativeGetRandomBytes(byte* buffer, int length, int* status);
 #endif
@@ -56,6 +58,13 @@ public partial class ExportProbe : Node
 
     public override void _Ready()
     {
+#if GODOT_WEB
+        if (ProbeUserFileReload())
+        {
+            SetProcess(false);
+            return;
+        }
+#endif
         // The markers go through plain stdout: on iOS GD.Print reaches only the
         // platform logger, which the simulator launch pty cannot observe.
         Console.WriteLine($"DN2CPP_EXPORT_READY name={Name} answer={Answer}");
@@ -81,6 +90,46 @@ public partial class ExportProbe : Node
     }
 
 #if GODOT_WEB
+    private bool ProbeUserFileReload()
+    {
+        string[] args = OS.GetCmdlineUserArgs();
+        if (args.Length != 1)
+            return false;
+
+        string save = ProjectSettings.GlobalizePath("user://dn2cpp-save.txt");
+        string pending = save + ".tmp";
+        string journal = save + ".journal";
+        switch (args[0])
+        {
+            case "userfs-seed":
+                _seedUserFile = save;
+                File.WriteAllText(save, "initial");
+                File.WriteAllText(journal, "entry");
+                return false;
+            case "userfs-replace":
+                bool seeded = File.ReadAllText(save) == "initial" && File.ReadAllText(pending) == "replacement";
+                Console.WriteLine($"DN2CPP_EXPORT_USERFS_SEED restored={seeded}");
+                File.Move(pending, save, overwrite: true);
+                break;
+            case "userfs-delete":
+                bool replaced = File.ReadAllText(save) == "replacement" && !File.Exists(pending);
+                Console.WriteLine($"DN2CPP_EXPORT_USERFS_REPLACE restored={replaced}");
+                File.Delete(save);
+                File.WriteAllBytes(journal, Array.Empty<byte>());
+                break;
+            case "userfs-verify":
+                bool deleted = !File.Exists(save) && !File.Exists(pending);
+                bool truncated = File.ReadAllBytes(journal).Length == 0;
+                Console.WriteLine($"DN2CPP_EXPORT_USERFS_DELETE restored={deleted} truncated={truncated}");
+                GetTree().Quit();
+                return true;
+            default:
+                return false;
+        }
+        Console.WriteLine("DN2CPP_EXPORT_USERFS_WAIT " + save);
+        return true;
+    }
+
     // Exercises the MEMFS filesystem PAL end to end inside a Godot Web side module,
     // where an unlinked libc or SystemNative_* symbol would throw at first call.
     private static void ProbeFileSystem()
@@ -349,6 +398,15 @@ public partial class ExportProbe : Node
         Console.WriteLine($"DN2CPP_EXPORT_CLOCK ticks={ticks} elapsed={elapsed}");
 
         Console.WriteLine("DN2CPP_EXPORT_DONE");
+#if GODOT_WEB
+        if (_seedUserFile is not null)
+        {
+            // IDBFS compares mtimes. The replacement is written frames after the original.
+            File.WriteAllText(_seedUserFile + ".tmp", "replacement");
+            Console.WriteLine("DN2CPP_EXPORT_USERFS_WAIT " + _seedUserFile);
+            return;
+        }
+#endif
         GetTree().Quit();
     }
 

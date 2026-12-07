@@ -30,6 +30,11 @@ void dn2cpp_dotnetmodule_thread_guard();
 void dn2cpp_dm_set_managed_frame_callback(void (*callback)());
 void dn2cpp_dm_frame_callback();
 
+#ifdef __EMSCRIPTEN__
+using Dn2CppDmPtrcall = void (*)(void*, void*, const void**, void*);
+void dn2cpp_dm_set_web_fs_sync(Dn2CppDmPtrcall ptrcall, void* method, void* singleton);
+#endif
+
 // CSharpLanguage::finalize calls this on the main thread after scene teardown,
 // before releasing script bindings and rendering servers. Drain pending managed
 // finalizers before the tracker disposes StringName and other interop helpers.

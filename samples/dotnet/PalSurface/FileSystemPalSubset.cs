@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
 namespace FileSystemPalSubset;
@@ -14,6 +15,16 @@ namespace FileSystemPalSubset;
 // RunWasmSelfCheck exercises MEMFS-specific invariants directly on the wasm binary.
 internal static class Program
 {
+    [DllImport("__Internal", EntryPoint = "dn2cpp_wasm_watch_directory")]
+    private static extern void WatchDirectory(string path);
+
+    [DllImport("__Internal", EntryPoint = "dn2cpp_wasm_take_directory_changes")]
+    [return: MarshalAs(UnmanagedType.U1)]
+    private static extern bool TakeDirectoryChanges();
+
+    [DllImport("__Internal", EntryPoint = "rename")]
+    private static extern int HostRename(string source, string destination);
+
     private static string Rel(string root, string fullPath)
     {
         return Path.GetRelativePath(root, fullPath).Replace('\\', '/');
@@ -452,5 +463,53 @@ internal static class Program
         }
         Console.WriteLine($"cleaned={!Directory.Exists(root)}");
         Console.WriteLine("wasm filesystem self-check end");
+        CheckWatchedFiles();
+    }
+
+    private static void CheckWatchedFiles()
+    {
+        string root = Directory.CreateTempSubdirectory("dn2cpp-watch-").FullName;
+        try
+        {
+            string originalDir = Path.Combine(root, "saves");
+            string movedDir = Path.Combine(root, "archive");
+            Directory.CreateDirectory(originalDir);
+            string original = Path.Combine(originalDir, "entry");
+            string moved = Path.Combine(movedDir, "entry");
+            WatchDirectory(root);
+            File.Open(original, FileMode.OpenOrCreate, FileAccess.Read).Dispose();
+            bool created = TakeDirectoryChanges();
+            File.Open(original, FileMode.OpenOrCreate, FileAccess.Read).Dispose();
+            bool existingRead = TakeDirectoryChanges();
+            File.Open(original, FileMode.Append, FileAccess.Write).Dispose();
+            bool existingAppend = TakeDirectoryChanges();
+            Console.WriteLine($"watchedOpen=created:{created},existingRead:{existingRead},existingAppend:{existingAppend}");
+
+            DateTime before = DateTime.UnixEpoch.AddDays(1);
+            File.WriteAllText(original, "data");
+            File.SetLastWriteTimeUtc(original, before);
+            using (var stream = File.Open(original, FileMode.Open, FileAccess.Write))
+            {
+                // An embedder can rename the parent without going through System.IO.
+                if (HostRename(originalDir, movedDir) != 0)
+                    throw new IOException("host rename failed");
+                Directory.CreateDirectory(originalDir);
+                File.WriteAllText(original, "discard");
+                File.Delete(original);
+                File.WriteAllText(original, "keep");
+                File.SetLastWriteTimeUtc(original, before);
+                TakeDirectoryChanges();
+                stream.SetLength(0);
+            }
+            bool changed = TakeDirectoryChanges();
+            bool movedUpdated = File.ReadAllBytes(moved).Length == 0 && File.GetLastWriteTimeUtc(moved) > before;
+            bool replacementIntact = File.ReadAllText(original) == "keep" && File.GetLastWriteTimeUtc(original) == before;
+            Console.WriteLine($"watchedTruncate=changed:{changed},moved:{movedUpdated},replacement:{replacementIntact}");
+        }
+        finally
+        {
+            WatchDirectory("");
+            Directory.Delete(root, recursive: true);
+        }
     }
 }

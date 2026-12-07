@@ -5,10 +5,8 @@
 // uses, so each function forwards directly — but the *semantics* behind them
 // differ from a native host:
 //
-//   - File system: paths resolve in MEMFS, an in-memory FS private to the
-//     wasm instance. It starts (nearly) empty, is not shared with the host,
-//     and is discarded when the instance exits; persistence requires the
-//     embedder to mount/preload files.
+//   - File system: the default MEMFS is private to the wasm instance.
+//     The embedder can mount persistent storage in that filesystem.
 //   - Environment: a small synthetic block. A browser build sees only
 //     Emscripten's defaults — treat the environment as effectively empty,
 //     which is why DN2CPP_CPU_FEATURES_DEFAULT exists. The console executable
@@ -36,9 +34,11 @@ char* dn2cpp_pal_getcwd(char* buf, size_t size)
     return ::getcwd(buf, size);
 }
 
+extern "C" int32_t SystemNative_Unlink(const char* path);
+
 int dn2cpp_pal_unlink(const char* path)
 {
-    return ::unlink(path);
+    return SystemNative_Unlink(path);
 }
 
 int dn2cpp_pal_chdir(const char* path)

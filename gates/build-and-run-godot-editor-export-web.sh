@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Godot editor-export E2E gate, Web lane: the *forked editor* exports a C# game
 # with `dotnet/export_backend = dn2cpp` to WebAssembly, and the exported game
-# runs in a real browser.
+# runs in a real browser and restores System.IO saves from IndexedDB across reloads.
 #
 # Godot 4 does not support C# on the Web at all -- a mono-enabled editor refuses
 # every Web export outright. This gate is the proof that dn2cpp closes that hole,
@@ -808,20 +808,73 @@ function exportedConfig(html) {
     throw new Error('unterminated GODOT_CONFIG');
 }
 
+function idbResult(request) {
+    return new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+}
+
+// A normal engine exit performs its own final sync. Observe committed data
+// from a read-only connection, then reload the live game without asking it to quit.
+async function reloadAfterCommit(save, phase) {
+    const [current, pending, next] = {
+        seed: ['initial', 'replacement', 'replace'],
+        replace: ['replacement', undefined, 'delete'],
+        delete: [undefined, undefined, 'verify'],
+    }[phase];
+    const expectedJournal = phase === 'delete' ? '' : 'entry';
+    const open = indexedDB.open('/userfs');
+    open.onupgradeneeded = () => open.transaction.abort();
+    const db = await idbResult(open);
+    const contents = entry => entry && new TextDecoder().decode(entry.contents);
+    try {
+        const deadline = performance.now() + 30000;
+        do {
+            const store = db.transaction('FILE_DATA', 'readonly').objectStore('FILE_DATA');
+            const [savedFile, tempFile, journal] = await Promise.all([
+                idbResult(store.get(save)),
+                idbResult(store.get(save + '.tmp')),
+                idbResult(store.get(save + '.journal')),
+            ]);
+            if (contents(savedFile) === current && contents(tempFile) === pending
+                    && contents(journal) === expectedJournal) {
+                sessionStorage.setItem('userfs-phase', next);
+                location.reload();
+                return;
+            }
+            await new Promise(resolve => setTimeout(resolve, 100));
+        } while (performance.now() < deadline);
+        throw new Error('IndexedDB did not commit the ' + phase + ' operation for ' + save);
+    } finally {
+        db.close();
+    }
+}
+
+function harnessFailed(e) {
+    console.log('HARNESS_FAILED ' + (e && e.message ? e.message : e));
+    console.log('HARNESS_EXIT code=-1');
+}
+
 fetch('index.html').then(function (r) { return r.text(); }).then(function (html) {
     var cfg = exportedConfig(html);
     console.log('HARNESS_CONFIG gdextensionLibs=' + JSON.stringify(cfg.gdextensionLibs || []));
     cfg.canvas = document.getElementById('canvas');
-    cfg.args = ['--audio-driver', 'Dummy'];
-    cfg.onPrint = function () { console.log(Array.prototype.join.call(arguments, ' ')); };
+    const phase = sessionStorage.getItem('userfs-phase') || 'seed';
+    cfg.args = ['--audio-driver', 'Dummy', '--', 'userfs-' + phase];
+    cfg.onPrint = function (...args) {
+        const line = args.join(' ');
+        console.log(line);
+        const prefix = 'DN2CPP_EXPORT_USERFS_WAIT ';
+        if (line.startsWith(prefix)) {
+            reloadAfterCommit(line.slice(prefix.length), phase).catch(harnessFailed);
+        }
+    };
     cfg.onPrintError = function () { console.log('[stderr] ' + Array.prototype.join.call(arguments, ' ')); };
     cfg.onExit = function (code) { console.log('HARNESS_EXIT code=' + code); };
     var engine = new Engine(cfg);
     return engine.startGame().then(function () { console.log('HARNESS_START_OK'); });
-}).catch(function (e) {
-    console.log('HARNESS_FAILED ' + (e && e.message ? e.message : e));
-    console.log('HARNESS_EXIT code=-1');
-});
+}).catch(harnessFailed);
 </script>
 </body>
 </html>
@@ -883,6 +936,11 @@ else
         n="$(grep -c "$once" "$LOG" || true)"
         [ "$n" -eq 1 ] || { echo "FAIL: marker $once appeared $n times (expected exactly 1)" >&2; exit 1; }
     done
+    gate_output byte-witness "$LOG" --policy crlf \
+        "DN2CPP_EXPORT_USERFS_SEED restored=True" \
+        "DN2CPP_EXPORT_USERFS_REPLACE restored=True" \
+        "DN2CPP_EXPORT_USERFS_DELETE restored=True truncated=True" \
+        "HARNESS_EXIT code=0"
     # The C# side must have come up through the AOT drop-in, and nothing may have
     # trapped on the way. A wasm trap escaping into the page is not cosmetic: the
     # exported shell reports it to the player as a failure notice.
