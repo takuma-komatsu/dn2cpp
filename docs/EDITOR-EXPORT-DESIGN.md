@@ -1081,13 +1081,21 @@ condition so an unstamped or differently stamped zip is relinked.
   platform, surfacing as a catchable `HttpRequestException`, so one feature
   degrades instead of the export being unbuildable. The thread carve-out is hit
   first for an async send, so a Web build uses the synchronous `Send`.
-- **The filesystem is MEMFS, so files are ephemeral.** `Directory.*`,
-  `DirectoryInfo`, `File.*`, `FileInfo`, `FileStream`, `SafeFileHandle` and
-  `RandomAccess` all work, but what a page writes lives in that page's memory
-  and is gone when it unloads. Persistence on the Web is the engine's job
-  (`user://` through `FileAccess`), not `System.IO`'s.
-- **The `libSystem.Native` surface this target defines is hand-picked**, and the
-  omissions do not behave like the two above. Lowering a P/Invoke is
+- **Godot restores its user-data mount from IndexedDB before game startup.**
+  Use `OS.GetUserDataDir()` or `ProjectSettings.GlobalizePath("user://")`
+  for `System.IO` paths. The drop-in reports changes under `/userfs` through
+  `JavaScriptBridge.force_fs_sync`. Godot batches these with its own writes
+  and waits for an active sync before starting another. A file close or
+  `FileStream.Flush(true)` can return before the browser commits the data.
+  With browser storage disabled, the files last for the page session.
+  Emscripten's `IDBFS.reconcile` compares modification times at millisecond
+  precision. Replacing a stored file with another carrying the same modification
+  time can leave the old contents in IndexedDB after a sync. Changing only the
+  Unix mode, including toggling `FileAttributes.ReadOnly`, leaves that time
+  unchanged, so IDBFS can skip the update. During restore, IDBFS follows each
+  symlink to apply its metadata. A dangling link or one restored before its
+  target can cause the mount restore to fail.
+- **The Web target implements part of `libSystem.Native`.** Lowering a P/Invoke is
   target-neutral, so an omitted PAL symbol is still called; on a side module that
   is a wasm IMPORT rather than a link error, and it throws
   `TypeError: resolved is not a function` at the first call, naming a function

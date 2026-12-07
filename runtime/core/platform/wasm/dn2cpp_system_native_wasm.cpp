@@ -11,8 +11,7 @@
 // The complete MEMFS filesystem closure is shipped: FileStream, SafeFileHandle,
 // RandomAccess, File.*, FileInfo, Directory.*, DirectoryInfo, symlinks,
 // temp directories, metadata/timestamps, vectored I/O, region locking, and
-// special-folder lookup all run against Emscripten's in-memory MEMFS (ephemeral
-// per page lifetime).
+// special-folder lookup use Emscripten's virtual filesystem and its host mounts.
 //
 // Non-file entries present for their own reach paths:
 //   * GetCryptographicallySecureRandomBytes: called directly by the portable
@@ -34,6 +33,8 @@
 // than a link error and throws `TypeError: resolved is not a function` at its
 // first call. The wasm-console executable gate and Web export import-closure
 // check keep this file's definitions bound to every emitted caller.
+
+#include "dn2cpp_wasm_fs.h"
 
 #include <algorithm> // min
 #include <cerrno>    // EINTR, EINVAL, EIO, ENAMETOOLONG, ENOMEM, ENOSYS, ENOTSUP, EWOULDBLOCK
@@ -301,6 +302,124 @@ bool dn2cpp_pal_is_descendant(const std::string& path, const std::string& parent
         && (parent == "/" || path[parent.size()] == '/');
 }
 
+std::string s_watched_directory;
+bool s_directory_changed = false;
+
+bool dn2cpp_pal_names_inode(const std::string& path, const struct stat& fdStat)
+{
+    struct stat st;
+    return ::lstat(path.c_str(), &st) == 0 && st.st_dev == fdStat.st_dev && st.st_ino == fdStat.st_ino;
+}
+
+bool dn2cpp_pal_refresh_fd_path(std::string& path, const struct stat& fdStat)
+{
+    if (dn2cpp_pal_names_inode(path, fdStat))
+        return true;
+    if (s_watched_directory.empty())
+        return false;
+
+    // An embedder's rename bypasses our fd table. MEMFS also keeps the old name
+    // in /proc/self/fd. Search the watched tree only when that name is stale.
+    std::vector<std::string> directories{ s_watched_directory };
+    while (!directories.empty())
+    {
+        std::string parent = std::move(directories.back());
+        directories.pop_back();
+        DIR* dir = ::opendir(parent.c_str());
+        if (dir == nullptr)
+            continue;
+        if (parent.back() != '/')
+            parent.push_back('/');
+        while (struct dirent* entry = ::readdir(dir))
+        {
+            if (std::strcmp(entry->d_name, ".") == 0 || std::strcmp(entry->d_name, "..") == 0)
+                continue;
+            if (entry->d_ino == fdStat.st_ino)
+            {
+                std::string candidate = parent + entry->d_name;
+                if (dn2cpp_pal_names_inode(candidate, fdStat))
+                {
+                    path = std::move(candidate);
+                    ::closedir(dir);
+                    return true;
+                }
+            }
+            if (entry->d_type == DT_DIR)
+                directories.push_back(parent + entry->d_name);
+        }
+        ::closedir(dir);
+    }
+    return false;
+}
+
+void dn2cpp_pal_changed_canonical(const std::string& path, bool truncated = false)
+{
+    if ((s_directory_changed && !truncated) || s_watched_directory.empty())
+        return;
+    if (path != s_watched_directory && !dn2cpp_pal_is_descendant(path, s_watched_directory))
+        return;
+    s_directory_changed = true;
+    if (truncated)
+    {
+        // MEMFS changes the length without updating mtime. IDBFS compares mtimes
+        // to decide which contents to store.
+        const struct timespec times[] = { { 0, UTIME_OMIT }, { 0, UTIME_NOW } };
+        ::utimensat(AT_FDCWD, path.c_str(), times, AT_SYMLINK_NOFOLLOW);
+    }
+}
+
+void dn2cpp_pal_changed_path(const char* path, bool followLeaf)
+{
+    if (s_directory_changed || s_watched_directory.empty())
+        return;
+    int savedErrno = errno;
+    std::string canonical;
+    if (followLeaf ? dn2cpp_pal_canonical_existing(path, canonical) : dn2cpp_pal_canonical_entry(path, canonical))
+        dn2cpp_pal_changed_canonical(canonical);
+    errno = savedErrno;
+}
+
+bool dn2cpp_pal_fd_path(int fd, const struct stat& fdStat, std::string& path)
+{
+    for (auto& entry : dn2cpp_pal_open_fds())
+    {
+        if (entry.fd == fd && entry.dev == fdStat.st_dev && entry.ino == fdStat.st_ino)
+        {
+            if (entry.unlinked || !dn2cpp_pal_refresh_fd_path(entry.absPath, fdStat))
+                return false;
+            path = entry.absPath;
+            return true;
+        }
+    }
+    // stdio and externally supplied SafeFileHandles bypass SystemNative_Open.
+    if (s_watched_directory.empty())
+        return false;
+    char descriptor[40];
+    std::snprintf(descriptor, sizeof(descriptor), "/proc/self/fd/%d", fd);
+    if (dn2cpp_pal_readlink_full(descriptor, path) != 0)
+        path.clear();
+    return dn2cpp_pal_refresh_fd_path(path, fdStat);
+}
+
+void dn2cpp_pal_changed_fd(int fd, bool truncated = false)
+{
+    if ((s_directory_changed && !truncated) || s_watched_directory.empty())
+        return;
+    int savedErrno = errno;
+    struct stat fdStat;
+    std::string path;
+    if (::fstat(fd, &fdStat) == 0 && (S_ISREG(fdStat.st_mode) || S_ISDIR(fdStat.st_mode))
+        && dn2cpp_pal_fd_path(fd, fdStat, path))
+        dn2cpp_pal_changed_canonical(path, truncated);
+    errno = savedErrno;
+}
+
+void dn2cpp_pal_file_written(int fd)
+{
+    dn2cpp_pal_invalidate_mtime_overlay_for_fd(fd);
+    dn2cpp_pal_changed_fd(fd);
+}
+
 void dn2cpp_pal_forget_open_fd(int fd, bool retireUnlinkedOverlay)
 {
     auto& fds = dn2cpp_pal_open_fds();
@@ -352,7 +471,7 @@ void dn2cpp_pal_forget_open_fd(int fd, bool retireUnlinkedOverlay)
     }
 }
 
-void dn2cpp_pal_track_open_fd(int fd, const char* path)
+void dn2cpp_pal_track_open_fd(int fd, const char* path, bool created, bool truncated)
 {
     dn2cpp_pal_forget_open_fd(fd, false);
     struct stat st;
@@ -361,6 +480,8 @@ void dn2cpp_pal_track_open_fd(int fd, const char* path)
     std::string absPath;
     if (!dn2cpp_pal_canonical_existing(path, absPath))
         return;
+    if (created || (truncated && S_ISREG(st.st_mode)))
+        dn2cpp_pal_changed_canonical(absPath, truncated);
     dn2cpp_pal_open_fds().push_back(Dn2CppPalOpenFd{ fd, st.st_dev, st.st_ino, std::move(absPath), false });
 }
 
@@ -380,6 +501,24 @@ struct Dn2CppWasmDir
 };
 
 } // namespace
+
+void dn2cpp_wasm_watch_directory(const char* path)
+{
+    s_watched_directory = path;
+    s_directory_changed = false;
+}
+
+bool dn2cpp_wasm_take_directory_changes()
+{
+    bool changed = s_directory_changed;
+    s_directory_changed = false;
+    return changed;
+}
+
+void dn2cpp_wasm_file_truncated(int fd)
+{
+    dn2cpp_pal_changed_fd(fd, true);
+}
 
 extern "C" {
 
@@ -487,7 +626,7 @@ int32_t SystemNative_Write(intptr_t fd, const void* buffer, int32_t bufferSize)
     {
     }
     if (n > 0)
-        dn2cpp_pal_invalidate_mtime_overlay_for_fd((int)fd);
+        dn2cpp_pal_file_written((int)fd);
     return (int32_t)n;
 }
 
@@ -754,6 +893,16 @@ intptr_t SystemNative_Open(const char* path, int32_t flags, int32_t mode)
     if (flags & 0x200) f |= O_NOFOLLOW;
     if ((flags & 0x60) == 0x60) f |= O_NOFOLLOW; // O_CREAT | O_EXCL must not follow a dangling symlink
     if (flags & 0x1000) f |= O_DIRECTORY;
+    bool created = (f & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL);
+    if ((f & (O_CREAT | O_EXCL | O_TRUNC)) == O_CREAT && !s_watched_directory.empty() && !s_directory_changed)
+    {
+        // OpenOrCreate and Append also request O_CREAT on existing files.
+        // The page is single-threaded across this lookup and open.
+        int savedErrno = errno;
+        struct stat st;
+        created = ::stat(path, &st) < 0 && errno == ENOENT;
+        errno = savedErrno;
+    }
     int fd;
     while ((fd = ::open(path, f, (mode_t)mode)) < 0 && errno == EINTR)
     {
@@ -761,7 +910,7 @@ intptr_t SystemNative_Open(const char* path, int32_t flags, int32_t mode)
     if (fd >= 0)
     {
         int savedErrno = errno;
-        dn2cpp_pal_track_open_fd(fd, path);
+        dn2cpp_pal_track_open_fd(fd, path, created, (f & O_TRUNC) != 0);
         errno = savedErrno;
     }
     return fd;
@@ -804,7 +953,7 @@ intptr_t SystemNative_MksTemps(char* pathTemplate, int32_t suffixLength)
     if (descriptor >= 0)
     {
         int savedErrno = errno;
-        dn2cpp_pal_track_open_fd(descriptor, pathTemplate);
+        dn2cpp_pal_track_open_fd(descriptor, pathTemplate, true, false);
         errno = savedErrno;
     }
     return descriptor;
@@ -841,7 +990,7 @@ int32_t SystemNative_PWrite(intptr_t fd, const void* buffer, int32_t bufferSize,
     {
     }
     if (n > 0)
-        dn2cpp_pal_invalidate_mtime_overlay_for_fd((int)fd);
+        dn2cpp_pal_file_written((int)fd);
     return (int32_t)n;
 }
 
@@ -899,7 +1048,10 @@ int32_t SystemNative_FTruncate(intptr_t fd, int64_t length)
         }
     }
     if (r == 0)
+    {
         dn2cpp_pal_invalidate_mtime_overlay_for_fd((int)fd);
+        dn2cpp_wasm_file_truncated((int)fd);
+    }
     return r;
 }
 
@@ -1143,14 +1295,17 @@ int32_t SystemNative_Unlink(const char* path)
     if (r == 0)
     {
         int savedErrno = errno;
+        if (hasTargetCanon)
+            dn2cpp_pal_changed_canonical(targetCanon);
         auto& fds = dn2cpp_pal_open_fds();
         for (auto& entry : fds)
         {
-            if ((hasTargetSt && entry.dev == targetSt.st_dev && entry.ino == targetSt.st_ino)
-                || (hasTargetCanon && entry.absPath == targetCanon))
-            {
+            // The embedder can reuse a tracked name after moving its inode.
+            bool isTarget = hasTargetSt
+                ? entry.dev == targetSt.st_dev && entry.ino == targetSt.st_ino
+                : hasTargetCanon && entry.absPath == targetCanon;
+            if (isTarget)
                 entry.unlinked = true;
-            }
         }
         errno = savedErrno;
     }
@@ -1243,6 +1398,8 @@ int32_t SystemNative_Rename(const char* oldPath, const char* newPath)
         }
         if (haveEntryPaths && oldCanon != newCanon)
         {
+            dn2cpp_pal_changed_canonical(oldCanon);
+            dn2cpp_pal_changed_canonical(newCanon);
             for (auto& entry : fds)
             {
                 if (entry.unlinked)
@@ -1274,6 +1431,8 @@ int32_t SystemNative_Link(const char* source, const char* linkTarget)
     while ((r = ::link(source, linkTarget)) < 0 && errno == EINTR)
     {
     }
+    if (r == 0)
+        dn2cpp_pal_changed_path(linkTarget, false);
     return r;
 }
 
@@ -1285,6 +1444,8 @@ int32_t SystemNative_SymLink(const char* target, const char* linkPath)
     while ((r = ::symlink(target, linkPath)) < 0 && errno == EINTR)
     {
     }
+    if (r == 0)
+        dn2cpp_pal_changed_path(linkPath, false);
     return r;
 }
 
@@ -1334,6 +1495,7 @@ int32_t SystemNative_UTimensat(const char* path, Dn2CppPalTimeSpec* times)
     if (result == 0)
     {
         int savedErrno = errno;
+        dn2cpp_pal_changed_path(path, false);
         struct stat st;
         if (path != nullptr && ::lstat(path, &st) == 0)
             dn2cpp_pal_erase_time_overlay(st.st_dev, st.st_ino);
@@ -1344,8 +1506,8 @@ int32_t SystemNative_UTimensat(const char* path, Dn2CppPalTimeSpec* times)
 
 // Emscripten's ::futimens resolves stream.path (cached at open time), so calling it
 // after a rename or unlink would touch an unrelated replacement file or fail ENOENT.
-// Route live tracked handles through their verified current path via ::utimensat, and
-// fall back to an in-process per-inode timestamp overlay for unlinked/untracked fds.
+// Route handles with a verified path through ::utimensat. Other descriptors
+// keep an in-process per-inode timestamp overlay.
 int32_t SystemNative_FUTimens(intptr_t fd, Dn2CppPalTimeSpec* times)
 {
     struct stat fdSt;
@@ -1370,30 +1532,20 @@ int32_t SystemNative_FUTimens(intptr_t fd, Dn2CppPalTimeSpec* times)
         updatedTimes[1].tv_nsec = static_cast<long>(times[1].tv_nsec);
     }
 
-    auto& fds = dn2cpp_pal_open_fds();
-    for (auto& entry : fds)
+    std::string path;
+    if (dn2cpp_pal_fd_path((int)fd, fdSt, path))
     {
-        if (entry.fd == (int)fd && entry.dev == fdSt.st_dev && entry.ino == fdSt.st_ino && !entry.unlinked)
+        int32_t res;
+        while ((res = ::utimensat(AT_FDCWD, path.c_str(), times == nullptr ? nullptr : updatedTimes,
+                                  AT_SYMLINK_NOFOLLOW)) < 0 && errno == EINTR)
         {
-            struct stat pathSt;
-            if (::lstat(entry.absPath.c_str(), &pathSt) == 0
-                && pathSt.st_dev == fdSt.st_dev
-                && pathSt.st_ino == fdSt.st_ino)
-            {
-                int32_t res;
-                while ((res = ::utimensat(AT_FDCWD, entry.absPath.c_str(),
-                                          times == nullptr ? nullptr : updatedTimes,
-                                          AT_SYMLINK_NOFOLLOW)) < 0
-                       && errno == EINTR)
-                {
-                }
-                if (res == 0)
-                    dn2cpp_pal_erase_time_overlay(fdSt.st_dev, fdSt.st_ino);
-                return res;
-            }
-            entry.unlinked = true;
-            break;
         }
+        if (res == 0)
+        {
+            dn2cpp_pal_changed_canonical(path);
+            dn2cpp_pal_erase_time_overlay(fdSt.st_dev, fdSt.st_ino);
+        }
+        return res;
     }
 
     Dn2CppPalTimeSpec nowSpec = {};
@@ -1522,6 +1674,7 @@ int32_t SystemNative_CopyFile(intptr_t sourceFd, intptr_t destinationFd, int64_t
                 errno = saved;
                 return -1;
             }
+            dn2cpp_pal_changed_fd(outFd);
             off += (size_t)written;
         }
     }
@@ -1631,6 +1784,8 @@ int32_t SystemNative_MkDir(const char* path, int32_t mode)
     while ((result = ::mkdir(path, (mode_t)mode)) < 0 && errno == EINTR)
     {
     }
+    if (result == 0)
+        dn2cpp_pal_changed_path(path, false);
     return result;
 }
 
@@ -1640,6 +1795,8 @@ int32_t SystemNative_RmDir(const char* path)
     while ((result = ::rmdir(path)) < 0 && errno == EINTR)
     {
     }
+    if (result == 0)
+        dn2cpp_pal_changed_path(path, false);
     return result;
 }
 
@@ -1647,7 +1804,10 @@ char* SystemNative_MkdTemp(char* pathTemplate)
 {
     if (dn2cpp_pal_check_name_max(pathTemplate) < 0)
         return nullptr;
-    return ::mkdtemp(pathTemplate);
+    char* directory = ::mkdtemp(pathTemplate);
+    if (directory != nullptr)
+        dn2cpp_pal_changed_path(directory, false);
+    return directory;
 }
 
 int32_t SystemNative_ChMod(const char* path, int32_t mode)
@@ -1656,6 +1816,8 @@ int32_t SystemNative_ChMod(const char* path, int32_t mode)
     while ((result = ::chmod(path, (mode_t)mode)) < 0 && errno == EINTR)
     {
     }
+    if (result == 0)
+        dn2cpp_pal_changed_path(path, true);
     return result;
 }
 
@@ -1665,6 +1827,8 @@ int32_t SystemNative_FChMod(intptr_t fd, int32_t mode)
     while ((result = ::fchmod((int)fd, (mode_t)mode)) < 0 && errno == EINTR)
     {
     }
+    if (result == 0)
+        dn2cpp_pal_changed_fd((int)fd);
     return result;
 }
 
@@ -1826,7 +1990,7 @@ int64_t SystemNative_PWriteV(intptr_t fd, void* vectors, int32_t vectorCount, in
         {
             if (total > 0)
             {
-                dn2cpp_pal_invalidate_mtime_overlay_for_fd((int)fd);
+                dn2cpp_pal_file_written((int)fd);
                 return total;
             }
             return (int64_t)n;
@@ -1836,7 +2000,7 @@ int64_t SystemNative_PWriteV(intptr_t fd, void* vectors, int32_t vectorCount, in
             break;
     }
     if (total > 0)
-        dn2cpp_pal_invalidate_mtime_overlay_for_fd((int)fd);
+        dn2cpp_pal_file_written((int)fd);
     return total;
 }
 
@@ -1886,7 +2050,7 @@ int64_t SystemNative_WriteV(intptr_t fd, void* vectors, int32_t vectorCount)
         {
         }
         if (n > 0)
-            dn2cpp_pal_invalidate_mtime_overlay_for_fd((int)fd);
+            dn2cpp_pal_file_written((int)fd);
         return (int64_t)n;
     }
     while ((n = ::writev((int)fd, static_cast<struct iovec*>(vectors), allowed)) < 0
@@ -1894,7 +2058,7 @@ int64_t SystemNative_WriteV(intptr_t fd, void* vectors, int32_t vectorCount)
     {
     }
     if (n > 0)
-        dn2cpp_pal_invalidate_mtime_overlay_for_fd((int)fd);
+        dn2cpp_pal_file_written((int)fd);
     return (int64_t)n;
 }
 

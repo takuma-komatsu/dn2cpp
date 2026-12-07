@@ -11,6 +11,9 @@
 
 #include "dn2cpp_core.h"
 #include "platform/dn2cpp_pal.h" // getcwd/unlink/chdir/stat-kind/getenv via the PAL seam
+#ifdef __EMSCRIPTEN__
+#include "platform/wasm/dn2cpp_wasm_fs.h"
+#endif
 #ifdef DN2CPP_POSIX_FILE_WRITE
 #include "platform/posix/dn2cpp_file_write_posix.h"
 #endif
@@ -505,7 +508,13 @@ static FILE* dn2cpp_file_fopen(Dn2CppString* path, bool write)
     return ::_wfopen(wide.data(), write ? L"wb" : L"rb");
 #else
     std::string utf8 = dn2cpp_path_to_utf8(path, "path");
-    return std::fopen(utf8.c_str(), write ? "wb" : "rb");
+    FILE* fp = std::fopen(utf8.c_str(), write ? "wb" : "rb");
+#ifdef __EMSCRIPTEN__
+    // "wb" has already created or truncated the file, even for an empty write.
+    if (fp != nullptr && write)
+        dn2cpp_wasm_file_truncated(::fileno(fp));
+#endif
+    return fp;
 #endif
 }
 

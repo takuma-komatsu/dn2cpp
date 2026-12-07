@@ -183,13 +183,19 @@ user identity, and the low-level monitor.
   converters — ride in behind any of the others and behind every PAL failure the
   BCL turns into an exception, with `SystemNative_StrErrorR` formatting it.
 
-  The **filesystem closure** runs against Emscripten's MEMFS: `Directory.*`,
+  The **filesystem closure** uses Emscripten's virtual filesystem. `Directory.*`,
   `DirectoryInfo`, `File.*`, `FileInfo`, `FileStream`, `SafeFileHandle`, and
-  `RandomAccess` all work — including directory creation/deletion/enumeration,
+  `RandomAccess` support directory creation/deletion/enumeration,
   metadata and timestamps, copy/rename/symlinks, vectored I/O, temp
-  files/directories, and special-folder lookup — and the files are ephemeral
-  (they live in the page's memory and are gone when it unloads). In-process
-  per-inode advisory locking (`SystemNative_FLock` and
+  files/directories, and special-folder lookup. The default MEMFS lasts for the
+  instance's lifetime. The Godot Web host watches its persistent mount for
+  `System.IO` changes and schedules the engine's IndexedDB sync. IDBFS compares
+  modification times, so it can skip permission-only changes to the Unix mode
+  or `FileAttributes.ReadOnly`. On reload, IDBFS follows symlinks to apply
+  metadata. A dangling link or one whose target is restored later can interrupt
+  restoration of the mount.
+
+  In-process per-inode advisory locking (`SystemNative_FLock` and
   `SystemNative_FileSystemSupportsLocking`) enforces `FileShare` and prevents
   self-truncating `File.Copy`. Hard links are not supported by MEMFS:
   `File.CreateHardLink` propagates MEMFS's `EMLINK`, while `SystemNative_Link`

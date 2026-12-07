@@ -203,8 +203,10 @@ export, `res://` may live in the PCK and is not an OS path.
 
 ### Web exports
 
-Read `docs/EDITOR-EXPORT-DESIGN.md` and `docs/PORTING.md`. Web is threadless,
-uses ephemeral MEMFS, and has no HTTP transport. Add missing `SystemNative_*`
+Read `docs/EDITOR-EXPORT-DESIGN.md` and `docs/PORTING.md`. Web is threadless
+and has no HTTP transport. MEMFS is temporary. In a Godot Web export,
+`System.IO` changes under the globalized `user://` directory use the engine's
+IndexedDB sync when browser storage is available. Add missing `SystemNative_*`
 symbols under `runtime/core/platform/wasm/` and prove them with the wasm-console
 gate. Publish with the host RID, use `SIDE_MODULE=2`, and keep non-exported
 symbols hidden.
