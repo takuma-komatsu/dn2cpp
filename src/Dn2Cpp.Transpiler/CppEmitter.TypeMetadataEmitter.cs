@@ -2068,13 +2068,11 @@ internal sealed partial class CppEmitter
             // method/ctor/param/property tables + attribute factories + invoker thunks, and
             // finally its ti_/ty_ definitions — renders into one scratch block appended
             // whole, so it overflows into metadata-only chunk TUs and is never split across
-            // a chunk boundary. Every file-local symbol a block references is defined inside
-            // that block; cross-class references resolve through the header externs. Two
-            // dedup scopes:
+            // a chunk boundary. File-local references resolve in the same translation
+            // unit; cross-TU references use the header externs. Two dedup scopes:
             //
-            // - PER-CHUNK: the invoker-thunk set and the slotmiss_/invmiss_ stub maps. They
-            //   name functions, whose duplicate `static` definitions across TUs are legal
-            //   and deterministic, so each chunk simply (re)defines what it references.
+            // - PER-CHUNK: static invoker thunks, slotmiss_/invmiss_ stubs, and
+            //   immutable constraint recipes. Each chunk must define its own references.
             //   Reset BEFORE rendering whenever the upcoming append opens a fresh chunk —
             //   sound because MetadataWillRoll ignores the incoming block's size, so the
             //   verdict cannot change between this check and the append.
@@ -2115,6 +2113,7 @@ internal sealed partial class CppEmitter
                     _invokerThunks.Clear();
                     _slotStubs.Clear();
                     _invokerMissStubs.Clear();
+                    _chunkConstraintRecipes.Clear();
                 }
                 _sb = block;
                 _e.BeginMetadataBlock(_c.UsesNativeReflectionMetadata(cls));
@@ -4636,7 +4635,7 @@ internal sealed partial class CppEmitter
                 {
                     var parameter = reader.GetGenericParameter(handle);
                     var constraints = ConstraintTypes(m.Module, handle);
-                    string vector = RenderConstraintVector(constraints);
+                    string vector = RenderConstraintVector(constraints, ConstraintRecipeUse.MethodParameter);
                     entries[parameter.Index] = "{ \"" + CLiteral(reader.GetString(parameter.Name))
                         + "\", " + (int)parameter.Attributes + ", " + vector + ", " + constraints.Length + " }";
                 }

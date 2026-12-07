@@ -2455,9 +2455,12 @@ retain accessor bodies. Preservation retains all
 accessor roles through both attributes and link descriptors.
 
 Generic parameter constraints use immutable cold recipes on method descriptors
-and type reflection rows. Formal method parameters are interned by the typical
-MethodDef, and formal type parameters by the generic definition. `DeclaringMethod`
-returns that typical definition through the shared method-handle interner,
+and type reflection rows. Within a generated translation unit, identical
+signature nodes and ordered vectors share storage within their use. Recipes carry
+no resolved generic context; each consumer still supplies its own arguments.
+Formal method parameters are interned by the typical MethodDef, and formal type
+parameters by the generic definition. `DeclaringMethod` returns that typical
+definition through the shared method-handle interner,
 independent of closed or inherited lookup contexts and constraint availability.
 Type formals return null; nonparameters refuse the query. Recursive
 initialization publishes identity and immutable parameter contexts under a cold

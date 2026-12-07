@@ -63,7 +63,8 @@ internal sealed partial class CppEmitter
                 string name = reader.GetString(definition.Name);
                 string[] typeNames = cls.Context.TypeArgs.Select(type => _e.ReflectionSignatureType(type)).ToArray();
                 rows.Add(EventRow(cls.Module, handle, _e.TypeInfoRef(cls, "event row's declaring type"),
-                    "nullptr", RenderConstraintSignature(handler), SymbolicDisplay(handler, typeNames, Array.Empty<string>()) + " " + name,
+                    "nullptr", RenderConstraintSignature(handler, ConstraintRecipeUse.EventHandler),
+                    SymbolicDisplay(handler, typeNames, Array.Empty<string>()) + " " + name,
                     cls.CppName + "_event_" + rows.Count, addresses, _c.KeepsTypeAttributeMetadata(cls)));
             }
             if (rows.Count == 0)
@@ -84,7 +85,8 @@ internal sealed partial class CppEmitter
                 var item = module.Reader.GetEventDefinition(handle);
                 var handler = provider.Decode(module, item.Type);
                 string name = module.Reader.GetString(item.Name);
-                rows.Add(EventRow(module, handle, declaring, "&dn2cpp_object_type", RenderConstraintSignature(handler),
+                rows.Add(EventRow(module, handle, declaring, "&dn2cpp_object_type",
+                    RenderConstraintSignature(handler, ConstraintRecipeUse.EventHandler),
                     SymbolicDisplay(handler, typeNames, Array.Empty<string>()) + " " + name,
                     "definition_" + stem + "_event_" + rows.Count, methods, attributes));
             }
