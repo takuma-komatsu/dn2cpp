@@ -1513,9 +1513,9 @@ printf '%s\n' "$size_summary"
 # 6. Install into an editor GodotSharp/Dn2Cpp dir (when requested).
 if [ -n "$INSTALL_INTO" ]; then
     mkdir -p "$INSTALL_INTO"
-    # This is an overlay install. A former inventory must not describe a
-    # custom cross framework (or an absent flavour) that has none of its own.
-    for rel in ref/dn2cpp-bcl-v1.tsv ref-posix/dn2cpp-bcl-v1.tsv; do
+    # An old inventory or runtime source stamp must not validate files the
+    # new bundle does not describe.
+    for rel in ref/dn2cpp-bcl-v1.tsv ref-posix/dn2cpp-bcl-v1.tsv runtime/dn2cpp-source-stamp.txt; do
         [ -f "$LAYOUT/$rel" ] || rm -f "$INSTALL_INTO/$rel"
     done
     cp -R "$LAYOUT/." "$INSTALL_INTO/"
