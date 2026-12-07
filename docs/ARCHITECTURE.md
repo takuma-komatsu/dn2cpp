@@ -54,8 +54,9 @@ input .NET assembly (+ reference assemblies via -r)
 Data chunks hold array and assembly metadata, shared reflection strings, managed
 string literals, the virtual method index, the type name registry, static fields,
 generic context tables, and RVA blobs. The string initializer shares a translation
-unit with its UTF-16 backing arrays. The type name registry shares one with its
-private forwarder table when present.
+unit with its UTF-16 backing arrays. The type name registry stores byte offsets
+into the image's name pool, or indices into a private table for literal keys.
+That table and the optional forwarder table share the registry's translation unit.
 
 For C++ emission, including a hot-update base, `TranspileDriver` requires
 `AssemblyLoadSet.CoreLibPath` after reference resolution and before ILDiet or

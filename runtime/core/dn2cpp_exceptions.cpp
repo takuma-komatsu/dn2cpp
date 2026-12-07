@@ -1337,7 +1337,7 @@ static std::vector<Dn2CppExcFrameEntry>& dn2cpp_exc_fn_index()
                 if (table[i]->fnPtr != nullptr)
                     rows.push_back({ reinterpret_cast<uintptr_t>(table[i]->fnPtr), table[i], false });
         };
-        for (int32_t k = 0; k < dn2cpp_type_registry_count; k++)
+        for (int32_t k = 0; k < dn2cpp_type_registry_info.count; k++)
         {
             const Dn2CppTypeInfo* ti = dn2cpp_type_registry[k].type;
             add(ti->reflection().methods, ti->reflection().methodCount);

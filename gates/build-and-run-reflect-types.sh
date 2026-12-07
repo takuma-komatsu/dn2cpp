@@ -353,7 +353,7 @@ gate_string_clone_prefix_asserts() {
     gate_output select "$EXPFILE" "$out/string-clone-expected.stdout" --before '== safe string memberwise copies ==' --policy crlf
     gate_output compare "$out/string-clone-prefix.stdout" "$out/string-clone-expected.stdout" --policy crlf
 }
-# Check the actual registry keys, whether emitted inline or borrowed from the
+# Check the actual registry keys, whether stored as literals or borrowed from the
 # name pool. Offset decoding is in bytes, not source characters.
 gate_type_registry_names() {
     gate_python - "$@" <<'PYREGISTRY'
@@ -365,14 +365,18 @@ from pathlib import Path
 out = Path(sys.argv[1])
 pool = bytearray()
 registry = None
+literals = []
 count = None
 for path in out.glob("generated*.cpp"):
     with path.open(encoding="utf-8") as cpp:
         for line in cpp:
             if line.startswith("const Dn2CppTypeRegEntry dn2cpp_type_registry[] ="):
                 registry = line
-            elif line.startswith("const int32_t dn2cpp_type_registry_count ="):
-                count = int(line.partition("=")[2].strip().rstrip(";"))
+            elif line.startswith("static const char* const dn2cpp_type_name_literals[] ="):
+                literals = [ast.literal_eval("b" + expr).split(b"\0", 1)[0]
+                            for expr in re.findall(r'"(?:[^"\\]|\\.)*"', line)]
+            elif line.startswith("const Dn2CppTypeRegistryInfo dn2cpp_type_registry_info ="):
+                count = int(line.partition("{")[2].partition(",")[0])
             elif line.startswith("extern const char md_name_pool[] ="):
                 for root in cpp:
                     if root.strip() == ";":
@@ -383,15 +387,15 @@ if registry is None:
     raise SystemExit("FAIL: type name registry missing")
 aliases = dict(re.findall(r"(md_name_\d+) = md_name_pool \+ (\d+);",
                           (out / "generated.h").read_text(encoding="utf-8")))
-rows = re.findall(r'\{ (md_name_\d+|"(?:[^"\\]|\\.)*"), ', registry)
+rows = re.findall(r'\{ (md_name_\d+ - md_name_pool|~\d+), ', registry)
 if len(rows) != count:
     raise SystemExit("FAIL: could not read every type name registry key")
 keys = set()
 for expr in rows:
-    if expr.startswith('"'):
-        keys.add(ast.literal_eval("b" + expr).split(b"\0", 1)[0])
+    if expr.startswith("~"):
+        keys.add(literals[int(expr[1:])])
     else:
-        start = int(aliases[expr])
+        start = int(aliases[expr.partition(" ")[0]])
         keys.add(bytes(pool[start:pool.index(0, start)]))
 for wanted in sys.argv[2:]:
     missing = wanted.startswith("!")
