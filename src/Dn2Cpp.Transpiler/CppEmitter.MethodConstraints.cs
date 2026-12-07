@@ -166,8 +166,8 @@ internal sealed partial class CppEmitter
                 if (declaration.Base is not null || declaration.Interfaces.Length != 0)
                 {
                     symbol = "method_constraint_type_" + sets.Count;
-                    string baseType = declaration.Base is { } b ? RenderConstraintSignature(b) : "nullptr";
-                    string interfaces = RenderConstraintVector(declaration.Interfaces);
+                    string baseType = declaration.Base is { } b ? RenderConstraintSignature(b, ConstraintRecipeUse.Ancestry) : "nullptr";
+                    string interfaces = RenderConstraintVector(declaration.Interfaces, ConstraintRecipeUse.Ancestry);
                     _sb.AppendLine($"static const Dn2CppGenericTypeMetadata {symbol} = {{ nullptr, 0, {baseType}, {interfaces}, {declaration.Interfaces.Length}, false, {(declaration.Constructor ? "true" : "false")} }};");
                 }
                 else if (!hasConstructorOnly)

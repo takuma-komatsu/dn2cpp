@@ -170,36 +170,57 @@ internal sealed partial class CppEmitter
             NoteGenericDefinitionMemberTypes();
         }
 
-        private string RenderConstraintSignature(ConstraintSignature signature)
+        private enum ConstraintRecipeUse { TypeParameter, MethodParameter, Ancestry, MethodSignature, FieldType, EventHandler }
+        private enum ConstraintRecipeForm { Node, Children, Vector }
+
+        private readonly Dictionary<(ConstraintRecipeUse, ConstraintRecipeForm, string), string> _primaryConstraintRecipes = new();
+        private readonly Dictionary<(ConstraintRecipeUse, ConstraintRecipeForm, string), string> _chunkConstraintRecipes = new();
+
+        private string InternConstraintRecipe(ConstraintRecipeUse use, ConstraintRecipeForm form, string initializer)
         {
-            var children = signature.Children.Select(RenderConstraintSignature).Select(s => "*" + s).ToArray();
-            string symbol = "constraint_sig_" + _constraintSequence++;
-            string childExpr = "nullptr";
-            if (children.Length > 0)
-            {
-                childExpr = symbol + "_children";
-                _sb.AppendLine($"static const Dn2CppBindingSignature {childExpr}[] = {{ {string.Join(", ", children)} }};");
-            }
+            // In single-TU mode the class scratch block is appended to Data too.
+            var pool = _o.SplitData && _sb != _o.Data ? _chunkConstraintRecipes : _primaryConstraintRecipes;
+            var key = (use, form, initializer);
+            if (pool.TryGetValue(key, out var reference))
+                return reference;
+
+            bool array = form != ConstraintRecipeForm.Node;
+            string symbol = (array ? "constraint_vec_" : "constraint_sig_") + _constraintSequence++;
+            _sb.AppendLine($"static const Dn2CppBindingSignature {symbol}{(array ? "[]" : "")} = {initializer};");
+            reference = array ? symbol : "&" + symbol;
+            pool.Add(key, reference);
+            return reference;
+        }
+
+        private string ConstraintInitializer(ConstraintSignature signature, ConstraintRecipeUse use)
+        {
+            // The rendered type symbol retains defining-assembly identity. Formal
+            // slots stay symbolic: the consumer, not this immutable recipe, supplies
+            // the type and method arguments.
+            string children = RenderConstraintVector(signature.Children, use, ConstraintRecipeForm.Children);
             string type = signature.Kind != 4 && signature.Primitive is { Kind: TypeKind.Primitive or TypeKind.Class } leaf
                 ? MethodCompiler.TypeInfoExprOf(_e.ReflectionIdentityType(leaf)) ?? "nullptr" : "nullptr";
             if (signature.Primitive is { } definitionType && _c.OpenGenericDefinitionKey(definitionType) is { } key)
                 type = "&gendef_" + CppNaming.GenericDefinitionStem(key);
             string name = signature.Name is { } n ? "\"" + CLiteral(n) + "\"" : "nullptr";
-            _sb.AppendLine($"static const Dn2CppBindingSignature {symbol} = {{ {signature.Kind}, {type}, {signature.Value}, {childExpr}, {children.Length}, {name} }};");
-            return "&" + symbol;
+            return $"{{ {signature.Kind}, {type}, {signature.Value}, {children}, {signature.Children.Length}, {name} }}";
         }
 
-        private string RenderConstraintVector(ConstraintSignature[] signatures)
+        private string RenderConstraintSignature(ConstraintSignature signature, ConstraintRecipeUse use)
+            => InternConstraintRecipe(use, ConstraintRecipeForm.Node, ConstraintInitializer(signature, use));
+
+        private string RenderConstraintVector(ConstraintSignature[] signatures, ConstraintRecipeUse use,
+            ConstraintRecipeForm form = ConstraintRecipeForm.Vector)
         {
             if (signatures.Length == 0)
                 return "nullptr";
-            var values = signatures.Select(RenderConstraintSignature).Select(s => "*" + s).ToArray();
-            string symbol = "constraint_vec_" + _constraintSequence++;
-            _sb.AppendLine($"static const Dn2CppBindingSignature {symbol}[] = {{ {string.Join(", ", values)} }};");
-            return symbol;
+            var values = new string[signatures.Length];
+            for (int i = 0; i < values.Length; i++)
+                values[i] = ConstraintInitializer(signatures[i], use);
+            return InternConstraintRecipe(use, form, "{ " + string.Join(", ", values) + " }");
         }
 
-        private string RenderFormalParameters(Module module, GenericParameterHandleCollection handles)
+        private string RenderFormalParameters(Module module, GenericParameterHandleCollection handles, ConstraintRecipeUse use)
         {
             if (handles.Count == 0)
                 return "nullptr";
@@ -208,7 +229,7 @@ internal sealed partial class CppEmitter
             {
                 var parameter = module.Reader.GetGenericParameter(handle);
                 var constraints = ConstraintTypes(module, handle);
-                string vector = RenderConstraintVector(constraints);
+                string vector = RenderConstraintVector(constraints, use);
                 entries[parameter.Index] = "{ \"" + CLiteral(module.Reader.GetString(parameter.Name))
                     + "\", " + (int)parameter.Attributes + ", " + vector + ", " + constraints.Length + " }";
             }
@@ -244,8 +265,8 @@ internal sealed partial class CppEmitter
             if (definition.GetGenericParameters().Count == 0)
                 return "nullptr";
             var signature = definition.DecodeSignature(new ConstraintProvider(_c), null);
-            string returnType = RenderConstraintSignature(signature.ReturnType);
-            string parameters = RenderConstraintVector(signature.ParameterTypes.ToArray());
+            string returnType = RenderConstraintSignature(signature.ReturnType, ConstraintRecipeUse.MethodSignature);
+            string parameters = RenderConstraintVector(signature.ParameterTypes.ToArray(), ConstraintRecipeUse.MethodSignature);
             string symbol = "method_signature_" + _constraintSequence++;
             _sb.AppendLine($"static const Dn2CppMethodDefinitionSignature {symbol} = {{ {returnType}, {parameters}, {signature.ParameterTypes.Length} }};");
             return "&" + symbol;
@@ -257,9 +278,9 @@ internal sealed partial class CppEmitter
             {
                 var definition = pair.Value;
                 var handles = definition.Module.Reader.GetTypeDefinition(definition.Handle).GetGenericParameters();
-                string parameters = RenderFormalParameters(definition.Module, handles);
-                string baseType = definition.Base is { } b ? RenderConstraintSignature(b) : "nullptr";
-                string interfaces = RenderConstraintVector(definition.Interfaces);
+                string parameters = RenderFormalParameters(definition.Module, handles, ConstraintRecipeUse.TypeParameter);
+                string baseType = definition.Base is { } b ? RenderConstraintSignature(b, ConstraintRecipeUse.Ancestry) : "nullptr";
+                string interfaces = RenderConstraintVector(definition.Interfaces, ConstraintRecipeUse.Ancestry);
                 string symbol = "constraint_type_" + _constraintSequence++;
                 bool available = !_c.TrimsReflection || definition.Module == _c.AppModule || _genericDefinitionRoots.Contains(definition.Name) || _c.Classes.Any(c => c.Module == definition.Module
                     && c.Handle == definition.Handle && _c.KeepsReflectionMetadata(c));
