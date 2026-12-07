@@ -4606,7 +4606,10 @@ internal sealed partial class CppEmitter
             // "no table" — the ti_ then carries nullptr/0, as for a type with no members.
             if (rows.Count == 0)
                 return null;
-            _e.EmitMetadataTable(_sb, "Dn2CppMethodInfo", tab, rows);
+            bool shareMethodShape = prefix is "methtab" or "ctortab"
+                && !_e._hotUpdateBase && cls.Context.TypeArgs.Length != 0
+                && !Compilation.ContainsGenericVar(cls) && !Compilation.ContainsCanonPlaceholder(cls);
+            _e.EmitMetadataTable(_sb, "Dn2CppMethodInfo", tab, rows, shareMethodShape: shareMethodShape);
             if (adapters is not null)
                 foreach (var (index, entry) in adapters)
                     _hotUpdateDelegateAdapters.Add($"{{ {_e.MetadataRowAddress(tab, index)}, (void*)&{entry} }}");

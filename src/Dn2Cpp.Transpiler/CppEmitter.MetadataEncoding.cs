@@ -120,6 +120,10 @@ internal sealed partial class CppEmitter
         var values = new List<string>();
         foreach (string pointer in block.Pointers)
             values.Add("(const void*)(" + pointer + ")");
+        // The live image root makes the codec ABI check survive linker dead stripping.
+        // Append after all indexed entries so their original ids do not move.
+        if (block.Id == 0 && _methodShapes.Count != 0)
+            values.Add("&dn2cpp_packed_method_shape_v1");
         if (values.Count == 0)
             values.Add("nullptr");
         sb.AppendLine($"extern const void* const {symbol}[] = {{ {string.Join(", ", values)} }};");
@@ -173,7 +177,7 @@ internal sealed partial class CppEmitter
     }
 
     private void EmitMetadataTable(StringBuilder sb, string rowType, string symbol,
-        IReadOnlyList<MetadataRow> rows, bool external = false, bool? native = null)
+        IReadOnlyList<MetadataRow> rows, bool external = false, bool? native = null, bool shareMethodShape = false)
     {
         if (rows.Count == 0)
             throw new InvalidOperationException("An empty metadata table has no address.");
@@ -195,11 +199,21 @@ internal sealed partial class CppEmitter
             if (row.Length > 64)
                 throw new InvalidOperationException("Metadata schema exceeds its presence mask.");
             addresses[rowIndex] = recordSymbol + " + " + bytes.Count + " + 1";
+            int shape = shareMethodShape ? InternRepeatedMethodShape(row) : -1;
             ulong presence = 0;
             var payload = new List<byte>();
             for (int field = 0; field < row.Length; field++)
             {
                 MetadataValue value = row[field];
+                if (shape >= 0 && (MethodShapeFields & (1UL << field)) != 0)
+                {
+                    if (field == 14)
+                    {
+                        presence |= 1UL << field;
+                        WriteMetadataUnsigned(payload, (ulong)shape * 2 + 1);
+                    }
+                    continue;
+                }
                 if (rowType == "Dn2CppFieldInfo" && field == 3)
                 {
                     int ilAttrs = (int)((long)(row[8].Encoded >> 1) ^ -((long)row[8].Encoded & 1));

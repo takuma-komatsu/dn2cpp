@@ -103,6 +103,11 @@ assert "stripping-ildiet=medium-direct" in run(probe, "--check-stripping-fixture
 assert "stripping-core=medium-direct" in run(probe, "--check-stripping-core", transpiler, published, "medium-direct").stdout
 
 
+def check_box_shapes(output):
+    checker = Path(__file__).resolve().parents[1] / "check-packed-reflection-rows.py"
+    subprocess.run([sys.executable, str(checker), str(output), "shared-box"], cwd=checker.parents[2], check=True)
+
+
 def emitted_files(output):
     return {path.name: path.read_bytes() for path in output.glob("generated*") if path.is_file()}
 
@@ -117,6 +122,9 @@ for mode in modes:
                      "--no-metadata-compression", "--no-shared-generics", "-o", output]
         if mode == "raw":
             arguments.append("--no-ildiet")
+        elif level == "low":
+            # The raw axis covers uncompressed rows; use normal packed storage here.
+            arguments.remove("--no-metadata-compression")
         if level != "default":
             arguments.extend(("--stripping-level", level))
         run(cli, *arguments)
@@ -134,6 +142,7 @@ for mode in modes:
             assert startup_pass(text) == high_startup, \
                 "Low ran a retained initializer early"
             if mode == "full":
+                check_box_shapes(output)
                 result, _ = manifest(output / "ildiet")
                 request = ET.parse(directory / "medium-request.xml").getroot()
                 request.set("strippingLevel", "low")
@@ -241,8 +250,11 @@ for mode in modes:
                  "--no-metadata-compression", "--no-shared-generics", "--stripping-level", "medium", "-o", output]
     if mode == "raw":
         arguments.append("--no-ildiet")
+    else:
+        arguments.remove("--no-metadata-compression")
     run(cli, *arguments)
     if mode == "full":
+        check_box_shapes(output)
         _, published = manifest(output / "ildiet")
         check_core(published, "medium")
     text = "\n".join(content.decode("utf-8") for content in emitted_files(output).values())

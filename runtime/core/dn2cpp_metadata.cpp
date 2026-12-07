@@ -2,6 +2,8 @@
 #include "dn2cpp_metadata_native.h"
 #include <iterator>
 
+const uint8_t dn2cpp_packed_method_shape_v1 = 1;
+
 namespace {
 enum class Encoding : unsigned char { Pointer, Name, Display, Signed32, Unsigned32, Signed64 };
 struct Field { std::size_t offset; Encoding encoding; };
@@ -358,6 +360,27 @@ void dn2cpp_metadata_decode(void* destination, Dn2CppMetadataKind kind, const vo
             {
                 if (value > UINT32_MAX)
                     dn2cpp_throw_invalid_operation();
+                // MethodDef tokens are nonnegative. Static packed rows use the odd
+                // zigzag encodings at this field to index pointer-free shared data.
+                if (kind == Dn2CppMetadataKind::Method && i == 14 && (value & 1) != 0 && localBlock == nullptr)
+                {
+                    if (text == nullptr || (value >> 1) >= text->methodShapeCount)
+                        dn2cpp_throw_invalid_operation();
+                    const auto& shape = text->methodShapes[value >> 1];
+                    auto* method = static_cast<Dn2CppMethodInfo*>(destination);
+                    uint32_t name = shape.nameAndModifierFlag >> 1;
+                    if (name == 0 || name > text->nameCount)
+                        dn2cpp_throw_invalid_operation();
+                    method->name = text->names + text->nameOffsets[name - 1];
+                    method->metadataToken = shape.metadataToken;
+                    method->vtableSlot = shape.vtableSlot;
+                    method->ilAttrs = shape.ilAttrs;
+                    method->ilImplAttrs = shape.ilImplAttrs;
+                    method->paramCount = shape.paramCount;
+                    method->genericParamCount = shape.genericParamCount;
+                    method->returnCustomModifiersKnown = shape.nameAndModifierFlag & 1;
+                    break;
+                }
                 uint32_t bits = static_cast<uint32_t>((value >> 1) ^ (uint64_t(0) - (value & 1)));
                 std::memcpy(field, &bits, sizeof(bits));
                 break;
