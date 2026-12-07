@@ -6462,7 +6462,11 @@ internal sealed partial class CppEmitter
             if (i != 0) sb.Append(", ");
             string forwarding = i == 0 && forwarders.Count != 0
                 ? $", dn2cpp_type_forwarders, {forwarders.Count}" : "";
-            sb.Append($"{{ {CppUtf8Literal(row.Name)}, {row.Handle}, {row.Rank}, "
+            // Reuse existing plain ASCII names without growing the pool. Names
+            // needing escapes keep their explicit UTF-8 byte literal.
+            string name = _metadataNameIds.ContainsKey(row.Name) && IsCLiteralSafe(row.Name)
+                ? InternMetadataName(row.Name) : CppUtf8Literal(row.Name);
+            sb.Append($"{{ {name}, {row.Handle}, {row.Rank}, "
                 + (row.ParentWinner ? "true" : "false") + forwarding + " }");
         }
         sb.AppendLine(" };");
