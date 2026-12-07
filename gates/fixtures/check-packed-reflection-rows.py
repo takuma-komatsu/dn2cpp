@@ -1,4 +1,4 @@
-"""Follow packed reflection edges without rooting an attribute read in managed IL."""
+"""Check selected packed rows without adding observable reflection uses to the managed fixtures."""
 
 import pathlib
 import re
@@ -8,7 +8,7 @@ import sys
 def unique(pattern, text, subject):
     matches = re.findall(pattern, text, re.M | re.S)
     if len(matches) != 1:
-        raise SystemExit("FAIL: unread attribute chain has no unique " + subject)
+        raise SystemExit("FAIL: packed reflection check has no unique " + subject)
     return matches[0]
 
 
@@ -64,15 +64,41 @@ def decode(record, kind):
             result[field] = value
     if cursor > start + length:
         raise SystemExit("FAIL: attribute-chain record exceeds its length")
-    return result
+    return result, start + length, len(data)
 
+
+if sys.argv[2] == "abstract":
+    # ChainBase<Row> declares exactly one abstract method, Render(Row): string.
+    # Read its actual invoker field; pool adjacency is not a row boundary.
+    table = "md_record_methtab_GvmCanonicalSubset_ChainBase_GvmCanonicalSubset_Row"
+    pos = found = 0
+    while True:
+        row, end, size = decode(f"{table} + {pos} + 1", "MethodInfo")
+        if end <= pos:
+            raise SystemExit("FAIL: non-advancing packed method record")
+        if row["ilAttrs"] & 0x400:
+            if (row["paramCount"] != 1 or "&dn2cpp_string_type)" not in row["returnType"]
+                    or "md_record_parmpool_" not in row["parameters"]
+                    or "&ti_GvmCanonicalSubset_ChainBase_GvmCanonicalSubset_Row)" not in row["declaringType"]
+                    or row["invoker"] != "nullptr"):
+                raise SystemExit("FAIL: abstract ChainBase<Row>.Render changed signature or gained an invoker")
+            found += 1
+        if end == size:
+            break
+        pos = end
+    if found != 1:
+        raise SystemExit("FAIL: missing or ambiguous abstract ChainBase<Row>.Render")
+    print("OK (abstract ChainBase<Row>.Render has no invoker)")
+    sys.exit(0)
+if sys.argv[2] != "chain":
+    raise SystemExit("expected abstract or chain")
 
 closed = unique(r"^const Dn2CppTypeInfo ti_ReflectAttrUnread_ChainSecond_Int32 = ([^\n]+);$",
                 source, "closed owner TI")
-reflection = decode(closed, "TypeReflection")
+reflection, _, _ = decode(closed, "TypeReflection")
 if reflection["customAttrCount"] != 1:
     raise SystemExit("FAIL: closed chain owner lost its attribute row")
-attribute = decode(reflection["customAttrs"], "AttrInfo")
+attribute, _, _ = decode(reflection["customAttrs"], "AttrInfo")
 factory = unique(r"\b(attrcreate_[0-9]+)\b", attribute["create"], "attribute factory")
 body = unique(r"^Dn2CppObject\* " + factory + r"\(\)\n\{(.*?)^\}", source, "factory body")
 array_handle = unique(r"dn2cpp_get_type_from_handle\(&(ti_arr_\w+)\)",

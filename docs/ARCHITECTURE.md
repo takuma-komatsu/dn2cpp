@@ -2585,6 +2585,13 @@ them staying immutable; unloading, collecting or mutating them requires a new
 plan lifetime contract.
 
 Names remain directly comparable UTF-8 strings with exact and suffix sharing.
+In generated packed rows the schema distinguishes name/display fields from
+executable and object pointers. A one-based image-wide string id indexes a
+32-bit byte offset, not a relocated pointer per type. A display offset's high
+bit selects the encoded display byte pool; raw displays share the name pool.
+Both bases are immutable and resolved without startup work. Other packed
+pointers stay in their owning block; builtin adjacent blocks and native rows
+keep real pointers. This does not change the hot type header or row identity.
 Packed signature displays can carry a token stream marked by an invalid UTF-8
 leading byte. The display reader computes the final UTF-16 length and writes
 directly into the returned managed string. The emitter accounts for dictionary

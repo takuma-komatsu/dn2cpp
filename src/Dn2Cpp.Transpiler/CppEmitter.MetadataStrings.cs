@@ -10,7 +10,27 @@ internal sealed partial class CppEmitter
     private readonly List<string> _metadataDisplays = new();
     private int _metadataDisplayBlock = -1;
 
+    private bool _metadataHasPackedText;
+    private readonly HashSet<int> _metadataNameAliases = new();
+    private readonly HashSet<int> _metadataDisplayAliases = new();
+
+    // Packed rows name ids, not C++ symbols. Only emit aliases consumed by native
+    // rows, type info and the display dictionary in other translation units.
     private string InternMetadataName(string text)
+    {
+        int id = InternMetadataNameId(text);
+        _metadataNameAliases.Add(id);
+        return "md_name_" + id;
+    }
+
+    private string InternMetadataDisplay(string text)
+    {
+        int id = InternMetadataDisplayId(text);
+        _metadataDisplayAliases.Add(id);
+        return "md_display_" + id;
+    }
+
+    private int InternMetadataNameId(string text)
     {
         if (!_metadataNameIds.TryGetValue(text, out int id))
         {
@@ -18,10 +38,10 @@ internal sealed partial class CppEmitter
             _metadataNames.Add(text);
             _metadataNameIds[text] = id;
         }
-        return "md_name_" + id;
+        return id;
     }
 
-    private string InternMetadataDisplay(string text)
+    private int InternMetadataDisplayId(string text)
     {
         if (!_metadataDisplayIds.TryGetValue(text, out int id))
         {
@@ -29,7 +49,7 @@ internal sealed partial class CppEmitter
             _metadataDisplays.Add(text);
             _metadataDisplayIds[text] = id;
         }
-        return "md_display_" + id;
+        return id;
     }
 
     private static bool MetadataDisplayNeedsUtf16(string text)
@@ -162,6 +182,12 @@ internal sealed partial class CppEmitter
             // The private dictionary is referenced by the primary metadata block registry.
             output.Data.AppendLine($"static const char* const md_display_tokens[] = {{ {string.Join(", ", pointers)} }};");
         }
+        // Packed fields carry a global one-based id. Offsets are measured by the emitter
+        // within their own arrays; no linker-relative subtraction or dynamic initialization.
+        var displayOffsets = new uint[_metadataDisplays.Count];
+        var rawDisplayNames = new int[_metadataDisplays.Count];
+        long displaySize = 0;
+        StringBuilder? displayPool = null;
         for (int i = 0; i < _metadataDisplays.Count; i++)
         {
             List<byte>? bytes = null;
@@ -187,25 +213,63 @@ internal sealed partial class CppEmitter
             }
             if (bytes is not null)
             {
-                _metadataHeader.AppendLine($"extern const char md_display_{i}[{bytes.Count}];");
-                var sb = output.BeginDataBlock();
-                sb.Append($"extern const char md_display_{i}[] = {{ ");
+                if (displayPool is null)
+                {
+                    displayPool = output.BeginDataBlock();
+                    displayPool.AppendLine("extern const char md_display_bytes[] = {");
+                }
+                if (displaySize + bytes.Count > int.MaxValue)
+                    throw new InvalidOperationException("Encoded reflection display pool exceeds 2 GiB.");
+                if (_metadataDisplayAliases.Contains(i))
+                    _metadataHeader.AppendLine($"[[maybe_unused]] static constexpr const char* md_display_{i} = md_display_bytes + {displaySize};");
+                displayOffsets[i] = 0x80000000u | (uint)displaySize;
+                displaySize += bytes.Count;
+                var sb = displayPool;
+                sb.Append("    ");
                 for (int j = 0; j < bytes.Count; j++)
                 {
                     if (j != 0) sb.Append(", ");
                     sb.Append("(char)").Append(bytes[j]);
                 }
-                sb.AppendLine(" };");
+                sb.AppendLine(",");
             }
             else
-                _metadataHeader.AppendLine($"[[maybe_unused]] static constexpr const char* md_display_{i} = {InternMetadataName(_metadataDisplays[i])};");
+            {
+                rawDisplayNames[i] = InternMetadataNameId(_metadataDisplays[i]);
+                if (_metadataDisplayAliases.Contains(i))
+                {
+                    _metadataNameAliases.Add(rawDisplayNames[i]);
+                    _metadataHeader.AppendLine($"[[maybe_unused]] static constexpr const char* md_display_{i} = md_name_{rawDisplayNames[i]};");
+                }
+            }
         }
+        displayPool?.AppendLine("};");
         var layout = MetadataNameLayout(_metadataNames);
+        if (layout.Bytes > int.MaxValue)
+            throw new InvalidOperationException("Reflection name pool exceeds 2 GiB.");
+        if (_metadataHasPackedText)
+        {
+            for (int i = 0; i < displayOffsets.Length; i++)
+                if ((displayOffsets[i] & 0x80000000u) == 0)
+                    displayOffsets[i] = (uint)layout.Offsets[rawDisplayNames[i]];
+            EmitTextOffsets(output, "md_name_offsets", layout.Offsets.Select(n => (uint)n));
+            EmitTextOffsets(output, "md_display_offsets", displayOffsets);
+        }
+        // Image block zero owns the descriptor; the dictionary block shares it.
+        if (_metadataHasPackedText || useDictionary)
+            output.Data.AppendLine("static const Dn2CppMetadataText md_image_text = { "
+                + (useDictionary ? "md_display_tokens" : "nullptr") + ", md_name_pool, "
+                + (displayPool is null ? "nullptr" : "md_display_bytes") + ", "
+                + (_metadataHasPackedText ? $"md_name_offsets, {_metadataNames.Count}, md_display_offsets, {_metadataDisplays.Count}" : "nullptr, 0, nullptr, 0")
+                + " };");
         ValidateMetadataNames(_metadataNames, layout.Offsets, layout.Roots, layout.Bytes);
         var aliases = new StringBuilder();
         aliases.AppendLine($"extern const char md_name_pool[{Math.Max(layout.Bytes, 1)}];");
+        if (displaySize != 0)
+            aliases.AppendLine($"extern const char md_display_bytes[{displaySize}];");
         for (int i = 0; i < _metadataNames.Count; i++)
-            aliases.AppendLine($"[[maybe_unused]] static constexpr const char* md_name_{i} = md_name_pool + {layout.Offsets[i]};");
+            if (_metadataNameAliases.Contains(i))
+                aliases.AppendLine($"[[maybe_unused]] static constexpr const char* md_name_{i} = md_name_pool + {layout.Offsets[i]};");
         _metadataHeader.Insert(_metadataStringHeaderOffset, aliases.ToString());
         // Keep the suffix-folded pool contiguous so shared offsets remain valid.
         var pool = output.BeginDataBlock();
@@ -216,6 +280,21 @@ internal sealed partial class CppEmitter
             pool.AppendLine("    \"" + CLiteral(_metadataNames[layout.Roots[i]])
                 + (i + 1 < layout.Roots.Count ? "\\0" : "") + "\"");
         pool.AppendLine(";");
+    }
+
+    private void EmitTextOffsets(CppOutput output, string symbol, IEnumerable<uint> offsets)
+    {
+        _metadataHeader.AppendLine($"extern const uint32_t {symbol}[];");
+        var sb = output.BeginDataBlock();
+        sb.AppendLine($"extern const uint32_t {symbol}[] = {{");
+        int count = 0;
+        foreach (uint offset in offsets)
+        {
+            sb.Append(offset).Append("u,");
+            if ((++count & 31) == 0) sb.AppendLine();
+        }
+        if (count == 0) sb.Append("0");
+        sb.AppendLine("};");
     }
 
     private int _metadataStringHeaderOffset;
