@@ -112,7 +112,8 @@ app="samples/dotnet/$project/bin/$CONFIG/$TFM/$project.dll"
 # every run.
 rm -rf "$out" "$out-again" "$out-off"; mkdir -p "$out"
 if gate_cache_check "$out" "shared-generics|cli:$(_gate_cli_hash)|$corelib|trial-dispatch-prefix-argv:before-trial-dispatch|interface-rows-prefix-argv:before-interface-rows" \
-        "$app" "${app%.dll}.runtimeconfig.json" "${app%.dll}.deps.json"; then
+        "$app" "${app%.dll}.runtimeconfig.json" "${app%.dll}.deps.json" \
+        gates/fixtures/check-packed-reflection-rows.py; then
     gate_cache_hit_msg
     exit 0
 fi
@@ -390,14 +391,8 @@ if grep -Fq 'dn2cpp_null_receiver_rgctx' "$out"/generated*; then
     echo "FAIL: a shared body tests for a null receiver no reflective binding can supply" >&2
     exit 1
 fi
-abstract_row='\(&ti_GvmCanonicalSubset_ChainBase_GvmCanonicalSubset_Row\), \(const void\*\)\(&dn2cpp_string_type\), \(const void\*\)\(md_record_parmpool_[0-9]+ \+ 0 \+ 1\), \(const void\*\)\('
 interface_row='^[[:space:]]*\{ md_name_[0-9]+, &ti_GvmCanonicalSubset_IChain_GvmCanonicalSubset_Row, &dn2cpp_string_type, parmpool_[0-9]+, 1LL, 2LL, 0LL, 0, '
-grep -Eq "${abstract_row}md_display_" "$out"/generated*.cpp \
-    || { echo "FAIL: abstract ChainBase<Row>.Render row missing or reshaped" >&2; exit 1; }
-if grep -Eq "${abstract_row}\(void\*\)&inv_" "$out"/generated*.cpp; then
-    echo "FAIL: an abstract class row carries an invoker thunk nothing late-bound calls" >&2
-    exit 1
-fi
+gate_python gates/fixtures/check-packed-reflection-rows.py "$out" abstract
 
 echo "== 5/7 Transpiling with --no-shared-generics (size regression check) =="
 invoke_cli "$app" "${refs[@]}" --no-shared-generics -o "$out-off"

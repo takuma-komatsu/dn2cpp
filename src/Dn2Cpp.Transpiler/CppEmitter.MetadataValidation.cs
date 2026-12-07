@@ -66,15 +66,8 @@ internal sealed partial class CppEmitter
                 throw new InvalidOperationException("Metadata lost an explicit value.");
             if (expected.StringValue is { } text)
             {
-                if (value == 0 || value > (ulong)block.Pointers.Count)
-                    throw new InvalidOperationException("Metadata string has an invalid pool index.");
-                string reference = block.Pointers[(int)value - 1];
-                string prefix = expected.IsDisplay ? "md_display_" : "md_name_";
-                if (!reference.StartsWith(prefix, System.StringComparison.Ordinal)
-                    || !int.TryParse(reference.Substring(prefix.Length), out int id))
-                    throw new InvalidOperationException("Metadata string has the wrong pool.");
                 var strings = expected.IsDisplay ? _metadataDisplays : _metadataNames;
-                if (id < 0 || id >= strings.Count || strings[id] != text)
+                if (value == 0 || value > (ulong)strings.Count || strings[(int)value - 1] != text)
                     throw new InvalidOperationException("Metadata changed a string value.");
             }
             else if (expected.Pointer is { } pointer)

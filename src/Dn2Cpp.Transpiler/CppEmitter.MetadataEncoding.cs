@@ -137,8 +137,8 @@ internal sealed partial class CppEmitter
         sb.AppendLine("const Dn2CppMetadataBlock dn2cpp_metadata_blocks[] = {");
         for (int i = 0; i < _metadataBlockCount; i++)
             sb.AppendLine(i == _metadataDisplayBlock
-                ? "    { nullptr, md_display_tokens, nullptr, 0 },"
-                : $"    {{ md_ptr_{i}, nullptr, {_metadataMethodRanges[i].Symbol}, {_metadataMethodRanges[i].Size}, "
+                ? "    { nullptr, &md_image_text, nullptr, 0 },"
+                : $"    {{ md_ptr_{i}, {(i == 0 && _metadataHasPackedText ? "&md_image_text" : "nullptr")}, {_metadataMethodRanges[i].Symbol}, {_metadataMethodRanges[i].Size}, "
                     + $"{_metadataCtorRanges[i].Symbol}, {_metadataCtorRanges[i].Size} }},");
         sb.AppendLine("};");
         sb.AppendLine($"const std::size_t dn2cpp_metadata_block_count = {_metadataBlockCount};");
@@ -215,8 +215,12 @@ internal sealed partial class CppEmitter
                         continue;
                 }
                 ulong encoded = value.Encoded;
-                string? pointer = value.StringValue is { } text ? (value.IsDisplay ? InternMetadataDisplay(text) : InternMetadataName(text)) : value.Pointer;
-                if (pointer is { } reference)
+                if (value.StringValue is { } text)
+                {
+                    _metadataHasPackedText = true;
+                    encoded = 1UL + (ulong)(value.IsDisplay ? InternMetadataDisplayId(text) : InternMetadataNameId(text));
+                }
+                else if (value.Pointer is { } reference)
                 {
                     reference = MetadataPointer(reference);
                     if (!block.PointerIndices.TryGetValue(reference, out encoded))

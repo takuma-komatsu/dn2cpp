@@ -16,10 +16,23 @@ struct Dn2CppEventInfo;
 struct Dn2CppAttrInfo;
 struct Dn2CppEnumMember;
 
+// Generated name/display fields index one image-wide table each. The high bit
+// of a display offset selects encoded bytes instead of the UTF-8 name pool.
+struct Dn2CppMetadataText
+{
+    const char* const* displayTokens;
+    const char* names = nullptr;
+    const char* displays = nullptr;
+    const uint32_t* nameOffsets = nullptr;
+    std::size_t nameCount = 0;
+    const uint32_t* displayOffsets = nullptr;
+    std::size_t displayCount = 0;
+};
+
 struct Dn2CppMetadataBlock
 {
     const void* pointers;
-    const char* const* displayTokens;
+    const Dn2CppMetadataText* text;
     // The block's emitted method and constructor tables: the packed records
     // known to live as long as the image.
     const uint8_t* methodRecords = nullptr;
@@ -52,7 +65,8 @@ DN2CPP_METADATA_KIND(Dn2CppEnumMember, EnumMember);
 // start. Native rows and dynamic method and constructor deltas keep untagged real
 // addresses.
 // Records carry ULEB block id, padded byte length and presence bits, followed by
-// schema-ordered ULEBs: signed values use zigzag, pointers use one-based pool ids.
+// schema-ordered ULEBs: signed values use zigzag, references use one-based pool ids.
+// Image string ids resolve through block zero; adjacent blocks keep their local pointers.
 // Block id UINT64_MAX inserts a backward offset before the presence mask, naming
 // an adjacent block instead of the generated image's global block registry.
 // Packed views decode on the stack; native views borrow the row. Identity always

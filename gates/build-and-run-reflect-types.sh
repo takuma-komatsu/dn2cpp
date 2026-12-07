@@ -830,7 +830,9 @@ gate_extra_asserts() {
         grep -Fq -- "$line" <<< "$display" \
             || { echo "FAIL: attribute display changed code units: $witness" >&2; return 1; }
     done
-    grep -Eq '^extern const char md_display_[0-9]+\[\] = \{ \(char\)254,' "$out"/generated*.cpp \
+    awk '/^extern const char md_display_bytes\[\] = \{$/ { pool = 1; next }
+        /^\};$/ { pool = 0 } pool && /^    \(char\)254,/ { found = 1 }
+        END { exit !found }' "$out"/generated*.cpp \
         || { echo 'FAIL: lossless attribute display stream was not emitted' >&2; return 1; }
     before="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-before-12.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-exception-object-members || return $?
@@ -1015,13 +1017,13 @@ DN2CPP_OUT_SUFFIX=-native DN2CPP_STRICT_COMPLETION=1 \
 # Type argument. Interning may share that row with its generic definition.
 gate_extra_asserts() {
     local out="$1" native
-    gate_python gates/fixtures/unread-attribute-rows/check-chain.py "$out" || return $?
+    gate_python gates/fixtures/check-packed-reflection-rows.py "$out" chain || return $?
     native="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-native-20.stdout"
     gate_capture_ok "${native%.stdout}" run_bounded "$out/UnreadAttributeRowsOnly$EXE_EXT" || return $?
     gate_output witness "$native" 'chain holder: ChainHolder' --count any --policy crlf \
         || { echo "FAIL: attribute chain block did not run" >&2; return 1; }
 }
-DN2CPP_GATE_EXTRA_INPUTS="${DN2CPP_GATE_EXTRA_INPUTS:-} gates/fixtures/unread-attribute-rows/check-chain.py" \
+DN2CPP_GATE_EXTRA_INPUTS="${DN2CPP_GATE_EXTRA_INPUTS:-} gates/fixtures/check-packed-reflection-rows.py" \
 DN2CPP_STRICT_COMPLETION=1 ordinary_fixture_diff_gate ReflectTypes UnreadAttributeRowsOnly --no-ildiet
 unset -f gate_extra_asserts
 DN2CPP_STRICT_COMPLETION=1 ordinary_fixture_diff_gate ReflectTypes DataOnlyAttributeRowsOnly --no-ildiet

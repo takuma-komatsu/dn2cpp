@@ -1155,8 +1155,9 @@ void check_object_virtual_equality_guard()
 }
 }
 
+static const Dn2CppMetadataText fixture_text{display_tokens};
 const Dn2CppMetadataBlock dn2cpp_metadata_blocks[129] = {
-    { pointers, display_tokens, image_method.bytes.data(), image_method.length,
+    { pointers, &fixture_text, image_method.bytes.data(), image_method.length,
         image_ctor.bytes.data(), image_ctor.length },
     { pointers, nullptr, nullptr, 0, overrun_ctor.bytes.data(), overrun_ctor.length - 2 },
     { invocation_pointers, nullptr, nullptr, 0, nullptr, 0 }
