@@ -13,6 +13,7 @@
   <ItemGroup>
     <Compile Include="../../../src/Dn2Cpp.Runtime/ForceInliningAttribute.cs" Link="ForceInliningAttribute.cs" />
     <Compile Include="../../../src/Dn2Cpp.Runtime/InlineCppAttribute.cs" Link="InlineCppAttribute.cs" />
+    <ProjectReference Include="../../../src/Dn2Cpp.Runtime/Dn2Cpp.Runtime.csproj" Aliases="runtimeHints" />
   </ItemGroup>
 
 </Project>

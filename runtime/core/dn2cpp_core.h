@@ -68,6 +68,13 @@
 #define DN2CPP_FORCE_INLINE inline
 #endif
 
+// The emitter passes an already evaluated IL stack value, not its source expression.
+#if defined(__clang__) || defined(__GNUC__)
+#define DN2CPP_IS_KNOWN_CONSTANT(value) __builtin_constant_p(value)
+#else
+#define DN2CPP_IS_KNOWN_CONSTANT(value) (static_cast<void>(value), false)
+#endif
+
 // A use after a potential collection keeps an earlier nested-call operand live
 // across that collection. Binaryen's SpillPointers pass can then move the wasm
 // operand-stack value into GC-scanned linear memory. Native collectors already

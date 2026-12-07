@@ -2726,6 +2726,17 @@ internal sealed partial class MethodCompiler
         }
         else
         {
+            // Only a direct call has a caller's value to probe. Addresses and reflection
+            // keep the managed false body. PopArgs has already evaluated the argument.
+            if (callee.Name == "IsKnownConstant" && callee.Module.AssemblyName == "Dn2Cpp.Runtime"
+                && callee.DeclaringClass.FullName == "Dn2Cpp.Runtime.CppIntrinsics" && callee.IsStatic
+                && callee.Signature.Header.RawValue == 0
+                && callee.Signature.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean }
+                && callee.Signature.ParameterTypes is [{ Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Int32 }])
+            {
+                EmitCallResult(callee, $"DN2CPP_IS_KNOWN_CONSTANT({args[0]})");
+                return;
+            }
             // A trivially-constant body (`ldc; ret`) folds to its literal rather
             // than an out-of-line cross-TU direct call. The args were popped above;
             // discarding them is side-effect-free (see TryFoldTrivialConstBody),
