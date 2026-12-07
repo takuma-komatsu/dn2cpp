@@ -3,6 +3,8 @@ using System.Diagnostics;
 #if GODOT_WEB
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Wasm;
 using Microsoft.Win32.SafeHandles;
 #endif
 #if GODOT_WEB || GODOT_WINDOWS
@@ -67,6 +69,10 @@ public partial class ExportProbe : Node
         Console.WriteLine($"DN2CPP_EXPORT_DEPENDENCY value={EditorExportDependencyValue() == 73}");
 #endif
 #if GODOT_WEB
+        int simdSum = PackedSimd.IsSupported
+            ? PackedSimd.Add(Vector128.Create(Answer), Vector128.Create(1)).GetElement(0)
+            : -1;
+        Console.WriteLine($"DN2CPP_EXPORT_SIMD sum={simdSum}");
         ProbeFileSystem();
 #endif
         ProbeCsprng();

@@ -1517,9 +1517,9 @@ false and compiles the same throwing stubs used on a foreign architecture.
 AVX10.2 execution on real hardware remains unverified.
 `Wasm.PackedSimd` lowers, but a wasm module
 either carries SIMD instructions or can load on an engine without them, so
-it answers true only in a `DN2CPP_WASM_SIMD` (`-msimd128`) build; the default
-console build and the Godot Web export stay non-SIMD and answer false, and
-whether the export ever turns the axis on is a separate decision.
+it answers true only in a `DN2CPP_WASM_SIMD` (`-msimd128`) build. Godot Web
+game modules enable it by default to match the shipped engine templates;
+standalone Wasm console builds leave it off.
 The opt-in only permits detected hardware; it cannot invent it.
 `DN2CPP_CPU_FEATURES` then masks detection for tests
 (`none`, `all`, a family list with what each family implies, `-Name` to

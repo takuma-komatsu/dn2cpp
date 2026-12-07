@@ -1959,7 +1959,7 @@ capability contract, not a set of independent constants:
   `__wasm_simd128__` and the CMake option `DN2CPP_WASM_SIMD` (`-msimd128`,
   PUBLIC on the runtime so every TU agrees with the detector) is what makes
   `PackedSimd.IsSupported` true. The helpers' real bodies exist only under that
-  macro; a default wasm build compiles their throwing stubs.
+  macro; a scalar wasm build compiles their throwing stubs.
 - **AVX10.2 needs a positive policy decision.** Raw CPUID detection retains the
   hardware fact, but `Avx10v2` and the V512 `AvxVnniInt8` / `AvxVnniInt16`
   surface enter the effective set only under `DN2CPP_ENABLE_AVX10V2=1`, matching

@@ -1429,10 +1429,7 @@ ensure_cmake_runtime() {
         return 1
     fi
     if [ -n "${WASM:-}" ] && [ -n "${DN2CPP_WASM_SIMD:-}" ]; then
-        # Never pre-built: run-all-gates.sh pre-builds nothing for this axis
-        # because it has one consumer (the SIMD run of
-        # gates/build-and-run-platform-isa-wasm.sh), and the arm stops the WASM
-        # one below handing back the non-SIMD export.
+        # The prebuilt WASM export below is scalar; never share it with SIMD gates.
         :
     elif [ -n "${WASM:-}" ]; then
         [ -n "${DN2CPP_CMAKE_RUNTIME_EXPORT_WASM:-}" ] && { printf '%s\n' "$DN2CPP_CMAKE_RUNTIME_EXPORT_WASM"; return 0; }
@@ -1469,11 +1466,13 @@ ensure_cmake_runtime() {
         configure=(emcmake "$CMAKE")
         args=(-S runtime -G Ninja -DDN2CPP_GODOT=OFF -DDN2CPP_DOTNET_MODULE=ON -DDN2CPP_USE_GC="$gc")
         if [ -n "${DN2CPP_WASM_SIMD:-}" ]; then
-            # -msimd128 is PUBLIC on the exported runtime target, so the app
-            # configure needs no flag of its own; the dir keeps the two wasm
-            # runtimes apart.
+            # -msimd128 is PUBLIC on the exported runtime. The two WASM
+            # runtimes must never share an export or a build directory.
             dir="$PWD/artifacts/.cmake-runtime-wasm-simd"
             args+=(-DDN2CPP_WASM_SIMD=ON)
+        else
+            # Console gates share a runtime that also includes the Godot host.
+            args+=(-DDN2CPP_WASM_SIMD=OFF)
         fi
     elif [ -n "${IOS_DEV:-}" ] || [ -n "${IOS_SIM:-}" ]; then
         # Native source set (POSIX PAL, Boehm GC) retargeted at the iOS SDK;
@@ -1589,9 +1588,10 @@ cmake_build_app() {
         # reads the env every call while the runtime read it at ITS configure,
         # so the configure stamp is what keeps the two ends together.
         configure=(emcmake "$CMAKE")
-        local gc=ON
+        local gc=ON simd=OFF
         [ -n "${DN2CPP_NO_GC:-}" ] && gc=OFF
-        args+=(-DDN2CPP_USE_GC="$gc")
+        [ -n "${DN2CPP_WASM_SIMD:-}" ] && simd=ON
+        args+=(-DDN2CPP_USE_GC="$gc" -DDN2CPP_WASM_SIMD="$simd")
     elif [ -n "${IOS_DEV:-}" ] || [ -n "${IOS_SIM:-}" ]; then
         # iOS: must target the same SDK as the imported runtime.
         local _ios_sysroot=iphonesimulator

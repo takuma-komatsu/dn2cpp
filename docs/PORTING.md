@@ -359,7 +359,7 @@ The ones a port has to think about:
 | `DN2CPP_DEAD_STRIP` / `DN2CPP_STRIP` | `ON` | Each has three per-linker flavours; a new linker needs an arm in both. |
 | `DN2CPP_MAX_STACK_FRAME` | `4096` | The runtime's per-function stack-frame ceiling, as `-Werror=frame-larger-than`. Applied to the runtime's own targets, never to the generated app (whose frames are a function of the input program) and never to vendored third-party ones. Raise it only as a decision about the smallest thread stack dn2cpp intends to run on; MSVC has no equivalent flag, so the ceiling is absent there. |
 | `DN2CPP_PAL_REFERENCE` | `OFF` | Swaps the host's PAL implementation for `runtime/core/platform/reference/`. A porting-contract assertion, not a shipping configuration — set only by `gates/build-and-run-pal-reference.sh`. |
-| `DN2CPP_WASM_SIMD` | `OFF` | Emscripten only: `-msimd128` on the runtime and, through the exported target, every generated TU, which is what makes `PackedSimd.IsSupported` true (§2.5). A build axis rather than a run-time fact because a SIMD module cannot load on an engine without SIMD. |
+| `DN2CPP_WASM_SIMD` | `ON` for Godot .NET-module Web builds; `OFF` otherwise | Emscripten only: `-msimd128` on the runtime and, through the exported target, every generated TU, which is what makes `PackedSimd.IsSupported` true (§2.5). A build axis rather than a run-time fact because a SIMD module cannot load on an engine without SIMD. |
 
 One asymmetry that is invisible from the file: `DN2CPP_APP_LINK_FLAGS` is declared,
 but **`DN2CPP_APP_LINK_LIBS` is not** — it exists only as a `-D` the gates pass, and
