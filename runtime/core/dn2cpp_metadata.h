@@ -16,6 +16,19 @@ struct Dn2CppEventInfo;
 struct Dn2CppAttrInfo;
 struct Dn2CppEnumMember;
 
+// Shaped images retain this symbol so linking a pre-shape runtime fails
+// instead of exposing the negative shape marker as a MethodDef token.
+extern const uint8_t dn2cpp_packed_method_shape_v1;
+
+// No pointers: even equal-shaped methods keep their own declaring type and invoke target.
+struct Dn2CppPackedMethodShape
+{
+    uint32_t nameAndModifierFlag;
+    int32_t metadataToken;
+    int32_t vtableSlot;
+    uint16_t ilAttrs, ilImplAttrs, paramCount, genericParamCount;
+};
+
 // Generated name/display fields index one image-wide table each. The high bit
 // of a display offset selects encoded bytes instead of the UTF-8 name pool.
 struct Dn2CppMetadataText
@@ -27,6 +40,8 @@ struct Dn2CppMetadataText
     std::size_t nameCount = 0;
     const uint32_t* displayOffsets = nullptr;
     std::size_t displayCount = 0;
+    const Dn2CppPackedMethodShape* methodShapes = nullptr;
+    std::size_t methodShapeCount = 0;
 };
 
 struct Dn2CppMetadataBlock

@@ -62,11 +62,38 @@ def decode(record, kind):
             result[field] = (value >> 1) ^ -(value & 1)
         else:
             result[field] = value
+    if kind == "MethodInfo" and result["metadataToken"] < 0:
+        table = unique(r"const Dn2CppPackedMethodShape md_method_shapes\[\] = \{(.*?)\n\};",
+                       source, "shared method shapes")
+        shapes = re.findall(r"\{ ([0-9]+)u, ([-0-9, ]+) \}", table)
+        result["shapeId"] = ~result["metadataToken"]
+        name_flag, scalars = shapes[result["shapeId"]]
+        result["name"], result["returnCustomModifiersKnown"] = divmod(int(name_flag), 2)
+        for field, value in zip(("metadataToken", "vtableSlot", "ilAttrs", "ilImplAttrs",
+                                 "paramCount", "genericParamCount"), scalars.split(", ")):
+            result[field] = int(value)
     if cursor > start + length:
         raise SystemExit("FAIL: attribute-chain record exceeds its length")
     return result, start + length, len(data)
 
 
+if sys.argv[2] == "shared-box":
+    # Each Box<T> has one Marker method and one constructor. Both member kinds
+    # share across closures, but every row still names its own declaring type.
+    for table_kind in ("methtab", "ctortab"):
+        members, shapes = set(), []
+        for argument in ("ArgumentTarget", "CalleeArgumentTarget", "MethodArgumentTarget"):
+            owner = "MediumFixture_Box_MediumFixture_" + argument
+            row, end, size = decode(f"md_record_{table_kind}_{owner} + 0 + 1", "MethodInfo")
+            if end != size or row["declaringType"].strip() != f"(const void*)(&ti_{owner})":
+                raise SystemExit("FAIL: wrong closed Box member or declaring type: " + owner)
+            members.add((row["metadataToken"], row["name"], row["ilAttrs"], row["paramCount"]))
+            if "shapeId" in row:
+                shapes.append(row["shapeId"])
+        if len(members) != 1 or len(shapes) < 2 or len(set(shapes)) != 1:
+            raise SystemExit("FAIL: closed Box members do not share one fixed shape: " + table_kind)
+    print("OK (closed Box method and constructor shapes shared; distinct declaring types)")
+    sys.exit(0)
 if sys.argv[2] == "abstract":
     # ChainBase<Row> declares exactly one abstract method, Render(Row): string.
     # Read its actual invoker field; pool adjacency is not a row boundary.
@@ -91,7 +118,7 @@ if sys.argv[2] == "abstract":
     print("OK (abstract ChainBase<Row>.Render has no invoker)")
     sys.exit(0)
 if sys.argv[2] != "chain":
-    raise SystemExit("expected abstract or chain")
+    raise SystemExit("expected abstract, chain or shared-box")
 
 closed = unique(r"^const Dn2CppTypeInfo ti_ReflectAttrUnread_ChainSecond_Int32 = ([^\n]+);$",
                 source, "closed owner TI")

@@ -42,6 +42,13 @@ internal sealed partial class CppEmitter
         for (int field = 0; field < source.Length; field++)
             if ((presence & (1UL << field)) != 0)
                 values[field] = ReadMetadataUnsigned(bytes, ref position, end);
+        if (rowType == "Dn2CppMethodInfo" && (values[14] & 1) != 0)
+        {
+            ulong shape = values[14] >> 1;
+            if (shape >= (ulong)_methodShapes.Count || (presence & MethodShapeFields) != (1UL << 14))
+                throw new InvalidOperationException("Invalid shared method metadata shape.");
+            _methodShapes[(int)shape].Expand(values);
+        }
         if (end - position > 1 || (position < end && bytes[position] != 0))
             throw new InvalidOperationException("Metadata record has an invalid tail.");
         int derivedField = rowType == "Dn2CppFieldInfo" ? 3 : rowType == "Dn2CppMethodInfo" ? 5 : -1;

@@ -255,13 +255,15 @@ internal sealed partial class CppEmitter
             EmitTextOffsets(output, "md_name_offsets", layout.Offsets.Select(n => (uint)n));
             EmitTextOffsets(output, "md_display_offsets", displayOffsets);
         }
+        if (_methodShapes.Count != 0)
+            EmitMethodShapes(output);
         // Image block zero owns the descriptor; the dictionary block shares it.
         if (_metadataHasPackedText || useDictionary)
             output.Data.AppendLine("static const Dn2CppMetadataText md_image_text = { "
                 + (useDictionary ? "md_display_tokens" : "nullptr") + ", md_name_pool, "
                 + (displayPool is null ? "nullptr" : "md_display_bytes") + ", "
                 + (_metadataHasPackedText ? $"md_name_offsets, {_metadataNames.Count}, md_display_offsets, {_metadataDisplays.Count}" : "nullptr, 0, nullptr, 0")
-                + " };");
+                + (_methodShapes.Count != 0 ? $", md_method_shapes, {_methodShapes.Count}" : "") + " };");
         ValidateMetadataNames(_metadataNames, layout.Offsets, layout.Roots, layout.Bytes);
         var aliases = new StringBuilder();
         aliases.AppendLine($"extern const char md_name_pool[{Math.Max(layout.Bytes, 1)}];");

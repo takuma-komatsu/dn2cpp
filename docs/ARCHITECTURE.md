@@ -2597,6 +2597,13 @@ bit selects the encoded display byte pool; raw displays share the name pool.
 Both bases are immutable and resolved without startup work. Other packed
 pointers stay in their owning block; builtin adjacent blocks and native rows
 keep real pointers. This does not change the hot type header or row identity.
+At every stripping level, packed method and constructor records on static
+closed generic types share repeated name, token, flag, slot and arity values.
+An odd zigzag value in the nonnegative MethodDef token slot indexes an image-wide
+pointer-free descriptor. A reference to the codec symbol in the image root
+makes a stale runtime library fail to link. Declaring types, callable targets,
+closed signatures and row addresses remain local. Native, runtime-created and
+hot-update layouts do not use this encoding.
 Packed signature displays can carry a token stream marked by an invalid UTF-8
 leading byte. The display reader computes the final UTF-16 length and writes
 directly into the returned managed string. The emitter accounts for dictionary

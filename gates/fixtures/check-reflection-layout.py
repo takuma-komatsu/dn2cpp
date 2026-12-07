@@ -138,8 +138,8 @@ def main():
         for path in output.glob("generated*.cpp"):
             with path.open(encoding="utf-8") as stream:
                 for line in stream:
-                    if re.search(r"\bmd_(?:display_(?:tokens|bytes|offsets|\d+)|name_offsets)\[\]\s*=\s*\{", line):
-                        raise ValueError("compression disabled but encoded display metadata remains")
+                    if re.search(r"\bmd_(?:display_(?:tokens|bytes|offsets|\d+)|name_offsets|method_shapes)\[\]\s*=\s*\{", line):
+                        raise ValueError("compression disabled but encoded metadata remains")
     print("reflection metadata type layouts OK (" + sys.argv[2] + ")")
 
 
