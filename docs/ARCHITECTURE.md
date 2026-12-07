@@ -2588,6 +2588,8 @@ them staying immutable; unloading, collecting or mutating them requires a new
 plan lifetime contract.
 
 Names remain directly comparable UTF-8 strings with exact and suffix sharing.
+Static type registry keys reuse already pooled plain ASCII names; other keys
+retain explicit UTF-8 literals.
 In generated packed rows the schema distinguishes name/display fields from
 executable and object pointers. A one-based image-wide string id indexes a
 32-bit byte offset, not a relocated pointer per type. A display offset's high
