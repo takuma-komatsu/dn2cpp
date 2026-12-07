@@ -6455,22 +6455,31 @@ internal sealed partial class CppEmitter
             }
             sb.AppendLine(" };");
         }
+        var literalNames = new List<string>();
         sb.Append("const Dn2CppTypeRegEntry dn2cpp_type_registry[] = { ");
         for (int i = 0; i < rows.Count; i++)
         {
             var row = rows[i];
             if (i != 0) sb.Append(", ");
-            string forwarding = i == 0 && forwarders.Count != 0
-                ? $", dn2cpp_type_forwarders, {forwarders.Count}" : "";
-            // Reuse existing plain ASCII names without growing the pool. Names
-            // needing escapes keep their explicit UTF-8 byte literal.
-            string name = _metadataNameIds.ContainsKey(row.Name) && IsCLiteralSafe(row.Name)
-                ? InternMetadataName(row.Name) : CppUtf8Literal(row.Name);
-            sb.Append($"{{ {name}, {row.Handle}, {row.Rank}, "
-                + (row.ParentWinner ? "true" : "false") + forwarding + " }");
+            // Every alias denotes a byte in the same array. Keep other names'
+            // exact UTF-8 literals out of the metadata pool.
+            string name;
+            if (_metadataNameIds.ContainsKey(row.Name) && IsCLiteralSafe(row.Name))
+                name = InternMetadataName(row.Name) + " - md_name_pool";
+            else
+            {
+                name = "~" + literalNames.Count;
+                literalNames.Add(CppUtf8Literal(row.Name));
+            }
+            uint fold = (uint)row.Rank | (row.ParentWinner ? 0u : 0x80000000u);
+            sb.Append($"{{ {name}, {fold}u, {row.Handle} }}");
         }
         sb.AppendLine(" };");
-        sb.AppendLine($"const int32_t dn2cpp_type_registry_count = {rows.Count};");
+        if (literalNames.Count != 0)
+            sb.AppendLine("static const char* const dn2cpp_type_name_literals[] = { " + string.Join(", ", literalNames) + " };");
+        string forwarderTable = forwarders.Count == 0 ? "nullptr" : "dn2cpp_type_forwarders";
+        string literalTable = literalNames.Count == 0 ? "nullptr" : "dn2cpp_type_name_literals";
+        sb.AppendLine($"const Dn2CppTypeRegistryInfo dn2cpp_type_registry_info = {{ {rows.Count}, {forwarders.Count}, {forwarderTable}, md_name_pool, {literalTable} }};");
         sb.AppendLine();
     }
 

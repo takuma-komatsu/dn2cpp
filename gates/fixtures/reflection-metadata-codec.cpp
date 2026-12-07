@@ -1165,7 +1165,7 @@ const Dn2CppMetadataBlock dn2cpp_metadata_blocks[129] = {
 const std::size_t dn2cpp_metadata_block_count = 129;
 // This native probe supplies the empty generated-image tables required by the runtime.
 const Dn2CppTypeRegEntry dn2cpp_type_registry[] = { {} };
-const int32_t dn2cpp_type_registry_count = 0;
+const Dn2CppTypeRegistryInfo dn2cpp_type_registry_info = {};
 const Dn2CppTypeBind dn2cpp_type_binds[] = { {} };
 const int32_t dn2cpp_type_bind_count = 0;
 const Dn2CppAssemblyRegEntry dn2cpp_assembly_registry[] = { {} };

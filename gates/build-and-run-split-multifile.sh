@@ -60,7 +60,7 @@ gate_extra_asserts() {
         '^Dn2CppString\* str_[0-9]+;'
         '^(static )?void dn2cpp_init_strings\(\)[[:space:]]*$'
         ' dn2cpp_virtual_method_targets\[\] =' ' dn2cpp_virtual_method_target_count ='
-        ' dn2cpp_type_registry\[\] =' ' dn2cpp_type_registry_count ='
+        ' dn2cpp_type_registry\[\] =' ' dn2cpp_type_registry_info ='
         '^(DN2CPP_GC_STATIC_ROOT )?\[\[maybe_unused\]\] [^=]+ sf_[^ =]+ ='
         '^const void\* const rgctx_' '^const uint8_t blob_[0-9]+\[\] ='
     )

@@ -1145,16 +1145,16 @@ static const Dn2CppTypeRegIndex* dn2cpp_type_registry_index()
     if (idx != nullptr)
         return idx; // another thread built it while we waited on the mutex
     uint32_t cap = 16;
-    while (cap < static_cast<uint32_t>(dn2cpp_type_registry_count) * 2u)
+    while (cap < static_cast<uint32_t>(dn2cpp_type_registry_info.count) * 2u)
         cap <<= 1;
     auto* built = new Dn2CppTypeRegIndex;
     built->mask = cap - 1;
     built->slots = new int32_t[cap];
     for (uint32_t i = 0; i < cap; i++)
         built->slots[i] = -1;
-    for (int32_t i = 0; i < dn2cpp_type_registry_count; i++)
+    for (int32_t i = 0; i < dn2cpp_type_registry_info.count; i++)
     {
-        const char* rn = dn2cpp_type_registry[i].name;
+        const char* rn = dn2cpp_type_registry[i].name();
         size_t len = std::strlen(rn);
         uint32_t s = dn2cpp_reg_name_hash(rn, len) & built->mask;
         for (;;)
@@ -1165,7 +1165,7 @@ static const Dn2CppTypeRegIndex* dn2cpp_type_registry_index()
                 built->slots[s] = i;
                 break;
             }
-            const char* cn = dn2cpp_type_registry[cur].name;
+            const char* cn = dn2cpp_type_registry[cur].name();
             if (std::strncmp(cn, rn, len) == 0 && cn[len] == '\0')
                 break; // duplicate name: the first entry wins, as in the old scan
             s = (s + 1) & built->mask;
@@ -1197,7 +1197,7 @@ const Dn2CppTypeInfo* dn2cpp_type_registry_find(const char* name, int32_t len)
         int32_t cur = idx->slots[s];
         if (cur < 0)
             break;
-        const char* rn = dn2cpp_type_registry[cur].name;
+        const char* rn = dn2cpp_type_registry[cur].name();
         if (std::strncmp(rn, name, len) == 0 && rn[len] == '\0')
             return dn2cpp_type_registry[cur].type;
         s = (s + 1) & idx->mask;

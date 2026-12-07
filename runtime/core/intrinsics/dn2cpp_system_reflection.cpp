@@ -312,7 +312,7 @@ const void* const* dn2cpp_rgctx_synth(const Dn2CppTypeInfo* t, const Dn2CppTypeI
 static const Dn2CppTypeInfo* dn2cpp_find_aot_instantiation(
     const Dn2CppTypeInfo* def, const Dn2CppTypeInfo* const* args, int32_t argc)
 {
-    for (int32_t k = 0; k < dn2cpp_type_registry_count; k++)
+    for (int32_t k = 0; k < dn2cpp_type_registry_info.count; k++)
     {
         const Dn2CppTypeInfo* cand = dn2cpp_type_registry[k].type;
         if (cand->genericDef != def || (cand->flags & DN2CPP_TF_GENERICDEF) != 0)
@@ -935,7 +935,7 @@ Dn2CppArrayRef* dn2cpp_assembly_get_types(const char* asmName)
     if (asmName == nullptr)
         asmName = "System.Private.CoreLib";
     auto owned = [asmName](int32_t k) {
-        if (std::strcmp(dn2cpp_type_registry[k].name, "<Module>") == 0)
+        if (std::strcmp(dn2cpp_type_registry[k].name(), "<Module>") == 0)
             return false;
         const char* owner = dn2cpp_type_registry[k].type->reflection().assemblyName;
         if (owner == nullptr)
@@ -943,12 +943,12 @@ Dn2CppArrayRef* dn2cpp_assembly_get_types(const char* asmName)
         return std::strcmp(owner, asmName) == 0;
     };
     int32_t n = 0;
-    for (int32_t k = 0; k < dn2cpp_type_registry_count; k++)
+    for (int32_t k = 0; k < dn2cpp_type_registry_info.count; k++)
         if (owned(k))
             n++;
     Dn2CppArrayRef* arr = dn2cpp_newarr_ref(n);
     int32_t i = 0;
-    for (int32_t k = 0; k < dn2cpp_type_registry_count; k++)
+    for (int32_t k = 0; k < dn2cpp_type_registry_info.count; k++)
         if (owned(k))
             dn2cpp_gc_store_ref(&arr->data[i++], reinterpret_cast<Dn2CppObject*>(
                 dn2cpp_get_type_from_handle(dn2cpp_type_registry[k].type)));
@@ -1720,23 +1720,25 @@ static const Dn2CppTypeInfo* dn2cpp_type_registry_find_in_assembly(const char* n
     const Dn2CppTypeInfo* found = nullptr;
     int32_t firstToken = INT32_MAX;
     int32_t lastRank = -1;
-    for (int32_t i = 0; i < dn2cpp_type_registry_count; i++)
+    for (int32_t i = 0; i < dn2cpp_type_registry_info.count; i++)
     {
         const Dn2CppTypeRegEntry& row = dn2cpp_type_registry[i];
         if (!dn2cpp_type_assembly_eq(dn2cpp_ti_assembly_name(row.type), assembly)
             || (parentAssembly != nullptr
                 && !dn2cpp_type_assembly_eq(dn2cpp_ti_assembly_name(row.type), parentAssembly))
-            || (canonicalParentsOnly && ignoreCase != 0 && !row.caseFoldPathWinner)
-            || !dn2cpp_type_parent_eq(row.name, parentName, parentLen)
-            || !dn2cpp_type_name_eq(row.name, name, len, ignoreCase != 0))
+            || (canonicalParentsOnly && ignoreCase != 0 && !row.caseFoldPathWinner()))
+            continue;
+        const char* rowName = row.name();
+        if (!dn2cpp_type_parent_eq(rowName, parentName, parentLen)
+            || !dn2cpp_type_name_eq(rowName, name, len, ignoreCase != 0))
             continue;
         int32_t token = row.type->reflection().metadataToken;
-        if (found == nullptr || row.caseFoldRank > lastRank
-            || (row.caseFoldRank == lastRank && token > 0 && token < firstToken))
+        if (found == nullptr || row.caseFoldRank() > lastRank
+            || (row.caseFoldRank() == lastRank && token > 0 && token < firstToken))
         {
             found = row.type;
             firstToken = token > 0 ? token : INT32_MAX;
-            lastRank = row.caseFoldRank;
+            lastRank = row.caseFoldRank();
         }
     }
     if (found == nullptr)
@@ -1749,13 +1751,9 @@ static const Dn2CppTypeInfo* dn2cpp_type_registry_find_in_assembly(const char* n
                 return e->type;
     const Dn2CppTypeForwarder* forward = nullptr;
     int32_t forwardRank = -1;
-    const Dn2CppTypeForwarder* forwarders = dn2cpp_type_registry_count == 0
-        ? nullptr : dn2cpp_type_registry[0].forwarders;
-    int32_t forwarderCount = dn2cpp_type_registry_count == 0
-        ? 0 : dn2cpp_type_registry[0].forwarderCount;
-    for (int32_t i = 0; i < forwarderCount; i++)
+    for (int32_t i = 0; i < dn2cpp_type_registry_info.forwarderCount; i++)
     {
-        const Dn2CppTypeForwarder& row = forwarders[i];
+        const Dn2CppTypeForwarder& row = dn2cpp_type_registry_info.forwarders[i];
         if (!dn2cpp_type_assembly_eq(row.sourceAssembly, assembly)
             || (parentAssembly != nullptr
                 && !dn2cpp_type_assembly_eq(row.sourceAssembly, parentAssembly))
@@ -1810,10 +1808,10 @@ static const Dn2CppTypeInfo* dn2cpp_type_registry_find_nested(const char* name, 
     while (chosen != nullptr && cut < len)
     {
         const char* parentName = nullptr;
-        for (int32_t i = 0; i < dn2cpp_type_registry_count; i++)
+        for (int32_t i = 0; i < dn2cpp_type_registry_info.count; i++)
             if (dn2cpp_type_registry[i].type == chosen)
             {
-                parentName = dn2cpp_type_registry[i].name;
+                parentName = dn2cpp_type_registry[i].name();
                 break;
             }
         if (parentName == nullptr)
@@ -1976,7 +1974,7 @@ static const Dn2CppTypeInfo* dn2cpp_resolve_type_name(const char* s, size_t len,
                     s, bracket, depth + 1, ignoreCase, callerAssembly, requested, argumentAssembly, owningAssembly);
                 if (element == nullptr)
                     return nullptr;
-                for (int32_t i = 0; i < dn2cpp_type_registry_count; i++)
+                for (int32_t i = 0; i < dn2cpp_type_registry_info.count; i++)
                 {
                     const Dn2CppTypeInfo* candidate = dn2cpp_type_registry[i].type;
                     if ((candidate->flags & DN2CPP_TF_ARRAY) != 0
@@ -2031,7 +2029,7 @@ static const Dn2CppTypeInfo* dn2cpp_resolve_type_name(const char* s, size_t len,
     }
     if (argc == 0)
         return nullptr;
-    for (int32_t k = 0; k < dn2cpp_type_registry_count; k++)
+    for (int32_t k = 0; k < dn2cpp_type_registry_info.count; k++)
     {
         const Dn2CppTypeInfo* cand = dn2cpp_type_registry[k].type;
         if (cand->genericDef != def || (cand->flags & DN2CPP_TF_GENERICDEF) != 0
@@ -2615,7 +2613,7 @@ Dn2CppType* dn2cpp_memberinfo_declaring_type(Dn2CppObject* m)
         if ((ti->flags & DN2CPP_TF_NESTED) != 0)
         {
             const auto* definition = ti->genericDef != nullptr ? ti->genericDef : ti;
-            for (int32_t i = 0; i < dn2cpp_type_registry_count; i++)
+            for (int32_t i = 0; i < dn2cpp_type_registry_info.count; i++)
             {
                 const auto* owner = dn2cpp_type_registry[i].type;
                 const auto reflection = owner->reflection();
@@ -10480,7 +10478,7 @@ static bool dn2cpp_recorded_type_definition(const Dn2CppTypeInfo* type)
         return false;
     if (type->reflection().metadataToken != 0)
         return true;
-    for (int32_t i = 0; i < dn2cpp_type_registry_count; ++i)
+    for (int32_t i = 0; i < dn2cpp_type_registry_info.count; ++i)
         if (dn2cpp_type_registry[i].type == type)
             return true;
     return false;
@@ -11596,8 +11594,8 @@ Dn2CppType* dn2cpp_assembly_get_type(const char* asmName, Dn2CppString* name,
         auto owned = [asmName](const Dn2CppTypeInfo* ti) {
             return std::strcmp(dn2cpp_ti_assembly_name(ti), asmName) == 0;
         };
-        for (int32_t k = 0; k < dn2cpp_type_registry_count; k++)
-            if (owned(dn2cpp_type_registry[k].type) && matches(dn2cpp_type_registry[k].name))
+        for (int32_t k = 0; k < dn2cpp_type_registry_info.count; k++)
+            if (owned(dn2cpp_type_registry[k].type) && matches(dn2cpp_type_registry[k].name()))
                 return dn2cpp_get_type_from_handle(dn2cpp_validate_type_load(dn2cpp_type_registry[k].type));
         for (const Dn2CppDynTypeReg* e = dn2cpp_type_registry_dynamic_head(); e != nullptr; e = e->next)
             if (owned(e->type) && matches(e->name))
@@ -12115,7 +12113,7 @@ Dn2CppType* dn2cpp_type_make_array_type_rank(Dn2CppType* t, int32_t rank)
 // `new T[,]` of the shape, keeping the identity unique per (elem, rank).
 const Dn2CppTypeInfo* dn2cpp_find_array_ti_rank(const Dn2CppTypeInfo* elem, int32_t rank, bool nonSz)
 {
-    for (int32_t k = 0; k < dn2cpp_type_registry_count; k++)
+    for (int32_t k = 0; k < dn2cpp_type_registry_info.count; k++)
     {
         const Dn2CppTypeInfo* cand = dn2cpp_type_registry[k].type;
         if ((cand->flags & DN2CPP_TF_ARRAY) != 0 && cand->elementType == elem

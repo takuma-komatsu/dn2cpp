@@ -2080,18 +2080,18 @@ Dn2CppType* dn2cpp_type_get_nested_type(Dn2CppType* t, Dn2CppString* name, int32
 // Type.GetType resolves names through reachable type handles and forwarded-name
 // metadata. The folded rank and parent flag preserve CoreCLR's collision order
 // when a name is searched within an assembly or nested type.
-struct Dn2CppTypeForwarder;
 struct Dn2CppTypeRegEntry
 {
-    const char* name;
+    // Nonnegative: byte offset into the name pool. Negative: complemented literal index.
+    int32_t nameRef;
+    uint32_t fold;
     const Dn2CppTypeInfo* type;
-    int32_t caseFoldRank;
-    bool caseFoldPathWinner = true;
-    const Dn2CppTypeForwarder* forwarders = nullptr;
-    int32_t forwarderCount = 0;
+
+    const char* name() const;
+    int32_t caseFoldRank() const { return static_cast<int32_t>(fold & 0x7fffffffu); }
+    bool caseFoldPathWinner() const { return (fold & 0x80000000u) == 0; }
 };
 extern const Dn2CppTypeRegEntry dn2cpp_type_registry[];
-extern const int32_t dn2cpp_type_registry_count;
 struct Dn2CppTypeForwarder
 {
     const char* name;
@@ -2100,6 +2100,21 @@ struct Dn2CppTypeForwarder
     int32_t caseFoldRank;
     bool caseFoldPathWinner = true;
 };
+// Forwarders belong to the image, not to each type name.
+struct Dn2CppTypeRegistryInfo
+{
+    int32_t count;
+    int32_t forwarderCount;
+    const Dn2CppTypeForwarder* forwarders;
+    const char* namePool;
+    const char* const* literalNames;
+};
+extern const Dn2CppTypeRegistryInfo dn2cpp_type_registry_info;
+inline const char* Dn2CppTypeRegEntry::name() const
+{
+    return nameRef < 0 ? dn2cpp_type_registry_info.literalNames[~nameRef]
+                       : dn2cpp_type_registry_info.namePool + nameRef;
+}
 Dn2CppType* dn2cpp_type_get_by_name(Dn2CppString* name, int32_t throwOnError,
     int32_t ignoreCase = 0, const char* callerAssembly = nullptr);
 

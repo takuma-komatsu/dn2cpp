@@ -1983,7 +1983,7 @@ void dn2cpp_compare_info_require_native_culture(const Dn2CppNumberFormatInfo* c)
     std::memcpy(&header, c, sizeof(header));
     if (header == nullptr)
         return;
-    for (int32_t i = 0; i < dn2cpp_type_registry_count; ++i)
+    for (int32_t i = 0; i < dn2cpp_type_registry_info.count; ++i)
         if (header == dn2cpp_type_registry[i].type)
             dn2cpp_throw_platform_not_supported("CompareInfo initialization requires a native CultureInfo payload");
     for (const auto* entry = dn2cpp_type_registry_dynamic_head(); entry != nullptr; entry = entry->next)
