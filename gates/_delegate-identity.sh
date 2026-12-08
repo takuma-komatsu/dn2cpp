@@ -81,7 +81,7 @@ delegate_object_equality_only() {
     if ! reflection_full_profile; then axes=(default); fi
     for axis in "${axes[@]}"; do
         out="artifacts/reflect-invoke-object-equality-only-$axis"
-        local emit_flags=()
+        local emit_flags=(--no-trim-reflection)
         [ "$axis" != trimmed ] || emit_flags=(--trim-reflection)
         reflection_build_once samples/dotnet/ReflectInvoke/DelegateObjectEqualityOnly.csproj "$out/app" -m:1
         gate_capture "$out/clr.raw" reflection_oracle "$out/app/DelegateObjectEqualityOnly.dll"
@@ -125,6 +125,7 @@ delegate_identity_diff_axes() {
             trimmed) build_flags=(-p:DelegateIdentityIlOnly=true); emit_flags=(--trim-reflection -r "$out/app/DelegateVirtualIdentityLibrary.dll") ;;
             unshared) build_flags=(-p:DelegateIdentityIlOnly=true); emit_flags=(--no-shared-generics -r "$out/app/DelegateVirtualIdentityLibrary.dll") ;;
         esac
+        [[ "$axis" == *trimmed ]] || emit_flags+=(--no-trim-reflection)
         reflection_build_once samples/dotnet/ReflectInvoke/DelegateVirtualIdentityOnly.csproj "$out/app" -m:1 ${build_flags[@]+"${build_flags[@]}"}
         gate_capture "$out/clr.raw" reflection_oracle "$out/app/DelegateVirtualIdentityOnly.dll"
         gate_output status "$(cat "$out/clr.raw.status")" 0

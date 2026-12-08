@@ -297,7 +297,7 @@ internal sealed partial class Compilation
             ReachUnsafeAccessor(m);
             return;
         }
-        // Medium, reflection and virtual dispatch can retain a provider member
+        // Type-wide retention, reflection and virtual dispatch can retain a provider member
         // without a call token. Keep its callable replacement, never its managed IL.
         if (CoreIntrinsics.MdFrameworkEventSourceProvider.Matches(m) && TryNoteCutCallable(m))
             return;

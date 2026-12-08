@@ -64,6 +64,7 @@ runtime_lifetime_diff_routes() {
             clone-class-field-trimmed) flags=(--trim-reflection); app_route=clone-class-reflected-field ;;
             clone-class-field-unshared) flags=(--no-shared-generics); app_route=clone-class-reflected-field ;;
         esac
+        [[ "$route" == *trimmed ]] || flags+=(--no-trim-reflection)
         reflection_build_once samples/dotnet/ReflectInvoke/RuntimeLifetimeInterfacesOnly.csproj "$out/app" -p:LifetimeInterfaceRoute="$app_route"
         case "$app_route" in
             clone-class-reflected-field|array-clone-*) ;;

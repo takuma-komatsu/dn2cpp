@@ -5,6 +5,7 @@
 
 #include "dn2cpp_core.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>  // DateTime.Now/UtcNow wall clock
 #include <ctime>   // localtime_r for DateTime.Now local components
 #include <string>  // Path/File/Environment helpers
@@ -1283,14 +1284,11 @@ Dn2CppString* dn2cpp_exception_message(Dn2CppObject* ex)
     return dn2cpp_exception_message_stored(ex);
 }
 
-// ---- stack-trace resolution (function entry -> Dn2CppMethodInfo) ------------
+// ---- stack-trace resolution (function entry -> managed name) ---------------
 //
-// The name table is the reflection method table the program already carries: every
-// reachable emitted body has a Dn2CppMethodInfo row whose fnPtr is the emitted C++
-// function's address. Sorted by fnPtr it doubles as a reverse index, and a captured
-// frame — the function's ENTRY ADDRESS, per dn2cpp_pal_backtrace's contract — resolves
-// by EXACT match or not at all. Built lazily on the first RENDER (never at throw)
-// under std::call_once, which also sequences it after the type-bind copy in init.
+// Index the reflection rows' body addresses and the image's name-only rows for
+// stripped types. Build lazily on the first render, never at throw. A captured
+// entry matches an emitted entry exactly or not at all.
 //
 // Exact match is load-bearing. A nearest-row-below rule with any tolerance renames
 // the throw machinery as whatever managed body precedes it in the image — the linker
@@ -1303,7 +1301,7 @@ Dn2CppString* dn2cpp_exception_message(Dn2CppObject* ex)
 //   - -O2 inlining erases frames; only what the unwinder sees is reported.
 //   - A shared-generic canonical body emits no row of its own; every
 //     instantiation's row points at it. The index keeps the lexicographically
-//     smallest (declaringType, name, paramCount) row and marks the frame
+//     smallest (declaringType, name) pair and marks the frame
 //     "[shared generic]" — deterministic, but the named instantiation may not
 //     be the executing one. Linker ICF collapses the same way.
 //   - A frame whose function is not a table row (runtime C++, an intrinsic body, an
@@ -1312,12 +1310,28 @@ Dn2CppString* dn2cpp_exception_message(Dn2CppObject* ex)
 //   - Interpreted (hot-update patch) frames have no native fnPtr and are
 //     invisible; the AOT frames around them still resolve.
 
+static std::atomic<const Dn2CppStackNameImage*> g_stack_names{ nullptr };
+
+void dn2cpp_stack_names_install(const Dn2CppStackNameImage* image)
+{
+    // The image owns these immutable rows and installs them before managed code runs.
+    g_stack_names.store(image, std::memory_order_release);
+}
+
 struct Dn2CppExcFrameEntry
 {
     uintptr_t fn;
-    Dn2CppMetadataHandle<Dn2CppMethodInfo> mi;
-    bool collapsed; // several distinct rows share this fnPtr (shared generics / ICF)
+    const char* typeName;
+    const char* methodName;
+    bool collapsed; // distinct names share this fnPtr (shared generics / ICF)
 };
+
+static int dn2cpp_exc_compare_names(const Dn2CppExcFrameEntry& a, const Dn2CppExcFrameEntry& b)
+{
+    int c = std::strcmp(a.typeName != nullptr ? a.typeName : "", b.typeName != nullptr ? b.typeName : "");
+    return c != 0 ? c : std::strcmp(a.methodName != nullptr ? a.methodName : "",
+                                     b.methodName != nullptr ? b.methodName : "");
+}
 
 struct Dn2CppExcFrameIndex
 {
@@ -1331,11 +1345,19 @@ static std::vector<Dn2CppExcFrameEntry>& dn2cpp_exc_fn_index()
     std::call_once(state.once, []
     {
         std::vector<Dn2CppExcFrameEntry> rows;
-        auto add = [&rows](Dn2CppMetadataTable<Dn2CppMethodInfo> table, int32_t count)
+        auto addMethod = [&rows](Dn2CppMetadataHandle<Dn2CppMethodInfo> mi)
+        {
+            if (mi->fnPtr != nullptr)
+            {
+                const auto* owner = mi->declaringType;
+                rows.push_back({ reinterpret_cast<uintptr_t>(mi->fnPtr),
+                    owner != nullptr ? owner->name : nullptr, mi->name, false });
+            }
+        };
+        auto add = [&addMethod](Dn2CppMetadataTable<Dn2CppMethodInfo> table, int32_t count)
         {
             for (int32_t i = 0; i < count; i++)
-                if (table[i]->fnPtr != nullptr)
-                    rows.push_back({ reinterpret_cast<uintptr_t>(table[i]->fnPtr), table[i], false });
+                addMethod(table[i]);
         };
         for (int32_t k = 0; k < dn2cpp_type_registry_info.count; k++)
         {
@@ -1343,31 +1365,32 @@ static std::vector<Dn2CppExcFrameEntry>& dn2cpp_exc_fn_index()
             add(ti->reflection().methods, ti->reflection().methodCount);
             add(ti->reflection().ctors, ti->reflection().ctorCount);
             const auto initializer = ti->reflection().initializer;
-            if (initializer != nullptr && initializer->fnPtr != nullptr)
-                rows.push_back({ reinterpret_cast<uintptr_t>(initializer->fnPtr), initializer, false });
+            if (initializer != nullptr)
+                addMethod(initializer);
         }
-        auto nameOf = [](Dn2CppMetadataHandle<Dn2CppMethodInfo> mi, bool decl)
+        if (const auto* image = g_stack_names.load(std::memory_order_acquire))
         {
-            const char* s = decl
-                ? (mi->declaringType != nullptr ? mi->declaringType->name : nullptr)
-                : mi->name;
-            return s != nullptr ? s : "";
-        };
-        // Sort by fnPtr, ties by (declaringType, name, paramCount): the FIRST
-        // row per fnPtr is then the deterministic representative, independent
-        // of emit/registry order.
-        std::sort(rows.begin(), rows.end(),
-            [&nameOf](const Dn2CppExcFrameEntry& a, const Dn2CppExcFrameEntry& b)
+            const auto nameAt = [image](uint32_t ref)
             {
-                if (a.fn != b.fn)
-                    return a.fn < b.fn;
-                int c = std::strcmp(nameOf(a.mi, true), nameOf(b.mi, true));
-                if (c != 0)
-                    return c < 0;
-                c = std::strcmp(nameOf(a.mi, false), nameOf(b.mi, false));
-                if (c != 0)
-                    return c < 0;
-                return a.mi->paramCount < b.mi->paramCount;
+                constexpr uint32_t extraTag = 0x80000000u;
+                return (ref & extraTag) != 0
+                    ? image->extraNamePool + (ref & ~extraTag) : image->namePool + ref;
+            };
+            for (int32_t k = 0; k < image->count; k++)
+            {
+                const auto& block = image->blocks[k];
+                for (int32_t i = 0; i < block.count; i++)
+                {
+                    const auto& row = block.rows[i];
+                    rows.push_back({ reinterpret_cast<uintptr_t>(row.entry),
+                        nameAt(row.typeOffset), nameAt(row.methodOffset), false });
+                }
+            }
+        }
+        std::sort(rows.begin(), rows.end(),
+            [](const Dn2CppExcFrameEntry& a, const Dn2CppExcFrameEntry& b)
+            {
+                return a.fn == b.fn ? dn2cpp_exc_compare_names(a, b) < 0 : a.fn < b.fn;
             });
         for (size_t i = 0; i < rows.size(); i++)
         {
@@ -1375,8 +1398,7 @@ static std::vector<Dn2CppExcFrameEntry>& dn2cpp_exc_fn_index()
             {
                 // A second row naming the same body: keep the representative,
                 // note the collapse when it is a genuinely different identity.
-                if (std::strcmp(nameOf(state.entries.back().mi, true), nameOf(rows[i].mi, true)) != 0
-                    || std::strcmp(nameOf(state.entries.back().mi, false), nameOf(rows[i].mi, false)) != 0)
+                if (dn2cpp_exc_compare_names(state.entries.back(), rows[i]) != 0)
                     state.entries.back().collapsed = true;
                 continue;
             }
@@ -1423,10 +1445,9 @@ static bool dn2cpp_exc_frame_text(void* fnEntry, std::string& out)
     const Dn2CppExcFrameEntry* e = dn2cpp_exc_resolve_entry(fnEntry);
     if (e == nullptr)
         return false;
-    out += e->mi->declaringType != nullptr && e->mi->declaringType->name != nullptr
-        ? e->mi->declaringType->name : "<unknown>";
+    out += e->typeName != nullptr ? e->typeName : "<unknown>";
     out += '.';
-    out += e->mi->name != nullptr ? e->mi->name : "<unknown>";
+    out += e->methodName != nullptr ? e->methodName : "<unknown>";
     out += "()";
     if (e->collapsed)
         out += " [shared generic]";

@@ -483,7 +483,7 @@ gate_extra_asserts() {
     fi
 }
 DN2CPP_GATE_RUN_ARGS=string-clone-copies \
-    corelib_freeze_gate ReflectTypes "$EXPFILE" "${BCL[@]}" --no-ildiet "${ATTRIBUTE_ENUMERATION_KEEP[@]}"
+    corelib_freeze_gate ReflectTypes "$EXPFILE" "${BCL[@]}" --no-ildiet --no-trim-reflection "${ATTRIBUTE_ENUMERATION_KEEP[@]}"
 unset -f gate_extra_asserts
 
 if [ "$DN2CPP_REFLECT_TYPES_FULL" = 1 ]; then
@@ -1029,19 +1029,22 @@ gate_extra_asserts() {
 }
 # Helpers that read a Type parameter's attributes or construct a Type an attribute
 # carries are preserved explicitly; their callers' typeof arguments select nothing.
+# The full CLR comparison also observes members of framework types obtained at run
+# time. Keep their tables here; the trim-reflection gate separately exercises
+# recognized type and member lookup under default High.
 ORDINARY_TYPE_LEAVES_KEEP=(--link-xml samples/dotnet/ReflectTypes/keep-ordinary-type-leaves.xml)
 DN2CPP_STRICT_COMPLETION=1 ordinary_fixture_diff_gate ReflectTypes OrdinaryReflectionTypeLeaves \
-    System.Collections System.ComponentModel.Primitives --no-ildiet "${ORDINARY_TYPE_LEAVES_KEEP[@]}"
+    System.Collections System.ComponentModel.Primitives --no-ildiet --no-trim-reflection "${ORDINARY_TYPE_LEAVES_KEEP[@]}"
 if [ "$DN2CPP_REFLECT_TYPES_FULL" != 1 ]; then
     echo 'OK'
     exit 0
 fi
 DN2CPP_OUT_SUFFIX=-diet DN2CPP_STRICT_COMPLETION=1 \
     ordinary_fixture_diff_gate ReflectTypes OrdinaryReflectionTypeLeaves --built-app "$_CG_APP" \
-    System.Collections System.ComponentModel.Primitives "${ORDINARY_TYPE_LEAVES_KEEP[@]}"
+    System.Collections System.ComponentModel.Primitives --no-trim-reflection "${ORDINARY_TYPE_LEAVES_KEEP[@]}"
 DN2CPP_OUT_SUFFIX=-native DN2CPP_STRICT_COMPLETION=1 \
     ordinary_fixture_diff_gate ReflectTypes OrdinaryReflectionTypeLeaves --built-app "$_CG_APP" \
-    System.Collections System.ComponentModel.Primitives --no-ildiet --no-metadata-compression \
+    System.Collections System.ComponentModel.Primitives --no-ildiet --no-metadata-compression --no-trim-reflection \
     "${ORDINARY_TYPE_LEAVES_KEEP[@]}"
 # With no attribute read, the closed owner's retained row must reach the deepest
 # Type argument. Interning may share that row with its generic definition.

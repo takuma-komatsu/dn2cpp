@@ -121,7 +121,7 @@ public static class TranspileDriver
             Console.Error.WriteLine("error: MaxDegreeOfParallelism must be zero or a positive integer");
             return 1;
         }
-        if (options.StrippingLevel != StrippingLevel.High && !options.StrippingLevel.UsesTypeWideRetention())
+        if (!options.StrippingLevel.IsValid())
         {
             Console.Error.WriteLine("error: StrippingLevel must be High, Medium or Low");
             return 1;
@@ -157,13 +157,12 @@ public static class TranspileDriver
         // patch's imports by walking the base image's registry into those tables, so
         // trimming them leaves a patch unable to bind. The two flags are mutually
         // exclusive, said out loud so a build script asking for both learns which it got.
-        if (options.TrimReflection && options.HotupdateBase)
+        if (options.TrimReflection == true && options.HotupdateBase)
         {
             Console.Error.WriteLine(
                 "[dn2cpp] --trim-reflection is ignored under --hotupdate-base: the patch "
                 + "interpreter binds a patch's imports through the base image's method and "
                 + "field tables.");
-            options = options with { TrimReflection = false };
         }
 
         // Set once this run starts replacing the output's generated sources: a refusal

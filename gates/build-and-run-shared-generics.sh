@@ -30,9 +30,9 @@
 # Contains/IndexOf/Remove stay shared instead of cascading through
 # Array.IndexOf<T>), that non-async Task producers read each real closed identity
 # through rgctx without forfeiting their shared reference-group bodies, and
-# that sharing genuinely shrinks the output vs the
-# same transpile with --no-shared-generics (total generated*.cpp bytes AND
-# the header's method forward-declaration count must be strictly smaller).
+# that sharing shrinks the method-body chunks, the whole C++ source including
+# the header, and the header's method declaration count at default High. The
+# untrimmed comparison also keeps the original aggregate generated*.cpp check.
 #
 # Sharing collapses instantiations that COINCIDE; it does not bound how many are
 # created, and a generic that calls itself at an ever-deeper type argument creates
@@ -91,6 +91,8 @@ gate_python -c 'pass' >/dev/null || gate_skip "Python is required to inspect gen
 
 project=SharedGenerics
 out="artifacts/sharedgenerics"
+# The size check uses the ordinary method-body chunks, not the metadata TUs.
+export DN2CPP_SPLIT_BYTES=1048576
 
 echo "== 1/7 Locating the real CoreLib =="
 corelib=$(locate_corelib)
@@ -110,8 +112,8 @@ app="samples/dotnet/$project/bin/$CONFIG/$TFM/$project.dll"
 # rather than empty, and gate_cache_check answers that with a warning and no key
 # which would leave this gate uncacheable since it clears the dirs on
 # every run.
-rm -rf "$out" "$out-again" "$out-off"; mkdir -p "$out"
-if gate_cache_check "$out" "shared-generics|cli:$(_gate_cli_hash)|$corelib|trial-dispatch-prefix-argv:before-trial-dispatch|interface-rows-prefix-argv:before-interface-rows" \
+rm -rf "$out" "$out-again" "$out-off" "$out-full-on" "$out-full-off"; mkdir -p "$out"
+if gate_cache_check "$out" "shared-generics|default-high:body,total-source,header-decls|untrimmed:cpp-only|cli:$(_gate_cli_hash)|$corelib|trial-dispatch-prefix-argv:before-trial-dispatch|interface-rows-prefix-argv:before-interface-rows" \
         "$app" "${app%.dll}.runtimeconfig.json" "${app%.dll}.deps.json" \
         gates/fixtures/check-packed-reflection-rows.py; then
     gate_cache_hit_msg
@@ -394,20 +396,51 @@ fi
 interface_row='^[[:space:]]*\{ md_name_[0-9]+, &ti_GvmCanonicalSubset_IChain_GvmCanonicalSubset_Row, &dn2cpp_string_type, parmpool_[0-9]+, 1LL, 2LL, 0LL, 0, '
 gate_python gates/fixtures/check-packed-reflection-rows.py "$out" abstract
 
-echo "== 5/7 Transpiling with --no-shared-generics (size regression check) =="
+source_bytes() {
+    cat "$@" | wc -c | tr -d ' '
+}
+
+body_bytes() {
+    local chunks=("$1"/generated_b[0-9]*.cpp)
+    [ -f "${chunks[0]}" ] || { echo "FAIL: no method-body chunks in $1" >&2; return 1; }
+    source_bytes "${chunks[@]}"
+}
+
+echo "== 5/7 Sharing size regression checks =="
 invoke_cli "$app" "${refs[@]}" --no-shared-generics -o "$out-off"
-on_bytes=$(cat "$out"/generated*.cpp | wc -c | tr -d ' ')
-off_bytes=$(cat "$out-off"/generated*.cpp | wc -c | tr -d ' ')
+on_bodies=$(body_bytes "$out")
+off_bodies=$(body_bytes "$out-off")
+on_cpp=$(source_bytes "$out"/generated*.cpp)
+off_cpp=$(source_bytes "$out-off"/generated*.cpp)
+on_header=$(source_bytes "$out/generated.h")
+off_header=$(source_bytes "$out-off/generated.h")
+on_total=$((on_cpp + on_header))
+off_total=$((off_cpp + off_header))
 on_decls=$(grep -cE ' [A-Za-z_][A-Za-z0-9_]*_m[0-9]+' "$out/generated.h")
 off_decls=$(grep -cE ' [A-Za-z_][A-Za-z0-9_]*_m[0-9]+' "$out-off/generated.h")
-echo "generated*.cpp bytes: on=$on_bytes off=$off_bytes"
-echo "method decls (generated.h): on=$on_decls off=$off_decls"
-if [ "$on_bytes" -ge "$off_bytes" ]; then
-    echo "FAIL: --shared-generics output is not smaller ($on_bytes >= $off_bytes bytes)" >&2
+echo "default High method-body chunk bytes: on=$on_bodies off=$off_bodies"
+echo "default High remaining CPP bytes (includes metadata): on=$((on_cpp - on_bodies)) off=$((off_cpp - off_bodies))"
+echo "default High header bytes: on=$on_header off=$off_header"
+echo "default High CPP + header bytes: on=$on_total off=$off_total"
+echo "default High method decls (generated.h): on=$on_decls off=$off_decls"
+if [ "$on_bodies" -ge "$off_bodies" ] || [ "$on_total" -ge "$off_total" ]; then
+    echo "FAIL: --shared-generics must reduce both method-body chunks and total source at default High" >&2
     exit 1
 fi
 if [ "$on_decls" -ge "$off_decls" ]; then
     echo "FAIL: --shared-generics emits no fewer method bodies ($on_decls >= $off_decls decls)" >&2
+    exit 1
+fi
+
+# Full metadata can change the size balance. Preserve the original CPP-only
+# guarantee on that policy without building or running two more executables.
+invoke_cli "$app" "${refs[@]}" --no-trim-reflection --shared-generics -o "$out-full-on"
+invoke_cli "$app" "${refs[@]}" --no-trim-reflection --no-shared-generics -o "$out-full-off"
+full_on_cpp=$(source_bytes "$out-full-on"/generated*.cpp)
+full_off_cpp=$(source_bytes "$out-full-off"/generated*.cpp)
+echo "untrimmed generated*.cpp bytes: on=$full_on_cpp off=$full_off_cpp"
+if [ "$full_on_cpp" -ge "$full_off_cpp" ]; then
+    echo "FAIL: --shared-generics must reduce untrimmed CPP output ($full_on_cpp >= $full_off_cpp bytes)" >&2
     exit 1
 fi
 

@@ -95,7 +95,7 @@ fi
         base="$base-wasm"
         _CG_CORELIB_IN=$(locate_corelib_cross_posix pinned)
     fi
-    _corelib_gate_core TypedReferenceSignature "$base" "$@"
+    _corelib_gate_core TypedReferenceSignature "$base" "$@" --no-trim-reflection
     gate_capture_ok "$base/oracle" run_bounded dotnet "$_CG_APP"
     for mode in ordinary trimmed; do
         out="$base"

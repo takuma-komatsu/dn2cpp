@@ -1,9 +1,8 @@
 // Console-wasm smoke over the real CRI ADX LE archives, run under node.
 //
 // node has no AudioContext, so this program deliberately stays on the
-// no-audio surface: nothing here calls CriAtomCSharp.Initialize (whose wasm
-// arm routes to InitializeWEBAUDIO) or anything else that would touch Web
-// Audio output. What IS exercised, all before any library initialization:
+// no-audio surface: the Node run passes no arguments and never reaches the
+// web-audio link witness. What IS exercised, all before library initialization:
 //   - criAtom_GetVersionString / criAtom_IsInitialized (plain P/Invoke in,
 //     single-pointer-field NativeString back by value),
 //   - the error-callback machinery end to end: a raw function-pointer
@@ -107,9 +106,13 @@ internal static class Program
     }
 #endif
 
-    private static void Main()
+    private static void Main(string[] args)
     {
 #if CRI_PRESENT
+        // Keep a real Web Audio import demand after stripping, without running it
+        // in the no-argument Node smoke.
+        if (args.Length > 0 && args[0] == "--web-audio")
+            CriAtomExAsr.SetBusVolumeByName("MasterOut", 1.0f);
         Run();
 #else
         Console.WriteLine("CRI ADX LE package absent - stub build");

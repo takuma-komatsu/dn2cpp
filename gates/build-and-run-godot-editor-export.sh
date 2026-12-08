@@ -215,7 +215,7 @@ fi
 # would leave this gate uncached on every fresh clone.
 mkdir -p "$OUT"
 if gate_cache_check "$OUT" \
-    "godot-editor-export|trim-reflection,trim-godot-classes,shared-generics:unset,on,off,mixed,extra|il-prestripping:unset,off,on,extra-no-ildiet|wasm-optimization:unset,1,2,3,invalid|declang=${DN2CPP_DECLANG_COMPILER:-disabled}|declang-sig=$(if [ -n "${DN2CPP_DECLANG_COMPILER:-}" ]; then file_sig "$DN2CPP_DECLANG_COMPILER"; else echo disabled; fi)|os=$DN2CPP_OS|$(godot_fork_ctx)|tmpl=$(file_sig "$DESKTOP_TEMPLATE")|tmpl-debug=$DEBUG_TEMPLATE_SIG" \
+    "godot-editor-export|reflection-trimming:by-level,on,off,extra|trim-godot-classes,shared-generics:unset,on,off,mixed,extra|il-prestripping:unset,off,on,extra-no-ildiet|wasm-optimization:unset,1,2,3,invalid|declang=${DN2CPP_DECLANG_COMPILER:-disabled}|declang-sig=$(if [ -n "${DN2CPP_DECLANG_COMPILER:-}" ]; then file_sig "$DN2CPP_DECLANG_COMPILER"; else echo disabled; fi)|os=$DN2CPP_OS|$(godot_fork_ctx)|tmpl=$(file_sig "$DESKTOP_TEMPLATE")|tmpl-debug=$DEBUG_TEMPLATE_SIG" \
     "$SELFHOST_BIN" \
     dist/package-toolchain.sh \
     "$SAMPLE" \
@@ -348,7 +348,7 @@ fi
 
 # The first export deliberately omits the setting: absence is the compatibility
 # case for existing presets and must select the documented default (ON).
-for option in incremental_gc il_prestripping trim_reflection trim_godot_classes shared_generics; do
+for option in incremental_gc il_prestripping reflection_trimming trim_godot_classes shared_generics; do
     if awk -v preset="$PRESET" -v key="dotnet/dn2cpp/$option" '
         /^name=/ { selected = ($0 == "name=\"" preset "\"") }
         selected && index($0, key "=") == 1 { found = 1 }
@@ -624,17 +624,22 @@ GEN_WITNESS="$GEN_DIR/dn2cpp-gate-prestripping-witness"
 PREVIOUS_ILDIET_LOG=
 
 assert_il_prestripping() {
-    local expected="$1" snapshot="$2" exporter_log
+    local expected="$1" snapshot="$2" trim="${3:-profile}" exporter_log transpile_args
     exporter_log="$(first_line "$(ls -t "$PROJ"/.godot/mono/temp/bin/dn2cpp/logs/export-*.log 2>/dev/null)")"
     if [ -z "$exporter_log" ] || [ "$exporter_log" = "$PREVIOUS_ILDIET_LOG" ]; then
         echo "FAIL: re-export wrote no new exporter log" >&2
         exit 1
     fi
     # ILDiet must not change the default downstream optimization arguments.
-    for optimization_flag in --trim-reflection --trim-godot-classes; do
-        grep -qF -- "$optimization_flag" "$exporter_log" \
-            || { echo "FAIL: exporter omitted $optimization_flag ($exporter_log)" >&2; exit 1; }
-    done
+    transpile_args="$(grep -F -- '--dotnet-module' "$exporter_log" | grep -F '$ ')" || return 1
+    if [[ " $transpile_args " != *" --stripping-level high "* || " $transpile_args " != *" --trim-godot-classes "* || " $transpile_args " == *" --no-trim-reflection "* ]]; then
+        echo "FAIL: unexpected optimization arguments: $transpile_args" >&2; exit 1
+    fi
+    if [[ " $transpile_args " == *" --trim-reflection "* ]]; then
+        [ "$trim" = on ] || { echo "FAIL: High did not inherit its profile" >&2; exit 1; }
+    else
+        [ "$trim" = profile ] || { echo "FAIL: explicit reflection On missing" >&2; exit 1; }
+    fi
     if grep -qF -- '--no-shared-generics' "$exporter_log"; then
         echo "FAIL: exporter disabled default shared generics ($exporter_log)" >&2
         exit 1
@@ -759,7 +764,8 @@ assert_export_artifact_and_run "$OUT/run-incremental-gc-off.log" stop-the-world
 
 set_dn2cpp_bool_preset incremental_gc true
 set_dn2cpp_bool_preset il_prestripping true
-for option in trim_reflection trim_godot_classes shared_generics; do
+set_dn2cpp_bool_preset reflection_trimming 1
+for option in trim_godot_classes shared_generics; do
     set_dn2cpp_bool_preset "$option" true
 done
 : > "$GEN_WITNESS"
@@ -774,7 +780,7 @@ if ! godot_export_step 1200 "$REEXPORT_LOG" "$APP" \
 fi
 assert_export_succeeded "$REEXPORT_LOG" "the incremental re-export"
 assert_incremental_gc_cache ON
-assert_il_prestripping ON "$OUT/exporter-il-prestripping-on.log"
+assert_il_prestripping ON "$OUT/exporter-il-prestripping-on.log" on
 if grep -qF "dn2cpp: stale build cache reset" "$REEXPORT_LOG"; then
     echo "FAIL: the re-export discarded a build cache that was still current — the" >&2
     echo "      staleness test now fires on an unchanged toolchain, so every export" >&2
@@ -1209,7 +1215,7 @@ if ! godot_export_step 2400 "$STALE_LOG" "$APP" \
 fi
 mv "$OUT/project-before-no-ildiet.godot" "$PROJ/project.godot"
 assert_export_succeeded "$STALE_LOG" "the export over a stale build cache"
-assert_il_prestripping OFF "$OUT/exporter-il-prestripping-explicit-off.log"
+assert_il_prestripping OFF "$OUT/exporter-il-prestripping-explicit-off.log" on
 # The recovery must be REPORTED, and report both paths: a silent recreate is
 # indistinguishable from a build directory that was never populated, and the whole
 # value of the line is telling a user which two trees disagreed.

@@ -196,6 +196,10 @@ gate_output status "$(cat "$out/native-3.status")" "$(cat "$out/oracle-3.status"
 cp "$out/native-3.stderr" "$out/unicode.err"
 
 echo "-- throwing module initializer aborts before the entry-point output --"
+# Keep the missing-reflection case exercised: the unwinder must name Init even
+# when its library type has no reflection method table at the default High.
+grep -qE 'ti_ThrowingModuleInitializer_Initializer = .*DN2CPP_TF_METADATA_STRIPPED' "$out"/generated*.cpp \
+    || { echo "FAIL: module initializer type was not reflection-trimmed" >&2; exit 1; }
 gate_capture "$out/module-failure/native" run_bounded env DN2CPP_THROW_MODULE_INITIALIZER=1 \
     "./$out/$project$EXE_EXT"
 gate_capture "$out/module-failure/oracle" run_bounded env DN2CPP_THROW_MODULE_INITIALIZER=1 \

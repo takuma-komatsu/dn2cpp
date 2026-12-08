@@ -31,9 +31,9 @@ def shell(source, cwd, extra=None):
 driver = GATES / "fixtures/ildiet-metadata-validation/check-stripping.py"
 driver_source = driver.read_text(encoding="utf-8")
 prefix = driver_source[:driver_source.index("directory.mkdir(parents=True, exist_ok=True)")]
-standard_levels = ["default", "high", "medium"]
+standard_levels = ["default", "high", "medium", "low"]
 for suffix, valid, expected in [
-        ([], True, [["raw", "full"], [*standard_levels, "low"]]),
+        ([], True, [["raw", "full"], standard_levels]),
         (["--representative"], True, [["full"], standard_levels]),
         (["--with-medium"], False, None),
         (["--representative", "--representative"], False, None)]:
@@ -49,12 +49,12 @@ preserve = (GATES / "build-and-run-preserve-control.sh").read_text(encoding="utf
 profile_start = preserve.index('case "${DN2CPP_PRESERVE_CONTROL_FULL:-0}" in')
 profile_end = preserve.index('echo "preserve-control-profile=', profile_start)
 profile = preserve[profile_start:profile_end]
-section_start = preserve.index('echo "== Basic High/Medium retention and inert initializers =="')
+section_start = preserve.index('echo "== Basic stripping-level retention and inert initializers =="')
 section_end = preserve.index('echo "== Type attribute arguments', section_start)
 graph_start = preserve.index('echo "== Definition graph scans')
 graph_end = preserve.index('echo "== Conditional engine scripts', graph_start)
 section = preserve[section_start:section_end] + preserve[graph_start:graph_end] + "\npreserve_full\n"
-check(section_start < preserve.index("    exit 0", section_start), "basic Medium must run before the short-profile return")
+check(section_start < preserve.index("    exit 0", section_start), "basic stripping must run before the short-profile return")
 stubs = r'''
 set -euo pipefail
 CONFIG=Debug TFM=net11.0 ILD_DLL=ildiet CLI_BIN=cli CLI_DLL=cli/dn2cpp.dll EXE_EXT= _CG_CORELIB=corelib
@@ -69,8 +69,8 @@ run_bounded() { :; }
 '''
 with tempfile.TemporaryDirectory(prefix="dn2cpp-stripping-profile-test-") as temp:
     for value, modes in [("0", ("full",)), ("1", ("raw", "full"))]:
-        expected = {f"emission-{fixture}-{axis}" for fixture in ("medium", "retained-equality", "forwarded-attribute", "high") for axis in modes}
-        expected |= {f"emission-intercept-{kind}-{level}-{axis}" for kind in ("retained", "called") for level in ("high", "medium") for axis in modes}
+        expected = {f"emission-{fixture}-{axis}" for fixture in ("low", "retained-equality", "forwarded-attribute", "high") for axis in modes}
+        expected |= {f"emission-intercept-{kind}-{level}-{axis}" for kind in ("retained", "called") for level in ("high", "low") for axis in modes}
         result = shell(stubs + profile + section, temp, {"DN2CPP_PRESERVE_CONTROL_FULL": value})
         check(result.returncode == 0, (value, result.stderr))
         actual = [Path(line.split(":", 1)[1]).name for line in result.stdout.splitlines() if line.startswith("NATIVE:")]
@@ -118,7 +118,7 @@ for inherited in ("1", "bad"):
     values = result.stdout.splitlines()
     for flag in profiles.values():
         check(values.count(flag + "=0") == 1, (flag, values))
-check("default High plus basic High/Medium retention and initializer regressions" in premerge,
+check("High/Medium member reachability, Low type retention and initializer regressions" in premerge,
       "receipt must describe actual stripping scope")
 # Compare the actual representative emit-order branch with lightweight callbacks.
 emit_source = (GATES / "build-and-run-emit-order-stability.sh").read_text(encoding="utf-8")

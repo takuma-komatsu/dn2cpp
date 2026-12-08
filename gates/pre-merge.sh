@@ -2553,7 +2553,7 @@ if [ "$CULTURE_EXCLUDED" = 1 ]; then
     note "CultureInfoAPI: excluded (opt in with --with-culture); not counted as passed."
 fi
 note "configs: $CONFIGS"
-note "stripping: default High plus basic High/Medium retention and initializer regressions."
+note "stripping: High/Medium member reachability, Low type retention and initializer regressions."
 note "coverage: representative aggregate gates; shared binaries retain runtime and output assertions."
 note "optional details: isolated roots, raw/preprocessed pairs, layout refusals, extended backend and detailed culture matrices skipped (not selected); not counted as passed."
 if [ "$SKIP_XCODE" = 1 ]; then
@@ -3032,7 +3032,7 @@ if [ "$OVERALL" -eq 0 ]; then
             printf 'Xcode:   selected (%s selection)\n' "$XCODE_SELECTION"
         fi
         printf 'configs: %s\n' "$CONFIGS"
-        printf 'stripping: default High plus basic High/Medium retention and initializer regressions.\n'
+        printf 'stripping: High/Medium member reachability, Low type retention and initializer regressions.\n'
         printf 'coverage: representative aggregate gates; shared binaries retain runtime and output assertions.\n'
         printf 'optional details: isolated roots, raw/preprocessed pairs, layout refusals, extended backend and detailed culture matrices skipped (not selected); not counted as passed.\n'
         printf 'culture: %s\n' "$CULTURE_NOTE"

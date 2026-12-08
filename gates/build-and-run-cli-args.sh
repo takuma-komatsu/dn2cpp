@@ -63,7 +63,7 @@ echo "corelib: $CORELIB"
 # make this gate permanently uncacheable since it clears OUT on every run.
 OUT=artifacts/cli-args-baseline
 rm -rf "$OUT"; mkdir -p "$OUT"
-if gate_cache_check "$OUT" "cli-args|combined-acceptance|ildiet-arg:literal-budget-request|auto-ref:selected-corelib|corelib:aot-required,isa-optional|cli:$(_gate_cli_hash)" \
+if gate_cache_check "$OUT" "cli-args|combined-acceptance|reflection-root:reject-invalid|ildiet-arg:literal-budget-request|auto-ref:selected-corelib|corelib:aot-required,isa-optional|cli:$(_gate_cli_hash)" \
         "$APP" "$CONSOLE_CLI" "$CORELIB" "$(dirname "$CORELIB")/System.Runtime.dll"; then
     gate_cache_hit_msg
     exit 0
@@ -227,6 +227,19 @@ assert_rejected "console jobs negative" "-2" console "$APP" -r "$CORELIB" -o "$O
 assert_rejected "console jobs non-numeric" "many" console "$APP" -r "$CORELIB" -o "$OUT" --jobs many
 
 echo "OK: both baseline worker-count runs verified --no-metadata-compression"
+
+echo "== Both frontends reject invalid reflection roots =="
+reflection_refusal="$OUT/rejected-reflection-root"
+for frontend in full console; do
+    assert_rejected "$frontend misspelled reflection root option" '--refelction-root' "$frontend" "$APP" -r "$CORELIB" \
+        -o "$reflection_refusal" --refelction-root Sample.Program
+    assert_rejected "$frontend reflection root missing value" '--reflection-root expects a type name' "$frontend" "$APP" -r "$CORELIB" \
+        -o "$reflection_refusal" --reflection-root
+    assert_rejected "$frontend reflection root unknown type" 'no loaded type is named Sample.NoSuchType' "$frontend" "$APP" -r "$CORELIB" \
+        --no-ildiet -o "$reflection_refusal" --reflection-root Sample.NoSuchType
+done
+! compgen -G "$reflection_refusal/generated*" >/dev/null \
+    || { echo 'FAIL: an invalid reflection root reached C++ emission' >&2; exit 1; }
 
 echo "== Additional ILDiet arguments reject invalid values and protocol overrides =="
 for frontend in full console; do

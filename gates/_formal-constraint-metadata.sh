@@ -197,6 +197,7 @@ formal_constraint_diff_axes() {
             trimmed) flags=(--trim-reflection) ;;
             unshared) flags=(--no-shared-generics); build_flags=(-p:FormalConstraintsUnshared=true) ;;
         esac
+        [[ "$axis" == *trimmed ]] || flags+=(--no-trim-reflection)
         reflection_build_once samples/dotnet/ReflectInvoke/FormalConstraintsOnly.csproj "$out/app" ${build_flags[@]+"${build_flags[@]}"}
         gate_capture_ok "$out/clr.raw" reflection_oracle "$out/app/FormalConstraintsOnly.dll"
         DN2CPP_STRICT_COMPLETION=1 invoke_cli "$out/app/FormalConstraintsOnly.dll" -r "$(locate_corelib)" \

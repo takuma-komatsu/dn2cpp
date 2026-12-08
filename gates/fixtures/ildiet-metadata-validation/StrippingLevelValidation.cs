@@ -37,7 +37,7 @@ static partial class StrippingLevelValidation
         }
         if (args.Length == 3 && args[0] == "--check-stripping-fixture")
         {
-            Check(args[1], args[2].StartsWith("medium", StringComparison.Ordinal), args[2] != "medium-direct");
+            Check(args[1], args[2].StartsWith("low", StringComparison.Ordinal), args[2] != "low-direct");
             Console.WriteLine("stripping-ildiet=" + args[2]);
             return true;
         }
@@ -504,7 +504,7 @@ static partial class StrippingLevelValidation
     // dispatch to an override that reads a static, a boxed struct's Equals and
     // GetHashCode, and a static read. Executed code enters them only through
     // TraceEntry's boxed Equals, an edge reachability adds after its drain; Main's
-    // tokens make Medium retention reach every trigger body, override and initializer
+    // tokens make type-wide retention reach every trigger body, override and initializer
     // first. Used's signature also retains each trigger owner, which keeps its uncalled
     // Dormant method. Every path prints the initializer count before and after its
     // trigger, the initializer prints its own line, and a dispatched path prints the
@@ -769,34 +769,34 @@ static partial class StrippingLevelValidation
         File.Copy(Path.Combine(original, "link.xml"), Path.Combine(directory, "link.xml"), overwrite: true);
     }
 
-    static void Check(string directory, bool medium, bool metadataRoot)
+    static void Check(string directory, bool typeWide, bool metadataRoot)
     {
         using var library = AssemblyDefinition.ReadAssembly(Path.Combine(directory, "MediumLib.dll"));
         var mod = library.MainModule;
         bool Body(string type, string method) => mod.GetType("MediumFixture." + type)?.Methods
             .Any(m => m.Name == method && m.HasBody && m.Body.Instructions.Last().OpCode.Code == Code.Ret) == true;
-        Require(Body("Used", ".ctor") == medium, "wrong private constructor retention");
-        Require(Body("PreservedOnly", ".ctor") == medium && Body("PreservedOnly", "Marker") == medium,
+        Require(Body("Used", ".ctor") == typeWide, "wrong private constructor retention");
+        Require(Body("PreservedOnly", ".ctor") == typeWide && Body("PreservedOnly", "Marker") == typeWide,
             "field-only preservation did not activate type-wide policy");
-        Require(Body("RefLikeTarget", "Marker") == medium, "byref-like type token did not retain its methods");
-        Require(Body("Outer/Inner", "Marker") == medium, "nested type body retention changed");
+        Require(Body("RefLikeTarget", "Marker") == typeWide, "byref-like type token did not retain its methods");
+        Require(Body("Outer/Inner", "Marker") == typeWide, "nested type body retention changed");
         Require(!Body("Outer", "MustStayAbsent"), "nested type widened its enclosing owner's bodies");
-        Require(Body("Open`1", "Uncalled") == medium, "open generic definition lost its original body");
+        Require(Body("Open`1", "Uncalled") == typeWide, "open generic definition lost its original body");
         Require(!Body("DebugProxy", "Marker") && !Body("DebugOpenProxy`1", "OpenMarker"),
             "a debugger view attribute kept proxy bodies");
         Require(Body("DebugDirectProxy", "Marker") && Body("DebugPreservedProxy", "Marker"),
             "a debugger view lost independent call or preservation authority");
-        Require(Body("DebugNamedTarget", "Marker") == medium && Body("HomonymProxy", "Marker") == medium,
+        Require(Body("DebugNamedTarget", "Marker") == typeWide && Body("HomonymProxy", "Marker") == typeWide,
             "the debugger view exception widened to a named argument or a user attribute");
-        if (medium)
+        if (typeWide)
             Require(mod.GetType("MediumFixture.DebugProxy") is not null && mod.GetType("MediumFixture.DebugOpenProxy`1") is not null,
                 "a debugger view lost its concrete or open generic type definition");
         foreach (string name in new[] { "get_Value", "set_Value", "add_Changed", "remove_Changed", "Follow", "Signature", "Generic" })
-            Require(Body("Used", name) == medium, "wrong selected body: " + name);
-        Require(Body("Used", "Retains") == medium, "initializer trace owners lost their signature retention");
+            Require(Body("Used", name) == typeWide, "wrong selected body: " + name);
+        Require(Body("Used", "Retains") == typeWide, "initializer trace owners lost their signature retention");
         foreach (string owner in TraceOwners)
-            Require(Body(owner, "Dormant") == medium, "wrong type-wide retention of an initializer trace owner: " + owner);
-        if (medium)
+            Require(Body(owner, "Dormant") == typeWide, "wrong type-wide retention of an initializer trace owner: " + owner);
+        if (typeWide)
         {
             foreach (string target in Targets) Require(Body(target, "Marker"), "lost type closure: " + target);
             Require(Body("Box`1", ".ctor") && Body("Box`1", "Marker"), "lost generic definition members");
@@ -819,25 +819,16 @@ static partial class StrippingLevelValidation
         string descriptor = Path.Combine(directory, "link.xml");
         if (!File.Exists(descriptor)) descriptor = Path.Combine(directory, "preservation.xml");
         optionsType.GetProperty("LinkXmlFiles")!.SetValue(options, new[] { descriptor });
-        if (mode != "medium-direct") optionsType.GetProperty("ReflectionRoots")!.SetValue(options, new[] { "MediumFixture.MetadataOnly" });
-        bool medium = mode.StartsWith("medium", StringComparison.Ordinal);
+        if (mode != "low-direct") optionsType.GetProperty("ReflectionRoots")!.SetValue(options, new[] { "MediumFixture.MetadataOnly" });
+        bool typeWide = mode.StartsWith("low", StringComparison.Ordinal);
         var level = assembly.GetType("Dn2Cpp.StrippingLevel", throwOnError: true)!;
-        optionsType.GetProperty("StrippingLevel")!.SetValue(options, Enum.Parse(level, medium ? "Medium" : "High"));
+        optionsType.GetProperty("StrippingLevel")!.SetValue(options, Enum.Parse(level, typeWide ? "Low" : mode, ignoreCase: true));
         var compilationType = assembly.GetType("Dn2Cpp.Compilation", throwOnError: true)!;
         string[] paths = { Path.Combine(directory, "MediumApp.dll"), Path.Combine(directory, "MediumLib.dll"),
             Path.Combine(directory, "System.Private.CoreLib.dll") };
         string descriptorOwner = Path.Combine(directory, "Microsoft.DescriptorOwner.dll");
         bool hasDescriptorOwner = File.Exists(descriptorOwner);
         if (hasDescriptorOwner) paths = [.. paths, descriptorOwner];
-        bool memberLevelReference = mode == "medium-member-level-reference";
-        if (memberLevelReference)
-        {
-            var resolved = optionsType.GetProperty("ResolvedLoadSet", BindingFlags.NonPublic | BindingFlags.Instance)!;
-            var resolve = resolved.PropertyType.GetMethod("Resolve", BindingFlags.NonPublic | BindingFlags.Static)!;
-            var loadSet = resolve.Invoke(null, [paths, options, false])!;
-            ((ISet<string>)Read(loadSet, "BackendMemberLevelReferences")).Add("MediumLib");
-            resolved.SetValue(options, loadSet);
-        }
         object compilation;
         try { compilation = compilationType.GetMethod("Create", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, new[] { paths, options })!; }
         catch (System.Reflection.TargetInvocationException e) when (e.InnerException is not null) { throw e.InnerException; }
@@ -846,36 +837,30 @@ static partial class StrippingLevelValidation
         var reachable = ((IEnumerable)Read(compilation, "Reachable")).Cast<object>().ToArray();
         string Owner(object method) => (string)Read(Read(method, "DeclaringClass"), "FullName");
         bool Body(string type, string method) => reachable.Any(m => Owner(m) == type && (string)Read(m, "Name") == method);
-        if (memberLevelReference)
-        {
-            Require(!Body("MediumFixture.Used", ".ctor"), "Medium retained an unused constructor on a member-level reference");
-            Require(Body("MediumFixture.DebugDirectProxy", "Marker"), "member-level reference lost a direct call");
-            return;
-        }
-        Require(Body("MediumFixture.EmbeddedOnly", "Marker") == (hasDescriptorOwner && medium),
+        Require(Body("MediumFixture.EmbeddedOnly", "Marker") == (hasDescriptorOwner && typeWide),
             "cross-assembly descriptor did not follow its owner's reachability");
-        Require(Body("MediumFixture.Used", ".ctor") == medium, "core lost private constructor policy");
-        Require(Body("MediumFixture.PreservedOnly", ".ctor") == medium && Body("MediumFixture.PreservedOnly", "Marker") == medium,
+        Require(Body("MediumFixture.Used", ".ctor") == typeWide, "core lost private constructor policy");
+        Require(Body("MediumFixture.PreservedOnly", ".ctor") == typeWide && Body("MediumFixture.PreservedOnly", "Marker") == typeWide,
             "core field-only preservation did not activate type-wide policy");
-        Require(Body("MediumFixture.RefLikeTarget", "Marker") == medium, "core lost byref-like type token");
-        Require(Body("Inner", "Marker") == medium, "core lost nested type token");
+        Require(Body("MediumFixture.RefLikeTarget", "Marker") == typeWide, "core lost byref-like type token");
+        Require(Body("Inner", "Marker") == typeWide, "core lost nested type token");
         Require(!Body("MediumFixture.Outer", "MustStayAbsent"), "core widened enclosing owner's bodies");
         Require(!Body("MediumFixture.DebugProxy", "Marker") && !reachable.Any(m => (string)Read(m, "Name") == "OpenMarker"),
             "core granted debugger-only views executable bodies");
         Require(Body("MediumFixture.DebugDirectProxy", "Marker") && Body("MediumFixture.DebugPreservedProxy", "Marker"),
             "core lost an independently called or preserved debugger view");
-        Require(Body("MediumFixture.DebugNamedTarget", "Marker") == medium && Body("MediumFixture.HomonymProxy", "Marker") == medium,
+        Require(Body("MediumFixture.DebugNamedTarget", "Marker") == typeWide && Body("MediumFixture.HomonymProxy", "Marker") == typeWide,
             "core suppressed a named argument or homonymous attribute dependency");
         foreach (string name in new[] { "get_Value", "set_Value", "add_Changed", "remove_Changed", "Follow", "Signature" })
-            Require(Body("MediumFixture.Used", name) == medium, "core body policy mismatch: " + name);
+            Require(Body("MediumFixture.Used", name) == typeWide, "core body policy mismatch: " + name);
         Require(!reachable.Any(m => Owner(m) is "MediumFixture.Unreferenced" or "MediumFixture.MetadataOnly"),
             "core metadata discovery kept unrelated bodies");
         bool retainedEquality = reachable.Any(m => Owner(m) == "MediumFixture.DormantDeferredTarget");
         if (!retainedEquality)
             foreach (string owner in TraceOwners)
-                Require(Body("MediumFixture." + owner, "Dormant") == medium,
+                Require(Body("MediumFixture." + owner, "Dormant") == typeWide,
                     "core type-wide retention mismatch for an initializer trace owner: " + owner);
-        if (!medium) return;
+        if (!typeWide) return;
         foreach (string target in Targets) Require(Body("MediumFixture." + target, "Marker"), "core lost closure: " + target);
         Require(Body("System.MediumWitness", "FrameworkPrivate"), "core excluded a framework type");
         Require(reachable.Any(m => Owner(m).StartsWith("MediumFixture.Box_", StringComparison.Ordinal)
@@ -941,7 +926,7 @@ static partial class StrippingLevelValidation
 
     // CoreLib owners of an ICU PAL import and a CoreCLR QCall import, each reached by a
     // direct call and an address-taken call. The entry only touches the owners, so the
-    // imports are retained by Medium and never called.
+    // imports are retained by Low and never called.
     static void CreateUnavailableImports(string original, string directory)
     {
         Directory.CreateDirectory(directory);

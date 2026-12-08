@@ -4039,7 +4039,7 @@ internal sealed partial class CppEmitter
                 || !_c.KeepsReflectionMetadata(cls))
                 return;
             // Tokens cover every module; attribute factories also cover framework
-            // types whose complete surface Medium retains.
+            // types whose complete surface Low retains.
             bool opaque = _e.IsOpaque(cls);
             bool fieldAttributes = _c.KeepsTypeAttributeMetadata(cls) && (!opaque || _c.FieldNullabilityDataUsed);
             var fieldHandles = new Dictionary<string, FieldDefinitionHandle>();
@@ -4240,7 +4240,7 @@ internal sealed partial class CppEmitter
             bool appCls = cls.Module == _c.AppModule && !_e.IsOpaque(cls);
             // Attribute retention is independent of whether a member has an invoker.
             bool attrCls = _c.KeepsTypeAttributeMetadata(cls) && !_e.IsOpaque(cls);
-            // Reference rows need a reachable body, a lookup/Medium keep, or an accessor
+            // Reference rows need a reachable body, a lookup or type-wide keep, or an accessor
             // demand. A hot-update base keeps the interpreter's member import contract.
             // (Row filter mirrored by NoteReflectedMemberTypes — keep in step.)
             bool trim = !nativeImplementation && prefix != "delegatetab" && !appCls && !_e._hotUpdateBase;
@@ -4836,6 +4836,8 @@ internal sealed partial class CppEmitter
             // would name never-emitted canonical-world type-infos) — skip it.
             var seenMethod = new HashSet<string>(System.StringComparer.Ordinal);
             bool keepRefl = _c.KeepsReflectionMetadata(cls);
+            if (!keepRefl)
+                _e.NoteStrippedStackNames(cls);
             var propertyAccessors = ReflectionAccessorHandles(cls);
             var methods = !keepRefl ? new List<MethodInfo>() : _e.ReflectionMethods(cls)
                 .Where(m => !IsRuntimeConstructor(m) && !IsRuntimeInitializer(m)

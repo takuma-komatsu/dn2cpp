@@ -69,12 +69,10 @@ A new export-preset enum option `dotnet/export_backend`:
 Every export target offers **Stripping Level**, the enum preset option
 `dotnet/dn2cpp/stripping_level`, visible with the dn2cpp backend. **High** (value
 `0`) is the default, including for presets without the key. **Medium** (`1`)
-retains all members of statically referenced application and library types.
-GodotSharp and verified BCL references use member-level retention. **Low** (`2`)
-also roots all declared types in the primary game assembly and retains all
-members of statically referenced GodotSharp types. Verified BCL references
-still use member-level retention. Low requires a toolchain bundle with a
-Low-capable compiler and matching ILDiet companion.
+has the same member-level reachability as High. **Low** (`2`) roots declared
+types in the primary game assembly and keeps all members of statically used
+non-framework types, including GodotSharp. Verified BCL references still use
+member-level retention.
 The exporter always passes one `--stripping-level high|medium|low` pair.
 A matching pair in either the project or preset's
 `dotnet/dn2cpp/extra_transpile_args` is deduplicated; an incomplete, invalid or
@@ -91,13 +89,20 @@ omits the key. For dn2cpp exports, it uses ILDiet to remove unused types and
 methods from managed assemblies at the IL level before C++ conversion.
 Disabling it passes `--no-ildiet` to the CLI; enabling it uses the CLI default
 and preserves an explicit `--no-ildiet` in the project or preset's
-`dotnet/dn2cpp/extra_transpile_args`. The following independent
-boolean preset options are visible when dn2cpp is selected on every platform.
-All default to `true`, including when an existing preset omits the key.
+`dotnet/dn2cpp/extra_transpile_args`. **Reflection Trimming** (`dotnet/dn2cpp/reflection_trimming`)
+has three values: **Use Stripping Level** (`0`, default), **On** (`1`), and
+**Off** (`2`). At the default, High and Medium use the CLI's policy (on and
+off respectively); Low explicitly passes `--trim-reflection` to preserve the
+Godot export default. On and Off explicitly pass `--trim-reflection` or
+`--no-trim-reflection`. Existing presets retain their stripping level; the
+retired `dotnet/dn2cpp/trim_reflection` boolean is not read. Use the matching
+CLI and ILDiet; older bundles reject `--no-trim-reflection`.
+
+The following independent boolean options are visible for dn2cpp exports and
+default to true, including when the preset omits the key.
 
 | Preset option | Enabled | Disabled |
 |---------------|---------|----------|
-| `dotnet/dn2cpp/trim_reflection` | Adds `--trim-reflection`. | Omits that flag. |
 | `dotnet/dn2cpp/trim_godot_classes` | Adds `--trim-godot-classes`. | Omits that flag. |
 | `dotnet/dn2cpp/shared_generics` | Uses the CLI's shared-generics default. | Adds `--no-shared-generics`. |
 | `dotnet/dn2cpp/compress_metadata` (**Compress Metadata**) | Uses the CLI's metadata compression default. | Adds `--no-metadata-compression`, forcing native, uncompressed rows for all metadata. |
@@ -105,8 +110,7 @@ All default to `true`, including when an existing preset omits the key.
 IL Pre-stripping does not alter these options or their argument generation.
 The exporter appends the project's `dotnet/dn2cpp/extra_transpile_args`, then
 the preset's additional transpiler arguments, after these arguments;
-an explicit trim flag there enables the trim even when the preset option is
-disabled. An explicit `--no-metadata-compression` there disables compression
+the last explicit reflection-trimming flag wins even over the preset choice. An explicit `--no-metadata-compression` there disables compression
 even when **Compress Metadata** is enabled. Disabling compression overrides
 per-type `--reflection-metadata` storage choices without changing reflection
 preservation. Both CLIs enable metadata compression by default.

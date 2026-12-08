@@ -82,7 +82,7 @@ internal static partial class CoreIntrinsics
         ConstFoldedGetter(method.DeclaringClass.FullName, method.Name) ?? method.FeatureGuardValue;
 
     /// <summary>The exact private Rune helper whose callers all select a different
-    /// path under invariant globalization. Medium may still describe its signature,
+    /// path under invariant globalization. Low may still describe its signature,
     /// but type-wide retention alone must not resurrect the non-invariant body.</summary>
     internal static bool IsRuneNonInvariantCasingBody(MethodInfo method)
     {

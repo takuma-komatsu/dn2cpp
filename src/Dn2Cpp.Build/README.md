@@ -46,10 +46,12 @@ can still resolve framework assemblies beside the explicitly selected file.
 The publish target always passes `$(MSBuildProjectDirectory)` as a
 `--project-root`, so Unity-format `link.xml` files below the project directory
 participate in stripping without extra configuration. Pass extra descriptors
-with `--link-xml` in `Dn2CppExtraArgs`. Set `Dn2CppExtraArgs` to
-`--auto-ref --stripping-level medium` to retain all members of statically
-referenced types. The default level is `high`; `Dn2CppUseILDiet=false` bypasses
-the managed rewrite without changing that level. Runtime-only reflection targets
+with `--link-xml` in `Dn2CppExtraArgs`. The default `high` uses member-level
+reachability and trims reflection member tables. Set `Dn2CppExtraArgs` to
+`--auto-ref --stripping-level medium` for the same body reachability without
+table trimming, or select `low` to retain primary input types and the members
+of statically used non-framework types. `Dn2CppUseILDiet=false` bypasses the
+managed rewrite without changing that level. Runtime-only reflection targets
 still need a descriptor or `PreserveAttribute`; the stripped DLLs are intermediate
 build artifacts and do not replace managed publish inputs.
 

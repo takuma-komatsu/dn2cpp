@@ -38,7 +38,7 @@ var references = new List<string>();
 var noDefaultRefs = new List<string>();
 var noAdoptAsync = new List<string>();
 var cutMethods = new List<string>();
-bool trimReflection = false;
+bool? trimReflection = null;
 bool compressMetadata = true;
 var reflectionRoots = new List<string>();
 var reflectionMetadataFormats = new List<string>();
@@ -353,24 +353,9 @@ for (int i = 0; i < args.Length; i++)
         // error — a typo silently becoming a no-op cut is a footgun.
         cutMethods.Add(args[++i]);
     }
-    else if (args[i] == "--trim-reflection")
+    else if (args[i] is "--trim-reflection" or "--no-trim-reflection")
     {
-        // Strip the reflection member metadata (field / method / property tables, and
-        // everything only they name: accessor thunks, invoker thunks, parameter and
-        // generic-argument pools, attribute factories) of every class the program cannot
-        // plausibly reflect over — everything outside the app module that is neither named
-        // by a type token, nor a delegate, nor on a kept class's base chain, nor a
-        // --reflection-root. Reading a stripped type's members at run time throws a
-        // catchable PlatformNotSupportedException naming the type and this flag; it never
-        // answers an empty member list. Constructors are NOT stripped (Type.GetConstructor
-        // over a run-time-chosen type is a live cross-assembly path), and neither is any
-        // of the rest of a type: name, base, interfaces, layout, vtable, Type object, enum
-        // members and the ToString/Equals/GetHashCode/Finalize slots all stay.
-        //
-        // Off by default, and a FLAG rather than an environment variable: it changes the
-        // C++ a successful transpile emits, and the self-host fixpoint requires that no
-        // environment variable can do that.
-        trimReflection = true;
+        trimReflection = args[i] == "--trim-reflection";
     }
     else if (args[i] == "--no-metadata-compression")
     {
@@ -380,8 +365,13 @@ for (int i = 0; i < args.Length; i++)
     {
         reflectionMetadataFormats.Add(args[++i]);
     }
-    else if (args[i] == "--reflection-root" && i + 1 < args.Length)
+    else if (args[i] == "--reflection-root")
     {
+        if (i + 1 >= args.Length)
+        {
+            Console.Error.WriteLine("error: --reflection-root expects a type name");
+            return 1;
+        }
         // Keep one type's reflection metadata under --trim-reflection (repeatable). Named by
         // its full name ("MyGame.Save.Record"), or — for a generic — by its arity-stripped
         // definition name ("System.Collections.Generic.List"), which covers every
@@ -597,7 +587,7 @@ if (generateBindings)
 
 if (string.IsNullOrEmpty(input))
 {
-    Console.Error.WriteLine("Usage: dn2cpp <assembly.dll> [-o <output-dir>] [-r <ref.dll>] [--no-default-ref <DnZlib|DnBrotli|DnZstd|DnHttp>] [--direct-pinvoke <module[!entrypoint]|*>] [--auto-ref] [--stripping-level <high|medium|low>] [--no-ildiet] [--ildiet-output <dir>] [--ildiet-skip-assembly <name>] [--ildiet-arg <argument>] [--link-xml <file>] [--project-root <dir>] [--link-feature <com|sre|remoting>] [--jobs <n>] [--fp-mode <strict|precise>] [--no-shared-generics] [--obfuscate] [--shadow-stack] [--no-metadata-compression] [--reflection-metadata <type>=native|packed] [--trim-reflection] [--reflection-root <Type.Full.Name>] [--no-manifest-resources <Assembly>] [--manifest-resource-root <manifest.name>] [--trim-godot-classes] [--godot-class-root <Godot.Full.Name>] [--max-heap-mb <n>] [--verbose] [--dump-isa-surface <file>] [--gdextension [--godot-api <extension_api.json>]] [--dotnet-module] [--hotupdate-base] [--emit-patch <patch.dll> --base-abi <base-abi.json> [--patch-version <n>] [--patch-stackcode]] [--generate-bindings <extension_api.json>] [--check-wasm-imports <side.wasm> <main.wasm> [<main.js>] [--peer-module <peer.wasm>]...] [--set-wasm-initial-memory <main.wasm> <MiB>] [--print-runtime-dir]");
+    Console.Error.WriteLine("Usage: dn2cpp <assembly.dll> [-o <output-dir>] [-r <ref.dll>] [--no-default-ref <DnZlib|DnBrotli|DnZstd|DnHttp>] [--direct-pinvoke <module[!entrypoint]|*>] [--auto-ref] [--stripping-level <high|medium|low>] [--no-ildiet] [--ildiet-output <dir>] [--ildiet-skip-assembly <name>] [--ildiet-arg <argument>] [--link-xml <file>] [--project-root <dir>] [--link-feature <com|sre|remoting>] [--jobs <n>] [--fp-mode <strict|precise>] [--no-shared-generics] [--obfuscate] [--shadow-stack] [--no-metadata-compression] [--reflection-metadata <type>=native|packed] [--trim-reflection|--no-trim-reflection] [--reflection-root <Type.Full.Name>] [--no-manifest-resources <Assembly>] [--manifest-resource-root <manifest.name>] [--trim-godot-classes] [--godot-class-root <Godot.Full.Name>] [--max-heap-mb <n>] [--verbose] [--dump-isa-surface <file>] [--gdextension [--godot-api <extension_api.json>]] [--dotnet-module] [--hotupdate-base] [--emit-patch <patch.dll> --base-abi <base-abi.json> [--patch-version <n>] [--patch-stackcode]] [--generate-bindings <extension_api.json>] [--check-wasm-imports <side.wasm> <main.wasm> [<main.js>] [--peer-module <peer.wasm>]...] [--set-wasm-initial-memory <main.wasm> <MiB>] [--print-runtime-dir]");
     return 1;
 }
 

@@ -100,7 +100,6 @@ internal sealed class DietRequest
     internal readonly List<(string Assembly, string Type)> Roots = new();
     internal readonly List<string> RewriteAssemblies = new();
     internal readonly List<string> SkipAssemblies = new();
-    internal readonly HashSet<string> BackendMemberLevelReferences = new(StringComparer.Ordinal);
     internal readonly List<(string Assembly, string Type)> TypeRoots = new();
     internal readonly List<(string Assembly, string Type, string Method)> MethodRoots = new();
     internal readonly List<(string Assembly, string BaseType)> ConditionalMembers = new();
@@ -133,7 +132,7 @@ internal sealed class DietRequest
         };
         if (request.FrameworkAssets is { } assets
             && (!request.StrippingLevel.UsesTypeWideRetention() || !StableHash.IsHex(assets)))
-            throw new NotSupportedException("frameworkAssets must be a Medium or Low framework membership digest");
+            throw new NotSupportedException("frameworkAssets must be a Low framework membership digest");
         foreach (var child in root.Children)
         {
             switch (child.Name)
@@ -153,13 +152,6 @@ internal sealed class DietRequest
                 case "skipAssembly":
                     Check(child, "skipAssembly", "name");
                     request.SkipAssemblies.Add(Required(child, "name"));
-                    break;
-                case "memberLevelReference":
-                    Check(child, "memberLevelReference", "assembly");
-                    if (request.StrippingLevel != StrippingLevel.Medium)
-                        throw new NotSupportedException("memberLevelReference requires Medium stripping");
-                    if (!request.BackendMemberLevelReferences.Add(Required(child, "assembly")))
-                        throw new NotSupportedException("duplicate memberLevelReference assembly");
                     break;
                 case "rewriteAssembly":
                     Check(child, "rewriteAssembly", "name");

@@ -8,11 +8,12 @@
 # recipe: --js-library ×3 + -sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE=$dynCall), and
 # run under node.
 #
-# node has no AudioContext, so only the NO-AUDIO surface is asserted (see the
-# sample's header for exactly what that is: version string, IsInitialized, and
+# node has no AudioContext, so only the NO-AUDIO surface is run. The sample's
+# separate --web-audio branch is kept solely to exercise the real import closure.
+# The runtime smoke covers version string, IsInitialized, and
 # the error-callback machinery — raw-fnptr registration round-trip, the
 # binding's own callback object, errid->message conversion, error counters —
-# all without CriAtomCSharp.Initialize). Audio output stays for the Web E2E.
+# all without CriAtomCSharp.Initialize. Audio output stays for the Web E2E.
 #
 # The diff is against a frozen embedded expectation, not real .NET: the
 # browser-flavor DLL + wasm-only native archives cannot run on the host, so

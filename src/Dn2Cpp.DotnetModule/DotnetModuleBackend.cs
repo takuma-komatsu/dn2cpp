@@ -37,8 +37,6 @@ internal sealed class DotnetModuleBackend : IEmitBackend
     private static readonly (string Type, string Method, int Parameters) s_pushError = ("Godot.NativeInterop.ExceptionUtils", "PushError", 1);
     private static readonly (string Parent, string Name) s_unmanagedCallbacks = (NativeFuncsType, "UnmanagedCallbacks");
 
-    public bool KeepsMediumReferenceMembersIndividually(string assemblyName) => assemblyName == "GodotSharp";
-
     public void ConfigureILDiet(ILDietRootPolicy policy, IReadOnlyList<string> paths, TranspileOptions options)
     {
         if (options.HotupdateBase)
