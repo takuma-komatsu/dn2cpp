@@ -56,6 +56,7 @@ godot_dotnet_transpile "$OUT"
 # rather than serving the other flavor's result — and its source.properties
 # CONTENT hash beside it, so an in-place NDK upgrade under the same path misses
 # too (path alone cannot see one).
+android_select_ndk
 ndk_fp=none
 [ -n "${ANDROID_NDK_ROOT:-}" ] && [ -f "$ANDROID_NDK_ROOT/source.properties" ] \
     && ndk_fp=$(shasum -a 256 "$ANDROID_NDK_ROOT/source.properties" | awk '{print $1}')

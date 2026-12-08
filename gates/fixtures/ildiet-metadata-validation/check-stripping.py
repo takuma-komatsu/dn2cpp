@@ -114,7 +114,7 @@ def emitted_files(output):
 
 
 def is_metadata_stripped(text, owner):
-    match = re.search(r"^const Dn2CppTypeInfo ti_" + owner + r" = ([^\n]+);$", text, re.MULTILINE)
+    match = re.search(r"^const Dn2CppTypeInfo ti_" + owner + r" = ([^\r\n]+);\r?$", text, re.MULTILINE)
     assert match, "missing concrete type info: " + owner
     return "DN2CPP_TF_METADATA_STRIPPED" in match.group(1)
 

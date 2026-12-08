@@ -1961,6 +1961,24 @@ android_sdk_root() {
     return 1
 }
 
+# Share the NDK path with shell, CMake and native Python on Windows.
+android_select_ndk() {
+    local selected="${ANDROID_NDK_ROOT:-${ANDROID_NDK_HOME:-}}" sdk candidate
+    if [ -z "$selected" ]; then
+        if sdk="$(android_sdk_root)"; then
+            for candidate in "$sdk"/ndk/*; do
+                [ ! -f "$candidate/build/cmake/android.toolchain.cmake" ] || selected="$candidate"
+            done
+        fi
+        if [ -z "$selected" ] && [ -f "$PWD/artifacts/declang-ndk/android-ndk-r26d/build/cmake/android.toolchain.cmake" ]; then
+            selected="$PWD/artifacts/declang-ndk/android-ndk-r26d"
+        fi
+    fi
+    [ -n "$selected" ] || return 0
+    if [ "$DN2CPP_OS" = windows ]; then selected="$(cygpath -am "$selected")"; fi
+    export ANDROID_NDK_ROOT="$selected"
+}
+
 # android_ensure_java — prepend a real JDK to PATH when the `java` already there
 # is not one, and report whether the result works. Call as a STATEMENT (or an
 # `if` condition), never in a command substitution: a subshell's PATH edit is
