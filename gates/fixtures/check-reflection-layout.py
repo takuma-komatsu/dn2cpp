@@ -14,7 +14,11 @@ def main():
     native_parameters = {}
     packed_blocks = {}
     pointer_parameters = {}
+    cold_handles = {}
     attributed_array = False
+    closed_type = re.compile(r"^const Dn2CppTypeInfo ti_ReflectMetadataLayoutSubset_"
+                             r"(IDefinitionOnly_(?:Int32|String|Byte)|IOtherDefinitionOnly_Int32) = .*"
+                             r"from_raw\((md_(?:native|record)_\w+) \+ 0( \+ 1)?\)")
     declaration = re.compile(r"\b(md_(?:native|record)_\w+)\s*\[\s*\]\s*=")
     method_table = re.compile(r"md_(native|record)_methtab_(ReflectMetadataLayoutSubset_(?:NativeBase|PackedBase)|ReflectMetadataCompressionSubset_Direct)\[\] = \{")
     for path in output.glob("generated*.cpp"):
@@ -25,6 +29,8 @@ def main():
                     if not line.rstrip().endswith(", nullptr };"):
                         raise ValueError("an element attribute must not create array reflection metadata")
                     attributed_array = True
+                if match := closed_type.match(line):
+                    cold_handles[match[1]] = match[2]
                 declarations.update(declaration.findall(line))
                 match = method_table.search(line)
                 if match:
@@ -123,6 +129,14 @@ def main():
             require(table + "_ReflectMetadataCompressionSubset_" + name, native)
     require("refl_gendef_ReflectMetadataCompressionSubset_Generic_1", True)
     require("refl_gendef_ReflectMetadataCompressionSubset_PlainGeneric_1", False)
+    closed_prefix = "md_native_" if uncompressed else "md_record_"
+    first, second, native, other = (cold_handles.get(name, "") for name in (
+        "IDefinitionOnly_Int32", "IDefinitionOnly_String", "IDefinitionOnly_Byte", "IOtherDefinitionOnly_Int32"))
+    if (not first.startswith(closed_prefix) or first != second or not native.startswith("md_native_")
+            or (first == native) != uncompressed or not other.startswith(closed_prefix) or first == other):
+        raise ValueError("closed types did not share an exact cold row within their definition and layout")
+    if not {first, native, other}.issubset(declarations):
+        raise ValueError("shared type reflection address has no row declaration")
     if not attributed_array:
         raise ValueError("attributed array element case was not emitted")
     member_attributes = [name for name in declarations

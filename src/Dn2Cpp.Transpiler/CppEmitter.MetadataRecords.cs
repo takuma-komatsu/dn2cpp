@@ -27,6 +27,8 @@ internal sealed partial class CppEmitter
         internal string EnsureInitializer = "nullptr";
     }
 
+    private readonly Dictionary<(string GenericDef, bool Native, string Values), string> _sharedGenericTypeRows = new();
+
     private void EmitTypeInfo(StringBuilder sb, string symbol, TypeMetadata data)
     {
         if (data.Flags.Contains("DN2CPP_TF_GENERICDEF", StringComparison.Ordinal)
@@ -52,27 +54,47 @@ internal sealed partial class CppEmitter
             coldValues.Add(MetadataValue.Ref(data.EnsureInitializer));
         MetadataValue[] cold = coldValues.ToArray();
         bool hasCold = cold.Any(value => value.Pointer is not null || value.StringValue is not null || value.Encoded != 0);
-        string coldSymbol = "refl_" + symbol;
-        if (hasCold)
-        {
-            if (data.MarshalSize is { Size32: { } size32 } extent && size32 != extent.Size64)
-            {
-                sb.AppendLine("#if INTPTR_MAX == INT64_MAX");
-                EmitMetadataTable(sb, "Dn2CppTypeReflection", coldSymbol, new[] { new MetadataRow(cold) }, native: data.Native);
-                sb.AppendLine("#else");
-                cold[18] = MetadataValue.Signed(size32);
-                EmitMetadataTable(sb, "Dn2CppTypeReflection", coldSymbol, new[] { new MetadataRow(cold) }, native: data.Native);
-                sb.AppendLine("#endif");
-            }
-            else
-                EmitMetadataTable(sb, "Dn2CppTypeReflection", coldSymbol, new[] { new MetadataRow(cold) }, native: data.Native);
-        }
+        string coldHandle = hasCold
+            ? $"Dn2CppMetadataHandle<Dn2CppTypeReflection>::from_raw({EmitTypeReflectionRow(sb, "refl_" + symbol, data, cold)})"
+            : "nullptr";
         string[] hot = {
             InternMetadataName(data.Name), data.Base, data.Vtable, data.Interfaces, data.ToStringFn, data.HashFn, data.EqualsFn,
             data.GenericDef, data.GenericArgs, data.EnumUnderlying, data.ElementType, data.FinalizeFn, data.Rgctx, data.TypeObject, data.FormatSpec,
             data.InstanceSize, data.InterfaceCount.ToString(), data.Flags, data.GenericArgCount.ToString(), data.ArrayRank.ToString(), data.VarianceMask.ToString(),
-            hasCold ? $"Dn2CppMetadataHandle<Dn2CppTypeReflection>::from_raw({MetadataRowAddress(coldSymbol, 0)})" : "nullptr",
+            coldHandle,
         };
         sb.AppendLine($"const Dn2CppTypeInfo {symbol} = {{ {string.Join(", ", hot)} }};");
+    }
+
+    private string EmitTypeReflectionRow(StringBuilder sb, string symbol, TypeMetadata data, MetadataValue[] cold)
+    {
+        const string rowType = "Dn2CppTypeReflection";
+        var rows = new[] { new MetadataRow(cold) };
+        if (data.MarshalSize is { Size32: { } size32 } extent && size32 != extent.Size64)
+        {
+            sb.AppendLine("#if INTPTR_MAX == INT64_MAX");
+            EmitMetadataTable(sb, rowType, symbol, rows, native: data.Native);
+            sb.AppendLine("#else");
+            cold[18] = MetadataValue.Signed(size32);
+            EmitMetadataTable(sb, rowType, symbol, rows, native: data.Native);
+            sb.AppendLine("#endif");
+        }
+        else if (data.GenericArgCount > 0 && data.GenericDef != "nullptr" && cold.All(value => value.Pointer is null))
+        {
+            // Type identity is the owning TypeInfo, not the address of its cold record.
+            // Rows without local pointers can use the image root block across translation units.
+            bool native = !_c.CompressMetadata || data.Native;
+            var key = (data.GenericDef, native, MetadataRowsKey(rows));
+            if (!_sharedGenericTypeRows.TryGetValue(key, out var address))
+            {
+                EmitMetadataTable(sb, rowType, symbol, rows, external: true, native: native, useRootBlock: true);
+                address = MetadataRowAddress(symbol, 0);
+                _sharedGenericTypeRows.Add(key, address);
+            }
+            return address;
+        }
+        else
+            EmitMetadataTable(sb, rowType, symbol, rows, native: data.Native);
+        return MetadataRowAddress(symbol, 0);
     }
 }
