@@ -272,6 +272,15 @@ internal sealed partial class CppEmitter
         for (int i = 0; i < _metadataNames.Count; i++)
             if (_metadataNameAliases.Contains(i))
                 aliases.AppendLine($"[[maybe_unused]] static constexpr const char* md_name_{i} = md_name_pool + {layout.Offsets[i]};");
+        // Bind diagnostic fragments only after the reflection IDs and pool layout
+        // are final. A name missing from metadata stays a dead-strippable literal.
+        for (int i = 0; i < _slotNames.Count; i++)
+        {
+            string name = _slotNames[i];
+            string value = _metadataNameIds.TryGetValue(name, out int id)
+                ? $"(md_name_pool + {layout.Offsets[id]})" : CppUtf8Literal(name);
+            aliases.AppendLine($"#define dn2cpp_slot_name_{i} {value}");
+        }
         _metadataHeader.Insert(_metadataStringHeaderOffset, aliases.ToString());
         // Keep the suffix-folded pool contiguous so shared offsets remain valid.
         var pool = output.BeginDataBlock();

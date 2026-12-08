@@ -983,37 +983,36 @@ const void** dn2cpp_try_resolve_interface(const Dn2CppTypeInfo* t, const Dn2CppT
     dn2cpp_slot_missing_report("interface", nullptr);
 }
 
-// The by-value-struct slots that once fell to the anonymous trap above now reach here
-// instead: the emitter cannot read the receiver from argument 0 (the hidden result
-// buffer may sit there), so it BAKES the slot's (class, member) descriptor into a tiny
-// per-slot stub that calls this with the text ready-made. No receiver is touched; the
-// name comes from the compile, not the crash. See CppEmitter.RenderItfTables /
-// RenderVtable and CppEmitter.ReceiverIsFirstArg. `kind` is "interface" or "virtual";
-// `slotFn` is the stub's own address.
-[[noreturn]] static void dn2cpp_slot_missing_report_named(const char* kind, const char* slotDesc,
-    const void* slotFn)
+// A struct-returning slot may not expose the receiver in argument 0. Generated
+// stubs supply the names from their own image; join them only on the fatal path.
+[[noreturn]] static void dn2cpp_slot_missing_report_named(const char* kind, const char* owner,
+    const char* itf, const char* member, const void* slotFn)
 {
     dn2cpp_reflective_slot_check(slotFn);
     std::fprintf(stderr,
-        "dn2cpp fatal: %s dispatch: no implementation reached for slot %s\n"
+        "dn2cpp fatal: %s dispatch: no implementation reached for slot %s%s%s%s%s\n"
         "  (the slot was emitted as a trap: the transpiler's reachability closure never\n"
         "   reached a body for it, but the runtime dispatched through it anyway)\n",
-        kind, slotDesc != nullptr ? slotDesc : "(unknown)");
+        kind, owner != nullptr ? owner : "(unknown)", itf ? "::" : "", itf ? itf : "",
+        member ? "." : "", member ? member : "");
     dn2cpp_fail("EntryPointNotFoundException (unimplemented dispatch slot)");
 }
 
-[[noreturn]] void dn2cpp_itf_slot_missing_named(const char* slotDesc, const void* slotFn)
+[[noreturn]] void dn2cpp_slot_missing_named_parts(const char* owner, const char* itf, const char* member,
+    const void* slotFn)
 {
-    dn2cpp_slot_missing_report_named("interface", slotDesc, slotFn);
+    dn2cpp_slot_missing_report_named(itf ? "interface" : "virtual", owner, itf, member, slotFn);
 }
 
-// The vtable analogue. dn2cpp_vcall_unimplemented recovers the receiver's type and the
-// candidate methods from the method table, but a struct-returning virtual leaves it with
-// the hidden result buffer in `self` and nothing to read (":581-582 — receiver
-// unreadable"). For those slots the emitter bakes the descriptor here, the same way.
+// Older generated images pass the complete descriptor in one string.
+[[noreturn]] void dn2cpp_itf_slot_missing_named(const char* slotDesc, const void* slotFn)
+{
+    dn2cpp_slot_missing_report_named("interface", slotDesc, nullptr, nullptr, slotFn);
+}
+
 [[noreturn]] void dn2cpp_vcall_unimplemented_named(const char* slotDesc, const void* slotFn)
 {
-    dn2cpp_slot_missing_report_named("virtual", slotDesc, slotFn);
+    dn2cpp_slot_missing_report_named("virtual", slotDesc, nullptr, nullptr, slotFn);
 }
 
 const void** dn2cpp_resolve_interface(const Dn2CppTypeInfo* t, const Dn2CppTypeInfo* itf)

@@ -3784,7 +3784,7 @@ int64_t dn2cpp_gc_total_allocated_bytes();
 // receiver, and the scan reports nothing rather than the wrong thing), and a
 // metadata-stripped program reports the type but no method name.
 //
-// _named answers the first: for a struct-returning virtual the emitter bakes the
+// A named trap answers the first: for a struct-returning virtual the emitter bakes the
 // (class, method) descriptor into a per-slot stub, so the abort names the slot without
 // reading `self`; `slotFn` is the stub's own address. The receiver-scanning form stays
 // the default, being more precise.
@@ -3792,6 +3792,9 @@ int64_t dn2cpp_gc_total_allocated_bytes();
 // Every trap first asks dn2cpp_reflective_slot_check with the function it was entered
 // through, so a slot reflection enters directly reports its stripped body instead.
 [[noreturn]] void dn2cpp_vcall_unimplemented(Dn2CppObject* self);
+// Names belong to the calling image. A null interface denotes a virtual slot.
+[[noreturn]] void dn2cpp_slot_missing_named_parts(const char* owner, const char* itf, const char* member,
+    const void* slotFn);
 [[noreturn]] void dn2cpp_vcall_unimplemented_named(const char* slotDesc, const void* slotFn);
 // The receiver-scanning form entered through a per-signature trap thunk. The emitter
 // gives each trapped slot a thunk carrying the slot's exact C++ signature — a wasm
@@ -4995,7 +4998,7 @@ const Dn2CppTypeInfo* dn2cpp_dispatch_interface_of(const Dn2CppTypeInfo* t, cons
 // per-signature thunk carrying the slot's exact C++ signature (a wasm call_indirect
 // checks the callee's type immediate, and with the signature exact `self` really is the
 // receiver at the C++ level), which passes its own address to _at. For an indirect
-// struct return the emitter prefers a tiny per-slot stub that calls _named with the
+// struct return the emitter prefers a tiny per-slot stub with the
 // (class, interface, method) descriptor and its own address baked in — exact even on
 // a metadata-stripped image. _anon is kept for the rare slot the emitter has neither a
 // signature nor a descriptor for. Each asks dn2cpp_reflective_slot_check first.
