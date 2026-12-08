@@ -240,8 +240,6 @@ struct Dn2CppBlockingCollection;
 // magnitude at emit time (matching .NET's Enum.GetNames/GetValues ordering).
 struct Dn2CppEnumMember { const char* name; int64_t value; };
 
-// One row per implemented interface: pointer to the interface's type
-// metadata plus the method slots implementing it (declaration order).
 inline constexpr uint8_t DN2CPP_METHOD_PRESERVABILITY_UNKNOWN = 2;
 inline constexpr int32_t DN2CPP_METHOD_NO_IL_BODY = 3;
 
@@ -265,12 +263,44 @@ struct Dn2CppVirtualMethodTarget
 extern const Dn2CppVirtualMethodTarget* const dn2cpp_virtual_method_targets[];
 extern const int32_t dn2cpp_virtual_method_target_count;
 
+// One hot row per implemented interface: type handle and slots (declaration order).
 struct Dn2CppInterfaceEntry
 {
     const Dn2CppTypeInfo* itf;
     const void** slots;
-    const Dn2CppInterfaceMethodTarget* methodTargets = nullptr;
 };
+static_assert(sizeof(Dn2CppInterfaceEntry) == 2 * sizeof(void*));
+
+// Only emitted maps with method identities have a companion column. Keep it in
+// the same object so identical-data folding cannot alias equal dispatch rows
+// whose selected method identities differ.
+template <size_t N>
+struct Dn2CppInterfaceTableWithMethods
+{
+    Dn2CppInterfaceEntry entries[N];
+    const Dn2CppInterfaceMethodTarget* targets[N];
+};
+
+struct Dn2CppInterfaceMethodTable
+{
+    const Dn2CppInterfaceEntry* entries;
+    const Dn2CppInterfaceMethodTarget* const* targets;
+    int32_t count;
+};
+
+// Test membership without subtracting pointers to unrelated tables.
+inline int32_t dn2cpp_interface_table_index(const Dn2CppInterfaceEntry* row,
+    const Dn2CppInterfaceEntry* table, int32_t count)
+{
+    const auto address = reinterpret_cast<uintptr_t>(row);
+    const auto start = reinterpret_cast<uintptr_t>(table);
+    if (address < start)
+        return -1;
+    const auto delta = address - start;
+    const auto index = delta / sizeof(Dn2CppInterfaceEntry);
+    return delta % sizeof(Dn2CppInterfaceEntry) == 0 && index < static_cast<uintptr_t>(count)
+        ? static_cast<int32_t>(index) : -1;
+}
 
 // Runtime type metadata (IL2CPP "klass" equivalent). One instance per
 // managed type; boxed values and objects point at it from their header.
@@ -3289,6 +3319,15 @@ const Dn2CppInterfaceEntry* dn2cpp_relation_interfaces(const Dn2CppTypeInfo* typ
 void dn2cpp_set_runtime_interface_maps(const Dn2CppRelationRows* sets, int32_t count);
 // Returns the effective own dispatch rows, preferring an installed overlay.
 const Dn2CppInterfaceEntry* dn2cpp_type_interfaces(const Dn2CppTypeInfo* type, int32_t* count);
+// Cold identity lookup uses the actual selected row, never the requested interface
+// or pooled executable slot table. The generated image installs its tables at init.
+void dn2cpp_set_interface_method_tables(const Dn2CppInterfaceMethodTable* tables, int32_t count);
+const Dn2CppInterfaceMethodTarget* dn2cpp_aot_interface_method_targets(const Dn2CppInterfaceEntry* row);
+using Dn2CppPatchInterfaceMethodResolver = const Dn2CppInterfaceMethodTarget*(*)(
+    const Dn2CppTypeInfo*, const Dn2CppInterfaceEntry*);
+void dn2cpp_set_patch_interface_method_resolver(Dn2CppPatchInterfaceMethodResolver resolver);
+const Dn2CppInterfaceMethodTarget* dn2cpp_interface_method_targets(
+    const Dn2CppTypeInfo* receiver, const Dn2CppInterfaceEntry* row);
 // Installs an interface-dispatch map onto an INTRINSIC type's runtime-owned type-info.
 // An intrinsic type has no per-class emitted type-info to carry a map, so without this
 // every interface mouth — `using (…)`, an interface-typed local, an isinst/castclass —

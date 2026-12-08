@@ -371,6 +371,9 @@ struct InterpTypeInfo
     const Dn2CppInterpImage* img;
     uint32_t typeIdx;
     uint32_t magic;
+    // Present only for a map rebuilt by this type. An unchanged derived type
+    // borrows the base's entries, and identity lookup finds the owning map.
+    const Dn2CppInterfaceMethodTarget* const* interfaceMethodTargets;
 };
 
 // A loader-built delegate closure — what a patch method bound into a base-image
@@ -1698,13 +1701,29 @@ const void* find_dg_invoke_bridge(const Dn2CppTypeInfo* dg)
     return nullptr;
 }
 
+const Dn2CppInterfaceMethodTarget* patch_interface_method_targets(
+    const Dn2CppTypeInfo* receiver, const Dn2CppInterfaceEntry* row)
+{
+    for (const auto* level = receiver; level != nullptr && (level->flags & DN2CPP_TF_PATCH) != 0;
+         level = level->base)
+    {
+        const auto* interpreted = reinterpret_cast<const InterpTypeInfo*>(level);
+        if (interpreted->interfaceMethodTargets == nullptr)
+            continue;
+        int32_t index = dn2cpp_interface_table_index(row, level->interfaces, level->interfaceCount);
+        if (index >= 0)
+            return interpreted->interfaceMethodTargets[index];
+    }
+    return dn2cpp_aot_interface_method_targets(row);
+}
+
 // Builds a patch type's extended interface-dispatch map from its ItfDesc run:
 // for each implemented base-image interface, a fresh slots array seeded from the
 // base type's implementation of that interface (if any) with each overridden
 // slot rewritten to the matching N2M interface trampoline — so an AOT (or
 // interpreted) interface call on a patch instance lands on the interpreted
-// implementation. Interfaces the type inherits unchanged keep sharing the base
-// entries. Sets ti->interfaces / interfaceCount.
+// implementation. Unchanged interfaces keep the base's slots and method
+// identities. Only a type that rebuilds its map owns the companion column.
 //
 // `ti` and `base` are non-null by contract; a new
 // caller must establish both the way the single existing one does (`ti` is the
@@ -1722,6 +1741,9 @@ void build_patch_itf_map(const Dn2CppInterpImage* img, Dn2CppTypeInfo* ti,
     uint32_t maxCount = static_cast<uint32_t>(baseInterfaceCount) + itfCount;
     auto* entries = static_cast<Dn2CppInterfaceEntry*>(
         dn2cpp_alloc(maxCount * sizeof(Dn2CppInterfaceEntry)));
+    auto** entryTargets = static_cast<const Dn2CppInterfaceMethodTarget**>(
+        dn2cpp_alloc(maxCount * sizeof(const Dn2CppInterfaceMethodTarget*)));
+    auto* interpreted = reinterpret_cast<InterpTypeInfo*>(ti);
     const Dn2CppTypeInfo** rebuilt = itfCount > 0
         ? static_cast<const Dn2CppTypeInfo**>(dn2cpp_alloc(itfCount * sizeof(const Dn2CppTypeInfo*)))
         : nullptr;
@@ -1761,9 +1783,9 @@ void build_patch_itf_map(const Dn2CppInterpImage* img, Dn2CppTypeInfo* ti,
                     break;
                 }
         }
-        if (inheritedEntry != nullptr && inheritedEntry->methodTargets != nullptr)
-            std::memcpy(targets, inheritedEntry->methodTargets,
-                fullSlotCount * sizeof(Dn2CppInterfaceMethodTarget));
+        if (inheritedEntry != nullptr)
+            if (const auto* inheritedTargets = patch_interface_method_targets(base, inheritedEntry))
+                std::memcpy(targets, inheritedTargets, fullSlotCount * sizeof(Dn2CppInterfaceMethodTarget));
         const void** baseSlots = dn2cpp_try_resolve_interface(base, itfTi);
         if (baseSlots != nullptr)
             std::memcpy(slots, baseSlots, fullSlotCount * sizeof(const void*));
@@ -1778,7 +1800,6 @@ void build_patch_itf_map(const Dn2CppInterpImage* img, Dn2CppTypeInfo* ti,
             std::memcpy(&slot, p, 4);
             std::memcpy(&methodIdx, p + 4, 4);
             p += 8;
-            const auto* interpreted = reinterpret_cast<const InterpTypeInfo*>(ti);
             if (methodIdx >= img->methodCount)
                 interp_fail("BPI: interface implementation method index out of bounds");
             uint32_t declaringIndex = img->methods[methodIdx].declTypeIdx;
@@ -1811,7 +1832,7 @@ void build_patch_itf_map(const Dn2CppInterpImage* img, Dn2CppTypeInfo* ti,
         dn2cpp_gc_write_barrier(targets);
         entries[n].itf = itfTi;
         entries[n].slots = slots;
-        entries[n].methodTargets = targets;
+        entryTargets[n] = targets;
         if (rebuilt != nullptr)
             rebuilt[e] = itfTi;
         n++;
@@ -1827,9 +1848,14 @@ void build_patch_itf_map(const Dn2CppInterpImage* img, Dn2CppTypeInfo* ti,
                 rebuiltHere = true;
         if (rebuiltHere)
             continue;
-        entries[n++] = baseInterfaces[bi];
+        entries[n] = baseInterfaces[bi];
+        entryTargets[n++] = patch_interface_method_targets(base, &baseInterfaces[bi]);
     }
-    dn2cpp_gc_write_barrier(entries); // the loops above filled it with plain stores
+    // The loops above filled both GC-scanned arrays with plain stores.
+    dn2cpp_gc_write_barrier(entries);
+    dn2cpp_gc_write_barrier(entryTargets);
+    dn2cpp_gc_store_ref(&interpreted->interfaceMethodTargets,
+        static_cast<const Dn2CppInterfaceMethodTarget* const*>(entryTargets));
     dn2cpp_gc_store_ref(&ti->interfaces, static_cast<const Dn2CppInterfaceEntry*>(entries));
     ti->interfaceCount = static_cast<int32_t>(n);
 }
@@ -2464,6 +2490,7 @@ Dn2CppInterpImage* dn2cpp_patch_load(const void* blobPtr, size_t len)
     }
 
     dn2cpp_set_patch_virtual_method_resolver(&patch_virtual_method);
+    dn2cpp_set_patch_interface_method_resolver(&patch_interface_method_targets);
     if (img->typeCount > 0)
     {
         // Registry visibility: every constructed patch type-info becomes
@@ -5931,7 +5958,8 @@ void materialize_patch_methods(Dn2CppInterpImage* img)
         for (int32_t j = 0; j < count; j++)
         {
             const auto& entry = entries[j];
-            if (entry.methodTargets == nullptr)
+            const auto* targets = patch_interface_method_targets(type, &entry);
+            if (targets == nullptr)
                 continue;
             const auto reflection = entry.itf->reflection();
             for (int32_t k = 0; k < reflection.methodCount; k++)
@@ -5939,7 +5967,7 @@ void materialize_patch_methods(Dn2CppInterpImage* img)
                 const auto declaration = reflection.methods[k];
                 if (declaration->vtableSlot < 0)
                     continue;
-                const auto& target = entry.methodTargets[declaration->vtableSlot];
+                const auto& target = targets[declaration->vtableSlot];
                 if (!target.method)
                     continue;
                 const auto selected = target.method.operator->();

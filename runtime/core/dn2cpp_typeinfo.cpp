@@ -267,6 +267,56 @@ const Dn2CppInterfaceEntry* dn2cpp_type_interfaces(const Dn2CppTypeInfo* type, i
     return type->interfaces;
 }
 
+static const Dn2CppInterfaceMethodTable** g_interface_method_tables = nullptr;
+static int32_t g_interface_method_table_count = 0;
+static std::atomic<Dn2CppPatchInterfaceMethodResolver> g_patch_interface_method_resolver{ nullptr };
+
+void dn2cpp_set_interface_method_tables(const Dn2CppInterfaceMethodTable* tables, int32_t count)
+{
+    if (count == 0)
+        return;
+    auto** index = new const Dn2CppInterfaceMethodTable*[count];
+    for (int32_t i = 0; i < count; ++i)
+        index[i] = &tables[i];
+    std::sort(index, index + count, [](const auto* a, const auto* b) {
+        return reinterpret_cast<uintptr_t>(a->entries) < reinterpret_cast<uintptr_t>(b->entries);
+    });
+    g_interface_method_tables = index;
+    g_interface_method_table_count = count;
+}
+
+const Dn2CppInterfaceMethodTarget* dn2cpp_aot_interface_method_targets(const Dn2CppInterfaceEntry* row)
+{
+    if (row == nullptr || g_interface_method_table_count == 0)
+        return nullptr;
+    // The nearest preceding start is the only possible owner: positive
+    // maps occupy disjoint arrays (identical complete data can alias).
+    const auto* const* begin = g_interface_method_tables;
+    const auto* next = std::upper_bound(begin, begin + g_interface_method_table_count,
+        reinterpret_cast<uintptr_t>(row), [](uintptr_t address, const auto* table) {
+            return address < reinterpret_cast<uintptr_t>(table->entries);
+        });
+    if (next == begin)
+        return nullptr;
+    const auto* table = next[-1];
+    int32_t index = dn2cpp_interface_table_index(row, table->entries, table->count);
+    return index < 0 ? nullptr : table->targets[index];
+}
+
+void dn2cpp_set_patch_interface_method_resolver(Dn2CppPatchInterfaceMethodResolver resolver)
+{
+    g_patch_interface_method_resolver.store(resolver, std::memory_order_release);
+}
+
+const Dn2CppInterfaceMethodTarget* dn2cpp_interface_method_targets(
+    const Dn2CppTypeInfo* receiver, const Dn2CppInterfaceEntry* row)
+{
+    if (row != nullptr && (receiver->flags & DN2CPP_TF_PATCH) != 0)
+        if (const auto resolver = g_patch_interface_method_resolver.load(std::memory_order_acquire))
+            return resolver(receiver, row);
+    return dn2cpp_aot_interface_method_targets(row);
+}
+
 void dn2cpp_intrinsic_set_base(Dn2CppTypeInfo* type, const Dn2CppTypeInfo* base)
 {
     type->base = base;

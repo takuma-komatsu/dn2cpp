@@ -3229,6 +3229,8 @@ internal sealed partial class CppEmitter
             sb.AppendLine($"    dn2cpp_intrinsic_set_base({handle}, {baseRef});");
         foreach (string handle in _runtimeHandleObjectRows)
             sb.AppendLine($"    ({handle})->flags |= DN2CPP_TF_OBJECT_MEMBER_ROWS;");
+        // Every image uses the two-word entry ABI, even if it has no cold method table.
+        sb.AppendLine($"    dn2cpp_set_interface_method_tables({(_interfaceMethodTables.Count == 0 ? "nullptr" : InterfaceMethodTablesSymbol)}, {_interfaceMethodTables.Count});");
         if (_delegateInterfaceTargets is { } interfaceTargets)
             sb.AppendLine($"    dn2cpp_set_delegate_interface_targets({interfaceTargets.Sym}, {interfaceTargets.Count});");
         sb.AppendLine($"    dn2cpp_set_memberinfo_has_same_metadata_slot({_c.MemberMetadataDefinitionSlot()});");
@@ -3656,7 +3658,7 @@ internal sealed partial class CppEmitter
         // struct (argument 0 may be the caller's hidden result buffer — same split as
         // the class itables); pooled per emission, all rows live in this one TU.
         var stubs = new Dictionary<string, string>(System.StringComparer.Ordinal);
-        var entries = new List<string>();
+        var entries = new List<(string Row, string Targets)>();
         int i = 0;
         foreach (var disp in mai.Dispatches)
         {
@@ -3707,11 +3709,10 @@ internal sealed partial class CppEmitter
             }
             sb.AppendLine($"static const void* mdarr_itf_{i}[] = {{ {string.Join(", ", slots)} }};");
             string methods = EmitInterfaceMethodTargets(sb, $"mdarr_itf_methods_{i}", slotCount, disp.Methods, array: true);
-            entries.Add($"{{ {TypeInfoRef(disp.Itf, "MDArray interface-dispatch map")}, mdarr_itf_{i}, {methods} }}");
+            entries.Add(InterfaceRow(TypeInfoRef(disp.Itf, "MDArray interface-dispatch map"), $"mdarr_itf_{i}", methods));
             i++;
         }
-        sb.AppendLine($"static const Dn2CppInterfaceEntry mdarr_itfs[] = {{ {string.Join(", ", entries)} }};");
-        _mdArrayItfMap = ("mdarr_itfs", entries.Count);
+        _mdArrayItfMap = (EmitInterfaceTable(sb, "mdarr_itfs", entries), entries.Count);
     }
 
     private readonly Dictionary<MethodInfo, string> _delegateMetadataMethods = new();
@@ -3767,7 +3768,7 @@ internal sealed partial class CppEmitter
         if (_c.StringInterfaces is not { } si || si.Dispatches.Count == 0)
             return;
         sb.AppendLine("// ---- String interface-dispatch map (installed onto dn2cpp_string_type at init) ----");
-        var entries = new List<string>();
+        var entries = new List<(string Row, string Targets)>();
         int i = 0;
         foreach (var disp in si.Dispatches)
         {
@@ -3788,16 +3789,15 @@ internal sealed partial class CppEmitter
             }
             sb.AppendLine($"static const void* str_itf_{i}[] = {{ {string.Join(", ", slots)} }};");
             string methods = EmitInterfaceMethodTargets(sb, $"str_itf_methods_{i}", slotCount, disp.Methods);
-            entries.Add($"{{ {TypeInfoRef(disp.Itf, "String interface-dispatch map")}, str_itf_{i}, {methods} }}");
+            entries.Add(InterfaceRow(TypeInfoRef(disp.Itf, "String interface-dispatch map"), $"str_itf_{i}", methods));
             NoteRuntimeMapInterface(CoreIntrinsics.RuntimeTypeInfoSymbol("System.String")!, disp.Itf);
             if (_c.SharedGenericsEnabled && _c.CanonicalInterfaceOf(disp.Itf) is { } citf)
-                entries.Add($"{{ {TypeInfoRef(citf, "String interface-dispatch map (canonical alias row)")}, str_itf_{i}, {methods} }}");
+                entries.Add(InterfaceRow(TypeInfoRef(citf, "String interface-dispatch map (canonical alias row)"), $"str_itf_{i}", methods));
             i++;
         }
         if (entries.Count == 0)
             return;
-        sb.AppendLine($"static const Dn2CppInterfaceEntry str_itfs[] = {{ {string.Join(", ", entries)} }};");
-        _stringItfMap = ("str_itfs", entries.Count);
+        _stringItfMap = (EmitInterfaceTable(sb, "str_itfs", entries), entries.Count);
     }
 
     /// <summary>The emitted boxed-enum interface-map symbol + row count, or null when
@@ -4379,7 +4379,7 @@ internal sealed partial class CppEmitter
             return null;
         string arrCpp = CppTypes.Of(aei.Ctor.Signature.ParameterTypes[0]); // T[] C++ type
         string arrClr = ArrayClrName(aei.Elem) + "[]";
-        var entries = new List<string>();
+        var entries = new List<(string Row, string Targets)>();
         int i = 0;
         foreach (var disp in aei.Dispatches)
         {
@@ -4463,19 +4463,15 @@ internal sealed partial class CppEmitter
             }
             string methods = EmitInterfaceMethodTargets(sb, $"arr_itf_methods_{key}_{i}", slotCount, disp.Methods,
                 array: true, directMetadataOwner: directMetadataOwner);
-            entries.Add($"{{ {TypeInfoRef(disp.Itf, "SZArray interface-dispatch map")}, {slotSym}, {methods} }}");
+            entries.Add(InterfaceRow(TypeInfoRef(disp.Itf, "SZArray interface-dispatch map"), slotSym, methods));
             // Canonical alias row (shared generics): a shared body enumerating
             // an enum-element array through the canonical interface handle must
             // resolve on the array's own dispatch map too.
             if (_c.SharedGenericsEnabled && _c.CanonicalInterfaceOf(disp.Itf) is { } citf)
-                entries.Add($"{{ {TypeInfoRef(citf, "SZArray interface-dispatch map (canonical alias row)")}, {slotSym}, {methods} }}");
+                entries.Add(InterfaceRow(TypeInfoRef(citf, "SZArray interface-dispatch map (canonical alias row)"), slotSym, methods));
             i++;
         }
-        string map = "arr_itfs_" + key;
-        if (externalMap)
-            _metadataHeader.AppendLine($"extern const Dn2CppInterfaceEntry {map}[];");
-        sb.AppendLine($"{(externalMap ? "extern" : "static")} const Dn2CppInterfaceEntry {map}[] = {{ {string.Join(", ", entries)} }};");
-        return (map, entries.Count);
+        return (EmitInterfaceTable(sb, "arr_itfs_" + key, entries, external: externalMap), entries.Count);
     }
 
     private void EmitCompletedTaskAccessor(CppOutput o)
