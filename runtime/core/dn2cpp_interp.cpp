@@ -1122,14 +1122,9 @@ enum OverloadStatus { kOverloadNone, kOverloadFound, kOverloadAmbiguous };
 // constructors —, `paramCount`, `wantStatic`). A --hotupdate-base build stamps a
 // `sigShape` on every callable row, so the import's `shape` string picks the exact
 // overload — chiefly one instantiation out of the several a generic method emits
-// under one name, whose shapes its type arguments lead. Falls back to a lone
-// unshaped candidate (a legacy row with no sigShape — never produced by a
-// --hotupdate-base build, so defensive only) and reports ambiguity when two rows
-// carry the import's shape or among unshaped candidates. Returns kOverloadNone when
-// the table holds no matching overload (the caller then walks the base chain or
-// fails as unresolved); a shaped-but-no-match table reads as None too, so a
-// requested instantiation the base never emitted is a clean unresolved failure
-// rather than a silent mis-bind onto a different instantiation.
+// under one name, whose shapes its type arguments lead. A row without the
+// exact shape cannot bind. One match resolves, two are ambiguous, and no
+// match lets the caller try a base table or report an unresolved import.
 OverloadStatus resolve_overload(
     Dn2CppMetadataTable<Dn2CppMethodInfo> methods, int32_t count,
     const char* name, uint32_t nameLen, bool matchName,
@@ -1138,8 +1133,6 @@ OverloadStatus resolve_overload(
     Dn2CppMetadataHandle<Dn2CppMethodInfo>* out)
 {
     Dn2CppMetadataHandle<Dn2CppMethodInfo> exact = nullptr;
-    Dn2CppMetadataHandle<Dn2CppMethodInfo> unshaped = nullptr;
-    int cand = 0, unshapedCount = 0, exactCount = 0;
     for (int32_t i = 0; i < count; i++)
     {
         auto mi = methods[i];
@@ -1151,40 +1144,16 @@ OverloadStatus resolve_overload(
             continue;
         if (matchName && !name_equals(name, nameLen, mi->name))
             continue;
-        cand++;
-        if (mi->sigShape == nullptr)
-        {
-            unshaped = mi;
-            unshapedCount++;
-        }
-        else if (name_equals(shape, shapeLen, mi->sigShape))
-        {
-            exact = mi;
-            exactCount++;
-        }
+        if (!name_equals(shape, shapeLen, mi->sigShape))
+            continue;
+        if (exact != nullptr)
+            return kOverloadAmbiguous;
+        exact = mi;
     }
-    if (exactCount > 1)
-        return kOverloadAmbiguous;
-    if (exact != nullptr)
-    {
-        *out = exact;
-        return kOverloadFound;
-    }
-    if (cand == 0)
+    if (exact == nullptr)
         return kOverloadNone;
-    if (unshapedCount == cand)
-    {
-        // Legacy (unshaped) candidates only: no sigShape to discriminate by.
-        if (cand == 1)
-        {
-            *out = unshaped;
-            return kOverloadFound;
-        }
-        return kOverloadAmbiguous;
-    }
-    // Shaped candidates existed but none equalled the import's shape: the wanted
-    // overload/instantiation is not in this table.
-    return kOverloadNone;
+    *out = exact;
+    return kOverloadFound;
 }
 
 // Whether a callvirt of the image's code names method import `imp`.
@@ -2004,7 +1973,7 @@ Dn2CppInterpImage* dn2cpp_patch_load(const void* blobPtr, size_t len)
     if (len < sizeof(Dn2CppBpiHeader))
         interp_fail("BPI: blob shorter than the header");
     const Dn2CppBpiHeader* h = reinterpret_cast<const Dn2CppBpiHeader*>(blob);
-    if (std::memcmp(h->magic, "DN2BPI\0", 8) != 0)
+    if (std::memcmp(h->magic, DN2CPP_BPI_MAGIC, sizeof(h->magic)) != 0)
         interp_fail("BPI: bad magic");
     if (h->formatVersion != DN2CPP_BPI_VERSION)
         interp_fail("BPI: unsupported format version");
@@ -2088,9 +2057,7 @@ Dn2CppInterpImage* dn2cpp_patch_load(const void* blobPtr, size_t len)
                 img->itfdescLen = s.length;
                 break;
             default:
-                // Sections this slice does not interpret (switch tables, …)
-                // are validated for bounds and skipped.
-                break;
+                interp_fail("BPI: unknown section kind");
         }
     }
     if (img->importCount != h->importCount || img->typeCount != h->patchTypeCount)
@@ -5918,7 +5885,6 @@ void materialize_patch_methods(Dn2CppInterpImage* img)
             parameters[j].paramType = patch_metadata_type(img, baked.typeRef);
             parameters[j].name = patch_metadata_name(img, baked.nameOff);
             parameters[j].ilAttrs = static_cast<int32_t>(baked.attrs);
-            parameters[j].display = patch_metadata_name(img, baked.displayOff);
         }
         auto& row = img->patchMethods[metadata.methodIdx];
         row.name = patch_metadata_name(img, method.nameOff);
@@ -5938,8 +5904,6 @@ void materialize_patch_methods(Dn2CppInterpImage* img)
         row.ilAttrs = static_cast<int32_t>(metadata.attrs);
         row.ilImplAttrs = static_cast<int32_t>(metadata.implAttrs);
         row.metadataToken = static_cast<int32_t>(metadata.token);
-        row.display = patch_metadata_name(img, metadata.displayOff);
-        row.returnDisplay = patch_metadata_name(img, metadata.returnDisplayOff);
         uint32_t self = (metadata.attrs & 0x10u) == 0 ? 1u : 0u;
         if (static_cast<uint64_t>(method.localSigOff) + method.argCount > img->localSigCount)
             interp_fail("BPI: method metadata frame signature out of bounds");
@@ -6283,7 +6247,7 @@ int32_t dn2cpp_hotupdate_load_dir(Dn2CppString* dirPath)
             const auto* h = reinterpret_cast<const Dn2CppBpiHeader*>(blob);
             if (len < sizeof(Dn2CppBpiHeader))
                 skip = "shorter than a BPI header";
-            else if (std::memcmp(h->magic, "DN2BPI\0", 8) != 0)
+            else if (std::memcmp(h->magic, DN2CPP_BPI_MAGIC, sizeof(h->magic)) != 0)
                 skip = "bad BPI magic";
             else if (h->formatVersion != DN2CPP_BPI_VERSION)
                 skip = "unsupported BPI format version";

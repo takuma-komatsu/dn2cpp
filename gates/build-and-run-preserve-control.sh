@@ -75,7 +75,7 @@ DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|invoke-member-prefix:${DN2
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|annotated-type-prefix:${DN2CPP_BEFORE_ANNOTATED_TYPE_PARAMETERS:-}"
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|generic-parameter-prefix:${DN2CPP_BEFORE_GENERIC_PARAMETER_CONTRACTS:-}"
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|type-contract-prefix:${DN2CPP_BEFORE_TYPE_CONTRACTS:-}"
-DN2CPP_GATE_EXTRA_INPUTS="$DN2CPP_GATE_EXTRA_INPUTS samples/dotnet/ReflectInvoke/ReturnParameterAttributesSubset.cs"
+DN2CPP_GATE_EXTRA_INPUTS="$DN2CPP_GATE_EXTRA_INPUTS samples/dotnet/ReflectInvoke/ReturnParameterAttributesSubset.cs gates/reflection-gate-inputs.py"
 DN2CPP_GATE_EXTRA_INPUTS="$DN2CPP_GATE_EXTRA_INPUTS gates/fixtures/ildiet-metadata-validation/StrippingLevelValidation.Intercepts.cs gates/fixtures/ildiet-metadata-validation/intercept_retention.py"
 gate_python -c 'pass' >/dev/null || gate_skip "no working Python 3 interpreter for ILDiet validation"
 
@@ -482,6 +482,10 @@ gate_extra_asserts() {
         --compare-exact "$before.stdout"
     gate_output byte-witness "$native" --count 1 --policy crlf '== return parameter attributes ==' 'return parameter attributes end' \
         'return native data=True/2' 'ordinary parameter data=True/1' 'return packed data=True/1/T' \
+        'return native row=[ReflectInvoke.ReturnParameterAttributesSubset+ReturnDataAttribute]' \
+        'return native row=[ReflectInvoke.ReturnParameterAttributesSubset+ReturnKeptAttribute]' \
+        'return packed row=[ReflectInvoke.ReturnParameterAttributesSubset+ReturnDataAttribute]' \
+        'return native arg=1/String/data' 'return native arg=1/String/retained' 'return packed arg=1/String/generic' \
         'return native instance=native/named/7/-1/True' 'return packed instance=packed/generic/9/U/True' \
         'late parameter data=1/1' 'late parameter call=17'
     gate_capture_ok "$out/return-attributes-stubs" dotnet exec "$PROBE" --method-stubs \
@@ -570,7 +574,7 @@ gate_extra_asserts() {
         if [ "$axis" = native ]; then
             DN2CPP_BEFORE_TYPE_STORAGE_CONTRACTS=1 gate_capture_ok "$before" run_bounded "$out/ILDietControl$EXE_EXT" || return $?
         else
-            DN2CPP_BEFORE_TYPE_STORAGE_CONTRACTS=1 gate_capture_ok "$before" run_bounded dotnet "$_CG_APP" || return $?
+            DN2CPP_BEFORE_TYPE_STORAGE_CONTRACTS=1 gate_capture_ok "$before" gate_run_oracle "$_CG_APP" || return $?
         fi
         gate_output select "$capture" "$out/type-storage-prefix.$axis.stdout" \
             --before 'type storage contracts=11/13/17/19/23/29/31/37/41' --policy crlf || return $?
@@ -604,11 +608,14 @@ gate_extra_asserts() {
 # Construct(Type) activates attribute-carried types no analyzable site names; their
 # constructors are preserved explicitly.
 export DN2CPP_DYNAMIC_DEPENDENCY_METHOD=Read
+gate_run_oracle() {
+    run_bounded dotnet "$@" | gate_python gates/reflection-gate-inputs.py display-oracle "$1" -
+}
 corelib_diff_gate ILDietControl -r "$DIET_LIB" --link-xml samples/dotnet/ILDietControl/keep-attribute-constructed.xml \
     --reflection-metadata 'ReflectInvoke.ReturnParameterAttributesSubset+NativeReturnRows=packed' \
     --reflection-metadata 'ReflectInvoke.ReturnParameterAttributesSubset+PackedReturnRows`1=native'
 unset DN2CPP_DYNAMIC_DEPENDENCY_METHOD
-unset -f gate_extra_asserts
+unset -f gate_run_oracle gate_extra_asserts
 DIET_OUT="$_CG_OUT"
 DIET_APP="$_CG_APP"
 original_diet_app=$(dotnet exec "$PROBE" "$DIET_APP")

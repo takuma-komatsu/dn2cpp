@@ -661,7 +661,8 @@ register in ClassDB as GDExtension classes rather than as C# scripts.
   stderr and skipped. Base-ABI drift is detected mechanically via
   `baseImageAbiHash` (FNV-1a over the symbolic contract in
   `docs/BPI-FORMAT.md`), so a stale patch is a loud diagnostic at load
-  rather than a mis-bind.
+  rather than a mis-bind. Old BPI formats and base manifests are not migrated;
+  rebuild the base and re-bake its patches with the current format.
 - **Isolation.** Everything sits behind `--hotupdate-base` / `--emit-patch`
   / `runtime/core/dn2cpp_interp.cpp` (unlinked unless called). Normal builds
   are byte-identical.
@@ -1263,6 +1264,12 @@ derived classes, use native metadata. Otherwise, types recognized by a surviving
 `typeof` use native metadata and other generated types use packed metadata.
 An explicit per-type selector takes precedence over both the attribute and
 automatic choice. Runtime-owned types always use native metadata.
+
+Reflection member and parameter `ToString()` are diagnostic text, not exact
+CLR signatures. They use the signature when it is available and otherwise
+fall back to the name. `CustomAttributeData.ToString()` shows the attribute
+type only; read its argument properties for values. This does not change
+`Name`, `FullName`, member discovery, or invocation.
 
 ```csharp
 using Dn2Cpp.Runtime;

@@ -71,6 +71,27 @@ class ReflectionInputsTests(unittest.TestCase):
         self.assertEqual(0, self.check(b"needle\r\n\r\n", "1", [""]))
         self.assertEqual(1, self.check(b"needle\0\n", "1", ["needle"]))
 
+    def test_display_oracle_only_changes_known_attribute_witnesses(self):
+        original = (
+            b"return native row=[ReflectInvoke.ReturnParameterAttributesSubset+ReturnDataAttribute(\x00)]\r\n"
+            b"return native row=[UnexpectedAttribute(1)]\r\n"
+            b"actual value: [ReflectToStringSubset.DisplayAttribute(123)]\n"
+            b"tostr-attribute-direct=[ReflectToStringSubset.DisplayAttribute(123)]")
+        expected = original.replace(b"Attribute(\x00)]", b"Attribute]")
+        expected = expected[:expected.rfind(b"(123)")] + b"]"
+        self.assertEqual(expected, inputs.display_oracle("build/ReflectInvoke.dll", original))
+        self.assertEqual(original, inputs.display_oracle("PlainFixture.dll", original))
+        self.assertEqual(original.replace(b"Attribute(\x00)]", b"Attribute]"),
+                         inputs.display_oracle("ILDietControl.dll", original))
+
+        original = (b"  data [ReflectAttrBoxedSubset.BoxedAttribute((Int32)7)]\r\n"
+                    b"scalar nul display=[ReflectAttrBoxedSubset.CharDisplayAttribute('\x00')]\r\n"
+                    b"scalar nul value=0000\r\n")
+        self.assertEqual((b"  data [ReflectAttrBoxedSubset.BoxedAttribute]\r\n"
+                          b"scalar nul display=[ReflectAttrBoxedSubset.CharDisplayAttribute]\r\n"
+                          b"scalar nul value=0000\r\n"),
+                         inputs.display_oracle("OrdinaryReflectionTypeLeaves.dll", original))
+
     def test_crcrlf_preserves_payload_carriage_return(self):
         self.assertEqual(1, self.check(b"needle\r\r\n", "1", ["needle"]))
         self.assertEqual(0, self.check(b"needle\r\r\n", "1", ["needle\r"]))

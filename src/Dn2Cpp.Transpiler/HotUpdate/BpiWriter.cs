@@ -96,7 +96,7 @@ internal sealed class LeBuffer
 
 /// <summary>Assembles a Baked Patch Image blob (docs/BPI-FORMAT.md):
 /// interned string pools, fixed-layout record tables, pre-resolved code, and
-/// the 64-byte header + section table. Only populated sections are emitted.
+/// the 48-byte header + section table. Only populated sections are emitted.
 /// All emission is append-order deterministic.</summary>
 internal sealed class BpiWriter
 {
@@ -110,9 +110,9 @@ internal sealed class BpiWriter
     private readonly LeBuffer _vtdesc = new();       // VtableDescTable (8)
     private readonly LeBuffer _localSig = new();     // LocalSigTable (9)
     private readonly LeBuffer _userStrings = new();  // UserStringPool (10)
-    private readonly LeBuffer _itfdesc = new();      // ItfDescTable (12)
-    private readonly LeBuffer _methodMetadata = new(); // MethodMetadata (13)
-    private readonly LeBuffer _parameterMetadata = new(); // ParameterMetadata (14)
+    private readonly LeBuffer _itfdesc = new();      // ItfDescTable (11)
+    private readonly LeBuffer _methodMetadata = new(); // MethodMetadata (12)
+    private readonly LeBuffer _parameterMetadata = new(); // ParameterMetadata (13)
     private uint _methodMetadataCount;
     private uint _parameterMetadataCount;
 
@@ -182,9 +182,8 @@ internal sealed class BpiWriter
 
     /// <summary>Appends a TypeRecord (32 bytes); returns its table index.
     /// <paramref name="itfDescOff"/> is the ItfDescTable byte offset of this
-    /// type's interface-implementation run (0xFFFFFFFF = none); it occupies the
-    /// record's former (always-zero) instanceSize word — the loader owns the
-    /// numeric layout, so no size is ever baked (docs/BPI-FORMAT.md).</summary>
+    /// type's interface-implementation run (0xFFFFFFFF = none). The loader
+    /// owns the numeric layout (docs/BPI-FORMAT.md).</summary>
     public uint AddType(uint nameOff, uint baseRef, uint flags, uint itfDescOff,
         uint fieldStart, uint fieldCount, uint methodStart, uint methodCount, uint vtableDescOff)
     {
@@ -235,25 +234,22 @@ internal sealed class BpiWriter
         return MethodCount++;
     }
 
-    public uint AddParameterMetadata(uint typeRef, uint nameOff, uint attrs, uint displayOff)
+    public uint AddParameterMetadata(uint typeRef, uint nameOff, uint attrs)
     {
         _parameterMetadata.U32(typeRef);
         _parameterMetadata.U32(nameOff);
         _parameterMetadata.U32(attrs);
-        _parameterMetadata.U32(displayOff);
         return _parameterMetadataCount++;
     }
 
     public void AddMethodMetadata(uint methodIdx, uint token, uint attrs, uint implAttrs,
-        uint returnRef, uint displayOff, uint returnDisplayOff, uint parameterStart, uint parameterCount)
+        uint returnRef, uint parameterStart, uint parameterCount)
     {
         _methodMetadata.U32(methodIdx);
         _methodMetadata.U32(token);
         _methodMetadata.U32(attrs);
         _methodMetadata.U32(implAttrs);
         _methodMetadata.U32(returnRef);
-        _methodMetadata.U32(displayOff);
-        _methodMetadata.U32(returnDisplayOff);
         _methodMetadata.U32(parameterStart);
         _methodMetadata.U32(parameterCount);
         _methodMetadataCount++;
@@ -368,16 +364,15 @@ internal sealed class BpiWriter
         if (_userStrings.Length > 0)
             sections.Add((10u, _userStrings, 0u));
         if (_itfdesc.Length > 0)
-            sections.Add((12u, _itfdesc, 0u));
-
+            sections.Add((11u, _itfdesc, 0u));
         if (_methodMetadataCount > 0)
-            sections.Add((13u, _methodMetadata, _methodMetadataCount));
+            sections.Add((12u, _methodMetadata, _methodMetadataCount));
         if (_parameterMetadataCount > 0)
-            sections.Add((14u, _parameterMetadata, _parameterMetadataCount));
+            sections.Add((13u, _parameterMetadata, _parameterMetadataCount));
 
-        const int headerSize = 64;
+        const int headerSize = 48;
         const int sectionEntrySize = 16;
-        int sectionTableOff = headerSize;
+        const int sectionTableOff = headerSize;
 
         // Lay the sections out: each starts on a 16-byte boundary.
         int cursor = sectionTableOff + sections.Count * sectionEntrySize;
@@ -393,7 +388,7 @@ internal sealed class BpiWriter
         head.Utf8("DN2BPI");
         head.Byte(0);
         head.Byte(0);
-        head.U32(4);                    // formatVersion (DN2CPP_BPI_VERSION)
+        head.U32(5);                    // formatVersion (DN2CPP_BPI_VERSION)
         head.U32(flags);                // flags (bit0 = register code format)
         head.U64(baseImageAbiHash);
         head.U32((uint)sections.Count);
@@ -402,8 +397,6 @@ internal sealed class BpiWriter
         head.U32(ImportCount);
         head.U32(entryMethodIdx);
         head.U32(patchVersion);         // deployment ordering key (0 = unversioned)
-        while (head.Length < headerSize)
-            head.Byte(0);
 
         for (int i = 0; i < sections.Count; i++)
         {

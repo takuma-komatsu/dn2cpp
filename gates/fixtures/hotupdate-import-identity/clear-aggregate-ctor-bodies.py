@@ -22,13 +22,13 @@ for path in sorted(root.glob("generated*.cpp")):
         row = rows[0]
         fields = row.group(1).split(",")
         # Dn2CppMethodInfo: field 19 is `preservable`, set only on a bodiless template
-        # row; 31-35 are signature pointers a plain constructor leaves null, 36 is the
-        # initializer guard of a type that declares no initializer, and 37-38 are the
+        # row; 27-31 are signature pointers a plain constructor leaves null, 32 is the
+        # initializer guard of a type that declares no initializer, and 33-34 are the
         # return parameter's empty attribute table and count. Neither constructor sets
-        # the trailing ParamArray or VarArgs binding flags in field 39.
-        if (len(fields) != 40 or fields[1].strip() != "&ti_" + owner or fields[19].strip() != "0LL"
-                or any(f.strip() != "0" for f in fields[31:38])
-                or any(f.strip() != "0LL" for f in fields[38:40])):
+        # the trailing ParamArray or VarArgs binding flags in field 35.
+        if (len(fields) != 36 or fields[1].strip() != "&ti_" + owner or fields[19].strip() != "0LL"
+                or any(f.strip() != "0" for f in fields[27:34])
+                or any(f.strip() != "0LL" for f in fields[34:36])):
             raise SystemExit("unavailable constructor row layout changed: " + owner)
         body = fields[7].strip()
         invoker = fields[8].strip()

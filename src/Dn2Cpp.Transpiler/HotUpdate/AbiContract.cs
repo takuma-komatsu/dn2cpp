@@ -12,6 +12,9 @@ namespace Dn2Cpp;
 /// stale patches.</summary>
 internal static class AbiContract
 {
+    // The converter requires the schema emitted by the current base build.
+    public const int ManifestVersion = 2;
+
     /// <summary>Version of the generics-canonicalization policy in effect when
     /// shared generics are enabled, mixed into the contract as its leading
     /// <c>P canon=</c> line (a build with sharing disabled stamps 0). Two base
@@ -316,11 +319,12 @@ internal static class AbiContract
     /// is rejected at load through the BPI's baseImageAbiHash stamp.</summary>
     public static string ManifestJson(ulong hash, IEnumerable<ClassInfo> vtableClasses,
         IEnumerable<ClassInfo> interfaces,
-        IEnumerable<(string Key, string Mangled)>? instantiations = null,
-        IEnumerable<(string Shim, Compilation.DefaultRefOutcome Outcome)>? defaultRefs = null)
+        IEnumerable<(string Key, string Mangled)> instantiations,
+        IEnumerable<(string Shim, Compilation.DefaultRefOutcome Outcome)> defaultRefs)
     {
         var sb = new StringBuilder();
-        sb.Append("{ \"contractVersion\": 1, \"hash\": \"0x").Append(Hex16(hash)).Append("\",\n");
+        sb.Append("{ \"contractVersion\": ").Append(ManifestVersion)
+          .Append(", \"hash\": \"0x").Append(Hex16(hash)).Append("\",\n");
         sb.Append("  \"vtables\": {");
         bool firstType = true;
         foreach (var c in vtableClasses.OrderBy(CanonicalName, StringComparer.Ordinal))
@@ -373,8 +377,7 @@ internal static class AbiContract
         sb.Append("  \"instantiations\": {");
         firstType = true;
         var seenInst = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (key, mangled) in (instantiations ?? Enumerable.Empty<(string, string)>())
-                     .OrderBy(e => e.Key, StringComparer.Ordinal))
+        foreach (var (key, mangled) in instantiations.OrderBy(e => e.Key, StringComparer.Ordinal))
         {
             if (!seenInst.Add(key))
                 continue;
@@ -399,8 +402,7 @@ internal static class AbiContract
         // and the hash moves on its own, so the dangerous case is already covered.
         sb.Append("  \"defaultRefs\": {");
         firstType = true;
-        foreach (var (shim, outcome) in
-                 defaultRefs ?? Enumerable.Empty<(string, Compilation.DefaultRefOutcome)>())
+        foreach (var (shim, outcome) in defaultRefs)
         {
             sb.Append(firstType ? "\n" : ",\n");
             firstType = false;

@@ -135,11 +135,13 @@ def main():
         packed = sorted(name for name in declarations if name.startswith("md_record_"))
         if packed:
             raise ValueError("compression disabled but packed metadata remains: " + ", ".join(packed))
-        for path in output.glob("generated*.cpp"):
-            with path.open(encoding="utf-8") as stream:
-                for line in stream:
-                    if re.search(r"\bmd_(?:display_(?:tokens|bytes|offsets|\d+)|name_offsets|method_shapes)\[\]\s*=\s*\{", line):
-                        raise ValueError("compression disabled but encoded metadata remains")
+    for path in (*output.glob("generated*.cpp"), output / "generated.h"):
+        with path.open(encoding="utf-8") as stream:
+            for line in stream:
+                if re.search(r"\bmd_display_", line):
+                    raise ValueError("display-only reflection strings remain")
+                if uncompressed and re.search(r"\bmd_(?:name_offsets|method_shapes)\[\]\s*=\s*\{", line):
+                    raise ValueError("compression disabled but encoded metadata remains")
     print("reflection metadata type layouts OK (" + sys.argv[2] + ")")
 
 

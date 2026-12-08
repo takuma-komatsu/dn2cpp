@@ -2,10 +2,10 @@
 #include "dn2cpp_metadata_native.h"
 #include <iterator>
 
-const uint8_t dn2cpp_packed_method_shape_v1 = 1;
+const uint8_t dn2cpp_metadata_row_layout_v2 = 1;
 
 namespace {
-enum class Encoding : unsigned char { Pointer, Name, Display, Signed32, Unsigned32, Signed64 };
+enum class Encoding : unsigned char { Pointer, Name, Signed32, Unsigned32, Signed64 };
 struct Field { std::size_t offset; Encoding encoding; };
 struct Schema { const Field* fields; std::size_t count; std::size_t size; };
 constexpr Field Dn2CppTypeReflection_fields[] = {
@@ -50,7 +50,6 @@ constexpr Field Dn2CppFieldInfo_fields[] = {
     { offsetof(Dn2CppFieldInfo, ilAttrs), Encoding::Signed32 },
     { offsetof(Dn2CppFieldInfo, metadataToken), Encoding::Signed32 },
     { offsetof(Dn2CppFieldInfo, literalValue), Encoding::Signed64 },
-    { offsetof(Dn2CppFieldInfo, display), Encoding::Display },
     { offsetof(Dn2CppFieldInfo, valueCheck), Encoding::Pointer },
     { offsetof(Dn2CppFieldInfo, reflectionSignature), Encoding::Pointer },
 };
@@ -78,10 +77,6 @@ constexpr Field Dn2CppMethodInfo_fields[] = {
     { offsetof(Dn2CppMethodInfo, returnOptionalCustomModifiers), Encoding::Pointer },
     { offsetof(Dn2CppMethodInfo, returnOptionalCustomModifierCount), Encoding::Signed32 },
     { offsetof(Dn2CppMethodInfo, returnCustomModifiersKnown), Encoding::Signed32 },
-    { offsetof(Dn2CppMethodInfo, display), Encoding::Display },
-    { offsetof(Dn2CppMethodInfo, genericDefinitionDisplay), Encoding::Display },
-    { offsetof(Dn2CppMethodInfo, returnDisplay), Encoding::Display },
-    { offsetof(Dn2CppMethodInfo, genericDefinitionReturnDisplay), Encoding::Display },
     { offsetof(Dn2CppMethodInfo, genericDefinitionReturnKey), Encoding::Name },
     { offsetof(Dn2CppMethodInfo, gvmRootDepth), Encoding::Signed32 },
     { offsetof(Dn2CppMethodInfo, gvmRootToken), Encoding::Signed32 },
@@ -107,8 +102,6 @@ constexpr Field Dn2CppParamInfo_fields[] = {
     { offsetof(Dn2CppParamInfo, optionalCustomModifiers), Encoding::Pointer },
     { offsetof(Dn2CppParamInfo, optionalCustomModifierCount), Encoding::Signed32 },
     { offsetof(Dn2CppParamInfo, customModifiersKnown), Encoding::Signed32 },
-    { offsetof(Dn2CppParamInfo, display), Encoding::Display },
-    { offsetof(Dn2CppParamInfo, genericDefinitionDisplay), Encoding::Display },
     { offsetof(Dn2CppParamInfo, genericDefinitionKey), Encoding::Name },
     { offsetof(Dn2CppParamInfo, passKind), Encoding::Signed32 },
     { offsetof(Dn2CppParamInfo, passType), Encoding::Pointer },
@@ -126,7 +119,6 @@ constexpr Field Dn2CppPropInfo_fields[] = {
     { offsetof(Dn2CppPropInfo, customAttrs), Encoding::Pointer },
     { offsetof(Dn2CppPropInfo, customAttrCount), Encoding::Signed32 },
     { offsetof(Dn2CppPropInfo, metadataToken), Encoding::Signed32 },
-    { offsetof(Dn2CppPropInfo, display), Encoding::Display },
 };
 constexpr Field Dn2CppEventInfo_fields[] = {
     { offsetof(Dn2CppEventInfo, name), Encoding::Name },
@@ -142,13 +134,11 @@ constexpr Field Dn2CppEventInfo_fields[] = {
     { offsetof(Dn2CppEventInfo, customAttrs), Encoding::Pointer },
     { offsetof(Dn2CppEventInfo, customAttrCount), Encoding::Signed32 },
     { offsetof(Dn2CppEventInfo, metadataToken), Encoding::Signed32 },
-    { offsetof(Dn2CppEventInfo, display), Encoding::Display },
     { offsetof(Dn2CppEventInfo, handlerRecipe), Encoding::Pointer },
 };
 constexpr Field Dn2CppAttrInfo_fields[] = {
     { offsetof(Dn2CppAttrInfo, attrType), Encoding::Pointer },
     { offsetof(Dn2CppAttrInfo, create), Encoding::Pointer },
-    { offsetof(Dn2CppAttrInfo, display), Encoding::Display },
     { offsetof(Dn2CppAttrInfo, unretainedSetterOwner), Encoding::Pointer },
     { offsetof(Dn2CppAttrInfo, unretainedSetter), Encoding::Name },
     { offsetof(Dn2CppAttrInfo, usageFlags), Encoding::Unsigned32 },
@@ -331,7 +321,6 @@ void dn2cpp_metadata_decode(void* destination, Dn2CppMetadataKind kind, const vo
         switch (schema.fields[i].encoding)
         {
             case Encoding::Name:
-            case Encoding::Display:
             case Encoding::Pointer:
             {
                 const void* pointer = nullptr;
@@ -339,13 +328,9 @@ void dn2cpp_metadata_decode(void* destination, Dn2CppMetadataKind kind, const vo
                 {
                     if (text != nullptr && text->nameOffsets != nullptr && schema.fields[i].encoding != Encoding::Pointer)
                     {
-                        bool display = schema.fields[i].encoding == Encoding::Display;
-                        if (value > (display ? text->displayCount : text->nameCount))
+                        if (value > text->nameCount)
                             dn2cpp_throw_invalid_operation();
-                        uint32_t offset = (display ? text->displayOffsets : text->nameOffsets)[value - 1];
-                        pointer = (offset & 0x80000000u) != 0
-                            ? text->displays + (offset & 0x7fffffffu)
-                            : text->names + offset;
+                        pointer = text->names + text->nameOffsets[value - 1];
                     }
                     else
                     {
@@ -415,55 +400,4 @@ void dn2cpp_metadata_decode(void* destination, Dn2CppMetadataKind kind, const vo
             | ((method->ilAttrs & 0x800) != 0 ? DN2CPP_MTHA_SPECIALNAME : 0)
             | (method->genericParamCount != 0 ? DN2CPP_MTHA_GENERIC : 0);
     }
-}
-
-Dn2CppString* dn2cpp_metadata_string(const char* display)
-{
-    const auto* start = reinterpret_cast<const uint8_t*>(display);
-    if (*start == 0xfe)
-    {
-        auto* cursor = start + 1;
-        uint64_t count = read_unsigned(cursor);
-        if (count > static_cast<uint64_t>(std::numeric_limits<int32_t>::max()))
-            dn2cpp_throw_out_of_memory();
-        char16_t* buffer;
-        auto* result = dn2cpp_string_alloc(&buffer, static_cast<int32_t>(count));
-        for (uint64_t i = 0; i < count; i++, cursor += 2)
-            buffer[i] = static_cast<char16_t>(uint16_t(cursor[0]) | uint16_t(cursor[1]) << 8);
-        return result;
-    }
-    if (*start != 0xff)
-    {
-        int32_t bytes = dn2cpp_string_checked_length(std::strlen(display));
-        int32_t length = dn2cpp_utf8_to_utf16(display, bytes, nullptr);
-        char16_t* buffer;
-        auto* result = dn2cpp_string_alloc(&buffer, length);
-        dn2cpp_utf8_to_utf16(display, bytes, buffer);
-        return result;
-    }
-    auto* cursor = start + 1;
-    uint64_t block = read_unsigned(cursor);
-    if (block >= dn2cpp_metadata_block_count)
-        dn2cpp_throw_invalid_operation();
-    uint64_t count = read_unsigned(cursor);
-    const auto* tokens = cursor;
-    int64_t length = 0;
-    for (uint64_t i = 0; i < count; i++)
-    {
-        const char* token = dn2cpp_metadata_blocks[block].text->displayTokens[read_unsigned(cursor)];
-        int32_t bytes = dn2cpp_string_checked_length(std::strlen(token));
-        length += dn2cpp_utf8_to_utf16(token, bytes, nullptr);
-        dn2cpp_string_checked_length(length);
-    }
-    char16_t* buffer;
-    auto* result = dn2cpp_string_alloc(&buffer, static_cast<int32_t>(length));
-    cursor = tokens;
-    int32_t written = 0;
-    for (uint64_t i = 0; i < count; i++)
-    {
-        const char* token = dn2cpp_metadata_blocks[block].text->displayTokens[read_unsigned(cursor)];
-        int32_t bytes = static_cast<int32_t>(std::strlen(token));
-        written += dn2cpp_utf8_to_utf16(token, bytes, buffer + written);
-    }
-    return result;
 }

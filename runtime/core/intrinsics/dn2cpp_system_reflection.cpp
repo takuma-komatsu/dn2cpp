@@ -3310,8 +3310,6 @@ struct Dn2CppMetaMember
                             Dn2CppObject** argv);
     const Dn2CppParamInfo* params;
     int32_t paramCount;
-    const char* display; // MethodInfo.ToString; null for a generic member
-    const char* returnDisplay;
     bool gated;
     int32_t ilImplAttrs; // the MethodImplAttributes word MethodImplementationFlags reads
     const Dn2CppMethodGenericParameter* genericParameters = nullptr;
@@ -3486,12 +3484,12 @@ static Dn2CppObject* dn2cpp_meta_method_generic_count(const Dn2CppTypeInfo* cons
 }
 
 static const Dn2CppParamInfo g_meta_params_obj[] = {
-    { &dn2cpp_object_type, "obj", {}, 0, 0, nullptr, 0, nullptr, 0, 1, "System.Object obj", nullptr },
+    { &dn2cpp_object_type, "obj", {}, 0, 0, nullptr, 0, nullptr, 0, 1 },
 };
 
 static const Dn2CppParamInfo g_meta_params_obj_pair[] = {
-    { &dn2cpp_object_type, "objA", {}, 0, 0, nullptr, 0, nullptr, 0, 1, "System.Object objA", nullptr },
-    { &dn2cpp_object_type, "objB", {}, 0, 0, nullptr, 0, nullptr, 0, 1, "System.Object objB", nullptr },
+    { &dn2cpp_object_type, "objA", {}, 0, 0, nullptr, 0, nullptr, 0, 1 },
+    { &dn2cpp_object_type, "objB", {}, 0, 0, nullptr, 0, nullptr, 0, 1 },
 };
 
 // SizeOf admits ref structs without imposing a value/reference constraint.
@@ -3510,39 +3508,37 @@ static const Dn2CppMetaMember g_meta_members[] = {
     // Runtime-owned MethodInfo has no emitted member table or managed vtable.
     { "System.Reflection.MethodInfo", "get_GenericParameterCount", 0, &dn2cpp_int32_type,
       0 /* instance, non-public */, 0x0BC3, dn2cpp_meta_method_generic_count,
-      nullptr, 0, "Int32 get_GenericParameterCount()", "Int32", false },
+      nullptr, 0, false },
     { "System.Runtime.CompilerServices.Unsafe", "SizeOf", 1, &dn2cpp_int32_type,
       DN2CPP_MTHA_STATIC | DN2CPP_MTHA_PUBLIC, 0x0096, dn2cpp_meta_unsafe_sizeof,
-      nullptr, 0, nullptr, "Int32", false, 0x0100, g_meta_unsafe_sizeof_generic_parameters },
+      nullptr, 0, false, 0x0100, g_meta_unsafe_sizeof_generic_parameters },
     { "System.Object", "GetType", 0, &dn2cpp_public_type_type, DN2CPP_MTHA_PUBLIC, 0x0086,
-      dn2cpp_meta_object_gettype, nullptr, 0, "System.Type GetType()", "System.Type", true },
+      dn2cpp_meta_object_gettype, nullptr, 0, true },
     { "System.Object", "MemberwiseClone", 0, &dn2cpp_object_type,
       0 /* instance, non-public */, 0x0085, dn2cpp_meta_object_memberwise_clone,
-      nullptr, 0, "System.Object MemberwiseClone()", "System.Object", false },
+      nullptr, 0, false },
     { "System.Object", "Finalize", 0, &dn2cpp_void_type, 0 /* instance, non-public */, 0x01C4,
-      dn2cpp_meta_object_finalize, nullptr, 0, "Void Finalize()", "Void", true },
+      dn2cpp_meta_object_finalize, nullptr, 0, true },
     { "System.Object", "ToString", 0, &dn2cpp_string_type, DN2CPP_MTHA_PUBLIC, 0x01C6,
-      dn2cpp_meta_object_tostring, nullptr, 0, "System.String ToString()", "System.String", true },
+      dn2cpp_meta_object_tostring, nullptr, 0, true },
     { "System.Object", "Equals", 0, &dn2cpp_bool_type, DN2CPP_MTHA_PUBLIC, 0x01C6,
-      dn2cpp_meta_object_equals, g_meta_params_obj, 1, "Boolean Equals(System.Object)", "Boolean", true },
+      dn2cpp_meta_object_equals, g_meta_params_obj, 1, true },
     { "System.Object", "Equals", 0, &dn2cpp_bool_type, DN2CPP_MTHA_STATIC | DN2CPP_MTHA_PUBLIC, 0x0096,
-      dn2cpp_meta_object_static_equals, g_meta_params_obj_pair, 2,
-      "Boolean Equals(System.Object, System.Object)", "Boolean", true },
+      dn2cpp_meta_object_static_equals, g_meta_params_obj_pair, 2, true },
     { "System.Object", "ReferenceEquals", 0, &dn2cpp_bool_type, DN2CPP_MTHA_STATIC | DN2CPP_MTHA_PUBLIC, 0x0096,
-      dn2cpp_meta_object_reference_equals, g_meta_params_obj_pair, 2,
-      "Boolean ReferenceEquals(System.Object, System.Object)", "Boolean", true },
+      dn2cpp_meta_object_reference_equals, g_meta_params_obj_pair, 2, true },
     { "System.Object", "GetHashCode", 0, &dn2cpp_int32_type, DN2CPP_MTHA_PUBLIC, 0x01C6,
-      dn2cpp_meta_object_gethashcode, nullptr, 0, "Int32 GetHashCode()", "Int32", true },
+      dn2cpp_meta_object_gethashcode, nullptr, 0, true },
     { "System.Exception", "ToString", 0, &dn2cpp_string_type, DN2CPP_MTHA_PUBLIC, 0x00C6,
-      dn2cpp_meta_object_tostring, nullptr, 0, "System.String ToString()", "System.String", true },
+      dn2cpp_meta_object_tostring, nullptr, 0, true },
     { "System.Exception", "GetType", 0, &dn2cpp_public_type_type, DN2CPP_MTHA_PUBLIC, 0x0086,
-      dn2cpp_meta_object_gettype, nullptr, 0, "System.Type GetType()", "System.Type", true },
+      dn2cpp_meta_object_gettype, nullptr, 0, true },
     { "System.ValueType", "Equals", 0, &dn2cpp_bool_type, DN2CPP_MTHA_PUBLIC, 0x00C6,
-      dn2cpp_meta_valuetype_equals, g_meta_params_obj, 1, "Boolean Equals(System.Object)", "Boolean", true },
+      dn2cpp_meta_valuetype_equals, g_meta_params_obj, 1, true },
     { "System.ValueType", "GetHashCode", 0, &dn2cpp_int32_type, DN2CPP_MTHA_PUBLIC, 0x00C6,
-      dn2cpp_meta_valuetype_gethashcode, nullptr, 0, "Int32 GetHashCode()", "Int32", true },
+      dn2cpp_meta_valuetype_gethashcode, nullptr, 0, true },
     { "System.ValueType", "ToString", 0, &dn2cpp_string_type, DN2CPP_MTHA_PUBLIC, 0x00C6,
-      dn2cpp_meta_object_tostring, nullptr, 0, "System.String ToString()", "System.String", true },
+      dn2cpp_meta_object_tostring, nullptr, 0, true },
 };
 static constexpr int32_t g_meta_member_count =
     static_cast<int32_t>(sizeof(g_meta_members) / sizeof(g_meta_members[0]));
@@ -3626,8 +3622,6 @@ static Dn2CppMetadataHandle<Dn2CppMethodInfo> dn2cpp_meta_row(const Dn2CppMetaMe
     r->row.genericParamCount = d->genericArity;
     r->row.genericParameters = d->genericParameters;
     r->row.returnCustomModifiersKnown = 1;
-    r->row.display = d->display;
-    r->row.returnDisplay = d->returnDisplay;
     if (args != nullptr)
     {
         for (int32_t i = 0; i < argc; i++)
@@ -4434,20 +4428,235 @@ static void dn2cpp_validate_closed_type_arguments(const Dn2CppTypeInfo* definiti
     dn2cpp_validate_generic_arguments(metadata->parameters, arguments, arguments, {});
 }
 
-static std::string dn2cpp_reflection_type_spelling(const Dn2CppTypeInfo* type, bool genericArgument = false)
+// Format only existing records. In particular, reading a signature for display
+// must not resolve a new Type or run its constraints/constructor.
+struct Dn2CppReflectionDisplay
 {
-    Dn2CppString* text = dn2cpp_type_tostring(type);
-    int32_t size = dn2cpp_string_to_utf8(text, nullptr, 0);
-    std::string result(static_cast<size_t>(size), '\0');
-    dn2cpp_string_to_utf8(text, result.data(), size);
-    const auto* root = type;
-    while (root->elementType != nullptr)
-        root = root->elementType;
-    if ((((root->flags & DN2CPP_TF_PRIMITIVE) != 0 && root != &dn2cpp_string_type && root != &dn2cpp_object_type)
-        || root == &dn2cpp_void_type || genericArgument && (root == &dn2cpp_string_type || root == &dn2cpp_object_type))
-        && result.compare(0, 7, "System.") == 0)
-        result.erase(0, 7);
-    return result;
+    const Dn2CppTypeInfo* declaring;
+    const Dn2CppMethodInfo* method;
+    bool definition;
+    const Dn2CppBindingSignature* inheritedArguments = nullptr;
+    std::string text;
+
+    explicit Dn2CppReflectionDisplay(const Dn2CppTypeInfo* owner,
+        const Dn2CppMethodInfo* row = nullptr, bool isDefinition = false,
+        const Dn2CppTypeInfo* reflected = nullptr)
+        : declaring(owner), method(row), definition(isDefinition)
+    {
+        if (owner == nullptr || reflected == nullptr || owner == reflected)
+            return;
+        const auto* target = (owner->flags & DN2CPP_TF_GENERICDEF) != 0 ? owner : nullptr;
+        if (target == nullptr && (owner->flags & DN2CPP_TF_RUNTIME_TEMPLATE) != 0)
+            if (const auto* level = dn2cpp_runtime_template_by_ti(owner))
+                target = level->def;
+        if (target == nullptr)
+            return;
+
+        // A formal type's physical base can be published by a relation query.
+        // Observe an existing base without completing any relation for display.
+        std::lock_guard<std::recursive_mutex> lock(g_formal_types_mtx);
+        for (auto* type = reflected; type != nullptr; type = type->base)
+            if (type != target && type->genericDef == target && type->genericArgs != nullptr
+                && (type->flags & DN2CPP_TF_RUNTIME_TEMPLATE) == 0)
+            {
+                declaring = type;
+                return;
+            }
+
+        // A direct open base such as Derived<T> : Base<T[]> can spell its
+        // inherited arguments from the stored recipe without making Base<T[]>.
+        declaring = nullptr;
+        if ((reflected->flags & DN2CPP_TF_GENERICDEF) != 0)
+        {
+            const auto* metadata = reflected->reflection().genericMetadata;
+            const auto* base = metadata != nullptr ? metadata->base : nullptr;
+            if (base != nullptr && base->kind == 4 && base->type == target)
+            {
+                declaring = reflected;
+                inheritedArguments = base;
+            }
+        }
+    }
+
+    bool name(const char* value)
+    {
+        if (value == nullptr || *value == '\0')
+            return false;
+        text += value;
+        return true;
+    }
+
+    bool type(const Dn2CppTypeInfo* value, bool qualified = false, bool byRefWord = false, bool shortReferences = false)
+    {
+        if (value == nullptr || value == &dn2cpp_unresolved_metadata_type
+            || (value->flags & DN2CPP_TF_SHARED_CANON) != 0)
+            return false;
+        if (byRefWord && dn2cpp_signature_kind(value) == 2)
+        {
+            if (!type(value->elementType, qualified))
+                return false;
+            text += " ByRef";
+            return true;
+        }
+        size_t start = text.size();
+        dn2cpp_append_type_tostring(value, text);
+        while (value->elementType != nullptr)
+            value = value->elementType;
+        const bool referenceAlias = value == &dn2cpp_string_type || value == &dn2cpp_object_type;
+        const bool shortType = value == &dn2cpp_void_type || (referenceAlias
+            ? shortReferences : (value->flags & DN2CPP_TF_PRIMITIVE) != 0);
+        if (!qualified && shortType && text.compare(start, 7, "System.") == 0)
+            text.erase(start, 7);
+        return true;
+    }
+
+    bool method_argument(int32_t index, bool qualified = false, bool header = false)
+    {
+        if (method == nullptr || index < 0 || index >= method->genericParamCount)
+            return false;
+        if (!definition && method->genericArgs != nullptr)
+            return type(method->genericArgs[index], qualified, false, header);
+        return method->genericParameters != nullptr && name(method->genericParameters[index].name);
+    }
+
+    bool type_argument(int32_t index, bool qualified, bool inherited)
+    {
+        if (declaring == nullptr || index < 0)
+            return false;
+        if (inherited && inheritedArguments != nullptr)
+            return index < inheritedArguments->childCount
+                && recipe(inheritedArguments->children[index], qualified, false, false);
+        if (declaring->genericArgs != nullptr && index < declaring->genericArgCount)
+            return type(declaring->genericArgs[index], qualified);
+        const auto* metadata = declaring->reflection().genericMetadata;
+        return metadata != nullptr && metadata->parameters != nullptr && index < metadata->parameterCount
+            && name(metadata->parameters[index].name);
+    }
+
+    bool recipe(const Dn2CppBindingSignature& sig, bool qualified = false,
+        bool byRefWord = false, bool inherited = true)
+    {
+        switch (sig.kind)
+        {
+            case 0: case 8: return type(sig.type, qualified, byRefWord) || name(sig.name);
+            case 5: return type_argument(sig.value, qualified, inherited);
+            case 9: return method_argument(sig.value, qualified);
+            case 1: case 2: case 6: case 7:
+                if (sig.childCount != 1 || !recipe(sig.children[0], qualified, false, inherited))
+                    return false;
+                if (sig.kind == 1)
+                    text += '*';
+                else if (sig.kind == 2)
+                    text += byRefWord ? " ByRef" : "&";
+                else if (sig.kind == 6)
+                    text += "[]";
+                else if (sig.value == 1)
+                    text += "[*]";
+                else if (sig.value > 1)
+                {
+                    text += '[';
+                    text.append(static_cast<size_t>(sig.value - 1), ',');
+                    text += ']';
+                }
+                else
+                    return false;
+                return true;
+            case 3: case 4:
+            {
+                bool function = sig.kind == 3;
+                int32_t first = function ? 1 : 0;
+                if (function ? sig.childCount < 1 || !recipe(sig.children[0], true, false, inherited)
+                             : !name(sig.type != nullptr ? sig.type->name : sig.name))
+                    return false;
+                text += function ? '(' : '[';
+                for (int32_t i = first; i < sig.childCount; i++)
+                {
+                    if (i != first)
+                        text += function ? ", " : ",";
+                    if (!recipe(sig.children[i], true, false, inherited))
+                        return false;
+                }
+                text += function ? ')' : ']';
+                return true;
+            }
+            default: return false;
+        }
+    }
+
+    bool signature(const Dn2CppTypeInfo* value, const Dn2CppBindingSignature* structure,
+        int32_t position, const char* definitionKey, bool byRefWord = false)
+    {
+        if (definitionKey != nullptr && (definition || (method != nullptr && method->declaringType != nullptr
+                && dn2cpp_symbolic_method(*method) && method->genericArgs == nullptr)))
+        {
+            const auto* shape = method != nullptr ? method->definitionSignature : nullptr;
+            if (shape != nullptr)
+            {
+                const auto* item = position < 0 ? shape->returnType
+                    : position < shape->parameterCount ? &shape->parameters[position] : nullptr;
+                return item != nullptr && recipe(*item, false, byRefWord);
+            }
+            int32_t index = method != nullptr
+                ? dn2cpp_bare_method_parameter_index(definitionKey, method->genericParamCount) : -1;
+            return method_argument(index);
+        }
+        return structure != nullptr ? recipe(*structure, false, byRefWord) : type(value, false, byRefWord);
+    }
+
+    bool parameter(const Dn2CppParamInfo& row, int32_t position, bool byRefWord = false)
+    {
+        const auto* value = row.paramType;
+        // The ABI may project an unavailable pointer/by-ref type to IntPtr/Object.
+        if (row.reflectionSignature == nullptr && (row.passKind & (DN2CPP_PASS_POINTER | DN2CPP_PASS_BYREF)) != 0
+            && (value == nullptr || dn2cpp_signature_kind(value) == 0))
+            value = nullptr;
+        return signature(value, row.reflectionSignature, position, row.genericDefinitionKey, byRefWord);
+    }
+
+    bool return_type(const Dn2CppMethodInfo& row)
+    {
+        const auto* value = row.returnType;
+        if (row.returnReflectionSignature == nullptr && (row.attrs & (DN2CPP_MTHA_RETURN_POINTER | DN2CPP_MTHA_RETURN_BYREF)) != 0
+            && (value == nullptr || dn2cpp_signature_kind(value) == 0))
+            value = nullptr;
+        return signature(value, row.returnReflectionSignature, -1, row.genericDefinitionReturnKey);
+    }
+};
+
+static std::string dn2cpp_reflection_method_display(const Dn2CppMethodInfo& row,
+    const Dn2CppTypeInfo* declaring, bool definition = false, const Dn2CppTypeInfo* reflected = nullptr)
+{
+    const char* name = row.name != nullptr ? row.name : "?";
+    Dn2CppReflectionDisplay display{declaring, &row, definition, reflected};
+    if (!display.return_type(row))
+        return name;
+    display.text += ' ';
+    display.text += name;
+    if (row.genericParamCount > 0)
+    {
+        display.text += '[';
+        for (int32_t i = 0; i < row.genericParamCount; i++)
+        {
+            if (i != 0)
+                display.text += ',';
+            if (!display.method_argument(i, false, true))
+                return name;
+        }
+        display.text += ']';
+    }
+    display.text += '(';
+    for (int32_t i = 0; i < row.paramCount; i++)
+    {
+        if (i != 0)
+            display.text += ", ";
+        const Dn2CppParamInfo parameter = *row.parameters[i];
+        if (!display.parameter(parameter, i, true))
+            return name;
+    }
+    if ((row.constructorBinding & DN2CPP_CTOR_VARARGS) != 0)
+        display.text += row.paramCount == 0 ? "..." : ", ...";
+    display.text += ')';
+    return display.text;
 }
 
 static Dn2CppMetadataHandle<Dn2CppMethodInfo> dn2cpp_open_method(
@@ -4494,37 +4703,13 @@ static Dn2CppMetadataHandle<Dn2CppMethodInfo> dn2cpp_open_method(
     node->row.invoker = nullptr;
     node->row.returnType = resolve(-1);
     node->row.returnReflectionSignature = nullptr;
-    auto retain = [](const std::string& text) {
-        auto* result = new char[text.size() + 1];
-        std::memcpy(result, text.c_str(), text.size() + 1);
-        return result;
-    };
-    std::string display = dn2cpp_reflection_type_spelling(node->row.returnType) + " " + original.name + "[";
-    for (size_t i = 0; i < arguments.size(); i++)
-    {
-        if (i != 0)
-            display += ',';
-        display += dn2cpp_reflection_type_spelling(arguments[i], true);
-    }
-    display += "](";
     for (int32_t i = 0; i < original.paramCount; i++)
     {
         Dn2CppParamInfo parameter = *original.parameters[i];
         parameter.paramType = resolve(i);
         parameter.reflectionSignature = nullptr;
-        if (i != 0)
-            display += ", ";
-        display += dn2cpp_signature_kind(parameter.paramType) == 2
-            ? dn2cpp_reflection_type_spelling(parameter.paramType->elementType) + " ByRef" : dn2cpp_reflection_type_spelling(parameter.paramType);
-        std::string parameterDisplay = dn2cpp_reflection_type_spelling(parameter.paramType);
-        if (parameter.name != nullptr)
-            parameterDisplay += std::string(" ") + parameter.name;
-        parameter.display = retain(parameterDisplay);
         node->parameters.push_back(parameter);
     }
-    display += ')';
-    node->row.display = retain(display);
-    node->row.returnDisplay = retain(dn2cpp_reflection_type_spelling(node->row.returnType));
     node->row.parameters = node->parameters.data();
     g_open_methods.push_back(node);
     return &node->row;
@@ -5194,17 +5379,6 @@ Dn2CppArrayRef* dn2cpp_methodref_get_parameters(Dn2CppMethodRef* m)
     for (int32_t i = 0; i < n; i++)
     {
         Dn2CppMetadataHandle<Dn2CppParamInfo> param = row.parameters[i];
-        if (m->isGenericDefView != 0)
-        {
-            const Dn2CppParamInfo decoded = *param;
-            if (decoded.genericDefinitionDisplay != nullptr || decoded.genericDefinitionKey != nullptr)
-            {
-                auto* openParam = static_cast<Dn2CppParamInfo*>(dn2cpp_alloc(sizeof(Dn2CppParamInfo)));
-                *openParam = decoded;
-                openParam->display = decoded.genericDefinitionDisplay;
-                param = openParam;
-            }
-        }
         auto* p = static_cast<Dn2CppParamRef*>(dn2cpp_alloc(sizeof(Dn2CppParamRef)));
         p->type = &dn2cpp_parameterinfo_type;
         p->param = param;
@@ -5234,8 +5408,6 @@ Dn2CppObject* dn2cpp_methodref_return_parameter(Dn2CppMethodRef* m)
     pi->optionalCustomModifiers = row.returnOptionalCustomModifiers;
     pi->optionalCustomModifierCount = row.returnOptionalCustomModifierCount;
     pi->customModifiersKnown = row.returnCustomModifiersKnown;
-    pi->display = m->isGenericDefView != 0 && row.genericDefinitionReturnDisplay != nullptr
-        ? row.genericDefinitionReturnDisplay : row.returnDisplay;
     auto* p = static_cast<Dn2CppParamRef*>(dn2cpp_alloc(sizeof(Dn2CppParamRef)));
     p->type = &dn2cpp_parameterinfo_type;
     p->param = pi;
@@ -5249,7 +5421,6 @@ Dn2CppObject* dn2cpp_methodref_return_parameter(Dn2CppMethodRef* m)
 Dn2CppType* dn2cpp_paramref_parameter_type(Dn2CppParamRef* p)
 {
     const Dn2CppParamInfo parameter = *dn2cpp_paramref_require(p)->param;
-    // Display and attributes remain usable without a composed open Type handle.
     const auto* declaring = p->owner ? dn2cpp_invoke_declaring(p->owner->declaringType, p->ownerReflected) : nullptr;
     return dn2cpp_get_type_from_handle((p->ownerGenericDefView != 0 || (p->owner && (p->owner->declaringType->flags & DN2CPP_TF_GENERICDEF) != 0)) && parameter.genericDefinitionKey != nullptr
         ? dn2cpp_method_definition_type(p->owner, parameter.genericDefinitionKey, parameter.paramType, declaring, p->position)
@@ -5292,7 +5463,7 @@ void dn2cpp_throw_target_invocation(Dn2CppObject* inner)
 // A row reflection found with no body to run. A template row's diagnosis names the
 // concrete declaring instantiation, whose code exists only for the members its
 // template carried; a preserve rule admits a member the template could run
-// (Dn2CppMethodInfo::preservable). Decode the display only on failure, outside the
+// (Dn2CppMethodInfo::preservable). Format the subject only on failure, outside the
 // successful invocation plan path.
 [[noreturn]] static void dn2cpp_throw_invoke_unavailable(Dn2CppMetadataHandle<Dn2CppMethodInfo> mi,
     const Dn2CppTypeInfo* reflected)
@@ -5300,7 +5471,7 @@ void dn2cpp_throw_target_invocation(Dn2CppObject* inner)
     const Dn2CppMethodInfo row = *mi;
     const Dn2CppTypeInfo* declaring = dn2cpp_invoke_declaring(row.declaringType, reflected);
     const char* name = row.name != nullptr ? row.name : "?";
-    const std::string member = row.display != nullptr ? dn2cpp_utf8_of(dn2cpp_metadata_string(row.display)) : name;
+    const std::string member = dn2cpp_reflection_method_display(row, declaring);
     if (row.preservable == DN2CPP_METHOD_NO_IL_BODY)
     {
         const std::string message = dn2cpp_unretained_subject(declaring, member) + ": constructor has no IL body";
@@ -6445,8 +6616,7 @@ static const Dn2CppTypeInfo* dn2cpp_invoke_unallocated_box(const Dn2CppInvokePla
     const Dn2CppInvokePlan& plan, const Dn2CppTypeInfo* declaring)
 {
     const Dn2CppMethodInfo row = *mi;
-    const std::string member = row.display != nullptr ? dn2cpp_utf8_of(dn2cpp_metadata_string(row.display))
-        : std::string(row.name != nullptr ? row.name : "?");
+    const std::string member = dn2cpp_reflection_method_display(row, declaring);
     dn2cpp_throw_unallocated(dn2cpp_invoke_unallocated_box(plan), dn2cpp_unretained_subject(declaring, member),
         "invoking it", declaring);
 }
@@ -9122,7 +9292,7 @@ Dn2CppObject* dn2cpp_delegate_get_method(Dn2CppObject* d)
 
 // ---- reflection: constructors ----
 
-// Arrays have no constructor MethodDefs. Share the Int32 parameters and display by arity;
+// Arrays have no constructor MethodDefs. Share the Int32 parameters by arity;
 // a delta supplies the exact declaring type and stable member identity for each queried array.
 static Dn2CppTypeReflection dn2cpp_constructor_metadata(const Dn2CppTypeInfo* ti)
 {
@@ -9134,19 +9304,13 @@ static Dn2CppTypeReflection dn2cpp_constructor_metadata(const Dn2CppTypeInfo* ti
     {
         Dn2CppMethodInfo row{};
         std::vector<Dn2CppParamInfo> parameters;
-        std::string display;
-
-        explicit Signature(int32_t arity) : parameters(arity), display("Void .ctor(")
+        explicit Signature(int32_t arity) : parameters(arity)
         {
             for (auto& parameter : parameters)
             {
                 parameter.paramType = &dn2cpp_int32_type;
                 parameter.customModifiersKnown = 1;
-                parameter.display = "Int32";
-                display += "Int32, ";
             }
-            display.resize(display.size() - 2);
-            display += ')';
             row.name = ".ctor";
             row.returnType = &dn2cpp_void_type;
             row.parameters = parameters.data();
@@ -9156,7 +9320,6 @@ static Dn2CppTypeReflection dn2cpp_constructor_metadata(const Dn2CppTypeInfo* ti
             row.invoker = reinterpret_cast<void*>(dn2cpp_ranked_array_ctor_invoker);
             row.ilAttrs = 0x1006; // Public | RTSpecialName
             row.metadataToken = 0x06000000; // mdMethodDefNil
-            row.display = display.c_str();
             row.returnCustomModifiersKnown = 1;
         }
     };
@@ -9221,8 +9384,7 @@ static Dn2CppObject* dn2cpp_ctor_invoke_argv(Dn2CppMetadataHandle<Dn2CppMethodIn
     if (dn2cpp_unallocated(ti))
     {
         const Dn2CppMethodInfo row = *mi;
-        dn2cpp_throw_unallocated(ti, dn2cpp_unretained_subject(ti, row.display != nullptr
-            ? dn2cpp_utf8_of(dn2cpp_metadata_string(row.display)) : std::string(".ctor")), "constructing it");
+        dn2cpp_throw_unallocated(ti, dn2cpp_unretained_subject(ti, dn2cpp_reflection_method_display(row, ti)), "constructing it");
     }
     if ((plan.flags & Dn2CppInvokePlan::kUnallocatedBox) != 0)
         dn2cpp_throw_invoke_unallocated_box(mi, plan, ti);
@@ -11847,112 +12009,96 @@ Dn2CppType* dn2cpp_attrdata_attribute_type(Dn2CppAttrDataRef* d)
 Dn2CppString* dn2cpp_reflection_handle_tostring(Dn2CppObject* member)
 {
     dn2cpp_memberref_require(member);
-    std::string symbolic;
-    bool resolved = false;
+    auto result = [](const std::string& text) {
+        return dn2cpp_string_from_utf8(text.c_str(), dn2cpp_string_checked_length(text.size()));
+    };
+    auto named = [&](Dn2CppReflectionDisplay& display, bool available, const char* name) {
+        if (!available)
+            return result(name != nullptr ? name : "?");
+        if (name != nullptr && *name != '\0')
+        {
+            display.text += ' ';
+            display.text += name;
+        }
+        return result(display.text);
+    };
     if (dn2cpp_is_methodref_header(member->type))
     {
         auto* method = reinterpret_cast<Dn2CppMethodRef*>(member);
-        const auto row = method->method;
-        if (dn2cpp_symbolic_method(*row))
-        {
-            const auto* declaring = dn2cpp_invoke_declaring(row->declaringType, method->reflectedType);
-            symbolic = dn2cpp_reflection_type_spelling(dn2cpp_method_definition_type(row, "symbolic", row->returnType, declaring))
-                + " " + row->name;
-            if (row->genericParamCount > 0)
-            {
-                symbolic += '[';
-                for (int32_t i = 0; i < row->genericParamCount; i++)
-                {
-                    if (i != 0)
-                        symbolic += ',';
-                    symbolic += dn2cpp_reflection_type_spelling(row->genericArgs != nullptr ? row->genericArgs[i]
-                        : dn2cpp_method_parameter_type(row, i), true);
-                }
-                symbolic += ']';
-            }
-            symbolic += '(';
-            for (int32_t i = 0; i < row->paramCount; i++)
-            {
-                if (i != 0)
-                    symbolic += ", ";
-                const auto* type = dn2cpp_method_definition_type(row, "symbolic", row->parameters[i]->paramType, declaring, i);
-                symbolic += dn2cpp_signature_kind(type) == 2
-                    ? dn2cpp_reflection_type_spelling(type->elementType) + " ByRef" : dn2cpp_reflection_type_spelling(type);
-            }
-            symbolic += ')';
-            resolved = true;
-        }
+        const auto row = *dn2cpp_methodref_require(method);
+        return result(dn2cpp_reflection_method_display(row, row.declaringType,
+            method->isGenericDefView != 0, method->reflectedType));
     }
-    else if (member->type == &dn2cpp_parameterinfo_type)
+    if (member->type == &dn2cpp_parameterinfo_type)
     {
-        auto* parameter = reinterpret_cast<Dn2CppParamRef*>(member);
-        if (parameter->owner != nullptr && dn2cpp_symbolic_method(*parameter->owner))
-        {
-            symbolic = dn2cpp_reflection_type_spelling(dn2cpp_paramref_parameter_type(parameter)->typeInfo);
-            if (parameter->param->name != nullptr)
-                symbolic += std::string(" ") + parameter->param->name;
-            resolved = true;
-        }
+        auto* parameter = dn2cpp_paramref_require(reinterpret_cast<Dn2CppParamRef*>(member));
+        const auto row = *parameter->param;
+        const auto owner = parameter->owner ? *parameter->owner : Dn2CppMethodInfo{};
+        Dn2CppReflectionDisplay display{owner.declaringType, parameter->owner ? &owner : nullptr,
+            parameter->ownerGenericDefView != 0, parameter->ownerReflected};
+        bool available = parameter->position < 0 && parameter->owner
+            ? display.return_type(owner) : display.parameter(row, parameter->position);
+        return named(display, available, row.name);
     }
-    else if (member->type == &dn2cpp_fieldinfo_type)
+    if (member->type == &dn2cpp_fieldinfo_type)
     {
         auto* field = reinterpret_cast<Dn2CppFieldRef*>(member);
-        if ((field->field->declaringType->flags & DN2CPP_TF_GENERICDEF) != 0)
-        {
-            symbolic = dn2cpp_reflection_type_spelling(dn2cpp_fieldref_field_type(field)->typeInfo) + " " + field->field->name;
-            resolved = true;
-        }
+        const auto row = dn2cpp_fieldref_require(field).operator->();
+        Dn2CppReflectionDisplay display{row->declaringType, nullptr, false, field->reflectedType};
+        return named(display, display.signature(row->fieldType, row->reflectionSignature, -1, nullptr), row->name);
     }
-    else if (member->type == &dn2cpp_propertyinfo_type)
+    if (member->type == &dn2cpp_propertyinfo_type)
     {
         auto* property = reinterpret_cast<Dn2CppPropRef*>(member);
-        if ((property->prop->declaringType->flags & DN2CPP_TF_GENERICDEF) != 0)
+        const auto row = dn2cpp_propref_require(property).operator->();
+        const auto accessor = row->getter ? row->getter : row->setter;
+        const auto method = accessor ? *accessor : Dn2CppMethodInfo{};
+        Dn2CppReflectionDisplay display{row->declaringType, accessor ? &method : nullptr, false, property->reflectedType};
+        int32_t position = row->getter ? -1 : method.paramCount - 1;
+        const auto value = position >= 0 ? *method.parameters[position] : Dn2CppParamInfo{};
+        if (!display.signature(row->propType, position >= 0 ? value.reflectionSignature : method.returnReflectionSignature,
+                position, position >= 0 ? value.genericDefinitionKey : method.genericDefinitionReturnKey))
+            return result(row->name);
+        display.text += ' ';
+        display.text += row->name;
+        int32_t count;
+        const auto parameters = dn2cpp_prop_index_parameters(row.operator->(), &count);
+        if (count > 0)
         {
-            symbolic = dn2cpp_reflection_type_spelling(dn2cpp_property_signature_type(property->prop, property->reflectedType))
-                + " " + property->prop->name;
-            int32_t count;
-            dn2cpp_prop_index_parameters(property->prop.operator->().operator->(), &count);
-            if (count > 0)
+            display.text += " [";
+            for (int32_t i = 0; i < count; i++)
             {
-                symbolic += " [";
-                for (int32_t i = 0; i < count; i++)
-                {
-                    if (i != 0)
-                        symbolic += ", ";
-                    symbolic += dn2cpp_reflection_type_spelling(dn2cpp_property_signature_type(property->prop, property->reflectedType, i));
-                }
-                symbolic += ']';
+                if (i != 0)
+                    display.text += ", ";
+                const auto parameter = *parameters[i];
+                if (!display.parameter(parameter, i))
+                    return result(row->name);
             }
-            resolved = true;
+            display.text += ']';
         }
+        return result(display.text);
     }
-    else if (member->type == &dn2cpp_eventinfo_type)
+    if (member->type == &dn2cpp_eventinfo_type)
     {
         auto* event = reinterpret_cast<Dn2CppEventRef*>(member);
-        symbolic = dn2cpp_reflection_type_spelling(dn2cpp_eventref_handler_type(event)->typeInfo) + " " + event->event->name;
-        resolved = true;
+        const auto row = dn2cpp_eventref_require(event).operator->();
+        Dn2CppReflectionDisplay display{row->declaringType, nullptr, false, event->reflectedType};
+        return named(display, display.signature(row->handlerType, row->handlerRecipe, -1, nullptr), row->name);
     }
-    if (resolved)
-        return dn2cpp_string_from_utf8(symbolic.c_str(), static_cast<int32_t>(symbolic.size()));
-    const char* display = nullptr;
-    if (member->type == &dn2cpp_fieldinfo_type)
-        display = dn2cpp_fieldref_require(reinterpret_cast<Dn2CppFieldRef*>(member))->display;
-    else if (dn2cpp_is_methodref_header(member->type))
+    if (member->type == &dn2cpp_customattributedata_type)
     {
-        auto* m = reinterpret_cast<Dn2CppMethodRef*>(member);
-        Dn2CppMetadataHandle<Dn2CppMethodInfo> mi = dn2cpp_methodref_require(m);
-        display = m->isGenericDefView != 0 && mi->genericDefinitionDisplay != nullptr
-            ? mi->genericDefinitionDisplay : mi->display;
+        // The argument APIs still read their own retained data. Formatting
+        // does not run the attribute's constructor or argument factories.
+        const auto row = dn2cpp_attrdataref_require(reinterpret_cast<Dn2CppAttrDataRef*>(member)).operator->();
+        Dn2CppReflectionDisplay display{nullptr};
+        display.text += '[';
+        if (display.type(row->attrType, true))
+        {
+            display.text += ']';
+            return result(display.text);
+        }
     }
-    else if (member->type == &dn2cpp_propertyinfo_type)
-        display = dn2cpp_propref_require(reinterpret_cast<Dn2CppPropRef*>(member))->display;
-    else if (member->type == &dn2cpp_parameterinfo_type)
-        display = dn2cpp_paramref_require(reinterpret_cast<Dn2CppParamRef*>(member))->param->display;
-    else if (member->type == &dn2cpp_customattributedata_type)
-        display = dn2cpp_attrdataref_require(reinterpret_cast<Dn2CppAttrDataRef*>(member))->display;
-    if (display == nullptr)
-        return dn2cpp_type_tostring(member->type);
-    return dn2cpp_metadata_string(display);
+    return dn2cpp_type_tostring(member->type);
 }
 
 // ---- reflection long-tail: raw ECMA attribute words + Type completion ----

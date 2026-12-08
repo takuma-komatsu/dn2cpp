@@ -5073,22 +5073,20 @@ internal sealed partial class CppEmitter
         return "&" + symbol;
     }
 
-    // Runtime reflection handles intentionally retain only compact type-info
-    // pointers. Render the signature spelling here, while byref and generic
-    // substitution detail is still present in TypeDesc, and carry it on the row.
-    private string ReflectionSignatureType(TypeDesc t, bool qualifyPrimitive = false,
-        IReadOnlyList<string>? methodGenericNames = null)
+    // Spelling for retained type identities (including pointer stand-ins),
+    // not the display of a reflected member.
+    private string ReflectionSignatureType(TypeDesc t, bool qualifyPrimitive = false)
     {
         if (t.IsVoid)
             return "Void";
         if (t.Kind == TypeKind.ByRef)
-            return ReflectionSignatureType(t.Element!, qualifyPrimitive, methodGenericNames) + "&";
+            return ReflectionSignatureType(t.Element!, qualifyPrimitive) + "&";
         if (t.Kind == TypeKind.Pointer)
-            return ReflectionSignatureType(t.Element!, qualifyPrimitive, methodGenericNames) + "*";
+            return ReflectionSignatureType(t.Element!, qualifyPrimitive) + "*";
         if (t.Kind == TypeKind.SZArray)
-            return ReflectionSignatureType(t.Element!, qualifyPrimitive, methodGenericNames) + "[]";
+            return ReflectionSignatureType(t.Element!, qualifyPrimitive) + "[]";
         if (t.Kind == TypeKind.MDArray)
-            return ReflectionSignatureType(t.Element!, qualifyPrimitive, methodGenericNames)
+            return ReflectionSignatureType(t.Element!, qualifyPrimitive)
                 + "[" + new string(',', t.Rank - 1) + "]";
         if (t.Kind == TypeKind.Primitive)
         {
@@ -5104,11 +5102,8 @@ internal sealed partial class CppEmitter
             string def = MethodCompiler.OpenDefBacktickName(cls.Module, cls.Handle)
                 ?? Compilation.ReflectionTypeName(cls);
             return def + "[" + string.Join(",", cls.Context.TypeArgs.Select(
-                a => ReflectionSignatureType(a, true, methodGenericNames))) + "]";
+                a => ReflectionSignatureType(a, true))) + "]";
         }
-        if (t.Kind == TypeKind.GenericVar && t.GenVarIsMethod
-            && methodGenericNames is not null && (uint)t.GenVarIndex < (uint)methodGenericNames.Count)
-            return methodGenericNames[t.GenVarIndex];
         if (t.Kind == TypeKind.Template)
             return RawSignatureProvider.TypeDefinitionName(t.TemplateModule!.Reader, t.TemplateHandle);
         if (t.Kind is TypeKind.External or TypeKind.ExternalGeneric)
@@ -5135,61 +5130,15 @@ internal sealed partial class CppEmitter
             + string.Join(",", cls.Context.TypeArgs.Select(a => ReflectionSignatureType(a, true))) + "]";
     }
 
-    private string ReflectionMethodDisplay(MethodInfo m)
-    {
-        string ret = ReflectionSignatureType(m.Signature.ReturnType);
-        string name = m.Name;
-        if (m.Context.MethodArgs.Length > 0)
-            name += "[" + string.Join(",", m.Context.MethodArgs.Select(
-                a => ReflectionSignatureType(a))) + "]";
-        string ps = string.Join(", ", m.Signature.ParameterTypes.Select(
-            p => p.Kind == TypeKind.ByRef
-                ? ReflectionSignatureType(p.Element!) + " ByRef"
-                : ReflectionSignatureType(p)));
-        if (!m.Handle.IsNil && m.Module.Reader.GetBlobReader(
-                m.Module.Reader.GetMethodDefinition(m.Handle).Signature).ReadSignatureHeader().CallingConvention
-            == SignatureCallingConvention.VarArgs)
-            ps = ps.Length == 0 ? "..." : ps + ", ...";
-        return ret + " " + name + "(" + ps + ")";
-    }
-
-    // The display of a generic method's definition, and the definition key of each
-    // signature type (DefinitionTypeKey).
-    private (string Method, string Return, string[] Parameters, string? ReturnKey, string?[] ParameterKeys)?
-        ReflectionGenericMethodDefinition(MethodInfo m,
-            IReadOnlyList<string?> parameterNames)
+    private (string? ReturnKey, string?[] ParameterKeys)? ReflectionGenericMethodDefinitionKeys(MethodInfo m)
     {
         if (m.Handle.IsNil || m.Module.Reader.GetMethodDefinition(m.Handle).GetGenericParameters().Count == 0)
             return null;
         try
         {
-            var reader = m.Module.Reader;
-            var md = reader.GetMethodDefinition(m.Handle);
-            var names = new string[md.GetGenericParameters().Count];
-            foreach (var gph in md.GetGenericParameters())
-            {
-                var gp = reader.GetGenericParameter(gph);
-                names[gp.Index] = reader.GetString(gp.Name);
-            }
-            var open = md.DecodeSignature(_c.SigProvider,
+            var open = m.Module.Reader.GetMethodDefinition(m.Handle).DecodeSignature(_c.SigProvider,
                 new GenericContext(m.DeclaringClass.Context.TypeArgs, Array.Empty<TypeDesc>()));
-            string ret = ReflectionSignatureType(open.ReturnType, false, names);
-            string ps = string.Join(", ", open.ParameterTypes.Select(p =>
-                p.Kind == TypeKind.ByRef
-                    ? ReflectionSignatureType(p.Element!, false, names) + " ByRef"
-                    : ReflectionSignatureType(p, false, names)));
-            string[] parameters = new string[open.ParameterTypes.Length];
-            string?[] parameterKeys = new string?[open.ParameterTypes.Length];
-            for (int i = 0; i < parameters.Length; i++)
-            {
-                parameters[i] = ReflectionSignatureType(
-                    open.ParameterTypes[i], false, names);
-                if (parameterNames[i] is { Length: > 0 } parameterName)
-                    parameters[i] += " " + parameterName;
-                parameterKeys[i] = DefinitionTypeKey(open.ParameterTypes[i]);
-            }
-            return (ret + " " + m.Name + "[" + string.Join(",", names) + "](" + ps + ")",
-                ret, parameters, DefinitionTypeKey(open.ReturnType), parameterKeys);
+            return (DefinitionTypeKey(open.ReturnType), open.ParameterTypes.Select(DefinitionTypeKey).ToArray());
         }
         catch (Exception e) when (!Compilation.IsMustEscape(e))
         {
@@ -5203,16 +5152,6 @@ internal sealed partial class CppEmitter
     // type-info is the definition's type.
     private static string? DefinitionTypeKey(TypeDesc t) =>
         Compilation.ContainsGenericVar(t) ? Compilation.IdentityMangle(t) : null;
-
-    private string ReflectionPropertyDisplay(string name, TypeDesc type,
-        IReadOnlyList<TypeDesc> indexParameters)
-    {
-        string result = ReflectionSignatureType(type) + " " + name;
-        if (indexParameters.Count > 0)
-            result += " [" + string.Join(", ", indexParameters.Select(
-                p => ReflectionSignatureType(p))) + "]";
-        return result;
-    }
 
     // ---- custom attributes ----
 
@@ -5241,7 +5180,7 @@ internal sealed partial class CppEmitter
                 : null;
             if (create is not null)
                 rows.Add(new MetadataRow(new[] { MetadataValue.Ref(TypeInfoRef(da.AttrClass, "custom-attribute table row")),
-                    MetadataValue.Ref(create), MetadataValue.Display(RenderAttrDisplay(da)),
+                    MetadataValue.Ref(create),
                     MetadataValue.Ref(setter is null ? null : TypeInfoRef(setter.DeclaringClass, "custom-attribute setter owner")),
                     MetadataValue.Text(setter?.Name), MetadataValue.Unsigned(_c.AttributeUsageFlags(da.AttrClass)),
                     MetadataValue.Ref(RenderAttributeArguments(sb, da)) }));
@@ -5306,159 +5245,6 @@ internal sealed partial class CppEmitter
             lines.Add($"auto* {result} = {methods.AsReadOnly.Emittable.CppName}({array});");
             return result;
         }
-    }
-
-    private string RenderAttrDisplay(Compilation.DecodedAttribute da)
-    {
-        var args = new List<string>();
-        for (int i = 0; i < da.Fixed.Length; i++)
-            args.Add(RenderAttrDisplayValue(da.Fixed[i].Type, da.Fixed[i].Value, true));
-        // CustomAttributeData lists named arguments in the order its type enumerates
-        // members, not in blob order; the blob position only breaks a tie.
-        var named = new List<(long Order, int Position, string Text)>();
-        for (int i = 0; i < da.Named.Length; i++)
-        {
-            var na = da.Named[i];
-            bool cast = NamedArgDeclaredType(da.AttrClass, na) is { IsObject: true };
-            named.Add((NamedArgOrder(da.AttrClass, na), i,
-                (na.Name ?? "") + " = " + RenderAttrDisplayValue(na.Type, na.Value, cast)));
-        }
-        named.Sort((a, b) => a.Order != b.Order ? a.Order.CompareTo(b.Order) : a.Position.CompareTo(b.Position));
-        foreach (var n in named)
-            args.Add(n.Text);
-        string type = ReflectionSignatureType(TypeDesc.MakeClass(da.AttrClass), true);
-        return "[" + type + "(" + string.Join(", ", args) + ")]";
-    }
-
-    /// <summary>One argument as CustomAttributeTypedArgument.ToString spells it.
-    /// <paramref name="type"/> is the encoded type; <paramref name="cast"/> prefixes it
-    /// where the context does not already name it: a positional argument, an
-    /// object-typed named member, an object[] element. A char, a non-null string, a
-    /// Type and an array never take the prefix; an enum takes its FullName.</summary>
-    private string RenderAttrDisplayValue(TypeDesc type, object? value, bool cast)
-    {
-        if (type.Kind == TypeKind.Class && type.Class!.IsEnum)
-        {
-            // The raw underlying value: a ulong enum's may exceed long.MaxValue.
-            string raw = System.Convert.ToString(value, AttrCI) ?? "";
-            return cast ? "(" + AttrTypeFullName(type) + ")" + raw : raw;
-        }
-        if (value is null)
-            return cast ? "(" + AttrTypeName(type) + ")null" : "null";
-        if (type.Kind == TypeKind.SZArray)
-        {
-            if (value is not System.Collections.Immutable.ImmutableArray<CustomAttributeTypedArgument<TypeDesc>> items)
-                return "null";
-            var element = type.Element!;
-            string elem = element.Kind == TypeKind.Class && element.Class!.IsEnum
-                ? AttrTypeFullName(element)
-                : AttrTypeName(element);
-            string values = string.Join(", ", items.Select(
-                x => RenderAttrDisplayValue(x.Type, x.Value, element.IsObject)));
-            return "new " + elem + "[" + items.Length + "] { " + values + " }";
-        }
-        if (IsTypeTarget(type))
-            return value is TypeDesc td
-                ? "typeof(" + AttrTypeFullName(td) + ")"
-                : "null";
-        if (type.IsString)
-            return "\"" + value + "\"";
-        if (type.Kind == TypeKind.Primitive && type.Primitive == PrimitiveTypeCode.Char)
-            return "'" + value + "'";
-        string rendered = type.Kind == TypeKind.Primitive && type.Primitive == PrimitiveTypeCode.Boolean
-            ? (System.Convert.ToBoolean(value, AttrCI) ? "True" : "False")
-            : System.Convert.ToString(value, AttrCI) ?? "null";
-        return cast ? "(" + AttrTypeName(type) + ")" + rendered : rendered;
-    }
-
-    /// <summary>Type.FullName, which CustomAttributeData spells for a Type value inside
-    /// typeof(…) and for an enum's type: a closed generic lists each argument with its
-    /// assembly's display name.</summary>
-    private string AttrTypeFullName(TypeDesc t)
-    {
-        if (t.Kind == TypeKind.SZArray)
-            return AttrTypeFullName(t.Element!) + "[]";
-        if (t.Kind == TypeKind.MDArray)
-            return AttrTypeFullName(t.Element!) + "[" + new string(',', t.Rank - 1) + "]";
-        if (t is not { Kind: TypeKind.Class, Class: { Context.TypeArgs.Length: > 0 } cls })
-            return ReflectionSignatureType(t, true);
-        var args = cls.Context.TypeArgs.Select(
-            a => "[" + AttrTypeFullName(a) + ", " + AttrTypeAssembly(a) + "]");
-        return RawSignatureProvider.TypeDefinitionName(cls.Module.Reader, cls.Handle)
-            + "[" + string.Join(",", args) + "]";
-    }
-
-    /// <summary>The display name of the assembly defining a generic argument; a
-    /// primitive's is CoreLib's.</summary>
-    private string AttrTypeAssembly(TypeDesc t) => t.Kind switch
-    {
-        TypeKind.SZArray or TypeKind.MDArray => AttrTypeAssembly(t.Element!),
-        TypeKind.Class => AssemblyDisplayName(t.Class!.Module),
-        TypeKind.Template => AssemblyDisplayName(t.TemplateModule!),
-        _ => _c.FindClassByFullName(ReflectionSignatureType(t, true)) is { } c
-            ? AssemblyDisplayName(c.Module)
-            : "System.Private.CoreLib",
-    };
-
-    /// <summary>Type.Name of an attribute argument's encoded type, which
-    /// CustomAttributeData casts every non-enum value by.</summary>
-    private static string AttrTypeName(TypeDesc type) => type.Kind switch
-    {
-        TypeKind.Primitive => type.Primitive.ToString(),
-        TypeKind.SZArray => AttrTypeName(type.Element!) + "[]",
-        TypeKind.Class => type.Class!.Name,
-        TypeKind.External => type.ExternalName![(type.ExternalName!.LastIndexOf('.') + 1)..],
-        _ => type.ToString(),
-    };
-
-    /// <summary>The declared type of the member a named argument sets, found most-derived
-    /// first as <see cref="RenderNamedArg"/> finds it: the field's type, or the setter's
-    /// parameter type.</summary>
-    private static TypeDesc? NamedArgDeclaredType(ClassInfo cls, CustomAttributeNamedArgument<TypeDesc> na)
-    {
-        if (na.Name is not { } name)
-            return null;
-        if (na.Kind == CustomAttributeNamedArgumentKind.Field)
-            return cls.InstanceFieldOnBaseChain(name)?.Type;
-        return cls.InstanceMethodOnBaseChain("set_" + name) is { } setter && setter.Signature.ParameterTypes.Length > 0
-            ? setter.Signature.ParameterTypes[0]
-            : null;
-    }
-
-    /// <summary>Where CustomAttributeData lists a named argument: the order GetFields and
-    /// then GetProperties enumerate the attribute type in — fields before properties,
-    /// each most-derived class first, then metadata order.</summary>
-    private static long NamedArgOrder(ClassInfo cls, CustomAttributeNamedArgument<TypeDesc> na)
-    {
-        bool field = na.Kind == CustomAttributeNamedArgumentKind.Field;
-        int depth = 0;
-        for (var c = cls; c is not null; c = c.BaseClass, depth++)
-        {
-            int index = -1;
-            if (field)
-            {
-                for (int i = 0; i < c.Fields.Count && index < 0; i++)
-                    if (!c.Fields[i].IsStatic && c.Fields[i].Name == na.Name)
-                        index = i;
-            }
-            else if (!c.Handle.IsNil && na.Name is { } name)
-            {
-                var reader = c.Module.Reader;
-                int i = 0;
-                foreach (var ph in reader.GetTypeDefinition(c.Handle).GetProperties())
-                {
-                    if (reader.StringComparer.Equals(reader.GetPropertyDefinition(ph).Name, name))
-                    {
-                        index = i;
-                        break;
-                    }
-                    i++;
-                }
-            }
-            if (index >= 0)
-                return ((field ? 0L : 1L) << 48) | ((long)depth << 24) | (uint)index;
-        }
-        return long.MaxValue;
     }
 
     /// <summary>Emits a create-function definition (into <paramref name="sb"/>, right

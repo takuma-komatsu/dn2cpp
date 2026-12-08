@@ -19,6 +19,7 @@
 #include <exception>
 #include <type_traits>
 #include <limits>
+#include <string>
 #include "dn2cpp_metadata.h"
 
 // Marks a host-facing ABI hook resolved by name from outside the process image
@@ -1011,10 +1012,6 @@ struct Dn2CppFieldInfo
     // Same trailing 0-fill convention — non-enum rows leave it 0 and keep the
     // null-thunk InvalidOperationException behavior.
     int64_t literalValue;
-    // FieldInfo.ToString display, pre-rendered while the full metadata signature
-    // (including byref/generic spelling) is still available. Trailing for source
-    // compatibility with hand-written runtime rows.
-    const char* display;
     // Pointer fields validate and unwrap their value before an initonly refusal.
     // Other fields use fieldType; hand-written rows leave this callback null.
     Dn2CppObject* (*valueCheck)(Dn2CppObject* value) = nullptr;
@@ -1081,10 +1078,6 @@ struct Dn2CppParamInfo
     const Dn2CppTypeInfo* const* optionalCustomModifiers;
     int32_t optionalCustomModifierCount;
     int32_t customModifiersKnown;
-    // ParameterInfo.ToString display. See Dn2CppFieldInfo::display.
-    const char* display;
-    // Open generic-method definition display over the same closed AOT row.
-    const char* genericDefinitionDisplay;
     // The parameter type as a generic method's definition spells it, when that names
     // a method type parameter: an injective key naming each one by position, so two
     // definitions' types are equal exactly when their keys are. Null when it names
@@ -1246,13 +1239,6 @@ struct Dn2CppMethodInfo
     const Dn2CppTypeInfo* const* returnOptionalCustomModifiers;
     int32_t returnOptionalCustomModifierCount;
     int32_t returnCustomModifiersKnown;
-    // MethodInfo/ConstructorInfo.ToString display. See Dn2CppFieldInfo::display.
-    const char* display;
-    // Open generic-method definition display over the same closed AOT row.
-    const char* genericDefinitionDisplay;
-    // ParameterInfo.ToString display for the synthesized ReturnParameter.
-    const char* returnDisplay;
-    const char* genericDefinitionReturnDisplay;
     // The return type's Dn2CppParamInfo::genericDefinitionKey.
     const char* genericDefinitionReturnKey;
     // A closed class generic virtual override's slot, which closed signatures cannot
@@ -1423,8 +1409,6 @@ struct Dn2CppPropInfo
     int32_t customAttrCount;
     // The property's metadata token (MemberInfo.MetadataToken); 0-fill trailing.
     int32_t metadataToken;
-    // PropertyInfo.ToString display. See Dn2CppFieldInfo::display.
-    const char* display;
 };
 
 // A reflected property handle wrapping a Dn2CppPropInfo* entry; backs
@@ -1458,7 +1442,6 @@ struct Dn2CppEventInfo
     Dn2CppMetadataTable<Dn2CppAttrInfo> customAttrs;
     int32_t customAttrCount;
     int32_t metadataToken;
-    const char* display;
     const Dn2CppBindingSignature* handlerRecipe;
 };
 
@@ -1883,6 +1866,7 @@ Dn2CppString* dn2cpp_type_name(const Dn2CppTypeInfo* ti);
 // FullName does not.
 Dn2CppString* dn2cpp_type_fullname(const Dn2CppTypeInfo* ti);
 Dn2CppString* dn2cpp_type_tostring(const Dn2CppTypeInfo* ti);
+void dn2cpp_append_type_tostring(const Dn2CppTypeInfo* ti, std::string& output);
 // Type.Namespace: the declaring chain's namespace — the part before the last '.'
 // of the outermost definition name (before the first '+'). Arrays inherit their
 // element's namespace; a type with no namespace returns null.
@@ -2911,9 +2895,6 @@ struct Dn2CppAttrInfo
 {
     const Dn2CppTypeInfo* attrType;
     Dn2CppObject* (*create)();
-    // CustomAttributeData.ToString display, rendered from the same decoded
-    // fixed/named arguments used by create. No visibility boundary is widened.
-    const char* display;
     // Set on a row whose constructor the image retained but not the setter of a named
     // argument, `unretainedSetter` declared on `unretainedSetterOwner`: its null `create`
     // refuses an instance read with that setter's remedy.

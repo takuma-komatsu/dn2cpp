@@ -800,7 +800,7 @@ bpi_canon_tree=$(sed -n 's/^[[:space:]]*public const int CanonPolicyVersion = \(
     src/Dn2Cpp.Transpiler/HotUpdate/AbiContract.cs)
 eq "docs/BPI-FORMAT.md current canon-policy version" "$bpi_canon_doc" "$bpi_canon_tree"
 bpi_contract_doc=$(sed -n 's/^{ "contractVersion": \([0-9][0-9]*\),.*/\1/p' docs/BPI-FORMAT.md)
-bpi_contract_tree=$(sed -n 's/.*\\"contractVersion\\": \([0-9][0-9]*\),.*/\1/p' \
+bpi_contract_tree=$(sed -n 's/^[[:space:]]*public const int ManifestVersion = \([0-9][0-9]*\);/\1/p' \
     src/Dn2Cpp.Transpiler/HotUpdate/AbiContract.cs)
 eq "docs/BPI-FORMAT.md base-abi.json contractVersion" "$bpi_contract_doc" "$bpi_contract_tree"
 # The register opcode table states its size and last value; the X-macro list is

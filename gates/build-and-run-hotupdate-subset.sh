@@ -403,7 +403,7 @@ grep -q dn2cpp_base_image_abi_hash "$OUT/generated.cpp" \
 # the later base transpiles. None of those outputs is in the key's surface, so
 # _gate_cli_hash stands in for the transpiler (see that helper's doc).
 # Every base uses the same CoreLib. Its contents and path are cache inputs.
-if gate_cache_check "$OUT" "hotupdate-subset|full:$DN2CPP_HOTUPDATE_FULL|abort-host:$DN2CPP_OS|cli:$(_gate_cli_hash)|field-metadata:$field_packed/$field_native|corelib:$corelib|delegate-bindings:object/gettype/headerless-remove|before-derived-aggregate|before-aggregate-collection|before-aggregate-message|before-ordinary-exception-message|oracle:--derived-aggregate/--aggregate-collection|unavailable-aggregate-ctor|type-getter-signature:--type-getter-signature/before-type-getter-signature/register/stack/HotUpdateBase.TypeGetterSignatureFixture::EmitSurface|patch-method-identities:private-rows/roundtrip/virtual-override/invoke/refusal-variant/metadata-v4|renamed-slots:--renamed-slot-prefix/before-renamed-slots/register/stack/corelib/framework-closure|renamed-object:--object/--finalize/--renamed-object-oracle/--renamed-finalize-oracle/--measure/corelib-loaded|instance-body-calls:call/callvirt/default/dictionary/folded-predicates/same-owner/predicate-nops/null-bound/try/method-context/register/stack/corelib/framework-closure/--no-shared-generics/--cut-HotUpdateBase.IOverriddenBin::Cold|late-default-layout:object-method-group/noalloc-constant/transitive-helper/normal/--hotupdate-base/--no-shared-generics|signature-generic-imports:packed/native/register/stack/fields/field-address-refusal|carried-attribute-type-infos" \
+if gate_cache_check "$OUT" "hotupdate-subset|full:$DN2CPP_HOTUPDATE_FULL|abort-host:$DN2CPP_OS|cli:$(_gate_cli_hash)|field-metadata:$field_packed/$field_native|corelib:$corelib|delegate-bindings:object/gettype/headerless-remove|before-derived-aggregate|before-aggregate-collection|before-aggregate-message|before-ordinary-exception-message|oracle:--derived-aggregate/--aggregate-collection|unavailable-aggregate-ctor|type-getter-signature:--type-getter-signature/before-type-getter-signature/register/stack/HotUpdateBase.TypeGetterSignatureFixture::EmitSurface|patch-method-identities:private-rows/roundtrip/virtual-override/invoke/refusal-variant/compact-metadata|renamed-slots:--renamed-slot-prefix/before-renamed-slots/register/stack/corelib/framework-closure|renamed-object:--object/--finalize/--renamed-object-oracle/--renamed-finalize-oracle/--measure/corelib-loaded|instance-body-calls:call/callvirt/default/dictionary/folded-predicates/same-owner/predicate-nops/null-bound/try/method-context/register/stack/corelib/framework-closure/--no-shared-generics/--cut-HotUpdateBase.IOverriddenBin::Cold|late-default-layout:object-method-group/noalloc-constant/transitive-helper/normal/--hotupdate-base/--no-shared-generics|signature-generic-imports:packed/native/register/stack/fields/field-address-refusal|carried-attribute-type-infos" \
         "$corelib" "$base_app" "$patch_app" "$bad_app" "$badgvm_app" "$baditf_app" "$baddg_app" \
         "$concat_oracle_app" \
         "$signature_arguments_base" "$signature_arguments_patch" "$signature_arguments_address" gates/_hotupdate-signature-arguments.sh \
@@ -1810,7 +1810,7 @@ gate_output status "$_hotupdate_status" 0
 gate_output compare "$noctor_result" "$noctor_expected" --policy crlf
 # Each variant changes native method rows in the same emitted base and loads
 # the original patch against its original ABI.
-for noctor_axis in duplicate missing legacy-single legacy-ambiguous; do
+for noctor_axis in duplicate missing missing-shape; do
     mkdir -p "$noctor_out/$noctor_axis"
     rm -f "$noctor_out/$noctor_axis"/generated*
     cp "$noctor_out/normal"/generated* "$noctor_out/normal/base-abi.json" "$noctor_out/$noctor_axis/"
@@ -1820,18 +1820,17 @@ for noctor_axis in duplicate missing legacy-single legacy-ambiguous; do
     hotupdate_capture noctor_result _hotupdate_status stdout run_bounded "./$noctor_out/$noctor_axis/NoCtorImportBase$EXE_EXT" "$noctor_bpi"
     gate_output status "$_hotupdate_status" 0
     case "$noctor_axis" in
-        legacy-single) gate_output compare "$noctor_result" "$noctor_expected" --policy crlf ;;
-        missing) gate_assert_text "$noctor_result" "noctor: start
+        missing|missing-shape) gate_assert_text "$noctor_result" "noctor: start
 noctor rejected:BPI bind: unresolved method import" ;;
-        duplicate|legacy-ambiguous) gate_assert_text "$noctor_result" "noctor: start
+        duplicate) gate_assert_text "$noctor_result" "noctor: start
 noctor rejected:BPI bind: ambiguous method import (same-arity overloads share a sigShape)" ;;
     esac
 done
 
 echo "-- BPI format rejection at hard-load and directory-header mouths --"
-mkdir -p "$noctor_out/wrong-formats"
-for wrong_format in 1 2 3 2147483647; do
-    wrong_bpi="$noctor_out/wrong-formats/format-$wrong_format.bpi"
+mkdir -p "$noctor_out/wrong-current-formats"
+for wrong_format in 4 2147483647; do
+    wrong_bpi="$noctor_out/wrong-current-formats/format-$wrong_format.bpi"
     gate_python gates/fixtures/hotupdate-import-identity/set-bpi-version.py \
         "$noctor_bpi" "$wrong_bpi" "$wrong_format"
     hotupdate_capture noctor_result _hotupdate_status stdout run_bounded "./$noctor_out/normal/NoCtorImportBase$EXE_EXT" "$wrong_bpi"
@@ -1840,13 +1839,56 @@ for wrong_format in 1 2 3 2147483647; do
 noctor rejected:BPI: unsupported format version"
 done
 hotupdate_capture noctor_result _hotupdate_status stdout run_bounded "./$noctor_out/normal/NoCtorImportBase$EXE_EXT" --load-dir \
-    "$noctor_out/wrong-formats"
+    "$noctor_out/wrong-current-formats"
 gate_output status "$_hotupdate_status" 0
 cp "${noctor_result%.stdout}.stderr" "$noctor_out/wrong-formats.err"
 gate_assert_text "$noctor_result" 'noctor directory:0'
-[ "$(grep -c 'unsupported BPI format version' "$noctor_out/wrong-formats.err")" = 4 ] \
+[ "$(grep -c 'unsupported BPI format version' "$noctor_out/wrong-formats.err")" = 2 ] \
     || { echo "FAIL: directory header prevalidation did not reject all wrong formats" >&2; exit 1; }
 echo "OK (ordinary generic import identity, ambiguity and format fences)"
+
+echo "-- base manifest schema and nested keys --"
+for manifest_case in nested-name version missing-map missing-verdict; do
+    manifest_dir="$noctor_out/manifest-$manifest_case"
+    mkdir -p "$manifest_dir"
+    gate_python - "$noctor_out/normal/base-abi.json" "$manifest_dir/base-abi.json" "$manifest_case" <<'PYTEST'
+import json
+from pathlib import Path
+import sys
+
+source, target, mode = sys.argv[1:]
+document = json.loads(Path(source).read_bytes())
+if mode == "nested-name":
+    # A valid type name is not a top-level property.
+    document["vtables"]["interfaces"] = next(iter(document["vtables"].values()))
+elif mode == "version":
+    document["contractVersion"] = 1
+elif mode == "missing-map":
+    del document["defaultRefs"]
+elif mode == "missing-verdict":
+    del document["defaultRefs"]["DnZlib"]
+Path(target).write_text(json.dumps(document), encoding="utf-8")
+PYTEST
+    if invoke_cli --emit-patch "$noctor_patch_app" --base-abi "$manifest_dir/base-abi.json" \
+            -o "$manifest_dir" > "$manifest_dir/bake.log" 2>&1; then
+        if [ "$manifest_case" = nested-name ]; then
+            cmp "$noctor_bpi" "$manifest_dir/NoCtorImportPatch.bpi"
+            continue
+        fi
+        echo "FAIL: patch converter accepted invalid manifest ($manifest_case)" >&2
+        exit 1
+    fi
+    case "$manifest_case" in
+        nested-name) cat "$manifest_dir/bake.log" >&2; exit 1 ;;
+        version) manifest_error='base-abi.json contract version; rebuild the base image' ;;
+        missing-map) manifest_error='base-abi.json is missing "defaultRefs"; rebuild the base image' ;;
+        missing-verdict) manifest_error="base-abi.json has no default reference verdict for 'DnZlib'" ;;
+    esac
+    grep -Fq "$manifest_error" "$manifest_dir/bake.log" \
+        || { cat "$manifest_dir/bake.log" >&2; exit 1; }
+    [ ! -f "$manifest_dir/NoCtorImportPatch.bpi" ] \
+        || { echo "FAIL: invalid manifest created a BPI ($manifest_case)" >&2; exit 1; }
+done
 
 echo "-- non-virtual calls of virtual imports match .NET on the same rewritten IL --"
 # GvmCallPatch's NonVirtual bodies call through `call` (gates/fixtures/
@@ -2400,12 +2442,14 @@ for metadata_codec in register stack; do
         || { echo "FAIL: patch metadata refusal block did not complete ($metadata_codec)" >&2; exit 1; }
 done
 echo "OK (unrecorded patch method metadata refused in both formats)"
-for mutation in extent parameter-count return-type ownership; do
+for mutation in extent parameter-extent unknown-section parameter-count return-type ownership; do
     malformed="$OUT/renamed-slots/register/metadata-$mutation.bpi"
     gate_python gates/fixtures/hotupdate-import-identity/mutate-method-metadata.py \
         "$OUT/renamed-slots/register/RenamedSlotPatch.bpi" "$malformed" "$mutation"
     case "$mutation" in
         extent) malformed_diagnostic='BPI: method metadata section extent mismatch' ;;
+        parameter-extent) malformed_diagnostic='BPI: parameter metadata section extent mismatch' ;;
+        unknown-section) malformed_diagnostic='BPI: unknown section kind' ;;
         parameter-count) malformed_diagnostic='BPI: invalid method metadata identity or signature' ;;
         return-type) malformed_diagnostic='BPI: interface implementation metadata signature mismatch' ;;
         ownership) malformed_diagnostic='BPI: interface implementation method ownership mismatch' ;;
@@ -2417,7 +2461,7 @@ for mutation in extent parameter-count return-type ownership; do
     set -e
     [ "$malformed_rc" != 0 ] \
         || { echo "FAIL: malformed patch method metadata was accepted: $mutation" >&2; exit 1; }
-    grep -Eq 'BPI: (method metadata section extent mismatch|invalid method metadata identity or signature|interface implementation metadata signature mismatch|interface implementation method ownership mismatch)' "$malformed_output" \
+    grep -Fq "$malformed_diagnostic" "$malformed_output" \
         || { echo "FAIL: wrong patch metadata refusal ($mutation): $malformed_output" >&2; exit 1; }
     if grep -Fq '== patch interface method identities ==' "$malformed_output" "${malformed_output%.stderr}.stdout"; then
         echo "FAIL: malformed patch metadata ran its entry point: $mutation" >&2

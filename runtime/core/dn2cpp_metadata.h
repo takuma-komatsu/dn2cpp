@@ -16,9 +16,9 @@ struct Dn2CppEventInfo;
 struct Dn2CppAttrInfo;
 struct Dn2CppEnumMember;
 
-// Shaped images retain this symbol so linking a pre-shape runtime fails
-// instead of exposing the negative shape marker as a MethodDef token.
-extern const uint8_t dn2cpp_packed_method_shape_v1;
+// Every image references its row schema so an older runtime fails to link
+// instead of decoding packed fields using the wrong order.
+extern const uint8_t dn2cpp_metadata_row_layout_v2;
 
 // No pointers: even equal-shaped methods keep their own declaring type and invoke target.
 struct Dn2CppPackedMethodShape
@@ -29,17 +29,12 @@ struct Dn2CppPackedMethodShape
     uint16_t ilAttrs, ilImplAttrs, paramCount, genericParamCount;
 };
 
-// Generated name/display fields index one image-wide table each. The high bit
-// of a display offset selects encoded bytes instead of the UTF-8 name pool.
+// Generated names index one image-wide table; adjacent blocks use pointers.
 struct Dn2CppMetadataText
 {
-    const char* const* displayTokens;
-    const char* names = nullptr;
-    const char* displays = nullptr;
-    const uint32_t* nameOffsets = nullptr;
-    std::size_t nameCount = 0;
-    const uint32_t* displayOffsets = nullptr;
-    std::size_t displayCount = 0;
+    const char* names;
+    const uint32_t* nameOffsets;
+    std::size_t nameCount;
     const Dn2CppPackedMethodShape* methodShapes = nullptr;
     std::size_t methodShapeCount = 0;
 };
@@ -194,6 +189,3 @@ static_assert(sizeof(Dn2CppMetadataHandle<Dn2CppMethodInfo>) == sizeof(void*));
 static_assert(sizeof(Dn2CppMetadataTable<Dn2CppMethodInfo>) == sizeof(void*));
 static_assert(std::is_trivially_copyable_v<Dn2CppMetadataHandle<Dn2CppMethodInfo>>);
 static_assert(std::is_trivially_copyable_v<Dn2CppMetadataTable<Dn2CppMethodInfo>>);
-
-// Invalid UTF-8 prefixes mark displays: 0xff tokens, 0xfe length-prefixed UTF-16.
-Dn2CppString* dn2cpp_metadata_string(const char* display);
