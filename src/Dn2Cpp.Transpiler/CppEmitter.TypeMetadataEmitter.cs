@@ -3089,16 +3089,13 @@ internal sealed partial class CppEmitter
                 _invokerThunks.Count, thunkChars);
         }
 
-        // Emit (once per chunk) a stub that aborts with `desc` baked in and return its
-        // symbol, for a slot whose receiver the shared traps cannot read. `reporter` is
-        // the runtime entry point (dn2cpp_itf_slot_missing_named / _vcall_unimplemented_named).
-        // The stub carries the slot's exact C++ signature where it renders
-        // (CppEmitter.NamedSlotMissStubDef): a wasm call_indirect checks the callee's
-        // type immediate, so the historical void() form dies there as an anonymous
-        // signature-mismatch trap before the named abort can run.
-        private string SlotMissStub(string reporter, string desc, MethodInfo decl) =>
-            PooledSlotStub("slotmiss_", reporter + "\0" + desc, decl,
-                name => _e.NamedSlotMissStubDef(name, reporter, desc, decl));
+        // Keep the slot's exact C++ signature so a wasm call_indirect reaches
+        // the diagnostic even when the receiver cannot be read.
+        private string SlotMissStub(string owner, string? itf, MethodInfo decl)
+        {
+            string args = _e.NamedSlotMissArgs(owner, itf, decl);
+            return PooledSlotStub("slotmiss_", args, decl, name => _e.NamedSlotMissStubDef(name, args, decl));
+        }
 
         // A boxed value type's override is entered through a type-info slot, where no
         // compiled call site runs the initializer its instance method triggers.
@@ -3484,7 +3481,7 @@ internal sealed partial class CppEmitter
                 // signature — the trap must carry it either way.
                 var decl = m ?? (i < owners.Count ? owners[i] : null);
                 if (decl is not null && !ReceiverIsFirstArg(decl.Signature.ReturnType))
-                    return $"(const void*)&{SlotMissStub("dn2cpp_vcall_unimplemented_named", $"{cls.FullName}.{decl.Name}", decl)}";
+                    return $"(const void*)&{SlotMissStub(cls.FullName, null, decl)}";
                 if (decl is not null && _e.SlotTrapThunk(decl, vcall: true) is { } trap)
                     return $"(const void*)&{trap}";
                 return "(const void*)&dn2cpp_vcall_unimplemented";
@@ -3667,7 +3664,7 @@ internal sealed partial class CppEmitter
                         // exact even where the receiver's metadata is stripped.
                         slots.Add(ReceiverIsFirstArg(im.Signature.ReturnType)
                             ? $"(const void*)&{_e.SlotTrapThunk(im, vcall: false) ?? "dn2cpp_itf_slot_missing"}"
-                            : $"(const void*)&{SlotMissStub("dn2cpp_itf_slot_missing_named", $"{cls.FullName}::{itf.FullName}.{im.Name}", im)}");
+                            : $"(const void*)&{SlotMissStub(cls.FullName, itf.FullName, im)}");
                         continue;
                     }
                     // A reference-type impl receives the object pointer directly.

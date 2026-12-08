@@ -3656,17 +3656,6 @@ internal sealed partial class CppEmitter
         // struct (argument 0 may be the caller's hidden result buffer — same split as
         // the class itables); pooled per emission, all rows live in this one TU.
         var stubs = new Dictionary<string, string>(System.StringComparer.Ordinal);
-        string SlotMissStub(string desc, MethodInfo decl)
-        {
-            string key = SlotStubKey(desc, decl);
-            if (!stubs.TryGetValue(key, out var name))
-            {
-                name = $"mdarrslotmiss_{stubs.Count}";
-                sb.AppendLine(NamedSlotMissStubDef(name, "dn2cpp_itf_slot_missing_named", desc, decl));
-                stubs[key] = name;
-            }
-            return name;
-        }
         var entries = new List<string>();
         int i = 0;
         foreach (var disp in mai.Dispatches)
@@ -3687,7 +3676,7 @@ internal sealed partial class CppEmitter
                 {
                     slots[decl.VtableSlot] = ReceiverIsFirstArg(decl.Signature.ReturnType)
                         ? $"(const void*)&{SlotTrapThunk(decl, vcall: false) ?? "dn2cpp_itf_slot_missing"}"
-                        : $"(const void*)&{SlotMissStub($"(rank>=2 array)::{disp.Itf.FullName}.{decl.Name}", decl)}";
+                        : $"(const void*)&{ArraySlotMissStub(sb, stubs, "mdarrslotmiss_", "(rank>=2 array)", disp.Itf.FullName, decl)}";
                     continue;
                 }
                 string retCpp = CppTypes.Of(decl.Signature.ReturnType);
@@ -3844,17 +3833,6 @@ internal sealed partial class CppEmitter
         // struct (argument 0 may be the caller's hidden result buffer — same split as
         // the class itables); pooled per emission, all rows live in this one TU.
         var stubs = new Dictionary<string, string>(System.StringComparer.Ordinal);
-        string SlotMissStub(string desc, MethodInfo decl)
-        {
-            string key = SlotStubKey(desc, decl);
-            if (!stubs.TryGetValue(key, out var name))
-            {
-                name = $"enumslotmiss_{stubs.Count}";
-                sb.AppendLine(NamedSlotMissStubDef(name, "dn2cpp_itf_slot_missing_named", desc, decl));
-                stubs[key] = name;
-            }
-            return name;
-        }
         var entries = new List<string>();
         int i = 0;
         foreach (var disp in ei.Dispatches)
@@ -3884,7 +3862,7 @@ internal sealed partial class CppEmitter
                 {
                     slots[decl.VtableSlot] = ReceiverIsFirstArg(decl.Signature.ReturnType)
                         ? $"(const void*)&{SlotTrapThunk(decl, vcall: false) ?? "dn2cpp_itf_slot_missing"}"
-                        : $"(const void*)&{SlotMissStub($"System.Enum::{disp.Itf.FullName}.{decl.Name}", decl)}";
+                        : $"(const void*)&{ArraySlotMissStub(sb, stubs, "enumslotmiss_", "System.Enum", disp.Itf.FullName, decl)}";
                     continue;
                 }
                 slots[decl.VtableSlot] = $"(const void*)&{impl.Emittable.CppName}";
@@ -4401,20 +4379,6 @@ internal sealed partial class CppEmitter
             return null;
         string arrCpp = CppTypes.Of(aei.Ctor.Signature.ParameterTypes[0]); // T[] C++ type
         string arrClr = ArrayClrName(aei.Elem) + "[]";
-        // A per-slot named trap: aborts via dn2cpp_itf_slot_missing_named with the
-        // (array, interface, method) descriptor baked in. Same shape as
-        // TypeMetadataEmitter.SlotMissStub, pooled within the current data chunk.
-        string SlotMissStub(string desc, MethodInfo decl)
-        {
-            string key = SlotStubKey(desc, decl);
-            if (!arrSlotStubs.TryGetValue(key, out var name))
-            {
-                name = $"arrslotmiss_{arrSlotStubs.Count}";
-                sb.AppendLine(NamedSlotMissStubDef(name, "dn2cpp_itf_slot_missing_named", desc, decl));
-                arrSlotStubs[key] = name;
-            }
-            return name;
-        }
         var entries = new List<string>();
         int i = 0;
         foreach (var disp in aei.Dispatches)
@@ -4441,7 +4405,7 @@ internal sealed partial class CppEmitter
                     // struct-returning slot's descriptor is baked into a named stub.
                     slots[decl.VtableSlot] = ReceiverIsFirstArg(decl.Signature.ReturnType)
                         ? $"(const void*)&{SlotTrapThunk(decl, vcall: false) ?? "dn2cpp_itf_slot_missing"}"
-                        : $"(const void*)&{SlotMissStub($"{arrClr}::{disp.Itf.FullName}.{decl.Name}", decl)}";
+                        : $"(const void*)&{ArraySlotMissStub(sb, arrSlotStubs, "arrslotmiss_", arrClr, disp.Itf.FullName, decl)}";
                     continue;
                 }
                 string retCpp = CppTypes.Of(decl.Signature.ReturnType);
@@ -8054,14 +8018,47 @@ internal sealed partial class CppEmitter
         return name;
     }
 
-    /// <summary>Renders the definition of the named trap stub <paramref name="name"/>
-    /// for an unreached dispatch slot: <paramref name="reporter"/> (a <c>*_named</c>
-    /// runtime abort) with <paramref name="desc"/> baked in. Carries the slot's exact
-    /// C++ signature when it renders — the wasm type-immediate rule above — and
-    /// degrades to the historical <c>void()</c> form when it cannot. The stub passes
-    /// its own address, as <see cref="SlotTrapThunk"/>'s thunks do.</summary>
-    internal string NamedSlotMissStubDef(string name, string reporter, string desc, MethodInfo decl) =>
-        SlotStubDef(name, $"{reporter}({CppUtf8Literal(desc)}, (const void*)&{name});", decl);
+    private readonly Dictionary<string, int> _slotNameIds = new(System.StringComparer.Ordinal);
+    private readonly List<string> _slotNames = new();
+
+    // Pass image-local UTF-8 name fragments, not a unique long descriptor per slot.
+    // Preserve exact bytes even for unusual metadata names with control/non-ASCII
+    // characters when a consumer compiles the generated C++ in a different encoding.
+    private string SlotDiagnosticName(string name)
+    {
+        foreach (char c in name)
+            if (c < ' ' || c > '~')
+                return CppUtf8Literal(name);
+        if (!_slotNameIds.TryGetValue(name, out int id))
+        {
+            id = _slotNames.Count;
+            _slotNames.Add(name);
+            _slotNameIds.Add(name, id);
+        }
+        return "dn2cpp_slot_name_" + id;
+    }
+
+    private string NamedSlotMissArgs(string owner, string? itf, MethodInfo decl) =>
+        $"{SlotDiagnosticName(owner)}, {(itf is null ? "nullptr" : SlotDiagnosticName(itf))}, {SlotDiagnosticName(decl.Name)}";
+
+    // Keep the existing slot signature (including wasm call_indirect) and the
+    // stub's own address for distinguishing managed reflection from fatal dispatch.
+    private string NamedSlotMissStubDef(string name, string args, MethodInfo decl) =>
+        SlotStubDef(name, $"dn2cpp_slot_missing_named_parts({args}, (const void*)&{name});", decl);
+
+    private string ArraySlotMissStub(StringBuilder sb, Dictionary<string, string> stubs,
+        string prefix, string owner, string itf, MethodInfo decl)
+    {
+        string args = NamedSlotMissArgs(owner, itf, decl);
+        string key = SlotStubKey(args, decl);
+        if (!stubs.TryGetValue(key, out var name))
+        {
+            name = prefix + stubs.Count;
+            sb.AppendLine(NamedSlotMissStubDef(name, args, decl));
+            stubs[key] = name;
+        }
+        return name;
+    }
 
     /// <summary>The statement raising .NET's AmbiguousImplementationException
     /// for <paramref name="receiver"/>. A non-null <paramref name="self"/> is
