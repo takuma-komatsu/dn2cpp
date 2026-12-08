@@ -19,26 +19,20 @@ there are no flat DLL outputs. A manual transpile must pass those ordered paths,
 passes the original `--stripping-level`; the preservation descriptor contains
 explicit rules, not the compiler's stripping policy. A manual replay of the flat
 generation does not carry original target pack provenance, so those
-inputs use the conservative Medium rule. Use the integrated CLI with the
-original inputs to replay the verified BCL policy.
+inputs cannot use the verified BCL exception at Low. Use the integrated CLI
+with the original inputs to replay that policy.
 
-`--stripping-level high|medium|low` selects the same policy as the dn2cpp CLI.
-`high` is the default member-level policy. `medium` keeps every declared member
-of a statically used type, including non-public constructors and accessors, and
-follows those members' static references to a fixed point. Verified BCL assemblies
-of the selected installed .NET 11 runtime pack or packaged target refs use
-member-level retention instead. `low` adds primary input type definitions to
-the same root queue without copying the assembly wholesale or rooting its
-reference assemblies.
-The compiler and ILDiet classify original inputs together, not by their names or
-by whether their files are copied. In Medium, a backend may also nominate
-loaded references with `memberLevelReference` request clauses, independently of
-BCL provenance. The .NET-module backend nominates GodotSharp. Low retains the
-type-wide rule for backend references. Other non-BCL inputs keep the type-wide
-rule. Copied files retain the existing intrinsic and cut traversal boundaries.
-DLL rewriting and the stripping level are independent options.
+`--stripping-level high|medium|low` selects managed body retention. High
+(default) and Medium retain the same members. Their difference is the default
+for reflection member tables in the C++ emitter, not the rewritten DLLs. Low
+roots declared types of a non-framework primary assembly and retains all
+declared members of statically used non-framework types, including non-public
+constructors and accessors. Verified BCL assemblies keep member-level
+retention; GodotSharp is an ordinary non-framework reference. The compiler
+and companion classify the original inputs together, not by names or whether
+their files are copied. Rewriting and retention are independent options.
 
-Medium use comes from executable method owners and signatures, body type and
+Low's static use comes from executable method owners and signatures, body type and
 member operands, local and catch types, explicit preservation, and runtime type
 roots. Its closure follows base types, interfaces, field/property/event types,
 method signatures, generic arguments and constraints, attribute types and
@@ -54,12 +48,12 @@ A nested type's declaring identity does not retain its enclosing owner's bodies.
 Metadata-only roots, lookups and model decoding do not activate type-wide
 retention without another static use.
 Generic demands follow known definition-parameter bindings; ILDiet does not
-construct unknown specializations. Medium retention schedules no initializer at
+construct unknown specializations. Low retention schedules no initializer at
 startup: a retained initializer runs at its first use, as under High.
 
-Captured requests carry `strippingLevel`, and their contract digest distinguishes
-High, Medium and Low. An omitted request attribute means High for existing request
-producers.
+The integrated CLI uses the same member-level request for High and Medium
+(the omitted level means High). Low sends an explicit level and framework
+membership; a standalone producer may declare its level explicitly.
 
 `--project-root` discovers files named exactly `link.xml`, excluding `bin`,
 `obj`, `.godot` and `.git`. `--link-feature` enables `com`, `sre` or `remoting`.
@@ -439,7 +433,7 @@ attributes, elements, versions and invalid budgets fail. The result's
 cut-validation state, fallback reason, contract digest and per-assembly mode,
 content hash and registry-rewrite state. The digest identifies the canonical
 backend/reflection contract independently of output paths and budgets. Integrated
-Medium requests also include the compiler's `frameworkAssets` digest over
+Low requests also include the compiler's `frameworkAssets` digest over
 original module ordinals. ILDiet checks its own classification against that digest
 before pruning, including when no assembly had verified provenance. The consumer
 verifies the generation, hashes, copied bytes, identity, load order and registry

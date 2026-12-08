@@ -18,7 +18,7 @@ def validate_intercept_retention(probe, cli, original, directory, modes=("raw", 
         source = directory / ("intercept-" + kind)
         result = run([probe, "--create-stripping-intercept-fixture", original, source, kind])
         assert "stripping-fixture=intercept:" + kind in result.stdout
-        for level in ("high", "medium"):
+        for level in ("high", "low"):
             for mode in modes:
                 output = directory / ("emission-intercept-" + kind + "-" + level + "-" + mode)
                 arguments = [cli, source / "MediumApp.dll", "-r", source / "System.Private.CoreLib.dll",
@@ -32,25 +32,25 @@ def validate_intercept_retention(probe, cli, original, directory, modes=("raw", 
                 assert not re.search(r"\bAssemblyLoadContext_(?:IsTracingEnabled|TraceSatelliteSubdirectoryPathProbed)_\w+", text), \
                     "Binder's unobservable trace entered the callable image"
                 probe_body = re.search(r"\bAssemblyLoadContext_ResolveSatelliteAssembly_\w+\([^;()]*\)\s*\{", text)
-                assert bool(probe_body) == (level == "medium" or kind == "called"), \
+                assert bool(probe_body) == (level == "low" or kind == "called"), \
                     "The trace branch suppressed the resolver body"
                 for member in ("BlockCopy", "ByteLength", "GetByte", "SetByte"):
                     body = re.search(r"\bBuffer_" + member + r"_\w+\([^;]*?\)\s*\{", text)
-                    assert bool(body) == (level == "medium" or kind == "called"), (kind, level, member)
-                    if level == "medium":
+                    assert bool(body) == (level == "low" or kind == "called"), (kind, level, member)
+                    if level == "low":
                         assert re.search(r"\(void\*\)&Buffer_" + member + r"_\w+, \(void\*\)&inv_", text), \
                             "Retained cut member lacks a reflection invoker: " + member
                 if kind == "retained":
                     assert not re.search(r"\bTplEventSource_CreateGuidForTaskID_\w+", text), \
                         "Type-wide retention emitted a refused provider callable"
                     scope = re.search(r"\bTplEventSource_ScopeId_\w+\([^;]*?\)\s*\{", text)
-                    assert bool(scope) == (level == "medium"), "Wrong callable policy for a safe provider return"
+                    assert bool(scope) == (level == "low"), "Wrong callable policy for a safe provider return"
                     assert not re.search(r"\bArrayPoolEventSource_ScopeId_\w+", text), \
-                        "Medium synthesized a callable internal provider member"
+                        "Low synthesized a callable internal provider member"
                     casing = re.findall(r"\b(Rune_ChangeCaseCultureAware_\w+)\(([^;()]*)\)\s*\{", text)
-                    assert len(casing) == (level == "medium") and all(not args for _, args in casing), \
+                    assert len(casing) == (level == "low") and all(not args for _, args in casing), \
                         "Rune's non-invariant helper became callable or its namesake was dropped"
-                    if level == "medium":
+                    if level == "low":
                         table = re.search(r"\bmd_native_methtab_System_Threading_Tasks_TplEventSource\[\] = \{([^;]*)\};", text)
                         assert table, "Retained provider has no method metadata table"
                         # The GUID helper is the fixture's only one-argument Guid-returning provider member.
@@ -79,9 +79,9 @@ def validate_intercept_retention(probe, cli, original, directory, modes=("raw", 
 
                     for owner in ("UTF32Encoding", "UTF7Encoding"):
                         bodies = re.findall(rf"\b({owner}_GetString_\w+)\([^;()]*\)\s*\{{", text)
-                        assert len(bodies) == (level == "medium"), \
+                        assert len(bodies) == (level == "low"), \
                             f"{owner}: range override became callable or namesake was dropped"
-                        if level == "medium":
+                        if level == "low":
                             table = re.search(
                                 rf"\bmd_native_methtab_System_Text_{owner}\[\] = \{{([^;]*)\}};", text)
                             assert table, f"{owner}: no retained method metadata table"
@@ -97,9 +97,9 @@ def validate_intercept_retention(probe, cli, original, directory, modes=("raw", 
                                 f"{owner}: namesake lost its reflection invoker"
 
                     cstr_bodies = re.findall(r"\b(CSTRMarshaler_ConvertFixedToManaged_\w+)\([^;()]*\)\s*\{", text)
-                    assert len(cstr_bodies) == (level == "medium"), \
+                    assert len(cstr_bodies) == (level == "low"), \
                         "CSTRMarshaler's conversion became callable or its namesake was dropped"
-                    if level == "medium":
+                    if level == "low":
                         cstr = re.search(
                             r"\bmd_native_methtab_System_StubHelpers_CSTRMarshaler\[\] = \{([^;]*)\};", text)
                         assert cstr, "Retained CSTRMarshaler has no method metadata table"
@@ -115,7 +115,7 @@ def validate_intercept_retention(probe, cli, original, directory, modes=("raw", 
                             "CSTRMarshaler's namesake lost its reflection invoker"
 
                     read_bodies = re.findall(r"\b(Marshal_ReadByte_\w+)\([^;()]*\)\s*\{", text)
-                    assert len(read_bodies) == (level == "medium"), \
+                    assert len(read_bodies) == (level == "low"), \
                         "Marshal's object accessor became callable or the IntPtr accessor was dropped"
                     assert not re.search(r"\bAsAnyMarshaler_Touch_\w+", text), \
                         "A symbolic Marshal access helper rooted AsAny execution"
@@ -123,12 +123,12 @@ def validate_intercept_retention(probe, cli, original, directory, modes=("raw", 
                         "The retained HRESULT QCall entered the native callable image"
                     identifiers = {name: re.findall(rf"\b(Marshal_{name}_\w+)\([^;()]*\)\s*\{{", text)
                                    for name in ("GenerateGuidForType", "GenerateProgIdForType")}
-                    assert all(len(bodies) == (level == "medium") for bodies in identifiers.values()), \
+                    assert all(len(bodies) == (level == "low") for bodies in identifiers.values()), \
                         "A Marshal type identifier became callable or a namesake was dropped"
                     pin_bodies = re.findall(r"\b(Marshal_IsPinnable_\w+)\([^;()]*\)\s*\{", text)
-                    assert len(pin_bodies) == (level == "medium"), \
+                    assert len(pin_bodies) == (level == "low"), \
                         "Marshal's object pinning predicate became callable or its namesake was dropped"
-                    if level == "medium":
+                    if level == "low":
                         marshal = re.search(
                             r"\bmd_native_methtab_System_Runtime_InteropServices_Marshal\[\] = \{([^;]*)\};", text)
                         assert marshal, "Retained Marshal has no method metadata table"

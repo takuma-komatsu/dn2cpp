@@ -282,6 +282,7 @@ internal sealed partial class CppEmitter
             pool.AppendLine("    \"" + CLiteral(_metadataNames[layout.Roots[i]])
                 + (i + 1 < layout.Roots.Count ? "\\0" : "") + "\"");
         pool.AppendLine(";");
+        EmitStackTraceNames(output, layout.Offsets);
     }
 
     private void EmitTextOffsets(CppOutput output, string symbol, IEnumerable<uint> offsets)

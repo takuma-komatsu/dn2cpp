@@ -62,6 +62,7 @@ pointer_array_diff_axes() {
             trimmed) flags=(--trim-reflection) ;;
             unshared) flags=(--no-shared-generics) ;;
         esac
+        [[ "$axis" == *trimmed ]] || flags+=(--no-trim-reflection)
         reflection_build_once samples/dotnet/ReflectInvoke/PointerArrayTypesOnly.csproj "$out/app"
         gate_capture_ok "$out/clr.raw" reflection_oracle "$out/app/PointerArrayTypesOnly.dll"
         DN2CPP_STRICT_COMPLETION=1 invoke_cli "$out/app/PointerArrayTypesOnly.dll" -r "$(locate_corelib)" \

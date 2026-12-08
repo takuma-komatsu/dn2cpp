@@ -9,8 +9,8 @@ string work = args[0];
 Directory.CreateDirectory(work);
 File.WriteAllText(Path.Combine(work, "Game.dll"), "published input");
 GodotSharpDirs.ProjectCsProjPath = Path.Combine(work, "Game.csproj");
-string[] names = ["trim_reflection", "trim_godot_classes", "shared_generics", "compress_metadata"];
-string[] flags = ["--trim-reflection", "--trim-godot-classes", "--no-shared-generics", "--no-metadata-compression"];
+string[] names = ["trim_godot_classes", "shared_generics", "compress_metadata"];
+string[] flags = ["--trim-reflection", "--no-trim-reflection", "--trim-godot-classes", "--no-shared-generics", "--no-metadata-compression"];
 string[][] extras = [[], ["--trim-reflection", "--trim-godot-classes", "--shared-generics", "--no-ildiet"], ["--no-shared-generics"], ["--no-metadata-compression"]];
 bool?[] values = [null, true, false];
 string[] levels = ["high", "medium", "low"];
@@ -33,6 +33,14 @@ foreach (string platform in OS.PlatformFeatureMap.Keys)
         }
     }
     const string strippingKey = "dotnet/dn2cpp/stripping_level";
+    const string reflectionKey = "dotnet/dn2cpp/reflection_trimming";
+    const string retiredKey = "dotnet/dn2cpp/trim_reflection";
+    Check(!definitions.Any(item => (string)((Godot.Collections.Dictionary)item["option"])["name"] == retiredKey), "retired boolean is not exposed");
+    var reflectionDefinition = definitions.Single(item => (string)((Godot.Collections.Dictionary)item["option"])["name"] == reflectionKey);
+    var reflectionOption = (Godot.Collections.Dictionary)reflectionDefinition["option"];
+    Check((int)reflectionDefinition["default_value"] == 0 && (int)reflectionOption["type"] == (int)Variant.Type.Int
+        && (int)reflectionOption["hint"] == (int)PropertyHint.Enum && (string)reflectionOption["hint_string"] == "Use Stripping Level,On,Off",
+        platform + " reflection trimming follows the stripping level by default");
     const string presetExtraKey = "dotnet/dn2cpp/extra_transpile_args";
     var strippingDefinition = definitions.Single(item => (string)((Godot.Collections.Dictionary)item["option"])["name"] == strippingKey);
     var strippingOption = (Godot.Collections.Dictionary)strippingDefinition["option"];
@@ -43,6 +51,7 @@ foreach (string platform in OS.PlatformFeatureMap.Keys)
     {
         probe.Preset["dotnet/export_backend"] = backend;
         Check(probe._GetExportOptionVisibility(editor, strippingKey) == (backend == 2), platform + " stripping visibility");
+        Check(probe._GetExportOptionVisibility(editor, reflectionKey) == (backend == 2), platform + " reflection visibility");
     }
     const string overrideMemoryKey = "dotnet/dn2cpp/override_initial_memory";
     const string initialMemoryKey = "dotnet/dn2cpp/initial_memory_mb";
@@ -72,7 +81,6 @@ foreach (string platform in OS.PlatformFeatureMap.Keys)
                 "initial memory value visible only with the override");
         }
     }
-    foreach (bool? reflection in values)
     foreach (bool? classes in values)
     foreach (bool? shared in values)
     foreach (bool? compression in values)
@@ -80,7 +88,7 @@ foreach (string platform in OS.PlatformFeatureMap.Keys)
     foreach (string[] extra in extras)
     {
         probe.Preset.Clear();
-        bool?[] selected = [reflection, classes, shared, compression, ildiet];
+        bool?[] selected = [classes, shared, compression, ildiet];
         string[] keys = [.. names, "il_prestripping"];
         for (int i = 0; i < keys.Length; i++)
             if (selected[i].HasValue)
@@ -89,10 +97,9 @@ foreach (string platform in OS.PlatformFeatureMap.Keys)
         string[] actual = probe.Generate();
         CheckStripping(actual, "high");
         var expected = new List<string>();
-        if (reflection ?? true) expected.Add(flags[0]);
-        if (classes ?? true) expected.Add(flags[1]);
-        if (!(shared ?? true)) expected.Add(flags[2]);
-        if (!(compression ?? true)) expected.Add(flags[3]);
+        if (classes ?? true) expected.Add("--trim-godot-classes");
+        if (!(shared ?? true)) expected.Add("--no-shared-generics");
+        if (!(compression ?? true)) expected.Add("--no-metadata-compression");
         if (!(ildiet ?? true)) expected.Add("--no-ildiet");
         expected.AddRange(extra);
         string[] switches = actual.Where(arg => flags.Contains(arg) || arg is "--shared-generics" or "--no-ildiet").ToArray();
@@ -131,6 +138,37 @@ foreach (string platform in OS.PlatformFeatureMap.Keys)
         Check(actual.Contains("--no-ildiet") == (ildiet == false), "stripping level independent of prestripping");
         Check(actual.Contains("Library") == duplicate && actual.Contains("Game.Type") == duplicate,
             "matching project and preset pairs deduplicate without dropping unrelated arguments");
+        runs++;
+    }
+    for (int level = 0; level < levels.Length; level++)
+    foreach (int? setting in new int?[] { null, 0, 1, 2 })
+    foreach (bool? oldValue in values)
+    {
+        probe.Preset.Clear();
+        probe.Preset[strippingKey] = level;
+        if (setting is int value) probe.Preset[reflectionKey] = value;
+        if (oldValue is bool old) probe.Preset[retiredKey] = old;
+        ProjectSettings.Extra = [];
+        string[] expected = (setting ?? 0) switch
+        {
+            1 => ["--trim-reflection"],
+            2 => ["--no-trim-reflection"],
+            _ => level == 2 ? ["--trim-reflection"] : [],
+        };
+        string[] ReflectionSwitches() => probe.Generate().Where(s => s is "--trim-reflection" or "--no-trim-reflection").ToArray();
+        Check(ReflectionSwitches().SequenceEqual(expected), platform + " stripping level and reflection override");
+        ProjectSettings.Extra = ["--no-trim-reflection"];
+        probe.Preset[presetExtraKey] = new[] { "--trim-reflection" };
+        Check(ReflectionSwitches().SequenceEqual([.. expected, "--no-trim-reflection", "--trim-reflection"]),
+            platform + " project and preset flags follow the reflection selection");
+        runs++;
+    }
+    foreach (object invalid in new object[] { -1, 3, 4_294_967_297L, true, "On" })
+    {
+        probe.Preset.Clear();
+        probe.Preset[reflectionKey] = invalid;
+        ProjectSettings.Extra = [];
+        ExpectInvalid(() => probe.Generate(), "Reflection Trimming");
         runs++;
     }
     foreach (long invalid in new long[] { -1, 3, 4_294_967_298 })

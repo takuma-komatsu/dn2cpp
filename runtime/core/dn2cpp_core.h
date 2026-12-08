@@ -4560,11 +4560,33 @@ Dn2CppObject* dn2cpp_type_initialization_exception(const char* typeName, Dn2CppO
 // (dn2cpp_exception_get_message_slot) when one is present, else the aggregate getter
 // or stored message. Base-typed `ex.Message` lowers here.
 Dn2CppString* dn2cpp_exception_message(Dn2CppObject* ex);
-// Exception.get_StackTrace: the trace captured at throw resolved against the
-// reflection method table, or null — for a never-thrown exception (exact), on
+// Exception.get_StackTrace: the trace captured at throw, or null for a
+// never-thrown exception (exact), on
 // a target with no stack walk (WASM), or when nothing resolves. Frame format
 // declared at the definition; the get_StackTrace intrinsic lowers here.
 Dn2CppString* dn2cpp_exception_stacktrace(Dn2CppObject* ex);
+
+// Diagnostic-only names for emitted methods without reflection member rows.
+struct Dn2CppStackName
+{
+    const void* entry;
+    // Nonnegative offset in the reflection pool; bit 31 selects the native-only pool.
+    uint32_t typeOffset;
+    uint32_t methodOffset;
+};
+struct Dn2CppStackNameBlock
+{
+    const Dn2CppStackName* rows;
+    int32_t count;
+};
+struct Dn2CppStackNameImage
+{
+    const char* namePool;
+    const char* extraNamePool;
+    const Dn2CppStackNameBlock* blocks;
+    int32_t count;
+};
+void dn2cpp_stack_names_install(const Dn2CppStackNameImage* image);
 // The stored message (or base-default for null) WITHOUT dispatch — System.Exception's own
 // non-overridden get_Message body. What a non-virtual `base.Message` inside a derived
 // override resolves to (dispatching there would recurse).

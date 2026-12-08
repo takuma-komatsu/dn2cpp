@@ -114,7 +114,7 @@ internal sealed partial class Compilation
         }
         if (type.Kind == TypeKind.Template)
         {
-            if (type.TemplateModule!.ExcludesTypeWideRetention) return;
+            if (type.TemplateModule!.IsTargetFramework) return;
             _mediumAttributeDefinitions.Add((type.TemplateModule!.Index, type.TemplateHandle));
             if (_mediumDefinitions.Add((type.TemplateModule!.Index, type.TemplateHandle)))
                 _mediumPending.Enqueue(type);
@@ -126,7 +126,7 @@ internal sealed partial class Compilation
             NoteMediumType(argument);
         // Only the owning definition is excluded from the synthetic sweep. Its
         // real calls and any non-framework structural arguments still carry use.
-        if (cls.Module.ExcludesTypeWideRetention) return;
+        if (cls.Module.IsTargetFramework) return;
         if (ContainsCanonPlaceholder(cls))
             return;
         if (ContainsGenericVar(cls))
@@ -580,7 +580,7 @@ internal sealed partial class Compilation
     }
 
     // Only the managed two-argument HRESULT worker has a numeric lowering. Its
-    // CoreCLR out-handle import needs no callable body from the Medium sweep.
+    // CoreCLR out-handle import needs no callable body from the type-wide sweep.
     internal static bool IsCoreLibMarshalHResultQCall(MethodInfo method)
     {
         const MethodAttributes expected = MethodAttributes.Private | MethodAttributes.Static
@@ -624,7 +624,7 @@ internal sealed partial class Compilation
     }
 
     // GCHandle's native pinning does not call the CoreCLR object-layout predicate.
-    // Only the Medium sweep keeps it as metadata; real execution edges are unchanged.
+    // Only the type-wide sweep keeps it as metadata; real execution edges are unchanged.
     internal static bool IsCoreLibMarshalIsPinnable(MethodInfo method)
     {
         const MethodAttributes expected = MethodAttributes.Assembly | MethodAttributes.Static | MethodAttributes.HideBySig;

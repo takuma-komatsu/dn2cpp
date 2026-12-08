@@ -2169,7 +2169,7 @@ static void dn2cpp_require_metadata(const Dn2CppTypeInfo* ti)
         "Reflection over the members of '%s' is not available: this image was transpiled "
         "with --trim-reflection, which removes the field, method and property metadata of "
         "every type the program was not seen to reflect over. Keep this one with "
-        "'--reflection-root %s', or transpile without --trim-reflection. "
+        "'--reflection-root %s', or transpile with --no-trim-reflection. "
         "(GetConstructor and Activator.CreateInstance still work on this type.)",
         name, name);
     dn2cpp_throw_platform_not_supported(buf);

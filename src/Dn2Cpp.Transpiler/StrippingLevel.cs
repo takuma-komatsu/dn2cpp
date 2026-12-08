@@ -11,7 +11,10 @@ public enum StrippingLevel
 internal static class StrippingLevelPolicy
 {
     internal static bool UsesTypeWideRetention(this StrippingLevel level)
-        => level is StrippingLevel.Medium or StrippingLevel.Low;
+        => level == StrippingLevel.Low;
+
+    internal static bool IsValid(this StrippingLevel level)
+        => level is StrippingLevel.High or StrippingLevel.Medium or StrippingLevel.Low;
 
     internal static string OptionName(this StrippingLevel level) => level switch
     {

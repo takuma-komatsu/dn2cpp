@@ -17,16 +17,15 @@ def callable_default(text, suffix):
         r", 0LL, \d+LL, -1LL, \(void\*\)&[^,]+, \(void\*\)&inv_", table[1]) is not None
 
 
-# Low admits framework tokens through the same type-wide predicate as Medium.
-for level in ("high", "medium"):
+for level in ("high", "low"):
     generated = output / level
     subprocess.run(["dotnet", "exec", str(cli), str(fixture), "-r", str(corelib),
                     "--stripping-level", level, "--no-metadata-compression", "-o", str(generated)], check=True)
     text = "\n".join(file.read_text(encoding="utf-8") for file in generated.glob("generated*.cpp"))
-    assert callable_default(text, r"System_Collections_Generic_Dictionary_String_UInt32") == (level != "high"), \
+    assert callable_default(text, r"System_Collections_Generic_Dictionary_String_UInt32") == (level == "low"), \
         f"{level}: wrong callable default constructor for the closed framework token"
     assert "ty_System_Collections_Generic_Queue_UInt32" in text, f"{level}: signature-only control did not form"
     assert not callable_default(text, r"System_Collections_Generic_Queue_UInt32"), \
         f"{level}: open token or signature-only reference kept a closed constructor"
 
-print("framework-token-ctors=medium;high-and-open-or-signature-only=unchanged")
+print("framework-token-ctors=low;high-and-open-or-signature-only=unchanged")

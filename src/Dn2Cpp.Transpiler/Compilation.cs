@@ -65,8 +65,6 @@ internal sealed class Module
     public required string AssemblyName;
     public required string Path;
     public bool IsTargetFramework;
-    public bool BackendMemberLevelRetention;
-    public bool ExcludesTypeWideRetention => IsTargetFramework || BackendMemberLevelRetention;
     public bool IsILDietRewritten;
     public NumberBigIntegerLayout? NumberBigInteger;
     /// <summary>The compilation this module belongs to; a <see cref="ClassInfo"/> reaches it
@@ -546,7 +544,7 @@ internal sealed partial class Compilation
     {
         _backend = options.Backend;
         _strippingLevel = options.StrippingLevel;
-        if (_strippingLevel != StrippingLevel.High && !_strippingLevel.UsesTypeWideRetention())
+        if (!_strippingLevel.IsValid())
             throw new NotSupportedException("Unknown stripping level: " + _strippingLevel);
         StopBeforeReachability = options.IsaSurfaceDump is not null;
         // Must be set before Build(): the reachability drain computes the
@@ -556,7 +554,7 @@ internal sealed partial class Compilation
         _hotUpdateBase = options.HotupdateBase;
         _noAdoptAsync = options.NoAdoptAsync ?? Array.Empty<string>();
         _cliCutMethods = (options.CutMethods ?? Array.Empty<string>()).Select(ParseCutSpec).ToHashSet();
-        _trimReflection = options.TrimReflection;
+        _trimReflection = !_hotUpdatePosture && (options.TrimReflection ?? _strippingLevel == StrippingLevel.High);
         _reflectionRoots = new HashSet<string>(options.ReflectionRoots ?? Array.Empty<string>(), StringComparer.Ordinal);
         CompressMetadata = options.CompressMetadata;
         ConfigureReflectionMetadata(options.ReflectionMetadataFormats);
@@ -620,7 +618,6 @@ internal sealed partial class Compilation
             // ILDiet validates the original assembly identities and order before
             // substitution; the flat generation directory grants no provenance.
             LoadModule(path, loadSet.TargetFrameworkIndexes.Contains(Modules.Count),
-                loadSet.BackendMemberLevelReferences,
                 _hasEffectiveILDietPreservation && options.ILDietAssemblyModes[Modules.Count].Mode == "rewritten");
         // Runs after EVERY load path above (explicit -r, the auto-ref closure, the
         // injected default refs): a --no-manifest-resources naming an injected shim
@@ -874,8 +871,7 @@ internal sealed partial class Compilation
     /// became large-object garbage at exactly the moment the heap is otherwise empty.
     /// <c>AsImmutableArray</c> hands over the array the read just produced, which
     /// nothing else references.</para></summary>
-    private Module LoadModule(string path, bool isTargetFramework,
-        IReadOnlySet<string> backendMemberLevelReferences, bool isILDietRewritten)
+    private Module LoadModule(string path, bool isTargetFramework, bool isILDietRewritten)
     {
         var pe = new PEReader(ImmutableCollectionsMarshal.AsImmutableArray(File.ReadAllBytes(path)));
         var reader = pe.GetMetadataReader();
@@ -887,8 +883,6 @@ internal sealed partial class Compilation
             AssemblyName = reader.GetString(reader.GetAssemblyDefinition().Name),
             Path = path,
             IsTargetFramework = isTargetFramework,
-            BackendMemberLevelRetention = Modules.Count != 0 && backendMemberLevelReferences.Contains(
-                reader.GetString(reader.GetAssemblyDefinition().Name)),
             IsILDietRewritten = isILDietRewritten,
             Owner = this,
         };
@@ -1245,8 +1239,7 @@ internal sealed partial class Compilation
 
     /// <summary>The classes that keep their reflection member metadata, or null when
     /// trimming is off — in which case <see cref="KeepsReflectionMetadata"/> answers true
-    /// for everything and the emitted C++ is byte-identical to a build without the
-    /// flag.</summary>
+    /// for everything.</summary>
     private HashSet<ClassInfo>? _reflectionKeep;
 
     /// <summary>Whether <paramref name="cls"/> keeps its reflection member metadata.
@@ -2706,7 +2699,7 @@ internal sealed partial class Compilation
         // generic — `GodotTask.GDTask.SuppressCancellationThrow`, not the nest it reached.
         string chain = _currentScan is { } m ? $"\n  [chain: {ReachChain(m)}]" : "";
         if (_mediumOwner is not null)
-            chain += "\n  [Medium type retention: " + MediumRetentionChain(_mediumOwner) + "]";
+            chain += "\n  [Low type retention: " + MediumRetentionChain(_mediumOwner) + "]";
         if (_decodingMember is { } d)
             return $"\n  Driven by the signature of {(d.IsField ? "field" : "method")} "
                  + $"{GenericDefFullName(d.Spec)}.{d.Member} — decoding a member's signature "
@@ -4676,7 +4669,7 @@ internal sealed partial class Compilation
 
     /// <summary>Whether <paramref name="m"/>'s row must survive the unreached-row trim:
     /// <c>Delegate.Method</c> answers from it (<see cref="KeepsDelegateTargetRow"/>), a
-    /// recognized lookup or enumeration lists it, a reflection root or Medium retains its owner, or it
+    /// recognized lookup or enumeration lists it, a reflection root or Low retains its owner, or it
     /// introduces the chain of an override whose row the image keeps.</summary>
     internal bool KeepsUnreachedRow(MethodInfo m)
     {
@@ -6183,7 +6176,7 @@ internal sealed partial class Compilation
                 p = predecessor;
             else if (_mediumMethodOwners.TryGetValue(p, out var owner))
             {
-                chain.Add("Medium type retention: " + MediumRetentionChain(owner));
+                chain.Add("Low type retention: " + MediumRetentionChain(owner));
                 p = null;
             }
             else

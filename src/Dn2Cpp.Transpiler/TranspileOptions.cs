@@ -26,8 +26,8 @@ public sealed record TranspileOptions
     /// model. <c>--no-ildiet</c> selects the original DLLs.</summary>
     public bool UseILDiet { get; init; } = true;
 
-    /// <summary>Medium retains members of statically used types outside verified BCL
-    /// assemblies. Low also roots declared types in the primary input.</summary>
+    /// <summary>High and Medium use member-level reachability. Low also retains declared
+    /// primary input types and the members of statically used non-framework types.</summary>
     public StrippingLevel StrippingLevel { get; init; } = StrippingLevel.High;
 
     /// <summary>Directory for stripped DLLs; null selects <c>OutDir/ildiet</c>.</summary>
@@ -117,10 +117,10 @@ public sealed record TranspileOptions
     /// (the backend bounded-set semantics as a per-run lever).</summary>
     public IReadOnlyList<string>? CutMethods { get; init; }
 
-    /// <summary>Opt-in (<c>--trim-reflection</c>): strip the reflection member
-    /// metadata of every class the program cannot plausibly reflect over. A flag,
-    /// never an environment variable — it changes the emitted C++.</summary>
-    public bool TrimReflection { get; init; }
+    /// <summary>Override the stripping level's reflection member table policy. When unset,
+    /// High trims these tables and Medium and Low do not. Hot-update images always
+    /// keep the tables for patch binding.</summary>
+    public bool? TrimReflection { get; init; }
 
     /// <summary>Types whose reflection metadata is kept under
     /// <c>--trim-reflection</c> (<c>--reflection-root</c>, repeatable). A root

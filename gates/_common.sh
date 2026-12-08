@@ -2897,6 +2897,7 @@ _corelib_gate_core() {
     while [ "$#" -gt 0 ]; do
         name="$1"; shift
         if [ "$name" = --no-ildiet ] || [ "$name" = --no-metadata-compression ] \
+                || [ "$name" = --trim-reflection ] || [ "$name" = --no-trim-reflection ] \
                 || [ "$name" = --no-shared-generics ] || [ "$name" = --auto-ref ] \
                 || [ "$name" = --obfuscate ]; then
             refs+=("$name")
@@ -2904,8 +2905,8 @@ _corelib_gate_core() {
         fi
         if [ "$name" = --stripping-level ]; then
             case "${1:-}" in
-                high|medium) ;;
-                *) echo "error: $name requires high or medium" >&2; return 1 ;;
+                high|medium|low) ;;
+                *) echo "error: $name requires high, medium or low" >&2; return 1 ;;
             esac
             refs+=("$name" "$1")
             shift

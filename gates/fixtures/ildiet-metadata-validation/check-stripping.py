@@ -18,7 +18,7 @@ cli = Path(profile_args.pop(0)).resolve() if profile_args and not profile_args[0
 if profile_args not in ([], ["--representative"]):
     raise SystemExit("expected an optional --representative profile")
 modes = ("full",) if profile_args else ("raw", "full")
-levels = ("default", "high", "medium") + (() if profile_args else ("low",))
+levels = ("default", "high", "medium", "low")
 directory.mkdir(parents=True, exist_ok=True)
 original = directory / "original"
 
@@ -50,14 +50,14 @@ def startup_pass(text):
 assert "stripping-fixture=static-closure" in run(probe, "--create-stripping-fixture", original).stdout
 publications = {}
 contracts = {}
-for name in ("default", "high", "medium"):
+for name in levels:
     output = directory / name
     request = ET.Element("ildiet", version="2", input=str(original / "MediumApp.dll"), output=str(output))
     if name != "default":
         request.set("strippingLevel", name)
     for filename in ("MediumLib.dll", "System.Private.CoreLib.dll"):
         ET.SubElement(request, "reference", path=str(original / filename))
-    if name == "medium":
+    if name == "low":
         # The synthetic CoreLib has no target pack provenance.
         request.set("frameworkAssets", framed_hash(["ildiet-framework-assets-v1", "0", "0", "0"]))
     ET.SubElement(request, "reflectionRoot", type="MediumFixture.MetadataOnly")
@@ -77,10 +77,11 @@ for name in ("default", "high", "medium"):
 assert contracts["default"] == contracts["high"] != contracts["medium"], "level contract identity is wrong"
 for before in publications["default"].iterdir():
     assert before.read_bytes() == (publications["high"] / before.name).read_bytes(), "explicit High changed default output"
-check_core(original, "high")
-check_core(original, "medium")
+    assert before.read_bytes() == (publications["medium"] / before.name).read_bytes(), "Medium changed member-level ILDiet output"
+for level in ("high", "medium", "low"):
+    check_core(original, level)
 
-wrong_assets = ET.parse(directory / "medium-request.xml").getroot()
+wrong_assets = ET.parse(directory / "low-request.xml").getroot()
 wrong_assets.set("frameworkAssets", framed_hash(["ildiet-framework-assets-v1", "0", "0", "1"]))
 wrong_assets.set("output", str(directory / "wrong-framework-assets"))
 wrong_request = directory / "wrong-framework-assets.xml"
@@ -97,10 +98,10 @@ for args in (("--stripping-level",), ("--stripping-level", "unknown"),
 direct = directory / "direct"
 run(companion, original / "MediumApp.dll", "-r", original / "MediumLib.dll", "-r",
     original / "System.Private.CoreLib.dll", "--link-xml", original / "link.xml",
-    "--stripping-level", "medium", "-o", direct)
+    "--stripping-level", "low", "-o", direct)
 _, published = manifest(direct)
-assert "stripping-ildiet=medium-direct" in run(probe, "--check-stripping-fixture", published, "medium-direct").stdout
-assert "stripping-core=medium-direct" in run(probe, "--check-stripping-core", transpiler, published, "medium-direct").stdout
+assert "stripping-ildiet=low-direct" in run(probe, "--check-stripping-fixture", published, "low-direct").stdout
+assert "stripping-core=low-direct" in run(probe, "--check-stripping-core", transpiler, published, "low-direct").stdout
 
 
 def check_box_shapes(output):
@@ -120,11 +121,10 @@ for mode in modes:
                      original / "System.Private.CoreLib.dll", "--link-xml", original / "link.xml",
                      "--reflection-root", "MediumFixture.MetadataOnly", "--trim-reflection",
                      "--no-metadata-compression", "--no-shared-generics", "-o", output]
+        if level in ("default", "high"):
+            arguments.remove("--trim-reflection")
         if mode == "raw":
             arguments.append("--no-ildiet")
-        elif level == "low":
-            # The raw axis covers uncompressed rows; use normal packed storage here.
-            arguments.remove("--no-metadata-compression")
         if level != "default":
             arguments.extend(("--stripping-level", level))
         run(cli, *arguments)
@@ -138,14 +138,12 @@ for mode in modes:
                 r"\bLowInputOpen_\w*OpenMarker_\w+\([^;]*?\)\s*\{", text), \
                 "Low lost an open generic identity or minted a body without type arguments"
             assert "Unreferenced_MustStayAbsent_" not in text and "Used__ctor_" in text, \
-                "Low changed the reference assembly's Medium retention policy"
+                "Low lost type-wide retention or rooted an unused reference type"
             assert startup_pass(text) == high_startup, \
                 "Low ran a retained initializer early"
             if mode == "full":
-                check_box_shapes(output)
                 result, _ = manifest(output / "ildiet")
-                request = ET.parse(directory / "medium-request.xml").getroot()
-                request.set("strippingLevel", "low")
+                request = ET.parse(directory / "low-request.xml").getroot()
                 # The integrated CLI also passes its runtime support assembly.
                 request.set("frameworkAssets", framed_hash(["ildiet-framework-assets-v1", *("0" for _ in result.findall("assembly"))]))
                 medium_result, _ = manifest(directory / "emission-medium-full" / "ildiet")
@@ -153,35 +151,32 @@ for mode in modes:
                     "integrated ILDiet did not publish a distinct Low contract"
                 assert result.get("fallback") == "none" and result.find("assembly[@name='MediumApp']").get("mode") == "rewritten", \
                     "Low did not exercise genuine rewriting"
-            continue
         if level == "default":
             defaults = files
         if level == "high":
             assert files == defaults, "explicit High changed generated C++"
-        # Medium retention schedules no initializer at startup: both levels run the same
-        # initializers before Main, and every other initializer waits for its first trigger.
+        if level == "medium":
+            assert files == defaults, "Medium with explicit trim changed member-level emission"
         if level == "high":
             high_startup = startup_pass(text)
             assert high_startup == ["<Module>, MediumLib", "<Module>, MediumApp", "entry Program__cctor"], \
                 "unexpected startup pass: " + repr(high_startup)
-        elif level == "medium":
-            assert startup_pass(text) == high_startup, \
-                "Medium retention changed the startup pass: " + repr(startup_pass(text))
-        assert "LowInputOnly_Marker_" not in text, "High or Medium kept an unrelated input type body"
+        if level != "low":
+            assert "LowInputOnly_Marker_" not in text, "member-level stripping kept an unrelated input type body"
         ctor = re.search(r"\bUsed__ctor_\w+\([^;]*?\)\s*\{", text)
-        assert bool(ctor) == (level == "medium"), "wrong emitted private constructor policy"
+        assert bool(ctor) == (level == "low"), "wrong emitted private constructor policy"
         for owner in ("AllocationTrigger", "VirtualTrigger", "GenericVirtualTrigger", "EqualityTrigger",
                       "HashTrigger", "StaticReadTrigger"):
-            assert bool(re.search(r"\b" + owner + r"_Dormant_\w+\([^;]*?\)\s*\{", text)) == (level == "medium"), \
+            assert bool(re.search(r"\b" + owner + r"_Dormant_\w+\([^;]*?\)\s*\{", text)) == (level == "low"), \
                 "wrong emitted type-wide retention of an initializer trace owner: " + owner
         assert not re.search(r"\b(?:Unreferenced|MetadataOnly)_MustStayAbsent_\w+\([^;]*?\)\s*\{", text), \
             "metadata discovery emitted an unrelated body"
         for member, expected in (("DebugProxy_Marker", False), ("DebugOpenProxy_1_OpenMarker", False),
                                  ("DebugDirectProxy_Marker", True), ("DebugPreservedProxy_Marker", True),
-                                 ("DebugNamedTarget_Marker", level == "medium"), ("HomonymProxy_Marker", level == "medium")):
+                                 ("DebugNamedTarget_Marker", level == "low"), ("HomonymProxy_Marker", level == "low")):
             assert bool(re.search(r"\b" + member + r"_\w+\([^;]*?\)\s*\{", text)) == expected, \
                 "wrong emitted debugger proxy body: " + member
-        if level != "medium":
+        if level != "low":
             continue
         assert "gendef_MediumFixture_DebugMismatchedProxy_1" not in text, \
             "an unresolved proxy type was bound to a loaded open definition from another assembly"
@@ -240,14 +235,14 @@ for mode in modes:
 # boxes normally, while only a retained body's Object.Equals creates the demand.
 retained_equality = directory / "retained-equality"
 run(probe, "--create-stripping-fixture", retained_equality, "retained-equality")
-check_core(retained_equality, "medium")
+check_core(retained_equality, "low")
 for mode in modes:
     output = directory / ("emission-retained-equality-" + mode)
     arguments = [retained_equality / "MediumApp.dll", "-r", retained_equality / "MediumLib.dll", "-r",
                  retained_equality / "System.Private.CoreLib.dll", "-r", retained_equality / "Microsoft.DescriptorOwner.dll",
                  "--link-xml", retained_equality / "link.xml",
                  "--reflection-root", "MediumFixture.MetadataOnly", "--trim-reflection",
-                 "--no-metadata-compression", "--no-shared-generics", "--stripping-level", "medium", "-o", output]
+                 "--no-metadata-compression", "--no-shared-generics", "--stripping-level", "low", "-o", output]
     if mode == "raw":
         arguments.append("--no-ildiet")
     else:
@@ -256,14 +251,14 @@ for mode in modes:
     if mode == "full":
         check_box_shapes(output)
         _, published = manifest(output / "ildiet")
-        check_core(published, "medium")
+        check_core(published, "low")
     text = "\n".join(content.decode("utf-8") for content in emitted_files(output).values())
     assert re.search(r"inline void DormantDeferredTarget__cctor_\w+__ensure\(\)", text), \
         "retained equality demand lost the initializer guard"
     assert not re.search(r"dn2cpp_cctor_run_startup\(&DormantDeferredTarget__cctor_", text), \
         "retained equality demand scheduled an initializer at startup"
     high = directory / ("emission-retained-equality-high-" + mode)
-    arguments[arguments.index("medium")] = "high"
+    arguments[arguments.index("low")] = "high"
     arguments[arguments.index(output)] = high
     run(cli, *arguments)
     high_text = "\n".join(content.decode("utf-8") for content in emitted_files(high).values())
@@ -281,7 +276,7 @@ for mode in modes:
                  forwarded / "System.Private.CoreLib.dll", "-r", forwarded / "MediumFacade.dll",
                  "--link-xml", forwarded / "link.xml", "--reflection-root", "MediumFixture.MetadataOnly",
                  "--trim-reflection", "--no-metadata-compression", "--no-shared-generics",
-                 "--stripping-level", "medium", "-o", output]
+                 "--stripping-level", "low", "-o", output]
     if mode == "raw":
         arguments.append("--no-ildiet")
     run(cli, *arguments)
@@ -294,33 +289,32 @@ for mode in modes:
     assert re.search(r"o->f_Sentinel\s*=\s*[^;]*73", text), "the named value following the enum was misdecoded"
 
 missing = run(cli, forwarded / "MediumApp.dll", "-r", forwarded / "MediumLib.dll", "-r",
-              forwarded / "System.Private.CoreLib.dll", "--no-ildiet", "--stripping-level", "medium",
+              forwarded / "System.Private.CoreLib.dll", "--no-ildiet", "--stripping-level", "low",
               "-o", directory / "missing-attribute-facade", success=False)
 diagnostic = missing.stdout + missing.stderr
 assert missing.returncode == 2 and "Unhandled exception" not in diagnostic, "unresolved enum escaped the CLI diagnostic"
 for fact in ("MediumFixture.ForwardedAttribute", "MediumLib", "MediumFixture.Used.Follow",
-             "MediumFixture.WideFlags, MediumFacade", "encoded width is unknown", "Medium stripping while retaining"):
+             "MediumFixture.WideFlags, MediumFacade", "encoded width is unknown", "Low stripping while retaining"):
     assert fact in diagnostic, "missing attribute failure provenance: " + fact
 
-if "low" in levels:
-    print("low-input-roots=" + ",".join(modes))
+print("low-input-roots=" + ",".join(modes))
 
-print("stripping-levels=high-compatible,medium-static-closure,metadata-inert,known-generics,all-assemblies,lazy-initializer,emitted-metadata;modes=" + ",".join(modes))
+print("stripping-levels=high-and-medium-member-reachability,low-static-closure,metadata-inert,known-generics,all-assemblies,lazy-initializer,emitted-metadata;modes=" + ",".join(modes))
 
 from intercept_retention import validate_intercept_retention
 validate_intercept_retention(probe, cli, original, directory, modes=modes)
 
 
-def medium_emission(source, output, success=True):
+def low_emission(source, output, success=True):
     return run(cli, source / "MediumApp.dll", "-r", source / "System.Private.CoreLib.dll", "-r", source / "MediumLib.dll",
-               "--stripping-level", "medium", "--no-metadata-compression", "--no-shared-generics", "-o", output,
+               "--stripping-level", "low", "--no-metadata-compression", "--no-shared-generics", "-o", output,
                success=success)
 
 
 # The collector-aware move lowering accepts only the CoreLib byte-count shape.
 shape = directory / "buffer-move-shape"
 assert "stripping-fixture=buffer-move-shape" in run(probe, "--create-stripping-buffer-move-shape-fixture", original, shape).stdout
-refused = medium_emission(shape, directory / "emission-buffer-move-shape", success=False)
+refused = low_emission(shape, directory / "emission-buffer-move-shape", success=False)
 assert refused.returncode == 2 and "Unhandled exception" not in refused.stderr, refused.stderr
 assert "System.Buffer::BulkMoveWithWriteBarrierInternal(Byte&, Byte&, Int32)" in refused.stderr, refused.stderr
 
@@ -328,39 +322,22 @@ assert "System.Buffer::BulkMoveWithWriteBarrierInternal(Byte&, Byte&, Int32)" in
 imports = directory / "unavailable-imports"
 assert "stripping-fixture=unavailable-imports" in run(probe, "--create-stripping-unavailable-imports-fixture", original, imports).stdout
 output = directory / "emission-unavailable-imports"
-medium_emission(imports, output)
+low_emission(imports, output)
 text = "\n".join(p.read_text() for p in [output / "generated.h", *output.glob("generated*.cpp")])
 for owner, refusal in (("Globalization", "requires the ICU globalization PAL"), ("Kernel32", "requires the CoreCLR runtime")):
     for member in ("CallImport", "AddressImport"):
-        assert re.search(r"\b" + owner + "_" + member + r"_\w+\([^;]*?\)\s*\{", text), "Medium dropped " + owner + "." + member
+        assert re.search(r"\b" + owner + "_" + member + r"_\w+\([^;]*?\)\s*\{", text), "Low dropped " + owner + "." + member
     assert refusal in text, "no callable refusal for " + owner
 for name in ("pinvoke-libs.txt", "pinvoke-symbols.txt"):
     listed = (output / name).read_text().lower() if (output / name).exists() else ""
     assert "globalization" not in listed and "qcall" not in listed and "closehandle" not in listed, (name, listed)
-print("stripping-medium-imports=buffer-move-shape-refused,unavailable-imports-unbound")
+print("stripping-low-imports=buffer-move-shape-refused,unavailable-imports-unbound")
 print("stripping-debugger-proxies=identity-only,open-definition,named-target,independent-roots,assembly-identity;modes=" + ",".join(modes))
 
+# Backend-specific member-level exceptions are not part of the request format.
 request = ET.parse(directory / "medium-request.xml")
-root = request.getroot()
-output = directory / "member-level-reference"
-root.set("output", str(output))
-ET.SubElement(root, "memberLevelReference", assembly="MediumLib")
-request_path = directory / "member-level-reference.xml"
-request.write(request_path, encoding="utf-8", xml_declaration=True)
-run(companion, "--request", request_path)
-result, published = manifest(output)
-assert result.get("fallback") == "none"
-assert result.get("contract") == contract_digest(root) != contracts["medium"], "reference policy missing from contract"
-# The same library checked under Medium above must now satisfy High's body and preservation checks.
-run(probe, "--check-stripping-fixture", published, "high")
-
-del root.attrib["frameworkAssets"]
-for level in ("high", "low"):
-    root.set("strippingLevel", level)
-    invalid_path = directory / (level + "-member-level-reference.xml")
-    request.write(invalid_path, encoding="utf-8", xml_declaration=True)
-    rejected = run(companion, "--request", invalid_path, success=False)
-    assert "memberLevelReference requires Medium stripping" in rejected.stderr
-print("stripping-member-level-reference=medium-only,member-bodies,explicit-preservation,contract")
-check_core(original, "medium-member-level-reference")
-print("stripping-member-level-reference=raw-emission-reachability")
+ET.SubElement(request.getroot(), "memberLevelReference", assembly="MediumLib")
+invalid_path = directory / "unexpected-member-level-reference.xml"
+request.write(invalid_path, encoding="utf-8", xml_declaration=True)
+rejected = run(companion, "--request", invalid_path, success=False)
+assert "memberLevelReference" in rejected.stderr

@@ -155,7 +155,7 @@ Default-culture normally checks representative numeric cultures, environment
 precedence and frozen unknown-region currency. Its full profile adds the detailed
 locale, fallback, identifier, Windows user-setting and libc-injection matrices.
 
-The default stripping level remains High. Basic High/Medium static closure,
+The default stripping level remains High. Member-level and type-wide closure,
 metadata-only retention, deferred initializers and callable intercept regressions
 run in the preservation gate's normal profile. Its full profile adds raw emission
 alongside DLL rewriting.

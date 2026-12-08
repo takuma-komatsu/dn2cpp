@@ -2,7 +2,7 @@
 # Preserved reflection-created boxes retain interface dispatch after write-back.
 # Static-only activation keeps the selected instance constructor. An extern constructor
 # still reports its missing IL body after its method row is stripped.
-# Full mode also exercises the isolated routing, preprocessing and Low input-root variants.
+# Full mode also exercises the isolated routing, preprocessing and raw-DLL variants.
 # Managed DLL stripping and explicit preservation: unreachable metadata is removed,
 # while PreserveAttribute and merged Unity-format link.xml keep selected bodies.
 # Embedded descriptors select full type names and ILLink signatures through type forwarders.
@@ -40,10 +40,10 @@
 # Repeated allocations retain older arrays' defaults without widening array type identity.
 # Integer array and captured-field stores truncate before signed or unsigned reads.
 # Captured field reads retain zero/null defaults alongside later finite writes.
-# Medium keeps static type closure, including private members and known generic
+# Low keeps static type closure, including private members and known generic
 # arguments, while metadata-only roots stay inert, the startup pass matches High and
 # executed allocation, dispatch, boxed equality and static reads initialize as High.
-# Medium's installed BCL classification matches the selected runtime catalogue.
+# Low's installed BCL classification matches the selected runtime catalogue.
 source "$(dirname "$0")/_common.sh"
 source "$(dirname "$0")/_ildiet.sh"
 # The default profile shares aggregate outputs across runtime and metadata checks.
@@ -56,8 +56,8 @@ export DN2CPP_PRESERVE_CONTROL_FULL="${DN2CPP_PRESERVE_CONTROL_FULL:-0}"
 preserve_full() { [ "$DN2CPP_PRESERVE_CONTROL_FULL" = 1 ]; }
 echo "preserve-control-profile=$([ "$DN2CPP_PRESERVE_CONTROL_FULL" = 1 ] && echo full || echo representative)"
 if ! preserve_full; then
-    echo 'preserve-control coverage: aggregate preservation, basic High/Medium retention and ILDiet runtime parity'
-    echo 'preserve-control extended checks (including Low input roots): skipped (not selected); not counted as passed'
+    echo 'preserve-control coverage: aggregate preservation, member-level and type-wide retention and ILDiet runtime parity'
+    echo 'preserve-control extended raw-DLL checks: skipped (not selected); not counted as passed'
 fi
 DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|preserve-control-full:$DN2CPP_PRESERVE_CONTROL_FULL"
 DN2CPP_GATE_EXTRA_INPUTS="${DN2CPP_GATE_EXTRA_INPUTS:-} $(printf '%s ' gates/fixtures/ildiet-metadata-validation/*.py) gates/fixtures/check-packed-reflection-rows.py"
@@ -66,9 +66,9 @@ DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|reflected-event-operat
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|repeated-arrays-prefix:${DN2CPP_BEFORE_REPEATED_ARRAYS:-}|integer-storage-prefix:${DN2CPP_BEFORE_ARRAY_NARROWING:-}|captured-scalar-defaults-prefix:${DN2CPP_BEFORE_CAPTURED_SCALAR_DEFAULTS:-}|slot-storage-prefix:${DN2CPP_BEFORE_SLOT_STORAGE:-}"
 DN2CPP_GATE_EXTRA_INPUTS="$DN2CPP_GATE_EXTRA_INPUTS gates/fixtures/ildiet-metadata-validation/CutRequestCapture.cs gates/fixtures/ildiet-metadata-validation/cut_authority_admission.py gates/fixtures/ildiet-metadata-validation/selected_cut_admission.py gates/fixtures/ildiet-metadata-validation/cut_request_capture.py"
 DN2CPP_GATE_EXTRA_INPUTS="$DN2CPP_GATE_EXTRA_INPUTS gates/fixtures/ildiet-metadata-validation/StrippingLevelValidation.cs gates/fixtures/ildiet-metadata-validation/check-stripping.py"
-DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|stripping-levels:high,medium"
+DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|stripping-levels:high,medium,low"
 if preserve_full; then
-    DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|low-input-roots:raw,full"
+    DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|stripping-inputs:raw,full"
 fi
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|return-parameter-prefix:${DN2CPP_BEFORE_RETURN_PARAMETER_ATTRIBUTES:-}"
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|invoke-member-prefix:${DN2CPP_BEFORE_INVOKE_MEMBER:-}"
@@ -662,7 +662,7 @@ done
 [ -f "${DIET_LIB%.dll}.pdb" ] && [ ! -e "$(ildiet_generation "$DIET_OUT/ildiet")/ILDietControlLib.pdb" ] \
     || { echo "FAIL: rewritten DLL retained stale debug symbols" >&2; exit 1; }
 
-echo "== Basic High/Medium retention and inert initializers =="
+echo "== Basic stripping-level retention and inert initializers =="
 build_gate_proj gates/fixtures/ildiet-metadata-validation/MetadataValidation.csproj
 gate_python gates/fixtures/ildiet-metadata-validation/framework_token_admission.py \
     "gates/fixtures/ildiet-metadata-validation/bin/$CONFIG/$TFM/MetadataValidation.dll" \
@@ -714,7 +714,7 @@ stripping_assert_trace() {
     gate_capture_ok "$out/assert-native" run_bounded "$out/MediumRetention$EXE_EXT" || return 1
     gate_assert_text "$out/assert-native.stdout" "$stripping_trace"
 }
-for fixture in medium retained-equality forwarded-attribute; do
+for fixture in low retained-equality forwarded-attribute; do
     for mode in $stripping_modes; do
         stripping_out="artifacts/stripping-level-tests-$CONFIG/emission-$fixture-$mode"
         compile_console "$stripping_out" MediumRetention
@@ -723,12 +723,12 @@ for fixture in medium retained-equality forwarded-attribute; do
         else
             stripping_assert_trace "$stripping_out"
         fi
-        if [ "$fixture" = medium ]; then
-            echo "medium-initializers=$mode:deferred"
+        if [ "$fixture" = low ]; then
+            echo "low-initializers=$mode:deferred"
         elif [ "$fixture" = retained-equality ]; then
-            echo "medium-retained-equality=$mode:deferred"
+            echo "low-retained-equality=$mode:deferred"
         else
-            echo "medium-forwarded-attribute=$mode:retained"
+            echo "low-forwarded-attribute=$mode:retained"
         fi
     done
 done
@@ -737,11 +737,11 @@ for mode in $stripping_modes; do
     compile_console "$stripping_out" MediumRetention
     stripping_assert_trace "$stripping_out"
     gate_output compare "$stripping_out/assert-native.stdout" \
-        "artifacts/stripping-level-tests-$CONFIG/emission-medium-$mode/assert-native.stdout"
-    echo "initializer-trace=$mode:high-equals-medium"
+        "artifacts/stripping-level-tests-$CONFIG/emission-low-$mode/assert-native.stdout"
+    echo "initializer-trace=$mode:high-equals-low"
 done
 for fixture in retained called; do
-    for level in high medium; do
+    for level in high low; do
         for mode in $stripping_modes; do
             intercept_out="artifacts/stripping-level-tests-$CONFIG/emission-intercept-$fixture-$level-$mode"
             compile_console "$intercept_out" InterceptRetention

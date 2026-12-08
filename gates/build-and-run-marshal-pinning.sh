@@ -48,7 +48,7 @@
 # Typed GCHandle<T> basics append direct/constrained calls, token rooting and
 # boxed IDisposable/IEquatable dispatch without changing the legacy prefix.
 # Isolated type tokens prove interface assignability without preparing a box.
-# Full mode adds a linked High driver, a generated-CoreLib High/Medium retention
+# Full mode adds a linked High driver, a generated-CoreLib High/Low retention
 # probe and the full malformed-signature matrix. Address-taking and representative
 # signature refusals always run with both ILDiet and --no-ildiet.
 # The appended StructureToPtr block checks the exact object overload through
@@ -63,7 +63,7 @@ case "${DN2CPP_MARSHAL_FULL:-0}" in
     *) echo 'DN2CPP_MARSHAL_FULL must be 0 or 1' >&2; exit 1 ;;
 esac
 DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|marshal-pinning-full:$DN2CPP_MARSHAL_FULL"
-DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|typed-gchandle:real-high,generated-high-medium|negative-preprocessing:ildiet,raw"
+DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|typed-gchandle:real-high,generated-high-low|negative-preprocessing:ildiet,raw"
 DN2CPP_GATE_EXTRA_INPUTS="${DN2CPP_GATE_EXTRA_INPUTS:-} gates/_typed-gchandle.sh gates/fixtures/typed-gchandle/basics/Program.cs gates/fixtures/typed-gchandle/basics/TypedGCHandleBasics.csproj gates/fixtures/typed-gchandle/type-only/Program.cs gates/fixtures/typed-gchandle/type-only/TypedGCHandleTypeOnly.csproj gates/fixtures/ldftn-local/Program.cs gates/fixtures/ldftn-local/Program.TypedGCHandle.cs gates/fixtures/ldftn-local/LdftnLocalFixture.csproj samples/dotnet/MarshalPinning/TypedGCHandleSubset.cs"
 DN2CPP_GATE_EXTRA_INPUTS="$DN2CPP_GATE_EXTRA_INPUTS gates/fixtures/typed-gchandle/retention/Program.cs gates/fixtures/typed-gchandle/retention/TypedGCHandleRetention.csproj gates/fixtures/ldftn-local/Program.TypedGCHandleCore.cs"
 if [ "$DN2CPP_MARSHAL_FULL" = 0 ]; then

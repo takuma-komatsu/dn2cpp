@@ -352,14 +352,14 @@ grep -qx "func godotsharp_game_main_init" "$OUT/dropin-exports.txt" || {
 
 # No function may reach V8's per-function ceiling — the assert that makes this an
 # oracle for the trim, on the ARTIFACT rather than an exit code. A transpiler
-# predating --trim-reflection accepts the flag, exits 0 and emits untrimmed
+# with an older High default can accept the preset, exit 0 and emit untrimmed
 # output; every other assertion here stays green and the module is simply one no
 # browser can instantiate.
 read -r maxfn maxfn_name < <("$STAGED_NODE" gates/_wasm_symbols.js maxfunc "$DROPIN")
 if [ "$maxfn" -ge "$V8_MAX_FUNCTION_SIZE" ]; then
     echo "FAIL: the drop-in's largest function is $maxfn bytes ($maxfn_name), at or over V8's" >&2
     echo "      hard per-function ceiling of $V8_MAX_FUNCTION_SIZE — no browser will instantiate it." >&2
-    echo "      Expected the exporter to pass --trim-reflection and the transpiler to honour it;" >&2
+    echo "      Expected the default High profile to trim reflection metadata;" >&2
     echo "      re-bake the self-host CLI (gates/selfhost-emit.sh) if $SELFHOST_BIN is stale." >&2
     exit 1
 fi

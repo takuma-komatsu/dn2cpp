@@ -173,11 +173,11 @@ assert_named_delegate_lines() {
 }
 
 if [ "$DN2CPP_TRIM_REFLECTION_FULL" = 1 ]; then
-# ── Arm 1: no flag — live diff against real .NET ──────────────────────────────
-echo "== Arm 1/4: no flag, exact diff vs real .NET =="
+# ── Arm 1: explicit opt-out — live diff against real .NET ──────────────────────────────
+echo "== Arm 1/4: --no-trim-reflection, exact diff vs real .NET =="
 OUT=artifacts/trimreflect
-invoke_cli "$APP" --no-ildiet -r "$CORELIB" -r "$LIBDLL" --link-xml "$TEMPLATE_KEEP" -o "$OUT"
-if gate_cache_check "$OUT" "trim-reflection-plain|no-ildiet|$CORELIB$(_gate_ctx_extras)" \
+invoke_cli "$APP" --no-ildiet -r "$CORELIB" -r "$LIBDLL" --link-xml "$TEMPLATE_KEEP" --no-trim-reflection -o "$OUT"
+if gate_cache_check "$OUT" "trim-reflection-plain|no-ildiet|--no-trim-reflection|$CORELIB$(_gate_ctx_extras)" \
         "$APP" "$LIBDLL" "${APP%.dll}.runtimeconfig.json" "${APP%.dll}.deps.json" "$TEMPLATE_KEEP"; then
     gate_cache_hit_msg
 else
@@ -383,12 +383,31 @@ strip_modes=rooted
 [ "$DN2CPP_TRIM_REFLECTION_FULL" != 1 ] || strip_modes="plain trimmed rooted"
 for mode in $strip_modes; do
     OUT="artifacts/trimreflect-stripped-members-$mode"
-    strip_flags=()
+    # The preset's explicit switch wins even when the level is specified after it.
     case "$mode" in
-        trimmed) strip_flags=(--trim-reflection --reflection-metadata "$LIBNAME.LibWidget=native") ;;
-        rooted) strip_flags=(--trim-reflection --reflection-root "$LIBNAME.LibWidget" --reflection-root "$LIBNAME.LibBox") ;;
+        plain) strip_flags=(--trim-reflection --no-trim-reflection --stripping-level high) ;;
+        trimmed) strip_flags=(--reflection-metadata "$LIBNAME.LibWidget=native") ;;
+        rooted) strip_flags=(--no-trim-reflection --trim-reflection --stripping-level medium --reflection-root "$LIBNAME.LibWidget" --reflection-root "$LIBNAME.LibBox") ;;
     esac
     invoke_cli "$strip_app" --no-ildiet -r "$CORELIB" -r "$LIBDLL" ${strip_flags[@]+"${strip_flags[@]}"} -o "$OUT"
+    if [ "$mode" = rooted ]; then
+        # The console frontend's default High also trims; both explicit roots
+        # must keep their tables without disabling trimming for other owners.
+        build_proj src/Dn2Cpp.Cli.Console/Dn2Cpp.Cli.Console.csproj
+        console_out="$OUT/console"
+        dotnet exec "src/Dn2Cpp.Cli.Console/bin/$CONFIG/$TFM/dn2cpp-console.dll" \
+            "$strip_app" --no-ildiet -r "$CORELIB" -r "$LIBDLL" \
+            --reflection-root "$LIBNAME.LibWidget" --reflection-root "$LIBNAME.LibBox" -o "$console_out"
+        for owner in LibWidget LibBox_Int32; do
+            if ! console_row=$(grep -hF "const Dn2CppTypeInfo ti_${LIBNAME}_$owner = " "$console_out"/generated*.cpp) ||
+                [[ "$console_row" == *DN2CPP_TF_METADATA_STRIPPED* ]]; then
+                echo "FAIL: the console frontend did not keep the rooted member table: $owner" >&2; exit 1
+            fi
+        done
+        grep -Eq "^const Dn2CppTypeInfo ti_${LIBNAME}_LibGadget = .*DN2CPP_TF_METADATA_STRIPPED" "$console_out"/generated*.cpp \
+            || { echo "FAIL: the console frontend kept an unrelated member table" >&2; exit 1; }
+        echo "OK: console frontend preserved both reflection roots with default High"
+    fi
     compile_console "$OUT" StrippedMembersOnly
     strip_native="$OUT/check-strip_native-17.stdout"
     gate_capture_ok "${strip_native%.stdout}" run_bounded "$OUT/StrippedMembersOnly$EXE_EXT"
@@ -443,9 +462,10 @@ lookup_modes=trimmed
 [ "$DN2CPP_TRIM_REFLECTION_FULL" != 1 ] || lookup_modes="plain trimmed rooted"
 for mode in $lookup_modes; do
     OUT="artifacts/trimreflect-recognized-lookup-$mode"
+    # With no explicit trim override, Medium keeps rows and default High trims them.
     lookup_flags=()
     case "$mode" in
-        trimmed) lookup_flags=(--trim-reflection) ;;
+        plain) lookup_flags=(--stripping-level medium) ;;
         rooted) lookup_flags=(--trim-reflection --reflection-root "$LIBNAME.LibWidget") ;;
     esac
     lookup_err=$(invoke_cli "$lookup_app" --no-ildiet -r "$CORELIB" -r "$LIBDLL" \

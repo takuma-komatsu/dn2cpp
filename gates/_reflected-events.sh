@@ -76,6 +76,7 @@ reflected_event_diff_axes() {
             trimmed) flags=(--trim-reflection) ;;
             unshared) flags=(--no-shared-generics); build_flags=(-p:ReflectedEventsUnshared=true) ;;
         esac
+        [[ "$axis" == *trimmed ]] || flags+=(--no-trim-reflection)
         reflection_build_once samples/dotnet/ReflectInvoke/ReflectedEventsOnly.csproj "$out/app" ${build_flags[@]+"${build_flags[@]}"}
         gate_capture_ok "$out/clr.raw" reflection_oracle "$out/app/ReflectedEventsOnly.dll"
 

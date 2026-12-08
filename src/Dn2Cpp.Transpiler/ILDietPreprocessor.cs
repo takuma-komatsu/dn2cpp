@@ -29,14 +29,14 @@ internal static class ILDietPreprocessor
         text.Append("<ildiet version=\"2\" input=\"").Append(Escape(Path.GetFullPath(paths[0])))
             .Append("\" output=\"").Append(Escape(output))
             .Append("\" copyAll=\"").Append(options.HotupdateBase ? "true" : "false").Append('"');
+        // High and Medium use the same member-level ILDiet policy. Only Low needs
+        // the type-wide request and its verified framework membership.
         if (options.StrippingLevel.UsesTypeWideRetention())
             text.Append(" strippingLevel=\"").Append(options.StrippingLevel.OptionName()).Append("\" frameworkAssets=\"")
                 .Append(ILDietProtocol.FrameworkAssetsDigest(paths.Count, loadSet.TargetFrameworkIndexes)).Append('"');
         text.Append(">\n");
         for (int i = 1; i < paths.Count; i++)
             Element(text, "reference", "path", Path.GetFullPath(paths[i]));
-        foreach (string assembly in loadSet.BackendMemberLevelReferences.OrderBy(name => name, StringComparer.Ordinal))
-            Element(text, "memberLevelReference", "assembly", assembly);
         foreach (string assembly in options.ILDietSkipAssemblies)
             Element(text, "skipAssembly", "name", assembly);
         foreach (string path in options.LinkXmlFiles)

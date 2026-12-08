@@ -489,10 +489,8 @@ grep -q "\"gdextensionLibs\":\[\"$PROJECT_NAME.so\"\]" "$WEBDIR/index.html" || {
 # (e) no function in the drop-in exceeds V8's per-function ceiling.
 #
 # This is the assert that makes the gate an oracle for the trim, and it must be on
-# the ARTIFACT, never on an exit code. The exporter passes --trim-reflection to the
-# transpiler; a transpiler old enough to predate both the flag and the argument
-# loop's unknown-option rejection ACCEPTS it, exits 0, and emits fully untrimmed
-# output. Every exit code in this gate stays green, the export log keeps
+# the ARTIFACT, never on an exit code. A stale transpiler can accept the preset
+# yet emit untrimmed output because it does not know the current High default. Every exit code in this gate stays green, the export log keeps
 # all three dn2cpp markers, the .so is produced, it exports the entry point, and
 # index.html preloads it -- (a) through (d) above all pass -- and the module is
 # simply one no browser can instantiate. That is a stale toolchain, and the only
@@ -510,8 +508,8 @@ read -r maxfn maxfn_name < <(node gates/_wasm_symbols.js maxfunc "$DROPIN")
 if [ "$maxfn" -ge "$V8_MAX_FUNCTION_SIZE" ]; then
     echo "FAIL: the drop-in's largest function is $maxfn bytes ($maxfn_name), at or over V8's" >&2
     echo "      hard per-function ceiling of $V8_MAX_FUNCTION_SIZE — no browser will instantiate it." >&2
-    echo "      Expected the exporter to pass --trim-reflection and the transpiler to honour it." >&2
-    echo "      A transpiler predating the flag ignores it silently and exits 0; re-bake the" >&2
+    echo "      Expected the default High profile to trim reflection metadata." >&2
+    echo "      Check the configured stripping level and re-bake the" >&2
     echo "      self-host CLI (gates/selfhost-emit.sh) if $SELFHOST_BIN is stale." >&2
     exit 1
 fi

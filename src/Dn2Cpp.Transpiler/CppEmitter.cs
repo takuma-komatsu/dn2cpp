@@ -1038,7 +1038,7 @@ internal sealed partial class CppEmitter
 
         // The reflection keep-set (--trim-reflection), materialized HERE and not earlier:
         // ComputeEmitted's delegate-invoker pass above still appends to ReferencedTypes,
-        // which is one of the seeds. A no-op unless the flag was passed.
+        // which is one of the seeds. A no-op when trimming is disabled.
         _c.ComputeReflectionKeepSet();
         EmitTypeInfos(o);
         EmitReflectionTypeTokens(o);
@@ -3161,6 +3161,12 @@ internal sealed partial class CppEmitter
     /// <paramref name="cctors"/>).</summary>
     internal void EmitInitCalls(StringBuilder sb, IReadOnlyList<MethodInfo> cctors)
     {
+        if (_strippedStackNames.Count != 0)
+        {
+            sb.AppendLine("#ifndef __EMSCRIPTEN__");
+            sb.AppendLine("    dn2cpp_stack_names_install(&dn2cpp_image_stack_names);");
+            sb.AppendLine("#endif");
+        }
         sb.AppendLine(_c.UsesPlatformIsa
             ? "    dn2cpp_runtime_init(&dn2cpp_cpu_features_resolve);"
             : "    dn2cpp_runtime_init();");

@@ -181,41 +181,30 @@ transpiler's own options so both stages share the same contract. The protocol
 paths `--request` and `--result` cannot be overridden. Additional ILDiet arguments
 are unused with `--no-ildiet`.
 
-`--stripping-level high` is the default member-level policy. Select
-`--stripping-level medium` to retain all declared members of each statically
-referenced type, including non-public constructors, methods, fields and property
-or event accessors, together with their reflection metadata, subject to the
-assembly exceptions below. The policy follows calls,
-construction, type tokens, signatures, field/property/event types, base types,
-interfaces, generic arguments and constraints, and attribute types and type-valued
-arguments. The same rule follows dependencies of retained members until no new
-retention is required. Loading metadata for analysis alone does not retain a
-type's members, and a type does not automatically retain nested declarations.
-See [the retention contract](docs/ARCHITECTURE.md#1-pipeline) for the
-reference boundaries.
+The CLI's `--stripping-level` selects both managed code retention and the default
+reflection member tables:
 
-Medium applies in ILDiet and C++ generation; `--no-ildiet` only bypasses the DLL
-rewrite and leaves the selected level active. Verified BCL assemblies from the
-selected .NET 11 runtime pack or packaged target refs use High's member-level
-retention even under Medium. The Godot .NET-module backend also uses member-level
-retention for its GodotSharp reference in Medium. Other application and library
-inputs keep the type-wide policy. Known closed generic types retain
-their members; an open definition does not generate arbitrary specializations.
-Types or generic arguments known only at runtime still need explicit roots or
-preservation. Medium composes with `link.xml`, `[Preserve]`, reflection roots and
-Godot asset roots. `--reflection-root` itself retains only metadata, not
-bodies. Medium retention schedules no initializer at startup: a retained
-initializer runs at its first use, as under High. Type-wide retention can reach
-unsupported APIs or substantially increase generated code; it does not broaden
-the supported runtime API surface.
+| Level | Managed code | Reflection member table trimming |
+|-------|--------------|----------------------------------|
+| **High** (default) | Member-level reachability | On |
+| **Medium** | Same member-level reachability as High | Off |
+| **Low** | Roots declared primary input types and retains the members of statically used non-framework types | Off |
 
-`--stripping-level low` also roots every declared type in the primary input
-assembly, including types without a static use. Verified BCL references still
-use member-level retention, but the GodotSharp Medium exception does not apply:
-Low keeps declared members of statically used GodotSharp types.
-Open generic definitions retain their identity without generating arbitrary
-closed specializations. Low does not run retained initializers early and works
-with or without ILDiet.
+`--trim-reflection` and `--no-trim-reflection` override the level default.
+The last explicit override wins regardless of where the level is specified.
+Turning trimming off does not resurrect a method body or member removed by
+ILDiet. Hot-update base images always keep the tables used for patch binding.
+`--no-ildiet` bypasses the DLL rewrite, not the selected C++ retention policy.
+
+Low's type-wide rule follows the static references of retained members,
+including non-public constructors, methods, fields and accessors. Verified
+assemblies of the selected .NET runtime pack still use member-level retention;
+GodotSharp is not such an assembly. Open generic definitions do not create
+arbitrary specializations. A retained initializer waits for its first use.
+Type-wide retention can reach unsupported APIs; it does not add runtime support
+for them. All levels honor `link.xml`, `[Preserve]` and applicable backend
+roots. `--reflection-root` retains metadata, not bodies. See the
+[retention contract](docs/ARCHITECTURE.md#1-pipeline) for details.
 
 With `--dotnet-module`, ILDiet can remove unused GodotSharp wrappers under
 every level's reference rules. High and Medium can also remove unused
@@ -264,31 +253,31 @@ attributes unchanged.
 Godot export presets offer **Stripping Level** at
 `dotnet/dn2cpp/stripping_level`: **High** (default, value `0`), **Medium**
 (`1`), or **Low** (`2`). The choice is independent of **IL Pre-stripping**.
-Medium strips unused GodotSharp members individually. Low roots types in the
-primary game assembly and keeps the type-wide rule for GodotSharp. Select Low
-with a toolchain bundle that supports `--stripping-level low`,
-including its matching ILDiet companion. Rebuild and reinstall an older bundle
-before using Low. A `--stripping-level` in project or preset extra arguments
-must match the preset; matching pairs are deduplicated and a conflict reports an
+High and Medium use the same member-level rules. Low keeps the type-wide rule
+for GodotSharp. A `--stripping-level` in project or preset extra arguments
+must match the preset; matching pairs are deduplicated and a conflict is an
 error.
 
-Godot export presets default `dotnet/dn2cpp/trim_reflection`,
-`dotnet/dn2cpp/trim_godot_classes` and `dotnet/dn2cpp/shared_generics` to `true`
-on every platform, including presets that omit these keys. These settings are
-visible with the dn2cpp backend and independent of IL Pre-stripping. Disabling a
-trim setting omits its CLI flag; disabling shared generics adds
-`--no-shared-generics`. Project `dotnet/dn2cpp/extra_transpile_args` are appended
-after the generated options, followed by the preset's **Extra Transpile Args**
-with the same key, so an explicit trim flag there still enables that trim when
-its preset setting is off. **Extra ILDiet Args** at
+**Reflection Trimming** (`dotnet/dn2cpp/reflection_trimming`) offers **Use
+Stripping Level**, **On**, or **Off**. With the first (default), High trims,
+Medium does not, and Low trims as before for Godot exports (unlike direct CLI
+Low). On and Off force `--trim-reflection` and `--no-trim-reflection`
+respectively. Existing presets keep their stored stripping level; the retired
+`dotnet/dn2cpp/trim_reflection` boolean does not override it. Update the editor and toolchain together: an
+older CLI rejects `--no-trim-reflection` and uses different level defaults.
+
+Godot class trimming and shared generics are on by default for dn2cpp exports.
+Disabling class trimming omits its flag; disabling shared generics passes
+`--no-shared-generics`. Project `dotnet/dn2cpp/extra_transpile_args` are
+appended after the generated options, followed by the preset's **Extra
+Transpile Args**; a final explicit reflection override takes precedence. **Extra ILDiet Args** at
 `dotnet/dn2cpp/extra_ildiet_args` forwards arguments to the companion through
 `--ildiet-arg`. Both preset arrays default to empty and take a flag and its value
 as separate elements; paths with spaces need no extra quotes. See
 [the export options](docs/EDITOR-EXPORT-DESIGN.md#3-export-ux-in-the-fork) for details.
-Direct CLI defaults are unchanged:
-reflection and Godot-class trimming are opt-in, and shared generics are on.
+On the CLI, Godot-class trimming is opt-in and shared generics are on.
 
-With High, C++ emission compiles a body only when compiled code depends on it
+With High or Medium, C++ emission compiles a body only when compiled code depends on it
 statically, an explicit entry names it, a recognized reflection site selects it, or a
 preservation rule keeps it. The explicit entries are the entry point, the
 methods a backend's contract calls, `[UnmanagedCallersOnly]` methods and
@@ -320,7 +309,7 @@ A reflection site is recognized from the values that reach it within one
 method: constants, `typeof`, locals, captured closure variables, small arrays
 such as `new[] { typeof(int) }`, `BindingFlags` arithmetic, the members a lookup
 or an enumeration in the same method returns, and known generic definitions over
-known type arguments. Under High, a recognized lookup or enumeration such as
+known type arguments. Under High or Medium, a recognized lookup or enumeration such as
 `typeof(T).GetMethod("Name")` retains metadata only, and a constant name passed
 to `Type.GetType` or `Assembly.GetType` resolves to the type's identity and
 member metadata without its bodies or static constructor; a constant closed
@@ -1098,10 +1087,10 @@ expression trees at runtime.
   `DllImportResolver` and the platform loader; `--direct-pinvoke` is the
   static-link opt-in. The supported marshalling surface is
   enumerated one feature per row in `docs/PINVOKE-MARSHALLING.md`.
-- **Stack traces** — captured at throw and rendered against the reflection
-  method tables; the opt-in `--shadow-stack` adds emitter-baked frame names
-  that survive `-O2` inlining and exist on WASM, and makes the
-  current-stack APIs real.
+- **Stack traces** — captured at throw and resolved by native function entry.
+  A name-only table keeps native frames named even if their reflection rows
+  are stripped. The opt-in `--shadow-stack` adds emitter-baked frame names
+  that survive `-O2` inlining and exist on WASM, and makes the current-stack APIs real.
 
 ### Godot integration
 
@@ -1152,9 +1141,8 @@ under *Backends* above):
 
 ## Optimization
 
-Each of these carries an opt-out, because the opt-out is what proves the
-optimization changed no results. All are on by default except
-`--trim-reflection`.
+Reflection trimming changes which members can be discovered; it is distinct
+from optimizations that only change how those members are stored.
 
 - **Canonically shared generics** (IL2CPP-style). Instantiations whose C++
   layout coincides collapse to placeholders: enum and sub-8-byte integer
@@ -1174,12 +1162,12 @@ optimization changed no results. All are on by default except
   emulation, byte-identically in behavior. Platform-specific hardware
   intrinsics lower per family; see *Transient limitations*.
 - **`--trim-reflection`** drops the member tables of types the program
-  cannot plausibly reflect over (the Godot Web export turns it on). The
+  cannot plausibly reflect over. It is on by default at High. The
   owner of a recognized lookup or enumeration keeps its tables. The
   analysis is unsound by nature, so a stripped type **throws** rather than
   answering empty, and `--reflection-root` is the escape hatch; with this
   flag, an unrecognized lookup is reported with that remedy. Unknown method or
-  constructor lookups also warn without the flag: unreached library members can
+  constructor lookups also warn when trimming is off: unreached library members can
   lack rows. Explicit roots keep those rows without making their bodies executable.
   A concrete named property lookup on a runtime-owned type can retain that
   property's row with its declared accessors. Property enumeration includes

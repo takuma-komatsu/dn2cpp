@@ -74,30 +74,27 @@ the file's contents and presence so an incremental native build cannot retain
 a previous selection. Non-MSVC compilers retain their existing options.
 
 `TranspileOptions.StrippingLevel` selects the retention policy independently of
-`UseILDiet`. `High` preserves the existing member-level reachability. `Medium`
-adds a queue of intentionally used types in both the definition graph and the
-transpiler; decoding a type or enumerating the loaded class model never adds a
-queue entry on its own. Verified BCL assemblies of the selected target pack use
-High's member-level retention in Medium. Installed .NET 11 packs use their
-runtime catalogue and managed identity/version. A packaged ref directory carries
-`dn2cpp-bcl-v1.tsv`, binding member basenames to SHA-256 hashes; classification
-starts with the selected CoreLib and checks each original loaded member. A
-framework-like name or a copied ILDiet reference is not authority. Integrated
-ILDiet verifies the original membership before pruning; the compiler retains it
-across the validated projection. A backend may separately nominate loaded
-references for member-level retention in Medium; the Godot .NET-module backend
-does so for GodotSharp. The ILDiet request carries those references as part of
-the retention contract. This does not confer framework provenance or alter
-backend/explicit roots. Other inputs without verified pack provenance keep the
-type-wide policy. Low does not apply the backend exemption and seeds every
-declared type in the primary input assembly, unless it is verified BCL. The reference
-list does not become a blanket root, and an open generic definition root keeps
-its identity without choosing type arguments.
+`UseILDiet`. **High and Medium** select the same member-level body reachability
+in ILDiet and in the transpiler. High (the CLI default) additionally trims
+unneeded reflection member tables; Medium does not. `--trim-reflection` and
+`--no-trim-reflection` override this choice; the last explicit flag wins.
+Hot-update bases and patch conversion keep the full required surface.
+
+**Low** roots all declared types in the primary non-framework input and
+retains every declared member of a statically used non-framework type. The
+reference list is not a blanket root; an open definition does not choose type
+arguments. Verified BCL assemblies of the selected target pack use member-level
+reachability. Installed .NET 11 packs use their runtime catalogue and managed
+identity/version. A packaged ref directory carries `dn2cpp-bcl-v1.tsv`,
+binding member basenames to SHA-256 hashes. ILDiet verifies membership of
+the original load set before pruning; the compiler retains it across the
+validated projection. A framework-like name or a copied file is not authority.
+GodotSharp is an ordinary non-framework reference for this rule.
 Normal calls, runtime and virtual dispatch, and explicit preservation still
 apply; for example, a framework generic still carries its application argument
-types into the ordinary Medium policy.
+types into the ordinary type-wide closure.
 
-Medium starts at executable method owners and executable/runtime type roots. It
+Low starts at executable method owners and executable/runtime type roots. It
 follows reachable body operands (including calls, construction and type tokens),
 local-variable and exception-handler types, and retained type structure:
 base types, interfaces, fields, property/event types, method return/parameter
@@ -109,7 +106,7 @@ A nested type's declaring owner and custom-modifier marker types keep their
 metadata identity without acquiring type-wide authority. The wrapped signature
 type still participates. The CoreLib `DebuggerTypeProxyAttribute(System.Type)`
 constructor names a debugger view, not an executable dependency. On a
-Medium-retained owner its fixed argument keeps the view's type identity, even
+Low-retained owner its fixed argument keeps the view's type identity, even
 for an open generic with no closed use. Its named arguments and independently
 called or explicitly preserved view members follow their usual rules. An
 attribute with that same name in another assembly is an ordinary attribute.
@@ -120,7 +117,7 @@ Native storage ownership is explicit and shared by both retention stages; an
 intrinsic type is not automatically field-opaque. ThreadLocal replaces its managed
 slot and ID fields. SystemTimeProviderTimer replaces its instance storage with the
 native timer's callback, state and scheduling data; its static fields remain ordinary
-retention edges. These field signatures retain metadata without introducing Medium
+retention edges. These field signatures retain metadata without introducing Low
 executable dependencies on the replaced CoreLib storage helpers. Independent executable
 or explicit reflection/preservation demands still follow the ordinary retention paths; the helpers are not replaced by no-op bodies.
 ThreadPool's `s_workQueue` singleton likewise retains its metadata without adding
@@ -134,7 +131,7 @@ Method signatures on native ThreadPool and the existing no-op framework EventSou
 providers retain metadata identities without introducing executable type-wide demands
 for unused return types or discarded tracing payloads. Independently constructed or
 explicitly preserved payload types keep their normal executable retention.
-The Medium sweep keeps sealed internal providers that directly derive from the
+The Low sweep keeps sealed internal providers that directly derive from the
 selected CoreLib's EventSource metadata-only. Other framework-provider methods use
 callable wrappers of the existing no-listener lowering when it can supply a result.
 Independent executable demands still use the existing lowering and refuse unsupported
@@ -160,24 +157,24 @@ it does not name a missing native symbol. Direct calls and named reflection
 follow their ordinary paths. The `IntPtr` overloads and typed `StringBuilder`
 P/Invoke still use their existing native support.
 The internal CoreLib `Marshal.IsPinnable(object)` retains its metadata, not a
-callable body, under the Medium sweep. Independent execution still requires
+callable body, under the Low sweep. Independent execution still requires
 the unsupported CoreCLR object-layout predicate. Native `GCHandle` allocation
 and retargeting keep their existing non-moving-heap behavior, without adding
 CoreCLR payload validation.
 The private, bodyless `MarshalNative_GetExceptionForHR` QCall import retains
-its signature under the Medium sweep without a callable wrapper. The managed
+its signature under the Low sweep without a callable wrapper. The managed
 two-argument HRESULT worker still uses its numeric exception mapping; the
 Guid overloads and independent demands for the QCall keep their existing paths.
 The exact CoreLib `Marshal.GenerateGuidForType(Type)` and
 `Marshal.GenerateProgIdForType(Type)` declarations remain in metadata under
-the Medium sweep without pulling in the unsupported `Type.GUID` and
+the Low sweep without pulling in the unsupported `Type.GUID` and
 `Type.IsImport` body paths. Independent executable demands still follow the
 normal managed paths; neither identifier is synthesized.
 
 The native image has no CoreCLR binder tracing provider. A verified trace-only
 branch in the CoreLib load-context event or satellite helpers can be elided
 without replacing the surrounding resolver, handler, or probe. The trace
-wrappers retain their metadata under the Medium type sweep. Standalone
+wrappers retain their metadata under the Low type sweep. Standalone
 tracing calls and unrecognized trace bodies are not given a fallback result;
 the `Assembly.LoadFrom` resolver's lock and exception handling are untouched.
 
@@ -186,11 +183,11 @@ definitions are traversed symbolically; they do not imply every possible type or
 method specialization. A recursively expanding closed-generic demand fails
 through the existing expansion guard rather than silently narrowing retention.
 Reflection metadata discovery alone does not promote unrelated types to the
-Medium queue. `--reflection-root` remains a metadata-only request under both
-levels; it needs an independent static or executable preservation edge to admit
+Low queue. `--reflection-root` remains a metadata-only request at every
+level; it needs an independent static or executable preservation edge to admit
 bodies. Runtime-only targets still require explicit preservation.
 
-In Low and Medium, a live type token in application or library IL can also
+At Low, a live type token in application or library IL can also
 retain the public parameterless constructor of the concrete framework class
 it names, with a callable reflection row. This covers a closed generic type
 passed through opaque library storage. Open types, framework-internal tokens
@@ -198,12 +195,11 @@ and mere signature references do not trigger this rule. The rule does not
 recurse through type arguments or members, and does not add late demands to
 framework assemblies rewritten by ILDiet.
 
-The transpiler reaches Medium-only bodies like any other body. Medium retention
+Bodies retained by Low follow normal reachability. Low retention
 schedules no initializer at startup: the startup pass runs the same module
-initializers under both levels, and every other initializer runs at its first
-trigger, as under High. `--no-ildiet` bypasses rewriting only. The request
-contract, its digest and replayed CLI arguments carry the stripping level, and
-gate-cache contexts include the flag.
+initializers at all levels, and every other initializer runs at its first
+trigger, as under High. `--no-ildiet` bypasses rewriting only. High and Medium use
+the same integrated ILDiet request; only Low needs framework membership. Reflection table trimming is a C++ emission decision.
 
 ILDiet runs in a companion process over the original metadata, before
 `Compilation` exists. Its definition graph distinguishes metadata, runtime,
@@ -2896,9 +2892,9 @@ Gate structure, the skip/partial protocol and the result-cache rules are in
 `AGENTS.md`.
 
 `build-and-run-preserve-control.sh` normally checks aggregate preservation,
-High and Medium retention, and native parity after ILDiet rewriting.
-`DN2CPP_PRESERVE_CONTROL_FULL=1` adds isolated native fixtures, raw emission,
-Low input roots and definition-graph checks. The graph uses independent positive
+member-level and type-wide retention (including Low input roots), and native
+parity after ILDiet rewriting. `DN2CPP_PRESERVE_CONTROL_FULL=1` adds isolated
+native fixtures, raw emission and definition-graph checks. The graph uses independent positive
 and negative fixtures, compares both generic-sharing modes for the canonical
 array controls, and samples work-budget cutoffs around the rewrite boundary.
 Its receipts identify the selected cases and budgets. The exhaustive graph can

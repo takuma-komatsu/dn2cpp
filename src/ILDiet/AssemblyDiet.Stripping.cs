@@ -42,7 +42,6 @@ internal sealed partial class AssemblyDiet
         // non-framework arguments to a framework generic. Only opt out of the
         // synthetic member sweep on a verified framework or backend-selected reference.
         if (Resolve(reference) is { } type && !_byModule[type.Module].IsTargetFramework
-            && !_request.BackendMemberLevelReferences.Contains(type.Module.Assembly.Name.Name)
             && _mediumTypes.Add(type))
         {
             var parent = _mediumOwner;

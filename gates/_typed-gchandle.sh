@@ -110,11 +110,11 @@ typed_gchandle_retention() {
     gate_capture_ok "$core_root/generator" run_bounded dotnet "$generator" \
         --typed-gchandle-core "$core_root/System.Private.CoreLib.dll"
     gate_output witness "$core_root/generator.stdout" 'typed-gchandle-core:written' --count 1 --policy crlf
-    # Real CoreLib Medium retention reaches unrelated unmodeled globalization.
+    # Real CoreLib Low retention reaches unrelated unmodeled globalization.
     # The generated declaration fixture isolates typed handles; its raw bodies
     # reference a forbidden InternalCall so retaining them cannot pass silently.
-    echo 'typed-gchandle Medium coverage: generated CoreLib declarations; real CoreLib Medium is not covered'
-    for level in high medium; do
+    echo 'typed-gchandle Low coverage: generated CoreLib declarations; real CoreLib Low is not covered'
+    for level in high low; do
         (
             local _CG_CORELIB_IN="$PWD/$core_root/System.Private.CoreLib.dll"
             DN2CPP_SAMPLE_PROJECT_DIR="$fixture/retention"
