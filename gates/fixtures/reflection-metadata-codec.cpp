@@ -1081,6 +1081,47 @@ void check_unrecorded_interface_guard()
     std::puts("metadata unrecorded interface guard OK");
 }
 
+// Equal hot rows (including a shared slot vector) need not name the same
+// managed method. Selecting an inherited row must keep that exact identity.
+void check_interface_method_companions()
+{
+    static const Dn2CppTypeInfo itf{ "MetadataGuard.IShared" };
+    static const Dn2CppTypeInfo left{ "MetadataGuard.Left" };
+    static const Dn2CppTypeInfo right{ "MetadataGuard.Right" };
+    static const Dn2CppInterfaceMethodTarget left_targets[] = { { &left, 0x06000003 } };
+    static const Dn2CppInterfaceMethodTarget right_targets[] = { { &right, 0x06000004 } };
+    static const void* shared_slots[] = { nullptr };
+    static const Dn2CppInterfaceTableWithMethods<2> left_table{
+        { { &itf, nullptr }, { &itf, shared_slots } }, { nullptr, left_targets }
+    };
+    static const Dn2CppInterfaceTableWithMethods<2> right_table{
+        { { &itf, nullptr }, { &itf, shared_slots } }, { nullptr, right_targets }
+    };
+    static const Dn2CppInterfaceMethodTable tables[] = {
+        { right_table.entries, right_table.targets, 2 },
+        { left_table.entries, left_table.targets, 2 },
+    };
+    dn2cpp_set_interface_method_tables(tables, 2);
+
+    Dn2CppTypeInfo base{ "MetadataGuard.WithMap" };
+    base.interfaces = left_table.entries;
+    base.interfaceCount = 2;
+    Dn2CppTypeInfo receiver{ "MetadataGuard.InheritsMap" };
+    receiver.base = &base;
+    require(dn2cpp_interface_method_targets(&receiver, dn2cpp_dispatch_interface_row_of(&receiver, &itf))
+            == left_targets,
+        "inherited interface dispatch selects the base row's method targets");
+    receiver.interfaces = right_table.entries;
+    receiver.interfaceCount = 2;
+    require(dn2cpp_interface_method_targets(&receiver, dn2cpp_dispatch_interface_row_of(&receiver, &itf))
+            == right_targets,
+        "equal slots in a different interface row retain their own method targets");
+    static const Dn2CppInterfaceEntry plain[] = { { &itf, shared_slots } };
+    require(dn2cpp_aot_interface_method_targets(plain) == nullptr
+            && dn2cpp_aot_interface_method_targets(&left_table.entries[0]) == nullptr,
+        "plain rows and gaps in a companion column have no method targets");
+}
+
 void check_object_virtual_equality_guard()
 {
     std::puts("metadata Object virtual equality guard begin");
@@ -1318,7 +1359,7 @@ int main()
     for (int attempt = 0; attempt < 2; attempt++)
     {
         bool refused = false;
-        try { (void)dn2cpp_type_base_type(owner_formal); }
+        try { (void)dn2cpp_type_base_type(owner_formal, nullptr); }
         catch (Dn2CppException& ex)
         {
             refused = ex.obj != nullptr && ex.obj->type == &dn2cpp_platform_not_supported_exception_type;
@@ -1618,6 +1659,7 @@ int main()
     std::puts("metadata invoker refusal fields OK");
     check_invocation_rows();
     check_unrecorded_interface_guard();
+    check_interface_method_companions();
     check_object_virtual_equality_guard();
     std::fflush(stdout);
     dn2cpp_main_exit(0);

@@ -846,12 +846,9 @@ internal sealed partial class CppEmitter
         private int _itfPoolSeq;
         private readonly Dictionary<string, string> _genargPools = new(System.StringComparer.Ordinal);
         private int _genargPoolSeq;
-        // Interface-entry tables (itfspool_) intern the same way — rows pair &ti_
-        // handles with the pooled slot tables above, and table address identity is
-        // not load-bearing (the hot-update loader itself aliases whole tables via
-        // ti->interfaces = base->interfaces). The global itfpool_ names feed this
-        // pool's keys, so cross-chunk slot sharing is what makes entry tables
-        // comparable across chunks at all.
+        // Interface-entry tables (itfspool_) intern the same way. Sharing identical
+        // rows is sound only when their companion method identities agree as well.
+        // The global itfpool_ names let us compare rows across chunks.
         private readonly Dictionary<string, string> _itfsPools = new(System.StringComparer.Ordinal);
         private int _itfsPoolSeq;
         // Per-slot named trap stubs (slotmiss_). A dispatch slot whose return type is a
@@ -2172,6 +2169,7 @@ internal sealed partial class CppEmitter
             EmitDelegateCloneBinding();
             EmitGvmRowDispatch();
             EmitVirtualMethodTargets();
+            _e.EmitInterfaceMethodTables(_o);
             EmitAmbiguousBindings();
 
             // Last statement of the emission, and it has to be: this object is unreferenced
@@ -3726,7 +3724,8 @@ internal sealed partial class CppEmitter
                 if (implSlots is not null && implSlots.Any(slot => slot >= 0))
                     _e._itfImplSlotRows.Add((cls, itf, implSlots));
             }
-            var entries = transitive.Select(itf => $"{{ {_e.TypeInfoRef(itf, "interface-dispatch table row")}, {slotSyms[itf]}, {targetSyms.GetValueOrDefault(itf, "nullptr")} }}").ToList();
+            var entries = transitive.Select(itf => InterfaceRow(_e.TypeInfoRef(itf, "interface-dispatch table row"),
+                slotSyms[itf], targetSyms.GetValueOrDefault(itf, "nullptr"))).ToList();
             // Canonical alias rows: for each implemented closed generic
             // interface whose canonical form differs, add a row carrying the
             // canonical interface's type-info over the SAME slot table, so a
@@ -3742,30 +3741,25 @@ internal sealed partial class CppEmitter
                 var aliased = new HashSet<ClassInfo>(transitive);
                 foreach (var itf in transitive)
                     if (_c.CanonicalInterfaceOf(itf) is { } citf && aliased.Add(citf))
-                        entries.Add($"{{ {_e.TypeInfoRef(citf, "interface-dispatch table (canonical alias row)")}, {slotSyms[itf]}, {targetSyms.GetValueOrDefault(itf, "nullptr")} }}");
+                        entries.Add(InterfaceRow(_e.TypeInfoRef(citf, "interface-dispatch table (canonical alias row)"),
+                            slotSyms[itf], targetSyms.GetValueOrDefault(itf, "nullptr")));
             }
             _itfRowCounts[cls] = entries.Count;
-            InternItfEntryTable(cls, string.Join(", ", entries));
+            InternItfEntryTable(cls, string.Join(", ", entries.Select(e => e.Row)), InterfaceTargetsInitializer(entries));
         }
 
         // Intern byte-identical interface-entry tables across the whole
-        // emission, same first-definition-wins rule as the slot-table pool
-        // above. A const array defaults to internal linkage at namespace
-        // scope, so the definition needs the explicit `extern`.
-        private void InternItfEntryTable(ClassInfo cls, string itfsInit)
+        // emission, same first-definition-wins rule as the slot-table pool above.
+        private void InternItfEntryTable(ClassInfo cls, string itfsInit, string? targets = null)
         {
-            if (_itfsPools.TryGetValue(itfsInit, out var pooledTab))
+            string key = targets is null ? itfsInit : itfsInit + "\n" + targets;
+            if (!_itfsPools.TryGetValue(key, out var pooledTab))
             {
-                _itfTabSyms[cls] = pooledTab;
+                pooledTab = _e.EmitInterfaceTable(_sb, $"itfspool_{_itfsPoolSeq++}", itfsInit,
+                    _itfRowCounts[cls], targets, external: true);
+                _itfsPools[key] = pooledTab;
             }
-            else
-            {
-                string tabName = $"itfspool_{_itfsPoolSeq++}";
-                _sb.AppendLine($"extern const Dn2CppInterfaceEntry {tabName}[] = {{ {itfsInit} }};");
-                _o.Header.AppendLine($"extern const Dn2CppInterfaceEntry {tabName}[];");
-                _itfsPools[itfsInit] = tabName;
-                _itfTabSyms[cls] = tabName;
-            }
+            _itfTabSyms[cls] = pooledTab;
         }
 
         // Enum reflection field table, matching real .NET: one public instance `value__`

@@ -7941,8 +7941,9 @@ static const Dn2CppInterfaceMethodTarget* dn2cpp_delegate_interface_identity(
                 return &candidate.target;
         }
     const auto* entry = dn2cpp_dispatch_interface_row_of(receiver, itf);
-    if (entry != nullptr && entry->methodTargets != nullptr && entry->methodTargets[slot].declaringType != nullptr)
-        return &entry->methodTargets[slot];
+    const auto* targets = dn2cpp_interface_method_targets(receiver, entry);
+    if (targets != nullptr && targets[slot].declaringType != nullptr)
+        return &targets[slot];
     for (int32_t i = 0; i < g_delegate_interface_target_count; ++i)
     {
         const auto& candidate = g_delegate_interface_targets[i];
