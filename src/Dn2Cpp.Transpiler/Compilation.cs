@@ -554,7 +554,10 @@ internal sealed partial class Compilation
         _hotUpdateBase = options.HotupdateBase;
         _noAdoptAsync = options.NoAdoptAsync ?? Array.Empty<string>();
         _cliCutMethods = (options.CutMethods ?? Array.Empty<string>()).Select(ParseCutSpec).ToHashSet();
-        _trimReflection = !_hotUpdatePosture && (options.TrimReflection ?? _strippingLevel == StrippingLevel.High);
+        var reflectionTrimLevel = options.ReflectionTrimLevel ?? ReflectionTrimLevelPolicy.DefaultFor(_strippingLevel);
+        if (!reflectionTrimLevel.IsValid())
+            throw new NotSupportedException("Unknown reflection trim level: " + reflectionTrimLevel);
+        _reflectionTrimLevel = _hotUpdatePosture ? ReflectionTrimLevel.None : reflectionTrimLevel;
         _reflectionRoots = new HashSet<string>(options.ReflectionRoots ?? Array.Empty<string>(), StringComparer.Ordinal);
         CompressMetadata = options.CompressMetadata;
         ConfigureReflectionMetadata(options.ReflectionMetadataFormats);
@@ -1225,13 +1228,7 @@ internal sealed partial class Compilation
             TypeofOpenGenericDefs[defName] = (kind, paramNames);
     }
 
-    /// <summary>Reflection-metadata trimming (<c>--trim-reflection</c>): strip the field,
-    /// method and property tables — and everything only they name (accessor thunks,
-    /// invoker thunks, parameter/generic-argument pools, attribute factories) — of every
-    /// class the program cannot plausibly reflect over. A CLI flag rather than an
-    /// environment variable on purpose: it changes the C++ a *successful* transpile emits,
-    /// and the self-host fixpoint requires that no environment variable can do that.</summary>
-    private readonly bool _trimReflection;
+    private readonly ReflectionTrimLevel _reflectionTrimLevel;
 
     /// <summary><c>--reflection-root</c>: the escape hatch. See
     /// <see cref="ReflectionRootMatching"/> for what a root matches.</summary>
@@ -1243,7 +1240,7 @@ internal sealed partial class Compilation
     private HashSet<ClassInfo>? _reflectionKeep;
 
     /// <summary>Whether <paramref name="cls"/> keeps its reflection member metadata.
-    /// True for every class unless <c>--trim-reflection</c> asked otherwise; a stripped
+    /// True for every class when reflection trimming is off; a stripped
     /// class still carries its name, base, interfaces, layout, vtable, assembly, Type
     /// object, enum members and the ToString/Equals/GetHashCode/Finalize slots — only the
     /// <c>GetFields/GetMethods/GetProperties</c> surface goes, and reading it at run time
@@ -1252,22 +1249,21 @@ internal sealed partial class Compilation
     public bool KeepsReflectionMetadata(ClassInfo? cls) =>
         _reflectionKeep is null || cls is not null && _reflectionKeep.Contains(cls);
 
-    /// <summary>Whether <c>--trim-reflection</c> strips the member metadata of the classes
-    /// <see cref="KeepsReflectionMetadata"/> does not keep.</summary>
-    public bool TrimsReflection => _trimReflection;
+    public bool TrimsReflection => _reflectionTrimLevel != ReflectionTrimLevel.None;
 
     /// <summary>Materializes the reflection keep-set. Called by the emitter immediately
-    /// before <c>EmitTypeInfos</c>, and it must not run earlier: <c>ComputeEmitted</c>'s
-    /// delegate-invoker pass still appends to <see cref="ReferencedTypes"/>, which is a
-    /// seed. Selected delegate rows survive even when metadata trimming is off.</summary>
+    /// before <c>EmitTypeInfos</c>, after <c>ComputeEmitted</c>'s delegate-invoker pass
+    /// has finalized <see cref="ReferencedTypes"/> for Conservative. Selected delegate
+    /// rows survive even when metadata trimming is off.</summary>
     public void ComputeReflectionKeepSet()
     {
         var delegateMethods = _delegateMethodRead ? GetDelegateSelectedMethods().ToList() : null;
         if (delegateMethods is not null)
             foreach (var method in delegateMethods)
                 _delegateIdentityTargets.Add(method.CppName);
-        if (!_trimReflection || _reflectionKeep is not null)
+        if (!TrimsReflection || _reflectionKeep is not null)
             return;
+        bool conservative = _reflectionTrimLevel == ReflectionTrimLevel.Conservative;
         var keep = new HashSet<ClassInfo>();
         var rootsHit = new HashSet<string>(StringComparer.Ordinal);
         // Nothing below decodes — Module/FullName/BaseClass/Interfaces are *shape*, which a
@@ -1276,29 +1272,11 @@ internal sealed partial class Compilation
         // otherwise turn a keep-set into a "collection was modified".
         foreach (var cls in Classes.ToList())
         {
-            // The game's own assembly. Reflection over user types is what has to keep
-            // working — [Export]/[Signal] scanning, serialization, attributes — and its
-            // tables are a rounding error against the framework's.
-            if (cls.Module == AppModule)
-                keep.Add(cls);
-            // Every delegate type, whatever module it comes from. NOT a reflection
-            // concession: dn2cpp_delegate_create finds a delegate's Invoke row by scanning
-            // that delegate's OWN method table (dn2cpp_delegate_invoke_row), so a stripped
-            // delegate cannot be bound at all — Callable.From, GodotSharp's DelegateUtils
-            // and every event subscription that goes through Delegate.CreateDelegate would
-            // throw. A delegate declares no fields and exactly the four methods the CLR's
-            // delegate shape mandates (.ctor, Invoke, BeginInvoke, EndInvoke), so the whole
-            // family is negligible against the tables this flag exists to cut.
-            else if (cls.IsDelegate)
-                keep.Add(cls);
-            // Named by a reachable type token: ldtoken/typeof, isinst/castclass, a bounded
-            // call's receiver, a delegate invoker's signature. Deliberately broader than
-            // "typeof() appears in the IL" — being *nameable* is the precondition for
-            // typeof(X).GetMethods(), and over-keeping costs relocations while under-keeping
-            // costs a run-time throw. The other route to a Type — x.GetType() — is not
-            // statically decidable at all, which is precisely why a stripped read must fail
-            // loudly instead of answering empty.
-            else if (ReferencedTypes.Contains(cls) && !_identityOnlyReferences.Contains(cls))
+            // Delegate.CreateDelegate reads the delegate type's own Invoke row.
+            // Conservative also keeps the application and referenced types for
+            // lookups whose receiver is only known at run time.
+            if (cls.IsDelegate || conservative && (cls.Module == AppModule
+                || ReferencedTypes.Contains(cls) && !_identityOnlyReferences.Contains(cls)))
                 keep.Add(cls);
             // The escape hatch. rootsHit records the ROOT that matched, not the class, because
             // that is what the typo check below is asking about.
@@ -1315,10 +1293,18 @@ internal sealed partial class Compilation
         if (delegateMethods is not null)
             foreach (var m in delegateMethods)
                 keep.Add(m.DeclaringClass);
-        // A recognized lookup, enumeration, attribute-data read or type identity names the
-        // owner whose members it reads.
-        foreach (var cls in _reflectionMetadataOwners)
-            keep.Add(cls);
+        if (conservative)
+            keep.UnionWith(_reflectionMetadataOwners);
+        else
+        {
+            // A Type identity query can succeed without keeping the owner's member table.
+            keep.UnionWith(_reflectionMemberMetadataOwners);
+            if (_backend is not null)
+                keep.UnionWith(_backend.ReflectionMemberMetadataRoots);
+            // Boxed built-ins use the interface's method rows as their dispatch
+            // slot schema, e.g. IConvertible. This is not a reflective lookup.
+            keep.UnionWith(RuntimeInterfaceMetadata);
+        }
         // A root matching no loaded type is a hard error: a typo silently becoming a no-op
         // root would surface as a PlatformNotSupportedException in a shipped game, which is
         // the one place this diagnostic cannot reach anybody.
@@ -1391,7 +1377,7 @@ internal sealed partial class Compilation
 
     /// <summary>Assembly simple names whose embedded manifest resources are dropped
     /// from the image (<c>--no-manifest-resources</c>). A flag rather than an
-    /// environment variable for the <see cref="_trimReflection"/> reason: it changes
+    /// environment variable for the same reason as reflection trimming: it changes
     /// the C++ a *successful* transpile emits.</summary>
     private readonly HashSet<string> _noManifestResources;
     private readonly string? _bclResourceDirectory;
@@ -6215,7 +6201,7 @@ internal sealed partial class Compilation
     // allocated as the nearest released ancestor answers every expressible
     // cast/is identically to the true class. The observable residue is
     // GetType().Name-style string reflection over never-named wrappers — the same
-    // documented-constraint bucket as --trim-reflection.
+    // documented-constraint bucket as reflection trimming.
 
     private GodotClassTrimSpec? _godotClassTrim;
     private Module? _trimRegistryModule;

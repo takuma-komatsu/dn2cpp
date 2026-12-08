@@ -73,10 +73,10 @@ reflected_event_diff_axes() {
             packed) flags=(--reflection-metadata 'EventSubset.EventBase=packed' --reflection-metadata 'EventSubset.ExoticEventOwner=native' --reflection-metadata 'EventSubset.GenericEventBase`1=packed'); diet_flags=() ;;
             native) flags=(--reflection-metadata 'EventSubset.EventBase=native' --reflection-metadata 'EventSubset.ExoticEventOwner=packed' --reflection-metadata 'EventSubset.GenericEventBase`1=native') ;;
             uncompressed) flags=(--no-metadata-compression) ;;
-            trimmed) flags=(--trim-reflection) ;;
+            trimmed) flags=(--reflection-trim-level conservative) ;;
             unshared) flags=(--no-shared-generics); build_flags=(-p:ReflectedEventsUnshared=true) ;;
         esac
-        [[ "$axis" == *trimmed ]] || flags+=(--no-trim-reflection)
+        [[ "$axis" == *trimmed ]] || flags+=(--reflection-trim-level none)
         reflection_build_once samples/dotnet/ReflectInvoke/ReflectedEventsOnly.csproj "$out/app" ${build_flags[@]+"${build_flags[@]}"}
         gate_capture_ok "$out/clr.raw" reflection_oracle "$out/app/ReflectedEventsOnly.dll"
 

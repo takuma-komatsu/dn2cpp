@@ -133,7 +133,7 @@ done
 
 echo "== Transpiling with recursive project roots and the com feature =="
 prepare_cli
-if ! transpile=$(invoke_cli "$APP" -r "$LIBDLL" -r "$ASSEMBLYDLL" --auto-ref --trim-reflection \
+if ! transpile=$(invoke_cli "$APP" -r "$LIBDLL" -r "$ASSEMBLYDLL" --auto-ref --reflection-trim-level conservative \
     --project-root "$ROOT" --project-root "$ROOT/./" --project-root "$STALE_ROOT" \
     --link-xml "$OUT/.ildiet-request.xml" --link-feature com -o "$OUT" 2>&1); then
     printf '%s\n' "$transpile" >&2
@@ -312,13 +312,13 @@ dotnet exec "$ILD_DLL" "$APP" "${standalone_refs[@]}" \
 compare_dlls "$(ildiet_generation "$OUT/ildiet")" "$(ildiet_generation "$STANDALONE")"
 
 echo "== Repeating the same preprocessing contract is deterministic =="
-invoke_cli "$APP" -r "$LIBDLL" -r "$ASSEMBLYDLL" --auto-ref --trim-reflection \
+invoke_cli "$APP" -r "$LIBDLL" -r "$ASSEMBLYDLL" --auto-ref --reflection-trim-level conservative \
     --link-xml "$ROOT/link.xml" --link-xml "$ROOT/Nested/link.xml" \
     --link-feature com -o "$OUT"
 compare_dlls "$(ildiet_generation "$STANDALONE")" "$(ildiet_generation "$OUT/ildiet")"
 echo "== Cuts retain original managed bodies and validate before deletion =="
 CUT_OUT="$STALE_ROOT/cut-cpp"
-invoke_cli "$APP" -r "$LIBDLL" -r "$ASSEMBLYDLL" --auto-ref --trim-reflection \
+invoke_cli "$APP" -r "$LIBDLL" -r "$ASSEMBLYDLL" --auto-ref --reflection-trim-level conservative \
     --cut PreserveControlLib.UnusedType::UnusedMethod \
     --link-xml "$ROOT/link.xml" --link-xml "$ROOT/Nested/link.xml" --link-feature com -o "$CUT_OUT"
 cut_generation=$(ildiet_generation "$CUT_OUT/ildiet")
@@ -341,7 +341,7 @@ cut_baseline="$STALE_ROOT/cut-baseline"
 mkdir -p "$cut_baseline"
 cp "$cut_generation/"*.dll "$cut_baseline/"
 cut_generation_name=$(basename "$cut_generation")
-invoke_cli "$APP" -r "$LIBDLL" -r "$ASSEMBLYDLL" --auto-ref --trim-reflection \
+invoke_cli "$APP" -r "$LIBDLL" -r "$ASSEMBLYDLL" --auto-ref --reflection-trim-level conservative \
     --cut PreserveControlLib.UnusedType::UnusedMethod \
     --link-xml "$ROOT/link.xml" --link-xml "$ROOT/Nested/link.xml" --link-feature com -o "$CUT_OUT"
 cut_repeated=$(ildiet_generation "$CUT_OUT/ildiet")
@@ -350,7 +350,7 @@ cut_repeated=$(ildiet_generation "$CUT_OUT/ildiet")
 compare_dlls "$cut_baseline" "$cut_repeated"
 invalid_cut_out="$STALE_ROOT/cut-invalid"
 invalid_cut_code=0
-invalid_cut_error=$(invoke_cli "$APP" -r "$LIBDLL" -r "$ASSEMBLYDLL" --auto-ref --trim-reflection \
+invalid_cut_error=$(invoke_cli "$APP" -r "$LIBDLL" -r "$ASSEMBLYDLL" --auto-ref --reflection-trim-level conservative \
     --cut PreserveControlLib.DoesNotExist::UnusedMethod -o "$invalid_cut_out" 2>&1) || invalid_cut_code=$?
 [ "$invalid_cut_code" -ne 0 ] && grep -Fq -- '--cut PreserveControlLib.DoesNotExist::UnusedMethod' <<< "$invalid_cut_error" \
     && [ ! -e "$invalid_cut_out/ildiet/ildiet-result.xml" ] && [ ! -e "$invalid_cut_out/generated.h" ] \
@@ -366,7 +366,7 @@ MANUAL="$STALE_ROOT/manual-cpp"
 invoke_cli "$(ildiet_generation "$OUT/ildiet")/$PROJECT.dll" \
     -r "$(ildiet_generation "$OUT/ildiet")/PreserveControlLib.dll" -r "$(ildiet_generation "$OUT/ildiet")/PreserveAssemblyLib.dll" \
     -r "$(ildiet_generation "$OUT/ildiet")/Dn2Cpp.Runtime.dll" -r "$(ildiet_generation "$OUT/ildiet")/System.Private.CoreLib.dll" \
-    --auto-ref --no-ildiet --trim-reflection \
+    --auto-ref --no-ildiet --reflection-trim-level conservative \
     --link-xml "$(ildiet_generation "$OUT/ildiet")/preservation.xml" --link-feature com -o "$MANUAL"
 for generated in "$OUT"/generated*; do
     cmp "$generated" "$MANUAL/$(basename "$generated")" \
@@ -385,7 +385,7 @@ grep -Fq "_DroppedMethod_" "$WHOLE"/generated* \
 else
     echo "== Explicit High agrees with default preservation =="
     HIGH_OUT=artifacts/preserve-control-high
-    invoke_cli "$APP" -r "$LIBDLL" -r "$ASSEMBLYDLL" --auto-ref --trim-reflection \
+    invoke_cli "$APP" -r "$LIBDLL" -r "$ASSEMBLYDLL" --auto-ref --reflection-trim-level conservative \
         --project-root "$ROOT" --project-root "$ROOT/./" --project-root "$STALE_ROOT" \
         --link-xml "$OUT/.ildiet-request.xml" --link-feature com \
         --stripping-level high -o "$HIGH_OUT"

@@ -161,9 +161,17 @@ gate_extra_asserts() {
         'field-handle-GetAttributes-reflection:PlatformNotSupportedException:System.RuntimeFieldHandle.GetAttributes requires CoreCLR field descriptors. Use FieldInfo instead.'
 }
 
+# These member queries receive their Type through helper calls or a bound
+# delegate. Keep their tables without adding a closed typeof token to the
+# MakeGenericType formation cases.
 corelib_diff_gate SelfHostPrimSubset System.Linq System.Diagnostics.TraceSource \
     System.Collections.Specialized System.Security.Claims \
-    -r "samples/dotnet/SelfHostPrimSubset/bin/$CONFIG/$TFM/DefaultStructCtorLib.dll"
+    -r "samples/dotnet/SelfHostPrimSubset/bin/$CONFIG/$TFM/DefaultStructCtorLib.dll" \
+    --reflection-root Program_MakeGenericPlannedField_Int32 \
+    --reflection-root Program_MakeGenericForwardedField_Int32 \
+    --reflection-root ActivationSubset.DefaultTarget \
+    --reflection-root ActivationSubset.ArgumentTarget \
+    --reflection-root Program_Cell_Int32
 
 # The real runner source is linked into this small fixture so this block proves
 # its MethodDef interception independently of a full self-host native build.

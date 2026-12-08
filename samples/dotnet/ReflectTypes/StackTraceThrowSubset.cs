@@ -39,7 +39,7 @@ namespace StackTraceThrowSubset
     //     mints the MethodBase; dn2cpp answers null BY DESIGN even on a frame
     //     materialized from a capture — a baked rendered string cannot honestly
     //     name a method row (representative-named shared bodies, signatureless
-    //     overload ambiguity, --trim-reflection's stripped tables); rationale at
+    //     overload ambiguity, reflection trimming's stripped tables); rationale at
     //     the intrinsic site in MethodCompiler.EmitIntrinsic.Reflection.cs.
     //   Everything else — thrown non-null, NoInlining leaf/mid frames resolving,
     //   the innermost rendered frame naming TraceLeaf (the runtime's throw

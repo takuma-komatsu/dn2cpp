@@ -9,6 +9,8 @@ source "$(dirname "$0")/_common.sh"
 project=REDoxSample
 pin=gates/expected/redox-dll.sha256
 markers=gates/expected/redox-markers.txt
+# REDox discovers serialization contracts through runtime types.
+reflection_args=(--reflection-trim-level conservative)
 nuget_packages="$(nuget_global_packages_root)"
 if [ ! -d "$nuget_packages/capcom.redox/1.0.0" ] \
     && ! curl -fsI --max-time 15 https://api.nuget.org/v3/index.json >/dev/null 2>&1; then
@@ -38,7 +40,7 @@ gate_extra_asserts() {
             || { echo "FAIL: the emitted tree lacks $symbol" >&2; return 1; }
     done < "$markers"
     local measure="$out-measure"
-    invoke_cli "$_CG_APP" -r "$_CG_CORELIB" -r "$redox" --auto-ref --link-xml "$descriptor" \
+    invoke_cli "$_CG_APP" -r "$_CG_CORELIB" -r "$redox" --auto-ref --link-xml "$descriptor" "${reflection_args[@]}" \
         --measure -o "$measure" > "$measure.log" 2>&1
     [ -f "$measure/s0-gaps.tsv" ] && [ ! -s "$measure/s0-gaps.tsv" ] \
         || { echo "FAIL: RE:Dox must emit an empty gap report: $measure/s0-gaps.tsv" >&2; return 1; }
@@ -48,4 +50,4 @@ _CG_CORELIB_IN=$(resolve_pinned_corelib)
 descriptor="samples/dotnet/$project/link.xml"
 DN2CPP_GATE_EXTRA_INPUTS="$pin $markers $descriptor"
 DN2CPP_GATE_EXTRA_CONTEXT="redox|cli:$(_gate_cli_hash)"
-corelib_diff_split_gate "$project" -r "$redox" --auto-ref --link-xml "$descriptor"
+corelib_diff_split_gate "$project" -r "$redox" --auto-ref --link-xml "$descriptor" "${reflection_args[@]}"

@@ -120,11 +120,14 @@ if gate_cache_check "$out" "shared-generics|default-high:body,total-source,heade
     exit 0
 fi
 refs=(-r "$corelib" -r "$bcl/System.Collections.dll")
+# The packed-row check reads this abstract owner's table without a managed lookup.
+# Root precisely that owner under High's default Aggressive policy.
+shape_root=(--reflection-root GvmCanonicalSubset.ChainBase)
 
 echo "== 3/7 Transpiling twice with --shared-generics (determinism) =="
 export DN2CPP_SHARED_ASSERT=1
-invoke_cli "$app" "${refs[@]}" --shared-generics -o "$out"
-invoke_cli "$app" "${refs[@]}" --shared-generics -o "$out-again"
+invoke_cli "$app" "${refs[@]}" "${shape_root[@]}" --shared-generics -o "$out"
+invoke_cli "$app" "${refs[@]}" "${shape_root[@]}" --shared-generics -o "$out-again"
 for f in "$out"/generated*; do
     diff "$f" "$out-again/$(basename "$f")"
 done
@@ -407,7 +410,7 @@ body_bytes() {
 }
 
 echo "== 5/7 Sharing size regression checks =="
-invoke_cli "$app" "${refs[@]}" --no-shared-generics -o "$out-off"
+invoke_cli "$app" "${refs[@]}" "${shape_root[@]}" --no-shared-generics -o "$out-off"
 on_bodies=$(body_bytes "$out")
 off_bodies=$(body_bytes "$out-off")
 on_cpp=$(source_bytes "$out"/generated*.cpp)
@@ -434,8 +437,8 @@ fi
 
 # Full metadata can change the size balance. Preserve the original CPP-only
 # guarantee on that policy without building or running two more executables.
-invoke_cli "$app" "${refs[@]}" --no-trim-reflection --shared-generics -o "$out-full-on"
-invoke_cli "$app" "${refs[@]}" --no-trim-reflection --no-shared-generics -o "$out-full-off"
+invoke_cli "$app" "${refs[@]}" --reflection-trim-level none --shared-generics -o "$out-full-on"
+invoke_cli "$app" "${refs[@]}" --reflection-trim-level none --no-shared-generics -o "$out-full-off"
 full_on_cpp=$(source_bytes "$out-full-on"/generated*.cpp)
 full_off_cpp=$(source_bytes "$out-full-off"/generated*.cpp)
 echo "untrimmed generated*.cpp bytes: on=$full_on_cpp off=$full_off_cpp"

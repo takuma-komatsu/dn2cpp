@@ -194,10 +194,10 @@ formal_constraint_diff_axes() {
             packed) flags=(--reflection-metadata 'ReflectGenericMethodSubset.ConstraintOwner`1[ReflectGenericMethodSubset.ConstraintRoot]=packed' --reflection-metadata 'ReflectGenericMethodSubset.GenericMemberBase`1=packed' --reflection-metadata 'ReflectGenericMethodSubset.DeclaringMethodOwner`1=packed' --reflection-metadata 'ReflectGenericMethodSubset.DeclaringMethodOwner`1[System.Int32]=packed'); diet_flags=() ;;
             native) flags=(--reflection-metadata 'ReflectGenericMethodSubset.ConstraintOwner`1[ReflectGenericMethodSubset.ConstraintRoot]=native' --reflection-metadata 'ReflectGenericMethodSubset.GenericMemberBase`1=native' --reflection-metadata 'ReflectGenericMethodSubset.DeclaringMethodOwner`1=native' --reflection-metadata 'ReflectGenericMethodSubset.DeclaringMethodOwner`1[System.Int32]=native') ;;
             uncompressed) flags=(--no-metadata-compression) ;;
-            trimmed) flags=(--trim-reflection) ;;
+            trimmed) flags=(--reflection-trim-level conservative) ;;
             unshared) flags=(--no-shared-generics); build_flags=(-p:FormalConstraintsUnshared=true) ;;
         esac
-        [[ "$axis" == *trimmed ]] || flags+=(--no-trim-reflection)
+        [[ "$axis" == *trimmed ]] || flags+=(--reflection-trim-level none)
         reflection_build_once samples/dotnet/ReflectInvoke/FormalConstraintsOnly.csproj "$out/app" ${build_flags[@]+"${build_flags[@]}"}
         gate_capture_ok "$out/clr.raw" reflection_oracle "$out/app/FormalConstraintsOnly.dll"
         DN2CPP_STRICT_COMPLETION=1 invoke_cli "$out/app/FormalConstraintsOnly.dll" -r "$(locate_corelib)" \

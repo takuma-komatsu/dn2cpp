@@ -444,10 +444,56 @@ internal sealed partial class Compilation
     /// identity names, in first-named order: the metadata a trimmed reflection image keeps.</summary>
     private readonly List<ClassInfo> _reflectionMetadataOwners = new();
     private readonly HashSet<ClassInfo> _reflectionMetadataOwnersSeen = new();
+    // Keep identity discoveries in the ordinary owner set: attribute and field
+    // admission must not depend on the member-table policy.
+    private readonly HashSet<ClassInfo> _reflectionMemberMetadataOwners = new();
     internal IReadOnlyList<ClassInfo> ReflectionMetadataOwners => _reflectionMetadataOwners;
+    private readonly HashSet<string> _reflectionDefinitionMemberOwners = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _reflectionDefinitionConstraintOwners = new(StringComparer.Ordinal);
 
-    private void NoteReflectionMetadataOwner(ClassInfo cls)
+    internal bool KeepsRequestedDefinitionMembers(string key) => _reflectionDefinitionMemberOwners.Contains(key);
+    internal bool KeepsRequestedDefinitionConstraints(string key) => _reflectionDefinitionConstraintOwners.Contains(key);
+
+    // An open generic definition has its own rows, independent of the tables
+    // of its closed instantiations. Type formation only needs its constraints.
+    private void NoteReflectionDefinitionOwners(RResolved value, bool members)
     {
+        if (_reflectionTrimLevel != ReflectionTrimLevel.Aggressive)
+            return;
+        foreach (var e in value.Items)
+        {
+            if (e is not { Kind: REntityKind.Definition, Assembly: { } module, Inherited: false })
+                continue;
+            if (members)
+                NoteReflectionDefinitionMemberClosure(ReflectionDefinitionOwner(module, e.Definition, null));
+            else
+                _reflectionDefinitionConstraintOwners.Add(GenericDefinitionKey(module, e.Definition));
+        }
+    }
+
+    private void NoteReflectionDefinitionMemberClosure(ClassInfo cls)
+    {
+        // Non-DeclaredOnly queries inspect every base table, and interface
+        // queries can return a symbolic interface over another definition.
+        // Follow those exact ancestors, not the definitions' closed instances.
+        if (!_reflectionMetadataViews.Contains(cls))
+        {
+            _reflectionMemberMetadataOwners.Add(cls);
+            return;
+        }
+        if (!_reflectionDefinitionMemberOwners.Add(GenericDefinitionKey(cls.Module, cls.Handle)))
+            return;
+        var owner = CompleteReflectionDefinitionOwner(cls);
+        if (owner.BaseClass is { } parent)
+            NoteReflectionDefinitionMemberClosure(parent);
+        foreach (var itf in owner.Interfaces)
+            NoteReflectionDefinitionMemberClosure(itf);
+    }
+
+    private void NoteReflectionMetadataOwner(ClassInfo cls, bool identityOnly = false)
+    {
+        if (_reflectionTrimLevel == ReflectionTrimLevel.Aggressive && !identityOnly)
+            _reflectionMemberMetadataOwners.Add(cls);
         if (_reflectionMetadataOwnersSeen.Add(cls))
             _reflectionMetadataOwners.Add(cls);
     }
@@ -1007,10 +1053,15 @@ internal sealed partial class Compilation
             case ReflectionOpKind.Lookup:
             case ReflectionOpKind.Enumerate:
             case ReflectionOpKind.AttributeData:
+            case ReflectionOpKind.OwnerMetadata:
             {
                 var owner = Op(api.Target);
                 foreach (var cls in ClassesOf(owner))
-                    NoteReflectionMetadataOwner(cls);
+                    NoteReflectionMetadataOwner(cls, identityOnly: api.Kind == ReflectionOpKind.TypeIdentity);
+                if (api.Kind != ReflectionOpKind.TypeIdentity)
+                    NoteReflectionDefinitionOwners(owner, members: true);
+                else if (api.Op == ReflectionOp.GetGenericArguments)
+                    NoteReflectionDefinitionOwners(owner, members: false);
                 if (api.Kind is ReflectionOpKind.Lookup or ReflectionOpKind.Enumerate)
                     NoteListedSiteRows(app, site, owner);
                 if (api.Op == ReflectionOp.AssemblyGetTypes)
@@ -1040,7 +1091,8 @@ internal sealed partial class Compilation
                 }
                 if (api.Op is ReflectionOp.TypeGetType or ReflectionOp.AssemblyGetType)
                     FormNamedTypes(app, index, owner);
-                if (owner.Unknown is not null && api.Kind is ReflectionOpKind.Lookup or ReflectionOpKind.Enumerate)
+                if (owner.Unknown is not null && api.Kind is ReflectionOpKind.Lookup
+                    or ReflectionOpKind.Enumerate or ReflectionOpKind.OwnerMetadata)
                 {
                     // Unreached library methods lose their rows even without metadata trimming.
                     bool listsMethods = api.Op switch
@@ -1053,7 +1105,7 @@ internal sealed partial class Compilation
                             || (mask & (int)(MemberTypes.Method | MemberTypes.Constructor)) != 0,
                         _ => false,
                     };
-                    if (_trimReflection || !_hotUpdateBase && listsMethods)
+                    if (TrimsReflection || !_hotUpdateBase && listsMethods)
                         RecordReflectionDiagnostic(app, site, ReflectionDiagnosticKind.Metadata,
                             Subject(api) + " comes from " + owner.Unknown, null,
                             api.Name >= 0 ? StringsOf(Op(api.Name)) : null, null);
@@ -1063,7 +1115,11 @@ internal sealed partial class Compilation
             case ReflectionOpKind.Instantiate:
             {
                 if (api.Op == ReflectionOp.MakeGenericType)
-                    MakeGeneric(app, index, Op(api.Target), Op(api.Types), report: true);
+                {
+                    var definition = Op(api.Target);
+                    NoteReflectionDefinitionOwners(definition, members: false);
+                    MakeGeneric(app, index, definition, Op(api.Types), report: true);
+                }
                 else if (api.Op == ReflectionOp.MakeGenericMethod)
                     ApplyMakeGenericMethod(app, index, Op(api.Target), Op(api.Types));
                 return;
@@ -1089,8 +1145,12 @@ internal sealed partial class Compilation
                 return;
             }
             case ReflectionOpKind.AttributeInstances:
-                ApplyAttributeRead(app, site, Op(api.Target), construct: true);
+            {
+                var owner = Op(api.Target);
+                NoteReflectionDefinitionOwners(owner, members: true);
+                ApplyAttributeRead(app, site, owner, construct: true);
                 return;
+            }
         }
     }
 
@@ -5835,7 +5895,7 @@ internal sealed partial class Compilation
             var type = e.Kind == REntityKind.Type ? e.Type : null;
             if (type is not { Kind: TypeKind.Class, Class: { } cls })
                 continue;
-            NoteReflectionMetadataOwner(cls);
+            NoteReflectionMetadataOwner(cls, identityOnly: op == ReflectionOp.GetGenericArguments);
             switch (op)
             {
                 case ReflectionOp.GetGenericArguments:
@@ -6149,7 +6209,7 @@ internal sealed partial class Compilation
         ReflectionOp.FieldGet or ReflectionOp.FieldSet => "FieldInfo",
         ReflectionOp.CtorInvoke => "ConstructorInfo",
         ReflectionOp.DynamicInvoke => "delegate",
-        _ when api.Kind is ReflectionOpKind.Lookup or ReflectionOpKind.Enumerate => "the reflected value",
+        _ when api.Kind is ReflectionOpKind.Lookup or ReflectionOpKind.Enumerate or ReflectionOpKind.OwnerMetadata => "the reflected value",
         _ => "Type",
     };
 

@@ -4,7 +4,7 @@
 # The CLI's arg loop used to have no unknown-arg branch: once `input` was set, an
 # unrecognized flag simply fell through and was silently dropped, so the tool could
 # exit 0 having done something other than what it was asked. That is exactly how a
-# stale bundled toolchain handed `--trim-reflection` emitted UNTRIMMED output and
+# stale bundled toolchain handed an unknown reflection-policy flag emitted untrimmed output and
 # reported success. An unrecognized argument is now a hard error, and this gate is
 # what asserts it stays one.
 #
@@ -24,7 +24,7 @@
 #      regression guard that keeps the unknown-arg check from over-rejecting valid
 #      flags (a check that rejected everything would pass 2-4 while being useless).
 #   2. A bogus flag (`--bogus-flag`) -> nonzero exit, stderr naming the token.
-#   3. A near-miss typo (`--tirm-reflection`, the very class of mistake the ticket
+#   3. A near-miss typo (`--reflection-tirm-level`, the very class of mistake the ticket
 #      was filed over) -> nonzero exit, stderr naming the token.
 #   4. A second positional (`app.dll extra.dll`) -> nonzero exit, stderr naming it.
 #   5. `--no-default-ref DnZlib` on an otherwise valid run -> exit 0. The
@@ -150,7 +150,7 @@ PY
 echo "== 1/10 baseline: valid input + flags transpiles and exits 0 =="
 set +e
 invoke_cli "$APP" -r "$CORELIB" -o "$OUT" --jobs 1 \
-    --no-default-ref DnZlib --no-metadata-compression \
+    --no-default-ref DnZlib --no-metadata-compression --reflection-trim-level aggressive \
     --ildiet-arg --work-budget --ildiet-arg 1 >/dev/null 2>&1
 base_rc=$?
 set -e
@@ -170,10 +170,10 @@ echo "== 2/10 an unrecognized flag must fail loudly =="
 assert_rejected "bogus flag" "--bogus-flag" full "$APP" -r "$CORELIB" -o "$OUT" --bogus-flag
 
 # ── Assertion 3: a near-miss typo of a real flag is rejected, not dropped ───────
-# The concrete failure: `--tirm-reflection` (transposed) must NOT be silently
+# The concrete failure: `--reflection-tirm-level` (transposed) must NOT be silently
 # ignored and leave reflection metadata IN while the caller believes it was stripped.
 echo "== 3/10 a typo of a real flag must fail loudly, not be silently dropped =="
-assert_rejected "typo flag" "--tirm-reflection" full "$APP" -r "$CORELIB" -o "$OUT" --tirm-reflection
+assert_rejected "typo flag" "--reflection-tirm-level" full "$APP" -r "$CORELIB" -o "$OUT" --reflection-tirm-level
 
 # ── Assertion 4: a second positional is a hard error ───────────────────────────
 # `extra.dll` need not exist: the arg loop rejects the extra positional before any
@@ -205,6 +205,7 @@ precise_surface=$(_gate_surface_lines "$OUT")
 
 echo "== 8/10 console CLI accepts explicit sequential and parallel worker counts =="
 assert_accepted "console jobs 1, metadata opt-out and precise FP" console "$APP" -r "$CORELIB" -o "$OUT" --jobs 1 --no-metadata-compression --fp-mode precise \
+    --reflection-trim-level conservative --reflection-trim-level none \
     --ildiet-arg --work-budget --ildiet-arg 1
 assert_native_metadata console
 assert_ildiet_budget
@@ -228,9 +229,12 @@ assert_rejected "console jobs non-numeric" "many" console "$APP" -r "$CORELIB" -
 
 echo "OK: both baseline worker-count runs verified --no-metadata-compression"
 
-echo "== Both frontends reject invalid reflection roots =="
+echo "== Both frontends reject invalid reflection levels and roots =="
 reflection_refusal="$OUT/rejected-reflection-root"
 for frontend in full console; do
+    assert_rejected "$frontend reflection trim level missing" '--reflection-trim-level expects' "$frontend" "$APP" --reflection-trim-level
+    assert_rejected "$frontend unknown reflection trim level" "'moderate'" "$frontend" "$APP" --reflection-trim-level moderate
+    assert_rejected "$frontend numeric reflection trim level" "'1'" "$frontend" "$APP" --reflection-trim-level 1
     assert_rejected "$frontend misspelled reflection root option" '--refelction-root' "$frontend" "$APP" -r "$CORELIB" \
         -o "$reflection_refusal" --refelction-root Sample.Program
     assert_rejected "$frontend reflection root missing value" '--reflection-root expects a type name' "$frontend" "$APP" -r "$CORELIB" \

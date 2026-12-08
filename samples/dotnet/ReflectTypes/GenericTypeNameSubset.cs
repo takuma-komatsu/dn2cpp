@@ -5,7 +5,7 @@ using System.Collections.Generic;
 // A closed generic's CLR NAME surface. Type.Name, ToString(), FullName and
 // AssemblyQualifiedName are composed at run time from the type-info's genericDef +
 // genericArgs; the emitted ti->name stays the dn2cpp-mangled instantiation, because
-// --trim-reflection's refusal tells the user to pass exactly it to --reflection-root
+// reflection trimming's refusal tells the user to pass exactly it to --reflection-root
 // (gates/expected/trim-reflection-trimmed.txt pins the pair).
 //
 // The section's real subject is therefore twofold, and only the first half is about

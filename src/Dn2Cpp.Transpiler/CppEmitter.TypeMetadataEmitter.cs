@@ -3597,7 +3597,7 @@ internal sealed partial class CppEmitter
             // the emission whose initializer is byte-identical.
             var slotSyms = new Dictionary<ClassInfo, string>();
             var targetSyms = new Dictionary<ClassInfo, string>();
-            // A receiver whose member rows --trim-reflection strips states which class slot
+            // A receiver whose member rows reflection trimming strips states which class slot
             // implements each slot of a kept interface, which is what reflection-bound
             // delegates over it compare (Dn2CppItfImplSlots); a stripped interface has no
             // rows to bind.
@@ -3778,7 +3778,7 @@ internal sealed partial class CppEmitter
         // decode), so alias members — two names, one value, deduped out of enummembers_ —
         // keep their own rows like real .NET.
         //
-        // --trim-reflection keeps these rows for every enum emitted: they are an enum's
+        // reflection trimming keeps these rows for every enum emitted: they are an enum's
         // whole member surface, and an enum first noted by a reflected member row is noted
         // after the keep set is final, where stripping would answer an empty GetFields.
         private (string Expr, int Count) RenderEnumFieldTable(ClassInfo en)
@@ -4845,7 +4845,7 @@ internal sealed partial class CppEmitter
             var ctors = cls.Methods
                 .Where(m => (IsRuntimeConstructor(m) || IsRuntimeInitializer(m)) && seenCtor.Add(m.CppName))
                 .ToList();
-            // --trim-reflection strips the METHOD and PROPERTY tables but keeps the
+            // reflection trimming strips the METHOD and PROPERTY tables but keeps the
             // CONSTRUCTOR table: constructors are the one member family a reachable
             // cross-assembly caller resolves against a type chosen at RUN time (GodotSharp's
             // RuntimeTypeConversionHelper calls Type.GetConstructor on a type it picks out
@@ -5141,7 +5141,7 @@ internal sealed partial class CppEmitter
             // the delegate carve-out in Compilation's override reach).
             if (cls.IsDelegate)
                 flagBits.Add("DN2CPP_TF_DELEGATE");
-            // --trim-reflection removed this type's field/method/property tables. The bit is
+            // reflection trimming removed this type's field/method/property tables. The bit is
             // what keeps the strip HONEST: a stripped type and a genuinely member-less one
             // are indistinguishable from the tables alone (nullptr, 0), so without it
             // GetMethods() would answer an empty array instead of throwing. Constructors are

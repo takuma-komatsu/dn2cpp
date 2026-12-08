@@ -59,10 +59,10 @@ pointer_array_diff_axes() {
             packed) flags=(--reflection-metadata 'ReflectInvokeValidationSubset.PointerArrayTarget=packed') ;;
             native) flags=(--reflection-metadata 'ReflectInvokeValidationSubset.PointerArrayTarget=native') ;;
             uncompressed) flags=(--no-metadata-compression) ;;
-            trimmed) flags=(--trim-reflection) ;;
+            trimmed) flags=(--reflection-trim-level conservative) ;;
             unshared) flags=(--no-shared-generics) ;;
         esac
-        [[ "$axis" == *trimmed ]] || flags+=(--no-trim-reflection)
+        [[ "$axis" == *trimmed ]] || flags+=(--reflection-trim-level none)
         reflection_build_once samples/dotnet/ReflectInvoke/PointerArrayTypesOnly.csproj "$out/app"
         gate_capture_ok "$out/clr.raw" reflection_oracle "$out/app/PointerArrayTypesOnly.dll"
         DN2CPP_STRICT_COMPLETION=1 invoke_cli "$out/app/PointerArrayTypesOnly.dll" -r "$(locate_corelib)" \

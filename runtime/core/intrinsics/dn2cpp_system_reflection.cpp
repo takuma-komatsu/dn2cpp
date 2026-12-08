@@ -2146,7 +2146,7 @@ static void dn2cpp_reflection_check_binder(Dn2CppObject* binder)
 // so matching that behavior means ignoring the argument. The unified lookups accept it
 // for arity fidelity and discard it.
 
-// A type whose field/method/property metadata --trim-reflection removed (see
+// A type whose field/method/property metadata reflection trimming removed (see
 // DN2CPP_TF_METADATA_STRIPPED). Reading it must FAIL loudly: from the tables alone a
 // stripped type is indistinguishable from a genuinely member-less one — both read
 // (nullptr, 0) — so the alternative is GetMethods() returning an empty array, a silent
@@ -2154,7 +2154,7 @@ static void dn2cpp_reflection_check_binder(Dn2CppObject* binder)
 // both remedies. Every base-chain walker calls this AT EVERY LEVEL: a kept class over a
 // stripped base is how inherited members would silently go missing.
 //
-// Constructors are deliberately outside this rule — --trim-reflection keeps the ctor
+// Constructors are deliberately outside this rule — reflection trimming keeps the ctor
 // tables, because Type.GetConstructor over a type chosen at RUN time is a live
 // cross-assembly path (GodotSharp's RuntimeTypeConversionHelper) no static keep-set can
 // see. So dn2cpp_collect_ctors / _type_get_constructor_full / the two Activator entry
@@ -2166,10 +2166,9 @@ static void dn2cpp_require_metadata(const Dn2CppTypeInfo* ti)
     const char* name = ti->name != nullptr ? ti->name : "<unnamed type>";
     char buf[512];
     std::snprintf(buf, sizeof(buf),
-        "Reflection over the members of '%s' is not available: this image was transpiled "
-        "with --trim-reflection, which removes the field, method and property metadata of "
-        "every type the program was not seen to reflect over. Keep this one with "
-        "'--reflection-root %s', or transpile with --no-trim-reflection. "
+        "Reflection over the members of '%s' is not available: reflection trimming removed "
+        "this type's member metadata. Keep this type with '--reflection-root %s', "
+        "or transpile with --reflection-trim-level none. "
         "(GetConstructor and Activator.CreateInstance still work on this type.)",
         name, name);
     dn2cpp_throw_platform_not_supported(buf);
@@ -3262,7 +3261,7 @@ static Dn2CppMetadataHandle<Dn2CppMethodInfo> dn2cpp_resolve_method_candidates(D
 // rows: its members are lowered inline at every call site, so no transpiled body
 // exists for a row to point at and its ti_ reads (nullptr, 0). From the tables alone
 // that is indistinguishable from a type that really has no methods — the same hole
-// --trim-reflection has. Most of it cannot be closed at all: no image dn2cpp emits
+// reflection trimming has. Most of it cannot be closed at all: no image dn2cpp emits
 // carries the dozens of methods real .NET reports on Unsafe/Int32/Math/String, so
 // GetMethods() over an intrinsic type stays a known divergence.
 //
@@ -4429,7 +4428,9 @@ static void dn2cpp_validate_closed_type_arguments(const Dn2CppTypeInfo* definiti
     const auto* metadata = definition->reflection().genericMetadata;
     if (metadata == nullptr)
         return;
-    dn2cpp_require_metadata(definition);
+    // A known type formation can keep its constraints without keeping member rows.
+    if (!metadata->parameterMetadataAvailable)
+        dn2cpp_require_metadata(definition);
     dn2cpp_validate_generic_arguments(metadata->parameters, arguments, arguments, {});
 }
 
@@ -8765,7 +8766,7 @@ static Dn2CppMetadataHandle<Dn2CppMethodInfo> dn2cpp_reflbind_method(const Dn2Cp
 }
 
 // Whether the member tables dn2cpp_reflbind_method reads for `receiver` are all
-// present: --trim-reflection stripped none of its levels or their interfaces.
+// present: reflection trimming stripped none of its levels or their interfaces.
 static bool dn2cpp_reflbind_receiver_described(const Dn2CppTypeInfo* receiver)
 {
     for (const Dn2CppTypeInfo* ti = receiver; ti != nullptr; ti = ti->base)
@@ -8969,7 +8970,7 @@ bool dn2cpp_reflbind_row_key(const Dn2CppReflBind* bind,
 // slot, which reads no metadata, and bindings whose slots map to the receiver's
 // class slots compare those. Generic virtual rows compare the bodies their
 // dispatchers select, which the dispatchers' cases state. Other pairs compare the
-// rows they bind; where --trim-reflection stripped a table that comparison reads,
+// rows they bind; where reflection trimming stripped a table that comparison reads,
 // they are distinct, since equality must answer.
 bool dn2cpp_reflbind_same_method(const Dn2CppReflBind* a, const Dn2CppReflBind* b)
 {

@@ -815,7 +815,6 @@ static partial class StrippingLevelValidation
         optionsType.GetProperty("Input")!.SetValue(options, Path.Combine(directory, "MediumApp.dll"));
         optionsType.GetProperty("UseILDiet")!.SetValue(options, false);
         optionsType.GetProperty("SharedGenerics")!.SetValue(options, false);
-        optionsType.GetProperty("TrimReflection")!.SetValue(options, true);
         string descriptor = Path.Combine(directory, "link.xml");
         if (!File.Exists(descriptor)) descriptor = Path.Combine(directory, "preservation.xml");
         optionsType.GetProperty("LinkXmlFiles")!.SetValue(options, new[] { descriptor });

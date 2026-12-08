@@ -476,7 +476,7 @@ constexpr Dn2CppTypeInfo dn2cpp_ti_with_formatspec(
 // for reading `varianceMask`. A covariant single-parameter def carries both this and
 // DN2CPP_TF_COVARIANT.
 #define DN2CPP_TF_VARIANT 0x1000
-// --trim-reflection removed this type's field, method and property tables. The bit
+// reflection trimming removed this type's field, method and property tables. The bit
 // is what makes the strip honest: from the tables alone a stripped type and a
 // genuinely member-less one are indistinguishable, so a reflection read would
 // otherwise answer an EMPTY member list. Every member-metadata entry point tests it
@@ -1723,7 +1723,7 @@ bool dn2cpp_reflbind_row_key(const Dn2CppReflBind* bind,
     const Dn2CppTypeInfo*& owner, int32_t& token, int32_t& genericArgCount,
     const Dn2CppTypeInfo* const*& genericArgs);
 // The class vtable slot implementing each slot of interface `itf` on `type`, -1 where
-// none does. Emitted for the receivers --trim-reflection strips of their member rows
+// none does. Emitted for the receivers reflection trimming strips of their member rows
 // when the image binds delegates through reflection, so identity can relate a binding
 // through an interface slot to one through a class slot without those rows. A boxed
 // value has no vtable, but its type's slots number its methods all the same. Only a
@@ -1846,7 +1846,7 @@ Dn2CppString* dn2cpp_type_name(const Dn2CppTypeInfo* ti);
 // nested type) except for arrays and closed generics. Arrays compose their element
 // display and rank; closed generics compose Def`N[...] from their
 // genericDef + genericArgs: the emitted ti->name is the dn2cpp-mangled
-// instantiation and is a contract elsewhere (--trim-reflection's --reflection-root
+// instantiation and is a contract elsewhere (reflection trimming's --reflection-root
 // remedy), so it is never changed. FullName qualifies each argument with its
 // assembly display name; ToString does not — that is the whole difference. A generic
 // DEFINITION is the mirror case: ToString appends its parameter names (List`1[T]),

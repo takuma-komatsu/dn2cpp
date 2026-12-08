@@ -126,6 +126,11 @@ public static class TranspileDriver
             Console.Error.WriteLine("error: StrippingLevel must be High, Medium or Low");
             return 1;
         }
+        if (options.ReflectionTrimLevel is { } reflectionTrimLevel && !reflectionTrimLevel.IsValid())
+        {
+            Console.Error.WriteLine("error: ReflectionTrimLevel must be None, Conservative or Aggressive");
+            return 1;
+        }
         if (options.FloatingPointMode != FloatingPointMode.Strict && options.FloatingPointMode != FloatingPointMode.Precise)
         {
             Console.Error.WriteLine("error: FloatingPointMode must be Strict or Precise");
@@ -155,12 +160,12 @@ public static class TranspileDriver
         options = options with { Backend = backend };
         // A hot-update base build needs every method and field row: the interpreter binds a
         // patch's imports by walking the base image's registry into those tables, so
-        // trimming them leaves a patch unable to bind. The two flags are mutually
-        // exclusive, said out loud so a build script asking for both learns which it got.
-        if (options.TrimReflection == true && options.HotupdateBase)
+        // trimming them leaves a patch unable to bind. Warn on an explicit request
+        // for trimming when the hot-update policy overrides it.
+        if (options.HotupdateBase && options.ReflectionTrimLevel is ReflectionTrimLevel.Conservative or ReflectionTrimLevel.Aggressive)
         {
             Console.Error.WriteLine(
-                "[dn2cpp] --trim-reflection is ignored under --hotupdate-base: the patch "
+                "[dn2cpp] --reflection-trim-level is ignored under --hotupdate-base: the patch "
                 + "interpreter binds a patch's imports through the base image's method and "
                 + "field tables.");
         }

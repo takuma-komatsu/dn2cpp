@@ -34,13 +34,13 @@ ordinary_fixture_diff_gate() {
         while [ "$#" -gt 0 ]; do
             name="$1"; shift
             if [ "$name" = --no-ildiet ] || [ "$name" = --no-metadata-compression ] \
-                    || [ "$name" = --no-shared-generics ] || [ "$name" = --no-trim-reflection ]; then
+                    || [ "$name" = --no-shared-generics ]; then
                 refs+=("$name")
                 continue
             fi
-            if [ "$name" = --reflection-metadata ]; then
+            if [ "$name" = --reflection-metadata ] || [ "$name" = --reflection-trim-level ]; then
                 [ "$#" -gt 0 ] && [ -n "$1" ] \
-                    || { echo "error: $name requires a selector" >&2; return 1; }
+                    || { echo "error: $name requires a value" >&2; return 1; }
                 refs+=("$name" "$1")
                 shift
                 continue

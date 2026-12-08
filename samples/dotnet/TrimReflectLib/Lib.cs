@@ -2,7 +2,7 @@ using System;
 
 namespace TrimReflectLib
 {
-    // The library half of the --trim-reflection bucket. Every type here stands in for a
+    // The library half of the reflection trimming bucket. Every type here stands in for a
     // FRAMEWORK type as the trim sees one: outside the app module, reached only through the
     // `object`-returning factories below. That the app never NAMES them is what makes them
     // strippable — the app module is kept whole, and a typeof / `is` / cast would keep a
@@ -160,6 +160,18 @@ namespace TrimReflectLib
     {
         public string Kind() => "generic-kind";
     }
+
+    public class LibProfileBase
+    {
+        public string FixedName() => "fixed";
+    }
+
+    public class LibProfileGenericBase<T> : LibProfileBase
+    {
+        public T Echo(T value) => value;
+    }
+
+    public sealed class LibProfileDerived<T> : LibProfileGenericBase<T> { }
 
     public class LibGvmPlain : LibGvmShape { }
 

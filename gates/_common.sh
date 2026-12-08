@@ -2897,7 +2897,6 @@ _corelib_gate_core() {
     while [ "$#" -gt 0 ]; do
         name="$1"; shift
         if [ "$name" = --no-ildiet ] || [ "$name" = --no-metadata-compression ] \
-                || [ "$name" = --trim-reflection ] || [ "$name" = --no-trim-reflection ] \
                 || [ "$name" = --no-shared-generics ] || [ "$name" = --auto-ref ] \
                 || [ "$name" = --obfuscate ]; then
             refs+=("$name")
@@ -2912,6 +2911,14 @@ _corelib_gate_core() {
             shift
             continue
         fi
+        if [ "$name" = --reflection-trim-level ]; then
+            case "$#" in
+                0) echo "error: $name requires a reflection trim level" >&2; return 1 ;;
+            esac
+            refs+=("$name" "$1")
+            shift
+            continue
+        fi
         if [ "$name" = --reflection-metadata ]; then
             [ "$#" -gt 0 ] && [ -n "$1" ] \
                 || { echo "error: $name requires a type layout selector" >&2; return 1; }
@@ -2919,7 +2926,7 @@ _corelib_gate_core() {
             shift
             continue
         fi
-        if [ "$name" = --cut ] || [ "$name" = --direct-pinvoke ]; then
+        if [ "$name" = --cut ] || [ "$name" = --direct-pinvoke ] || [ "$name" = --reflection-root ]; then
             [ "$#" -gt 0 ] && [ -n "$1" ] \
                 || { echo "error: $name requires a selector" >&2; return 1; }
             refs+=("$name" "$1")

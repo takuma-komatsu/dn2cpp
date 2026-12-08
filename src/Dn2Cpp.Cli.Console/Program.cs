@@ -28,7 +28,7 @@ bool sharedGenerics = true;
 bool obfuscate = false;
 bool shadowStack = false;
 FloatingPointMode floatingPointMode = FloatingPointMode.Strict;
-bool? trimReflection = null;
+ReflectionTrimLevel? reflectionTrimLevel = null;
 bool compressMetadata = true;
 int maxDegreeOfParallelism = 0;
 var references = new List<string>();
@@ -170,9 +170,21 @@ for (int i = 0; i < args.Length; i++)
         }
         linkFeatures.Add(feature);
     }
-    else if (args[i] is "--trim-reflection" or "--no-trim-reflection")
+    else if (args[i] == "--reflection-trim-level")
     {
-        trimReflection = args[i] == "--trim-reflection";
+        string value = i + 1 < args.Length ? args[++i] : "";
+        reflectionTrimLevel = value.ToLowerInvariant() switch
+        {
+            "none" => ReflectionTrimLevel.None,
+            "conservative" => ReflectionTrimLevel.Conservative,
+            "aggressive" => ReflectionTrimLevel.Aggressive,
+            _ => null,
+        };
+        if (reflectionTrimLevel is null)
+        {
+            Console.Error.WriteLine($"error: --reflection-trim-level expects none, conservative or aggressive, got '{value}'");
+            return 1;
+        }
     }
     else if (args[i] == "--reflection-root")
     {
@@ -227,7 +239,7 @@ for (int i = 0; i < args.Length; i++)
 
 if (string.IsNullOrEmpty(input))
 {
-    Console.Error.WriteLine("Usage: dn2cpp-console <assembly.dll> [-o <output-dir>] [-r <ref.dll>] [--no-default-ref <DnZlib|DnBrotli|DnZstd|DnHttp>] [--auto-ref] [--stripping-level <high|medium|low>] [--no-ildiet] [--ildiet-output <dir>] [--ildiet-skip-assembly <name>] [--ildiet-arg <argument>] [--link-xml <file>] [--project-root <dir>] [--link-feature <com|sre|remoting>] [--jobs <n>] [--fp-mode <strict|precise>] [--no-shared-generics] [--obfuscate] [--shadow-stack] [--trim-reflection|--no-trim-reflection] [--reflection-root <Type.Full.Name>] [--no-metadata-compression] [--reflection-metadata <type>=native|packed] [--measure] [--verbose]");
+    Console.Error.WriteLine("Usage: dn2cpp-console <assembly.dll> [-o <output-dir>] [-r <ref.dll>] [--no-default-ref <DnZlib|DnBrotli|DnZstd|DnHttp>] [--auto-ref] [--stripping-level <high|medium|low>] [--no-ildiet] [--ildiet-output <dir>] [--ildiet-skip-assembly <name>] [--ildiet-arg <argument>] [--link-xml <file>] [--project-root <dir>] [--link-feature <com|sre|remoting>] [--jobs <n>] [--fp-mode <strict|precise>] [--no-shared-generics] [--obfuscate] [--shadow-stack] [--reflection-trim-level <none|conservative|aggressive>] [--reflection-root <Type.Full.Name>] [--no-metadata-compression] [--reflection-metadata <type>=native|packed] [--measure] [--verbose]");
     return 1;
 }
 
@@ -247,7 +259,7 @@ return TranspileDriver.RunConsole(new TranspileOptions
     FloatingPointMode = floatingPointMode,
     UseILDiet = useILDiet,
     StrippingLevel = strippingLevel,
-    TrimReflection = trimReflection,
+    ReflectionTrimLevel = reflectionTrimLevel,
     ReflectionRoots = reflectionRoots,
     ILDietOutput = ildietOutput,
     ILDietSkipAssemblies = ildietSkipAssemblies,
