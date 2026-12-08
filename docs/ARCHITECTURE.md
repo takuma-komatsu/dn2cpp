@@ -75,10 +75,11 @@ a previous selection. Non-MSVC compilers retain their existing options.
 
 `TranspileOptions.StrippingLevel` selects the retention policy independently of
 `UseILDiet`. **High and Medium** select the same member-level body reachability
-in ILDiet and in the transpiler. High (the CLI default) additionally trims
-unneeded reflection member tables; Medium does not. `--trim-reflection` and
-`--no-trim-reflection` override this choice; the last explicit flag wins.
-Hot-update bases and patch conversion keep the full required surface.
+in ILDiet and in the transpiler. The separate reflection member-table policy
+defaults to Aggressive for High, Conservative for Medium, and None for Low.
+`--reflection-trim-level <none|conservative|aggressive>` overrides only that
+policy; the last explicit value wins. Hot-update bases and patch conversion
+keep the full required surface.
 
 **Low** roots all declared types in the primary non-framework input and
 retains every declared member of a statically used non-framework type. The
@@ -368,15 +369,23 @@ prefix, as .NET does, and `GetMember` keeps only the member kinds its
 `MemberTypes` operand names. An accessor read without `nonPublic`, such as
 `GetSetMethod()` or `GetAccessors(false)`, selects only public accessors. Lookups
 and enumerations keep the rows they list, generic method definitions included,
-however their result is consumed, and they, attribute-data reads and type
-identity select metadata and record their owner for the `--trim-reflection`
-keep-set. `InvokeMember` keeps the rows it selects and records each owner for
-that keep-set, since its runtime binder searches the owner's metadata; an empty
+however their result is consumed. The keep-set always includes the owners of
+recognized member lookups, enumerations and attribute reads. It also includes
+explicit roots, delegate binding requirements, runtime generic templates used
+by the program, and the kept owners' bases and interfaces. Conservative adds
+application types, broadly referenced types, and owners seen only in type
+identity queries; Aggressive leaves those out unless another rule keeps them.
+Already-retained open definitions can still expose member rows. Known open
+member queries also retain their definition's ancestry; known type formation
+retains the constraints it needs, not the whole member table.
+`InvokeMember` records each owner because its runtime binder searches their
+metadata; an empty
 or `[DISPID=0]` name selects the owner's `[DefaultMember]` name, or `ToString`
 when none is declared. A property or event found on a base of the reflected
 type associates none of its private accessors, as `RuntimeType` does. A resolved constant
-`Type.GetType` or `Assembly.GetType` name emits the type's identity and
-metadata, never its bodies or initializer, and a closed generic name forms as
+`Type.GetType` or `Assembly.GetType` name emits the type's identity, never its
+bodies or initializer. The reflection trim level controls its member tables;
+a closed generic name forms as
 `MakeGenericType` does. A nested generic argument name served by a runtime
 template closes to its exact identity only after its constraints are proved.
 A qualified name searches its assembly by simple name

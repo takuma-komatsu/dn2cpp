@@ -333,7 +333,7 @@ public partial class ExportProbe : Node
     // Both calls below return the engine's `Error` — int-width in C++, `: long`
     // in C# because the bindings generator widens every core enum. wasm32 checks
     // the indirect call's signature, so the width has to be the engine's. Only
-    // bools are printed: an enum name lookup throws under --trim-reflection.
+    // bools are printed: an enum name lookup throws under reflection trimming.
     private void ProbeInterop()
     {
         var arr = new Godot.Collections.Array();

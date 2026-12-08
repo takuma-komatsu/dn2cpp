@@ -26,7 +26,7 @@ godot_dotnet_transpile() {
     dotnet build "$GODOT_DOTNET_SAMPLE_DIR/DotnetSample.csproj" -c ExportRelease --nologo -v q
     local app="$GODOT_DOTNET_SAMPLE_DIR/.godot/mono/temp/bin/ExportRelease/DotnetSample.dll"
     [ -f "$app" ] || { echo "error: not built: $app" >&2; return 1; }
-    echo "-- Transpiling (--dotnet-module --trim-reflection --trim-godot-classes, real GodotSharp + pinned CoreLib)"
+    echo "-- Transpiling (--dotnet-module --reflection-trim-level conservative --trim-godot-classes, real GodotSharp + pinned CoreLib)"
     build_proj src/Dn2Cpp.Cli/Dn2Cpp.Cli.csproj
     local corelib; corelib=$(resolve_pinned_corelib)
     rm -rf "$out"
@@ -34,7 +34,7 @@ godot_dotnet_transpile() {
     local diet_args=(--auto-ref)
     if [ "$LEGACY_TRIM" = 1 ]; then diet_args+=(--no-ildiet); fi
     invoke_cli "$app" "${diet_args[@]}" --dotnet-module -r "$corelib" -r "$GODOT_DOTNET_GODOTSHARP" \
-        --trim-reflection --trim-godot-classes \
+        --reflection-trim-level conservative --trim-godot-classes \
         --project-root "$GODOT_DOTNET_SAMPLE_DIR" --godot-class-root Godot.Sprite3D \
         --godot-class-root Godot.LightmapperRD -o "$out" | tee "$out/transpile.log"
     local released registered redirected
@@ -81,7 +81,7 @@ godot_dotnet_transpile() {
             keep_args=(--link-xml "$PWD/gates/fixtures/godot-trim-link.xml")
         fi
         invoke_cli "$app" "${diet_args[@]}" --dotnet-module -r "$corelib" -r "$GODOT_DOTNET_GODOTSHARP" \
-            --trim-reflection --trim-godot-classes --project-root "$GODOT_DOTNET_SAMPLE_DIR" \
+            --reflection-trim-level conservative --trim-godot-classes --project-root "$GODOT_DOTNET_SAMPLE_DIR" \
             --godot-class-root Godot.Sprite3D --godot-class-root Godot.LightmapperRD \
             "${keep_args[@]}" -o "$keep_out" >"$keep_out/transpile.log"
         grep -q '^// Godot.WeakRef::\.ctor$' "$keep_out"/generated*.cpp \

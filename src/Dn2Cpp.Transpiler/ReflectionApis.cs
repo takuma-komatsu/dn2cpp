@@ -35,6 +35,8 @@ internal enum ReflectionOpKind : byte
     /// <summary>Carries a reflection value from an operand to the result unchanged; it
     /// has no effect of its own.</summary>
     Transfer,
+    /// <summary>Queries an owner's member tables without asking for new rows or bodies.</summary>
+    OwnerMetadata,
 }
 
 internal enum ReflectionOp : byte
@@ -53,7 +55,7 @@ internal enum ReflectionOp : byte
     CreateDelegate, CreateDelegateNamed, DynamicInvoke, DelegateMethod,
     GetCustomAttributes, IsDefined, GetCustomAttributesData,
     RunClassConstructor, TypeInfoView, SequenceElement, TypeHandle, GetUninitializedObject,
-    MarshalPtrToStructure, TypeDescriptorGetConverter,
+    MarshalPtrToStructure, TypeDescriptorGetConverter, GetMemberWithSameMetadataDefinitionAs,
 }
 
 /// <summary>Which accessor an <see cref="ReflectionOp.Accessor"/> call selects.</summary>
@@ -177,7 +179,7 @@ internal static class ReflectionApis
     internal static bool IsCandidateName(string name) => name is
         "GetType" or "GetTypeFromHandle" or "GetMethodFromHandle" or "GetFieldFromHandle"
         or "GetMethod" or "GetConstructor" or "GetProperty" or "GetField" or "GetEvent" or "GetMember"
-        or "GetNestedType" or "GetInterface" or "get_TypeInitializer"
+        or "GetNestedType" or "GetInterface" or "get_TypeInitializer" or "GetMemberWithSameMetadataDefinitionAs"
         or "GetMethods" or "GetConstructors" or "GetProperties" or "GetFields" or "GetEvents" or "GetMembers"
         or "GetNestedTypes" or "GetInterfaces" or "GetDefaultMembers"
         or "GetTypes" or "GetExportedTypes" or "get_ExportedTypes" or "get_DefinedTypes"
@@ -292,6 +294,10 @@ internal static class ReflectionApis
             case "GetMember":
                 return Lookup(ReflectionOp.GetMember, L, ps, plain, Slots(LookupSlot.Name, LookupSlot.MemberTypes,
                     LookupSlot.Flags), LookupSlot.Name, DefaultLookup);
+            case "GetMemberWithSameMetadataDefinitionAs":
+                // The native lookup searches existing rows by token/assembly, not name.
+                return Shape(OnReceiver(ReflectionOp.GetMemberWithSameMetadataDefinitionAs, ReflectionOpKind.OwnerMetadata),
+                    plain && Sig(ps, "System.Reflection.MemberInfo"));
             case "GetInterface":
                 return Lookup(ReflectionOp.GetInterface, L, ps, plain, Slots(LookupSlot.Name, LookupSlot.Bool),
                     LookupSlot.Name, 0);

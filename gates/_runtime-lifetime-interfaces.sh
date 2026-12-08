@@ -49,22 +49,22 @@ runtime_lifetime_diff_routes() {
         case "$route" in
             array-clone-constrained-unshared) flags=(--no-shared-generics); app_route=array-clone-constrained ;;
             array-clone-md-unshared) flags=(--no-shared-generics); app_route=array-clone-md ;;
-            array-clone-trimmed) flags=(--trim-reflection); app_route=array-clone-all ;;
+            array-clone-trimmed) flags=(--reflection-trim-level conservative); app_route=array-clone-all ;;
             array-clone-unshared) flags=(--no-shared-generics); app_route=array-clone-all ;;
-            trimmed) flags=(--trim-reflection) ;;
+            trimmed) flags=(--reflection-trim-level conservative) ;;
             unshared) flags=(--no-shared-generics) ;;
-            safe-trimmed) flags=(--trim-reflection); app_route=safeall ;;
+            safe-trimmed) flags=(--reflection-trim-level conservative); app_route=safeall ;;
             safe-unshared) flags=(--no-shared-generics); app_route=safeall ;;
-            clone-trimmed) flags=(--trim-reflection); app_route=clone-all ;;
+            clone-trimmed) flags=(--reflection-trim-level conservative); app_route=clone-all ;;
             clone-unshared) flags=(--no-shared-generics); app_route=clone-all ;;
-            clone-class-trimmed) flags=(--trim-reflection); app_route=clone-class-all ;;
+            clone-class-trimmed) flags=(--reflection-trim-level conservative); app_route=clone-class-all ;;
             clone-class-unshared) flags=(--no-shared-generics); app_route=clone-class-all ;;
-            clone-class-reflected-trimmed) flags=(--trim-reflection); app_route=clone-class-reflected-generic ;;
+            clone-class-reflected-trimmed) flags=(--reflection-trim-level conservative); app_route=clone-class-reflected-generic ;;
             clone-class-reflected-unshared) flags=(--no-shared-generics); app_route=clone-class-reflected-type ;;
-            clone-class-field-trimmed) flags=(--trim-reflection); app_route=clone-class-reflected-field ;;
+            clone-class-field-trimmed) flags=(--reflection-trim-level conservative); app_route=clone-class-reflected-field ;;
             clone-class-field-unshared) flags=(--no-shared-generics); app_route=clone-class-reflected-field ;;
         esac
-        [[ "$route" == *trimmed ]] || flags+=(--no-trim-reflection)
+        [[ "$route" == *trimmed ]] || flags+=(--reflection-trim-level none)
         reflection_build_once samples/dotnet/ReflectInvoke/RuntimeLifetimeInterfacesOnly.csproj "$out/app" -p:LifetimeInterfaceRoute="$app_route"
         case "$app_route" in
             clone-class-reflected-field|array-clone-*) ;;

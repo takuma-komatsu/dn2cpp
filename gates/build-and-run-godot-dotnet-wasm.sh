@@ -50,14 +50,14 @@
 #      processes because Initialize latches `initialized` before it validates, so the second
 #      call in a process can only ever answer "Already initialized."
 #
-# The transpile passes --trim-reflection, which is what makes section 4 reachable at all.
+# The transpile passes --reflection-trim-level aggressive, which is what makes section 4 reachable at all.
 # Untrimmed, the drop-in's __wasm_apply_data_relocs (one i32.store per pointer in static
 # data, emitted as a SINGLE function) was 9,031,961 bytes — over V8's hard 7,654,321-byte
 # per-function ceiling — so no browser and no V8 could instantiate it, and this section
 # could only be a gate_partial. Trimming the reflection member tables (the pointer-dense
 # 75% of that function) brings it to ~4.9 MB, and the ceiling check below is now a hard
-# assertion the load + entry runs behind. --trim-reflection is exactly what the Godot Web
-# exporter passes, so this gate builds the same drop-in the export ships.
+# assertion the load + entry runs behind. This exercises the policy inherited
+# by a High Godot Web export, or selected explicitly in its export preset.
 #
 # Needs the artifacts of gates/setup-godot-dotnet.sh (found at that script's
 # default root; DN2CPP_GODOT_DOTNET_ROOT overrides) plus the Emscripten
@@ -98,12 +98,12 @@ dotnet build "$GODOT_DOTNET_SAMPLE_DIR/DotnetSample.csproj" -c ExportRelease --n
 APP="$GODOT_DOTNET_SAMPLE_DIR/.godot/mono/temp/bin/ExportRelease/DotnetSample.dll"
 [ -f "$APP" ] || { echo "error: not built: $APP" >&2; exit 1; }
 
-echo "== 2/7 Transpiling (--dotnet-module --trim-reflection, real GodotSharp + pinned CoreLib) =="
+echo "== 2/7 Transpiling (--dotnet-module --reflection-trim-level aggressive, real GodotSharp + pinned CoreLib) =="
 build_proj src/Dn2Cpp.Cli/Dn2Cpp.Cli.csproj
 CORELIB=$(resolve_pinned_corelib)
 rm -rf "$OUT"
 invoke_cli "$APP" --dotnet-module -r "$CORELIB" -r "$GODOT_DOTNET_GODOTSHARP" \
-    --auto-ref --trim-reflection --direct-pinvoke '*' -o "$OUT"
+    --auto-ref --reflection-trim-level aggressive --direct-pinvoke '*' -o "$OUT"
 
 # That premise, as a tripwire — and it sits above the cache check so it is asserted
 # on a warm hit too. Manifest-resource blobs are carried only when an emitted body
@@ -180,19 +180,19 @@ fi
 echo "size OK: $bytes bytes (ceiling $MAX_ARTIFACT_BYTES)"
 
 # The V8 per-function ceiling, now a HARD assertion rather than the gate_partial it was
-# before --trim-reflection. __wasm_apply_data_relocs — the PIC data-relocation applier
+# before --reflection-trim-level aggressive. __wasm_apply_data_relocs — the PIC data-relocation applier
 # wasm-ld emits as ONE function with a store per pointer in static data — was 9,031,961
 # bytes untrimmed, over the ceiling, so no V8 could instantiate the module and the load +
 # entry below could not run. dn2cpp's reflection metadata was the pointer-dense 75% of it;
-# --trim-reflection drops it and the function falls to ~4.9 MB. A regression that stopped
-# the exporter passing the flag, or the transpiler honouring it, would put this function
-# back over the ceiling and fail here — the one observable that sees it (every exit code
+# Aggressive trimming drops it and the function falls to ~4.9 MB. Failing to
+# apply that policy would put this function back over the ceiling and fail
+# here — the one observable that sees it (every exit code
 # upstream stays green on an untrimmed build).
 read -r maxfn maxfn_name < <(node gates/_wasm_symbols.js maxfunc "$SO")
 if [ "$maxfn" -ge "$V8_MAX_FUNCTION_SIZE" ]; then
     echo "FAIL: the drop-in's largest function is $maxfn bytes ($maxfn_name), at or over V8's" >&2
     echo "      hard per-function ceiling of $V8_MAX_FUNCTION_SIZE — no browser or node V8 will" >&2
-    echo "      instantiate it. Expected --trim-reflection (passed in section 2) to shrink" >&2
+    echo "      instantiate it. Expected --reflection-trim-level aggressive (passed in section 2) to shrink" >&2
     echo "      __wasm_apply_data_relocs by dropping the reflection member tables; a transpiler" >&2
     echo "      predating the flag ignores it silently and exits 0." >&2
     exit 1
@@ -222,7 +222,7 @@ echo "-- Run B: the self-reported size (fresh process — 'initialized' latches)
 # (dm_wasm_host.cpp) — and that cctor call is then a null indirect call. Completing a full
 # init here would mean the host emulating the subset of the ~180 godotsharp_* engine
 # functions those static constructors call, correctly typed (a wrong signature is a wasm trap too) —
-# a real engine-stub layer, orthogonal to --trim-reflection and out of this gate's scope.
+# a real engine-stub layer, orthogonal to --reflection-trim-level aggressive and out of this gate's scope.
 #
 # So assert the progress this engineless host CAN observe, and DECLARE the engine-dependent
 # tail via gate_expected_partial (_common.sh) — a permanent hole, covered for real elsewhere,

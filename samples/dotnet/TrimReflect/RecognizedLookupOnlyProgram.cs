@@ -7,10 +7,15 @@ namespace TrimReflectLookup;
 
 internal static class Program
 {
-    private static void Main()
+    private static void Main(string[] args)
     {
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
+        if (args.Length != 0)
+        {
+            ProbeReflectionProfile(args[0]);
+            return;
+        }
         Console.WriteLine("recognized lookup prefix");
         if (Environment.GetEnvironmentVariable("DN2CPP_BEFORE_RECOGNIZED_LOOKUP") == "1")
             return;
@@ -50,6 +55,51 @@ internal static class Program
         }
         Console.WriteLine("unknown method lookup end");
     }
+
+    private static void ProbeReflectionProfile(string name)
+    {
+        // Naming a type and calling one of its methods need no reflection member table.
+        Console.WriteLine("profile typeof=" + typeof(IdentityOnly).FullName);
+        Console.WriteLine("profile direct=" + new IdentityOnly().Marker());
+        Type target = Type.GetType(name, throwOnError: true)!;
+        Console.WriteLine("profile type=" + target.FullName);
+        Console.WriteLine("profile ctor=" + (target.GetConstructor(Type.EmptyTypes) is not null));
+        try
+        {
+            Console.WriteLine("profile method=" + target.GetMethod("Marker")?.Name);
+        }
+        catch (PlatformNotSupportedException e)
+        {
+            Console.WriteLine("profile refused: " + e.Message);
+        }
+
+        // A known MakeGenericType needs the open constraints. The metadata
+        // lookup names a different definition, so it cannot root Box.
+        Console.WriteLine("profile box=" + new LibBox<int>(42).Get());
+        Type box = typeof(LibBox<int>).GetGenericTypeDefinition();
+        Console.WriteLine("profile reclose=" + (box.MakeGenericType(typeof(int)) == typeof(LibBox<int>)));
+        try
+        {
+            _ = box.MakeGenericType(typeof(int), typeof(int));
+            Console.WriteLine("profile invalid arity accepted");
+        }
+        catch (ArgumentException)
+        {
+            Console.WriteLine("profile invalid arity rejected");
+        }
+        var derived = new LibProfileDerived<int>();
+        Console.WriteLine("profile inherited direct=" + derived.Echo(42) + "/" + derived.FixedName());
+        Type openDerived = typeof(LibProfileDerived<int>).GetGenericTypeDefinition();
+        Console.WriteLine("profile inherited generic=" + openDerived.GetMethod("Echo")?.Name);
+        Console.WriteLine("profile inherited fixed=" + openDerived.GetMethod("FixedName")?.Name);
+    }
+}
+
+internal sealed class IdentityOnly
+{
+    public IdentityOnly() { }
+
+    public int Marker() => 42;
 }
 
 internal sealed class GadgetHolder

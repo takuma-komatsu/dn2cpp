@@ -69,9 +69,9 @@
 //     makes this transport trust that PEM file instead of the embedded bundle —
 //     for a corporate MITM proxy's root, or for a test that must trust a
 //     self-signed certificate. It replaces the anchor set; it does not weaken
-//     verification. An env var is the right lever here, and the --trim-reflection
+//     verification. An env var is the right lever here, and the reflection trimming
 //     flag-not-env rule does not reach it: that rule exists because
-//     --trim-reflection changes the C++ a successful transpile EMITS, and the
+//     reflection trimming changes the C++ a successful transpile EMITS, and the
 //     self-host fixpoint requires that nothing in the environment can do that.
 //     This changes no transpile at all — it is read by the built program, at
 //     request time, exactly like DN2CPP_GC_INCREMENTAL.
@@ -181,7 +181,7 @@ namespace
 
 // The two queue bounds — one knob per direction, same spelling. Environment-driven
 // is sound here
-// (unlike --trim-reflection): nothing this reads can perturb a transpile's emitted
+// (unlike reflection trimming): nothing this reads can perturb a transpile's emitted
 // text, and a gate needs to drive the parked path in a second rather than a minute.
 size_t WaterMarkFromEnv(const char* name, size_t fallback)
 {
@@ -1256,7 +1256,7 @@ void dn2cpp_http2_call_free(Dn2CppHttp2Call* c)
 // The one shape that must never appear here is a benign stub — a failure with
 // error()==null, or headers-ready with an empty body. Either makes "this platform
 // has no HTTP" indistinguishable from "the server said nothing", the same
-// silent-wrong-answer failure the --trim-reflection metadata bit exists to
+// silent-wrong-answer failure the reflection trimming metadata bit exists to
 // prevent. The string below is the whole value of this arm.
 //
 // This is a carve-out, not a to-do. A real Web transport would be fetch()/XHR

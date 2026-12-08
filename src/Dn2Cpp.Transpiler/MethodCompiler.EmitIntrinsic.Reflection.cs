@@ -2778,7 +2778,7 @@ internal sealed partial class MethodCompiler
             //      — the minted MethodBase could describe a method that never executed;
             //   2. the string carries no signature — overloads are ambiguous, and any
             //      pick is a plausible wrong answer;
-            //   3. under --trim-reflection the method tables are stripped, and the
+            //   3. under reflection trimming the method tables are stripped, and the
             //      honesty rule there (a stripped type must throw, not answer empty)
             //      would turn every trace-formatting logger into a thrower.
             // On the CLR this never returns null, so callers do not check — which is why

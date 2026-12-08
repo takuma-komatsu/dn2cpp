@@ -7,7 +7,7 @@
 # A stripped type without an initializer still answers RunClassConstructor, and
 # System.Enum's runtime handle refuses it when the image compiles no Enum initializer.
 # Keep original IL metadata while comparing the native reflection policies.
-# ILDiet with --trim-reflection is covered by build-and-run-preserve-control.sh.
+# ILDiet with Conservative reflection trimming is covered by build-and-run-preserve-control.sh.
 # A recognized lookup keeps its owner's metadata without a root; an unrecognized lookup
 # warns when metadata or unreached method rows can strip; a root keeps rows, not bodies.
 # A constant Type.GetType or Assembly.GetType name emits its type without bodies.
@@ -174,10 +174,10 @@ assert_named_delegate_lines() {
 
 if [ "$DN2CPP_TRIM_REFLECTION_FULL" = 1 ]; then
 # ── Arm 1: explicit opt-out — live diff against real .NET ──────────────────────────────
-echo "== Arm 1/4: --no-trim-reflection, exact diff vs real .NET =="
+echo "== Arm 1/4: --reflection-trim-level none, exact diff vs real .NET =="
 OUT=artifacts/trimreflect
-invoke_cli "$APP" --no-ildiet -r "$CORELIB" -r "$LIBDLL" --link-xml "$TEMPLATE_KEEP" --no-trim-reflection -o "$OUT"
-if gate_cache_check "$OUT" "trim-reflection-plain|no-ildiet|--no-trim-reflection|$CORELIB$(_gate_ctx_extras)" \
+invoke_cli "$APP" --no-ildiet -r "$CORELIB" -r "$LIBDLL" --link-xml "$TEMPLATE_KEEP" --reflection-trim-level none -o "$OUT"
+if gate_cache_check "$OUT" "trim-reflection-plain|no-ildiet|--reflection-trim-level none|$CORELIB$(_gate_ctx_extras)" \
         "$APP" "$LIBDLL" "${APP%.dll}.runtimeconfig.json" "${APP%.dll}.deps.json" "$TEMPLATE_KEEP"; then
     gate_cache_hit_msg
 else
@@ -222,10 +222,10 @@ fi
 
 fi
 
-# ── Arm 2: --trim-reflection — live diff ─────────────────────────────────────────
-echo "== Trimmed aggregate: --trim-reflection with native metadata, live diff vs real .NET =="
+# ── Arm 2: --reflection-trim-level conservative — live diff ─────────────────────────────────────────
+echo "== Trimmed aggregate: --reflection-trim-level conservative with native metadata, live diff vs real .NET =="
 OUT=artifacts/trimreflect-trim
-invoke_cli "$APP" --no-ildiet -r "$CORELIB" -r "$LIBDLL" --link-xml "$TEMPLATE_KEEP" --trim-reflection \
+invoke_cli "$APP" --no-ildiet -r "$CORELIB" -r "$LIBDLL" --link-xml "$TEMPLATE_KEEP" --reflection-trim-level conservative \
     --reflection-metadata "$LIBNAME.LibWidget=native" -o "$OUT"
 if gate_cache_check "$OUT" "trim-reflection-trim|no-ildiet|--reflection-metadata=$LIBNAME.LibWidget=native|$CORELIB$(_gate_ctx_extras)" \
         "$APP" "$LIBDLL" "${APP%.dll}.runtimeconfig.json" "${APP%.dll}.deps.json" "$TEMPLATE_KEEP"; then
@@ -268,10 +268,10 @@ else
 fi
 
 if [ "$DN2CPP_TRIM_REFLECTION_FULL" = 1 ]; then
-# ── Arm 3: --trim-reflection with two roots — live diff ──────────────────────────
+# ── Arm 3: --reflection-trim-level conservative with two roots — live diff ──────────────────────────
 echo "== Arm 3/4: --reflection-root (exact + arity-stripped def name), live diff vs real .NET =="
 OUT=artifacts/trimreflect-rooted
-invoke_cli "$APP" --no-ildiet -r "$CORELIB" -r "$LIBDLL" --link-xml "$TEMPLATE_KEEP" --trim-reflection \
+invoke_cli "$APP" --no-ildiet -r "$CORELIB" -r "$LIBDLL" --link-xml "$TEMPLATE_KEEP" --reflection-trim-level conservative \
     --reflection-root "$LIBNAME.LibWidget" --reflection-root "$LIBNAME.LibBox" -o "$OUT"
 if gate_cache_check "$OUT" "trim-reflection-rooted|no-ildiet|$CORELIB$(_gate_ctx_extras)" \
         "$APP" "$LIBDLL" "${APP%.dll}.runtimeconfig.json" "${APP%.dll}.deps.json" "$TEMPLATE_KEEP"; then
@@ -318,7 +318,7 @@ echo "== Arm 4/4: --reflection-root naming no loaded type must FAIL the transpil
 OUT=artifacts/trimreflect-typo
 rm -rf "$OUT"
 set +e
-typo_err=$(invoke_cli "$APP" --no-ildiet -r "$CORELIB" -r "$LIBDLL" --trim-reflection \
+typo_err=$(invoke_cli "$APP" --no-ildiet -r "$CORELIB" -r "$LIBDLL" --reflection-trim-level conservative \
     --reflection-root "$LIBNAME.NoSuchType" -o "$OUT" 2>&1)
 typo_code=$?
 set -e
@@ -341,7 +341,7 @@ if [ "$DN2CPP_TRIM_REFLECTION_FULL" = 1 ]; then
 echo "== ILDiet accepts generic roots and rejects missing roots before emission =="
 for root in "$LIBNAME.LibBox" "$LIBNAME.LibBox_Int32"; do
     OUT="artifacts/trimreflect-ildiet-$root"
-    invoke_cli "$APP" -r "$CORELIB" -r "$LIBDLL" --trim-reflection \
+    invoke_cli "$APP" -r "$CORELIB" -r "$LIBDLL" --reflection-trim-level conservative \
         --reflection-root "$root" -o "$OUT"
     [ -f "$(ildiet_generation "$OUT/ildiet")/$LIBNAME.dll" ] && [ -f "$OUT/generated.h" ] \
         || { echo "FAIL: ILDiet root $root did not reach C++ emission" >&2; exit 1; }
@@ -385,9 +385,9 @@ for mode in $strip_modes; do
     OUT="artifacts/trimreflect-stripped-members-$mode"
     # The preset's explicit switch wins even when the level is specified after it.
     case "$mode" in
-        plain) strip_flags=(--trim-reflection --no-trim-reflection --stripping-level high) ;;
+        plain) strip_flags=(--reflection-trim-level conservative --reflection-trim-level none --stripping-level high) ;;
         trimmed) strip_flags=(--reflection-metadata "$LIBNAME.LibWidget=native") ;;
-        rooted) strip_flags=(--no-trim-reflection --trim-reflection --stripping-level medium --reflection-root "$LIBNAME.LibWidget" --reflection-root "$LIBNAME.LibBox") ;;
+        rooted) strip_flags=(--reflection-trim-level none --reflection-trim-level aggressive --stripping-level medium --reflection-root "$LIBNAME.LibWidget" --reflection-root "$LIBNAME.LibBox") ;;
     esac
     invoke_cli "$strip_app" --no-ildiet -r "$CORELIB" -r "$LIBDLL" ${strip_flags[@]+"${strip_flags[@]}"} -o "$OUT"
     if [ "$mode" = rooted ]; then
@@ -452,7 +452,7 @@ lookup_clr="$OUT/check-lookup_clr-18.stdout"
 gate_capture_ok "${lookup_clr%.stdout}" run_bounded dotnet "$lookup_app"
 # The unrecognized site's owner is a factory result: no root or trim policy makes it
 # known, so method lookup warns in every arm; field lookup warns only under trim.
-lookup_row=$(printf '%s\t' Metadata RecognizedLookupOnly 'TrimReflectLookup.Program::Main()')
+lookup_row=$(printf '%s\t' Metadata RecognizedLookupOnly 'TrimReflectLookup.Program::Main(System.String[])')
 lookup_tail=$(printf '\t%s\t%s\t%s' 'System.Type.GetField(String)' \
     'the reflected value comes from the result of TrimReflectLib.Factory::Make' '--reflection-root TYPE')
 lookup_method_tail=$(printf '\t%s\t%s\t%s' 'System.Type.GetMethod(String)' \
@@ -462,11 +462,12 @@ lookup_modes=trimmed
 [ "$DN2CPP_TRIM_REFLECTION_FULL" != 1 ] || lookup_modes="plain trimmed rooted"
 for mode in $lookup_modes; do
     OUT="artifacts/trimreflect-recognized-lookup-$mode"
-    # With no explicit trim override, Medium keeps rows and default High trims them.
+    # This driver exercises the default High profile plus explicit overrides.
     lookup_flags=()
     case "$mode" in
-        plain) lookup_flags=(--stripping-level medium) ;;
-        rooted) lookup_flags=(--trim-reflection --reflection-root "$LIBNAME.LibWidget") ;;
+        plain) lookup_flags=(--stripping-level medium --reflection-trim-level none) ;;
+        rooted) lookup_flags=(--reflection-trim-level aggressive --reflection-root "$LIBNAME.LibWidget" \
+            --reflection-root TrimReflectLookup.IdentityOnly) ;;
     esac
     lookup_err=$(invoke_cli "$lookup_app" --no-ildiet -r "$CORELIB" -r "$LIBDLL" \
         ${lookup_flags[@]+"${lookup_flags[@]}"} -o "$OUT" 2>&1 >/dev/null) \
@@ -519,18 +520,44 @@ for mode in $lookup_modes; do
     gate_output prefix "$lookup_native" "$lookup_method_before.stdout" --before '== unknown method lookup ==' --policy crlf
     gate_output witness "$lookup_native" --count any --policy crlf 'known missing method=True' \
         'unknown method lookup end'
-    lookup_rows=$(strip_cr_win "$(cat "$OUT/reflection-unrecognized.tsv")")
-    if [ "$mode" = plain ]; then
-        [ "$(wc -l <<< "$lookup_rows" | tr -d ' ')" = 1 ] \
-            && [[ "$lookup_rows" == "$lookup_row"IL_*"$lookup_method_tail" ]] \
-            || { echo "FAIL: the plain method lookup diagnostic differs: $lookup_rows" >&2; exit 1; }
+    profile_type=TrimReflectLookup.IdentityOnly
+    gate_capture_ok "$OUT/lookup-profile" run_bounded "$OUT/RecognizedLookupOnly$EXE_EXT" \
+        "$profile_type, RecognizedLookupOnly"
+    profile_output="$OUT/lookup-profile.stdout"
+    gate_output witness "$profile_output" --count 1 --policy crlf \
+        "profile typeof=$profile_type" 'profile direct=42' "profile type=$profile_type" 'profile ctor=True' \
+        'profile box=42' 'profile reclose=True' 'profile invalid arity rejected' \
+        'profile inherited direct=42/fixed' 'profile inherited generic=Echo' 'profile inherited fixed=FixedName'
+    if [ "$mode" = trimmed ]; then
+        grep -Eq "^const Dn2CppTypeInfo gendef_TrimReflectLib_LibBox_1 = .*DN2CPP_TF_METADATA_STRIPPED" "$OUT"/generated*.cpp \
+            || { echo "FAIL: type formation kept the open Box member tables" >&2; exit 1; }
+        grep -Fq "profile refused: Reflection over the members of '$profile_type'" "$profile_output" \
+            && grep -Fq -- "--reflection-root $profile_type" "$profile_output" \
+            && grep -Fq -- '--reflection-trim-level none' "$profile_output" \
+            || { echo "FAIL: default Aggressive kept identity-only members or offered the wrong remedy" >&2; exit 1; }
     else
-        [ "$(wc -l <<< "$lookup_rows" | tr -d ' ')" = 2 ] \
-            && [[ "$lookup_rows" == "$lookup_row"IL_*"$lookup_tail"$'\n'"$lookup_row"IL_*"$lookup_method_tail" ]] \
-            || { echo "FAIL: the unrecognized lookup rows differ: $mode/$lookup_rows" >&2; exit 1; }
+        gate_output witness "$profile_output" --count 1 --policy crlf 'profile method=Marker'
     fi
+
+    lookup_records="$OUT/lookup-diagnostics.records"
+    gate_output view "$OUT/reflection-unrecognized.tsv" "$lookup_records" --policy crlf
+    gate_python - "$lookup_records" "$mode" "$lookup_row" "$lookup_tail" "$lookup_method_tail" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+path, mode, owner, field, method = sys.argv[1:]
+prefix = owner.encode("utf-8")
+rows = [row for row in Path(path).read_bytes().split(b"\n") if row.startswith(prefix)]
+tails = (method,) if mode == "plain" else (field, method)
+if len(rows) != len(tails) or any(
+    re.fullmatch(re.escape(prefix) + rb"IL_[0-9a-f]+" + re.escape(tail.encode("utf-8")), row) is None
+    for row, tail in zip(rows, tails)
+):
+    raise SystemExit(f"FAIL: the unrecognized lookup rows differ: {mode}/{rows!r}")
+PY
     grep -Fxq -- "  fix: --reflection-root TYPE" <<< "$lookup_err" \
-        && grep -Eq '^dn2cpp: warning: reflection target not recognized: RecognizedLookupOnly TrimReflectLookup\.Program::Main\(\) IL_[0-9a-f]{4} System\.Type\.GetMethod\(String\): ' <<< "$lookup_err" \
+        && grep -Eq '^dn2cpp: warning: reflection target not recognized: RecognizedLookupOnly TrimReflectLookup\.Program::Main\(System\.String\[\]\) IL_[0-9a-f]{4} System\.Type\.GetMethod\(String\): ' <<< "$lookup_err" \
         || { echo "FAIL: the unrecognized method warning does not name its root remedy: $mode" >&2; exit 1; }
     if [ "$mode" = plain ]; then
         DN2CPP_BEFORE_UNKNOWN_METHOD_LOOKUP=1 gate_capture_ok "$OUT/lookup-method-clr-before" run_bounded dotnet "$lookup_app"
@@ -538,7 +565,7 @@ for mode in $lookup_modes; do
         gate_output witness "$lookup_native" 'runtime method=False' --count any --policy crlf
         continue
     fi
-    grep -Eq '^dn2cpp: warning: reflection target not recognized: RecognizedLookupOnly TrimReflectLookup\.Program::Main\(\) IL_[0-9a-f]{4} System\.Type\.GetField\(String\): ' <<< "$lookup_err" \
+    grep -Eq '^dn2cpp: warning: reflection target not recognized: RecognizedLookupOnly TrimReflectLookup\.Program::Main\(System\.String\[\]\) IL_[0-9a-f]{4} System\.Type\.GetField\(String\): ' <<< "$lookup_err" \
         || { echo "FAIL: the trimmed field warning is missing: $mode" >&2; exit 1; }
     if [ "$mode" = trimmed ]; then
         grep -Eq "^const Dn2CppTypeInfo ti_TrimReflectLib_LibWidget = .*DN2CPP_TF_METADATA_STRIPPED" "$OUT"/generated*.cpp \

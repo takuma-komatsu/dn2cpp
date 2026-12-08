@@ -16,7 +16,7 @@ architecture. `docs/ARCHITECTURE.md` §4-B is the authority on intrinsics;
 The transpiler is target-agnostic and stays that way. It consumes IL and emits
 C++; nothing in `src/` branches on a host OS, and nothing may — the self-host
 fixpoint (`gates/selfhost-emit.sh`) requires a successful transpile's output to be
-a function of its inputs alone, which is also why `--trim-reflection` is a flag and
+a function of its inputs alone, which is also why `--reflection-trim-level` is an option and
 never an environment variable. A port therefore adds **no transpiler code** in the
 normal case. The two exceptions are about which *managed* code the target's CoreLib
 contains, not about the target itself, and both live in

@@ -1036,7 +1036,7 @@ internal sealed partial class CppEmitter
             o.Header.AppendLine($"{MethodCompiler.Signature(m, inlineCycles.Contains(m.CppName))};");
         o.Header.AppendLine();
 
-        // The reflection keep-set (--trim-reflection), materialized HERE and not earlier:
+        // The reflection keep-set (reflection trimming), materialized HERE and not earlier:
         // ComputeEmitted's delegate-invoker pass above still appends to ReferencedTypes,
         // which is one of the seeds. A no-op when trimming is disabled.
         _c.ComputeReflectionKeepSet();
@@ -6219,7 +6219,7 @@ internal sealed partial class CppEmitter
     }
 
     /// <summary>Emits <c>dn2cpp_itf_impl_slots</c>: when the image binds delegates through
-    /// reflection and <c>--trim-reflection</c> is on, the class slots of Object's virtual
+    /// reflection and <c>reflection trimming</c> is on, the class slots of Object's virtual
     /// members once, then one row per recorded interface of a stripped receiver
     /// (<see cref="_itfImplSlotRows"/>), identical slot arrays shared, and always the
     /// symbols, so the runtime links.</summary>

@@ -179,7 +179,7 @@ godot_fork_template_check "$FORK_ROOT/web_template_debug.zip" "Debug Web export 
 # The shared terms (pins, editor, the load-bearing GodotTools content hash) are
 # godot_fork_ctx -- see gates/_godot_fork.sh for why `tools=` must be a CONTENT
 # hash and nothing else in this key covers the exporter (this gate's
-# --trim-reflection rebuild produced a DLL of byte-identical SIZE, 200192 -- a
+# reflection trimming rebuild produced a DLL of byte-identical SIZE, 200192 -- a
 # size test would have looked right through it).
 # OUT holds the export, never a transpile output surface, so its surface term in
 # the key is the `no-generated` marker — but only once OUT EXISTS. Create it here
@@ -199,7 +199,7 @@ godot_fork_template_check "$FORK_ROOT/web_template_debug.zip" "Debug Web export 
 # refreshes that binary.
 mkdir -p "$OUT"
 if gate_cache_check "$OUT" \
-    "godot-editor-export-web|project-readytorun=true|trim-reflection=default-on|trim-godot-classes=default-on|shared-generics=default-on|wasm-optimization=2,1,2|$(godot_fork_ctx)|tmpl=$(file_sig "$FORK_ROOT/web_template.zip")|tmpl_debug=$(file_sig "$FORK_ROOT/web_template_debug.zip")|emcc=$(file_text "$FORK_ROOT/web_emcc.txt")|emcc_debug=$(file_text "$FORK_ROOT/web_emcc_debug.txt")|emsdk=$(file_text "$FORK_GODOTSHARP/Dn2Cpp/emsdk/.emsdk-stamp")" \
+    "godot-editor-export-web|project-readytorun=true|reflection-trim-level=high-aggressive|trim-godot-classes=default-on|shared-generics=default-on|wasm-optimization=2,1,2|$(godot_fork_ctx)|tmpl=$(file_sig "$FORK_ROOT/web_template.zip")|tmpl_debug=$(file_sig "$FORK_ROOT/web_template_debug.zip")|emcc=$(file_text "$FORK_ROOT/web_emcc.txt")|emcc_debug=$(file_text "$FORK_ROOT/web_emcc_debug.txt")|emsdk=$(file_text "$FORK_GODOTSHARP/Dn2Cpp/emsdk/.emsdk-stamp")" \
     "$SELFHOST_BIN" \
     dist/package-toolchain.sh \
     "$SAMPLE" \
@@ -497,7 +497,7 @@ grep -q "\"gdextensionLibs\":\[\"$PROJECT_NAME.so\"\]" "$WEBDIR/index.html" || {
 # thing that can see it is the size of the function the trim exists to shrink:
 # __wasm_apply_data_relocs, one i32.store per pointer in static data, emitted by
 # wasm-ld as a SINGLE function. Untrimmed it was 9,031,961 bytes against a ceiling
-# of 7,654,321; with --trim-reflection (and --trim-godot-classes beside it)
+# of 7,654,321; with reflection trimming (and --trim-godot-classes beside it)
 # it is ~0.77 MB.
 #
 # Section 7 would eventually catch it in the browser, but only for as long as a

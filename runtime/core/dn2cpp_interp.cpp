@@ -613,7 +613,7 @@ Dn2CppObject* intrinsic_string_concat_array(Dn2CppString* arr)
 // dn2cpp_interp_dgcall derives it at invoke time: an instance patch method's
 // argCount includes `this`, so it is the delegate's Invoke parameter count plus
 // one. The evidence is the delegate type's own method table, which
-// --trim-reflection never strips (AGENTS.md).
+// reflection trimming never strips (AGENTS.md).
 //
 // A table that cannot answer is NOT evidence of a static method: an absent or
 // nameless Invoke row DEGRADES — the null rides into the interpreted body, whose

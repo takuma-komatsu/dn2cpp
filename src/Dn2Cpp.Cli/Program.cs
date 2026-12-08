@@ -38,7 +38,7 @@ var references = new List<string>();
 var noDefaultRefs = new List<string>();
 var noAdoptAsync = new List<string>();
 var cutMethods = new List<string>();
-bool? trimReflection = null;
+ReflectionTrimLevel? reflectionTrimLevel = null;
 bool compressMetadata = true;
 var reflectionRoots = new List<string>();
 var reflectionMetadataFormats = new List<string>();
@@ -353,9 +353,21 @@ for (int i = 0; i < args.Length; i++)
         // error — a typo silently becoming a no-op cut is a footgun.
         cutMethods.Add(args[++i]);
     }
-    else if (args[i] is "--trim-reflection" or "--no-trim-reflection")
+    else if (args[i] == "--reflection-trim-level")
     {
-        trimReflection = args[i] == "--trim-reflection";
+        string value = i + 1 < args.Length ? args[++i] : "";
+        reflectionTrimLevel = value.ToLowerInvariant() switch
+        {
+            "none" => ReflectionTrimLevel.None,
+            "conservative" => ReflectionTrimLevel.Conservative,
+            "aggressive" => ReflectionTrimLevel.Aggressive,
+            _ => null,
+        };
+        if (reflectionTrimLevel is null)
+        {
+            Console.Error.WriteLine($"error: --reflection-trim-level expects none, conservative or aggressive, got '{value}'");
+            return 1;
+        }
     }
     else if (args[i] == "--no-metadata-compression")
     {
@@ -372,7 +384,7 @@ for (int i = 0; i < args.Length; i++)
             Console.Error.WriteLine("error: --reflection-root expects a type name");
             return 1;
         }
-        // Keep one type's reflection metadata under --trim-reflection (repeatable). Named by
+        // Keep one type's reflection member tables (repeatable). Named by
         // its full name ("MyGame.Save.Record"), or — for a generic — by its arity-stripped
         // definition name ("System.Collections.Generic.List"), which covers every
         // instantiation at once. A root matching no loaded type is a hard error: a typo
@@ -587,7 +599,7 @@ if (generateBindings)
 
 if (string.IsNullOrEmpty(input))
 {
-    Console.Error.WriteLine("Usage: dn2cpp <assembly.dll> [-o <output-dir>] [-r <ref.dll>] [--no-default-ref <DnZlib|DnBrotli|DnZstd|DnHttp>] [--direct-pinvoke <module[!entrypoint]|*>] [--auto-ref] [--stripping-level <high|medium|low>] [--no-ildiet] [--ildiet-output <dir>] [--ildiet-skip-assembly <name>] [--ildiet-arg <argument>] [--link-xml <file>] [--project-root <dir>] [--link-feature <com|sre|remoting>] [--jobs <n>] [--fp-mode <strict|precise>] [--no-shared-generics] [--obfuscate] [--shadow-stack] [--no-metadata-compression] [--reflection-metadata <type>=native|packed] [--trim-reflection|--no-trim-reflection] [--reflection-root <Type.Full.Name>] [--no-manifest-resources <Assembly>] [--manifest-resource-root <manifest.name>] [--trim-godot-classes] [--godot-class-root <Godot.Full.Name>] [--max-heap-mb <n>] [--verbose] [--dump-isa-surface <file>] [--gdextension [--godot-api <extension_api.json>]] [--dotnet-module] [--hotupdate-base] [--emit-patch <patch.dll> --base-abi <base-abi.json> [--patch-version <n>] [--patch-stackcode]] [--generate-bindings <extension_api.json>] [--check-wasm-imports <side.wasm> <main.wasm> [<main.js>] [--peer-module <peer.wasm>]...] [--set-wasm-initial-memory <main.wasm> <MiB>] [--print-runtime-dir]");
+    Console.Error.WriteLine("Usage: dn2cpp <assembly.dll> [-o <output-dir>] [-r <ref.dll>] [--no-default-ref <DnZlib|DnBrotli|DnZstd|DnHttp>] [--direct-pinvoke <module[!entrypoint]|*>] [--auto-ref] [--stripping-level <high|medium|low>] [--no-ildiet] [--ildiet-output <dir>] [--ildiet-skip-assembly <name>] [--ildiet-arg <argument>] [--link-xml <file>] [--project-root <dir>] [--link-feature <com|sre|remoting>] [--jobs <n>] [--fp-mode <strict|precise>] [--no-shared-generics] [--obfuscate] [--shadow-stack] [--no-metadata-compression] [--reflection-metadata <type>=native|packed] [--reflection-trim-level <none|conservative|aggressive>] [--reflection-root <Type.Full.Name>] [--no-manifest-resources <Assembly>] [--manifest-resource-root <manifest.name>] [--trim-godot-classes] [--godot-class-root <Godot.Full.Name>] [--max-heap-mb <n>] [--verbose] [--dump-isa-surface <file>] [--gdextension [--godot-api <extension_api.json>]] [--dotnet-module] [--hotupdate-base] [--emit-patch <patch.dll> --base-abi <base-abi.json> [--patch-version <n>] [--patch-stackcode]] [--generate-bindings <extension_api.json>] [--check-wasm-imports <side.wasm> <main.wasm> [<main.js>] [--peer-module <peer.wasm>]...] [--set-wasm-initial-memory <main.wasm> <MiB>] [--print-runtime-dir]");
     return 1;
 }
 
@@ -620,8 +632,8 @@ if (godotClassRoots.Count != 0 && (!dotnetModule || (!useILDiet && !trimGodotCla
     return 1;
 }
 // A hot-update base build must keep every wrapper patch code could bind against
-// — the same whole-surface contract that disables --trim-reflection there.
-// Warn + disable rather than hard error, mirroring that flag's handling.
+// — the same whole-surface contract that disables reflection trimming there.
+// Warn and disable rather than rejecting the base build.
 if (trimGodotClasses && hotupdateBase)
 {
     Console.Error.WriteLine(
@@ -674,7 +686,7 @@ return TranspileDriver.Run(new TranspileOptions
     HotupdateRefs = hotupdateRefs,
     NoAdoptAsync = noAdoptAsync,
     CutMethods = cutMethods,
-    TrimReflection = trimReflection,
+    ReflectionTrimLevel = reflectionTrimLevel,
     CompressMetadata = compressMetadata,
     ReflectionRoots = reflectionRoots,
     ReflectionMetadataFormats = reflectionMetadataFormats,

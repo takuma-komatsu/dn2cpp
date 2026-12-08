@@ -113,16 +113,21 @@ def emitted_files(output):
     return {path.name: path.read_bytes() for path in output.glob("generated*") if path.is_file()}
 
 
+def is_metadata_stripped(text, owner):
+    match = re.search(r"^const Dn2CppTypeInfo ti_" + owner + r" = ([^\n]+);$", text, re.MULTILINE)
+    assert match, "missing concrete type info: " + owner
+    return "DN2CPP_TF_METADATA_STRIPPED" in match.group(1)
+
+
 for mode in modes:
     defaults = None
+    high_bodies = None
     for level in levels:
         output = directory / ("emission-" + level + "-" + mode)
         arguments = [original / "MediumApp.dll", "-r", original / "MediumLib.dll", "-r",
                      original / "System.Private.CoreLib.dll", "--link-xml", original / "link.xml",
-                     "--reflection-root", "MediumFixture.MetadataOnly", "--trim-reflection",
+                     "--reflection-root", "MediumFixture.MetadataOnly",
                      "--no-metadata-compression", "--no-shared-generics", "-o", output]
-        if level in ("default", "high"):
-            arguments.remove("--trim-reflection")
         if mode == "raw":
             arguments.append("--no-ildiet")
         if level != "default":
@@ -155,8 +160,18 @@ for mode in modes:
             defaults = files
         if level == "high":
             assert files == defaults, "explicit High changed generated C++"
+            high_bodies = sorted(re.findall(r"^// [^\n]+::[^\n]+$", text, re.MULTILINE))
+            assert high_bodies and is_metadata_stripped(text, "MediumFixture_Program"), \
+                "High failed to trim the application owner's member table"
         if level == "medium":
-            assert files == defaults, "Medium with explicit trim changed member-level emission"
+            medium_bodies = sorted(re.findall(r"^// [^\n]+::[^\n]+$", text, re.MULTILINE))
+            assert medium_bodies == high_bodies, "Medium changed managed body reachability"
+            assert not is_metadata_stripped(text, "MediumFixture_Program") \
+                and is_metadata_stripped(text, "MediumFixture_FieldTarget"), \
+                "Medium did not adopt the Conservative reflection default"
+        if level == "low":
+            assert not is_metadata_stripped(text, "MediumFixture_FieldTarget"), \
+                "Low defaulted to trimming reflection metadata"
         if level == "high":
             high_startup = startup_pass(text)
             assert high_startup == ["<Module>, MediumLib", "<Module>, MediumApp", "entry Program__cctor"], \
@@ -241,7 +256,7 @@ for mode in modes:
     arguments = [retained_equality / "MediumApp.dll", "-r", retained_equality / "MediumLib.dll", "-r",
                  retained_equality / "System.Private.CoreLib.dll", "-r", retained_equality / "Microsoft.DescriptorOwner.dll",
                  "--link-xml", retained_equality / "link.xml",
-                 "--reflection-root", "MediumFixture.MetadataOnly", "--trim-reflection",
+                 "--reflection-root", "MediumFixture.MetadataOnly",
                  "--no-metadata-compression", "--no-shared-generics", "--stripping-level", "low", "-o", output]
     if mode == "raw":
         arguments.append("--no-ildiet")
@@ -275,7 +290,7 @@ for mode in modes:
     arguments = [forwarded / "MediumApp.dll", "-r", forwarded / "MediumLib.dll", "-r",
                  forwarded / "System.Private.CoreLib.dll", "-r", forwarded / "MediumFacade.dll",
                  "--link-xml", forwarded / "link.xml", "--reflection-root", "MediumFixture.MetadataOnly",
-                 "--trim-reflection", "--no-metadata-compression", "--no-shared-generics",
+                 "--no-metadata-compression", "--no-shared-generics",
                  "--stripping-level", "low", "-o", output]
     if mode == "raw":
         arguments.append("--no-ildiet")

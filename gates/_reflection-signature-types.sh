@@ -98,10 +98,10 @@ reflection_signature_diff_axes() {
             packed) emit_flags=(--reflection-metadata 'ReflectionSignatureTypesSubset.Shapes=packed') ;;
             native) emit_flags=(--reflection-metadata 'ReflectionSignatureTypesSubset.Shapes=native') ;;
             uncompressed) emit_flags=(--no-metadata-compression) ;;
-            trimmed) emit_flags=(--trim-reflection) ;;
+            trimmed) emit_flags=(--reflection-trim-level conservative) ;;
             unshared) emit_flags=(--no-shared-generics); build_flags=(-p:SignatureTypesUnshared=true) ;;
         esac
-        [[ "$axis" == *trimmed ]] || emit_flags+=(--no-trim-reflection)
+        [[ "$axis" == *trimmed ]] || emit_flags+=(--reflection-trim-level none)
         reflection_build_once samples/dotnet/ReflectInvoke/ReflectionSignatureTypesOnly.csproj "$out/app" ${build_flags[@]+"${build_flags[@]}"}
         gate_capture_ok "$out/clr.raw" reflection_oracle "$out/app/ReflectionSignatureTypesOnly.dll"
         DN2CPP_STRICT_COMPLETION=1 invoke_cli "$out/app/ReflectionSignatureTypesOnly.dll" -r "$(locate_corelib)" \

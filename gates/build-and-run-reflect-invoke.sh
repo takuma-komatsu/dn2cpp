@@ -565,11 +565,11 @@ runtime_held_interface_diff_axes() {
         runtime_held_reflected_value_only=false
         runtime_held_handle_value_only=false
         case "$axis" in
-            trimmed) flags+=(--trim-reflection) ;;
+            trimmed) flags+=(--reflection-trim-level conservative) ;;
             unshared) flags+=(--no-shared-generics) ;;
             ildiet) flags=() ;;
             identity) runtime_held_identity_only=true ;;
-            identity-trimmed) runtime_held_identity_only=true; flags+=(--trim-reflection) ;;
+            identity-trimmed) runtime_held_identity_only=true; flags+=(--reflection-trim-level conservative) ;;
             convertible) runtime_held_convertible_only=true ;;
             convertible-ildiet) runtime_held_convertible_only=true; flags=() ;;
             convertible-group) runtime_held_convertible_only=true; runtime_held_convertible_route=group ;;
@@ -584,10 +584,10 @@ runtime_held_interface_diff_axes() {
             reflected-values-ildiet) runtime_held_reflected_value_only=true; flags=() ;;
             handle-values) runtime_held_handle_value_only=true ;;
             handle-values-ildiet) runtime_held_handle_value_only=true; flags=() ;;
-            handle-values-trimmed) runtime_held_handle_value_only=true; flags+=(--trim-reflection) ;;
+            handle-values-trimmed) runtime_held_handle_value_only=true; flags+=(--reflection-trim-level conservative) ;;
             handle-values-unshared) runtime_held_handle_value_only=true; flags+=(--no-shared-generics) ;;
         esac
-        [[ "$axis" == *trimmed ]] || flags+=(--no-trim-reflection)
+        [[ "$axis" == *trimmed ]] || flags+=(--reflection-trim-level none)
         case "$axis" in
             default|trimmed|unshared|ildiet)
                 flags+=(--link-xml samples/dotnet/ReflectInvoke/keep-runtime-held-attributes.xml) ;;
@@ -2303,7 +2303,7 @@ reflection_layout_axis=default
 gate_python gates/fixtures/reflection-gate-inputs-test.py
 bash gates/fixtures/reflection-gate-inputs.sh "${DN2CPP_PYTHON:-}"
 DN2CPP_STRICT_COMPLETION=1 DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|strict-completion" \
-    corelib_diff_gate ReflectInvoke --no-ildiet --no-trim-reflection --link-xml samples/dotnet/ReflectInvoke/link.xml System.ComponentModel.TypeConverter System.Linq System.Threading.Tasks.Parallel \
+    corelib_diff_gate ReflectInvoke --no-ildiet --reflection-trim-level none --link-xml samples/dotnet/ReflectInvoke/link.xml System.ComponentModel.TypeConverter System.Linq System.Threading.Tasks.Parallel \
         --reflection-metadata 'ReflectInvoke.ReturnParameterAttributesSubset+PackedReturnRows`1=packed'
 # The default driver's existing CLR comparison checks parity; pin the new
 # witness so a skipped tail cannot make both outputs look successful.
@@ -2535,7 +2535,7 @@ typeconverter="$(dirname "$_CG_CORELIB")/System.ComponentModel.TypeConverter.dll
 if reflection_full_profile; then
     reflection_layout_axis=overrides
     DN2CPP_OUT_SUFFIX="${DN2CPP_OUT_SUFFIX:-}-metadata-overrides" \
-        corelib_diff_gate ReflectInvoke --no-ildiet --no-trim-reflection --link-xml samples/dotnet/ReflectInvoke/link.xml System.ComponentModel.TypeConverter System.Linq System.Threading.Tasks.Parallel \
+        corelib_diff_gate ReflectInvoke --no-ildiet --reflection-trim-level none --link-xml samples/dotnet/ReflectInvoke/link.xml System.ComponentModel.TypeConverter System.Linq System.Threading.Tasks.Parallel \
             --reflection-metadata 'ReflectInvoke::ReflectMetadataLayoutSubset.NativeBase=packed' \
             --reflection-metadata 'ReflectMetadataLayoutSubset.PackedBase=native' \
             --reflection-metadata 'ReflectMetadataLayoutSubset.Generic`1[System.String]=packed' \
@@ -2547,7 +2547,7 @@ if reflection_full_profile; then
 
     reflection_layout_axis=uncompressed
     DN2CPP_OUT_SUFFIX="${DN2CPP_OUT_SUFFIX:-}-metadata-uncompressed" \
-        corelib_diff_gate ReflectInvoke --no-ildiet --no-trim-reflection --no-metadata-compression --link-xml samples/dotnet/ReflectInvoke/link.xml System.ComponentModel.TypeConverter System.Linq System.Threading.Tasks.Parallel \
+        corelib_diff_gate ReflectInvoke --no-ildiet --reflection-trim-level none --no-metadata-compression --link-xml samples/dotnet/ReflectInvoke/link.xml System.ComponentModel.TypeConverter System.Linq System.Threading.Tasks.Parallel \
             --reflection-metadata 'ReflectMetadataLayoutSubset.NativeBase=packed' \
             --reflection-metadata 'ReflectMetadataCompressionSubset.Direct=packed' \
             --reflection-metadata 'System.String=packed'
@@ -2556,7 +2556,7 @@ fi
 
 # A global opt-out dominates packed selectors in either argument order.
 uncompressed_reverse=artifacts/reflection-metadata-uncompressed-reverse
-run_bounded invoke_cli "$_CG_APP" --no-trim-reflection -r "$_CG_CORELIB" -r "$typeconverter" \
+run_bounded invoke_cli "$_CG_APP" --reflection-trim-level none -r "$_CG_CORELIB" -r "$typeconverter" \
         -r "$(dirname "$_CG_CORELIB")/System.Linq.dll" -r "$(dirname "$_CG_CORELIB")/System.Threading.Tasks.Parallel.dll" --no-ildiet \
     --link-xml samples/dotnet/ReflectInvoke/link.xml \
     --reflection-metadata 'ReflectMetadataLayoutSubset.NativeBase=packed' \
@@ -4178,7 +4178,7 @@ PROGRAM
     reflection_build_once "$fixture/InterfaceRemedyMetadataOnly.csproj" "$fixture/app"
     local _CG_APP="$fixture/app/InterfaceRemedyMetadataOnly.dll"
     local interface_remedy_binary=InterfaceRemedyMetadataOnly
-    local flags=(--no-ildiet --trim-reflection -r "$fixture/app/StrippedOverrideRefusals.dll")
+    local flags=(--no-ildiet --reflection-trim-level conservative -r "$fixture/app/StrippedOverrideRefusals.dll")
     DN2CPP_STRICT_COMPLETION=1 invoke_cli "$_CG_APP" -r "$_CG_CORELIB" "${flags[@]}" -o "$out"
     grep -Eq '^const Dn2CppTypeInfo ti_StrippedOverrideRefusals_InterfaceRemedyImplementation = .*DN2CPP_TF_METADATA_STRIPPED' "$out"/generated*.cpp \
         || { echo 'FAIL: the interface implementation still has reflection metadata' >&2; return 1; }
@@ -4281,9 +4281,9 @@ PROGRAM
     local class_remedy_binary=ClassRemedyLibrary
     local flags=(--no-ildiet -r "$fixture/app/StrippedOverrideRefusals.dll")
     if [[ "$mode" == trim ]]; then
-        flags+=(--trim-reflection)
+        flags+=(--reflection-trim-level conservative)
     else
-        flags+=(--no-trim-reflection)
+        flags+=(--reflection-trim-level none)
     fi
     DN2CPP_STRICT_COMPLETION=1 invoke_cli "$_CG_APP" -r "$_CG_CORELIB" "${flags[@]}" -o "$out"
     if [[ "$mode" == trim ]]; then
@@ -4480,9 +4480,9 @@ for subject in App AppOwned; do
     fi
     for mode in "${unused_modes[@]}"; do
         unused_out="artifacts/reflection-unused-signatures/$subject-$mode"
-        unused_flags=(--no-trim-reflection)
+        unused_flags=(--reflection-trim-level none)
         if [ "$mode" = trim ]; then
-            unused_flags=(--trim-reflection)
+            unused_flags=(--reflection-trim-level conservative)
         fi
         DN2CPP_STRICT_COMPLETION=1 run_bounded invoke_cli "$unused_app" "${unused_refs[@]}" \
             --no-ildiet ${unused_flags[@]+"${unused_flags[@]}"} -o "$unused_out"
@@ -4510,9 +4510,9 @@ for subject in AppNested BodyNeeded; do
     unused_app="$unused_fixture/$subject/bin/$CONFIG/$TFM/$unused_assembly.dll"
     unused_ext="$unused_fixture/Ext/bin/$CONFIG/$TFM/ReflectionUnusedExt.dll"
     for mode in "${unused_modes[@]}"; do
-        unused_flags=(--no-trim-reflection)
+        unused_flags=(--reflection-trim-level none)
         if [ "$mode" = trim ]; then
-            unused_flags=(--trim-reflection)
+            unused_flags=(--reflection-trim-level conservative)
         fi
         for load in absent loaded; do
             unused_out="artifacts/reflection-unused-signatures/$subject-$mode-$load"
@@ -4594,9 +4594,9 @@ for subject in AppDependencies MethodBodyNeeded GrowthBodyNeeded; do
     dependency_modes=("${unused_modes[@]}")
     if [ "$subject" = AppDependencies ]; then dependency_modes=(default trim); fi
     for mode in "${dependency_modes[@]}"; do
-        unused_flags=(--no-trim-reflection)
+        unused_flags=(--reflection-trim-level none)
         if [ "$mode" = trim ]; then
-            unused_flags=(--trim-reflection)
+            unused_flags=(--reflection-trim-level conservative)
         fi
         for load in absent loaded; do
             unused_out="artifacts/reflection-unused-signatures/$subject-$mode-$load"
@@ -4803,9 +4803,9 @@ done
 dotnet build "$unused_fixture/AppOpen/AppOpen.csproj" -c "$CONFIG" --nologo -v q
 unused_app="$unused_fixture/AppOpen/bin/$CONFIG/$TFM/ReflectionUnusedAppOpen.dll"
 for mode in "${unused_modes[@]}"; do
-    unused_flags=(--no-trim-reflection)
+    unused_flags=(--reflection-trim-level none)
     if [ "$mode" = trim ]; then
-        unused_flags=(--trim-reflection)
+        unused_flags=(--reflection-trim-level conservative)
     fi
     for load in absent loaded; do
         unused_out="artifacts/reflection-unused-signatures/AppOpen-$mode-$load"

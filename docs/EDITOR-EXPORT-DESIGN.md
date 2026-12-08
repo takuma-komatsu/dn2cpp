@@ -89,14 +89,14 @@ omits the key. For dn2cpp exports, it uses ILDiet to remove unused types and
 methods from managed assemblies at the IL level before C++ conversion.
 Disabling it passes `--no-ildiet` to the CLI; enabling it uses the CLI default
 and preserves an explicit `--no-ildiet` in the project or preset's
-`dotnet/dn2cpp/extra_transpile_args`. **Reflection Trimming** (`dotnet/dn2cpp/reflection_trimming`)
-has three values: **Use Stripping Level** (`0`, default), **On** (`1`), and
-**Off** (`2`). At the default, High and Medium use the CLI's policy (on and
-off respectively); Low explicitly passes `--trim-reflection` to preserve the
-Godot export default. On and Off explicitly pass `--trim-reflection` or
-`--no-trim-reflection`. Existing presets retain their stripping level; the
-retired `dotnet/dn2cpp/trim_reflection` boolean is not read. Use the matching
-CLI and ILDiet; older bundles reject `--no-trim-reflection`.
+`dotnet/dn2cpp/extra_transpile_args`. **Reflection Trim Level**
+(`dotnet/dn2cpp/reflection_trim_level`) offers **Use Stripping Level** (`0`,
+default), **None** (`1`), **Conservative** (`2`), and **Aggressive** (`3`).
+The default emits no override; Low, Medium and High therefore inherit None,
+Conservative and Aggressive respectively. Explicit choices pass
+`--reflection-trim-level` and the corresponding lowercase value. Existing
+presets retain their stripping level; previous reflection settings are not
+read. Use the matching CLI and ILDiet.
 
 The following independent boolean options are visible for dn2cpp exports and
 default to true, including when the preset omits the key.
@@ -110,7 +110,8 @@ default to true, including when the preset omits the key.
 IL Pre-stripping does not alter these options or their argument generation.
 The exporter appends the project's `dotnet/dn2cpp/extra_transpile_args`, then
 the preset's additional transpiler arguments, after these arguments;
-the last explicit reflection-trimming flag wins even over the preset choice. An explicit `--no-metadata-compression` there disables compression
+the last explicit `--reflection-trim-level` wins over the preset choice.
+An explicit `--no-metadata-compression` there disables compression
 even when **Compress Metadata** is enabled. Disabling compression overrides
 per-type `--reflection-metadata` storage choices without changing reflection
 preservation. Both CLIs enable metadata compression by default.

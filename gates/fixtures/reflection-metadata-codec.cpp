@@ -1074,7 +1074,7 @@ void check_unrecorded_interface_guard()
             && dn2cpp_str_contains_cmp(message, dn2cpp_string_from_utf8(derived.name,
                 static_cast<int32_t>(std::strlen(derived.name))), 4) != 0
             && dn2cpp_str_contains_cmp(message, dn2cpp_string_from_utf8("--reflection-root", 17), 4) != 0
-            && dn2cpp_str_contains_cmp(message, dn2cpp_string_from_utf8("--trim-reflection", 17), 4) != 0;
+            && dn2cpp_str_contains_cmp(message, dn2cpp_string_from_utf8("--reflection-trim-level none", 28), 4) != 0;
         dn2cpp_exc_inflight_pop(exception.obj);
     }
     require(rejected, "an unknown stripped derived-interface selection refuses with its owner and remedies");

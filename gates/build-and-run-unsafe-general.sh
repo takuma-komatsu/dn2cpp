@@ -95,13 +95,13 @@ fi
         base="$base-wasm"
         _CG_CORELIB_IN=$(locate_corelib_cross_posix pinned)
     fi
-    _corelib_gate_core TypedReferenceSignature "$base" "$@" --no-trim-reflection
+    _corelib_gate_core TypedReferenceSignature "$base" "$@" --reflection-trim-level none
     gate_capture_ok "$base/oracle" run_bounded dotnet "$_CG_APP"
     for mode in ordinary trimmed; do
         out="$base"
         if [ "$mode" = trimmed ]; then
             out="$base-trimmed"
-            invoke_cli "$_CG_APP" -r "$_CG_CORELIB" --trim-reflection "$@" -o "$out"
+            invoke_cli "$_CG_APP" -r "$_CG_CORELIB" --reflection-trim-level conservative "$@" -o "$out"
         fi
         if [ "${WASM:-0}" = 1 ]; then
             compile_console_wasm "$out" TypedReferenceSignature

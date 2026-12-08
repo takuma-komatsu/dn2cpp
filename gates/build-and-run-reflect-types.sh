@@ -483,7 +483,7 @@ gate_extra_asserts() {
     fi
 }
 DN2CPP_GATE_RUN_ARGS=string-clone-copies \
-    corelib_freeze_gate ReflectTypes "$EXPFILE" "${BCL[@]}" --no-ildiet --no-trim-reflection "${ATTRIBUTE_ENUMERATION_KEEP[@]}"
+    corelib_freeze_gate ReflectTypes "$EXPFILE" "${BCL[@]}" --no-ildiet --reflection-trim-level none "${ATTRIBUTE_ENUMERATION_KEEP[@]}"
 unset -f gate_extra_asserts
 
 if [ "$DN2CPP_REFLECT_TYPES_FULL" = 1 ]; then
@@ -526,23 +526,21 @@ unset -f gate_extra_asserts
 
 fi
 
-# --trim-reflection arm. The flag ships ON for the Godot Web export, and its whole promise
-# is that it touches only the reflection metadata of types the program cannot reflect over —
-# so this bucket, whose every type IS in the app module (kept whole under the trim), must
-# transpile to output that diffs byte-for-byte against the SAME frozen snapshot. This is the
+# Conservative-policy arm. Application types keep their reflection metadata,
+# so this bucket must still match the same frozen output byte-for-byte. This is the
 # assertion that a future change to the keep-set cannot quietly start stripping an app type
 # the game reflects over: [Export]/[Signal] scanning, serialization, attribute reads — the
 # reflection real games depend on — all live here. The dedicated
 # build-and-run-trim-reflection.sh gate covers the other side (framework types that DO get
 # stripped, and the roots/typo surface); this arm pins the "unchanged" side against the
 # richest reflection program in the suite.
-echo "== --trim-reflection arm: app-module reflection is unchanged =="
+echo "== --reflection-trim-level conservative arm: app-module reflection is unchanged =="
 corelib=$(locate_corelib)
 bcl=$(dirname "$corelib")
 app="samples/dotnet/ReflectTypes/bin/$CONFIG/$TFM/ReflectTypes.dll"
 refs=(-r "$corelib")
 # A requested extra is a hard requirement, not a wish — dropping an absent one
-# runs the --trim-reflection arm over a smaller program and still diffs it
+# runs the --reflection-trim-level conservative arm over a smaller program and still diffs it
 # against the same frozen snapshot (same rule as _corelib_gate_core).
 for name in "${BCL[@]}"; do
     [ -f "$bcl/$name.dll" ] \
@@ -550,7 +548,7 @@ for name in "${BCL[@]}"; do
     refs+=(-r "$bcl/$name.dll")
 done
 out=artifacts/reflecttypes-trim
-invoke_cli "$app" "${refs[@]}" --no-ildiet --trim-reflection "${ATTRIBUTE_ENUMERATION_KEEP[@]}" -o "$out"
+invoke_cli "$app" "${refs[@]}" --no-ildiet --reflection-trim-level conservative "${ATTRIBUTE_ENUMERATION_KEEP[@]}" -o "$out"
 if gate_cache_check "$out" "reflect-types-trim|no-ildiet|${ATTRIBUTE_ENUMERATION_KEEP[*]}|native-argv:string-clone-copies|$corelib" \
         "$app" "${app%.dll}.runtimeconfig.json" "${app%.dll}.deps.json" "$EXPFILE" "${ATTRIBUTE_ENUMERATION_KEEP[1]}"; then
     gate_cache_hit_msg
@@ -1034,17 +1032,17 @@ gate_extra_asserts() {
 # recognized type and member lookup under default High.
 ORDINARY_TYPE_LEAVES_KEEP=(--link-xml samples/dotnet/ReflectTypes/keep-ordinary-type-leaves.xml)
 DN2CPP_STRICT_COMPLETION=1 ordinary_fixture_diff_gate ReflectTypes OrdinaryReflectionTypeLeaves \
-    System.Collections System.ComponentModel.Primitives --no-ildiet --no-trim-reflection "${ORDINARY_TYPE_LEAVES_KEEP[@]}"
+    System.Collections System.ComponentModel.Primitives --no-ildiet --reflection-trim-level none "${ORDINARY_TYPE_LEAVES_KEEP[@]}"
 if [ "$DN2CPP_REFLECT_TYPES_FULL" != 1 ]; then
     echo 'OK'
     exit 0
 fi
 DN2CPP_OUT_SUFFIX=-diet DN2CPP_STRICT_COMPLETION=1 \
     ordinary_fixture_diff_gate ReflectTypes OrdinaryReflectionTypeLeaves --built-app "$_CG_APP" \
-    System.Collections System.ComponentModel.Primitives --no-trim-reflection "${ORDINARY_TYPE_LEAVES_KEEP[@]}"
+    System.Collections System.ComponentModel.Primitives --reflection-trim-level none "${ORDINARY_TYPE_LEAVES_KEEP[@]}"
 DN2CPP_OUT_SUFFIX=-native DN2CPP_STRICT_COMPLETION=1 \
     ordinary_fixture_diff_gate ReflectTypes OrdinaryReflectionTypeLeaves --built-app "$_CG_APP" \
-    System.Collections System.ComponentModel.Primitives --no-ildiet --no-metadata-compression --no-trim-reflection \
+    System.Collections System.ComponentModel.Primitives --no-ildiet --no-metadata-compression --reflection-trim-level none \
     "${ORDINARY_TYPE_LEAVES_KEEP[@]}"
 # With no attribute read, the closed owner's retained row must reach the deepest
 # Type argument. Interning may share that row with its generic definition.

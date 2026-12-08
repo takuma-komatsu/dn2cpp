@@ -117,13 +117,14 @@ public sealed record TranspileOptions
     /// (the backend bounded-set semantics as a per-run lever).</summary>
     public IReadOnlyList<string>? CutMethods { get; init; }
 
-    /// <summary>Override the stripping level's reflection member table policy. When unset,
-    /// High trims these tables and Medium and Low do not. Hot-update images always
-    /// keep the tables for patch binding.</summary>
-    public bool? TrimReflection { get; init; }
+    /// <summary>Override the stripping level's reflection member-table policy
+    /// (<c>--reflection-trim-level</c>). Low defaults to None, Medium to
+    /// Conservative, and High to Aggressive. Hot-update images keep the tables
+    /// for patch binding regardless of this option.</summary>
+    public ReflectionTrimLevel? ReflectionTrimLevel { get; init; }
 
-    /// <summary>Types whose reflection metadata is kept under
-    /// <c>--trim-reflection</c> (<c>--reflection-root</c>, repeatable). A root
+    /// <summary>Types whose reflection metadata is kept when trimming is enabled
+    /// (<c>--reflection-root</c>, repeatable). A root
     /// matching no loaded type is a hard error.</summary>
     public IReadOnlyList<string>? ReflectionRoots { get; init; }
 

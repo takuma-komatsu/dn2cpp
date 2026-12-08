@@ -380,6 +380,8 @@ internal sealed class DotnetModuleBackend : IEmitBackend
 
     public IEnumerable<ClassInfo> AttributeReadClasses(Compilation c) => ScriptChains(c);
 
+    public IEnumerable<ClassInfo> ReflectionMemberMetadataRoots => _scriptBridgeClasses;
+
     public IEnumerable<Module> AttributeReadAssemblies(Compilation c) => new[] { c.AppModule };
 
     /// <summary>The <c>--trim-godot-classes</c> nomination (see

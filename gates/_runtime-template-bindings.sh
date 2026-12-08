@@ -97,10 +97,10 @@ runtime_template_binding_diff_axes() {
             packed) flags=(--reflection-metadata 'ReflectDelegateSubset.SignatureGuidAlias=packed') ;;
             native) flags=(--reflection-metadata 'ReflectDelegateSubset.SignatureGuidAlias=native') ;;
             uncompressed) flags=(--no-metadata-compression) ;;
-            trimmed) flags=(--trim-reflection) ;;
+            trimmed) flags=(--reflection-trim-level conservative) ;;
             ildiet) diet_flags=() ;;
         esac
-        [[ "$axis" == *trimmed ]] || flags+=(--no-trim-reflection)
+        [[ "$axis" == *trimmed ]] || flags+=(--reflection-trim-level none)
         reflection_build_once samples/dotnet/ReflectInvoke/RuntimeTemplateBindingOnly.csproj "$out/app" -v minimal > "$out/build.log" 2>&1 \
             || { cat "$out/build.log" >&2; return 1; }
         grep -Eq '^[[:space:]]*template pointer slot fixtures written[[:space:]]*$' "$out/build.log"

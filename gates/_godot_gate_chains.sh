@@ -15,7 +15,7 @@ CHAIN_D=(   # samples/godot-dotnet/DotnetSample (nuget.config, .godot/mono)
     "gates/build-and-run-godot-dotnet-handshake.sh"
     "gates/build-and-run-godot-dotnet-sample.sh"
     # The same scripted-scene E2E as the sample gate, but the transpile passes
-    # --trim-reflection: the real-engine oracle for the flag (the console side is
+    # --reflection-trim-level conservative: the real-engine oracle for the flag (the console side is
     # build-and-run-trim-reflection.sh). Shares the DotnetSample project write set, so it
     # stays in this chain, serial with the untrimmed sample gate above.
     "gates/build-and-run-godot-dotnet-trim.sh"

@@ -229,16 +229,16 @@ else
     WEB_CORELIB="$BUNDLE/ref/System.Private.CoreLib.dll"
     [ -f "$BUNDLE/ref-posix/System.Private.CoreLib.dll" ] \
         && WEB_CORELIB="$BUNDLE/ref-posix/System.Private.CoreLib.dll"
-    # --trim-reflection because the Web export passes it: untrimmed, the PIC
+    # --reflection-trim-level aggressive because the Web export passes it: untrimmed, the PIC
     # data-relocation applier is a single function past V8's ceiling and no engine
     # can instantiate the module.
     WEBGEN="$WORK/gen-web"; mkdir -p "$WEBGEN"
-    echo "-- transpiling for the Web ($(basename "$(dirname "$WEB_CORELIB")")/ CoreLib, --trim-reflection)"
+    echo "-- transpiling for the Web ($(basename "$(dirname "$WEB_CORELIB")")/ CoreLib, --reflection-trim-level aggressive)"
     "$BUNDLE/bin/dn2cpp" "$APP" --dotnet-module \
         -r "$WEB_CORELIB" \
         -r "$GODOT_DOTNET_GODOTSHARP" \
         -r "$BUNDLE/bin/Dn2Cpp.Runtime.dll" \
-        --auto-ref --trim-reflection -o "$WEBGEN"
+        --auto-ref --reflection-trim-level aggressive -o "$WEBGEN"
     [ -f "$WEBGEN/generated.cpp" ] || { echo "error: the web transpile produced no generated.cpp" >&2; exit 1; }
 
     # The bundle's own emcmake and its own config, with every variable an activated

@@ -109,6 +109,10 @@ internal interface IEmitBackend
     /// none.</summary>
     IEnumerable<ClassInfo> AttributeReadClasses(Compilation c) => Array.Empty<ClassInfo>();
 
+    /// <summary>Owners whose member tables the backend reads through runtime-discovered types.
+    /// Queried after reachability so allocation-derived owners are included. Keeps metadata, not bodies.</summary>
+    IEnumerable<ClassInfo> ReflectionMemberMetadataRoots => Array.Empty<ClassInfo>();
+
     /// <summary>Runtime reflection demands introduced by an allocated type. Called once
     /// per allocation identity during reachability draining, after the initial backend
     /// seeds. Default: none.</summary>

@@ -186,14 +186,14 @@ reflection member tables:
 
 | Level | Managed code | Reflection member table trimming |
 |-------|--------------|----------------------------------|
-| **High** (default) | Member-level reachability | On |
-| **Medium** | Same member-level reachability as High | Off |
-| **Low** | Roots declared primary input types and retains the members of statically used non-framework types | Off |
+| **High** (default) | Member-level reachability | Aggressive |
+| **Medium** | Same member-level reachability as High | Conservative |
+| **Low** | Roots declared primary input types and retains the members of statically used non-framework types | None |
 
-`--trim-reflection` and `--no-trim-reflection` override the level default.
-The last explicit override wins regardless of where the level is specified.
-Turning trimming off does not resurrect a method body or member removed by
-ILDiet. Hot-update base images always keep the tables used for patch binding.
+`--reflection-trim-level <none|conservative|aggressive>` overrides the default
+without changing managed-code retention. The last explicit override wins.
+None does not resurrect a method body or member removed by code stripping.
+Hot-update base images always keep the tables used for patch binding.
 `--no-ildiet` bypasses the DLL rewrite, not the selected C++ retention policy.
 
 Low's type-wide rule follows the static references of retained members,
@@ -258,13 +258,11 @@ for GodotSharp. A `--stripping-level` in project or preset extra arguments
 must match the preset; matching pairs are deduplicated and a conflict is an
 error.
 
-**Reflection Trimming** (`dotnet/dn2cpp/reflection_trimming`) offers **Use
-Stripping Level**, **On**, or **Off**. With the first (default), High trims,
-Medium does not, and Low trims as before for Godot exports (unlike direct CLI
-Low). On and Off force `--trim-reflection` and `--no-trim-reflection`
-respectively. Existing presets keep their stored stripping level; the retired
-`dotnet/dn2cpp/trim_reflection` boolean does not override it. Update the editor and toolchain together: an
-older CLI rejects `--no-trim-reflection` and uses different level defaults.
+**Reflection Trim Level** (`dotnet/dn2cpp/reflection_trim_level`) offers
+**Use Stripping Level** (default), **None**, **Conservative**, and
+**Aggressive**. The default inherits the CLI policy at every stripping level.
+Existing presets keep their stored stripping level; select an explicit
+reflection trim level if needed. Use matching editor and toolchain versions.
 
 Godot class trimming and shared generics are on by default for dn2cpp exports.
 Disabling class trimming omits its flag; disabling shared generics passes
@@ -1161,14 +1159,18 @@ from optimizations that only change how those members are stored.
   portable-SIMD surface; `-DDN2CPP_USE_HIGHWAY=OFF` returns to the scalar
   emulation, byte-identically in behavior. Platform-specific hardware
   intrinsics lower per family; see *Transient limitations*.
-- **`--trim-reflection`** drops the member tables of types the program
-  cannot plausibly reflect over. It is on by default at High. The
-  owner of a recognized lookup or enumeration keeps its tables. The
-  analysis is unsound by nature, so a stripped type **throws** rather than
-  answering empty, and `--reflection-root` is the escape hatch; with this
-  flag, an unrecognized lookup is reported with that remedy. Unknown method or
-  constructor lookups also warn when trimming is off: unreached library members can
-  lack rows. Explicit roots keep those rows without making their bodies executable.
+- **Reflection trim level** controls which types keep their member tables.
+  Conservative (the previous High policy) keeps application types and broadly
+  referenced types. Aggressive keeps tables for statically recognized member
+  lookups, enumerations and attribute reads, plus explicit preservation and
+  tables required by the runtime. Merely identifying a closed type, for example
+  with `typeof(T)`, does not keep its member tables in Aggressive mode. This does
+  not remove type identity or the constructor lookup and activation surface.
+  A query requiring trimmed tables throws `PlatformNotSupportedException`
+  rather than answering empty; preserve its target with `--reflection-root`
+  or use a less aggressive level. Unknown method or constructor lookups can
+  warn even with None: unreached library members can lack rows.
+  A reflection root by itself does not make method bodies executable.
   A concrete named property lookup on a runtime-owned type can retain that
   property's row with its declared accessors. Property enumeration includes
   those rows and the native catalog, not every property declared by CoreLib.
@@ -1327,7 +1329,7 @@ Serialized attribute arguments, type-name strings, and custom IL that passes a
 type handle through locals or other instructions do not trigger this automatic
 choice. Use an explicit selector when those types need native storage. Storage
 selection never retains a type or member removed by ILDiet or
-`--trim-reflection`; use the preservation controls independently.
+reflection trimming; use the preservation controls independently.
 
 ## Repository layout
 

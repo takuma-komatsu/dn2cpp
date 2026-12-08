@@ -133,29 +133,41 @@ internal sealed partial class CppEmitter
                     NoteConstraintSignature(constraint);
         }
 
+        private void NoteMemberMethodConstraints(MethodInfo method)
+        {
+            if (method.Handle.IsNil)
+                return;
+            var definition = method.Module.Reader.GetMethodDefinition(method.Handle);
+            var parameters = definition.GetGenericParameters();
+            if (parameters.Count == 0)
+                return;
+            var signature = definition.DecodeSignature(new ConstraintProvider(_c), null);
+            NoteConstraintSignature(signature.ReturnType);
+            foreach (var parameterType in signature.ParameterTypes)
+                NoteConstraintSignature(parameterType);
+            foreach (var parameter in parameters)
+                NoteMethodParameterConstraints(method.Module, parameter);
+        }
+
         private void NoteConstraintMetadata()
         {
             _genericDefinitionRoots.UnionWith(_c.TypeofOpenGenericDefs.Keys);
             foreach (var cls in _e.TopoOrder().ToList())
             {
-                if (_e.IsOpaque(cls) || _e.IsCanonicalWorld(cls))
+                if (_e.IsCanonicalWorld(cls))
                     continue;
+                if (_e.IsOpaque(cls) && !_c.RuntimeInterfaceMetadata.Contains(cls))
+                {
+                    // RenderMemberTables still emits selected intrinsic rows without
+                    // an ordinary member table. Their formal constraints need handles too.
+                    foreach (var method in cls.Methods.Where(IsRetainedOpaqueMemberRow).ToList())
+                        NoteMemberMethodConstraints(method);
+                    continue;
+                }
                 var accessors = ReflectionAccessorHandles(cls);
                 foreach (var method in _e.ReflectionMethods(cls).ToList())
-                {
-                    if (method.Handle.IsNil || !_e.KeepsReflectionMethodRow(cls, method, accessors))
-                        continue;
-                    var methodDefinition = method.Module.Reader.GetMethodDefinition(method.Handle);
-                    if (methodDefinition.GetGenericParameters().Count > 0)
-                    {
-                        var signature = methodDefinition.DecodeSignature(new ConstraintProvider(_c), null);
-                        NoteConstraintSignature(signature.ReturnType);
-                        foreach (var parameterType in signature.ParameterTypes)
-                            NoteConstraintSignature(parameterType);
-                    }
-                    foreach (var parameter in methodDefinition.GetGenericParameters())
-                        NoteMethodParameterConstraints(method.Module, parameter);
-                }
+                    if (_e.KeepsReflectionMethodRow(cls, method, accessors))
+                        NoteMemberMethodConstraints(method);
                 if (_c.KeepsReflectionMetadata(cls) && !cls.Handle.IsNil)
                 {
                     var provider = new ConstraintProvider(_c);
@@ -282,15 +294,17 @@ internal sealed partial class CppEmitter
                 string baseType = definition.Base is { } b ? RenderConstraintSignature(b, ConstraintRecipeUse.Ancestry) : "nullptr";
                 string interfaces = RenderConstraintVector(definition.Interfaces, ConstraintRecipeUse.Ancestry);
                 string symbol = "constraint_type_" + _constraintSequence++;
-                bool available = !_c.TrimsReflection || definition.Module == _c.AppModule || _genericDefinitionRoots.Contains(definition.Name) || _c.Classes.Any(c => c.Module == definition.Module
-                    && c.Handle == definition.Handle && _c.KeepsReflectionMetadata(c));
+                bool available = !_c.TrimsReflection || definition.Module == _c.AppModule
+                    || _genericDefinitionRoots.Contains(definition.Name) || _c.KeepsRequestedDefinitionMembers(definition.Name)
+                    || _c.Classes.Any(c => c.Module == definition.Module && c.Handle == definition.Handle && _c.KeepsReflectionMetadata(c));
+                bool constraintsAvailable = available || _c.KeepsRequestedDefinitionConstraints(definition.Name);
                 if (!available)
                     _e._strippedGenericMetadata.Add(definition.Name);
                 bool defaultConstructor = _c.HasPublicBareDefaultCtor(definition.Module, definition.Handle);
                 string? attributes = available && _c.HasFieldNullabilityDefinition(definition.Module, definition.Handle)
                     ? RenderTypeParameterAttributes(definition.Module, handles, symbol + "_attributes") : null;
                 string metadataType = "Dn2CppGenericTypeMetadata";
-                string members = $"{parameters}, {handles.Count}, {baseType}, {interfaces}, {definition.Interfaces.Length}, {(available ? "true" : "false")}, {(defaultConstructor ? "true" : "false")}";
+                string members = $"{parameters}, {handles.Count}, {baseType}, {interfaces}, {definition.Interfaces.Length}, {(constraintsAvailable ? "true" : "false")}, {(defaultConstructor ? "true" : "false")}";
                 string metadata = "&" + symbol;
                 if (attributes is not null)
                 {
