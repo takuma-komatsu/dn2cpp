@@ -72,6 +72,7 @@ internal sealed partial class CppEmitter
     private MetadataBlock? _metadataRootBlock;
     private MetadataBlock? _metadataActiveBlock;
     private int _metadataBlockCount;
+    private bool _metadataBlockOpen;
     private bool _metadataNativeRows;
     private readonly List<(string Symbol, int Size)> _metadataMethodRanges = new();
     private readonly List<(string Symbol, int Size)> _metadataCtorRanges = new();
@@ -89,22 +90,20 @@ internal sealed partial class CppEmitter
 
     private void BeginMetadataBlock(bool native)
     {
-        native |= !_c.CompressMetadata;
-        _metadataNativeRows = native;
-        if (!native)
-        {
-            _ = RootMetadataBlock;
-            _metadataActiveBlock = NewMetadataBlock();
-        }
+        if (_metadataBlockOpen)
+            throw new InvalidOperationException("Nested metadata blocks.");
+        _metadataBlockOpen = true;
+        _metadataNativeRows = native || !_c.CompressMetadata;
     }
 
     private void EndMetadataBlock(StringBuilder sb)
     {
+        if (!_metadataBlockOpen)
+            throw new InvalidOperationException("No active metadata block.");
         if (_metadataActiveBlock is { } block)
             EmitMetadataPointers(sb, block);
-        else if (!_metadataNativeRows)
-            throw new InvalidOperationException("No active metadata block.");
         _metadataActiveBlock = null;
+        _metadataBlockOpen = false;
         _metadataNativeRows = false;
     }
 
@@ -170,7 +169,8 @@ internal sealed partial class CppEmitter
     }
 
     private void EmitMetadataTable(StringBuilder sb, string rowType, string symbol,
-        IReadOnlyList<MetadataRow> rows, bool external = false, bool? native = null, bool shareMethodShape = false)
+        IReadOnlyList<MetadataRow> rows, bool external = false, bool? native = null,
+        bool shareMethodShape = false, bool useRootBlock = false)
     {
         if (rows.Count == 0)
             throw new InvalidOperationException("An empty metadata table has no address.");
@@ -182,7 +182,9 @@ internal sealed partial class CppEmitter
             EmitNativeMetadataTable(sb, rowType, symbol, rows, external);
             return;
         }
-        MetadataBlock block = _metadataActiveBlock ?? RootMetadataBlock;
+        // An owner that emits only shared or native rows needs no registry slot.
+        var root = RootMetadataBlock;
+        MetadataBlock block = useRootBlock || !_metadataBlockOpen ? root : _metadataActiveBlock ??= NewMetadataBlock();
         var bytes = new List<byte>();
         var addresses = new string[rows.Count];
         string recordSymbol = "md_record_" + symbol;

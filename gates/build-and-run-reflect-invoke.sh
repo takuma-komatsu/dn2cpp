@@ -1151,6 +1151,7 @@ gate_extra_asserts() {
         'metadata-layout-cache-threads=1296/1296' \
         'metadata-layout-interface-receivers=21000' \
         'metadata-layout-end' \
+        'metadata-layout-shared-type=True/True/True/True/True' \
         'metadata-compression-begin' \
         'metadata-compression-labels=field/property/constructor/method/parameter' \
         'metadata-compression-inheritance=v5/Direct' \

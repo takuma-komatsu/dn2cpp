@@ -50,6 +50,9 @@ sealed class NativeArrayElement { public int Value; }
 sealed class PackedArrayElement { public int Value; }
 sealed class GenericToken { public int Value; }
 
+interface IDefinitionOnly<T> { }
+interface IOtherDefinitionOnly<T> { }
+
 interface IRead
 {
     int Read(int value);
@@ -205,5 +208,17 @@ static class Program
         Console.WriteLine("metadata-layout-interface-receivers=" + sum);
         CacheCapacity();
         Console.WriteLine("metadata-layout-end");
+        Type first = new IDefinitionOnly<int>[1].GetType().GetElementType();
+        Type second = new IDefinitionOnly<string>[1].GetType().GetElementType();
+        Type native = typeof(IDefinitionOnly<byte>);
+        Type unrelated = new IOtherDefinitionOnly<int>[1].GetType().GetElementType();
+        Type definition = first.GetGenericTypeDefinition();
+        Console.WriteLine("metadata-layout-shared-type="
+            + (first != second && first.TypeHandle.Value != second.TypeHandle.Value) + "/"
+            + (definition == second.GetGenericTypeDefinition() && definition == native.GetGenericTypeDefinition()) + "/"
+            + (first.MetadataToken == definition.MetadataToken && first.MetadataToken == second.MetadataToken
+                && first.MetadataToken == native.MetadataToken && first.MetadataToken != unrelated.MetadataToken) + "/"
+            + (first.Attributes == second.Attributes && first.Assembly == second.Assembly) + "/"
+            + (first.GetGenericArguments()[0] == typeof(int) && second.GetGenericArguments()[0] == typeof(string)));
     }
 }

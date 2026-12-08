@@ -2610,6 +2610,13 @@ signatures and row addresses remain local. Native, runtime-created and
 hot-update layouts do not use this encoding. Every generated image references
 its reflection row-layout symbol so a stale runtime library fails to link.
 
+Static closed types of the same generic definition and storage format share
+identical cold type-reflection records that contain no per-type pointers.
+Width-dependent records and records with member, attribute or layout references
+stay local. A shared packed record uses the image's root block; an owner that
+emits no local packed records does not allocate a block. Type handles, members,
+and dispatch are not shared by this optimization.
+
 Member and parameter `ToString()` format names and retained signature information
 on demand. The formatter can read symbolic signature recipes without resolving
 them to new runtime types; if the available signature is incomplete, it prints
