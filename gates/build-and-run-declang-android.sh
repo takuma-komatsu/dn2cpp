@@ -4,6 +4,7 @@ source "$(dirname "$0")/_common.sh"
 [[ "$DN2CPP_OS" == macos || "$DN2CPP_OS" == linux || "$DN2CPP_OS" == windows ]] \
     || gate_skip "Android DeClang validation requires macOS, Linux, or Windows"
 source gates/_declang.sh
+android_select_ndk
 [ -f "${ANDROID_NDK_ROOT:-}/build/cmake/android.toolchain.cmake" ] \
     || gate_skip "set ANDROID_NDK_ROOT to an installed Android NDK"
 gate_python -c 'pass' >/dev/null || gate_skip "Android DeClang validation requires Python"

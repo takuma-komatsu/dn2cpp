@@ -66,14 +66,9 @@ if is_msvc_compiler; then
     # from a DLL by default — go through the tiny CMake project instead (see
     # samples/native/dn2cpptest/CMakeLists.txt), the same backend every other
     # gate already requires.
-    testlib_builddir="$OUT/.cmake-testlib"
-    # Through _cmake_step, not `>/dev/null`: ninja funnels each edge's compiler
-    # diagnostics to its own stdout, so discarding it would leave a cl.exe error
-    # here killing the gate under `set -e` with nothing printed past the banner
-    # above. mkdir first — the log lands beside the build dir, which cmake has
-    # not created yet on a cold run.
-    mkdir -p "$testlib_builddir"
-    _cmake_step "$testlib_builddir/dn2cpp-configure.log" "configuring the test library build" \
+    testlib_builddir="$PWD/$OUT/.cmake-testlib"
+    _cmake_configure once "" "$testlib_builddir" "$testlib_builddir/dn2cpp-configure.log" \
+        "configuring the test library build" \
         "$CMAKE" -S samples/native/dn2cpptest -B "$testlib_builddir" -G Ninja \
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="${CMAKE_CXX_COMPILER}" || exit 1
     _cmake_step "$testlib_builddir/dn2cpp-build.log" "building the test library" \

@@ -123,7 +123,7 @@ fi
 dotnet pack "${pack_args[@]}" --nologo -v:minimal
 nupkg="$FEED/Dn2Cpp.NativeAssetFixture.1.0.0.nupkg"
 package_list="$OUT/package-contents.txt"
-unzip -l "$nupkg" > "$package_list"
+"$CMAKE" -E tar tf "$nupkg" > "$package_list"
 grep -q "runtimes/$DECOY_RID/native/" "$package_list" \
     || { echo "FAIL: fixture package contains no $DECOY_RID decoy" >&2; exit 1; }
 if [ -n "$SHARED_LIB" ]; then
