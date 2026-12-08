@@ -39,7 +39,6 @@ def fields_of(row):
 
 
 changed = 0
-expected = 2 if axis == "legacy-ambiguous" else 1
 for path in root.glob("generated*.cpp"):
     original = texts[path]
     text = original
@@ -59,9 +58,7 @@ for path in root.glob("generated*.cpp"):
                 fields[11] = candidates[0]
             elif axis == "missing" and method == "TypeName" and shape == "<Int32>():String":
                 fields[11] = '"__missing_closed_instantiation__"'
-            elif axis == "legacy-single" and method == "Name" and shape == "():Int32":
-                fields[11] = "nullptr"
-            elif axis == "legacy-ambiguous" and method == "Pair" and shape in ("<Int32>():Int32", "<String>():Int32"):
+            elif axis == "missing-shape" and method == "Name" and shape == "():Int32":
                 fields[11] = "nullptr"
             else:
                 return match_row.group(0)
@@ -72,6 +69,6 @@ for path in root.glob("generated*.cpp"):
     text = re.sub(r"((?:static|extern) const Dn2CppMethodInfo \w+\[\] = \{\n)(.*?)(^\};)", table, text, flags=re.M | re.S)
     if text != original:
         path.write_text(text, encoding="utf-8", newline="\n")
-if changed != expected:
-    raise SystemExit("native row mutation count mismatch: " + str(changed) + " vs " + str(expected))
+if changed != 1:
+    raise SystemExit("expected one native row mutation, found " + str(changed))
 print("native sigShape mutation:" + axis + ":" + str(changed))

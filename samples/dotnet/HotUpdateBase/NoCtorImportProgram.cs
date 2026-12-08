@@ -17,7 +17,7 @@ internal static class Program
             return;
         }
 
-        // Keep the ordinary unshaped fallback control's lone row in the base.
+        // Keep the lone row whose missing import shape is tested separately.
         if (LegacyImportSurface.Name() == 0)
             Console.WriteLine("unreachable");
         Console.WriteLine("noctor: start");

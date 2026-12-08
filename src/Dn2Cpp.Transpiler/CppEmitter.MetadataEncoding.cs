@@ -10,17 +10,15 @@ internal sealed partial class CppEmitter
         internal readonly ulong Encoded;
         internal readonly bool Present;
         internal readonly string? StringValue;
-        internal readonly bool IsDisplay;
         internal readonly bool IsSigned;
         internal readonly long SignedNumber;
 
-        private MetadataValue(string? pointer, ulong encoded, bool present = false, string? text = null, bool display = false, bool isSigned = false, long signedNumber = 0)
+        private MetadataValue(string? pointer, ulong encoded, bool present = false, string? text = null, bool isSigned = false, long signedNumber = 0)
         {
             Pointer = pointer;
             Encoded = encoded;
             Present = present;
             StringValue = text;
-            IsDisplay = display;
             IsSigned = isSigned;
             SignedNumber = signedNumber;
         }
@@ -31,7 +29,6 @@ internal sealed partial class CppEmitter
         internal static MetadataValue ExplicitSigned(long value) => new(null, unchecked((ulong)(value << 1) ^ (ulong)(value >> 63)), true, isSigned: true, signedNumber: value);
         internal static MetadataValue Unsigned(ulong value) => new(null, value);
         internal static MetadataValue Text(string? text) => new(null, 0, text: text);
-        internal static MetadataValue Display(string? text) => new(null, 0, text: text, display: true);
     }
 
     private sealed class MetadataRow
@@ -51,7 +48,7 @@ internal sealed partial class CppEmitter
             foreach (MetadataValue value in row)
             {
                 string pointer = value.Pointer ?? value.StringValue ?? "";
-                key.Append(pointer.Length).Append(':').Append(pointer).Append(':').Append(value.Encoded).Append(value.Present ? '!' : ';').Append(value.StringValue is not null ? (value.IsDisplay ? 'd' : 's') : 'p');
+                key.Append(pointer.Length).Append(':').Append(pointer).Append(':').Append(value.Encoded).Append(value.Present ? '!' : ';').Append(value.StringValue is not null ? 's' : 'p');
             }
         }
         return key.ToString();
@@ -82,8 +79,6 @@ internal sealed partial class CppEmitter
 
     private MetadataBlock NewMetadataBlock()
     {
-        if (_metadataDisplayBlock >= 0)
-            throw new InvalidOperationException("Metadata pointer blocks must precede the display dictionary.");
         var block = new MetadataBlock(_metadataBlockCount++);
         _metadataMethodRanges.Add(("nullptr", 0));
         _metadataCtorRanges.Add(("nullptr", 0));
@@ -122,8 +117,8 @@ internal sealed partial class CppEmitter
             values.Add("(const void*)(" + pointer + ")");
         // The live image root makes the codec ABI check survive linker dead stripping.
         // Append after all indexed entries so their original ids do not move.
-        if (block.Id == 0 && _methodShapes.Count != 0)
-            values.Add("&dn2cpp_packed_method_shape_v1");
+        if (block.Id == 0)
+            values.Add("&dn2cpp_metadata_row_layout_v2");
         if (values.Count == 0)
             values.Add("nullptr");
         sb.AppendLine($"extern const void* const {symbol}[] = {{ {string.Join(", ", values)} }};");
@@ -140,9 +135,7 @@ internal sealed partial class CppEmitter
                 sb.AppendLine($"extern const uint8_t {ctors.Symbol}[{ctors.Size}];");
         sb.AppendLine("const Dn2CppMetadataBlock dn2cpp_metadata_blocks[] = {");
         for (int i = 0; i < _metadataBlockCount; i++)
-            sb.AppendLine(i == _metadataDisplayBlock
-                ? "    { nullptr, &md_image_text, nullptr, 0 },"
-                : $"    {{ md_ptr_{i}, {(i == 0 && _metadataHasPackedText ? "&md_image_text" : "nullptr")}, {_metadataMethodRanges[i].Symbol}, {_metadataMethodRanges[i].Size}, "
+            sb.AppendLine($"    {{ md_ptr_{i}, {(i == 0 && _metadataHasPackedText ? "&md_image_text" : "nullptr")}, {_metadataMethodRanges[i].Symbol}, {_metadataMethodRanges[i].Size}, "
                     + $"{_metadataCtorRanges[i].Symbol}, {_metadataCtorRanges[i].Size} }},");
         sb.AppendLine("};");
         sb.AppendLine($"const std::size_t dn2cpp_metadata_block_count = {_metadataBlockCount};");
@@ -232,7 +225,7 @@ internal sealed partial class CppEmitter
                 if (value.StringValue is { } text)
                 {
                     _metadataHasPackedText = true;
-                    encoded = 1UL + (ulong)(value.IsDisplay ? InternMetadataDisplayId(text) : InternMetadataNameId(text));
+                    encoded = 1UL + (ulong)InternMetadataNameId(text);
                 }
                 else if (value.Pointer is { } reference)
                 {
@@ -314,8 +307,7 @@ internal sealed partial class CppEmitter
                 var value = rows[i].Values[field];
                 string expression;
                 if (value.StringValue is { } text)
-                    expression = value.IsDisplay && MetadataDisplayNeedsUtf16(text)
-                        ? InternMetadataDisplay(text) : InternMetadataName(text);
+                    expression = InternMetadataName(text);
                 else if (value.Pointer is { } pointer)
                     expression = (rowType == "Dn2CppPropInfo" && field is 3 or 4)
                         || (rowType == "Dn2CppEventInfo" && field is 3 or 4 or 5)

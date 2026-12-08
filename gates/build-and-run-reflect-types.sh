@@ -310,7 +310,7 @@ else
     echo 'reflect-types coverage: representative aggregate checks'
     echo 'reflect-types extended checks: skipped (not selected); not counted as passed'
 fi
-DN2CPP_GATE_EXTRA_INPUTS="${DN2CPP_GATE_EXTRA_INPUTS:-} gates/_ordinary-reflection.sh samples/dotnet/ReflectTypes/AttributeTypePropertySubset.cs samples/dotnet/ReflectTypes/DataOnlyAttributeRowsOnly.csproj samples/dotnet/ReflectTypes/DataOnlyAttributeRowsOnlyProgram.cs samples/dotnet/ReflectTypes/OrdinaryReflectionTypeLeaves.csproj samples/dotnet/ReflectTypes/OrdinaryReflectionTypeLeavesProgram.cs samples/dotnet/ReflectTypes/PropertyAccessorRowsSubset.cs samples/dotnet/ReflectTypes/ReflectAssemblyErrorSubset.cs samples/dotnet/ReflectTypes/ReflectAttrBoxedSubset.cs samples/dotnet/ReflectTypes/ReflectRuntimeTypeParitySubset.cs samples/dotnet/ReflectTypes/ReflectTypes.csproj samples/dotnet/ReflectTypes/UnreadAttributeRowsOnly.csproj samples/dotnet/ReflectTypes/UnreadAttributeRowsOnlyProgram.cs"
+DN2CPP_GATE_EXTRA_INPUTS="${DN2CPP_GATE_EXTRA_INPUTS:-} gates/_ordinary-reflection.sh gates/reflection-gate-inputs.py samples/dotnet/ReflectTypes/AttributeTypePropertySubset.cs samples/dotnet/ReflectTypes/DataOnlyAttributeRowsOnly.csproj samples/dotnet/ReflectTypes/DataOnlyAttributeRowsOnlyProgram.cs samples/dotnet/ReflectTypes/OrdinaryReflectionTypeLeaves.csproj samples/dotnet/ReflectTypes/OrdinaryReflectionTypeLeavesProgram.cs samples/dotnet/ReflectTypes/PropertyAccessorRowsSubset.cs samples/dotnet/ReflectTypes/ReflectAssemblyErrorSubset.cs samples/dotnet/ReflectTypes/ReflectAttrBoxedSubset.cs samples/dotnet/ReflectTypes/ReflectRuntimeTypeParitySubset.cs samples/dotnet/ReflectTypes/ReflectTypes.csproj samples/dotnet/ReflectTypes/UnreadAttributeRowsOnly.csproj samples/dotnet/ReflectTypes/UnreadAttributeRowsOnlyProgram.cs"
 DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|before-nested-generic-names"
 DN2CPP_GATE_EXTRA_INPUTS="$DN2CPP_GATE_EXTRA_INPUTS samples/dotnet/ReflectTypes/NestedGenericTypeNameSubset.cs samples/dotnet/ReflectTypes/GenericDefinitionSymbolNeighbors.cs"
 DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|ordinary-type-leaves-v1|before-attribute-display-code-units|exception-object-prefix-argv:before-exception-object-members|assembly-name-prefix-argv:before-assembly-name-validation|attribute-construction-prefix-argv:before-attribute-construction-order"
@@ -766,13 +766,16 @@ grep -q "EventListenerProbe.ProbeListener..ctor <- EventListenerProbe.Program.Ma
     || { echo "FAIL: the refused transpile still emitted C++: $(ls -1 "$ES_OUT" | tr '\n' ' ')" >&2; exit 1; }
 echo "refusal OK: exit $es_code, named the observation side + EventListener + a remedy + the caller, emitted nothing"
 
-# Native String rows, Type construction faults, lossless attribute displays,
+# Native String rows, Type construction faults, lossless attribute values,
 # matching attribute construction before single-query ambiguity, and Assembly/Module
 # reference identity across type metadata sources.
 unset -f gate_extra_asserts
 source gates/_ordinary-reflection.sh
+gate_run_oracle() {
+    run_bounded dotnet "$@" | gate_python gates/reflection-gate-inputs.py display-oracle "$1" -
+}
 gate_extra_asserts() {
-    local out="$1" native line before prefix witness label simple mouth display
+    local out="$1" native line before prefix witness label simple mouth
     native="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-native-7.stdout"
     gate_capture_ok "${native%.stdout}" run_bounded "$out/OrdinaryReflectionTypeLeaves$EXE_EXT" || return $?
     gate_output view "$native" "$native.records" --policy crlf
@@ -792,7 +795,7 @@ gate_extra_asserts() {
         'custom constructor arguments=0/True' 'field nullability=Nullable/NotNull/Nullable/Nullable' \
         'collectibility-assembly:True' || return 1
     before="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-before-9.stdout"
-    gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-nested-generic-names || return $?
+    gate_capture_ok "${before%.stdout}" gate_run_oracle "$_CG_APP" before-nested-generic-names || return $?
     prefix="$native.before"
     gate_output select "$native" "$prefix" --before '== nested generic type names ==' --policy crlf
     gate_output compare "$prefix" "$before" --policy crlf || return $?
@@ -837,33 +840,22 @@ gate_extra_asserts() {
         'definitions=True:True:True' 'direct nested flags=True:True:True:False:True' \
         'nested open definition identity end' || return 1
     before="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-before-11.stdout"
-    gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-attribute-display-code-units || return $?
+    gate_capture_ok "${before%.stdout}" gate_run_oracle "$_CG_APP" before-attribute-display-code-units || return $?
     prefix="$native.before"
     gate_output select "$native" "$prefix" --before '== attribute display code units ==' --policy crlf
     gate_output compare "$prefix" "$before" --policy crlf || return $?
     gate_output witness "$native" --count any --policy crlf '== attribute display code units ==' \
         'scalar high value=D800' 'scalar low value=DFFF' 'scalar nul value=0000' \
-        'boxed array values=D800 DFFF 0000 03A9 empty=0 pair=D83D DE42' 'attribute display code units end' || return 1
-    for label in 'scalar high' 'scalar low' 'scalar nul' 'boxed array' unicode empty; do
-        grep -Eq "^$label display=" "$native.records" \
-            || { echo "FAIL: attribute display not read: $label" >&2; return 1; }
+        'boxed array values=D800 DFFF 0000 03A9 empty=0 pair=D83D DE42' \
+        'unicode value=03A9 D83D DE42 empty=0' 'attribute display code units end' || return 1
+    for label in 'scalar high' 'scalar low' 'scalar nul'; do
+        gate_output witness "$native" "$label display=[ReflectAttrBoxedSubset.CharDisplayAttribute]" --count 1 --policy crlf || return 1
     done
-    for witness in 'scalar high|0027 D800 0027' 'scalar low|0027 DFFF 0027' \
-        'scalar nul|0027 0000 0027' 'boxed array|0027 D800 0027' \
-        'boxed array|0027 DFFF 0027' 'boxed array|0027 0000 0027' \
-        'unicode|0022 03A9 D83D DE42 0022' 'empty|0022 0022'; do
-        label=${witness%%|*}
-        line=${witness#*|}
-        display=$(grep -E "^$label display=" "$native.records") || return $?
-        grep -Fq -- "$line" <<< "$display" \
-            || { echo "FAIL: attribute display changed code units: $witness" >&2; return 1; }
+    for label in 'boxed array' unicode empty; do
+        gate_output witness "$native" "$label display=[ReflectAttrBoxedSubset.BoxedAttribute]" --count 1 --policy crlf || return 1
     done
-    awk '/^extern const char md_display_bytes\[\] = \{$/ { pool = 1; next }
-        /^\};$/ { pool = 0 } pool && /^    \(char\)254,/ { found = 1 }
-        END { exit !found }' "$out"/generated*.cpp \
-        || { echo 'FAIL: lossless attribute display stream was not emitted' >&2; return 1; }
     before="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-before-12.stdout"
-    gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-exception-object-members || return $?
+    gate_capture_ok "${before%.stdout}" gate_run_oracle "$_CG_APP" before-exception-object-members || return $?
     prefix="$native.before"
     gate_output select "$native" "$prefix" --before '== exception Object member lookup ==' --policy crlf
     gate_output compare "$prefix" "$before" --policy crlf
@@ -881,7 +873,7 @@ gate_extra_asserts() {
             || { echo "FAIL: exception invocation or receiver validation changed: $label" >&2; return 1; }
     done
     before="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-before-13.stdout"
-    gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-assembly-name-validation || return $?
+    gate_capture_ok "${before%.stdout}" gate_run_oracle "$_CG_APP" before-assembly-name-validation || return $?
     prefix="$native.before"
     gate_output select "$native" "$prefix" --before '== assembly name load validation ==' --policy crlf
     gate_output compare "$prefix" "$before" --policy crlf || return $?
@@ -891,7 +883,7 @@ gate_extra_asserts() {
         'load string null param=assemblyName' 'load string empty param=assemblyName' \
         'load object identity=True' 'load string identity=True' 'assembly name load validation end' || return 1
     before="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-before-14.stdout"
-    gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-attribute-construction-order || return $?
+    gate_capture_ok "${before%.stdout}" gate_run_oracle "$_CG_APP" before-attribute-construction-order || return $?
     prefix="$native.before"
     gate_output select "$native" "$prefix" --before '== single attribute construction order ==' --policy crlf
     gate_output compare "$prefix" "$before" --policy crlf || return $?
@@ -924,7 +916,7 @@ gate_extra_asserts() {
         done
     done
     before="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-before-16.stdout"
-    gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-method-attribute-inheritance || return $?
+    gate_capture_ok "${before%.stdout}" gate_run_oracle "$_CG_APP" before-method-attribute-inheritance || return $?
     prefix="$native.before"
     gate_output select "$native" "$prefix" --before '== inherited method attributes ==' --policy crlf
     gate_output compare "$prefix" "$before" --policy crlf || return $?
@@ -945,7 +937,7 @@ gate_extra_asserts() {
         return 1
     fi
     before="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-before-18.stdout"
-    gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-array-object-types || return $?
+    gate_capture_ok "${before%.stdout}" gate_run_oracle "$_CG_APP" before-array-object-types || return $?
     prefix="$native.before"
     gate_output select "$native" "$prefix" --before '== allocated array object types ==' --policy crlf
     gate_output compare "$prefix" "$before" --policy crlf || return $?
@@ -969,7 +961,7 @@ gate_extra_asserts() {
         return 1
     fi
     before="$out/metadata-definition-before-clr.stdout"
-    gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-metadata-definition-identity || return $?
+    gate_capture_ok "${before%.stdout}" gate_run_oracle "$_CG_APP" before-metadata-definition-identity || return $?
     prefix="$out/metadata-definition-prefix.stdout"
     gate_output select "$native" "$prefix" --before '== member metadata definition identity ==' --policy crlf
     gate_output compare "$prefix" "$before" --policy crlf || return $?
@@ -978,7 +970,7 @@ gate_extra_asserts() {
     gate_output compare "$prefix" "$before" --policy crlf || return $?
     gate_output witness "$native" --policy crlf '== member metadata definition identity ==' \
         'member metadata definition identity end' || return $?
-    gate_capture_ok "$out/collectibility-before" run_bounded dotnet "$_CG_APP" before-collectibility || return $?
+    gate_capture_ok "$out/collectibility-before" gate_run_oracle "$_CG_APP" before-collectibility || return $?
     gate_output prefix "$out/native.stdout" "$out/collectibility-before.stdout" \
         --before '== noncollectible reflection types ==' --policy crlf || return $?
     gate_output byte-witness "$out/native.stdout" --count 1 --policy crlf \
@@ -988,7 +980,7 @@ gate_extra_asserts() {
         'module array type=System.Reflection.RuntimeModule[]/System.Reflection.RuntimeModule' \
         'module array overload=True:True/True' \
         'module writable address=True/True exact=True' || return $?
-    gate_capture_ok "$out/type-layout-before-clr" run_bounded dotnet "$_CG_APP" before-type-layout || return $?
+    gate_capture_ok "$out/type-layout-before-clr" gate_run_oracle "$_CG_APP" before-type-layout || return $?
     gate_output prefix "$out/native.stdout" "$out/type-layout-before-clr.stdout" \
         --before '== type layout properties ==' --policy crlf || return $?
     gate_capture_ok "$out/type-layout-before-native" run_bounded "$out/OrdinaryReflectionTypeLeaves$EXE_EXT" before-type-layout || return $?
@@ -1056,6 +1048,7 @@ gate_extra_asserts() {
 }
 DN2CPP_GATE_EXTRA_INPUTS="${DN2CPP_GATE_EXTRA_INPUTS:-} gates/fixtures/check-packed-reflection-rows.py" \
 DN2CPP_STRICT_COMPLETION=1 ordinary_fixture_diff_gate ReflectTypes UnreadAttributeRowsOnly --no-ildiet
+unset -f gate_run_oracle
 unset -f gate_extra_asserts
 DN2CPP_STRICT_COMPLETION=1 ordinary_fixture_diff_gate ReflectTypes DataOnlyAttributeRowsOnly --no-ildiet
 signature_abstract_refusal() {

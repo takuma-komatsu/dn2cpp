@@ -78,7 +78,6 @@ const Dn2CppTypeInfo substituted_type{};
 constexpr char empty[] = "";
 constexpr char unicode[] = "共有接尾辞_Ω_𐐀";
 const void* const pointers[] = { &original_type, empty, unicode, &substituted_type };
-const char* const display_tokens[] = { "共有", "接尾辞", "_Ω_𐐀" };
 const Record image_method = record(0, 0, {});
 const Record image_ctor = record(0, 0, {});
 const Record overrun_ctor = record(1, 0, {});
@@ -89,7 +88,7 @@ Dn2CppObject* identity_getter(Dn2CppObject* object) { return object; }
 
 DN2CPP_NATIVE_FIELDS(local_fields,
     { unicode, &original_type, &original_type, DN2CPP_FLDA_PUBLIC, identity_getter,
-        nullptr, nullptr, 0, 0x6, INT32_MAX, INT64_MIN, unicode, identity_getter, &field_signature },
+        nullptr, nullptr, 0, 0x6, INT32_MAX, INT64_MIN, identity_getter, &field_signature },
     { empty, &original_type, nullptr, 0, nullptr, nullptr, nullptr, 0, 0x6 });
 DN2CPP_NATIVE_METADATA_STORAGE(local_fields);
 constexpr auto packed_local_fields = Dn2CppMetadataTable<Dn2CppFieldInfo>::from_static(local_fields_storage.records.data());
@@ -100,7 +99,7 @@ constexpr auto packed_event_method = Dn2CppMetadataHandle<Dn2CppMethodInfo>::fro
 static constexpr Dn2CppMetadataHandle<Dn2CppMethodInfo> event_others[] = { packed_event_method, &event_methods_rows[0] };
 static constexpr Dn2CppEventInfo event_rows[] = {
     { unicode, &original_type, &substituted_type, packed_event_method, &event_methods_rows[0],
-        packed_event_method, event_others, 2, DN2CPP_MTHA_PUBLIC, 0x200, nullptr, 0, 0x14000001, unicode, &field_signature },
+        packed_event_method, event_others, 2, DN2CPP_MTHA_PUBLIC, 0x200, nullptr, 0, 0x14000001, &field_signature },
 };
 DN2CPP_NATIVE_METADATA_STORAGE(event);
 constexpr auto packed_event = Dn2CppMetadataHandle<Dn2CppEventInfo>::from_static(event_storage.records.data());
@@ -152,10 +151,9 @@ Dn2CppObject* invocation_thunk(void* fn, Dn2CppObject*, Dn2CppObject**, const Dn
     return reinterpret_cast<Dn2CppObject* (*)()>(fn)();
 }
 
-constexpr char invocation_display[] = "System.String Diagnostic[Int64]()";
 const void* const invocation_pointers[] = { "Diagnostic", &invocation_owner, &dn2cpp_string_type,
     reinterpret_cast<const void*>(&invocation_target), reinterpret_cast<const void*>(&invocation_thunk),
-    invocation_method_args, invocation_display };
+    invocation_method_args };
 
 struct InvocationFault
 {
@@ -178,7 +176,6 @@ Dn2CppMethodInfo invocation_row(int kind)
     row.ilAttrs = 0x16;
     row.genericParamCount = 1;
     row.genericArgs = invocation_method_args;
-    row.display = invocation_display;
     return row;
 }
 
@@ -262,7 +259,7 @@ void check_template_refusal_rows()
 {
     constexpr int32_t binding_flags = DN2CPP_CTOR_PARAM_ARRAY | DN2CPP_CTOR_VARARGS;
     auto packed = record(0, (1ULL << 5) | (1ULL << 18) | (1ULL << 19)
-        | (1ULL << 20) | (1ULL << 21) | (1ULL << 37) | (1ULL << 38) | (1ULL << 39),
+        | (1ULL << 20) | (1ULL << 21) | (1ULL << 33) | (1ULL << 34) | (1ULL << 35),
         { uint64_t(template_row_attrs) * 2, 14, 2, 1, 18, 1, 4, uint64_t(binding_flags) * 2 });
     auto decoded = *Dn2CppMetadataHandle<Dn2CppMethodInfo>::from_static(packed.bytes.data());
     require(decoded.attrs == template_row_attrs && decoded.preservable == 1
@@ -274,6 +271,32 @@ void check_template_refusal_rows()
         "a packed method row keeps its preserve marker, modifiers, return attributes and constructor binding flags");
     static const Dn2CppMethodInfo closed = template_row(0);
     static const Dn2CppMethodInfo preservable = template_row(1);
+    Dn2CppMethodRef display_only{};
+    display_only.type = &dn2cpp_methodinfo_type;
+    display_only.method = &closed;
+    display_only.reflectedType = &template_owner;
+    require(dn2cpp_string_equals(dn2cpp_reflection_handle_tostring(reinterpret_cast<Dn2CppObject*>(&display_only)),
+        dn2cpp_string_from_utf8("<Pointer>b__0", 13)) != 0,
+        "ToString uses the retained name when a template's signature cannot be displayed");
+
+    const Dn2CppBindingSignature missing_relation{5, nullptr, 7};
+    const Dn2CppBindingSignature type_argument{5, nullptr, 0};
+    const Dn2CppGenericTypeMetadata generic{nullptr, 0, &missing_relation, nullptr, 0, false};
+    Dn2CppTypeReflection reflection{};
+    reflection.genericMetadata = &generic;
+    Dn2CppTypeInfo known_owner{"InvokeDiagnostics.Declaring`1"};
+    known_owner.flags = DN2CPP_TF_GENERICDEF;
+    Dn2CppTypeInfo reflected{"InvokeDiagnostics.Reflected`1"};
+    reflected.flags = DN2CPP_TF_GENERICDEF;
+    reflected.reflectionData = &reflection;
+    auto inherited = closed;
+    inherited.declaringType = &known_owner;
+    inherited.returnReflectionSignature = &type_argument;
+    display_only.method = &inherited;
+    display_only.reflectedType = &reflected;
+    require(dn2cpp_string_equals(dn2cpp_reflection_handle_tostring(reinterpret_cast<Dn2CppObject*>(&display_only)),
+        dn2cpp_string_from_utf8("<Pointer>b__0", 13)) != 0,
+        "ToString does not resolve an unavailable generic base to format an inherited signature");
     require(template_refusal_names(closed, { "this closed generic instantiation has no compiled code; "
             "fix: name the closed generic instantiation statically" }),
         "a template row's pointer depth does not read as a preserve rule");
@@ -321,14 +344,12 @@ const Dn2CppMethodInfo overloaded_ctors[] = { [] {
     row.fnPtr = reinterpret_cast<void*>(&overloaded_ctor);
     row.invoker = reinterpret_cast<void*>(&overloaded_ctor_thunk);
     row.ilAttrs = 0x1886;
-    row.display = "Void .ctor(System.Object)";
     return row;
 }(), [] {
     Dn2CppMethodInfo row = overloaded_ctors[0];
     row.parameters = string_params;
     row.fnPtr = nullptr;
     row.invoker = nullptr;
-    row.display = "Void .ctor(System.String)";
     return row;
 }() };
 const Dn2CppTypeReflection overloaded_reflection = [] {
@@ -410,7 +431,6 @@ Dn2CppMethodInfo public_default_ctor_row(const Dn2CppTypeInfo& owner)
 {
     Dn2CppMethodInfo row{};
     row.name = ".ctor";
-    row.display = "Void .ctor()";
     row.declaringType = &owner;
     row.returnType = &dn2cpp_void_type;
     row.attrs = DN2CPP_MTHA_PUBLIC;
@@ -459,7 +479,6 @@ const Dn2CppMethodInfo fake_cctor_row = [] {
     row.attrs = DN2CPP_MTHA_STATIC | DN2CPP_MTHA_PRIVATE;
     row.vtableSlot = -1;
     row.ilAttrs = 0x0896; // SpecialName without RTSpecialName (0x1000)
-    row.display = "Void .cctor()";
     return row;
 }();
 const Dn2CppTypeReflection fake_cctor_reflection = [] {
@@ -557,7 +576,6 @@ const Dn2CppMethodInfo vararg_pub_first_ctors[] = { [] {
     row.constructorBinding = DN2CPP_CTOR_VARARGS;
     row.fnPtr = reinterpret_cast<void*>(&vararg_default_ctor);
     row.invoker = reinterpret_cast<void*>(&default_ctor_thunk);
-    row.display = "Void .ctor(...)";
     return row;
 }(), [] {
     Dn2CppMethodInfo row = public_default_ctor_row(vararg_pub_first_type);
@@ -934,18 +952,18 @@ void check_invocation_rows()
     // Native invocation plans retain row identity; each shape needs an immutable row.
     static const Dn2CppMethodInfo rows[] = { invocation_row(0), invocation_row(1), invocation_row(2) };
     constexpr uint64_t presence = (1ULL << 0) | (1ULL << 1) | (1ULL << 2) | (1ULL << 5)
-        | (1ULL << 6) | (1ULL << 12) | (1ULL << 15) | (1ULL << 16) | (1ULL << 23);
+        | (1ULL << 6) | (1ULL << 12) | (1ULL << 15) | (1ULL << 16);
     for (bool packed : { false, true })
     {
         // A callable row is the control for both missing-pointer paths.
         for (int kind : { 2, 0, 1 })
         {
             Record bytes = kind == 0
-                ? record(2, presence | (1ULL << 7), { 1, 2, 3, invocation_attrs * 2, 1, 4, 0x16 * 2, 2, 6, 7 })
+                ? record(2, presence | (1ULL << 7), { 1, 2, 3, invocation_attrs * 2, 1, 4, 0x16 * 2, 2, 6 })
                 : kind == 1
-                ? record(2, presence | (1ULL << 8), { 1, 2, 3, invocation_attrs * 2, 1, 5, 0x16 * 2, 2, 6, 7 })
+                ? record(2, presence | (1ULL << 8), { 1, 2, 3, invocation_attrs * 2, 1, 5, 0x16 * 2, 2, 6 })
                 : record(2, presence | (1ULL << 7) | (1ULL << 8),
-                    { 1, 2, 3, invocation_attrs * 2, 1, 4, 5, 0x16 * 2, 2, 6, 7 });
+                    { 1, 2, 3, invocation_attrs * 2, 1, 4, 5, 0x16 * 2, 2, 6 });
             Dn2CppMetadataHandle<Dn2CppMethodInfo> handle = packed
                 ? Dn2CppMetadataHandle<Dn2CppMethodInfo>::from_static(bytes.bytes.data()) : &rows[kind];
             Dn2CppMethodRef method{};
@@ -1196,9 +1214,8 @@ void check_object_virtual_equality_guard()
 }
 }
 
-static const Dn2CppMetadataText fixture_text{display_tokens};
 const Dn2CppMetadataBlock dn2cpp_metadata_blocks[129] = {
-    { pointers, &fixture_text, image_method.bytes.data(), image_method.length,
+    { pointers, nullptr, image_method.bytes.data(), image_method.length,
         image_ctor.bytes.data(), image_ctor.length },
     { pointers, nullptr, nullptr, 0, overrun_ctor.bytes.data(), overrun_ctor.length - 2 },
     { invocation_pointers, nullptr, nullptr, 0, nullptr, 0 }
@@ -1239,21 +1256,21 @@ int main()
         == offsetof(Dn2CppMethodInfo, returnRequiredCustomModifierCount) + sizeof(int32_t));
     static_assert(offsetof(Dn2CppMethodInfo, returnOptionalCustomModifiers)
         == offsetof(Dn2CppMethodInfo, preservable) + sizeof(int32_t));
-    static_assert(sizeof(void*) != 8 || (sizeof(Dn2CppMethodInfo) == 264
+    static_assert(sizeof(void*) != 8 || (sizeof(Dn2CppMethodInfo) == 232
         && offsetof(Dn2CppMethodInfo, preservable) % alignof(void*) == sizeof(int32_t)));
     static_assert(offsetof(Dn2CppMethodInfo, constructorBinding)
         == offsetof(Dn2CppMethodInfo, returnCustomAttrCount) + sizeof(int32_t));
     static_assert(sizeof(Dn2CppMethodInfo)
         == offsetof(Dn2CppMethodInfo, constructorBinding) + sizeof(int32_t));
-    static_assert(std::size(Dn2CppMethodInfo_fields) == 40
+    static_assert(std::size(Dn2CppMethodInfo_fields) == 36
         && Dn2CppMethodInfo_fields[19].offset == offsetof(Dn2CppMethodInfo, preservable)
         && Dn2CppMethodInfo_fields[20].offset == offsetof(Dn2CppMethodInfo, returnOptionalCustomModifiers)
-        && Dn2CppMethodInfo_fields[35].offset == offsetof(Dn2CppMethodInfo, definitionSignature)
-        && Dn2CppMethodInfo_fields[36].offset == offsetof(Dn2CppMethodInfo, initializer)
-        && Dn2CppMethodInfo_fields[37].offset == offsetof(Dn2CppMethodInfo, returnCustomAttrs)
-        && Dn2CppMethodInfo_fields[38].offset == offsetof(Dn2CppMethodInfo, returnCustomAttrCount)
-        && Dn2CppMethodInfo_fields[39].offset == offsetof(Dn2CppMethodInfo, constructorBinding)
-        && Dn2CppMethodInfo_fields[39].encoding == Encoding::Signed32);
+        && Dn2CppMethodInfo_fields[31].offset == offsetof(Dn2CppMethodInfo, definitionSignature)
+        && Dn2CppMethodInfo_fields[32].offset == offsetof(Dn2CppMethodInfo, initializer)
+        && Dn2CppMethodInfo_fields[33].offset == offsetof(Dn2CppMethodInfo, returnCustomAttrs)
+        && Dn2CppMethodInfo_fields[34].offset == offsetof(Dn2CppMethodInfo, returnCustomAttrCount)
+        && Dn2CppMethodInfo_fields[35].offset == offsetof(Dn2CppMethodInfo, constructorBinding)
+        && Dn2CppMethodInfo_fields[35].encoding == Encoding::Signed32);
     auto event = packed_event.operator->();
     require(event->name == unicode && event->declaringType == &original_type
         && event->handlerType == &substituted_type && event->handlerRecipe == &field_signature
@@ -1451,40 +1468,40 @@ int main()
         && parameter.customModifiersKnown == 1, "known empty modifiers");
     require(Dn2CppMetadataHandle<Dn2CppParamInfo>::from_static(unknown.bytes.data())->customModifiersKnown == 0,
         "unknown modifiers remain distinct from empty");
-    auto pass_record = record(0, (1ULL << 12) | (1ULL << 13) | (1ULL << 14),
+    auto pass_record = record(0, (1ULL << 10) | (1ULL << 11) | (1ULL << 12),
         { 3, DN2CPP_PASS_BYREF * 2, 1 });
     auto pass = *Dn2CppMetadataHandle<Dn2CppParamInfo>::from_static(pass_record.bytes.data());
     require(pass.genericDefinitionKey == unicode && pass.passKind == DN2CPP_PASS_BYREF
         && pass.passType == &original_type, "parameter invocation descriptors preserve their identity");
-    auto dispatch_record = record(0, (1ULL << 27) | (1ULL << 28) | (1ULL << 29) | (1ULL << 30),
+    auto dispatch_record = record(0, (1ULL << 23) | (1ULL << 24) | (1ULL << 25) | (1ULL << 26),
         { 3, 4, 0x06000001 * 2, 1 });
     auto dispatch = *Dn2CppMetadataHandle<Dn2CppMethodInfo>::from_static(dispatch_record.bytes.data());
     require(dispatch.genericDefinitionReturnKey == unicode && dispatch.gvmRootDepth == 2
         && dispatch.gvmRootToken == 0x06000001 && dispatch.returnPassType == &original_type,
         "method invocation descriptors preserve generic roots and return types");
-    auto function_record = record(0, (1ULL << 5) | (1ULL << 32),
+    auto function_record = record(0, (1ULL << 5) | (1ULL << 28),
         { DN2CPP_MTHA_RETURN_POINTER * 2, 1 });
     auto function = *Dn2CppMetadataHandle<Dn2CppMethodInfo>::from_static(function_record.bytes.data());
     require(function.returnSignatureType == &original_type && function.returnPassType == nullptr,
         "function-pointer identity remains separate from Invoke's IntPtr boxing marker");
-    auto pointer_parameter_record = record(0, (1ULL << 14) | (1ULL << 16), { 1, 4 });
+    auto pointer_parameter_record = record(0, (1ULL << 12) | (1ULL << 14), { 1, 4 });
     auto pointer_parameter = *Dn2CppMetadataHandle<Dn2CppParamInfo>::from_static(pointer_parameter_record.bytes.data());
     require(pointer_parameter.passType == &original_type && pointer_parameter.bindingPointeeType == pointers[3],
         "pointer binding identity remains separate from parameter marshalling");
-    auto pointer_return_record = record(0, (1ULL << 30) | (1ULL << 33), { 1, 4 });
+    auto pointer_return_record = record(0, (1ULL << 26) | (1ULL << 29), { 1, 4 });
     auto pointer_return = *Dn2CppMetadataHandle<Dn2CppMethodInfo>::from_static(pointer_return_record.bytes.data());
     require(pointer_return.returnPassType == &original_type && pointer_return.returnBindingPointeeType == pointers[3]
         && pointer_return.returnSignatureType == nullptr,
         "pointer return binding identity crosses the high presence-mask bit without changing boxing");
-    auto query_parameter_record = record(0, (1ULL << 14) | (1ULL << 17), { 1, 4 });
+    auto query_parameter_record = record(0, (1ULL << 12) | (1ULL << 15), { 1, 4 });
     auto query_parameter = *Dn2CppMetadataHandle<Dn2CppParamInfo>::from_static(query_parameter_record.bytes.data());
     require(query_parameter.passType == &original_type && query_parameter.reflectionSignature == pointers[3],
         "query parameter AST relocates independently of Invoke pass type");
-    auto query_return_record = record(0, (1ULL << 30) | (1ULL << 34), { 1, 4 });
+    auto query_return_record = record(0, (1ULL << 26) | (1ULL << 30), { 1, 4 });
     auto query_return = *Dn2CppMetadataHandle<Dn2CppMethodInfo>::from_static(query_return_record.bytes.data());
     require(query_return.returnPassType == &original_type && query_return.returnReflectionSignature == pointers[3],
         "query return AST relocates above the high presence-mask bit");
-    auto definition_signature_record = record(0, (1ULL << 30) | (1ULL << 35), { 1, 4 });
+    auto definition_signature_record = record(0, (1ULL << 26) | (1ULL << 31), { 1, 4 });
     auto definition_signature = *Dn2CppMetadataHandle<Dn2CppMethodInfo>::from_static(definition_signature_record.bytes.data());
     require(definition_signature.returnPassType == &original_type && definition_signature.definitionSignature == pointers[3],
         "symbolic MethodDef query recipes relocate independently of Invoke pass types");
@@ -1622,26 +1639,6 @@ int main()
     require_rejected([&] {
         (void)*Dn2CppMetadataHandle<Dn2CppFieldInfo>::from_static(malformed.bytes.data());
     }, "out-of-range 32-bit values are rejected rather than truncated");
-    Record invalid_display_block;
-    invalid_display_block.bytes[invalid_display_block.length++] = 0xff;
-    append_unsigned(invalid_display_block, dn2cpp_metadata_block_count);
-    append_unsigned(invalid_display_block, 1);
-    append_unsigned(invalid_display_block, 0);
-    require_rejected([&] {
-        dn2cpp_metadata_string(reinterpret_cast<const char*>(invalid_display_block.bytes.data()));
-    }, "display block index must name a registered block before reading its token pool");
-    const char tokenized[] = { char(0xff), 0, 3, 0, 1, 2 };
-    int64_t before = dn2cpp_gc_allocated_bytes_current_thread();
-    Dn2CppString* plain_display = dn2cpp_metadata_string(unicode);
-    int64_t plain_bytes = dn2cpp_gc_allocated_bytes_current_thread() - before;
-    before = dn2cpp_gc_allocated_bytes_current_thread();
-    Dn2CppString* packed_display = dn2cpp_metadata_string(tokenized);
-    int64_t packed_bytes = dn2cpp_gc_allocated_bytes_current_thread() - before;
-    require(plain_display->length == packed_display->length
-        && std::memcmp(plain_display->chars, packed_display->chars,
-            plain_display->length * sizeof(char16_t)) == 0,
-        "token display reconstructs exact UTF-16 including surrogate pairs");
-    require(plain_bytes == packed_bytes, "token display only allocates the final managed string");
     check_template_refusal_rows();
     check_constructor_binding();
     check_initonly_store_refusals();

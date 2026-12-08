@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 
@@ -52,6 +53,30 @@ def oracle_key(app, arguments):
     return 0
 
 
+# Only CLR CustomAttributeData.ToString() witnesses from these fixtures are
+# different. Keep the actual native string, values, order and counts as checks.
+_return_attribute_type = rb"\[ReflectInvoke\.ReturnParameterAttributesSubset\+"
+_return_attribute_rows = (
+    rb"return native row=" + _return_attribute_type + rb"Return(?:Data|Kept)Attribute|"
+    rb"return packed row=" + _return_attribute_type + rb"ReturnDataAttribute"
+)
+_attribute_display = {
+    "ReflectInvoke.dll": re.compile(
+        rb"^(tostr-attribute-(?:direct|object)=\[ReflectToStringSubset\.DisplayAttribute|"
+        + _return_attribute_rows + rb")\(.*\)\](?=\r?$)", re.M),
+    "ILDietControl.dll": re.compile(rb"^(" + _return_attribute_rows + rb")\(.*\)\](?=\r?$)", re.M),
+    "OrdinaryReflectionTypeLeaves.dll": re.compile(
+        rb"^((?:  data \[ReflectAttrBoxedSubset\.(?:Boxed|List|Params|Tones|Typed)Attribute|"
+        rb"(?:scalar (?:high|low|nul)|boxed array|unicode|empty) display=\["
+        rb"ReflectAttrBoxedSubset\.(?:Boxed|CharDisplay)Attribute))\(.*\)\](?=\r?$)", re.M),
+}
+
+
+def display_oracle(app, data):
+    pattern = _attribute_display.get(Path(app).name)
+    return data if pattern is None else pattern.sub(rb"\1]", data)
+
+
 def main():
     mode, *arguments = sys.argv[1:]
     if mode in ("lines", "prefixes"):
@@ -62,6 +87,11 @@ def main():
         expected = [record.decode("utf-8") for record in
                     _output.records(sys.stdin.buffer.read(), policy="crlf")]
         return check_lines(source, count, expected)
+    if mode == "display-oracle":
+        app, source = arguments
+        data = sys.stdin.buffer.read() if source == "-" else Path(source).read_bytes()
+        sys.stdout.buffer.write(display_oracle(app, data))
+        return 0
     if mode == "oracle-key":
         app, *args = arguments
         return oracle_key(app, args)

@@ -3847,14 +3847,11 @@ internal sealed partial class CppEmitter
                         ca = _e.BuildAttrTable(_sb, $"{en.CppName}_fld{rows.Count}", en.Module,
                             fd.GetCustomAttributes());
                     int fldToken = System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(fdh);
-                    string fieldDisplayType = literal
-                        ? _e.ReflectionSignatureType(TypeDesc.MakeClass(en))
-                        : _e.ReflectionSignatureType(TypeDesc.MakePrimitive(en.EnumUnderlying));
                     rows.Add(new MetadataRow(new[] {
                         MetadataValue.Text(fname), MetadataValue.Ref(_e.TypeInfoRef(en, "enum field row's declaring type")), MetadataValue.Ref(ftInfo),
                         MetadataValue.ExplicitSigned(attrs), MetadataValue.Ref(get), MetadataValue.Ref(set),
                         MetadataValue.Ref(ca.Expr), MetadataValue.Signed(ca.Count), MetadataValue.Signed((int)fd.Attributes), MetadataValue.Signed(fldToken),
-                        MetadataValue.Signed(lv), MetadataValue.Display(fieldDisplayType + " " + fname),
+                        MetadataValue.Signed(lv),
                     }));
                 }
             }
@@ -4211,7 +4208,6 @@ internal sealed partial class CppEmitter
                     MetadataValue.Text(f.Name), MetadataValue.Ref(_e.TypeInfoRef(cls, "field row's declaring type")), MetadataValue.Ref(ftInfo),
                     MetadataValue.ExplicitSigned(attrs), MetadataValue.Ref(get), MetadataValue.Ref(set), MetadataValue.Ref(ca.Expr), MetadataValue.Signed(ca.Count),
                     MetadataValue.Signed((int)f.Attributes), MetadataValue.Signed(fldToken), MetadataValue.Signed(literalBits),
-                    MetadataValue.Display((fieldSignature?.Name ?? _e.ReflectionSignatureType(f.Type)) + " " + f.Name),
                     MetadataValue.Ref(valueCheck), MetadataValue.Ref(querySignature),
                 }));
             }
@@ -4293,7 +4289,7 @@ internal sealed partial class CppEmitter
                 if (!symbolic)
                     _e.NoteBindingTypeArguments(cls, m, m.Signature.ReturnType, ps);
                 var names = ParamNames(m, ps.Length);
-                var genericDefinition = _e.ReflectionGenericMethodDefinition(m, names);
+                var genericDefinition = _e.ReflectionGenericMethodDefinitionKeys(m);
                 var modifierSig = CustomModifiers(m);
                 bool modifiersKnown = modifierSig is not null
                     && modifierSig.ParameterTypes.Length == ps.Length;
@@ -4325,8 +4321,6 @@ internal sealed partial class CppEmitter
                             req = RenderCustomModifiers(modifierSig!.ParameterTypes[i].Required);
                             opt = RenderCustomModifiers(modifierSig.ParameterTypes[i].Optional);
                         }
-                        string pdisplay = _e.ReflectionSignatureType(ps[i])
-                            + (names[i] is { Length: > 0 } pName ? " " + pName : "");
                         var pass = symbolic ? (Kind: 0, Type: "nullptr")
                             : _e.ReflectionPass(ps[i], _emittedEnums, FunctionPointerSpelling(m, i, ps[i]));
 
@@ -4334,7 +4328,7 @@ internal sealed partial class CppEmitter
                             MetadataValue.Ref(ptInfo), MetadataValue.Text(names[i] is { Length: > 0 } parameterName ? parameterName : null),
                             MetadataValue.Ref(pca.Expr), MetadataValue.Signed(pca.Count), MetadataValue.Signed(pAttrs),
                             MetadataValue.Ref(req.Expr), MetadataValue.Signed(req.Count), MetadataValue.Ref(opt.Expr), MetadataValue.Signed(opt.Count),
-                            MetadataValue.Signed(modifiersKnown ? 1 : 0), MetadataValue.Display(pdisplay), MetadataValue.Display(genericDefinition is { } pd ? pd.Parameters[i] : null),
+                            MetadataValue.Signed(modifiersKnown ? 1 : 0),
                             MetadataValue.Text(genericDefinition is { } pk ? pk.ParameterKeys[i] : null),
                             MetadataValue.Signed(pass.Kind), MetadataValue.Ref(pass.Type),
                             MetadataValue.Ref(defaultValue),
@@ -4573,8 +4567,7 @@ internal sealed partial class CppEmitter
                     MetadataValue.Signed(genericCount), MetadataValue.Ref(genArgsExpr),
                     MetadataValue.Ref(retReq.Expr), MetadataValue.Signed(retReq.Count), MetadataValue.Signed(preservable),
                     MetadataValue.Ref(retOpt.Expr), MetadataValue.Signed(retOpt.Count),
-                    MetadataValue.Signed(modifiersKnown ? 1 : 0), MetadataValue.Display(_e.ReflectionMethodDisplay(m)), MetadataValue.Display(genericDefinition is { } methodDisplayParts ? methodDisplayParts.Method : null),
-                    MetadataValue.Display(_e.ReflectionSignatureType(m.Signature.ReturnType)), MetadataValue.Display(genericDefinition is { } rd ? rd.Return : null),
+                    MetadataValue.Signed(modifiersKnown ? 1 : 0),
                     MetadataValue.Text(genericDefinition is { } rk ? rk.ReturnKey : null),
                     MetadataValue.Signed(gvmRootDepth), MetadataValue.Signed(gvmRootToken),
                     MetadataValue.Ref(retPass.Referent),
@@ -4687,14 +4680,10 @@ internal sealed partial class CppEmitter
                     if (_c.KeepsTypeAttributeMetadata(cls) && !_e.IsOpaque(cls))
                         pca = _e.BuildAttrTable(_sb, $"{cls.CppName}_prp{rows.Count}", cls.Module, pd.GetCustomAttributes());
                     int prpToken = System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(ph);
-                    IReadOnlyList<TypeDesc> indexParams = getter is not null
-                        ? getter.Signature.ParameterTypes
-                        : setter!.Signature.ParameterTypes.Take(setter.Signature.ParameterTypes.Length - 1).ToArray();
-                    string display = _e.ReflectionPropertyDisplay(name, psig.ReturnType, indexParams);
                     rows.Add(new MetadataRow(new[] {
                         MetadataValue.Text(name), MetadataValue.Ref(_e.TypeInfoRef(cls, "property row's declaring type")), MetadataValue.Ref(propType),
                         MetadataValue.Ref(getterExpr), MetadataValue.Ref(setterExpr), MetadataValue.ExplicitSigned(attrs),
-                        MetadataValue.Ref(pca.Expr), MetadataValue.Signed(pca.Count), MetadataValue.Signed(prpToken), MetadataValue.Display(display),
+                        MetadataValue.Ref(pca.Expr), MetadataValue.Signed(pca.Count), MetadataValue.Signed(prpToken),
                     }));
                 }
             }

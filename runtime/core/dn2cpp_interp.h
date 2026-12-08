@@ -21,7 +21,7 @@
 #define DN2CPP_BPI_MAGIC "DN2BPI\0"
 // The only format version the loader accepts: +1 on any change a BPI of another
 // version would misread, a record layout or an import identity (sigShape).
-#define DN2CPP_BPI_VERSION 4u
+#define DN2CPP_BPI_VERSION 5u
 
 // Header.flags bits (offset 12). bit0 = register-based bytecode.
 #define DN2CPP_BPI_FLAG_REGCODE 0x1u
@@ -53,18 +53,17 @@ enum Dn2CppBpiSectionKind : uint32_t
                                        //   { u32 slot; u32 patchMethodIdx }[overrideCount] }
     DN2CPP_BPI_SEC_LOCALSIG = 9,       // flat u32 EntityRef[] (arg+local type refs)
     DN2CPP_BPI_SEC_USERSTRINGS = 10,   // UTF-16 ldstr arena: { u32 charLen; u16 utf16[charLen] }
-    DN2CPP_BPI_SEC_SWITCHTABLE = 11,   // flat u32[] (instruction indices)
-    DN2CPP_BPI_SEC_METHODMETADATA = 13, // Dn2CppBpiMethodMetadata[]
-    DN2CPP_BPI_SEC_PARAMETERMETADATA = 14, // Dn2CppBpiParameterMetadata[]
-    DN2CPP_BPI_SEC_ITFDESC = 12,       // interface-implementation descriptions for patch types:
+    DN2CPP_BPI_SEC_ITFDESC = 11,       // interface-implementation descriptions for patch types:
                                        //   { u32 itfCount;
                                        //     { u32 itfImport; u32 fullSlotCount; u32 implCount;
                                        //       { u32 slot; u32 patchMethodIdx }[implCount] }[itfCount] }
+    DN2CPP_BPI_SEC_METHODMETADATA = 12, // Dn2CppBpiMethodMetadata[]
+    DN2CPP_BPI_SEC_PARAMETERMETADATA = 13, // Dn2CppBpiParameterMetadata[]
 };
 
 // ---- on-disk records (fixed layouts) ----
 
-// Header (64 bytes, fixed).
+// Header (48 bytes, fixed).
 struct Dn2CppBpiHeader
 {
     char magic[8];             // "DN2BPI\0\0"
@@ -79,10 +78,8 @@ struct Dn2CppBpiHeader
     uint32_t importCount;      // ImportTable record count (for bind allocation)
     uint32_t entryMethodIdx;   // patch entry point (0xFFFFFFFF = none)
     uint32_t patchVersion;     // deployment ordering key (0 = unversioned default)
-    uint8_t reserved[16];      // zero-filled; claimed front-to-back by additive
-                               // fields whose zero value means pre-field behavior
 };
-static_assert(sizeof(Dn2CppBpiHeader) == 64, "BPI header is 64 bytes");
+static_assert(sizeof(Dn2CppBpiHeader) == 48, "BPI header is 48 bytes");
 
 // SectionTable entry (16 bytes, fixed).
 struct Dn2CppBpiSection
@@ -125,9 +122,6 @@ struct Dn2CppBpiType
     uint32_t flags;         // mirror of DN2CPP_TF_* + interp-specific bits
     uint32_t itfDescOff;    // into ItfDescTable (interface-implementation overrides for
                             // this patch type; 0xFFFFFFFF = implements no interface).
-                            // (Was the always-zero instanceSize slot — the loader owns
-                            // the numeric layout and computes the size at load, so the
-                            // record never carried a size and this word was free.)
     uint32_t fieldStartCount; // fieldStart in the high 16 bits, fieldCount in the low 16
     uint32_t methodStart;
     uint32_t methodCount;
@@ -181,21 +175,18 @@ struct Dn2CppBpiMethodMetadata
     uint32_t attrs;
     uint32_t implAttrs;
     uint32_t returnRef;
-    uint32_t displayOff;
-    uint32_t returnDisplayOff;
     uint32_t parameterStart;
     uint32_t parameterCount;
 };
-static_assert(sizeof(Dn2CppBpiMethodMetadata) == 36, "BPI method metadata is 36 bytes");
+static_assert(sizeof(Dn2CppBpiMethodMetadata) == 28, "BPI method metadata is 28 bytes");
 
 struct Dn2CppBpiParameterMetadata
 {
     uint32_t typeRef;
     uint32_t nameOff;
     uint32_t attrs;
-    uint32_t displayOff;
 };
-static_assert(sizeof(Dn2CppBpiParameterMetadata) == 16, "BPI parameter metadata is 16 bytes");
+static_assert(sizeof(Dn2CppBpiParameterMetadata) == 12, "BPI parameter metadata is 12 bytes");
 
 // One pre-resolved instruction (12 bytes, fixed). `op` is the raw ECMA-335
 // opcode value (u16; two-byte opcodes encode as 0xFExx), with short forms

@@ -2341,6 +2341,7 @@ for axis in native dotnet; do
         '== return parameter attributes ==' 'return parameter attributes end' \
         'return native data=True/2' 'return packed data=True/1/T' \
         'ordinary parameter data=True/1' \
+        'return native arg=1/String/data' 'return native arg=1/String/retained' 'return packed arg=1/String/generic' \
         'return native instance=native/named/7/-1/True' 'return packed instance=packed/generic/9/U/True' \
         'late parameter data=1/1' 'late parameter call=17'
 done

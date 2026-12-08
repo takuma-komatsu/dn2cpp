@@ -38,14 +38,14 @@ invariants:
 ## File layout
 
 ```
-[ Header(64B) ][ SectionTable ][ Section 1 ][ Section 2 ] ... (16B aligned)
+[ Header(48B) ][ SectionTable ][ Section 1 ][ Section 2 ] ... (16B aligned)
 ```
 
-### Header (64 bytes, fixed)
+### Header (48 bytes, fixed)
 | off | size | field | description |
 |-----|------|-------|-------------|
 | 0  | 8 | `magic` | `"DN2BPI\0\0"` |
-| 8  | 4 | `formatVersion` | `DN2CPP_BPI_VERSION` (`runtime/core/dn2cpp_interp.h`): +1 on any change a BPI of another version would misread: a record layout or an import identity (`sigShape`). The loader accepts only its own version |
+| 8  | 4 | `formatVersion` | `DN2CPP_BPI_VERSION` (`runtime/core/dn2cpp_interp.h`); only the current format is accepted |
 | 12 | 4 | `flags` | bit0 selects the register code format (§Register code format — the converter's default; 0 = the stack encoding, forced by `--patch-stackcode`). Loaders reject unknown bits |
 | 16 | 8 | `baseImageAbiHash` | hash of the base-image ABI contract (below). The loader checks it against the running base |
 | 24 | 4 | `sectionCount` | |
@@ -54,11 +54,6 @@ invariants:
 | 36 | 4 | `importCount` | ImportTable record count (for ImportBinding allocation) |
 | 40 | 4 | `entryMethodIdx` | patch entry point (`0xFFFFFFFF` = none) |
 | 44 | 4 | `patchVersion` | deployment ordering key (`--patch-version`; 0 = unversioned default). Directory loads apply BPIs in ascending order (§Deployment) |
-| 48 | 16 | reserved | zero-filled |
-
-Reserved header bytes are claimed front-to-back by additive fields whose zero
-value must mean the pre-field behavior, so older BPIs (which zero-fill the
-region) stay readable without a `formatVersion` bump.
 
 ### SectionTable entry (16 bytes, fixed)
 | off | size | field |
@@ -81,10 +76,9 @@ region) stay readable without a `formatVersion` bump.
 | 8 | VtableDescTable | slot-override descriptions for patch types |
 | 9 | LocalSigTable | per-method arg+local type-reference sequences |
 | 10 | UserStringPool | UTF-16 arena for `ldstr` |
-| 11 | SwitchTable | target-index sequences for `switch` |
-| 12 | ItfDescTable | interface-implementation descriptions for patch types |
-| 13 | MethodMetadata | private reflection identities of interpreted interface implementations |
-| 14 | ParameterMetadata | parameters of those method identities |
+| 11 | ItfDescTable | interface-implementation descriptions for patch types |
+| 12 | MethodMetadata | private reflection identities of interpreted interface implementations |
+| 13 | ParameterMetadata | parameters of those method identities |
 
 ## Section details
 
@@ -148,7 +142,7 @@ a slot type, or an array element — emits an import the loader cannot bind.
 | 0  | 4 | `nameOff` |
 | 4  | 4 | `baseRef` (EntityRef: Import = AOT base / PatchEntity = patch base — always a **smaller** TypeTable index, the converter bakes the table base-before-derived (patch-base-depth order) so the loader constructs in one pass / `0xFFFFFFFF` = object) |
 | 8  | 4 | `flags` (mirror of `DN2CPP_TF_*` + interp-specific bits) |
-| 12 | 4 | `itfDescOff` (into ItfDescTable — this type's interface-implementation run; `0xFFFFFFFF` = implements no base-image interface. Occupies the record's former, always-zero `instanceSize` word: the loader owns the numeric layout and computes the size against the live base type-info at load (§Load step 5), so no size is ever baked) |
+| 12 | 4 | `itfDescOff` (into ItfDescTable — this type's interface-implementation run; `0xFFFFFFFF` = implements no base-image interface) |
 | 16 | 4 | `fieldStart` / `fieldCount` (packed in high/low 16 bits) |
 | 20 | 4 | `methodStart` |
 | 24 | 4 | `methodCount` |
@@ -202,15 +196,15 @@ Int64/Double/references) and rounds the final size up to 8.
 | 36 | 2 | `ehCount` |
 | 38 | 2 | `vtableSlot` (occupied slot; `0xFFFF` if non-virtual) |
 
-### MethodMetadata (13) and ParameterMetadata (14)
+### MethodMetadata (12) and ParameterMetadata (13)
 
 MethodMetadata contains sparse records for the patch methods selected by interface
-dispatch. Each record contains `methodIdx`, the original MethodDef `token`, raw
-MethodAttributes and MethodImplAttributes, the return EntityRef, method and return
-display StringPool offsets, and a ParameterMetadata start/count. ParameterMetadata
-records contain the parameter EntityRef, name StringPool offset (`0xFFFFFFFF` for
-no name), raw ParameterAttributes, and display StringPool offset. The native
-record declarations in `dn2cpp_interp.h` define the fixed layout.
+dispatch. Each 28-byte record contains `methodIdx`, the original MethodDef
+`token`, raw MethodAttributes and MethodImplAttributes, the return EntityRef,
+and a ParameterMetadata start/count. Each 12-byte ParameterMetadata record
+contains the parameter EntityRef, name StringPool offset (`0xFFFFFFFF` for no
+name), and raw ParameterAttributes. Display text is formatted from these
+identities and signatures when needed and is not part of the file.
 
 The loader validates identities, descriptor extents, declaring-type ownership,
 frame signatures and implemented interface signatures before publication. Each
@@ -242,7 +236,6 @@ recorded; queries needing those values refuse explicitly.
 - branches `br`/`brtrue`/`beq`…: `a` = **target instruction index**
   (absolute, pre-normalized). Conditional branches carry the operand-kind
   hint (below) in `b`.
-- `switch`: `a` = SwitchTable start index, `b` = count.
 - `call`/`callvirt`/`newobj`/`ldftn`: `a` = method `EntityRef`,
   `b` = constrained type reference or 0. For a PatchEntity or Import
   `call`/`callvirt` target, `b` bit0 = the callee returns a value (the caller
@@ -439,7 +432,7 @@ the hash and mechanically rejects the stale BPI. New virtual slot declarations
 through dedicated type-info entries, not vtable slots) are conversion-time
 rejections.
 
-### ItfDescTable (12)
+### ItfDescTable (11)
 `TypeRecord.itfDescOff` points at
 `{ u32 itfCount; ItfEntry[itfCount] }`,
 `ItfEntry = { u32 itfImport; u32 fullSlotCount; u32 implCount; SlotImpl[implCount] }`,
@@ -479,19 +472,14 @@ eval/local slots (box/unbox, GC scanning). The arena also holds each method
 import's `[return, params…]` signature run (referenced from
 `ImportRecord.aux1`).
 
-### SwitchTable (11)
-A flat array of `u32` (instruction indices). Referenced by a `switch`
-instruction as `(a = start, b = count)`.
-
 ## Register code format (`Header.flags` bit0)
 
 `Header.flags` bit0 = 1 selects the **register interpretation of the
 CodeSection**. Nothing else about the file changes: the same 12-byte
 instruction record size, the same section kinds and layout, the same encoding
-of every other section, and no `formatVersion` bump — the bit reinterprets
-CodeSection records only. A loader that does not support the bit rejects the
-file (the directory loader skips it): loaders enforce a supported-flags mask,
-so an unknown bit is never silently run through the wrong dispatch loop.
+of every other section. The bit reinterprets CodeSection records only.
+Loaders reject unknown flag bits rather than running them through the wrong
+dispatch loop.
 
 > This section is the normative specification for the register format. The C++
 > X-macro opcode list (`runtime/core/dn2cpp_interp_regops.h`) and its C# mirror
@@ -895,7 +883,7 @@ The sidecar manifest `base-abi.json` (co-produced by the `--hotupdate-base`
 build, consumed by `--emit-patch`) is:
 
 ```json
-{ "contractVersion": 1, "hash": "0x<16 hex digits>",
+{ "contractVersion": 2, "hash": "0x<16 hex digits>",
   "vtables": {
     "<canonicalName>": ["<slot 0 SigKey>", "<slot 1 SigKey>", ...]
   },
@@ -911,6 +899,7 @@ build, consumed by `--emit-patch`) is:
 }
 ```
 
+The converter requires the current sidecar version and all four maps below.
 `vtables` carries the vtable layout of every emitted class that has a live
 vtable (the same per-slot SigKeys as the contract's V lines, so the manifest
 cannot drift from the hash): the converter resolves a patch override to its
@@ -936,9 +925,8 @@ direction: a `-r` naming a shim whose recorded outcome is not `Injected` or
 `AlreadyLoaded` means the base does not carry it, so names resolved against it
 would bake into imports that bind against nothing.
 `PatchConverter.CheckDefaultRefSymmetry` rejects that at bake, naming the shim
-and the base's verdict, and runs **before** the reference set is loaded. A
-sidecar written before this key existed carries no `defaultRefs` object and
-asserts nothing.
+and the base's verdict, and runs **before** the reference set is loaded.
+Every shipped shim's verdict is required, including when the shim is absent.
 
 ## Generics on the patch surface
 
@@ -1267,8 +1255,8 @@ i.e. `+=`/`-=`) is a conversion-time rejection.
      by name + parameter count + staticness, then disambiguated by full
      `sigShape` (§Generic methods). A same-`(name, arity, staticness)` set with
      no `sigShape` match is unresolved, never a silent bind onto a sibling;
-     two rows carrying the import's `sigShape`, or several legacy unshaped
-     rows, are ambiguous. The `aux1`
+     two rows carrying the import's `sigShape` are ambiguous. A row with no
+     shape does not participate. The `aux1`
      signature run is decoded into per-value marshal descriptors (scalars
      box/unbox across the invoker-thunk boundary; references pass through).
 
@@ -1365,7 +1353,7 @@ over the same load pipeline (`runtime/core/dn2cpp_interp.cpp`):
   (byte-wise, lowercase); everything else is ignored. A missing or unopenable
   directory is the normal fresh-install state and loads nothing (returns 0).
 - **Header pre-validation, skip on staleness**: each candidate is whole-read
-  once and its 64-byte header checked — length, `magic`, `formatVersion`,
+  once and its 48-byte header checked — length, `magic`, `formatVersion`,
   `baseImageAbiHash`. A failure skips the file with a one-line stderr
   diagnostic and the load continues: patches baked against a previous base
   build are the routine post-base-update deployment state and must never block
@@ -1443,12 +1431,13 @@ ordinary §Load step-3 path. Fences on that surface:
 
 `gates/build-and-run-hotupdate-godot.sh` exercises the whole flow.
 
-## Versioning and compatibility
+## Format and base validation
 
-- `formatVersion`: +1 on any change a BPI of another version would misread —
-  a record layout or an import identity; the loader rejects any other
-  version, so a base image loads only BPIs baked by a converter of its own
-  format.
+- `formatVersion`: a single wire revision. Increment it when changing record
+  layouts or import identities. Old files and unknown sections are rejected;
+  no format migration is performed. The converter also requires a current
+  base manifest. Rebuild the base to produce a new sidecar and bake its patches
+  again when the format changes.
 - `flags`: loaders enforce a supported-flags mask and reject an unknown bit.
 - `baseImageAbiHash`: independently of format compatibility, guarantees
   **base-binary compatibility** — a base rebuild that changes layouts/slots

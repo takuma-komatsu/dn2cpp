@@ -2596,28 +2596,29 @@ plan lifetime contract.
 Names remain directly comparable UTF-8 strings with exact and suffix sharing.
 Static type registry keys reuse already pooled plain ASCII names; other keys
 retain explicit UTF-8 literals.
-In generated packed rows the schema distinguishes name/display fields from
-executable and object pointers. A one-based image-wide string id indexes a
-32-bit byte offset, not a relocated pointer per type. A display offset's high
-bit selects the encoded display byte pool; raw displays share the name pool.
-Both bases are immutable and resolved without startup work. Other packed
-pointers stay in their owning block; builtin adjacent blocks and native rows
-keep real pointers. This does not change the hot type header or row identity.
+In generated packed rows the schema distinguishes name fields from
+executable and object pointers. A one-based image-wide name ID indexes a
+32-bit UTF-8 pool offset, not a relocated pointer per type. These names are
+resolved without startup work. Other packed pointers stay in their owning
+block; builtin adjacent blocks and native rows keep real pointers. This does
+not change the hot type header or row identity.
 At every stripping level, packed method and constructor records on static
 closed generic types share repeated name, token, flag, slot and arity values.
 An odd zigzag value in the nonnegative MethodDef token slot indexes an image-wide
-pointer-free descriptor. A reference to the codec symbol in the image root
-makes a stale runtime library fail to link. Declaring types, callable targets,
-closed signatures and row addresses remain local. Native, runtime-created and
-hot-update layouts do not use this encoding.
-Packed signature displays can carry a token stream marked by an invalid UTF-8
-leading byte. The display reader computes the final UTF-16 length and writes
-directly into the returned managed string. The emitter accounts for dictionary
-cost when choosing tokenization. Native rows use directly shared UTF-8 displays.
-Displays containing NUL or unpaired surrogates use a length-prefixed UTF-16
-stream in either row format; they never enter the UTF-8 name or token pool.
-Attribute records retain order and factories;
-sharing their metadata does not share the attribute instances returned to callers.
+pointer-free descriptor. Declaring types, callable targets, closed
+signatures and row addresses remain local. Native, runtime-created and
+hot-update layouts do not use this encoding. Every generated image references
+its reflection row-layout symbol so a stale runtime library fails to link.
+
+Member and parameter `ToString()` format names and retained signature information
+on demand. The formatter can read symbolic signature recipes without resolving
+them to new runtime types; if the available signature is incomplete, it prints
+the name. There are no preformatted display strings or roots introduced just
+for formatting. Reflection search, type and member identity, and invocation do
+not use these displays. `CustomAttributeData.ToString()` displays only the
+attribute type; the argument data, order and factories are still retained
+under the same rules. Sharing attribute metadata does not share the attribute
+instances returned to callers.
 
 Object and ValueType fallback rows answer named lookups through the common
 handle API; member enumeration does not append those fallback rows. Reflection

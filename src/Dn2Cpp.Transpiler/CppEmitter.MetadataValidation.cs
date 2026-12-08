@@ -73,7 +73,7 @@ internal sealed partial class CppEmitter
                 throw new InvalidOperationException("Metadata lost an explicit value.");
             if (expected.StringValue is { } text)
             {
-                var strings = expected.IsDisplay ? _metadataDisplays : _metadataNames;
+                var strings = _metadataNames;
                 if (value == 0 || value > (ulong)strings.Count || strings[(int)value - 1] != text)
                     throw new InvalidOperationException("Metadata changed a string value.");
             }
@@ -92,42 +92,6 @@ internal sealed partial class CppEmitter
                 throw new InvalidOperationException("Metadata changed an unsigned or null value.");
         }
     }
-    private static void ValidateMetadataDisplay(IReadOnlyList<byte> bytes, int blockId,
-        IReadOnlyList<string> tokens, string expected)
-    {
-        int position = 1;
-        if (bytes.Count == 0 || bytes[0] != 0xff
-            || ReadMetadataUnsigned(bytes, ref position, bytes.Count) != (ulong)blockId)
-            throw new InvalidOperationException("Invalid metadata display header.");
-        ulong count = ReadMetadataUnsigned(bytes, ref position, bytes.Count);
-        var decoded = new StringBuilder();
-        for (ulong i = 0; i < count; i++)
-        {
-            ulong id = ReadMetadataUnsigned(bytes, ref position, bytes.Count);
-            if (id >= (ulong)tokens.Count)
-                throw new InvalidOperationException("Metadata display has an invalid token.");
-            decoded.Append(tokens[(int)id]);
-        }
-        if (position != bytes.Count || decoded.ToString() != expected)
-            throw new InvalidOperationException("Metadata changed a display string.");
-    }
-
-    private static void ValidateMetadataUtf16Display(IReadOnlyList<byte> bytes, string expected)
-    {
-        int position = 1;
-        if (bytes.Count == 0 || bytes[0] != 0xfe
-            || ReadMetadataUnsigned(bytes, ref position, bytes.Count) != (ulong)expected.Length
-            || bytes.Count - position != expected.Length * 2L)
-            throw new InvalidOperationException("Invalid UTF-16 metadata display header.");
-        for (int i = 0; i < expected.Length; i++)
-        {
-            char decoded = (char)(bytes[position] | bytes[position + 1] << 8);
-            position += 2;
-            if (decoded != expected[i])
-                throw new InvalidOperationException("Metadata changed a display code unit.");
-        }
-    }
-
     private static void ValidateMetadataNames(IReadOnlyList<string> names, long[] offsets, IReadOnlyList<int> roots, long size)
     {
         var bytes = new List<byte>();

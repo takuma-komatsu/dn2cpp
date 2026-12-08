@@ -12,9 +12,14 @@ headerless_reference_prefix_asserts() {
     else
         gate_capture_ok "$capture" run_bounded "$out/$project$EXE_EXT" || return 1
     fi
+    local oracle=(run_bounded dotnet)
+    # Use the caller's same CLR view as its full image parity check.
+    if declare -F gate_run_oracle >/dev/null; then
+        oracle=(gate_run_oracle)
+    fi
     for axis in dotnet native; do
         if [ "$axis" = dotnet ]; then
-            gate_capture_ok "$out/headerless-before.$axis" run_bounded dotnet "$_CG_APP" "$before" || return 1
+            gate_capture_ok "$out/headerless-before.$axis" "${oracle[@]}" "$_CG_APP" "$before" || return 1
         else
             gate_capture_ok "$out/headerless-before.$axis" run_bounded "$out/$project$EXE_EXT" "$before" || return 1
         fi

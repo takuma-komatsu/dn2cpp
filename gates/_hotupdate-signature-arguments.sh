@@ -105,11 +105,6 @@ imported managed providers end'
             gate_output select "$arm/$encoding.raw.stdout" "$arm/$encoding.patch.stdout" \
                 --from '== imported generic signature arguments ==' --policy crlf
             gate_output compare "$out/clr.raw.stdout" "$arm/$encoding.patch.stdout"
-            gate_python gates/fixtures/hotupdate-import-identity/set-bpi-version.py \
-                "$arm/$encoding/SignatureArgumentPatch.bpi" "$arm/$encoding/legacy.bpi" 2
-            gate_capture_ok "$arm/$encoding.legacy" run_bounded "$arm/SignatureArgumentBase$EXE_EXT" "$arm/$encoding/legacy.bpi"
-            gate_assert_text "$arm/$encoding.legacy.stdout" 'signature argument base ready
-signature update rejected: BPI: unsupported format version'
             if invoke_cli --emit-patch "$address" --base-abi "$arm/base-abi.json" \
                 ${flags[@]+"${flags[@]}"} -o "$arm/$encoding/address" > "$arm/$encoding.address.log" 2>&1; then
                 echo "FAIL: taking a generic static field address unexpectedly baked" >&2

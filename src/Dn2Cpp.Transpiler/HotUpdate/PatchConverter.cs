@@ -129,6 +129,7 @@ internal static class PatchConverter
         try
         {
             string manifestJson = File.ReadAllText(baseAbiPath);
+            RequireManifestVersion(manifestJson);
             ulong baseHash = ReadManifestHash(manifestJson);
             var baseVtables = ReadManifestVtables(manifestJson);
             var baseInterfaces = ReadManifestInterfaces(manifestJson);
@@ -164,18 +165,9 @@ internal static class PatchConverter
             // body, so an injected-but-unreached shim emits no type and moves neither the
             // ABI hash nor the BPI. The reverse direction is not, and
             // CheckDefaultRefSymmetry rejects it above against the sidecar's record.
-            var externalGenericDisplays = new Dictionary<string, string>(StringComparer.Ordinal);
             var compilation = Compilation.Create(paths, new TranspileOptions
             {
-                ExternalGenericResolver =
-                    (openDef, args) =>
-                    {
-                        var resolved = ResolveExternalGeneric(baseInstantiations, openDef, args);
-                        if (resolved is not null)
-                            externalGenericDisplays[resolved.ExternalName!] = openDef + "["
-                                + string.Join(",", args.Select(a => MethodMetadataTypeDisplay(a, externalGenericDisplays, true))) + "]";
-                        return resolved;
-                    },
+                ExternalGenericResolver = (openDef, args) => ResolveExternalGeneric(baseInstantiations, openDef, args),
                 HotUpdatePosture = true,
                 SharedGenerics = false,
             });
@@ -369,7 +361,7 @@ internal static class PatchConverter
                     if (compilation.EntryPoint == m)
                         entryMethodIdx = idx;
                     if (itfImplsByType.Values.Any(entries => entries.Any(entry => entry.Slots.Any(slot => slot.Impl == m))))
-                        BakeInterfaceMethodMetadata(w, typeImports, typeIndex, externalGenericDisplays, m, idx);
+                        BakeInterfaceMethodMetadata(w, typeImports, typeIndex, m, idx);
 
                 }
 
@@ -935,29 +927,9 @@ internal static class PatchConverter
         return typeImport;
     }
 
-    private static string MethodMetadataTypeDisplay(TypeDesc type,
-        Dictionary<string, string> externalGenericDisplays, bool qualifyPrimitive = false)
-    {
-        if (type.IsVoid)
-            return "Void";
-        if (type.IsString)
-            return "System.String";
-        if (type.IsObject)
-            return "System.Object";
-        if (type.Kind == TypeKind.SZArray)
-            return MethodMetadataTypeDisplay(type.Element!, externalGenericDisplays, qualifyPrimitive) + "[]";
-        if (type.Kind == TypeKind.Class)
-            return Compilation.ReflectionTypeName(type.Class!);
-        if (type.Kind == TypeKind.ExternalGeneric)
-            return externalGenericDisplays[type.ExternalName!];
-        if (qualifyPrimitive && type.Kind == TypeKind.Primitive)
-            return "System." + type.Primitive;
-        return type.ToString();
-    }
-
     private static void BakeInterfaceMethodMetadata(BpiWriter writer,
         Dictionary<string, uint> typeImports, Dictionary<ClassInfo, uint> typeIndex,
-        Dictionary<string, string> externalGenericDisplays, MethodInfo method, uint methodIdx)
+        MethodInfo method, uint methodIdx)
     {
         var reader = method.Module.Reader;
         var definition = reader.GetMethodDefinition(method.Handle);
@@ -980,19 +952,14 @@ internal static class PatchConverter
             uint index = writer.AddParameterMetadata(
                 SlotRefOf(writer, typeImports, typeIndex, parameters[i], method.Name, "parameter"),
                 names[i] is { Length: > 0 } name ? writer.InternName(name) : 0xFFFFFFFFu,
-                attrs[i], writer.InternName(MethodMetadataTypeDisplay(parameters[i], externalGenericDisplays)
-                    + (names[i] is { Length: > 0 } parameterName ? " " + parameterName : "")));
+                attrs[i]);
             if (i == 0)
                 parameterStart = index;
         }
-        string returnDisplay = MethodMetadataTypeDisplay(method.Signature.ReturnType, externalGenericDisplays);
-        string display = returnDisplay + " " + method.Name + "("
-            + string.Join(", ", parameters.Select(p => MethodMetadataTypeDisplay(p, externalGenericDisplays))) + ")";
         uint returnRef = method.Signature.ReturnType.IsVoid ? PrimRef(PrimitiveTypeCode.Void)
             : SlotRefOf(writer, typeImports, typeIndex, method.Signature.ReturnType, method.Name, "return");
         writer.AddMethodMetadata(methodIdx, (uint)SRME.GetToken(method.Handle),
             (uint)definition.Attributes, (uint)definition.ImplAttributes, returnRef,
-            writer.InternName(display), writer.InternName(returnDisplay),
             parameterStart, (uint)parameters.Length);
     }
 
@@ -2780,30 +2747,14 @@ internal static class PatchConverter
     /// loader matches them by string equality).</summary>
     private static string SigShape(MethodSignature<TypeDesc> sig) => AbiContract.SigShape(sig);
 
-    /// <summary>Pulls the vtable slot layouts out of a base-abi.json body:
-    /// canonical type name → the SigKey of each vtable slot, in slot order
-    /// (schema in BPI-FORMAT.md; hand-parsed — the manifest is
-    /// machine-written). A manifest without a "vtables" object (an older base
-    /// build) yields an empty map, so any override then fails with the
-    /// no-vtable message.</summary>
+    /// <summary>Canonical type name → each vtable slot's SigKey in slot order.</summary>
     private static Dictionary<string, List<string>> ReadManifestVtables(string json) =>
         ReadManifestSlotMap(json, "\"vtables\"");
 
-    /// <summary>Pulls the interface method-slot layouts out of a base-abi.json
-    /// body: canonical interface name → the SigKey of each method slot, in slot
-    /// (declaration) order. A manifest without an "interfaces" object (an older
-    /// base build) yields an empty map, so any patch implementing an interface
-    /// then fails with the not-in-manifest message.</summary>
+    /// <summary>Canonical interface name → each method slot's SigKey in declaration order.</summary>
     private static Dictionary<string, List<string>> ReadManifestInterfaces(string json) =>
         ReadManifestSlotMap(json, "\"interfaces\"");
 
-    /// <summary>Pulls the closed generic instantiation map out of a
-    /// base-abi.json body: the base⇄converter lookup key
-    /// (<see cref="AbiContract.InstantiationKey"/>) → the mangled registry name
-    /// the runtime type registry is keyed by. A manifest without an
-    /// "instantiations" object (an older base build) yields an empty map, so any
-    /// patch naming a base-image generic type then hits the
-    /// missing-AOT-instantiation boundary.</summary>
     /// <summary>Resolves a closed generic instantiation of a base-image type to
     /// its mangled registry name against the manifest's instantiations map, or
     /// null when the base image never emitted it (the missing-AOT-instantiation
@@ -2826,15 +2777,72 @@ internal static class PatchConverter
     private static Dictionary<string, string> ReadManifestInstantiations(string json) =>
         ReadManifestStringMap(json, "\"instantiations\"");
 
-    /// <summary>Pulls the base build's conditional default-reference verdicts out
-    /// of a base-abi.json body: shim simple name → the
-    /// <see cref="Compilation.DefaultRefOutcome"/> name the base recorded. A
-    /// manifest without a "defaultRefs" object (a base built before the key
-    /// existed) yields an empty map, which
-    /// <see cref="CheckDefaultRefSymmetry"/> reads as "nothing known" and lets
-    /// through — an older sidecar must keep baking.</summary>
-    private static Dictionary<string, string> ReadManifestDefaultRefs(string json) =>
-        ReadManifestStringMap(json, "\"defaultRefs\"");
+    /// <summary>Shim simple name → the base build's recorded default-reference verdict.</summary>
+    private static Dictionary<string, string> ReadManifestDefaultRefs(string json)
+    {
+        var result = ReadManifestStringMap(json, "\"defaultRefs\"");
+        foreach (var (shim, _) in Compilation.DefaultReferences)
+            if (!result.ContainsKey(shim))
+                throw new NotSupportedException($"emit-patch: base-abi.json has no default reference verdict for '{shim}'; rebuild the base image");
+        return result;
+    }
+
+    private static int SkipManifestSpaces(string json, int index)
+    {
+        while (index < json.Length && json[index] is ' ' or '\t' or '\r' or '\n')
+            index++;
+        return index;
+    }
+
+    private static int ManifestValueStart(string json, string key)
+    {
+        // A type name inside a slot map can equal a manifest key. Match only
+        // top-level properties, skipping quoted strings as well as nested maps.
+        int depth = 0;
+        for (int i = 0; i < json.Length; i++)
+        {
+            if (json[i] is '{' or '[')
+                depth++;
+            else if (json[i] is '}' or ']')
+                depth--;
+            else if (json[i] == '"')
+            {
+                int start = i;
+                while (++i < json.Length && json[i] != '"')
+                    if (json[i] == '\\')
+                        i++;
+                if (i >= json.Length)
+                    break;
+                if (depth != 1 || i - start + 1 != key.Length
+                    || string.CompareOrdinal(json, start, key, 0, key.Length) != 0)
+                    continue;
+                int colon = SkipManifestSpaces(json, i + 1);
+                if (colon < json.Length && json[colon] == ':')
+                    return SkipManifestSpaces(json, colon + 1);
+            }
+        }
+        throw new NotSupportedException($"emit-patch: base-abi.json is missing {key}; rebuild the base image");
+    }
+
+    private static int ManifestObjectStart(string json, string key)
+    {
+        int i = ManifestValueStart(json, key);
+        if (i >= json.Length || json[i] != '{')
+            throw new NotSupportedException($"emit-patch: malformed {key} object in base-abi.json");
+        return i + 1;
+    }
+
+    private static void RequireManifestVersion(string json)
+    {
+        int start = ManifestValueStart(json, "\"contractVersion\"");
+        int end = start;
+        while (end < json.Length && json[end] is >= '0' and <= '9')
+            end++;
+        int delimiter = SkipManifestSpaces(json, end);
+        if (!int.TryParse(json[start..end], out int version) || version != AbiContract.ManifestVersion
+            || delimiter >= json.Length || json[delimiter] != ',')
+            throw new NotSupportedException("emit-patch: unsupported base-abi.json contract version; rebuild the base image");
+    }
 
     /// <summary>Parses a base-abi.json flat <c>"&lt;key&gt;": { "k": "v", ... }</c>
     /// object into a string map (hand-parsed — the manifest is machine-written).
@@ -2842,13 +2850,7 @@ internal static class PatchConverter
     private static Dictionary<string, string> ReadManifestStringMap(string json, string key)
     {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
-        int at = json.IndexOf(key, StringComparison.Ordinal);
-        if (at < 0)
-            return result;
-        int i = json.IndexOf('{', at + key.Length);
-        if (i < 0)
-            throw new NotSupportedException($"emit-patch: malformed {key} object in base-abi.json");
-        i++;
+        int i = ManifestObjectStart(json, key);
         while (true)
         {
             while (i < json.Length && (json[i] is ' ' or '\t' or '\r' or '\n' or ','))
@@ -2878,8 +2880,7 @@ internal static class PatchConverter
     ///
     /// <para>An outcome of <c>Injected</c> or <c>AlreadyLoaded</c> means the base
     /// image carried the shim; everything else — <c>TriggerAbsent</c>,
-    /// <c>Suppressed</c>, <c>NotFound</c> — means it did not. An empty record (a
-    /// sidecar written before this key existed) asserts nothing.</para>
+    /// <c>Suppressed</c>, <c>NotFound</c> — means it did not.</para>
     ///
     /// <para>Runs BEFORE <c>Compilation.Create</c> and matches on the reference FILE
     /// name, because the claim is about the <c>-r</c> set the caller passed, not
@@ -2889,8 +2890,6 @@ internal static class PatchConverter
     private static void CheckDefaultRefSymmetry(
         IReadOnlyList<string> paths, Dictionary<string, string> baseDefaultRefs)
     {
-        if (baseDefaultRefs.Count == 0)
-            return;
         foreach (string path in paths)
         {
             string name = Path.GetFileNameWithoutExtension(path);
@@ -2923,13 +2922,7 @@ internal static class PatchConverter
     private static Dictionary<string, List<string>> ReadManifestSlotMap(string json, string key)
     {
         var result = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        int at = json.IndexOf(key, StringComparison.Ordinal);
-        if (at < 0)
-            return result;
-        int i = json.IndexOf('{', at + key.Length);
-        if (i < 0)
-            throw new NotSupportedException($"emit-patch: malformed {key} object in base-abi.json");
-        i++;
+        int i = ManifestObjectStart(json, key);
         while (true)
         {
             while (i < json.Length && (json[i] is ' ' or '\t' or '\r' or '\n' or ','))

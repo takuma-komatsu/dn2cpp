@@ -68,6 +68,16 @@ static class ReturnParameterAttributesSubset
         static int Late1() => Late2();
         static int Late2() => LateExecutedRows.Execute(17);
 
+        private static void AttributeRows(ParameterInfo parameter, string label)
+        {
+            foreach (CustomAttributeData data in parameter.GetCustomAttributesData())
+            {
+                Console.WriteLine(label + " row=" + data);
+                var arguments = data.ConstructorArguments;
+                Console.WriteLine(label + " arg=" + arguments.Count + "/" + arguments[0].ArgumentType.Name + "/" + arguments[0].Value);
+            }
+        }
+
         internal static void Run()
         {
             _ = new ReturnKeptAttribute("direct");
@@ -75,8 +85,7 @@ static class ReturnParameterAttributesSubset
             ParameterInfo nativeData = typeof(NativeReturnRows).GetMethod("Data").ReturnParameter;
             Console.WriteLine("return native data=" + nativeData.IsDefined(typeof(ReturnDataAttribute), false)
                 + "/" + nativeData.GetCustomAttributesData().Count);
-            foreach (CustomAttributeData data in nativeData.GetCustomAttributesData())
-                Console.WriteLine("return native row=" + data);
+            AttributeRows(nativeData, "return native");
 
             ParameterInfo argument = typeof(NativeReturnRows).GetMethod("Argument").GetParameters()[0];
             Console.WriteLine("ordinary parameter data=" + argument.IsDefined(typeof(ReturnDataAttribute), false)
@@ -86,8 +95,7 @@ static class ReturnParameterAttributesSubset
             ParameterInfo packedData = packed.GetMethod("Data").ReturnParameter;
             Console.WriteLine("return packed data=" + packedData.IsDefined(typeof(ReturnDataAttribute), false)
                 + "/" + packedData.GetCustomAttributesData().Count + "/" + packedData.ParameterType.Name);
-            foreach (CustomAttributeData data in packedData.GetCustomAttributesData())
-                Console.WriteLine("return packed row=" + data);
+            AttributeRows(packedData, "return packed");
 
             MethodInfo nativeMethod = typeof(NativeReturnRows).GetMethod("Instance");
             ParameterInfo nativeParameter = nativeMethod.ReturnParameter;

@@ -7,13 +7,11 @@ using System.Reflection;
 // encoded type — a primitive, string, enum, Type or an array of those, or null —
 // and GetCustomAttributes materializes the attribute with the value boxed at that
 // type, positional and named alike; a named argument stores at its member's
-// declared type, and a 64-bit enum keeps its high bits. CustomAttributeData.ToString
-// spells a boxed value with its encoded type and lists named arguments fields
-// first, then properties. A Type argument or an enum's type may name a nested
-// type, an array or a closed generic, which decodes to the same type identity
-// typeof names; CustomAttributeData.ToString spells a closed generic's type
-// arguments assembly-qualified. An enum nested in a generic type keeps its own
-// width, in the blob and in memory. A Type argument naming an array of a type
+// declared type, and a 64-bit enum keeps its high bits. A Type argument or an
+// enum's type may name a nested type, an array or a closed generic, which
+// decodes to the same type identity typeof names. Dn2cpp displays the attribute
+// type without rendering its argument values. An enum nested in a generic
+// type keeps its own width, in the blob and in memory. A Type argument naming an array of a type
 // nothing else names keeps its attribute, single- and multi-dimensional alike, and so
 // does one naming an enum the framework declares.
 namespace ReflectAttrBoxedSubset
@@ -196,10 +194,10 @@ namespace ReflectAttrBoxedSubset
             return string.Join(" ", units);
         }
 
-        private static void DisplayUnits(string label, Type holder)
+        private static void Display(string label, Type holder)
         {
             foreach (CustomAttributeData data in holder.GetCustomAttributesData())
-                Console.WriteLine(label + " display=" + CodeUnits(data.ToString()));
+                Console.WriteLine(label + " display=" + data.ToString());
         }
 
         public static void RunSurrogateDisplays()
@@ -211,15 +209,18 @@ namespace ReflectAttrBoxedSubset
             {
                 var value = (CharDisplayAttribute)holders[i].GetCustomAttributes(false)[0];
                 Console.WriteLine(labels[i] + " value=" + ((int)value.Value).ToString("X4", CultureInfo.InvariantCulture));
-                DisplayUnits(labels[i], holders[i]);
+                Display(labels[i], holders[i]);
             }
             var array = (object[])((BoxedAttribute)typeof(ArrayDisplay).GetCustomAttributes(false)[0]).Value;
             Console.WriteLine("boxed array values=" + CodeUnits(new string(new[]
                 { (char)array[0], (char)array[1], (char)array[2], (char)array[3] }))
                 + " empty=" + ((string)array[4]).Length + " pair=" + CodeUnits((string)array[5]));
-            DisplayUnits("boxed array", typeof(ArrayDisplay));
-            DisplayUnits("unicode", typeof(UnicodeDisplay));
-            DisplayUnits("empty", typeof(EmptyDisplay));
+            Display("boxed array", typeof(ArrayDisplay));
+            var unicode = typeof(UnicodeDisplay).GetCustomAttributesData()[0].ConstructorArguments[0].Value;
+            var empty = typeof(EmptyDisplay).GetCustomAttributesData()[0].ConstructorArguments[0].Value;
+            Console.WriteLine("unicode value=" + CodeUnits((string)unicode) + " empty=" + ((string)empty).Length);
+            Display("unicode", typeof(UnicodeDisplay));
+            Display("empty", typeof(EmptyDisplay));
             Console.WriteLine("attribute display code units end");
         }
 

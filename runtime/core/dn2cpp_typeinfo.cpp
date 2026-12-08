@@ -161,30 +161,28 @@ static Dn2CppObject* dn2cpp_ownmeth_string_chars_invoker(void* fn, Dn2CppObject*
 }
 
 static const Dn2CppParamInfo dn2cpp_ownparams_string_chars[] = {
-    { &dn2cpp_int32_type, "index", {}, 0, 0, nullptr, 0, nullptr, 0, 1, "Int32 index" },
+    { &dn2cpp_int32_type, "index", {}, 0, 0, nullptr, 0, nullptr, 0, 1 },
 };
 static const Dn2CppMethodInfo dn2cpp_ownmethods_string_rows[] = {
     { "get_Length", &dn2cpp_string_type, &dn2cpp_int32_type, {}, 0,
       DN2CPP_MTHA_PUBLIC | DN2CPP_MTHA_SPECIALNAME, -1,
       reinterpret_cast<void*>(&dn2cpp_ownmeth_string_get_length),
       reinterpret_cast<void*>(&dn2cpp_ownmeth_string_length_invoker), {}, 0,
-      nullptr, 0x0886, 0, 0, 0, nullptr, nullptr, 0, 0, nullptr, 0, 1,
-      "Int32 get_Length()", nullptr, "Int32" },
+      nullptr, 0x0886, 0, 0, 0, nullptr, nullptr, 0, 0, nullptr, 0, 1 },
     { "get_Chars", &dn2cpp_string_type, &dn2cpp_char_type,
       Dn2CppMetadataTable<Dn2CppParamInfo>{dn2cpp_ownparams_string_chars}, 1,
       DN2CPP_MTHA_PUBLIC | DN2CPP_MTHA_SPECIALNAME, -1,
       reinterpret_cast<void*>(&dn2cpp_ownmeth_string_get_chars),
       reinterpret_cast<void*>(&dn2cpp_ownmeth_string_chars_invoker), {}, 0,
-      nullptr, 0x0886, 0, 0, 0, nullptr, nullptr, 0, 0, nullptr, 0, 1,
-      "Char get_Chars(Int32)", nullptr, "Char" },
+      nullptr, 0x0886, 0, 0, 0, nullptr, nullptr, 0, 0, nullptr, 0, 1 },
 };
 static constexpr Dn2CppMetadataTable<Dn2CppMethodInfo> dn2cpp_ownmethods_string{
     dn2cpp_ownmethods_string_rows };
 static const Dn2CppPropInfo dn2cpp_ownprops_string_rows[] = {
     { "Length", &dn2cpp_string_type, &dn2cpp_int32_type,
-      &dn2cpp_ownmethods_string_rows[0], {}, DN2CPP_MTHA_PUBLIC, {}, 0, 0, "Int32 Length" },
+      &dn2cpp_ownmethods_string_rows[0], {}, DN2CPP_MTHA_PUBLIC, {}, 0, 0 },
     { "Chars", &dn2cpp_string_type, &dn2cpp_char_type,
-      &dn2cpp_ownmethods_string_rows[1], {}, DN2CPP_MTHA_PUBLIC, {}, 0, 0, "Char Chars [Int32]" },
+      &dn2cpp_ownmethods_string_rows[1], {}, DN2CPP_MTHA_PUBLIC, {}, 0, 0 },
 };
 static constexpr Dn2CppMetadataTable<Dn2CppPropInfo> dn2cpp_ownprops_string{
     dn2cpp_ownprops_string_rows };
@@ -643,13 +641,12 @@ static const Dn2CppMethodInfo dn2cpp_nativeint_size_getter = {
     DN2CPP_MTHA_PUBLIC | DN2CPP_MTHA_STATIC | DN2CPP_MTHA_SPECIALNAME, -1,
     reinterpret_cast<void*>(&dn2cpp_nativeint_get_size),
     reinterpret_cast<void*>(&dn2cpp_nativeint_size_invoker), {}, 0,
-    nullptr, 0x0896, 0, 0, 0, nullptr, nullptr, 0, 0, nullptr, 0, 1,
-    "Int32 get_Size()", nullptr, "Int32" };
+    nullptr, 0x0896, 0, 0, 0, nullptr, nullptr, 0, 0, nullptr, 0, 1 };
 
 template<const Dn2CppTypeInfo& Owner>
 static constexpr Dn2CppPropInfo dn2cpp_nativeint_size_property = {
     "Size", &Owner, &dn2cpp_int32_type, &dn2cpp_nativeint_size_getter<Owner>, {},
-    DN2CPP_MTHA_PUBLIC | DN2CPP_MTHA_STATIC, {}, 0, 0, "Int32 Size" };
+    DN2CPP_MTHA_PUBLIC | DN2CPP_MTHA_STATIC, {}, 0, 0 };
 
 extern const Dn2CppType dn2cpp_intptr_type_obj;
 DN2CPP_NATIVE_TYPE_REFLECTION_ATTRS(dn2cpp_intptr_type_reflection, DN2CPP_TA_SEQUENTIAL_SERIALIZABLE_VALUETYPE,
@@ -1574,6 +1571,11 @@ Dn2CppString* dn2cpp_type_fullname(const Dn2CppTypeInfo* ti)
         || dn2cpp_signature_kind(leaf) == 3)
         return nullptr;
     return dn2cpp_type_display(ti, true);
+}
+
+void dn2cpp_append_type_tostring(const Dn2CppTypeInfo* ti, std::string& output)
+{
+    dn2cpp_append_type_display(ti, false, output);
 }
 
 Dn2CppString* dn2cpp_type_tostring(const Dn2CppTypeInfo* ti)

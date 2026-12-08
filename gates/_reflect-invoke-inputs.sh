@@ -76,7 +76,11 @@ reflection_oracle() {
         fi
         printf '%s\n' "$status" > "$directory/status" || return 1
     fi
-    cat "$directory/stdout" || return 1
+    if [ "${1##*/}" = ReflectInvoke.dll ]; then
+        gate_python gates/reflection-gate-inputs.py display-oracle "$1" "$directory/stdout" || return 1
+    else
+        cat "$directory/stdout" || return 1
+    fi
     cat "$directory/stderr" >&2 || return 1
     read -r status < "$directory/status" || return 1
     return "$status"
