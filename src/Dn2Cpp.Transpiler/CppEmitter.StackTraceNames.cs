@@ -27,14 +27,63 @@ internal sealed partial class CppEmitter
         if (_strippedStackNames.Count == 0)
             return;
 
-        // Keep aliases of shared bodies: the runtime sorts by address and
-        // chooses the same deterministic representative as with member rows.
+        const uint extraTag = 0x80000000u;
+        const uint collapsedTag = 0x40000000u;
+        int OwnerIndex(ClassInfo owner) => UseStructuralTypeNames && owner.Context.TypeArgs.Length != 0
+            && _typeRegistryIndices.TryGetValue("&" + owner.CppTypeInfoName, out int index) ? index : -1;
+        string OwnerLiteral(ClassInfo owner) => UseStructuralTypeNames && owner.Context.TypeArgs.Length != 0
+            ? TypeDefinitionDiagnosticName(owner) : Compilation.ReflectionTypeName(owner);
+        bool CanFoldOwner(ClassInfo owner, int index) => index < 0 || _namelessTypeInfos.Contains(owner.CppTypeInfoName);
+
+        // Retain the original order: reflection rows still precede these, and
+        // distinct symbols can acquire one address at link time.
         var rows = _strippedStackNames.OrderBy(row => row.Body, StringComparer.Ordinal)
             .ThenBy(row => row.Owner.FullName, StringComparer.Ordinal)
             .ThenBy(row => row.Owner.Module.AssemblyName, StringComparer.Ordinal)
             .ThenBy(row => row.Method, StringComparer.Ordinal).ToArray();
-        // Wasm cannot resolve native entries. Do not add the names it would
-        // never use to the shared reflection pool or its packed name offsets.
+        var collapsed = new bool[rows.Length];
+        int rowCount = 0;
+        for (int first = 0; first < rows.Length; )
+        {
+            var representative = rows[first];
+            int end = first + 1;
+            while (end < rows.Length && rows[end].Body == representative.Body)
+                end++;
+
+            if (end == first + 1)
+                rows[rowCount++] = representative;
+            else
+            {
+                int representativeIndex = OwnerIndex(representative.Owner);
+                bool canFold = CanFoldOwner(representative.Owner, representativeIndex);
+                bool differs = false;
+                string? representativeName = representativeIndex < 0 ? OwnerLiteral(representative.Owner) : null;
+                // A literal compares by text; a nameless owner compares by identity.
+                // Named owners can compare equal to literals while differing from
+                // each other. Keep their witnesses for a reflection/ICF winner.
+                for (int i = first + 1; i < end && canFold; i++)
+                {
+                    var alias = rows[i];
+                    int index = OwnerIndex(alias.Owner);
+                    canFold = CanFoldOwner(alias.Owner, index);
+                    differs |= index != representativeIndex || alias.Method != representative.Method
+                        || (index < 0 && OwnerLiteral(alias.Owner) != representativeName);
+                }
+                if (canFold)
+                {
+                    collapsed[rowCount] = differs;
+                    rows[rowCount++] = representative;
+                }
+                else
+                {
+                    for (int i = first; i < end; i++)
+                        rows[rowCount++] = rows[i];
+                }
+            }
+            first = end;
+        }
+
+        // The extra pool is native-only and contains only the retained names.
         var extraIds = new Dictionary<string, int>(StringComparer.Ordinal);
         var extraNames = new List<string>();
         void NoteExtraName(string name)
@@ -42,12 +91,9 @@ internal sealed partial class CppEmitter
             if (!_metadataNameIds.ContainsKey(name) && extraIds.TryAdd(name, extraNames.Count))
                 extraNames.Add(name);
         }
-        int OwnerIndex(ClassInfo owner) => UseStructuralTypeNames && owner.Context.TypeArgs.Length != 0
-            && _typeRegistryIndices.TryGetValue("&" + owner.CppTypeInfoName, out int index) ? index : -1;
-        string OwnerLiteral(ClassInfo owner) => UseStructuralTypeNames && owner.Context.TypeArgs.Length != 0
-            ? TypeDefinitionDiagnosticName(owner) : Compilation.ReflectionTypeName(owner);
-        foreach (var row in rows)
+        for (int i = 0; i < rowCount; i++)
         {
+            var row = rows[i];
             if (OwnerIndex(row.Owner) < 0)
                 NoteExtraName(OwnerLiteral(row.Owner));
             NoteExtraName(row.Method);
@@ -57,12 +103,15 @@ internal sealed partial class CppEmitter
             throw new InvalidOperationException("Native stack names exceed the 31-bit reference range.");
         uint NameRef(string name) => _metadataNameIds.TryGetValue(name, out int id)
             ? (uint)metadataNameOffsets[id]
-            : 0x80000000u | (uint)extra.Offsets[extraIds[name]];
-        uint OwnerRef(ClassInfo owner)
+            : extraTag | (uint)extra.Offsets[extraIds[name]];
+        uint OwnerRef(ClassInfo owner, bool hasAlias)
         {
             int index = OwnerIndex(owner);
-            return index >= 0 ? 0x80000000u | (uint)(extra.Bytes + index)
-                : NameRef(OwnerLiteral(owner));
+            uint name = index < 0 ? NameRef(OwnerLiteral(owner)) : extraTag;
+            long offset = index < 0 ? name & ~extraTag : extra.Bytes + index;
+            if (offset >= collapsedTag)
+                throw new InvalidOperationException("Native stack type name exceeds the 30-bit reference range.");
+            return (name & extraTag) | (hasAlias ? collapsedTag : 0u) | (uint)offset;
         }
         output.Header.AppendLine("#ifndef __EMSCRIPTEN__");
         if (extraNames.Count != 0)
@@ -80,9 +129,9 @@ internal sealed partial class CppEmitter
 
         const int rowsPerBlock = 512;
         var blocks = new List<(string Symbol, int Count)>();
-        for (int start = 0; start < rows.Length; start += rowsPerBlock)
+        for (int start = 0; start < rowCount; start += rowsPerBlock)
         {
-            int count = Math.Min(rowsPerBlock, rows.Length - start);
+            int count = Math.Min(rowsPerBlock, rowCount - start);
             string symbol = $"dn2cpp_stack_names_{start / rowsPerBlock}";
             output.Header.AppendLine($"extern const Dn2CppStackName {symbol}[];");
             var sb = output.BeginDataBlock();
@@ -91,7 +140,7 @@ internal sealed partial class CppEmitter
             for (int i = start; i < start + count; i++)
             {
                 var row = rows[i];
-                sb.AppendLine($"    {{ (const void*)&{row.Body}, {OwnerRef(row.Owner)}u, {NameRef(row.Method)}u }},");
+                sb.AppendLine($"    {{ (const void*)&{row.Body}, {OwnerRef(row.Owner, collapsed[i])}u, {NameRef(row.Method)}u }},");
             }
             sb.AppendLine("};");
             sb.AppendLine("#endif");

@@ -6,12 +6,13 @@ namespace ShadowStack
     // Gate driver for the opt-in shadow stack (--shadow-stack). Every compiled
     // body's prologue plants a Dn2CppShadowFrame RAII guard whose side effects
     // the optimizer must preserve, so traces are EXACT — deterministic enough to
-    // freeze whole trace texts, with no NoInlining attribute anywhere here.
+    // freeze the whole trace, including the inlinable deep chain.
     //
     // argv picks the run mode, so ONE transpiled binary serves every gate arm:
     //   (none)/"full" — full-trace prints; deterministic only under --shadow-stack.
     //   "smoke"       — the same throw paths printing only trace-INDEPENDENT
     //     lines, so the flag-off arm can live-diff it against real .NET.
+    //   "native-shared" — just the shared throw, also usable without shadow frames.
     //   "unhandled"   — the deep chain escapes Main; the stderr report must
     //     carry the shadow frames.
     //   "bench"       — a call-heavy loop for flag-on/off timing. No gate asserts it.
@@ -48,6 +49,10 @@ namespace ShadowStack
                 RethrowSemantics.Program.__GateSmoke();
                 CurrentStackSubset.Program.__GateSmoke();
                 CapacityNote.Program.__GateSmoke();
+            }
+            else if (mode == "native-shared")
+            {
+                SharedGenericFrame.Program.__GateEntry();
             }
             else if (mode == "unhandled")
             {

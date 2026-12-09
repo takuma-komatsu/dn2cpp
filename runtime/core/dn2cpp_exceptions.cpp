@@ -1301,11 +1301,10 @@ Dn2CppString* dn2cpp_exception_message(Dn2CppObject* ex)
 //
 // Declared degradations:
 //   - -O2 inlining erases frames; only what the unwinder sees is reported.
-//   - A shared-generic canonical body emits no row of its own; every
-//     instantiation's row points at it. The index picks a representative in
-//     deterministic emitted order and marks the frame
-//     "[shared generic]" — deterministic, but the named instantiation may not
-//     be the executing one. Linker ICF collapses the same way.
+//   - A shared-generic body has no name of its own. The index keeps the first
+//     reflection or name-only row for its address, and marks distinct aliases
+//     (pre-folded, or found at that address) with "[shared generic]". The
+//     representative need not be the executing instantiation.
 //   - A frame whose function is not a table row (runtime C++, an intrinsic body, an
 //     unemitted BCL body, the PAL, another image) is DROPPED, never misnamed — which
 //     is also why the capture's own frames need no skip count.
@@ -1383,9 +1382,10 @@ static std::vector<Dn2CppExcFrameEntry>& dn2cpp_exc_fn_index()
         }
         if (const auto* image = g_stack_names.load(std::memory_order_acquire))
         {
+            static constexpr uint32_t extraTag = 0x80000000u;
+            constexpr uint32_t collapsedTag = 0x40000000u;
             const auto nameAt = [image](uint32_t ref)
             {
-                constexpr uint32_t extraTag = 0x80000000u;
                 return (ref & extraTag) != 0
                     ? image->extraNamePool + (ref & ~extraTag) : image->namePool + ref;
             };
@@ -1395,13 +1395,15 @@ static std::vector<Dn2CppExcFrameEntry>& dn2cpp_exc_fn_index()
                 for (int32_t i = 0; i < block.count; i++)
                 {
                     const auto& row = block.rows[i];
-                    const auto typeIndex = (row.typeOffset & 0x80000000u) != 0
-                        ? (row.typeOffset & 0x7fffffffu) - image->ownerTypeStart
+                    const uint32_t typeRef = row.typeOffset & ~collapsedTag;
+                    const auto typeIndex = (typeRef & extraTag) != 0
+                        ? (typeRef & ~extraTag) - image->ownerTypeStart
                         : UINT32_MAX;
                     const auto* owner = typeIndex < static_cast<uint32_t>(dn2cpp_type_registry_info.count)
                         ? dn2cpp_type_registry[typeIndex].type : nullptr;
                     rows.push_back({ reinterpret_cast<uintptr_t>(row.entry), owner,
-                        owner == nullptr ? nameAt(row.typeOffset) : nullptr, nameAt(row.methodOffset), false });
+                        owner == nullptr ? nameAt(typeRef) : nullptr, nameAt(row.methodOffset),
+                        (row.typeOffset & collapsedTag) != 0 });
                 }
             }
         }
@@ -1412,10 +1414,11 @@ static std::vector<Dn2CppExcFrameEntry>& dn2cpp_exc_fn_index()
         {
             if (!state.entries.empty() && state.entries.back().fn == rows[i].fn)
             {
-                // A second row naming the same body: keep the representative,
-                // note the collapse when it is a genuinely different identity.
-                if (!dn2cpp_exc_same_name(state.entries.back(), rows[i]))
-                    state.entries.back().collapsed = true;
+                // A reflection row or a linker-folded body can win over a
+                // name-only row; still propagate its pre-folded aliases.
+                auto& representative = state.entries.back();
+                representative.collapsed = representative.collapsed
+                    || rows[i].collapsed || !dn2cpp_exc_same_name(representative, rows[i]);
                 continue;
             }
             state.entries.push_back(rows[i]);

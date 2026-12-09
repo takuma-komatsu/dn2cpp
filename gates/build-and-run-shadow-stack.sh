@@ -19,13 +19,13 @@
 #      cheap permanent stand-in for the flag-off byte-identity proved by diff -r
 #      when the emit landed), and the binary's "smoke" mode — the same throw paths
 #      printing only trace-INDEPENDENT lines — diffs LIVE against real .NET. The
-#      full-trace sections deliberately do not run flag-off: a kind-0 trace under
-#      -O2 is inlining-dependent by construction, and this gate must
-#      never go red because clang changed an inlining heuristic.
+#      full flag-on snapshot deliberately does not run here: a kind-0 trace under
+#      -O2 is inlining-dependent. Assert only the NoInlining shared leaf and its
+#      single emitted native name row, reusing the same native image.
 #
 #   2. --shadow-stack -> "full" mode, native stdout diffed EXACTLY against the
 #      frozen gates/expected/shadow-stack.txt: whole trace texts line for line
-#      (the no-NoInlining deep chain, the shared-generics canonical frame naming
+#      (the inlinable deep chain, the shared-generics canonical frame naming
 #      its representative + " [shared generic]", `throw;` preserving / `throw ex;`
 #      re-capturing, the 1024-capacity marker line). Then the SAME binary reruns
 #      in "unhandled" mode: the escaping exception must abort and its stderr
@@ -85,7 +85,11 @@ if grep -q "dn2cpp_shadow_stack_mark_enabled" "$OUT"/generated*; then
     echo "FAIL: flag-off transpile emitted dn2cpp_shadow_stack_mark_enabled — --shadow-stack leaked into the default output" >&2
     exit 1
 fi
-if gate_cache_check "$OUT" "shadow-stack-plain|$CORELIB" \
+# The two closed Box instantiations have a single name-only row for Poke.
+native_name_rows=$(awk '/^[[:space:]]*\{ \(const void\*\)&Box_1_Poke_m[0-9]+, [0-9]+u, [0-9]+u \},[[:space:]]*$/ { n++ } END { print n+0 }' \
+    "$OUT"/generated*.cpp)
+[ "$native_name_rows" -eq 1 ] || { echo "FAIL: expected one native stack name for Box.Poke" >&2; exit 1; }
+if gate_cache_check "$OUT" "shadow-stack-plain|native-shared|$CORELIB" \
         "$APP" "${APP%.dll}.runtimeconfig.json" "${APP%.dll}.deps.json"; then
     gate_cache_hit_msg
 else
@@ -93,6 +97,9 @@ else
     gate_capture_ok "$OUT/native" run_bounded "./$OUT/$PROJECT$EXE_EXT" smoke
     gate_capture_ok "$OUT/oracle" run_bounded dotnet "$APP" smoke
     gate_output compare "$OUT/native.stdout" "$OUT/oracle.stdout"
+    gate_capture_ok "$OUT/native-shared" run_bounded "./$OUT/$PROJECT$EXE_EXT" native-shared
+    gate_output byte-witness "$OUT/native-shared.stdout" --count 2 --policy crlf \
+        '   at SharedGenericFrame.Box`1[System.Collections.Generic.List`1[System.Int32]].Poke() [shared generic]'
     gate_cache_commit
 fi
 
