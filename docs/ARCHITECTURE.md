@@ -54,8 +54,9 @@ input .NET assembly (+ reference assemblies via -r)
 Data chunks hold array and assembly metadata, shared reflection strings, managed
 string literals, the virtual method index, the type name registry, static fields,
 generic context tables, and RVA blobs. The string initializer shares a translation
-unit with its UTF-16 backing arrays. The type name registry stores byte offsets
-into the image's name pool, or indices into a private table for literal keys.
+unit with a UTF-16 backing array, a length table, and an image-local pointer table.
+The type name registry stores byte offsets into the image's name pool, or indices
+into a private table for literal keys.
 In standalone console AOT images (without HotUpdate), named rows resolve
 ordinary types and generic definitions. A constructed type with retained shape
 has a registry row but needs no name string or string-index entry. The runtime

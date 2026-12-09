@@ -2580,7 +2580,7 @@ internal sealed partial class CppEmitter
             }
             // Compile in a content-derived order: three numberings are handed out by first
             // use during body compilation and baked into the emitted text (the literal
-            // pool's str_N / blob_N, the rgctx registry's slot indices, and — through
+            // pool's string indices / blob_N, the rgctx registry's slot indices, and — through
             // compiledMethods — the order cctors run in within a module depth), and all
             // three would otherwise read discovery order. Round boundaries are already
             // order-independent (both sets are least fixpoints of monotone operators), so
@@ -5289,8 +5289,8 @@ internal sealed partial class CppEmitter
     /// emitted, or an unsupported argument shape). The function allocates the instance,
     /// runs the ctor with the constant positional args, then sets the named fields/
     /// properties, returning a fresh instance like .NET. The body may reference string
-    /// literals (a string-valued argument) — safe anywhere in any TU, since every
-    /// str_N is declared extern in the header.</summary>
+    /// literals (a string-valued argument) — safe anywhere in any TU, since the
+    /// literal table is declared extern in the header.</summary>
     private string? RenderAttrCreate(StringBuilder sb, Compilation.DecodedAttribute da, out MethodInfo? unreachedSetter)
     {
         unreachedSetter = null;
@@ -9615,33 +9615,70 @@ internal sealed partial class CppEmitter
 
     private void EmitStringLiterals(CppOutput o)
     {
-        // The initializer alone names the private UTF-16 storage. Keep it with the
-        // literals; only the primary TU needs its declaration.
+        // Data and initializer stay in one TU. Only the pointer table is public to
+        // other TUs in the image, and hidden linkage visibility avoids a GOT entry.
         var sb = o.BeginDataBlock();
         if (o.SplitData)
             o.Data.AppendLine("void dn2cpp_init_strings();");
-        o.Header.AppendLine("// ---- string literals ----");
-        for (int i = 0; i < _literals.Literals.Count; i++)
-            o.Header.AppendLine($"extern Dn2CppString* str_{i};");
-        o.Header.AppendLine();
-        sb.AppendLine("// ---- string literals (UTF-16 code units) ----");
-        for (int i = 0; i < _literals.Literals.Count; i++)
+        var literals = _literals.Literals;
+        if (literals.Count != 0)
         {
-            string lit = _literals.Literals[i];
-            if (IsPlainAsciiLiteral(lit))
-                sb.AppendLine($"static const char16_t str_data_{i}[] = u\"{lit}\";");
-            else
-                sb.AppendLine($"static const char16_t str_data_{i}[] = {{ {EncodeUtf16(lit)} }};");
+            string declaration = $"Dn2CppString* {LiteralPool.StringTableSymbol}[{literals.Count}];";
+            o.Header.AppendLine("// ---- string literals ----");
+            o.Header.AppendLine("#if !defined(_WIN32) && (defined(__GNUC__) || defined(__clang__))");
+            o.Header.AppendLine("__attribute__((visibility(\"hidden\")))");
+            o.Header.AppendLine("#endif");
+            o.Header.AppendLine("extern " + declaration);
+            o.Header.AppendLine();
+
+            // Numeric code units also represent lone surrogates, embedded NULs and
+            // literals exceeding MSVC's string-token limit. Each literal keeps its
+            // own terminator for the consumers of the pinnable UTF-16 view.
+            sb.AppendLine("static const char16_t dn2cpp_literal_data[] = {");
+            foreach (string literal in literals)
+            {
+                for (int i = 0; i < literal.Length; i++)
+                {
+                    if (i % 16 == 0) sb.Append("    ");
+                    sb.Append((int)literal[i]).Append(',');
+                    if (i % 16 == 15) sb.AppendLine();
+                    else sb.Append(' ');
+                }
+                if (literal.Length % 16 == 0) sb.Append("    ");
+                sb.AppendLine("0,");
+            }
+            sb.AppendLine("};");
+
+            // Typical literals fit in uint16_t. Use a wide length for every entry
+            // if even one literal is too long; no sentinel or per-element test.
+            string lengthType = literals.Any(static s => s.Length > ushort.MaxValue) ? "int32_t" : "uint16_t";
+            sb.AppendLine($"static const {lengthType} dn2cpp_literal_lengths[] = {{");
+            for (int i = 0; i < literals.Count; i++)
+            {
+                if (i % 16 == 0) sb.Append("    ");
+                sb.Append(literals[i].Length).Append(',');
+                if (i % 16 == 15 || i + 1 == literals.Count) sb.AppendLine();
+                else sb.Append(' ');
+            }
+            sb.AppendLine("};");
+            sb.AppendLine(declaration);
+            sb.AppendLine();
         }
-        for (int i = 0; i < _literals.Literals.Count; i++)
-            sb.AppendLine($"Dn2CppString* str_{i};");
-        sb.AppendLine();
+
         if (!o.SplitData)
             sb.Append("static ");
         sb.AppendLine("void dn2cpp_init_strings()");
         sb.AppendLine("{");
-        for (int i = 0; i < _literals.Literals.Count; i++)
-            sb.AppendLine($"    str_{i} = dn2cpp_string_literal(str_data_{i}, {_literals.Literals[i].Length});");
+        if (literals.Count != 0)
+        {
+            sb.AppendLine("    const char16_t* chars = dn2cpp_literal_data;");
+            sb.AppendLine($"    for (size_t i = 0; i < {literals.Count}; ++i)");
+            sb.AppendLine("    {");
+            sb.AppendLine("        const int32_t length = dn2cpp_literal_lengths[i];");
+            sb.AppendLine($"        {LiteralPool.StringTableSymbol}[i] = dn2cpp_string_literal(chars, length);");
+            sb.AppendLine("        chars += static_cast<size_t>(length) + 1;");
+            sb.AppendLine("    }");
+        }
         sb.AppendLine("}");
         sb.AppendLine();
     }
@@ -9798,9 +9835,7 @@ internal sealed partial class CppEmitter
     // True when the string can be emitted verbatim inside a u"..." literal with
     // no escaping: every char printable ASCII (0x20-0x7E) excluding '"' and '\',
     // and short enough to dodge MSVC's ~16 KB single-literal-chunk limit. Both
-    // renderings yield the same array layout (the numeric form appends an
-    // explicit 0 terminator; u"..." an implicit one), and the runtime is always
-    // passed the explicit length, so the choice is pure surface syntax.
+    // field-name renderings yield the same layout, including the terminator.
     private static bool IsPlainAsciiLiteral(string s)
     {
         if (s.Length >= 4096)

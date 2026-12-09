@@ -1139,7 +1139,7 @@ internal sealed partial class MethodCompiler : IEvalStack
         if (entryGuard is not null)
             sb.AppendLine($"    {entryGuard}();");
         // The shadow frame brackets the body and its synchronized exit.
-        // The name is a raw C string literal, NOT a LiteralPool str_N entry: the pool
+        // The name is a raw C string literal, NOT a LiteralPool entry: the pool
         // is numbered during the planning pass, and pooling the name would perturb
         // that numbering.
         if (_c.ShadowStackEnabled)
@@ -2719,7 +2719,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 Push(StackKind.Ref, "Dn2CppString*", _literals.GetOrAdd(value));
                 // Carry the literal value so an intrinsic taking a compile-time string
                 // (e.g. Marshal.OffsetOf's field name) can recover it — Push spilled the
-                // interned symbol into a temp, so the StackEntry.Expr is no longer str_N.
+                // literal load into a temp, so StackEntry.Expr no longer refers to the table.
                 _stack[^1] = _stack[^1] with { StrLiteral = value };
                 break;
             }
