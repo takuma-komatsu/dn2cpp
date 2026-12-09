@@ -115,7 +115,9 @@ internal interface IEmitBackend
 
     /// <summary>Runtime reflection demands introduced by an allocated type. Called once
     /// per allocation identity during reachability draining, after the initial backend
-    /// seeds. Default: none.</summary>
+    /// seeds. A named static field keeps only the rows declared under its name on an
+    /// otherwise trimmed owner (see <see cref="Compilation.KeepsNamedStaticFieldRow"/>).
+    /// Default: none.</summary>
     BackendAllocationRoots? AllocatedTypeRoots(Compilation c, ClassInfo allocated) => null;
 
     /// <summary>Assemblies whose assembly-level custom attributes a backend's runtime reads
@@ -167,6 +169,8 @@ internal interface IEmitBackend
 internal sealed record GodotClassTrimSpec(
     MethodInfo RegistryCctor, ClassInfo WrapperRoot, IReadOnlyList<ClassInfo> Floor);
 
-/// <summary>Methods invoked and attribute owners read by a backend for a new receiver.</summary>
+/// <summary>Methods invoked, attribute owners read and static fields looked up by exact
+/// name by a backend for a new receiver.</summary>
 internal sealed record BackendAllocationRoots(
-    IReadOnlyList<MethodInfo> Methods, IReadOnlyList<ClassInfo> AttributeReadClasses);
+    IReadOnlyList<MethodInfo> Methods, IReadOnlyList<ClassInfo> AttributeReadClasses,
+    IReadOnlyList<FieldInfo> NamedStaticFields);

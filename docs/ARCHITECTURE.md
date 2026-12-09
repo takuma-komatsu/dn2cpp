@@ -382,6 +382,10 @@ explicit roots, delegate binding requirements, runtime generic templates used
 by the program, and the kept owners' bases and interfaces. Conservative adds
 application types, broadly referenced types, and owners seen only in type
 identity queries; Aggressive leaves those out unless another rule keeps them.
+A backend can also name static fields its runtime looks up by exact name
+(`BackendAllocationRoots.NamedStaticFields`). An owner outside the keep-set then
+keeps, of its field rows, only those declared under those names, and the
+initializer that reading one runs stays reachable.
 Already-retained open definitions can still expose member rows. Known open
 member queries also retain their definition's ancestry; known type formation
 retains the constraints it needs, not the whole member table.
@@ -769,9 +773,9 @@ Optional, with the invariant each exists for:
 - `AttributeReadClasses` / `AttributeReadAssemblies` — owners whose attribute
   rows the target's runtime reads in a registration walk no site names; their
   rows are constructed as a recognized attribute read would construct them.
-- `AllocatedTypeRoots` — methods and attribute owners the target's runtime reads
-  when an allocated receiver enters its bridge. An allocation cursor drains these
-  demands after the initial seeds. The .NET-module backend uses this for
+- `AllocatedTypeRoots` — methods, attribute owners and static fields the target's
+  runtime reads when an allocated receiver enters its bridge. An allocation cursor
+  drains these demands after the initial seeds. The .NET-module backend uses this for
   code-created Godot objects and their user base classes, including nested types
   outside assembly script registration; unallocated siblings gain no bodies.
   Its bridge roots include the generated static-method dispatcher on each user
@@ -2647,6 +2651,12 @@ declaring method independently of its callable adapter; array identities retain
 the CLR helper's requested generic arguments even when variance shares an
 execution row. Reflection trimming preserves known selected declaring rows.
 An unknown stripped level still refuses through `dn2cpp_require_metadata`.
+A stripped level's backend-named field rows hold, for each name kept, every field
+the level declares under it. Only `Type.GetField` answers from them, for an
+exact-name, case-sensitive request on that level. `GetConstructor`,
+`GetConstructors` and a `GetMember` over constructors read the constructor
+table, which trimming keeps; other queries over the level's trimmed member
+tables still refuse.
 
 Retained delegate value members, multicast factories, operations and accessors
 use callable bodies over the uniform invocation chain. Exact CoreLib declarations

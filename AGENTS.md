@@ -172,7 +172,8 @@ symmetric. Put `--no-default-ref` and `--keep-symbols` in gate-cache context.
   correct code generation, fail compilation with a diagnostic. Do not silently
   substitute a different type, member, or behavior.
 - A member query on a type whose tables were trimmed throws through
-  `dn2cpp_require_metadata`; it never reports an empty member set.
+  `dn2cpp_require_metadata` unless retained named-only rows prove the answer;
+  it never reports an empty or partial member set.
 
 ## Naming / style
 

@@ -1250,6 +1250,8 @@ internal sealed partial class Compilation
     /// object, enum members and the ToString/Equals/GetHashCode/Finalize slots — only the
     /// <c>GetFields/GetMethods/GetProperties</c> surface goes, and reading it at run time
     /// throws (see <c>DN2CPP_TF_METADATA_STRIPPED</c>) rather than answering empty.
+    /// Field rows a backend named survive for exact-name lookups only
+    /// (<see cref="KeepsNamedStaticFieldRow"/>).
     /// An unpublished owner belongs to no finalized keep-set.</summary>
     public bool KeepsReflectionMetadata(ClassInfo? cls) =>
         _reflectionKeep is null || cls is not null && _reflectionKeep.Contains(cls);
@@ -1262,6 +1264,7 @@ internal sealed partial class Compilation
     /// rows survive even when metadata trimming is off.</summary>
     public void ComputeReflectionKeepSet()
     {
+        _namedStaticFieldRowsSealed = true;
         var delegateMethods = _delegateMethodRead ? GetDelegateSelectedMethods().ToList() : null;
         if (delegateMethods is not null)
             foreach (var method in delegateMethods)
@@ -1330,10 +1333,9 @@ internal sealed partial class Compilation
         //     inherited members (the stripped-bit test at every level turns that into a
         //     throw, but a throw on a type the program legitimately reflects over is still
         //     a broken program).
-        //   * Godot.GodotObject.InternalGetClassNativeBaseName walks up to the first engine
-        //     wrapper base and reads its private static NativeName field BY REFLECTION —
-        //     strip that base's field table and Godot script registration gets a null native
-        //     class name. The closure keeps Godot.Node/Node2D/... alive for free.
+        //   * a backend's runtime can walk from a kept class up to a base and read that
+        //     base's own members BY REFLECTION (the .NET-module script bridge reads a
+        //     script's engine base's NativeName field), which a stripped base refuses.
         // Interfaces ride along: an interface's own member table is the only place its
         // members live (an interface has no base chain), so a kept implementor whose
         // interface was stripped would answer a GetInterfaces()-then-GetMethods() walk with a

@@ -1171,7 +1171,9 @@ from optimizations that only change how those members are stored.
   not remove type identity or the constructor lookup and activation surface.
   A query requiring trimmed tables throws `PlatformNotSupportedException`
   rather than answering empty; preserve its target with `--reflection-root`
-  or use a less aggressive level. Unknown method or constructor lookups can
+  or use a less aggressive level. A backend can keep the field rows its
+  runtime reads by name on such a type; only an exact-name, case-sensitive
+  `GetField` answers from them. Unknown method or constructor lookups can
   warn even with None: unreached library members can lack rows.
   A reflection root by itself does not make method bodies executable.
   A concrete named property lookup on a runtime-owned type can retain that

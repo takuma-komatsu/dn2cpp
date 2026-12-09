@@ -1212,6 +1212,85 @@ void check_object_virtual_equality_guard()
         "Object virtual equality declines a stripped unknown level without throwing");
     std::puts("metadata Object virtual equality guard OK");
 }
+
+// The exception type `query` raises, or null when it answers.
+template<class Query> const Dn2CppTypeInfo* query_fault(Query query)
+{
+    try
+    {
+        query();
+    }
+    catch (Dn2CppException& ex)
+    {
+        const Dn2CppTypeInfo* fault = ex.obj->type;
+        dn2cpp_exc_inflight_pop(ex.obj);
+        return fault;
+    }
+    return nullptr;
+}
+
+// The exception type a GetField(name, flags) on `type` raises, storing its answer.
+const Dn2CppTypeInfo* field_lookup_fault(Dn2CppType* type, const char* name, int32_t flags,
+    Dn2CppFieldRef*& found)
+{
+    found = nullptr;
+    return query_fault([&] {
+        found = dn2cpp_type_get_field(type,
+            dn2cpp_string_from_utf8(name, static_cast<int32_t>(std::strlen(name))), flags);
+    });
+}
+
+// A stripped type's field rows are named-only: they prove an exact-name answer at
+// their level, and every request they cannot prove still refuses.
+void check_named_field_rows()
+{
+    std::puts("metadata named field rows begin");
+    static Dn2CppTypeInfo wrapper{ "MetadataNamed.Wrapper" };
+    static const Dn2CppFieldInfo native_name = [] {
+        Dn2CppFieldInfo row{};
+        row.name = "NativeName";
+        row.declaringType = &wrapper;
+        row.fieldType = &dn2cpp_string_type;
+        row.attrs = DN2CPP_FLDA_STATIC | DN2CPP_FLDA_PRIVATE | DN2CPP_FLDA_INITONLY;
+        row.ilAttrs = 0x31;
+        return row;
+    }();
+    static const Dn2CppTypeReflection wrapper_reflection = [] {
+        Dn2CppTypeReflection reflection{};
+        reflection.fields = &native_name;
+        reflection.fieldCount = 1;
+        return reflection;
+    }();
+    wrapper.base = &dn2cpp_object_type;
+    wrapper.tostring = dn2cpp_object_type.tostring;
+    wrapper.flags = DN2CPP_TF_METADATA_STRIPPED;
+    wrapper.reflectionData = &wrapper_reflection;
+    Dn2CppType* type = dn2cpp_get_type_from_handle(&wrapper);
+    constexpr int32_t ignoreCase = 1, declaredOnly = 2, isStatic = 8, isPublic = 16, nonPublic = 32;
+    Dn2CppFieldRef* found = nullptr;
+    require(field_lookup_fault(type, "NativeName", declaredOnly | isStatic | isPublic | nonPublic, found) == nullptr
+        && found != nullptr && found->field.native() == &native_name,
+        "a stripped type answers an exact-name lookup from its named rows");
+    require(field_lookup_fault(type, "NativeName", declaredOnly | isStatic | isPublic, found) == nullptr
+        && found == nullptr,
+        "a named row the binding flags exclude answers null at a DeclaredOnly level");
+    require(field_lookup_fault(type, "Other", declaredOnly | isStatic | isPublic | nonPublic, found)
+            == &dn2cpp_platform_not_supported_exception_type,
+        "a name absent from the named rows still refuses");
+    require(field_lookup_fault(type, "NativeName", ignoreCase | declaredOnly | isStatic | nonPublic, found)
+            == &dn2cpp_platform_not_supported_exception_type,
+        "a case-insensitive lookup still refuses on a stripped level");
+    constexpr int32_t fieldMembers = 4;
+    require(query_fault([&] { (void)dn2cpp_type_get_fields(type, declaredOnly | isStatic | nonPublic); })
+            == &dn2cpp_platform_not_supported_exception_type,
+        "a field enumeration still refuses on a stripped level");
+    require(query_fault([&] {
+            (void)dn2cpp_type_get_member(type, dn2cpp_string_from_utf8("NativeName", 10), fieldMembers,
+                declaredOnly | isStatic | nonPublic);
+        }) == &dn2cpp_platform_not_supported_exception_type,
+        "a member lookup by a named row's name still refuses on a stripped level");
+    std::puts("metadata named field rows OK");
+}
 }
 
 const Dn2CppMetadataBlock dn2cpp_metadata_blocks[129] = {
@@ -1658,6 +1737,7 @@ int main()
     check_unrecorded_interface_guard();
     check_interface_method_companions();
     check_object_virtual_equality_guard();
+    check_named_field_rows();
     std::fflush(stdout);
     dn2cpp_main_exit(0);
     return 0;

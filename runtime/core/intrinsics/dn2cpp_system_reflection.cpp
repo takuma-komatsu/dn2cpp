@@ -2081,6 +2081,7 @@ Dn2CppType* dn2cpp_type_get_by_name(Dn2CppString* name, int32_t throwOnError,
 // ---- reflection: field enumeration ----
 
 // System.Reflection.BindingFlags bits we honor.
+#define DN2CPP_BF_IGNORECASE   0x1
 #define DN2CPP_BF_DECLAREDONLY 0x2
 #define DN2CPP_BF_INSTANCE     0x4
 #define DN2CPP_BF_STATIC       0x8
@@ -2140,7 +2141,9 @@ static void dn2cpp_reflection_check_binder(Dn2CppObject* binder)
 // (nullptr, 0) — so the alternative is GetMethods() returning an empty array, a silent
 // wrong answer. Throws a catchable PlatformNotSupportedException naming the type and
 // both remedies. Every base-chain walker calls this AT EVERY LEVEL: a kept class over a
-// stripped base is how inherited members would silently go missing.
+// stripped base is how inherited members would silently go missing. A single-field
+// lookup asks dn2cpp_require_named_field_rows, which refuses here unless the level's
+// named rows prove the answer.
 //
 // Constructors are deliberately outside this rule — reflection trimming keeps the ctor
 // tables, because Type.GetConstructor over a type chosen at RUN time is a live
@@ -2204,6 +2207,24 @@ static bool dn2cpp_member_matches(int32_t attrs, int32_t flags, bool inherited)
 static bool dn2cpp_field_matches(const Dn2CppFieldInfo* f, int32_t flags, bool inherited)
 {
     return dn2cpp_member_matches(f->attrs, flags, inherited);
+}
+
+// A stripped level's field rows are named-only: for each name it keeps, every field it
+// declares under that name. They prove an exact-name, case-sensitive lookup at this
+// level and nothing else, so any other request refuses.
+static void dn2cpp_require_named_field_rows(const Dn2CppTypeInfo* ti,
+    const Dn2CppTypeReflection& reflection, Dn2CppString* name, int32_t bindingFlags)
+{
+    if ((ti->flags & DN2CPP_TF_METADATA_STRIPPED) == 0)
+        return;
+    if ((bindingFlags & DN2CPP_BF_IGNORECASE) == 0)
+        for (int32_t i = 0; i < reflection.fieldCount; i++)
+        {
+            const auto row = reflection.fields[i].operator->();
+            if (dn2cpp_member_name_matches(row->name, name, 0, false))
+                return;
+        }
+    dn2cpp_require_metadata(ti);
 }
 
 // ---- reflected member-handle intern ----
@@ -2330,8 +2351,8 @@ Dn2CppFieldRef* dn2cpp_type_get_field(Dn2CppType* t, Dn2CppString* name, int32_t
         return nullptr;
     for (const Dn2CppTypeInfo* ti = t->typeInfo; ti != nullptr; ti = dn2cpp_reflection_base(ti))
     {
-        dn2cpp_require_metadata(ti);
         const auto reflection = ti->reflection();
+        dn2cpp_require_named_field_rows(ti, reflection, name, bindingFlags);
         bool inherited = (ti != t->typeInfo);
         Dn2CppMetadataHandle<Dn2CppFieldInfo> hit;
         for (int32_t i = 0; i < reflection.fieldCount; i++)

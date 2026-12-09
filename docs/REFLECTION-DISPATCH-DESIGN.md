@@ -40,7 +40,8 @@ calls have separate capabilities with explicit support boundaries.
   methods or delegate bindings.
 - Native rows, packed records and synthesized deltas must answer the same
   supported queries. A decoded temporary view cannot become a persistent handle.
-- A stripped type or member must reach the existing metadata refusal path.
+- A stripped type or member must reach the existing metadata refusal path
+  unless its backend-named rows prove an exact-name answer.
   A missing invoker cannot masquerade as an empty member set or a successful call.
 - Executable code is the static dependencies of admitted bodies, the explicit
   entries (the entry point, backend contract roots, `[UnmanagedCallersOnly]`
