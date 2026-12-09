@@ -4625,6 +4625,7 @@ struct Dn2CppStackName
     const void* entry;
     // Bit 31 selects the native-only pool; subsequent offsets address registry rows
     // (type names only). Other entries are offsets in the reflection name pool.
+    // Bit 30 of typeOffset marks a distinct name folded into this entry.
     uint32_t typeOffset;
     uint32_t methodOffset;
 };

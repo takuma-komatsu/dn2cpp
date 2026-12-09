@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 
 namespace SharedGenericFrame
 {
@@ -20,6 +21,8 @@ namespace SharedGenericFrame
 
         // Deliberately T-independent: reading typeof(T) or comparing T values
         // would taint the canonical trial into per-instantiation bodies.
+        // Keep this frame visible to the native unwinder as well.
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public void Poke()
         {
             throw new InvalidOperationException("thrown in Box<T>.Poke");
