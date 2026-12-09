@@ -280,8 +280,9 @@ internal sealed class DotnetModuleBackend : IEmitBackend
 
     public BackendAllocationRoots? AllocatedTypeRoots(Compilation c, ClassInfo allocated)
     {
-        if (allocated.Module.AssemblyName == "GodotSharp" || _scriptBridgeClasses.Contains(allocated)
-            || !DerivesFromGodotObject(allocated))
+        if (allocated.Module.AssemblyName == "GodotSharp")
+            return TypedCollectionRoots(c, allocated);
+        if (_scriptBridgeClasses.Contains(allocated) || !DerivesFromGodotObject(allocated))
             return null;
         // Code-created objects enter ScriptManagerBridge without assembly script
         // registration. Their generated metadata and static dispatchers use the same
@@ -299,6 +300,35 @@ internal sealed class DotnetModuleBackend : IEmitBackend
                     methods.Add(method);
         }
         return new BackendAllocationRoots(methods, attributes, Array.Empty<FieldInfo>());
+    }
+
+    // A typed collection hands the engine each element type's native class name, which
+    // GodotObject.InternalGetClassNativeBaseName reads by an exact-name GetField of an
+    // engine class's NativeName. Only that row and its initializer are kept.
+    private static BackendAllocationRoots? TypedCollectionRoots(Compilation c, ClassInfo allocated)
+    {
+        if (allocated.GenericArity == 0 || Compilation.ContainsCanonPlaceholder(allocated)
+            || Compilation.ContainsGenericVar(allocated)
+            || c.GenericDefFullName(allocated) is not ("Godot.Collections.Array" or "Godot.Collections.Dictionary"))
+            return null;
+        List<FieldInfo>? fields = null;
+        foreach (var argument in allocated.Context.TypeArgs)
+            if (argument is { Kind: TypeKind.Class, Class: { } element } && IsEngineClass(element)
+                && NativeNameField(element) is { } field)
+                (fields ??= new List<FieldInfo>()).Add(field);
+        return fields is null ? null
+            : new BackendAllocationRoots(Array.Empty<MethodInfo>(), Array.Empty<ClassInfo>(), fields);
+    }
+
+    private static bool IsEngineClass(ClassInfo cls) => cls.Module.AssemblyName == "GodotSharp"
+        && (cls.FullName == "Godot.GodotObject" || DerivesFromGodotObject(cls));
+
+    private static FieldInfo? NativeNameField(ClassInfo cls)
+    {
+        foreach (var field in cls.EnsureMembers().Fields)
+            if (field.Name == "NativeName" && field.IsStatic && !field.IsLiteral)
+                return field;
+        return null;
     }
 
     // LookupScriptsInAssembly uses the explicit AssemblyHasScriptsAttribute type

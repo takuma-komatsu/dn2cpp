@@ -117,7 +117,8 @@ per-type `--reflection-metadata` storage choices without changing reflection
 preservation. Both CLIs enable metadata compression by default.
 Reflection beyond the selected level needs `[Preserve]` or a linker descriptor,
 and dynamic engine wrapper lookups need preservation or `--godot-class-root`; see README's
-preservation rules.
+preservation rules. A typed `Godot.Collections.Array` or `Dictionary` the game
+allocates keeps the native-name rows of its engine element classes at every level.
 
 Every target also offers these `PackedStringArray` fields in the dn2cpp export
 settings. They are visible only with the dn2cpp backend, and default to empty,

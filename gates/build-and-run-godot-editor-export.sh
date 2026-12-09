@@ -64,6 +64,9 @@
 #   7. The macOS drop-in carries the selected architecture's deployment target
 #      from the export preset. Both the CMake cache and the built Mach-O are
 #      asserted: one alone would allow the configure or compiler half to drift.
+#   8. Under the default reflection trimming, a typed Array or Dictionary of
+#      engine classes reaches the engine typed by their native class names, and
+#      those classes keep no other member metadata.
 #
 # Requires the artifacts of gates/setup-godot-fork.sh (via DN2CPP_GODOT_FORK_ROOT,
 # default ~/.cache/dn2cpp-godot-fork); prints SKIP and exits 0 when absent.
@@ -505,7 +508,8 @@ assert_export_artifact_and_run() {
         "DN2CPP_EXPORT_SIGNAL awaited=True" \
         "DN2CPP_EXPORT_CLOCK ticks=True elapsed=True" \
         "DN2CPP_EXPORT_CSPRNG publicEntropy=True" \
-        "DN2CPP_EXPORT_DONE"; do
+        "DN2CPP_EXPORT_DONE" \
+        "DN2CPP_EXPORT_TYPED_COLLECTIONS array=True dictionary=True"; do
         grep -qF "$marker" "$LOG" || { echo "FAIL: missing marker: $marker" >&2; exit 1; }
     done
     if [ "$DN2CPP_OS" = windows ]; then
@@ -514,7 +518,7 @@ assert_export_artifact_and_run() {
     fi
     for once in "DN2CPP_EXPORT_READY" "DN2CPP_EXPORT_GDPRINT" "DN2CPP_EXPORT_PROCESS" "DN2CPP_EXPORT_GC" \
         "DN2CPP_EXPORT_INTEROP" "DN2CPP_EXPORT_SIGNAL" "DN2CPP_EXPORT_CLOCK" "DN2CPP_EXPORT_CSPRNG" \
-        "DN2CPP_EXPORT_DONE"; do
+        "DN2CPP_EXPORT_DONE" "DN2CPP_EXPORT_TYPED_COLLECTIONS"; do
         n="$(grep -c "$once" "$LOG" || true)"
         [ "$n" -eq 1 ] || { echo "FAIL: marker $once appeared $n times (expected exactly 1)" >&2; exit 1; }
     done
@@ -620,6 +624,26 @@ GEN_DIR="$(sed -n 's/^DN2CPP_APP_DIR:PATH=//p' "$CMAKE_CACHE")"
 [ "$DN2CPP_OS" != windows ] || GEN_DIR="$(cygpath -u "$GEN_DIR")"
 [ -d "$GEN_DIR" ] \
     || { echo "FAIL: CMake cache names no generated output directory: $GEN_DIR" >&2; exit 1; }
+# The first export inherits Aggressive from High: each engine element class of the
+# probe's typed collections stays stripped, and NativeName is its only field row.
+# The wrapper's CachedType typeof selects native rows, one line per row.
+for element in RDUniform RDTextureFormat RDSamplerState; do
+    element_ti="$(grep -h "^const Dn2CppTypeInfo ti_Godot_$element = " "$GEN_DIR"/generated*.cpp || true)"
+    [ -n "$element_ti" ] \
+        || { echo "FAIL: the first export emitted no type info for Godot.$element" >&2; exit 1; }
+    [[ "$element_ti" == *DN2CPP_TF_METADATA_STRIPPED* ]] \
+        || { echo "FAIL: a typed collection kept every member of Godot.$element" >&2; exit 1; }
+    element_rows="$(awk -v head="static const Dn2CppFieldInfo md_native_fldtab_Godot_$element[] = {" '
+        $0 == head { inside = 1; next }
+        inside && $0 == "};" { exit }
+        inside { print }' "$GEN_DIR"/generated*.cpp)"
+    if [ -z "$element_rows" ] || [[ "$element_rows" == *$'\n'* ]] \
+        || [[ "$element_rows" != *"&fldget_Godot_${element}_f_NativeName,"* ]]; then
+        echo "FAIL: Godot.$element must keep exactly its NativeName field row; its table holds:" >&2
+        printf '%s\n' "$element_rows" >&2
+        exit 1
+    fi
+done
 GEN_WITNESS="$GEN_DIR/dn2cpp-gate-prestripping-witness"
 PREVIOUS_ILDIET_LOG=
 

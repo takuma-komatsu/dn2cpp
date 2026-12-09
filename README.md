@@ -252,6 +252,13 @@ can change the generated code and size. Hot-update retains its separate trim
 suppression, and ILDiet's copy-all paths leave DLL registries and registration
 attributes unchanged.
 
+An allocated typed `Godot.Collections.Array<T>` or `Dictionary<TKey, TValue>`
+keeps the `NativeName` field row and type initializer of each engine-class type
+argument, which GodotSharp reads to type the collection. When nothing else keeps
+that class's member tables, the rest of its member metadata stays trimmed. A
+collection type formed only at run time needs its engine element classes
+preserved.
+
 Godot export presets offer **Stripping Level** at
 `dotnet/dn2cpp/stripping_level`: **High** (default, value `0`), **Medium**
 (`1`), or **Low** (`2`). The choice is independent of **IL Pre-stripping**.

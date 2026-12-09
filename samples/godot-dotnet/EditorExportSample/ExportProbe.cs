@@ -46,6 +46,8 @@ public partial class ExportProbe : Node
     private int _frames;
     private bool _gcReported;
     private bool _signalResumed;
+    private bool _typedArray;
+    private bool _typedDictionary;
 
     // Read at _Ready and again frames later. Both public MemberReferences resolve to real
     // CoreLib bodies and reach separate libSystem.Native monotonic-clock P/Invokes. A wasm
@@ -87,6 +89,7 @@ public partial class ExportProbe : Node
         ProbeCsprng();
         ProbeInterop();
         _ = ProbeSignalAsync();
+        ProbeTypedCollections();
     }
 
 #if GODOT_WEB
@@ -341,6 +344,22 @@ public partial class ExportProbe : Node
         Console.WriteLine($"DN2CPP_EXPORT_INTEROP resizeOk={resized == Error.Ok} sized={arr.Count == 3}");
     }
 
+    // A typed collection hands the engine each element class's native name, which
+    // GodotSharp reads by reflection; these element classes appear nowhere else,
+    // so nothing but that read keeps their metadata. Runs last in _Ready so that a
+    // throw still lets the run finish, which then prints this record last.
+    private void ProbeTypedCollections()
+    {
+        var uniforms = new Godot.Collections.Array<RDUniform>();
+        _typedArray = GD.VarToStr((Godot.Collections.Array)uniforms) == "Array[RDUniform]([])";
+        var samplers = new Godot.Collections.Dictionary<RDTextureFormat, RDSamplerState>();
+        _typedDictionary = GD.VarToStr((Godot.Collections.Dictionary)samplers)
+            == "Dictionary[RDTextureFormat, RDSamplerState]({})";
+    }
+
+    private void PrintTypedCollections() =>
+        Console.WriteLine($"DN2CPP_EXPORT_TYPED_COLLECTIONS array={_typedArray} dictionary={_typedDictionary}");
+
     private async Task ProbeSignalAsync()
     {
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
@@ -404,9 +423,11 @@ public partial class ExportProbe : Node
             // IDBFS compares mtimes. The replacement is written frames after the original.
             File.WriteAllText(_seedUserFile + ".tmp", "replacement");
             Console.WriteLine("DN2CPP_EXPORT_USERFS_WAIT " + _seedUserFile);
+            PrintTypedCollections();
             return;
         }
 #endif
+        PrintTypedCollections();
         GetTree().Quit();
     }
 

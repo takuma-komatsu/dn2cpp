@@ -780,6 +780,9 @@ Optional, with the invariant each exists for:
   outside assembly script registration; unallocated siblings gain no bodies.
   Its bridge roots include the generated static-method dispatcher on each user
   level, which `ScriptManagerBridge.CallStatic` binds through `CreateDelegate`.
+  It also names the `NativeName` field of each engine-class type argument of an
+  allocated typed `Godot.Collections.Array` or `Dictionary`, which GodotSharp
+  reads by reflection to type the collection.
 - `CoversReflectionSite` — true when the backend's contract already retains what
   a reflection site in that caller can reach. It only reports an unrecognized
   site there as backend-covered; it changes no admission.
