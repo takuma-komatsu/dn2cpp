@@ -722,6 +722,9 @@ inline bool dn2cpp_is_sz_array(const Dn2CppTypeInfo* t)
 const void* const* dn2cpp_rgctx_synth(const Dn2CppTypeInfo* t, const Dn2CppTypeInfo* genericDef);
 // Template sources of one definition can retain different slot layouts.
 const void* const* dn2cpp_rgctx_template(const Dn2CppTypeInfo* t, const Dn2CppTypeInfo* source);
+// Receiver is non-null and its own generic definition did not match.
+DN2CPP_NOINLINE const void* const* dn2cpp_rgctx_inherited(const Dn2CppTypeInfo* t,
+    const Dn2CppTypeInfo* genericDef);
 
 // The runtime-generic-context table of the base-chain level whose generic
 // definition matches `genericDef` — a shared canonical body derives its context
@@ -736,12 +739,7 @@ static inline const void* const* dn2cpp_rgctx(const Dn2CppTypeInfo* t, const Dn2
     // in its type-info too, so only BASE levels take the side lookup.
     if (t->genericDef == genericDef)
         return t->rgctx;
-    if ((t->flags & DN2CPP_TF_RUNTIME_SYNTH) != 0)
-        return dn2cpp_rgctx_synth(t, genericDef);
-    for (t = t->base; t != nullptr; t = t->base)
-        if (t->genericDef == genericDef)
-            return t->rgctx;
-    return nullptr;
+    return dn2cpp_rgctx_inherited(t, genericDef);
 }
 
 // Consume the declaring type a null-bound reflection delegate supplied for its
