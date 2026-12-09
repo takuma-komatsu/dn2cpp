@@ -56,8 +56,9 @@ gate_extra_asserts() {
 
     local definition
     local definitions=(
-        '^static const char16_t str_data_[0-9]+\[\] ='
-        '^Dn2CppString\* str_[0-9]+;'
+        '^static const char16_t dn2cpp_literal_data\[\] ='
+        '^static const uint16_t dn2cpp_literal_lengths\[\] ='
+        '^Dn2CppString\* dn2cpp_string_literals\[[0-9]+\];'
         '^(static )?void dn2cpp_init_strings\(\)[[:space:]]*$'
         ' dn2cpp_virtual_method_targets\[\] =' ' dn2cpp_virtual_method_target_count ='
         ' dn2cpp_type_registry\[\] =' ' dn2cpp_type_registry_info ='

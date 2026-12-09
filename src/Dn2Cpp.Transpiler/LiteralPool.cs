@@ -1,6 +1,6 @@
 namespace Dn2Cpp;
 
-/// <summary>Interns string literals (ldstr) into global Dn2CppString* variables,
+/// <summary>Interns string literals (ldstr) into a global Dn2CppString* table,
 /// and raw byte blobs (ldtoken field RVA data for RuntimeHelpers.InitializeArray)
 /// into static const arrays.
 /// <para>Everything that lands here is emitted, so only bodies that are actually KEPT may
@@ -10,6 +10,8 @@ namespace Dn2Cpp;
 /// kept one.</para></summary>
 internal sealed class LiteralPool
 {
+    internal const string StringTableSymbol = "dn2cpp_string_literals";
+
     private readonly Dictionary<string, int> _map = new();
     public List<string> Literals { get; } = new();
 
@@ -30,7 +32,7 @@ internal sealed class LiteralPool
             Literals.Add(value);
             _map.Add(value, idx);
         }
-        return "str_" + idx;
+        return $"{StringTableSymbol}[{idx}]";
     }
 
     /// <summary>Interns one RVA blob by content. Two <c>ldtoken</c>s of the same

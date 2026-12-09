@@ -47,6 +47,7 @@
 # Composite format faults preserve UTF-16 positions, grammar reasons and argument effects.
 # Runtime argument messages retain named/boxed operands across Web collections.
 # Null-terminated spans, pinnable byte views and Marshal Uni copies read raw UTF-16.
+# An over-64K literal preserves raw code units, its final terminator and intern identity.
 source "$(dirname "$0")/_common.sh"
 call_app="gates/fixtures/string-comparison-call/bin/$CONFIG/$TFM/StringComparisonCall.dll"
 build_gate_proj gates/fixtures/string-comparison-call/StringComparisonCall.csproj
@@ -301,8 +302,8 @@ gate_extra_asserts() {
     gate_capture_ok "$out/assert-before-35" run_bounded dotnet "$_CG_APP" before-null-terminated
     gate_output select "$native" "$out/assert-prefix-35.stdout" --before '== null-terminated string views ==' --policy crlf \
         --compare-exact "$out/assert-before-35.stdout"
-    gate_output witness "$native" 'null-terminated string views end' --count 1 --policy crlf \
-        || { echo 'FAIL: null-terminated string views did not run' >&2; exit 1; }
+    gate_output witness "$native" --count 1 --policy crlf \
+        'long literal=65541:48:70:0:55296:120:56320:33:0:True' 'null-terminated string views end' || return 1
     gate_capture_ok "$out/assert-before-span-and-rune-split" run_bounded dotnet "$_CG_APP" before-span-and-rune-split
     gate_output select "$native" "$out/span-and-rune-split-prefix.stdout" --before '== String span and Rune split ==' --policy crlf \
         --compare-exact "$out/assert-before-span-and-rune-split.stdout"
