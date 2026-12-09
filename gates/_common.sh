@@ -2928,7 +2928,7 @@ _corelib_gate_out() {
 # _corelib_gate_core PROJECT OUT [EXTRA_BCL_NAME | -r DLL | --link-xml FILE |
 #   --reflection-metadata TYPE=LAYOUT | --cut TYPE::METHOD | --stripping-level LEVEL |
 #   --no-metadata-compression | --no-shared-generics | --no-ildiet | --auto-ref |
-#   --obfuscate]...
+#   --obfuscate | --fast-linq]...
 # Extras name required references and preprocessing options. Sets _CG_CORELIB, _CG_APP,
 # _CG_OUT; the caller may preset _CG_CORELIB_IN to override the CoreLib flavour.
 # gate_prepare_app PROJECT OUT may replace _CG_APP with a gate-private rewritten
@@ -2965,7 +2965,7 @@ _corelib_gate_core() {
         name="$1"; shift
         if [ "$name" = --no-ildiet ] || [ "$name" = --no-metadata-compression ] \
                 || [ "$name" = --no-shared-generics ] || [ "$name" = --auto-ref ] \
-                || [ "$name" = --obfuscate ]; then
+                || [ "$name" = --obfuscate ] || [ "$name" = --fast-linq ]; then
             refs+=("$name")
             continue
         fi

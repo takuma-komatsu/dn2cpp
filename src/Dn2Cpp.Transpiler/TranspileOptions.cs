@@ -92,6 +92,11 @@ public sealed record TranspileOptions
     /// (<see cref="Compilation.ShadowStackEnabled"/>).</summary>
     public bool ShadowStack { get; init; }
 
+    /// <summary>Opt-in (<c>--fast-linq</c>): run System.Linq's speed-optimized
+    /// variant instead of the size-optimized one
+    /// (<see cref="Compilation.ConstFoldedGetter"/>).</summary>
+    public bool FastLinq { get; init; }
+
     /// <summary>MSVC floating-point model recorded for the native build.
     /// Precise permits optimizations that can quiet signaling NaNs.</summary>
     public FloatingPointMode FloatingPointMode { get; init; } = FloatingPointMode.Strict;

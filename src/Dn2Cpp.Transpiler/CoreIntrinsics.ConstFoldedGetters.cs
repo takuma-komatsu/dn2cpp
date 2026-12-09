@@ -11,8 +11,8 @@ internal static partial class CoreIntrinsics
     /// edge to the getter body is cut (Compilation.ResolveCallTarget), and a
     /// `call getter; brtrue/brfalse` pair prunes the dead arm from both
     /// reachability and emission (BranchLiveness). Both the MethodDef form
-    /// (within-CoreLib) and the MemberRef form (a public getter referenced
-    /// cross-assembly) are intercepted on all three paths.
+    /// (within the declaring assembly) and the MemberRef form (a public getter
+    /// referenced cross-assembly) are intercepted on all three paths.
     ///
     /// GlobalizationMode: a dn2cpp binary runs with the invariant-globalization
     /// posture (the equivalent of building with InvariantGlobalization=true) —
@@ -55,7 +55,11 @@ internal static partial class CoreIntrinsics
     /// runtime-async helper and the classic path that records the pending task
     /// (StreamWriter.FlushAsync). A transpiled method is only ever entered through
     /// its Task-returning signature, so the classic arm is the live one and
-    /// BranchLiveness prunes the other.</summary>
+    /// BranchLiveness prunes the other.
+    ///
+    /// Enumerable.IsSizeOptimized: the row makes the getter fold and holds the
+    /// default. The constant belongs to the compilation, which can select the
+    /// other one (Compilation.ConstFoldedGetter explains both).</summary>
     private static readonly Dictionary<(string Type, string Method), bool> s_constFoldedGetters = new()
     {
         [("System.Globalization.GlobalizationMode", "get_Invariant")] = true,
@@ -66,6 +70,7 @@ internal static partial class CoreIntrinsics
         [("System.Threading.StackHelper", "TryEnsureSufficientExecutionStack")] = true,
         [("System.Diagnostics.Debugger", "IsLogging")] = false,
         [("System.Runtime.CompilerServices.RuntimeHelpers", "IsRuntimeAsync")] = false,
+        [("System.Linq.Enumerable", "get_IsSizeOptimized")] = true,
     };
 
     /// <summary>Method names appearing in <see cref="s_constFoldedGetters"/> —
@@ -74,7 +79,10 @@ internal static partial class CoreIntrinsics
         new(s_constFoldedGetters.Keys.Select(k => k.Method));
 
     /// <summary>The folded constant for a getter, or null when the method is not
-    /// const-folded. See <see cref="s_constFoldedGetters"/>.</summary>
+    /// const-folded. See <see cref="s_constFoldedGetters"/>. Whether a getter folds
+    /// is the same in every compilation; the constant of a row an option overrides
+    /// is not, so a reader of the constant asks
+    /// <see cref="Compilation.ConstFoldedGetter"/>.</summary>
     public static bool? ConstFoldedGetter(string declType, string name) =>
         s_constFoldedGetters.TryGetValue((declType, name), out bool v) ? v : null;
 

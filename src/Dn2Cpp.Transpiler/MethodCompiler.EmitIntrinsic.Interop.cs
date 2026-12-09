@@ -1927,7 +1927,7 @@ internal sealed partial class MethodCompiler
     /// from both reachability and emission by <see cref="BranchLiveness"/>.</summary>
     private bool TryEmitConstFoldedGetter(MethodInfo callee)
     {
-        if (CoreIntrinsics.ConstFoldedGetterValue(callee) is bool value)
+        if (_c.ConstFoldedGetterValue(callee) is bool value)
         {
             EmitFoldedBoolean(value);
             return true;

@@ -520,7 +520,8 @@ internal sealed partial class Compilation
     /// pruned from the base image, and hot update's whole posture is "keep
     /// everything" (see the base-abi member tables). The const-folded GETTER
     /// verdicts stay on: they encode capabilities the runtime genuinely lacks
-    /// either way.</summary>
+    /// either way, or (Enumerable.IsSizeOptimized) select arms inside System.Linq
+    /// bodies, which a patch calls but never re-lowers.</summary>
     private readonly bool _hotUpdatePosture;
 
     /// <summary>A <c>--hotupdate-base</c> build, whose generic virtual rows a patch can
@@ -587,6 +588,8 @@ internal sealed partial class Compilation
             ? processorCount
             : System.Math.Min(options.MaxDegreeOfParallelism, processorCount);
         ShadowStackEnabled = options.ShadowStack;
+        // Set before the first LoadModule, which already asks ConstFoldedGetter.
+        _fastLinq = options.FastLinq;
         // Grouped specializations name their canonical owner's struct layout
         // (ClassInfo.CppStructName) only when sharing is on; a per-process
         // switch because CppStructName has no compilation context.
@@ -899,7 +902,7 @@ internal sealed partial class Compilation
             string name = reader.GetString(definition.Name);
             var owner = definition.GetDeclaringType();
             string type = RawSignatureProvider.TypeDefinitionName(reader, owner);
-            module.FeatureGuardValues[getter] = CoreIntrinsics.ConstFoldedGetter(type, name) ?? false;
+            module.FeatureGuardValues[getter] = ConstFoldedGetter(type, name) ?? false;
             module.FeatureGuardGetters[(owner, name)] = getter;
             _featureGuardGetterNames.Add(name);
         }
