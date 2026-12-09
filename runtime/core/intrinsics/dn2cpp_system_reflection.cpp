@@ -530,24 +530,9 @@ static const Dn2CppTypeInfo* dn2cpp_synthesize_instantiation(
             g_synth_anchors.load(std::memory_order_relaxed) };
         g_synth_anchors.store(an, std::memory_order_release);
     }
-    // The ToString spelling (Def`N[arg,arg]); FullName composes structurally off
-    // genericDef/genericArgs and never reads this. Registered on the dynamic
-    // side-chain so GetType round-trips resolve directly.
-    std::string nm = row->def->name != nullptr ? row->def->name : "?";
-    nm += '[';
-    for (int32_t i = 0; i < row->argCount; i++)
-    {
-        if (i > 0)
-            nm += ',';
-        nm += dn2cpp_type_internal_name(args[i], "?");
-    }
-    nm += ']';
-    char* name = new char[nm.size() + 1];
-    std::memcpy(name, nm.c_str(), nm.size() + 1);
-    ti->name = name;
+    ti->name = nullptr;
     auto* node = new Dn2CppSynthInst{ row->def, ti, row->templateTi, g_synth_insts.load(std::memory_order_relaxed) };
     g_synth_insts.store(node, std::memory_order_release);
-    dn2cpp_type_registry_add(ti->name, ti);
     return ti;
 }
 
@@ -881,13 +866,13 @@ Dn2CppType* dn2cpp_type_get_interface(Dn2CppType* t, Dn2CppString* name, int32_t
     // Over exactly the row set GetInterfaces reports, shared array rows included —
     // the two must not disagree about what the interface list is.
     Dn2CppEffectiveItfs(ti).ForEach([&](const Dn2CppTypeInfo* itf) {
-        if (itf->name == nullptr)
-            return;
         // A closed generic matches by its DEFINITION's CLR name ("IEnumerable`1"),
         // exactly what dn2cpp_type_name reports for it.
         const Dn2CppTypeInfo* nameSrc =
             (itf->genericArgCount > 0 && itf->genericDef != nullptr) ? itf->genericDef : itf;
         const char* full = nameSrc->name;
+        if (full == nullptr)
+            return;
         const char* simple = dn2cpp_simple_type_name(full);
         // Simple-name part, folded under ignoreCase.
         int32_t j = split + 1, k = 0;
@@ -935,7 +920,7 @@ Dn2CppArrayRef* dn2cpp_assembly_get_types(const char* asmName)
     if (asmName == nullptr)
         asmName = "System.Private.CoreLib";
     auto owned = [asmName](int32_t k) {
-        if (!dn2cpp_type_registry[k].is_split()
+        if (dn2cpp_type_registry[k].has_name()
             && std::strcmp(dn2cpp_type_registry[k].plain_name(), "<Module>") == 0)
             return false;
         const char* owner = dn2cpp_type_registry[k].type->reflection().assemblyName;
@@ -1724,24 +1709,15 @@ static const Dn2CppTypeInfo* dn2cpp_type_registry_find_in_assembly(const char* n
     for (int32_t i = 0; i < dn2cpp_type_registry_info.count; i++)
     {
         const Dn2CppTypeRegEntry& row = dn2cpp_type_registry[i];
-        if (!dn2cpp_type_assembly_eq(dn2cpp_ti_assembly_name(row.type), assembly)
+        if (!row.has_name() || !dn2cpp_type_assembly_eq(dn2cpp_ti_assembly_name(row.type), assembly)
             || (parentAssembly != nullptr
                 && !dn2cpp_type_assembly_eq(dn2cpp_ti_assembly_name(row.type), parentAssembly))
             || (canonicalParentsOnly && ignoreCase != 0 && !row.caseFoldPathWinner()))
             continue;
-        if (row.is_split())
-        {
-            if (parentName != nullptr || len < dn2cpp_type_registry_info.shortestSplitName
-                || !row.matches_split_name(name, len, ignoreCase != 0))
-                continue;
-        }
-        else
-        {
-            const char* rowName = row.plain_name();
-            if (!dn2cpp_type_parent_eq(rowName, parentName, parentLen)
-                || !dn2cpp_type_name_eq(rowName, name, len, ignoreCase != 0))
-                continue;
-        }
+        const char* rowName = row.plain_name();
+        if (!dn2cpp_type_parent_eq(rowName, parentName, parentLen)
+            || !dn2cpp_type_name_eq(rowName, name, len, ignoreCase != 0))
+            continue;
         int32_t token = row.type->reflection().metadataToken;
         if (found == nullptr || row.caseFoldRank() > lastRank
             || (row.caseFoldRank() == lastRank && token > 0 && token < firstToken))
@@ -1819,10 +1795,9 @@ static const Dn2CppTypeInfo* dn2cpp_type_registry_find_nested(const char* name, 
     {
         const char* parentName = nullptr;
         for (int32_t i = 0; i < dn2cpp_type_registry_info.count; i++)
-            if (dn2cpp_type_registry[i].type == chosen)
+            if (dn2cpp_type_registry[i].type == chosen && dn2cpp_type_registry[i].has_name())
             {
-                const auto& row = dn2cpp_type_registry[i];
-                parentName = row.is_split() ? dn2cpp_type_internal_name(chosen) : row.plain_name();
+                parentName = dn2cpp_type_registry[i].plain_name();
                 break;
             }
         if (parentName == nullptr)
@@ -1927,12 +1902,7 @@ const Dn2CppTypeInfo* dn2cpp_validate_type_load(const Dn2CppTypeInfo* ti)
     return dn2cpp_check_loaded_type(ti, nullptr);
 }
 
-// Resolves a CLR type name, accepting a plain registry name and the composed
-// closed-generic spellings dn2cpp_type_tostring/dn2cpp_type_fullname produce.
-// NO registry entry carries the composed form — a closed instantiation is keyed by
-// its dn2cpp-mangled name — so it resolves structurally instead, on the
-// MakeGenericType relation. That is what keeps Type.GetType(t.FullName) and the
-// AssemblyQualifiedName round-trip (a serializer's `$type`) working.
+// Resolves plain registry names and structurally composed CLR spellings.
 static const Dn2CppTypeInfo* dn2cpp_resolve_type_name(const char* s, size_t len, int depth = 0,
     int32_t ignoreCase = 0, const char* callerAssembly = nullptr,
     const char* forcedAssembly = nullptr, const char* argumentAssembly = nullptr,
@@ -1962,47 +1932,53 @@ static const Dn2CppTypeInfo* dn2cpp_resolve_type_name(const char* s, size_t len,
     while (len > 0 && s[len - 1] == ' ') len--;
     if (len == 0)
         return nullptr;
-    if (callerAssembly != nullptr && s[len - 1] == ']')
+    // Peel array suffixes iteratively. A long jagged array is still flat input
+    // for this parser; only nested generic arguments need recursion.
+    const auto suffixStart = [s](size_t end)
     {
-        size_t openArray = len;
-        while (openArray > 0 && s[openArray - 1] != '[')
-            openArray--;
-        if (openArray > 0 && openArray < len)
-        {
-            size_t bracket = openArray - 1;
-            int32_t rank = 1;
-            bool arraySuffix = true;
-            bool nonSz = false;
-            for (size_t i = openArray; i + 1 < len; i++)
-            {
-                if (s[i] == ',') rank++;
-                else if (s[i] == '*' && i + 2 == len) nonSz = true;
-                else { arraySuffix = false; break; }
-            }
-            if (arraySuffix)
-            {
-                const Dn2CppTypeInfo* element = dn2cpp_resolve_type_name(
-                    s, bracket, depth + 1, ignoreCase, callerAssembly, requested, argumentAssembly, owningAssembly);
-                if (element == nullptr)
-                    return nullptr;
-                for (int32_t i = 0; i < dn2cpp_type_registry_info.count; i++)
-                {
-                    const Dn2CppTypeInfo* candidate = dn2cpp_type_registry[i].type;
-                    if ((candidate->flags & DN2CPP_TF_ARRAY) != 0
-                        && candidate->elementType == element && candidate->arrayRank == rank
-                        && ((candidate->flags & DN2CPP_TF_NON_SZ_ARRAY) != 0) == nonSz)
-                        return candidate;
-                }
-                return nullptr;
-            }
-        }
+        if (end < 2 || s[end - 1] != ']')
+            return end;
+        size_t at = end - 1;
+        if (s[at - 1] == '*')
+            at--;
+        else
+            while (at > 0 && s[at - 1] == ',' && end - at < 32)
+                at--;
+        return at > 0 && s[at - 1] == '[' ? at - 1 : end;
+    };
+    size_t leafEnd = len;
+    while (const size_t start = suffixStart(leafEnd))
+    {
+        if (start == leafEnd)
+            break;
+        leafEnd = start;
     }
-    // A registry name wins outright: every non-generic type, every array and every
-    // closed instantiation is registered under one, so nothing below can perturb a
-    // lookup that already resolved.
+    if (leafEnd != len)
+    {
+        const Dn2CppTypeInfo* shape = dn2cpp_resolve_type_name(
+            s, leafEnd, depth + 1, ignoreCase, callerAssembly, requested, argumentAssembly, owningAssembly);
+        for (size_t at = leafEnd; shape != nullptr && at < len;)
+        {
+            size_t close = at + 1;
+            while (s[close] != ']') // suffixStart validated this suffix
+                close++;
+            const bool nonSz = close != at + 1;
+            const int32_t rank = s[at + 1] == '*' ? 1 : static_cast<int32_t>(close - at);
+            shape = dn2cpp_find_array_ti_rank(shape, rank, nonSz);
+            at = close + 1;
+        }
+        if (shape != nullptr)
+            return dn2cpp_check_loaded_type(shape, owningAssembly);
+        // A separately named row may carry an unresolved element. Try its name,
+        // but do not resolve this array as though it were its generic element.
+    }
+    // Plain names look up definitions and ordinary types. A constructed generic
+    // resolves its definition and arguments, then reuses the retained type handle.
     if (const Dn2CppTypeInfo* direct = dn2cpp_type_registry_find_nested(
             s, len, ignoreCase, callerAssembly, requested))
         return dn2cpp_check_loaded_type(direct, owningAssembly);
+    if (leafEnd != len)
+        return nullptr;
     const char* open = static_cast<const char*>(std::memchr(s, '[', len));
     // "[]" is an array suffix, not an argument list.
     if (open == nullptr || open + 1 >= s + len || open[1] == ']')
@@ -2040,18 +2016,8 @@ static const Dn2CppTypeInfo* dn2cpp_resolve_type_name(const char* s, size_t len,
     }
     if (argc == 0)
         return nullptr;
-    for (int32_t k = 0; k < dn2cpp_type_registry_info.count; k++)
-    {
-        const Dn2CppTypeInfo* cand = dn2cpp_type_registry[k].type;
-        if (cand->genericDef != def || (cand->flags & DN2CPP_TF_GENERICDEF) != 0
-            || cand->genericArgCount != argc)
-            continue;
-        bool match = true;
-        for (int32_t i = 0; i < argc; i++)
-            if (cand->genericArgs[i] != args[i]) { match = false; break; }
-        if (match)
-            return dn2cpp_validate_type_load(cand);
-    }
+    if (const auto* cand = dn2cpp_find_aot_instantiation(def, args, argc))
+        return dn2cpp_check_loaded_type(cand, owningAssembly);
     // The typeof-only template fallback — the same relation MakeGenericType
     // resolves on, so a GetType(t.FullName) round-trip over a synthesized
     // instantiation answers the same pointer.
@@ -2174,12 +2140,24 @@ static void dn2cpp_require_metadata(const Dn2CppTypeInfo* ti)
 {
     if (ti == nullptr || (ti->flags & DN2CPP_TF_METADATA_STRIPPED) == 0)
         return;
-    const char* name = dn2cpp_type_internal_name(ti, "<unnamed type>");
+    const auto name = dn2cpp_diagnostic_type_name(ti, "<unnamed type>");
+    const auto root = dn2cpp_reflection_root_name(ti);
+    // Backticks in CLR generic names are shell metacharacters. Quote the whole
+    // argument for the project's Bash CLI examples, including any literal apostrophe.
+    std::string quoted;
+    for (char c : root)
+    {
+        if (c == '\'')
+            quoted += "'\\''";
+        else
+            quoted += c;
+    }
     const std::string message = std::string("Reflection over the members of '") + name
         + "' is not available: reflection trimming removed this type's member metadata. "
-          "Keep this type with '--reflection-root " + name
-        + "', or transpile with --reflection-trim-level none. "
-          "(GetConstructor and Activator.CreateInstance still work on this type.)";
+        + (root.empty() ? "Use --reflection-trim-level none. "
+            : "Keep this type with --reflection-root '" + quoted
+                + "', or transpile with --reflection-trim-level none. ")
+        + "(GetConstructor and Activator.CreateInstance still work on this type.)";
     dn2cpp_throw_platform_not_supported(message.c_str());
 }
 
@@ -5787,7 +5765,7 @@ static int32_t dn2cpp_invoke_cell_size(const Dn2CppTypeInfo* t)
     {
         char buf[512];
         std::snprintf(buf, sizeof(buf), "MethodBase.Invoke: the layout of '%s' is not in this image.",
-            t->name != nullptr ? t->name : "?");
+            dn2cpp_diagnostic_type_name(t).c_str());
         dn2cpp_throw_invoke_not_supported(buf);
     }
     return t->instanceSize;
@@ -5842,10 +5820,10 @@ static const Dn2CppTypeInfo* dn2cpp_pointer_ti(const Dn2CppTypeInfo* pointee, in
                 found = n->ti;
         if (found == nullptr)
         {
-            const char* pointeeName = dn2cpp_type_internal_name(pointee);
-            const size_t length = std::strlen(pointeeName);
+            const std::string pointeeName = dn2cpp_diagnostic_type_name(pointee);
+            const size_t length = pointeeName.size();
             char* name = static_cast<char*>(dn2cpp_alloc_pinned(length + 2));
-            std::memcpy(name, pointeeName, length);
+            std::memcpy(name, pointeeName.data(), length);
             name[length] = '*';
             name[length + 1] = '\0';
             auto* ti = static_cast<Dn2CppTypeInfo*>(dn2cpp_alloc_pinned(sizeof(Dn2CppTypeInfo)));
@@ -7105,7 +7083,8 @@ static bool dn2cpp_dgbind_delegate_type(const Dn2CppTypeInfo* type)
 {
     // MulticastDelegate carries the delegate layout flag but is not a callable type.
     return (type->flags & DN2CPP_TF_DELEGATE) != 0
-        && !(type->base != nullptr && std::strcmp(type->base->name, "System.Delegate") == 0);
+        && !(type->base != nullptr && type->base->name != nullptr
+            && std::strcmp(type->base->name, "System.Delegate") == 0);
 }
 
 static const Dn2CppTypeInfo* dn2cpp_dgbind_pointer_element(const Dn2CppTypeInfo* type)
@@ -7645,10 +7624,12 @@ static bool dn2cpp_dgbind_binding_mismatch(Dn2CppBindingSignature a, Dn2CppBindi
     {
         // TI names and decoded nongeneric names are CLR FullNames. Equality of
         // names cannot prove identity across assemblies or absent metadata.
-        if (a.kind == 8 && b.kind == 0 && a.name != nullptr && b.type->name != nullptr)
-            return !dn2cpp_type_internal_name_eq(b.type, a.name);
-        if (b.kind == 8 && a.kind == 0 && b.name != nullptr && a.type->name != nullptr)
-            return !dn2cpp_type_internal_name_eq(a.type, b.name);
+        if (a.kind == 8 && b.kind == 0 && a.name != nullptr)
+            return (b.type->genericDef != nullptr && b.type->genericArgCount > 0)
+                || b.type->arrayRank != 0
+                || (b.type->name != nullptr && std::strcmp(b.type->name, a.name) != 0);
+        if (b.kind == 8 && a.kind == 0 && b.name != nullptr)
+            return dn2cpp_dgbind_binding_mismatch(b, a, declaring);
         if (a.kind == 8 && b.kind == 8 && a.name != nullptr && b.name != nullptr)
             return std::strcmp(a.name, b.name) != 0;
         int32_t other = a.kind == 8 ? b.kind : a.kind;
@@ -9613,8 +9594,7 @@ static void dn2cpp_activator_check_this(const Dn2CppTypeInfo* ti)
 
 [[noreturn]] void dn2cpp_throw_missing_abstract_or_interface(const Dn2CppTypeInfo* ti)
 {
-    Dn2CppString* typeName = ti->name != nullptr ? dn2cpp_type_tostring(ti) : nullptr;
-    std::string name = typeName != nullptr ? dn2cpp_utf8_of(typeName) : "?";
+    const auto name = dn2cpp_diagnostic_type_name(ti);
     const char* reason = (ti->flags & DN2CPP_TF_INTERFACE) != 0
         ? "Cannot create an instance of an interface."
         : "Cannot create an abstract class.";
@@ -9682,8 +9662,7 @@ static Dn2CppObject* dn2cpp_activator_create_default(Dn2CppType* t, bool allowNo
 [[noreturn]] void dn2cpp_throw_missing_default_constructor(const Dn2CppTypeInfo* ti,
     bool hasDefaultConstructor)
 {
-    Dn2CppString* typeName = ti->name != nullptr ? dn2cpp_type_tostring(ti) : nullptr;
-    std::string name = typeName != nullptr ? dn2cpp_utf8_of(typeName) : "?";
+    const auto name = dn2cpp_diagnostic_type_name(ti);
     if (hasDefaultConstructor)
         dn2cpp_throw_missing_method(("No parameterless constructor defined for type '" + name + "'.").c_str());
     dn2cpp_throw_missing_method(("Cannot dynamically create an instance of type '" + name
@@ -11773,10 +11752,7 @@ Dn2CppType* dn2cpp_assembly_get_type(const char* asmName, Dn2CppString* name,
         for (int32_t k = 0; k < dn2cpp_type_registry_info.count; k++)
         {
             const auto& row = dn2cpp_type_registry[k];
-            if (owned(row.type) && (row.is_split()
-                    ? static_cast<size_t>(len) >= dn2cpp_type_registry_info.shortestSplitName
-                        && row.matches_split_name(name->chars, static_cast<size_t>(len), ignoreCase != 0)
-                    : matches(row.plain_name())))
+            if (row.has_name() && owned(row.type) && matches(row.plain_name()))
                 return dn2cpp_get_type_from_handle(dn2cpp_validate_type_load(row.type));
         }
         for (const Dn2CppDynTypeReg* e = dn2cpp_type_registry_dynamic_head(); e != nullptr; e = e->next)
@@ -12213,18 +12189,17 @@ Dn2CppString* dn2cpp_type_format_type_name(Dn2CppType* t)
         root = root->elementType;
     if ((root->flags & DN2CPP_TF_NESTED) != 0)
         return dn2cpp_type_name(t->typeInfo);
-    const char* full = dn2cpp_type_internal_name(t->typeInfo);
-    if (((root->flags & DN2CPP_TF_PRIMITIVE) != 0 || root == &dn2cpp_void_type)
-        && std::strncmp(full, "System.", 7) == 0)
-        full += 7;
-    return dn2cpp_string_from_utf8(full, static_cast<int32_t>(std::strlen(full)));
+    const std::string name = dn2cpp_diagnostic_type_name(t->typeInfo);
+    const size_t prefix = ((root->flags & DN2CPP_TF_PRIMITIVE) != 0 || root == &dn2cpp_void_type)
+        && name.compare(0, 7, "System.") == 0 ? 7 : 0;
+    return dn2cpp_string_from_utf8(name.data() + prefix, static_cast<int32_t>(name.size() - prefix));
 }
 
 // Concrete shapes must be retained by the image; signature shapes keep their
 // structural interner. Neither factory admits executable element members.
 [[noreturn]] static void dn2cpp_throw_unretained_array(const Dn2CppTypeInfo* element, int32_t rank, bool nonSz)
 {
-    const char* name = dn2cpp_type_internal_name(element);
+    const std::string name = dn2cpp_diagnostic_type_name(element);
     std::string shape = name;
     shape += !nonSz ? "[]" : rank == 1 ? "[*]" : "[" + std::string(rank - 1, ',') + "]";
     std::string remedy = "retain the exact array shape with a reachable typeof(" + std::string(name)
@@ -14159,8 +14134,8 @@ static Dn2CppObject* dn2cpp_binder_adapt_arg(Dn2CppObject* a, const Dn2CppTypeIn
     Dn2CppString* name = dn2cpp_type_fullname(ti);
     if (name == nullptr)
     {
-        const char* fallback = dn2cpp_type_internal_name(ti, "?");
-        name = dn2cpp_string_from_utf8(fallback, static_cast<int32_t>(std::strlen(fallback)));
+        const std::string fallback = dn2cpp_diagnostic_type_name(ti);
+        name = dn2cpp_string_from_utf8(fallback.data(), static_cast<int32_t>(fallback.size()));
     }
     Dn2CppString* message = dn2cpp_string_concat3(
         dn2cpp_string_from_utf8(prefix, static_cast<int32_t>(sizeof prefix - 1)),
@@ -14431,8 +14406,7 @@ Dn2CppObject* dn2cpp_activator_create_instance_args(Dn2CppType* t, Dn2CppArrayRe
         dn2cpp_throw_sr0(&dn2cpp_not_supported_exception_type, DN2CPP_SR_CALL_TO_VARARG);
     if ((ti->flags & (DN2CPP_TF_ABSTRACT | DN2CPP_TF_INTERFACE)) != 0)
     {
-        Dn2CppString* typeName = ti->name != nullptr ? dn2cpp_type_tostring(ti) : nullptr;
-        std::string name = typeName != nullptr ? dn2cpp_utf8_of(typeName) : "?";
+        const auto name = dn2cpp_diagnostic_type_name(ti);
         dn2cpp_throw_member_access(("Cannot create an instance of " + name
             + " because it is an abstract class.").c_str());
     }
@@ -14460,8 +14434,8 @@ Dn2CppObject* dn2cpp_assembly_create_instance(const char* asmName, Dn2CppString*
     Dn2CppString* names[2] = { dn2cpp_type_fullname(ti), name };
     if (names[0] == nullptr)
     {
-        const char* fallback = dn2cpp_type_internal_name(ti, "?");
-        names[0] = dn2cpp_string_from_utf8(fallback, static_cast<int32_t>(std::strlen(fallback)));
+        const std::string fallback = dn2cpp_diagnostic_type_name(ti);
+        names[0] = dn2cpp_string_from_utf8(fallback.data(), static_cast<int32_t>(fallback.size()));
     }
     dn2cpp_throw(dn2cpp_exception_new(exceptionType, dn2cpp_sr_message(key, names, 2), nullptr));
 }

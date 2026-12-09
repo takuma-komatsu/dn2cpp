@@ -1999,10 +1999,9 @@ DN2CPP_NOINLINE void dn2cpp_run_finalizer_body(Dn2CppObject* obj)
     }
     catch (Dn2CppException& ex)
     {
-        const char* name = (ex.obj != nullptr && ex.obj->type != nullptr)
-            ? ex.obj->type->name : "<unknown>";
+        const auto name = dn2cpp_diagnostic_type_name(ex.obj != nullptr ? ex.obj->type : nullptr, "<unknown>");
         char buf[256];
-        std::snprintf(buf, sizeof(buf), "unhandled exception in finalizer: %s", name);
+        std::snprintf(buf, sizeof(buf), "unhandled exception in finalizer: %s", name.c_str());
         dn2cpp_fail(buf);
     }
 }

@@ -203,7 +203,9 @@ GodotSharp is not such an assembly. Open generic definitions do not create
 arbitrary specializations. A retained initializer waits for its first use.
 Type-wide retention can reach unsupported APIs; it does not add runtime support
 for them. All levels honor `link.xml`, `[Preserve]` and applicable backend
-roots. `--reflection-root` retains metadata, not bodies. See the
+roots. `--reflection-root` retains metadata, not bodies. It accepts a definition
+name (for all retained instantiations) or a constructed CLR type name (for
+example, ``--reflection-root 'Example.Box`1[System.Int32], Game'``). See the
 [retention contract](docs/ARCHITECTURE.md#1-pipeline) for details.
 
 With `--dotnet-module`, ILDiet can remove unused GodotSharp wrappers under

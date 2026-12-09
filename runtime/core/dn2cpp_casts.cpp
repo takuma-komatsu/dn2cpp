@@ -391,7 +391,7 @@ static Dn2CppString* dn2cpp_bbi_format(Dn2CppObject* box, Dn2CppString* fmt,
     // the default text here; a dispatch mouth must not, since the caller ASKED for the
     // spec and would get a plausible wrong string carrying no diagnostic.
     dn2cpp_throw_platform_not_supported(
-        (std::string("IFormattable.ToString: '") + (t->name != nullptr ? t->name : "<unknown>")
+        (std::string("IFormattable.ToString: '") + dn2cpp_diagnostic_type_name(t, "<unknown>")
          + "' has no format-spec formatter in this runtime").c_str());
 }
 
@@ -946,18 +946,13 @@ const void** dn2cpp_try_resolve_interface(const Dn2CppTypeInfo* t, const Dn2CppT
     // (CppEmitter.ReceiverIsFirstArg) keeps every such slot away from this entry point and
     // sends it to the anonymous trap below. Belt-and-braces on the way in anyway: a trap
     // that faults while reporting a fault reports nothing.
-    const char* name = "(unknown)";
-    if (self != nullptr)
-    {
-        const Dn2CppTypeInfo* t = static_cast<Dn2CppObject*>(self)->type;
-        if (t != nullptr && t->name != nullptr)
-            name = t->name;
-    }
+    const auto name = dn2cpp_diagnostic_type_name(
+        self != nullptr ? static_cast<Dn2CppObject*>(self)->type : nullptr, "(unknown)");
     std::fprintf(stderr,
         "dn2cpp fatal: %s dispatch: no implementation reached for a slot on %s\n"
         "  (the slot was emitted as a trap: the transpiler's reachability closure never\n"
         "   reached a body for it, but the runtime dispatched through it anyway)\n",
-        kind, name);
+        kind, name.c_str());
     dn2cpp_fail("EntryPointNotFoundException (unimplemented dispatch slot)");
 }
 
@@ -986,9 +981,8 @@ const void** dn2cpp_try_resolve_interface(const Dn2CppTypeInfo* t, const Dn2CppT
 // A struct-returning slot may not expose the receiver in argument 0. Generated
 // stubs supply the names from their own image; join them only on the fatal path.
 [[noreturn]] static void dn2cpp_slot_missing_report_named(const char* kind, const char* owner,
-    const char* itf, const char* member, const void* slotFn)
+    const char* itf, const char* member)
 {
-    dn2cpp_reflective_slot_check(slotFn);
     std::fprintf(stderr,
         "dn2cpp fatal: %s dispatch: no implementation reached for slot %s%s%s%s%s\n"
         "  (the slot was emitted as a trap: the transpiler's reachability closure never\n"
@@ -1001,18 +995,34 @@ const void** dn2cpp_try_resolve_interface(const Dn2CppTypeInfo* t, const Dn2CppT
 [[noreturn]] void dn2cpp_slot_missing_named_parts(const char* owner, const char* itf, const char* member,
     const void* slotFn)
 {
-    dn2cpp_slot_missing_report_named(itf ? "interface" : "virtual", owner, itf, member, slotFn);
+    dn2cpp_reflective_slot_check(slotFn);
+    dn2cpp_slot_missing_report_named(itf ? "interface" : "virtual", owner, itf, member);
+}
+
+[[noreturn]] void dn2cpp_slot_missing_structural_parts(const void* owner, const void* itf,
+    const char* member, const void* slotFn, uint32_t typeMask)
+{
+    dn2cpp_reflective_slot_check(slotFn);
+    const std::string ownerText = (typeMask & 1) != 0
+        ? dn2cpp_diagnostic_type_name(static_cast<const Dn2CppTypeInfo*>(owner)) : std::string{};
+    const std::string itfText = (typeMask & 2) != 0
+        ? dn2cpp_diagnostic_type_name(static_cast<const Dn2CppTypeInfo*>(itf)) : std::string{};
+    dn2cpp_slot_missing_report_named(itf ? "interface" : "virtual",
+        (typeMask & 1) != 0 ? ownerText.c_str() : static_cast<const char*>(owner),
+        (typeMask & 2) != 0 ? itfText.c_str() : static_cast<const char*>(itf), member);
 }
 
 // Older generated images pass the complete descriptor in one string.
 [[noreturn]] void dn2cpp_itf_slot_missing_named(const char* slotDesc, const void* slotFn)
 {
-    dn2cpp_slot_missing_report_named("interface", slotDesc, nullptr, nullptr, slotFn);
+    dn2cpp_reflective_slot_check(slotFn);
+    dn2cpp_slot_missing_report_named("interface", slotDesc, nullptr, nullptr);
 }
 
 [[noreturn]] void dn2cpp_vcall_unimplemented_named(const char* slotDesc, const void* slotFn)
 {
-    dn2cpp_slot_missing_report_named("virtual", slotDesc, nullptr, nullptr, slotFn);
+    dn2cpp_reflective_slot_check(slotFn);
+    dn2cpp_slot_missing_report_named("virtual", slotDesc, nullptr, nullptr);
 }
 
 const void** dn2cpp_resolve_interface(const Dn2CppTypeInfo* t, const Dn2CppTypeInfo* itf)
@@ -1041,14 +1051,14 @@ const void** dn2cpp_resolve_interface(const Dn2CppTypeInfo* t, const Dn2CppTypeI
             char msg[512];
             std::snprintf(msg, sizeof msg,
                 "'%s' implements '%s', but dn2cpp cannot call that interface's members on "
-                "its runtime representation.", dn2cpp_type_internal_name(t, "?"),
-                dn2cpp_type_internal_name(itf, "?"));
+                "its runtime representation.", dn2cpp_diagnostic_type_name(t).c_str(),
+                dn2cpp_diagnostic_type_name(itf).c_str());
             dn2cpp_throw_not_supported_msg(msg);
         }
     // Fatal anyway — name the failing pair so the miss is diagnosable from the
     // crash line alone (the abort backtrace rarely survives release builds).
     std::fprintf(stderr, "dn2cpp fatal: interface dispatch: %s has no map for %s\n",
-        dn2cpp_type_internal_name(t, "(null)"), dn2cpp_type_internal_name(itf, "(null)"));
+        dn2cpp_diagnostic_type_name(t, "(null)").c_str(), dn2cpp_diagnostic_type_name(itf, "(null)").c_str());
     dn2cpp_fail("EntryPointNotFoundException (interface dispatch)");
 }
 
@@ -1263,9 +1273,9 @@ static int32_t dn2cpp_wellknown_self_generic_canon(const Dn2CppTypeInfo* st, con
     if ((ti->flags & DN2CPP_TF_SHARED_CANON) == 0 || (ti->flags & DN2CPP_TF_INTERFACE) == 0
         || ti->name == nullptr || !dn2cpp_wellknown_self_generic_eligible(st))
         return 0;
-    if (std::strncmp(ti->name, "System.IComparable_$", 20) == 0)
+    if (std::strcmp(ti->name, "System.IComparable`1") == 0)
         return 1;
-    if (std::strncmp(ti->name, "System.IEquatable_$", 19) == 0)
+    if (std::strcmp(ti->name, "System.IEquatable`1") == 0)
         return 2;
     return 0;
 }
@@ -1441,12 +1451,10 @@ Dn2CppObject* dn2cpp_isinst(Dn2CppObject* obj, const Dn2CppTypeInfo* ti)
 // .NET message shape — so `catch (InvalidCastException)` and e.Message match
 // real .NET (the shared runtime handle keeps a typed catch and a runtime-raised
 // object on one type-info, like the other trap exceptions above).
-// The types spell as Type.ToString does: a closed generic's own name is mangled.
+// Use Type.ToString's spelling for structural types too.
 static Dn2CppString* dn2cpp_cast_type_name(const Dn2CppTypeInfo* ti)
 {
-    const bool closedGeneric = ti != nullptr && ti->genericArgCount > 0 && ti->genericDef != nullptr
-        && ti->genericDef->name != nullptr;
-    if (ti == nullptr || (ti->name == nullptr && !closedGeneric))
+    if (!dn2cpp_type_has_name(ti))
         return dn2cpp_string_from_utf8("?", 1);
     return dn2cpp_type_tostring(ti);
 }

@@ -47,9 +47,9 @@ namespace ReflectTypes
                 return;
             }
 
-            if (args.Length == 3 && args[0] == "split-type-name")
+            if (args.Length > 0 && args[0] == "structural-type-names")
             {
-                TypeRegistryMouthsSubset.Program.RunSplitName(args[1], args[2]);
+                TypeRegistryMouthsSubset.Program.RunStructuralNames(args.Length == 2);
                 return;
             }
 

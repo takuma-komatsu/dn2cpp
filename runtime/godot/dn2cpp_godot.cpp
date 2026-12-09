@@ -320,7 +320,12 @@ namespace
     VariantEncodeClass ClassifyVariantEncode(const Dn2CppTypeInfo* ti)
     {
         VariantEncodeClass c = { VariantEncodeKind::Nil, VariantEncodeKind::Nil };
+        // Dynamically composed types can have shape without a stored name.
         const char* n = ti->name;
+        if (n == nullptr && ti->genericDef != nullptr)
+            n = ti->genericDef->name;
+        if (n == nullptr)
+            n = ""; // no named Variant representation; still inspect the base chain
         if (std::strcmp(n, "System.String") == 0) { c.kind = VariantEncodeKind::String; return c; }
         if (std::strcmp(n, "System.Boolean") == 0) { c.kind = VariantEncodeKind::Bool; return c; }
         if (std::strcmp(n, "System.Int32") == 0) { c.kind = VariantEncodeKind::Int32; return c; }
@@ -336,7 +341,7 @@ namespace
                 : VariantEncodeKind::CollectionsArray;
         for (const Dn2CppTypeInfo* t = ti; t != nullptr; t = t->base)
         {
-            if (std::strcmp(t->name, "Godot.Object") == 0)
+            if (t->name != nullptr && std::strcmp(t->name, "Godot.Object") == 0)
             {
                 if (isCollections)
                     c.collectionsFallback = VariantEncodeKind::EngineObject;
@@ -979,7 +984,8 @@ namespace
         }
         catch (Dn2CppException& ex)
         {
-            dn2cpp_report_boundary_exception(ex.obj, "%s.%s", self->type->name, v->name);
+            dn2cpp_report_boundary_exception(ex.obj, "%s.%s",
+                dn2cpp_diagnostic_type_name(self->type).c_str(), v->name);
         }
         // Manual finalizer-drain mode (enabled at init) has no background thread,
         // so drain any finalizers that came due from organic collections here, on

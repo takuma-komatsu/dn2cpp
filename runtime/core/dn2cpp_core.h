@@ -399,7 +399,8 @@ inline constexpr Dn2CppTypeReflection dn2cpp_empty_type_reflection{};
 // Dispatch and allocation paths read this fixed metadata without decoding.
 struct Dn2CppTypeInfo
 {
-    // An internal name, or its exact suffix for a DN2CPP_TF_SPLIT_NAME row.
+    // Stored names identify leaves and open definitions. A constructed type can
+    // instead use its generic arguments, array shape or signature for display.
     const char* name;
     const Dn2CppTypeInfo* base;
     const void** vtable;
@@ -656,29 +657,18 @@ constexpr Dn2CppTypeInfo dn2cpp_ti_with_formatspec(
 #define DN2CPP_TF_HIDDEN_ENCLOSING 0x20000000
 // A metadata-only method parameter, never an allocation or dispatch type.
 #define DN2CPP_TF_GENERICPARAM 0x40000000
-// This bit is shape-specific: on arrays it denotes rank-one non-SZ layout,
-// while on closed interfaces it denotes a split internal name. Always test
-// the shape too; an array's name is whole and its genericDef is null.
+// Rank-one non-SZ arrays use a different layout and identity than T[].
 #define DN2CPP_TF_NON_SZ_ARRAY (-2147483647 - 1)
-#define DN2CPP_TF_SPLIT_NAME   (-2147483647 - 1)
 
-inline bool dn2cpp_type_has_split_name(const Dn2CppTypeInfo* ti)
+inline bool dn2cpp_type_has_name(const Dn2CppTypeInfo* ti)
 {
-    constexpr int32_t splitInterface = DN2CPP_TF_SPLIT_NAME | DN2CPP_TF_INTERFACE;
-    return ti != nullptr && (ti->flags & (splitInterface | DN2CPP_TF_ARRAY)) == splitInterface
-        && ti->genericArgCount > 0 && ti->genericDef != nullptr;
+    return ti != nullptr && (ti->name != nullptr || ti->arrayRank == -3
+        || (ti->arrayRank != 0 && ti->elementType != nullptr)
+        || (ti->genericDef != nullptr && ti->genericDef->name != nullptr && ti->genericArgCount > 0));
 }
 
-// Use only when the exact internal name must be materialized. CLR type names
-// and equality use the usual definition/argument data without formatting it.
-const char* dn2cpp_expand_type_internal_name(const Dn2CppTypeInfo* ti);
-inline const char* dn2cpp_type_internal_name(const Dn2CppTypeInfo* ti, const char* fallback = nullptr)
-{
-    if (ti == nullptr || ti->name == nullptr)
-        return fallback;
-    return dn2cpp_type_has_split_name(ti) ? dn2cpp_expand_type_internal_name(ti) : ti->name;
-}
-bool dn2cpp_type_internal_name_eq(const Dn2CppTypeInfo* ti, const char* name);
+std::string dn2cpp_diagnostic_type_name(const Dn2CppTypeInfo* ti, const char* fallback = "?");
+std::string dn2cpp_reflection_root_name(const Dn2CppTypeInfo* ti);
 
 // Signature-only companions have no array/layout flags. Negative ranks are
 // reserved for their discriminator; real array ranks remain strictly positive.
@@ -1881,9 +1871,8 @@ Dn2CppString* dn2cpp_type_name(const Dn2CppTypeInfo* ti);
 // Type.FullName and Type.ToString. Both are ti->name verbatim ('+'-qualified for a
 // nested type) except for arrays and closed generics. Arrays compose their element
 // display and rank; closed generics compose Def`N[...] from their
-// genericDef + genericArgs: the emitted ti->name is the dn2cpp-mangled
-// instantiation and is a contract elsewhere (reflection trimming's --reflection-root
-// remedy), so it is never changed. FullName qualifies each argument with its
+// genericDef + genericArgs. Constructed types do not need a stored name for
+// ordinary type operations. FullName qualifies each argument with its
 // assembly display name; ToString does not — that is the whole difference. A generic
 // DEFINITION is the mirror case: ToString appends its parameter names (List`1[T]),
 // FullName does not.
@@ -2119,17 +2108,15 @@ Dn2CppType* dn2cpp_type_get_nested_type(Dn2CppType* t, Dn2CppString* name, int32
 // when a name is searched within an assembly or nested type.
 struct Dn2CppTypeRegEntry
 {
-    // Nonnegative: pool offset. Negative: complemented literal index, except
-    // splitNameRef, which names the two fragments on the type and its definition.
-    static constexpr int32_t splitNameRef = (-2147483647 - 1);
+    // Nonnegative: pool offset. Negative: complemented literal index,
+    // except nameless rows that only participate in structural lookup.
+    static constexpr int32_t nameless = (-2147483647 - 1);
     int32_t nameRef;
     uint32_t fold;
     const Dn2CppTypeInfo* type;
 
-    bool is_split() const { return nameRef == splitNameRef; }
-    const char* plain_name() const; // Only for rows with !is_split().
-    bool matches_split_name(const char* name, size_t len, bool ignoreCase) const;
-    bool matches_split_name(const char16_t* name, size_t len, bool ignoreCase) const;
+    bool has_name() const { return nameRef != nameless; }
+    const char* plain_name() const; // Only for named rows.
     int32_t caseFoldRank() const { return static_cast<int32_t>(fold & 0x7fffffffu); }
     bool caseFoldPathWinner() const { return (fold & 0x80000000u) == 0; }
 };
@@ -2142,12 +2129,6 @@ struct Dn2CppTypeForwarder
     int32_t caseFoldRank;
     bool caseFoldPathWinner = true;
 };
-struct Dn2CppSplitTypeName
-{
-    uint32_t hash; // Full spelling, FNV-1a. Equality always checks both fragments.
-    int32_t row;   // Existing registry index, also used to break ties.
-};
-// Forwarders and the cold split-name index belong to the image, not to each type.
 struct Dn2CppTypeRegistryInfo
 {
     int32_t count;
@@ -2155,9 +2136,6 @@ struct Dn2CppTypeRegistryInfo
     const Dn2CppTypeForwarder* forwarders;
     const char* namePool;
     const char* const* literalNames;
-    const Dn2CppSplitTypeName* splitNames = nullptr;
-    size_t splitNameCount = 0;
-    size_t shortestSplitName = static_cast<size_t>(-1);
 };
 extern const Dn2CppTypeRegistryInfo dn2cpp_type_registry_info;
 inline const char* Dn2CppTypeRegEntry::plain_name() const
@@ -2172,7 +2150,7 @@ Dn2CppType* dn2cpp_type_get_by_name(Dn2CppString* name, int32_t throwOnError,
 // falls back to when the registry scan finds no AOT-generated instantiation of
 // `def`. One row per eligible template chain level (the emitter proves the
 // definition's bodies never give a type argument value semantics — typeof-only):
-// the clone copies `templateTi`, stamps genericDef/genericArgs/name, clears the
+// the clone copies `templateTi`, stamps genericDef/genericArgs, clears the
 // two template bits, gives its method, constructor, field and property rows
 // itself as declaring type (a property's accessors being its method rows),
 // projects baseArguments before recursively synthesizing its base. A rooted
@@ -3851,6 +3829,9 @@ int64_t dn2cpp_gc_total_allocated_bytes();
 // Names belong to the calling image. A null interface denotes a virtual slot.
 [[noreturn]] void dn2cpp_slot_missing_named_parts(const char* owner, const char* itf, const char* member,
     const void* slotFn);
+// Bit 0/1 marks a TypeInfo instead of literal text in owner/interface respectively.
+[[noreturn]] void dn2cpp_slot_missing_structural_parts(const void* owner, const void* itf,
+    const char* member, const void* slotFn, uint32_t typeMask);
 [[noreturn]] void dn2cpp_vcall_unimplemented_named(const char* slotDesc, const void* slotFn);
 // The receiver-scanning form entered through a per-signature trap thunk. The emitter
 // gives each trapped slot a thunk carrying the slot's exact C++ signature — a wasm
@@ -4629,7 +4610,8 @@ Dn2CppString* dn2cpp_exception_stacktrace(Dn2CppObject* ex);
 struct Dn2CppStackName
 {
     const void* entry;
-    // Nonnegative offset in the reflection pool; bit 31 selects the native-only pool.
+    // Bit 31 selects the native-only pool; subsequent offsets address registry rows
+    // (type names only). Other entries are offsets in the reflection name pool.
     uint32_t typeOffset;
     uint32_t methodOffset;
 };
@@ -4644,6 +4626,7 @@ struct Dn2CppStackNameImage
     const char* extraNamePool;
     const Dn2CppStackNameBlock* blocks;
     int32_t count;
+    uint32_t ownerTypeStart;
 };
 void dn2cpp_stack_names_install(const Dn2CppStackNameImage* image);
 // The stored message (or base-default for null) WITHOUT dispatch — System.Exception's own

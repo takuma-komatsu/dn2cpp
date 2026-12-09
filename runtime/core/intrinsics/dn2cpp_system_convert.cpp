@@ -458,7 +458,7 @@ int32_t dn2cpp_convert_get_type_code(Dn2CppObject* value)
             "Convert.GetTypeCode: '%s' implements IConvertible, whose GetTypeCode() dn2cpp "
             "cannot dispatch; only values whose TypeCode follows from the type itself (the "
             "primitives, String, Decimal, DateTime, DBNull and enums) are supported",
-            value->type != nullptr && value->type->name != nullptr ? value->type->name : "?");
+            dn2cpp_diagnostic_type_name(value->type).c_str());
         dn2cpp_throw_platform_not_supported(msg);
     }
     return 1; // TypeCode.Object — real .NET's answer for a non-IConvertible value

@@ -2,7 +2,7 @@ namespace Dn2Cpp;
 
 internal sealed partial class CppEmitter
 {
-    private readonly HashSet<(string Body, string Owner, string Method)> _strippedStackNames = new();
+    private readonly HashSet<(string Body, ClassInfo Owner, string Method)> _strippedStackNames = new();
 
     private void NoteStrippedStackNames(ClassInfo cls)
     {
@@ -10,7 +10,6 @@ internal sealed partial class CppEmitter
         // instantiations have no name of their own; use their real method rows.
         if (IsRuntimeTemplateLevel(cls))
             return;
-        string owner = Compilation.ReflectionTypeName(cls);
         foreach (var m in cls.Methods)
         {
             if (!_c.Reachable.Contains(m) || IsRuntimeConstructor(m) || IsRuntimeInitializer(m)
@@ -19,7 +18,7 @@ internal sealed partial class CppEmitter
                 continue;
             string body = m.Emittable.CppName;
             if (_definedBodySymbols!.Contains(body))
-                _strippedStackNames.Add((body, owner, m.Name));
+                _strippedStackNames.Add((body, cls, m.Name));
         }
     }
 
@@ -31,7 +30,8 @@ internal sealed partial class CppEmitter
         // Keep aliases of shared bodies: the runtime sorts by address and
         // chooses the same deterministic representative as with member rows.
         var rows = _strippedStackNames.OrderBy(row => row.Body, StringComparer.Ordinal)
-            .ThenBy(row => row.Owner, StringComparer.Ordinal)
+            .ThenBy(row => row.Owner.FullName, StringComparer.Ordinal)
+            .ThenBy(row => row.Owner.Module.AssemblyName, StringComparer.Ordinal)
             .ThenBy(row => row.Method, StringComparer.Ordinal).ToArray();
         // Wasm cannot resolve native entries. Do not add the names it would
         // never use to the shared reflection pool or its packed name offsets.
@@ -42,17 +42,28 @@ internal sealed partial class CppEmitter
             if (!_metadataNameIds.ContainsKey(name) && extraIds.TryAdd(name, extraNames.Count))
                 extraNames.Add(name);
         }
+        int OwnerIndex(ClassInfo owner) => UseStructuralTypeNames && owner.Context.TypeArgs.Length != 0
+            && _typeRegistryIndices.TryGetValue("&" + owner.CppTypeInfoName, out int index) ? index : -1;
+        string OwnerLiteral(ClassInfo owner) => UseStructuralTypeNames && owner.Context.TypeArgs.Length != 0
+            ? TypeDefinitionDiagnosticName(owner) : Compilation.ReflectionTypeName(owner);
         foreach (var row in rows)
         {
-            NoteExtraName(row.Owner);
+            if (OwnerIndex(row.Owner) < 0)
+                NoteExtraName(OwnerLiteral(row.Owner));
             NoteExtraName(row.Method);
         }
         var extra = MetadataNameLayout(extraNames);
-        if (extra.Bytes > int.MaxValue)
-            throw new InvalidOperationException("Native stack name pool exceeds 2 GiB.");
+        if (extra.Bytes + _typeRegistryIndices.Count > int.MaxValue)
+            throw new InvalidOperationException("Native stack names exceed the 31-bit reference range.");
         uint NameRef(string name) => _metadataNameIds.TryGetValue(name, out int id)
             ? (uint)metadataNameOffsets[id]
             : 0x80000000u | (uint)extra.Offsets[extraIds[name]];
+        uint OwnerRef(ClassInfo owner)
+        {
+            int index = OwnerIndex(owner);
+            return index >= 0 ? 0x80000000u | (uint)(extra.Bytes + index)
+                : NameRef(OwnerLiteral(owner));
+        }
         output.Header.AppendLine("#ifndef __EMSCRIPTEN__");
         if (extraNames.Count != 0)
         {
@@ -80,7 +91,7 @@ internal sealed partial class CppEmitter
             for (int i = start; i < start + count; i++)
             {
                 var row = rows[i];
-                sb.AppendLine($"    {{ (const void*)&{row.Body}, {NameRef(row.Owner)}u, {NameRef(row.Method)}u }},");
+                sb.AppendLine($"    {{ (const void*)&{row.Body}, {OwnerRef(row.Owner)}u, {NameRef(row.Method)}u }},");
             }
             sb.AppendLine("};");
             sb.AppendLine("#endif");
@@ -95,7 +106,7 @@ internal sealed partial class CppEmitter
         image.AppendLine("};");
         string extraPool = extraNames.Count != 0 ? "dn2cpp_stack_name_pool" : "nullptr";
         image.AppendLine("static const Dn2CppStackNameImage dn2cpp_image_stack_names = { md_name_pool, "
-            + $"{extraPool}, dn2cpp_image_stack_name_blocks, {blocks.Count} }};");
+            + $"{extraPool}, dn2cpp_image_stack_name_blocks, {blocks.Count}, {extra.Bytes}u }};");
         image.AppendLine("#endif");
     }
 }

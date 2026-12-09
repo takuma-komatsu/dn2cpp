@@ -757,22 +757,8 @@ const Dn2CppTypeInfo* dn2cpp_array_ti(const Dn2CppTypeInfo* elem, int32_t rank, 
     for (Dn2CppDynArrayTiNode* n = head; n != nullptr; n = n->next)
         if (n->elem == elem && n->rank == rank && n->nonSz == nonSz)
             return n->ti;
-    // "Elem[]" / "Elem[,]" / … — the CLR array type name.
-    const char* elementName = dn2cpp_type_internal_name(elem);
-    size_t base = std::strlen(elementName);
-    char* name = static_cast<char*>(dn2cpp_alloc_pinned(base + static_cast<size_t>(rank) + 2 + (nonSz ? 1 : 0)));
-    std::memcpy(name, elementName, base);
-    name[base] = '[';
-    for (int32_t i = 0; i < rank - 1; i++)
-        name[base + 1 + i] = ',';
-    size_t end = base + static_cast<size_t>(rank);
-    if (nonSz)
-        name[end++] = '*';
-    name[end++] = ']';
-    name[end] = '\0';
     auto* ti = static_cast<Dn2CppTypeInfo*>(dn2cpp_alloc_pinned(sizeof(Dn2CppTypeInfo)));
     *ti = Dn2CppTypeInfo{};
-    ti->name = name;
     ti->flags = DN2CPP_TF_ARRAY | DN2CPP_TF_SEALED | (nonSz ? DN2CPP_TF_NON_SZ_ARRAY : 0);
     ti->elementType = elem;
     ti->arrayRank = rank;

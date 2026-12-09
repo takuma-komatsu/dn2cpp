@@ -1375,7 +1375,6 @@ vec ToString=System.Runtime.Intrinsics.Vector128`1[System.Int32]
 vec FullName=System.Runtime.Intrinsics.Vector128`1[[System.Int32, System.Private.CoreLib, Version=11.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e]]
 vec byclrname=True
 vec byfullname=True byaqn=True bytostring=True
-vec bymangled=True
 vecdef byname=True isdef=True ToString=System.Runtime.Intrinsics.Vector128`1[T]
 vec mkgen=True getgendef=True
 ifp byname=True isitf=True FullName=System.IFormatProvider

@@ -3189,10 +3189,11 @@ wasm_corelib_diff_gate() {
     gate_output compare "$out/native.stdout" "$out/oracle.stdout" --policy crlf || return 1
     if [ "$DN2CPP_OS" = windows ] && [ "$project" = Finalizers ] \
             && [ "$(cat "$out/oracle.status")" = 127 ]; then
+        local finalizer_type='FinalizerExceptionSubset.FinalizerFault`1[System.Collections.Generic.List`1[System.Int32]]'
         gate_output wasm-abort "$out/native" "$out/oracle" --host "$DN2CPP_OS" \
             --witness 'about to throw from finalizer' \
-            --diagnostic 'dn2cpp fatal: unhandled exception in finalizer: System.InvalidOperationException' \
-            --oracle-diagnostic 'Unhandled exception. System.InvalidOperationException: boom' || return 1
+            --diagnostic "dn2cpp fatal: unhandled exception in finalizer: $finalizer_type" \
+            --oracle-diagnostic "Unhandled exception. $finalizer_type: boom" || return 1
     else
         gate_output status "$(cat "$out/native.status")" "$(cat "$out/oracle.status")" --policy success-class || return 1
     fi

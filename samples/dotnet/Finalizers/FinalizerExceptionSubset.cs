@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 
 namespace FinalizerExceptionSubset
@@ -9,12 +10,14 @@ namespace FinalizerExceptionSubset
     // runs) rather than being silently swallowed. This section is
     // deliberately last in Program.cs's __GateEntry sequence -- the process
     // aborts here, so nothing after it would run.
+    internal sealed class FinalizerFault<T>(string message) : Exception(message) { }
+
     internal sealed class Thrower
     {
         ~Thrower()
         {
             Console.WriteLine("about to throw from finalizer");
-            throw new InvalidOperationException("boom");
+            throw new FinalizerFault<List<int>>("boom");
         }
     }
 

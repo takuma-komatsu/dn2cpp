@@ -60,6 +60,6 @@ gate_extra_asserts() {
 }
 
 corelib_diff_abort_gate Finalizers 'about to throw from finalizer' \
-    'dn2cpp fatal: unhandled exception in finalizer: System.InvalidOperationException' \
-    --oracle-diagnostic 'Unhandled exception. System.InvalidOperationException: boom' \
+    'dn2cpp fatal: unhandled exception in finalizer: FinalizerExceptionSubset.FinalizerFault`1[System.Collections.Generic.List`1[System.Int32]]' \
+    --oracle-diagnostic 'Unhandled exception. FinalizerExceptionSubset.FinalizerFault`1[System.Collections.Generic.List`1[System.Int32]]: boom' \
     --link-xml samples/dotnet/Finalizers/link.xml

@@ -558,7 +558,9 @@ internal sealed partial class Compilation
         if (!reflectionTrimLevel.IsValid())
             throw new NotSupportedException("Unknown reflection trim level: " + reflectionTrimLevel);
         _reflectionTrimLevel = _hotUpdatePosture ? ReflectionTrimLevel.None : reflectionTrimLevel;
-        _reflectionRoots = new HashSet<string>(options.ReflectionRoots ?? Array.Empty<string>(), StringComparer.Ordinal);
+        _reflectionRoots = (options.ReflectionRoots ?? Array.Empty<string>()).Distinct(StringComparer.Ordinal)
+            .Select(text => (text, Dn2Cpp.ReflectionTypeName.Parse(text)
+                ?? throw new NotSupportedException("--reflection-root: invalid CLR type name " + text))).ToArray();
         CompressMetadata = options.CompressMetadata;
         ConfigureReflectionMetadata(options.ReflectionMetadataFormats);
         _projectRoots = options.ProjectRoots;
@@ -1231,8 +1233,8 @@ internal sealed partial class Compilation
     private readonly ReflectionTrimLevel _reflectionTrimLevel;
 
     /// <summary><c>--reflection-root</c>: the escape hatch. See
-    /// <see cref="ReflectionRootMatching"/> for what a root matches.</summary>
-    private readonly HashSet<string> _reflectionRoots;
+    /// <see cref="MatchesReflectionRoot"/> for what a root matches.</summary>
+    private readonly (string Text, ReflectionTypeName Name)[] _reflectionRoots;
 
     /// <summary>The classes that keep their reflection member metadata, or null when
     /// trimming is off — in which case <see cref="KeepsReflectionMetadata"/> answers true
@@ -1280,11 +1282,12 @@ internal sealed partial class Compilation
                 keep.Add(cls);
             // The escape hatch. rootsHit records the ROOT that matched, not the class, because
             // that is what the typo check below is asking about.
-            if (_reflectionRoots.Count > 0 && ReflectionRootMatching(cls) is { } hit)
-            {
-                keep.Add(cls);
-                rootsHit.Add(hit);
-            }
+            foreach (var root in _reflectionRoots)
+                if (MatchesReflectionRoot(cls, root.Name))
+                {
+                    keep.Add(cls);
+                    rootsHit.Add(root.Text);
+                }
             if (_explicitReflectionKeep.Contains(cls))
                 keep.Add(cls);
         }
@@ -1309,9 +1312,9 @@ internal sealed partial class Compilation
         // root would surface as a PlatformNotSupportedException in a shipped game, which is
         // the one place this diagnostic cannot reach anybody.
         List<string>? missing = null;
-        foreach (string r in _reflectionRoots)
-            if (!rootsHit.Contains(r))
-                (missing ??= new List<string>()).Add(r);
+        foreach (var root in _reflectionRoots)
+            if (!rootsHit.Contains(root.Text))
+                (missing ??= new List<string>()).Add(root.Text);
         if (missing is not null)
         {
             missing.Sort(StringComparer.Ordinal);
@@ -1349,30 +1352,76 @@ internal sealed partial class Compilation
         _reflectionKeep = keep;
     }
 
-    /// <summary>The <c>--reflection-root</c> that names <paramref name="cls"/>, or null.
-    /// Matched on the exact <see cref="ClassInfo.FullName"/>, or on the arity-stripped
-    /// generic-definition name (<see cref="GenericDefFullName"/> —
-    /// <c>System.Collections.Generic.List</c>), so that one root covers every instantiation:
-    /// a closed instantiation's own FullName has its type arguments mangled into it
-    /// (<c>List_System_Int32</c>), which is not a name anyone can be expected to guess, and
-    /// rooting instantiations one at a time is not what a program reflecting over
-    /// <c>List&lt;T&gt;</c> wants anyway.</summary>
-    private string? ReflectionRootMatching(ClassInfo cls)
+    // Use the same CLR name grammar as the reflection recognizer. Once parsed,
+    // compare type shapes directly without instantiating or rooting argument types.
+    private bool IsReflectionRoot(ClassInfo cls)
     {
-        if (_reflectionRoots.Contains(cls.FullName))
-            return cls.FullName;
-        try
+        foreach (var root in _reflectionRoots)
+            if (MatchesReflectionRoot(cls, root.Name))
+                return true;
+        return false;
+    }
+
+    private bool MatchesReflectionRoot(ClassInfo cls, ReflectionTypeName root) =>
+        root.Modifiers.Length == 0 && MatchesReflectionRootClass(cls, root, definitionWildcard: true);
+
+    private bool MatchesReflectionRootClass(ClassInfo cls, ReflectionTypeName root, bool definitionWildcard)
+    {
+        if (!ReflectionRootScopeMatches(cls.Module.AssemblyName, root))
+            return false;
+        string name = root.DefinitionName;
+        string definition = cls.Handle.IsNil ? cls.FullName
+            : MethodCompiler.OpenDefBacktickName(cls.Module, cls.Handle) ?? cls.FullName;
+        var args = cls.Context.TypeArgs;
+        if (root.GenericArguments.Length == 0)
+            return (definitionWildcard || args.Length == 0)
+                && (definition == name || args.Length == 0 && cls.FullName == name
+                    || definitionWildcard && !cls.Handle.IsNil && cls.GenericArity > 0
+                        && GenericDefFullName(cls) == name);
+        if (definition != name || args.Length != root.GenericArguments.Length)
+            return false;
+        for (int i = 0; i < args.Length; i++)
         {
-            // Raw metadata only (no signature or field-type decode), so this is safe inside
-            // the Classes walk. A synthesized class has no type definition to read; it stays
-            // rootable by its exact name.
-            string def = GenericDefFullName(cls);
-            return _reflectionRoots.Contains(def) ? def : null;
+            var arg = root.GenericArguments[i];
+            if (!MatchesReflectionRootArgument(args[i], arg, arg.Modifiers.Length))
+                return false;
         }
-        catch (Exception e) when (!IsMustEscape(e))
+        return true;
+    }
+
+    private static bool ReflectionRootScopeMatches(string? assembly, ReflectionTypeName name) =>
+        name.AssemblySimpleName is not { } scope || string.Equals(assembly, scope, StringComparison.OrdinalIgnoreCase);
+
+    private bool MatchesReflectionRootArgument(TypeDesc type, ReflectionTypeName name, int modifiers)
+    {
+        if (modifiers > 0)
         {
-            return null;
+            int modifier = name.Modifiers[modifiers - 1];
+            bool shape = modifier switch
+            {
+                Dn2Cpp.ReflectionTypeName.SZArray => type.Kind == TypeKind.SZArray,
+                Dn2Cpp.ReflectionTypeName.ByRef => type.Kind == TypeKind.ByRef,
+                Dn2Cpp.ReflectionTypeName.Pointer => type.Kind == TypeKind.Pointer && !type.IsFunctionPointer,
+                _ => type.Kind == TypeKind.MDArray && type.Rank == modifier,
+            };
+            return shape && MatchesReflectionRootArgument(type.Element!, name, modifiers - 1);
         }
+        if (type.IsCanonPlaceholder)
+            return false;
+        if (type.Kind == TypeKind.Class)
+            return MatchesReflectionRootClass(type.Class!, name, definitionWildcard: false);
+        if (name.GenericArguments.Length != 0)
+            return false;
+        return type.Kind switch
+        {
+            TypeKind.Primitive => ReflectionRootScopeMatches("System.Private.CoreLib", name)
+                && "System." + type.Primitive == name.DefinitionName,
+            TypeKind.External => ReflectionRootScopeMatches(type.ExternalAssembly, name)
+                && type.ExternalName == name.DefinitionName,
+            TypeKind.Template => ReflectionRootScopeMatches(type.TemplateModule!.AssemblyName, name)
+                && MethodCompiler.OpenDefBacktickName(type.TemplateModule, type.TemplateHandle) == name.DefinitionName,
+            _ => false,
+        };
     }
 
     /// <summary>Assembly simple names whose embedded manifest resources are dropped
@@ -4660,7 +4709,7 @@ internal sealed partial class Compilation
     internal bool KeepsUnreachedRow(MethodInfo m)
     {
         if (KeepsDelegateTargetRow(m) || IsReflectionListedRow(m) || _mediumTypes.Contains(m.DeclaringClass)
-            || _reflectionRoots.Count > 0 && ReflectionRootMatching(m.DeclaringClass) is not null)
+            || IsReflectionRoot(m.DeclaringClass))
             return true;
         if (!_gvmChainRoots.TryGetValue(m, out var overrides))
             return false;
@@ -6241,7 +6290,7 @@ internal sealed partial class Compilation
         // Preservation is seeded before the backend installs the registry trim.
         foreach (var cls in Classes.ToList())
             if (TrimEligibleClass(cls) && (_explicitReflectionKeep.Contains(cls)
-                || ReflectionRootMatching(cls) is not null))
+                || IsReflectionRoot(cls)))
                 TrimRelease(cls);
     }
 

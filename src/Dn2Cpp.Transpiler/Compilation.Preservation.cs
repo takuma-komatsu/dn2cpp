@@ -190,8 +190,7 @@ internal sealed partial class Compilation
                 NoteEmbeddedClassUse(cls);
         foreach (var cls in Classes.ToList())
         {
-            if (_reflectionRoots.Count != 0 && _dormantEmbeddedOwners.Contains(cls.Module.Index)
-                && ReflectionRootMatching(cls) is not null)
+            if (_dormantEmbeddedOwners.Contains(cls.Module.Index) && IsReflectionRoot(cls))
                 NoteEmbeddedClassUse(cls);
             if (cls.MembersReady)
                 ApplyPreservation(cls);
@@ -352,7 +351,7 @@ internal sealed partial class Compilation
     private bool PreservedTypeWasOtherwiseUsed(ClassInfo cls) =>
         ReferencedTypes.Contains(cls) || ForceEmittedClasses.Contains(cls)
         || IsAllocated(cls) || Reachable.Any(m => m.DeclaringClass == cls)
-        || _reflectionRoots.Count > 0 && ReflectionRootMatching(cls) is not null;
+        || IsReflectionRoot(cls);
 
     private bool ActivateConditionalPreservationPolicies()
     {
