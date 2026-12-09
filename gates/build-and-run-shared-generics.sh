@@ -164,8 +164,8 @@ echo "== 4b/7 Method-dimension sharing: canonical generic-method bodies =="
 # the Array.IndexOf<T> intrinsic, whose CnRef arm compares via
 # dn2cpp_object_equals), user generic-method instantiations share canonical
 # bodies keyed by canonicalized method arguments, and a context-needing
-# instantiation leaves its per-real symbol behind as a one-line forwarder
-# appending its per-method rgctx table.
+# instantiation leaves a forwarder that appends its per-method rgctx table.
+# The statement qualifier prevents duplicating the shared body in that forwarder.
 bad=$(grep -hE '^// System.Collections.Generic.List_(String|Object|RefListSubset_Widget)::(Contains|IndexOf|Remove)$' \
     "$out"/generated*.cpp || true)
 if [ -n "$bad" ]; then
@@ -184,10 +184,10 @@ for sym in "Ops_ArrName_TisCnRef_m[0-9]+\(" \
         exit 1
     fi
 done
-if ! grep -q "rgctx_Ops_ArrName_TisString_m" <<<"$(
+if ! grep -qE '^[[:space:]]+DN2CPP_NOINLINE_CALL return Ops_ArrName_TisCnRef_m[0-9]+\(a0, rgctx_Ops_ArrName_TisString_m[0-9]+\);[[:space:]]*$' <<<"$(
         grep -A 3 -hE "^[A-Za-z_][A-Za-z0-9_* ]* Ops_ArrName_TisString_m[0-9]+\(" \
             "$out"/generated*.cpp)"; then
-    echo "FAIL: Ops.ArrName<string> is not a forwarder appending its per-method table" >&2
+    echo "FAIL: Ops.ArrName<string> must call the shared body with its per-method table and statement-level noinline" >&2
     exit 1
 fi
 echo "method-dimension sharing: OK"
