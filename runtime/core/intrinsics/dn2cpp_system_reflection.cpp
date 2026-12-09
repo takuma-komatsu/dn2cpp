@@ -303,6 +303,17 @@ const void* const* dn2cpp_rgctx_synth(const Dn2CppTypeInfo* t, const Dn2CppTypeI
     return t != nullptr ? t->rgctx : nullptr;
 }
 
+DN2CPP_NOINLINE const void* const* dn2cpp_rgctx_inherited(const Dn2CppTypeInfo* t,
+    const Dn2CppTypeInfo* genericDef)
+{
+    if ((t->flags & DN2CPP_TF_RUNTIME_SYNTH) != 0)
+        return dn2cpp_rgctx_synth(t, genericDef);
+    for (t = t->base; t != nullptr; t = t->base)
+        if (t->genericDef == genericDef)
+            return t->rgctx;
+    return nullptr;
+}
+
 // The AOT image's own (definition, args) instantiation, if it emitted one. Every
 // synthesis entry point — top-level MakeGenericType AND the clone's base-chain
 // recursion — must consult this first: a synthesized duplicate of an emitted
