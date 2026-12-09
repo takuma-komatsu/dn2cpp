@@ -2139,6 +2139,7 @@ internal sealed partial class MethodCompiler
         {
             if (SharedTrial && Compilation.IsGvmCall(m))
                 ThrowSharedTaint("gvm", m.DeclaringClass.FullName + "." + m.Name);
+            _c.NoteSZArrayCountSlotAddress(m);
             return;
         }
         // A bodyless P/Invoke whose call sites lower to a direct native call (a

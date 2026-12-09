@@ -3622,6 +3622,73 @@ internal sealed partial class Compilation
             && ArrayElemMangle(arg) == ArrayElemMangle(element);
     }
 
+    internal bool IsSZArrayCountSlot(MethodInfo declaration) =>
+        declaration.Name == "get_Count" && !declaration.IsStatic && declaration.IsVirtual
+        && declaration.DeclaringClass.IsInterface && declaration.Module.AssemblyName == "System.Private.CoreLib"
+        && declaration.Context.MethodArgs.Length == 0
+        && declaration.Signature.ParameterTypes.Length == 0
+        && declaration.Signature.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Int32 }
+        && GenericDefFullName(declaration.DeclaringClass) is "System.Collections.ICollection"
+            or "System.Collections.Generic.ICollection" or "System.Collections.Generic.IReadOnlyCollection";
+
+    // A raw ldvirtftn can expose the slot's address independently of its metadata
+    // identity. Keep the distinct forwarders in images that can observe it.
+    internal bool TakesSZArrayCountSlotAddress { get; private set; }
+
+    internal void NoteSZArrayCountSlotAddress(MethodInfo declaration)
+    {
+        if (Phase == EmitPhase.Emission && IsSZArrayCountSlot(declaration))
+            TakesSZArrayCountSlotAddress = true;
+    }
+
+    /// <summary>Recognize the bundled shim's private, short-lived wrapper, not just
+    /// its type name: callers can provide a different version of the support assembly.
+    /// If either body is not the simple construction and array-length read, use the old
+    /// forwarding thunk.</summary>
+    internal bool IsTrivialSZArrayCount(ArrayEnumerableInfo array, MethodInfo getter)
+    {
+        var cls = array.Szae;
+        var ctor = array.Ctor;
+        if (getter.DeclaringClass != cls || getter.Name != "get_Count"
+            || ctor.DeclaringClass != cls || ctor.IsStatic || getter.IsStatic
+            || cls.Module.AssemblyName != "Dn2Cpp.Runtime" || !cls.IsSealed || cls.IsExplicitLayout
+            || !HasRuntimeObjectBase(cls) || cls.DeclaredStaticCctor is not null
+            || EffectiveFinalize(cls) is not null)
+            return false;
+        var ctorBody = cls.Module.PE.GetMethodBody(ctor.Rva);
+        var getterBody = cls.Module.PE.GetMethodBody(getter.Rva);
+        if (!ctorBody.ExceptionRegions.IsEmpty || !getterBody.ExceptionRegions.IsEmpty
+            || !ctorBody.LocalSignature.IsNil || !getterBody.LocalSignature.IsNil)
+            return false;
+        var construction = ILDecoder.Decode(ctorBody.GetILBytes()!.ToImmutableArrayCompat());
+        var readLength = ILDecoder.Decode(getterBody.GetILBytes()!.ToImmutableArrayCompat());
+        if (construction is not [
+                { OpCode: ILOpCode.Ldarg_0 }, { OpCode: ILOpCode.Call, Token: var baseCtor },
+                { OpCode: ILOpCode.Ldarg_0 }, { OpCode: ILOpCode.Ldarg_1 },
+                { OpCode: ILOpCode.Stfld, Token: var arrayField },
+                { OpCode: ILOpCode.Ldarg_0 }, { OpCode: ILOpCode.Ldc_i4_m1 },
+                { OpCode: ILOpCode.Stfld, Token: var indexField }, { OpCode: ILOpCode.Ret }]
+            || readLength is not [
+                { OpCode: ILOpCode.Ldarg_0 }, { OpCode: ILOpCode.Ldfld, Token: var readField },
+                { OpCode: ILOpCode.Ldlen }, { OpCode: ILOpCode.Conv_i4 }, { OpCode: ILOpCode.Ret }]
+            || readField != arrayField || arrayField == indexField
+            || SRME.EntityHandle(baseCtor) is not { Kind: HandleKind.MemberReference } baseHandle)
+            return false;
+        var reader = cls.Module.Reader;
+        var baseCall = reader.GetMemberReference((MemberReferenceHandle)baseHandle);
+        if (baseCall.Parent != reader.GetTypeDefinition(cls.Handle).BaseType
+            || !reader.StringComparer.Equals(baseCall.Name, ".ctor")
+            || reader.GetBlobBytes(baseCall.Signature) is not [0x20, 0x00, 0x01]) // instance void ()
+            return false;
+
+        var (_, storedArray) = RgctxResolveField(cls.Module, SRME.EntityHandle(arrayField), ctor.Context, cls);
+        var (_, index) = RgctxResolveField(cls.Module, SRME.EntityHandle(indexField), ctor.Context, cls);
+        return storedArray.DeclaringClass == cls && index.DeclaringClass == cls
+            && !storedArray.IsStatic && !index.IsStatic
+            && storedArray.Type is { Kind: TypeKind.SZArray }
+            && index.Type is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Int32 };
+    }
+
     /// <summary>String's runtime interface-dispatch map: the CoreLib
     /// <c>System.String</c> ClassInfo plus one <see cref="ArrayItfDispatch"/> per
     /// interface String implements in the CLR (<c>IEnumerable&lt;char&gt;</c>/
