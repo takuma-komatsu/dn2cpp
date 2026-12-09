@@ -16,9 +16,9 @@ struct Dn2CppEventInfo;
 struct Dn2CppAttrInfo;
 struct Dn2CppEnumMember;
 
-// Every image references its row schema so an older runtime fails to link
-// instead of decoding packed fields using the wrong order.
-extern const uint8_t dn2cpp_metadata_row_layout_v2;
+// Every image references its metadata schema so an older runtime fails to
+// link instead of decoding packed fields or type registry entries incorrectly.
+extern const uint8_t dn2cpp_metadata_row_layout_v3;
 
 // No pointers: even equal-shaped methods keep their own declaring type and invoke target.
 struct Dn2CppPackedMethodShape

@@ -102,7 +102,7 @@ static int32_t marshal_known_size(const char* name)
     std::snprintf(buf, sizeof(buf),
         "Type '%s' cannot be marshaled as an unmanaged structure; no meaningful size or "
         "offset can be computed.",
-        ti != nullptr && ti->name != nullptr ? ti->name : "<unnamed type>");
+        dn2cpp_type_internal_name(ti, "<unnamed type>"));
     dn2cpp_throw_argument_msg(buf);
 }
 
@@ -178,7 +178,7 @@ static int32_t marshal_require_size_impl(const Dn2CppTypeInfo* ti, bool allowMod
             "images are not the same bytes. Marshal.SizeOf and Marshal.OffsetOf DO answer for "
             "this type. Use a blittable struct (fixed-width integers, floats, pointers, enums "
             "and nested blittable structs) to copy one.",
-            ti->name != nullptr ? ti->name : "<unnamed type>",
+            dn2cpp_type_internal_name(ti, "<unnamed type>"),
             allowModelled ? "sized" : "copied to or from unmanaged memory");
         dn2cpp_throw_platform_not_supported(buf);
     }
@@ -220,7 +220,7 @@ Dn2CppObject* dn2cpp_marshal_ptr_to_structure(const void* ptr, const Dn2CppType*
     if ((ti->reflection().activation & DN2CPP_TA_UNALLOCATED) != 0)
     {
         const std::string message = std::string("Marshal.PtrToStructure(IntPtr, Type) boxes '")
-            + (ti->name != nullptr ? ti->name : "<unnamed type>")
+            + dn2cpp_type_internal_name(ti, "<unnamed type>")
             + "', whose box is not prepared; pass a statically known typeof(T) at the call "
               "site or preserve the whole struct type with [Preserve] or link.xml.";
         dn2cpp_throw_platform_not_supported(message.c_str());

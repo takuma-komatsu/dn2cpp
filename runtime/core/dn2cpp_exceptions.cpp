@@ -1351,7 +1351,7 @@ static std::vector<Dn2CppExcFrameEntry>& dn2cpp_exc_fn_index()
             {
                 const auto* owner = mi->declaringType;
                 rows.push_back({ reinterpret_cast<uintptr_t>(mi->fnPtr),
-                    owner != nullptr ? owner->name : nullptr, mi->name, false });
+                    dn2cpp_type_internal_name(owner), mi->name, false });
             }
         };
         auto add = [&addMethod](Dn2CppMetadataTable<Dn2CppMethodInfo> table, int32_t count)

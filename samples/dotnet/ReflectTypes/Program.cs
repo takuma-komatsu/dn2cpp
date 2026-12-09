@@ -47,6 +47,12 @@ namespace ReflectTypes
                 return;
             }
 
+            if (args.Length == 2 && args[0] == "split-type-name")
+            {
+                TypeRegistryMouthsSubset.Program.RunSplitName(args[1]);
+                return;
+            }
+
             if (args.Length > 0 && args[0] == "indirect-executing-assembly")
             {
                 ReflectAssemblySubset.Program.RunIndirectExecutingAssembly();

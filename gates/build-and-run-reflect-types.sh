@@ -353,8 +353,8 @@ gate_string_clone_prefix_asserts() {
     gate_output select "$EXPFILE" "$out/string-clone-expected.stdout" --before '== safe string memberwise copies ==' --policy crlf
     gate_output compare "$out/string-clone-prefix.stdout" "$out/string-clone-expected.stdout" --policy crlf
 }
-# Check the actual registry keys, whether stored as literals or borrowed from the
-# name pool. Offset decoding is in bytes, not source characters.
+# Check the actual registry keys from literals, pooled names or split names.
+# Offset decoding is in bytes, not source characters.
 gate_type_registry_names() {
     gate_python - "$@" <<'PYREGISTRY'
 import ast
@@ -366,6 +366,7 @@ out = Path(sys.argv[1])
 pool = bytearray()
 registry = None
 literals = []
+types = {}
 count = None
 for path in out.glob("generated*.cpp"):
     with path.open(encoding="utf-8") as cpp:
@@ -383,23 +384,48 @@ for path in out.glob("generated*.cpp"):
                         break
                     pool.extend(ast.literal_eval(root.strip()).encode("utf-8"))
                 pool.append(0)
+            elif line.startswith("const Dn2CppTypeInfo "):
+                row = re.match(r"const Dn2CppTypeInfo (\w+) = \{ (md_name_\d+), ", line)
+                if row:
+                    definition = re.search(r", &(gendef_\w+), ", line)
+                    types[row[1]] = (row[2], definition[1] if definition else None,
+                                     "DN2CPP_TF_SPLIT_NAME" in line)
 if registry is None:
     raise SystemExit("FAIL: type name registry missing")
 aliases = dict(re.findall(r"(md_name_\d+) = md_name_pool \+ (\d+);",
                           (out / "generated.h").read_text(encoding="utf-8")))
-rows = re.findall(r'\{ (md_name_\d+ - md_name_pool|~\d+), ', registry)
+rows = re.findall(r'\{ (md_name_\d+ - md_name_pool|~\d+|Dn2CppTypeRegEntry::splitNameRef), \d+u, &(\w+) \}', registry)
 if len(rows) != count:
     raise SystemExit("FAIL: could not read every type name registry key")
+
+def pooled_name(alias):
+    start = int(aliases[alias])
+    return bytes(pool[start:pool.index(0, start)])
+
 keys = set()
-for expr in rows:
+split_names = set()
+for expr, symbol in rows:
     if expr.startswith("~"):
-        keys.add(literals[int(expr[1:])])
+        key = literals[int(expr[1:])]
+    elif expr == "Dn2CppTypeRegEntry::splitNameRef":
+        alias, definition, has_split_flag = types[symbol]
+        if definition is None or not has_split_flag:
+            raise SystemExit(f"FAIL: split type-name registry row has no split descriptor: {symbol}")
+        stem, tick, arity = pooled_name(types[definition][0]).partition(b"`")
+        suffix = pooled_name(alias)
+        if not tick or not arity.isdigit() or not suffix.startswith(b"_"):
+            raise SystemExit(f"FAIL: could not read split type-name registry key: {symbol}")
+        key = stem + suffix
+        split_names.add(key)
     else:
-        start = int(aliases[expr.partition(" ")[0]])
-        keys.add(bytes(pool[start:pool.index(0, start)]))
+        key = pooled_name(expr.partition(" ")[0])
+    keys.add(key)
 for wanted in sys.argv[2:]:
     missing = wanted.startswith("!")
-    name = wanted[1:] if missing else wanted
+    split = wanted.startswith("+")
+    name = wanted[1:] if missing or split else wanted
+    if split and name.encode("utf-8") not in split_names:
+        raise SystemExit(f"FAIL: type name registry key should be split: {name}")
     if (name.encode("utf-8") in keys) == missing:
         reason = "unexpectedly retained" if missing else "missing"
         raise SystemExit(f"FAIL: type name registry key {reason}: {name}")
@@ -423,9 +449,17 @@ gate_type_gettype_ignorecase_asserts() {
         || { echo 'FAIL: Type.GetType ignoreCase section did not run' >&2; return 1; }
 
     # The leaf must resolve without registering any of its enclosing types.
+    # An existing closed IEnumerable<KeyValuePair<string,List<int>>> alias must
+    # also keep its previous spelling after its two fragments are separated.
+    local legacy='System.Collections.Generic.IEnumerable_Ginst31_XSystem_002EPrivate_002ECoreLib58_XSystem_002ECollections_002EGeneric_002EKeyValuePair_00602_2_7_NString107_NGinst31_XSystem_002EPrivate_002ECoreLib50_XSystem_002ECollections_002EGeneric_002EList_00601_1_6_NInt32EndEnd'
     gate_type_registry_names "$out" 'DelegateBaseTypeSubset.GenericOwner`1+Handler`1' \
         '!DelegateBaseTypeSubset.GenericOwner`1' 'Q.Alpha`1+Mid`1+Leaf`1' 'Q.aLpha`1+Mid`1+Leaf`1' \
-        '!Q.Alpha`1' '!Q.Alpha`1+Mid`1' '!Q.aLpha`1' '!Q.aLpha`1+Mid`1'
+        '!Q.Alpha`1' '!Q.Alpha`1+Mid`1' '!Q.aLpha`1' '!Q.aLpha`1+Mid`1' "+$legacy" || return $?
+    # The alias is dn2cpp-internal; its positive public lookup must return the
+    # same Type object as typeof, not just an object with an equal name.
+    gate_capture_ok "$out/split-type-name" run_bounded "$out/ReflectTypes$EXE_EXT" split-type-name "$legacy"
+    gate_output witness "$out/split-type-name.stdout" 'split-type-name=True/True/True/True/True' \
+        'non-sz-type-name=True/True/True/True/True' --policy crlf
 }
 gate_intrinsic_template_row_asserts() {
     local rows

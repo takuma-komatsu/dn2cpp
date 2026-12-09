@@ -6094,6 +6094,27 @@ internal sealed partial class CppEmitter
         .Replace("\\", "\\\\").Replace("\"", "\\\"")
         .Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t");
 
+    private readonly HashSet<ClassInfo> _splitTypeNames = new();
+
+    private string? CompactTypeName(ClassInfo cls, string definitionKey, string name)
+    {
+        // Prove the old spelling at emission. The runtime uses the definition's
+        // stem and this exact suffix, not a second implementation of IL mangling.
+        // Limit this to long top-level closed interfaces with normal AOT identity;
+        // symbols and HotUpdate's image/manifest names keep the old representation.
+        if (_hotUpdateBase || _backend is not ConsoleBackend || !cls.IsInterface || name.Length < 256
+            || name.Any(c => c < '!' || c > '~' || c is '+' or '[' or ']' or ',' or '\\')
+            || _metadataNameIds.ContainsKey(name) || _slotNameIds.ContainsKey(name))
+            return null;
+        string definition = Compilation.GenericDefinitionName(definitionKey);
+        int arity = definition.IndexOf('`');
+        if (arity <= 0 || definition.Contains('+') || name.Length <= arity || name[arity] != '_'
+            || !name.AsSpan(0, arity).SequenceEqual(definition.AsSpan(0, arity)))
+            return null;
+        _splitTypeNames.Add(cls);
+        return name.Substring(arity);
+    }
+
     /// <summary>Type name registry: a CLR-reflection-name → Dn2CppTypeInfo* table
     /// backing Type.GetType(string). Seeds every runtime-owned/bound/raised handle from
     /// <see cref="CoreIntrinsics.RuntimeTypeInfoRows"/> — the same table typeof asks — then
@@ -6111,7 +6132,7 @@ internal sealed partial class CppEmitter
     {
         sb.AppendLine("// ---- type name registry (Type.GetType) ----");
         var seen = new HashSet<(string Name, string? Assembly)>();
-        var rows = new List<(string Name, string Handle, int Rank, bool ParentWinner)>();
+        var rows = new List<(string Name, string Handle, int Rank, bool ParentWinner, bool SplitName)>();
         var caseRanks = BuildTypeNameCaseRanks();
         // Nested folded lookup compares siblings only after its exact parent is chosen.
         var maxSiblingRanks = new Dictionary<(string Assembly, string Parent), Dictionary<string, int>>();
@@ -6146,13 +6167,13 @@ internal sealed partial class CppEmitter
             }
             return true;
         }
-        void Add(string name, string handle, string? assembly = null)
+        void Add(string name, string handle, string? assembly = null, bool splitName = false)
         {
             if (!seen.Add((name, assembly)))
                 return;
             int rank = assembly is not null && caseRanks.TryGetValue((assembly, name), out int known)
                 ? known : 0;
-            rows.Add((name, handle, rank, ParentWinner(name, assembly)));
+            rows.Add((name, handle, rank, ParentWinner(name, assembly), splitName));
         }
         // The seed is DERIVED from the three runtime type-info tables, never listed here:
         // typeof asks them through ClassInfo.CppTypeInfoName, so a second list is a second
@@ -6168,7 +6189,8 @@ internal sealed partial class CppEmitter
         // side-chain at MakeGenericType time.
         foreach (var cls in EmittedClasses.Where(c => !c.IsEnum && !IsCanonicalWorld(c)
                      && !IsRuntimeTemplateLevel(c)))
-            Add(Compilation.ReflectionTypeName(cls), TypeInfoRef(cls, "type-name registry row"), cls.Module.AssemblyName);
+            Add(Compilation.ReflectionTypeName(cls), TypeInfoRef(cls, "type-name registry row"), cls.Module.AssemblyName,
+                _splitTypeNames.Contains(cls));
         foreach (var en in _c.ReferencedTypes.Where(c => c.IsEnum))
             Add(Compilation.ReflectionTypeName(en), TypeInfoRef(en, "type-name registry row (enum)"), en.Module.AssemblyName);
         // The minimal type-infos of the referenced intrinsics (StringBuilder, CultureInfo,
@@ -6208,6 +6230,8 @@ internal sealed partial class CppEmitter
             sb.AppendLine(" };");
         }
         var literalNames = new List<string>();
+        var splitNames = new List<(uint Hash, int Row)>();
+        int shortestSplitName = int.MaxValue;
         sb.Append("const Dn2CppTypeRegEntry dn2cpp_type_registry[] = { ");
         for (int i = 0; i < rows.Count; i++)
         {
@@ -6216,10 +6240,22 @@ internal sealed partial class CppEmitter
             // Every alias denotes a byte in the same array. Keep other names'
             // exact UTF-8 literals out of the metadata pool.
             string name;
-            if (_metadataNameIds.ContainsKey(row.Name) && IsCLiteralSafe(row.Name))
+            if (row.SplitName)
+            {
+                name = "Dn2CppTypeRegEntry::splitNameRef";
+                shortestSplitName = Math.Min(shortestSplitName, row.Name.Length);
+                // The selected legacy spellings are ASCII. Match the runtime's FNV-1a.
+                uint hash = 2166136261u;
+                foreach (char c in row.Name)
+                    hash = unchecked((hash ^ (uint)c) * 16777619u);
+                splitNames.Add((hash, i));
+            }
+            else if (_metadataNameIds.ContainsKey(row.Name) && IsCLiteralSafe(row.Name))
                 name = InternMetadataName(row.Name) + " - md_name_pool";
             else
             {
+                if (literalNames.Count == int.MaxValue)
+                    throw new InvalidOperationException("Type registry literal index exceeds its range.");
                 name = "~" + literalNames.Count;
                 literalNames.Add(CppUtf8Literal(row.Name));
             }
@@ -6231,7 +6267,17 @@ internal sealed partial class CppEmitter
             sb.AppendLine("static const char* const dn2cpp_type_name_literals[] = { " + string.Join(", ", literalNames) + " };");
         string forwarderTable = forwarders.Count == 0 ? "nullptr" : "dn2cpp_type_forwarders";
         string literalTable = literalNames.Count == 0 ? "nullptr" : "dn2cpp_type_name_literals";
-        sb.AppendLine($"const Dn2CppTypeRegistryInfo dn2cpp_type_registry_info = {{ {rows.Count}, {forwarders.Count}, {forwarderTable}, md_name_pool, {literalTable} }};");
+        string splitIndex = "";
+        if (splitNames.Count != 0)
+        {
+            // Keep these cold aliases out of the eagerly built ordinary name index.
+            sb.AppendLine("static const Dn2CppSplitTypeName dn2cpp_split_type_names[] = {");
+            foreach (var (hash, row) in splitNames.OrderBy(e => e.Hash).ThenBy(e => e.Row))
+                sb.AppendLine($"    {{ {hash}u, {row} }},");
+            sb.AppendLine("};");
+            splitIndex = $", dn2cpp_split_type_names, {splitNames.Count}, {shortestSplitName}";
+        }
+        sb.AppendLine($"const Dn2CppTypeRegistryInfo dn2cpp_type_registry_info = {{ {rows.Count}, {forwarders.Count}, {forwarderTable}, md_name_pool, {literalTable}{splitIndex} }};");
         sb.AppendLine();
     }
 
