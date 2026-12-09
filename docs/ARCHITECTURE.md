@@ -56,12 +56,12 @@ string literals, the virtual method index, the type name registry, static fields
 generic context tables, and RVA blobs. The string initializer shares a translation
 unit with its UTF-16 backing arrays. The type name registry stores byte offsets
 into the image's name pool, or indices into a private table for literal keys.
-In console AOT images without HotUpdate, eligible long closed-interface keys use
-the existing definition's stem and a pooled, byte-exact suffix. The registry
-keeps the same handles and row order. A separate sorted hash index serves long
-legacy queries with byte comparisons on the two pieces; ordinary lookup does
-not construct these names. CLR names still use the definition and type
-arguments. HotUpdate base/patch names and generated C++ symbols are unchanged.
+In console AOT images without HotUpdate, eligible closed-interface keys use the
+existing definition's stem and a pooled, byte-exact suffix. The registry keeps
+the same handles and row order. A separate sorted hash index serves split keys
+by comparing the two pieces without assembling the name. CLR names still use
+the definition and type arguments. HotUpdate base/patch names and generated C++
+symbols are unchanged.
 
 For C++ emission, including a hot-update base, `TranspileDriver` requires
 `AssemblyLoadSet.CoreLibPath` after reference resolution and before ILDiet or

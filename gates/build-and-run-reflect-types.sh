@@ -452,14 +452,15 @@ gate_type_gettype_ignorecase_asserts() {
     # An existing closed IEnumerable<KeyValuePair<string,List<int>>> alias must
     # also keep its previous spelling after its two fragments are separated.
     local legacy='System.Collections.Generic.IEnumerable_Ginst31_XSystem_002EPrivate_002ECoreLib58_XSystem_002ECollections_002EGeneric_002EKeyValuePair_00602_2_7_NString107_NGinst31_XSystem_002EPrivate_002ECoreLib50_XSystem_002ECollections_002EGeneric_002EList_00601_1_6_NInt32EndEnd'
+    local short_legacy='System.IEquatable_Int32'
     gate_type_registry_names "$out" 'DelegateBaseTypeSubset.GenericOwner`1+Handler`1' \
         '!DelegateBaseTypeSubset.GenericOwner`1' 'Q.Alpha`1+Mid`1+Leaf`1' 'Q.aLpha`1+Mid`1+Leaf`1' \
-        '!Q.Alpha`1' '!Q.Alpha`1+Mid`1' '!Q.aLpha`1' '!Q.aLpha`1+Mid`1' "+$legacy" || return $?
+        '!Q.Alpha`1' '!Q.Alpha`1+Mid`1' '!Q.aLpha`1' '!Q.aLpha`1+Mid`1' "+$legacy" "+$short_legacy" || return $?
     # The alias is dn2cpp-internal; its positive public lookup must return the
     # same Type object as typeof, not just an object with an equal name.
-    gate_capture_ok "$out/split-type-name" run_bounded "$out/ReflectTypes$EXE_EXT" split-type-name "$legacy"
+    gate_capture_ok "$out/split-type-name" run_bounded "$out/ReflectTypes$EXE_EXT" split-type-name "$legacy" "$short_legacy"
     gate_output witness "$out/split-type-name.stdout" 'split-type-name=True/True/True/True/True' \
-        'non-sz-type-name=True/True/True/True/True' --policy crlf
+        'non-sz-type-name=True/True/True/True/True' 'short-split-type-name=True/True/True' --policy crlf
 }
 gate_intrinsic_template_row_asserts() {
     local rows

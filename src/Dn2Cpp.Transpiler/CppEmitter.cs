@@ -6100,9 +6100,9 @@ internal sealed partial class CppEmitter
     {
         // Prove the old spelling at emission. The runtime uses the definition's
         // stem and this exact suffix, not a second implementation of IL mangling.
-        // Limit this to long top-level closed interfaces with normal AOT identity;
+        // Limit this to top-level closed interfaces with normal AOT identity;
         // symbols and HotUpdate's image/manifest names keep the old representation.
-        if (_hotUpdateBase || _backend is not ConsoleBackend || !cls.IsInterface || name.Length < 256
+        if (_hotUpdateBase || _backend is not ConsoleBackend || !cls.IsInterface
             || name.Any(c => c < '!' || c > '~' || c is '+' or '[' or ']' or ',' or '\\')
             || _metadataNameIds.ContainsKey(name) || _slotNameIds.ContainsKey(name))
             return null;
