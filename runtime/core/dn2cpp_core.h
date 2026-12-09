@@ -399,6 +399,7 @@ inline constexpr Dn2CppTypeReflection dn2cpp_empty_type_reflection{};
 // Dispatch and allocation paths read this fixed metadata without decoding.
 struct Dn2CppTypeInfo
 {
+    // An internal name, or its exact suffix for a DN2CPP_TF_SPLIT_NAME row.
     const char* name;
     const Dn2CppTypeInfo* base;
     const void** vtable;
@@ -655,7 +656,29 @@ constexpr Dn2CppTypeInfo dn2cpp_ti_with_formatspec(
 #define DN2CPP_TF_HIDDEN_ENCLOSING 0x20000000
 // A metadata-only method parameter, never an allocation or dispatch type.
 #define DN2CPP_TF_GENERICPARAM 0x40000000
+// This bit is shape-specific: on arrays it denotes rank-one non-SZ layout,
+// while on closed interfaces it denotes a split internal name. Always test
+// the shape too; an array's name is whole and its genericDef is null.
 #define DN2CPP_TF_NON_SZ_ARRAY (-2147483647 - 1)
+#define DN2CPP_TF_SPLIT_NAME   (-2147483647 - 1)
+
+inline bool dn2cpp_type_has_split_name(const Dn2CppTypeInfo* ti)
+{
+    constexpr int32_t splitInterface = DN2CPP_TF_SPLIT_NAME | DN2CPP_TF_INTERFACE;
+    return ti != nullptr && (ti->flags & (splitInterface | DN2CPP_TF_ARRAY)) == splitInterface
+        && ti->genericArgCount > 0 && ti->genericDef != nullptr;
+}
+
+// Use only when the exact internal name must be materialized. CLR type names
+// and equality use the usual definition/argument data without formatting it.
+const char* dn2cpp_expand_type_internal_name(const Dn2CppTypeInfo* ti);
+inline const char* dn2cpp_type_internal_name(const Dn2CppTypeInfo* ti, const char* fallback = nullptr)
+{
+    if (ti == nullptr || ti->name == nullptr)
+        return fallback;
+    return dn2cpp_type_has_split_name(ti) ? dn2cpp_expand_type_internal_name(ti) : ti->name;
+}
+bool dn2cpp_type_internal_name_eq(const Dn2CppTypeInfo* ti, const char* name);
 
 // Signature-only companions have no array/layout flags. Negative ranks are
 // reserved for their discriminator; real array ranks remain strictly positive.
@@ -2096,12 +2119,17 @@ Dn2CppType* dn2cpp_type_get_nested_type(Dn2CppType* t, Dn2CppString* name, int32
 // when a name is searched within an assembly or nested type.
 struct Dn2CppTypeRegEntry
 {
-    // Nonnegative: byte offset into the name pool. Negative: complemented literal index.
+    // Nonnegative: pool offset. Negative: complemented literal index, except
+    // splitNameRef, which names the two fragments on the type and its definition.
+    static constexpr int32_t splitNameRef = (-2147483647 - 1);
     int32_t nameRef;
     uint32_t fold;
     const Dn2CppTypeInfo* type;
 
-    const char* name() const;
+    bool is_split() const { return nameRef == splitNameRef; }
+    const char* plain_name() const; // Only for rows with !is_split().
+    bool matches_split_name(const char* name, size_t len, bool ignoreCase) const;
+    bool matches_split_name(const char16_t* name, size_t len, bool ignoreCase) const;
     int32_t caseFoldRank() const { return static_cast<int32_t>(fold & 0x7fffffffu); }
     bool caseFoldPathWinner() const { return (fold & 0x80000000u) == 0; }
 };
@@ -2114,7 +2142,12 @@ struct Dn2CppTypeForwarder
     int32_t caseFoldRank;
     bool caseFoldPathWinner = true;
 };
-// Forwarders belong to the image, not to each type name.
+struct Dn2CppSplitTypeName
+{
+    uint32_t hash; // Full spelling, FNV-1a. Equality always checks both fragments.
+    int32_t row;   // Existing registry index, also used to break ties.
+};
+// Forwarders and the cold split-name index belong to the image, not to each type.
 struct Dn2CppTypeRegistryInfo
 {
     int32_t count;
@@ -2122,9 +2155,12 @@ struct Dn2CppTypeRegistryInfo
     const Dn2CppTypeForwarder* forwarders;
     const char* namePool;
     const char* const* literalNames;
+    const Dn2CppSplitTypeName* splitNames = nullptr;
+    size_t splitNameCount = 0;
+    size_t shortestSplitName = static_cast<size_t>(-1);
 };
 extern const Dn2CppTypeRegistryInfo dn2cpp_type_registry_info;
-inline const char* Dn2CppTypeRegEntry::name() const
+inline const char* Dn2CppTypeRegEntry::plain_name() const
 {
     return nameRef < 0 ? dn2cpp_type_registry_info.literalNames[~nameRef]
                        : dn2cpp_type_registry_info.namePool + nameRef;

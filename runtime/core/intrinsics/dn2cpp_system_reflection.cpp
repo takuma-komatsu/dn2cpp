@@ -539,7 +539,7 @@ static const Dn2CppTypeInfo* dn2cpp_synthesize_instantiation(
     {
         if (i > 0)
             nm += ',';
-        nm += args[i] != nullptr && args[i]->name != nullptr ? args[i]->name : "?";
+        nm += dn2cpp_type_internal_name(args[i], "?");
     }
     nm += ']';
     char* name = new char[nm.size() + 1];
@@ -935,7 +935,8 @@ Dn2CppArrayRef* dn2cpp_assembly_get_types(const char* asmName)
     if (asmName == nullptr)
         asmName = "System.Private.CoreLib";
     auto owned = [asmName](int32_t k) {
-        if (std::strcmp(dn2cpp_type_registry[k].name(), "<Module>") == 0)
+        if (!dn2cpp_type_registry[k].is_split()
+            && std::strcmp(dn2cpp_type_registry[k].plain_name(), "<Module>") == 0)
             return false;
         const char* owner = dn2cpp_type_registry[k].type->reflection().assemblyName;
         if (owner == nullptr)
@@ -1728,10 +1729,19 @@ static const Dn2CppTypeInfo* dn2cpp_type_registry_find_in_assembly(const char* n
                 && !dn2cpp_type_assembly_eq(dn2cpp_ti_assembly_name(row.type), parentAssembly))
             || (canonicalParentsOnly && ignoreCase != 0 && !row.caseFoldPathWinner()))
             continue;
-        const char* rowName = row.name();
-        if (!dn2cpp_type_parent_eq(rowName, parentName, parentLen)
-            || !dn2cpp_type_name_eq(rowName, name, len, ignoreCase != 0))
-            continue;
+        if (row.is_split())
+        {
+            if (parentName != nullptr || len < dn2cpp_type_registry_info.shortestSplitName
+                || !row.matches_split_name(name, len, ignoreCase != 0))
+                continue;
+        }
+        else
+        {
+            const char* rowName = row.plain_name();
+            if (!dn2cpp_type_parent_eq(rowName, parentName, parentLen)
+                || !dn2cpp_type_name_eq(rowName, name, len, ignoreCase != 0))
+                continue;
+        }
         int32_t token = row.type->reflection().metadataToken;
         if (found == nullptr || row.caseFoldRank() > lastRank
             || (row.caseFoldRank() == lastRank && token > 0 && token < firstToken))
@@ -1811,7 +1821,8 @@ static const Dn2CppTypeInfo* dn2cpp_type_registry_find_nested(const char* name, 
         for (int32_t i = 0; i < dn2cpp_type_registry_info.count; i++)
             if (dn2cpp_type_registry[i].type == chosen)
             {
-                parentName = dn2cpp_type_registry[i].name();
+                const auto& row = dn2cpp_type_registry[i];
+                parentName = row.is_split() ? dn2cpp_type_internal_name(chosen) : row.plain_name();
                 break;
             }
         if (parentName == nullptr)
@@ -2163,15 +2174,13 @@ static void dn2cpp_require_metadata(const Dn2CppTypeInfo* ti)
 {
     if (ti == nullptr || (ti->flags & DN2CPP_TF_METADATA_STRIPPED) == 0)
         return;
-    const char* name = ti->name != nullptr ? ti->name : "<unnamed type>";
-    char buf[512];
-    std::snprintf(buf, sizeof(buf),
-        "Reflection over the members of '%s' is not available: reflection trimming removed "
-        "this type's member metadata. Keep this type with '--reflection-root %s', "
-        "or transpile with --reflection-trim-level none. "
-        "(GetConstructor and Activator.CreateInstance still work on this type.)",
-        name, name);
-    dn2cpp_throw_platform_not_supported(buf);
+    const char* name = dn2cpp_type_internal_name(ti, "<unnamed type>");
+    const std::string message = std::string("Reflection over the members of '") + name
+        + "' is not available: reflection trimming removed this type's member metadata. "
+          "Keep this type with '--reflection-root " + name
+        + "', or transpile with --reflection-trim-level none. "
+          "(GetConstructor and Activator.CreateInstance still work on this type.)";
+    dn2cpp_throw_platform_not_supported(message.c_str());
 }
 
 static const Dn2CppTypeInfo* dn2cpp_reflection_base(const Dn2CppTypeInfo* ti)
@@ -5833,9 +5842,10 @@ static const Dn2CppTypeInfo* dn2cpp_pointer_ti(const Dn2CppTypeInfo* pointee, in
                 found = n->ti;
         if (found == nullptr)
         {
-            const size_t length = std::strlen(pointee->name);
+            const char* pointeeName = dn2cpp_type_internal_name(pointee);
+            const size_t length = std::strlen(pointeeName);
             char* name = static_cast<char*>(dn2cpp_alloc_pinned(length + 2));
-            std::memcpy(name, pointee->name, length);
+            std::memcpy(name, pointeeName, length);
             name[length] = '*';
             name[length + 1] = '\0';
             auto* ti = static_cast<Dn2CppTypeInfo*>(dn2cpp_alloc_pinned(sizeof(Dn2CppTypeInfo)));
@@ -7635,10 +7645,12 @@ static bool dn2cpp_dgbind_binding_mismatch(Dn2CppBindingSignature a, Dn2CppBindi
     {
         // TI names and decoded nongeneric names are CLR FullNames. Equality of
         // names cannot prove identity across assemblies or absent metadata.
-        const char* left = a.kind == 8 ? a.name : a.kind == 0 ? a.type->name : nullptr;
-        const char* right = b.kind == 8 ? b.name : b.kind == 0 ? b.type->name : nullptr;
-        if (left != nullptr && right != nullptr)
-            return std::strcmp(left, right) != 0;
+        if (a.kind == 8 && b.kind == 0 && a.name != nullptr && b.type->name != nullptr)
+            return !dn2cpp_type_internal_name_eq(b.type, a.name);
+        if (b.kind == 8 && a.kind == 0 && b.name != nullptr && a.type->name != nullptr)
+            return !dn2cpp_type_internal_name_eq(a.type, b.name);
+        if (a.kind == 8 && b.kind == 8 && a.name != nullptr && b.name != nullptr)
+            return std::strcmp(a.name, b.name) != 0;
         int32_t other = a.kind == 8 ? b.kind : a.kind;
         return other == 1 || other == 2 || other == 3 || other == 4 || other == 6 || other == 7;
     }
@@ -11759,8 +11771,14 @@ Dn2CppType* dn2cpp_assembly_get_type(const char* asmName, Dn2CppString* name,
             return std::strcmp(dn2cpp_ti_assembly_name(ti), asmName) == 0;
         };
         for (int32_t k = 0; k < dn2cpp_type_registry_info.count; k++)
-            if (owned(dn2cpp_type_registry[k].type) && matches(dn2cpp_type_registry[k].name()))
-                return dn2cpp_get_type_from_handle(dn2cpp_validate_type_load(dn2cpp_type_registry[k].type));
+        {
+            const auto& row = dn2cpp_type_registry[k];
+            if (owned(row.type) && (row.is_split()
+                    ? static_cast<size_t>(len) >= dn2cpp_type_registry_info.shortestSplitName
+                        && row.matches_split_name(name->chars, static_cast<size_t>(len), ignoreCase != 0)
+                    : matches(row.plain_name())))
+                return dn2cpp_get_type_from_handle(dn2cpp_validate_type_load(row.type));
+        }
         for (const Dn2CppDynTypeReg* e = dn2cpp_type_registry_dynamic_head(); e != nullptr; e = e->next)
             if (owned(e->type) && matches(e->name))
                 return dn2cpp_get_type_from_handle(dn2cpp_validate_type_load(e->type));
@@ -12195,7 +12213,7 @@ Dn2CppString* dn2cpp_type_format_type_name(Dn2CppType* t)
         root = root->elementType;
     if ((root->flags & DN2CPP_TF_NESTED) != 0)
         return dn2cpp_type_name(t->typeInfo);
-    const char* full = t->typeInfo->name;
+    const char* full = dn2cpp_type_internal_name(t->typeInfo);
     if (((root->flags & DN2CPP_TF_PRIMITIVE) != 0 || root == &dn2cpp_void_type)
         && std::strncmp(full, "System.", 7) == 0)
         full += 7;
@@ -12206,9 +12224,10 @@ Dn2CppString* dn2cpp_type_format_type_name(Dn2CppType* t)
 // structural interner. Neither factory admits executable element members.
 [[noreturn]] static void dn2cpp_throw_unretained_array(const Dn2CppTypeInfo* element, int32_t rank, bool nonSz)
 {
-    std::string shape = element->name;
+    const char* name = dn2cpp_type_internal_name(element);
+    std::string shape = name;
     shape += !nonSz ? "[]" : rank == 1 ? "[*]" : "[" + std::string(rank - 1, ',') + "]";
-    std::string remedy = "retain the exact array shape with a reachable typeof(" + std::string(element->name)
+    std::string remedy = "retain the exact array shape with a reachable typeof(" + std::string(name)
         + ").MakeArrayType(" + (nonSz ? std::to_string(rank) : "") + ") call";
     dn2cpp_throw_unretained(element, shape, "the array shape was not retained in this image", nullptr, remedy.c_str());
 }
@@ -14140,7 +14159,7 @@ static Dn2CppObject* dn2cpp_binder_adapt_arg(Dn2CppObject* a, const Dn2CppTypeIn
     Dn2CppString* name = dn2cpp_type_fullname(ti);
     if (name == nullptr)
     {
-        const char* fallback = ti->name != nullptr ? ti->name : "?";
+        const char* fallback = dn2cpp_type_internal_name(ti, "?");
         name = dn2cpp_string_from_utf8(fallback, static_cast<int32_t>(std::strlen(fallback)));
     }
     Dn2CppString* message = dn2cpp_string_concat3(
@@ -14441,7 +14460,7 @@ Dn2CppObject* dn2cpp_assembly_create_instance(const char* asmName, Dn2CppString*
     Dn2CppString* names[2] = { dn2cpp_type_fullname(ti), name };
     if (names[0] == nullptr)
     {
-        const char* fallback = ti->name != nullptr ? ti->name : "?";
+        const char* fallback = dn2cpp_type_internal_name(ti, "?");
         names[0] = dn2cpp_string_from_utf8(fallback, static_cast<int32_t>(std::strlen(fallback)));
     }
     dn2cpp_throw(dn2cpp_exception_new(exceptionType, dn2cpp_sr_message(key, names, 2), nullptr));

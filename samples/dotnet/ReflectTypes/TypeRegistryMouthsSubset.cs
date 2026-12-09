@@ -54,6 +54,29 @@ namespace TypeRegistryMouthsSubset
             SameByName("System.AggregateException", typeof(AggregateException));
         }
 
+        // A native-only probe of the legacy internal spelling, not a CLR name.
+        internal static void RunSplitName(string alias)
+        {
+            Type expected = typeof(IEnumerable<KeyValuePair<string, List<int>>>);
+            bool listed = Array.IndexOf(expected.Assembly.GetTypes(), expected) >= 0;
+            Console.WriteLine("split-type-name="
+                + ReferenceEquals(Type.GetType(alias), expected) + "/"
+                + ReferenceEquals(expected.Assembly.GetType(alias.ToLowerInvariant(), false, true), expected) + "/"
+                + ReferenceEquals(Type.GetType(expected.AssemblyQualifiedName), expected) + "/"
+                + listed + "/" + (Type.GetType(alias + "_missing") is null));
+
+            // Rank-one non-SZ arrays use the same flag bit, in a different
+            // type category. Compound-type naming must read their own name.
+            Type rankOne = typeof(int).MakeArrayType(1);
+            Type byref = rankOne.MakeByRefType();
+            Type nested = rankOne.MakeArrayType();
+            Console.WriteLine("non-sz-type-name=" + (!rankOne.IsSZArray) + "/"
+                + ReferenceEquals(byref.GetElementType(), rankOne) + "/"
+                + (byref.FullName == "System.Int32[*]&") + "/"
+                + ReferenceEquals(nested.GetElementType(), rankOne) + "/"
+                + (nested.FullName == "System.Int32[*][]"));
+        }
+
         private static void ShowDef(string tag, Type d) =>
             Console.WriteLine("regdef " + tag + " IsValueType=" + d.IsValueType
                 + " IsAbstract=" + d.IsAbstract + " IsInterface=" + d.IsInterface

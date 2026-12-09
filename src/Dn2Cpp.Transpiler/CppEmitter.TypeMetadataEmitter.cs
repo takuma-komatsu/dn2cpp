@@ -5236,6 +5236,7 @@ internal sealed partial class CppEmitter
             // types leave these 0 (trailing-member convention). (Gate mirrored by
             // NoteReflectedMemberTypes for array and enum type arguments.)
             string genDefExpr = "nullptr", genArgsExpr = "nullptr";
+            string typeName = Compilation.ReflectionTypeName(cls);
             int genArgCount = 0;
             if (!_e.IsCanonicalWorld(cls)
                 && _e.GenericDefInfo(cls) is { } gdi && _e._genericDefSyms.TryGetValue(gdi.DefName, out var defSym))
@@ -5248,6 +5249,11 @@ internal sealed partial class CppEmitter
                 {
                     genArgsExpr = GenericArgVector(cls);
                     genArgCount = cls.Context.TypeArgs.Length;
+                    if (_e.CompactTypeName(cls, gdi.DefName, typeName) is string suffix)
+                    {
+                        typeName = suffix;
+                        flags += " | DN2CPP_TF_SPLIT_NAME";
+                    }
                 }
             }
             var (nestedExpr, nestedCount) = NestedTypeTable(cls.Module, cls.Handle, cls.CppName);
@@ -5269,7 +5275,7 @@ internal sealed partial class CppEmitter
                 activation |= UnretainedCctor;
             _e.EmitTypeInfo(_sb, cls.CppTypeInfoDefName, new TypeMetadata {
                 Native = _e._metadataNativeRows,
-                Name = Compilation.ReflectionTypeName(cls), Base = baseExpr,
+                Name = typeName, Base = baseExpr,
                 InstanceSize = $"(int32_t)sizeof({cls.CppStructName})", Vtable = vt, Interfaces = itfs, InterfaceCount = interfaceCount,
                 ToStringFn = toStr, HashFn = getHash, EqualsFn = equals, Flags = flags,
                 Fields = fieldsExpr, FieldCount = fieldCount, Methods = methodsExpr, MethodCount = methodCount,

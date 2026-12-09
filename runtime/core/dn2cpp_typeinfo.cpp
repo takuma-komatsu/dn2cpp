@@ -99,7 +99,7 @@ Dn2CppObject* dn2cpp_default_equality_comparer(const Dn2CppTypeInfo* comparerTyp
     const char* elementName = genericInterface->genericArgCount == 1
         && genericInterface->genericArgs != nullptr
         && genericInterface->genericArgs[0] != nullptr
-        ? genericInterface->genericArgs[0]->name : "?";
+        ? dn2cpp_type_internal_name(genericInterface->genericArgs[0], "?") : "?";
     std::string concreteName = "System.Collections.Generic.DefaultEqualityComparer<";
     concreteName += elementName;
     concreteName += ">";
@@ -1179,6 +1179,70 @@ uint32_t dn2cpp_reg_name_hash(const char* s, size_t len)
 }
 }
 
+namespace
+{
+size_t dn2cpp_type_name_stem_length(const char* definitionName)
+{
+    // The emitter verifies the top-level stem of the actual definition.
+    return static_cast<size_t>(std::strchr(definitionName, '`') - definitionName);
+}
+
+template <class Char>
+bool dn2cpp_split_name_matches(const Dn2CppTypeInfo* type, const Char* name, size_t len, bool ignoreCase)
+{
+    const char* definition = type->genericDef->name;
+    const size_t stem = dn2cpp_type_name_stem_length(definition);
+    if (len <= stem || name[stem] != static_cast<Char>('_'))
+        return false;
+    auto fold = [ignoreCase](Char c) {
+        return ignoreCase && c >= 'A' && c <= 'Z'
+            ? static_cast<Char>(c + ('a' - 'A')) : c;
+    };
+    if (!std::equal(definition, definition + stem, name,
+            [fold](char left, Char right) { return fold(static_cast<Char>(left)) == fold(right); }))
+        return false;
+    const char* suffix = type->name;
+    for (size_t i = 0; i < len - stem; i++)
+        if (suffix[i] == '\0' || fold(static_cast<Char>(suffix[i])) != fold(name[stem + i]))
+            return false;
+    return suffix[len - stem] == '\0';
+}
+}
+
+const char* dn2cpp_expand_type_internal_name(const Dn2CppTypeInfo* ti)
+{
+    // Only consumers that need a stable, contiguous diagnostic or synthesized
+    // name enter here. Registry matching compares both fragments in place.
+    static auto& lock = dn2cpp_never_destroyed<std::mutex>();
+    static auto& names = dn2cpp_never_destroyed<std::unordered_map<const Dn2CppTypeInfo*, std::string>>();
+    std::lock_guard<std::mutex> guard(lock);
+    if (auto pos = names.find(ti); pos != names.end())
+        return pos->second.c_str();
+    const char* definition = ti->genericDef->name;
+    std::string name(definition, dn2cpp_type_name_stem_length(definition));
+    name += ti->name;
+    return names.try_emplace(ti, std::move(name)).first->second.c_str();
+}
+
+bool dn2cpp_type_internal_name_eq(const Dn2CppTypeInfo* ti, const char* name)
+{
+    if (ti == nullptr || ti->name == nullptr || name == nullptr)
+        return false;
+    return dn2cpp_type_has_split_name(ti)
+        ? dn2cpp_split_name_matches(ti, name, std::strlen(name), false)
+        : std::strcmp(ti->name, name) == 0;
+}
+
+bool Dn2CppTypeRegEntry::matches_split_name(const char* name, size_t len, bool ignoreCase) const
+{
+    return dn2cpp_type_has_split_name(type) && dn2cpp_split_name_matches(type, name, len, ignoreCase);
+}
+
+bool Dn2CppTypeRegEntry::matches_split_name(const char16_t* name, size_t len, bool ignoreCase) const
+{
+    return dn2cpp_type_has_split_name(type) && dn2cpp_split_name_matches(type, name, len, ignoreCase);
+}
+
 static std::atomic<const Dn2CppTypeRegIndex*> g_type_registry_index{nullptr};
 
 static const Dn2CppTypeRegIndex* dn2cpp_type_registry_index()
@@ -1201,7 +1265,10 @@ static const Dn2CppTypeRegIndex* dn2cpp_type_registry_index()
         built->slots[i] = -1;
     for (int32_t i = 0; i < dn2cpp_type_registry_info.count; i++)
     {
-        const char* rn = dn2cpp_type_registry[i].name();
+        const auto& row = dn2cpp_type_registry[i];
+        if (row.is_split())
+            continue;
+        const char* rn = row.plain_name();
         size_t len = std::strlen(rn);
         uint32_t s = dn2cpp_reg_name_hash(rn, len) & built->mask;
         for (;;)
@@ -1212,7 +1279,7 @@ static const Dn2CppTypeRegIndex* dn2cpp_type_registry_index()
                 built->slots[s] = i;
                 break;
             }
-            const char* cn = dn2cpp_type_registry[cur].name();
+            const char* cn = dn2cpp_type_registry[cur].plain_name();
             if (std::strncmp(cn, rn, len) == 0 && cn[len] == '\0')
                 break; // duplicate name: the first entry wins, as in the old scan
             s = (s + 1) & built->mask;
@@ -1238,16 +1305,37 @@ const Dn2CppTypeInfo* dn2cpp_type_registry_find(const char* name, int32_t len)
     // suffix a longer query cannot match), and the query is NUL-free (guard
     // above), so `rn[len]` is in bounds: strncmp returning 0 over `len` bytes
     // means the entry has at least len non-NUL bytes.
-    uint32_t s = dn2cpp_reg_name_hash(name, static_cast<size_t>(len)) & idx->mask;
+    const uint32_t hash = dn2cpp_reg_name_hash(name, static_cast<size_t>(len));
+    const bool lookForSplit = static_cast<size_t>(len) >= dn2cpp_type_registry_info.shortestSplitName;
+    int32_t firstPlain = dn2cpp_type_registry_info.count;
+    uint32_t s = hash & idx->mask;
     for (;;)
     {
         int32_t cur = idx->slots[s];
         if (cur < 0)
             break;
-        const char* rn = dn2cpp_type_registry[cur].name();
+        const char* rn = dn2cpp_type_registry[cur].plain_name();
         if (std::strncmp(rn, name, len) == 0 && rn[len] == '\0')
-            return dn2cpp_type_registry[cur].type;
+        {
+            if (!lookForSplit)
+                return dn2cpp_type_registry[cur].type;
+            firstPlain = cur;
+            break;
+        }
         s = (s + 1) & idx->mask;
+    }
+    if (lookForSplit)
+    {
+        const auto* first = dn2cpp_type_registry_info.splitNames;
+        const auto* end = first + dn2cpp_type_registry_info.splitNameCount;
+        for (auto* hit = std::lower_bound(first, end, hash,
+                [](const Dn2CppSplitTypeName& entry, uint32_t key) { return entry.hash < key; });
+            hit != end && hit->hash == hash && hit->row < firstPlain; ++hit)
+            if (const auto& row = dn2cpp_type_registry[hit->row];
+                row.matches_split_name(name, static_cast<size_t>(len), false))
+                return row.type;
+        if (firstPlain < dn2cpp_type_registry_info.count)
+            return dn2cpp_type_registry[firstPlain].type;
     }
     for (const Dn2CppDynTypeReg* e = g_dyn_type_registry; e != nullptr; e = e->next)
     {
@@ -1306,7 +1394,7 @@ const Dn2CppTypeInfo* dn2cpp_compound_type(int32_t kind, int32_t convention,
     if (kind != 3)
     {
         t->type.elementType = children[0];
-        t->name = children[0]->name;
+        t->name = dn2cpp_type_internal_name(children[0]);
         t->name += kind == 1 ? '*' : '&';
     }
     t->type.name = t->name.c_str();

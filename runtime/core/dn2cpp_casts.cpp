@@ -1041,14 +1041,14 @@ const void** dn2cpp_resolve_interface(const Dn2CppTypeInfo* t, const Dn2CppTypeI
             char msg[512];
             std::snprintf(msg, sizeof msg,
                 "'%s' implements '%s', but dn2cpp cannot call that interface's members on "
-                "its runtime representation.", t->name != nullptr ? t->name : "?",
-                itf->name != nullptr ? itf->name : "?");
+                "its runtime representation.", dn2cpp_type_internal_name(t, "?"),
+                dn2cpp_type_internal_name(itf, "?"));
             dn2cpp_throw_not_supported_msg(msg);
         }
     // Fatal anyway — name the failing pair so the miss is diagnosable from the
     // crash line alone (the abort backtrace rarely survives release builds).
     std::fprintf(stderr, "dn2cpp fatal: interface dispatch: %s has no map for %s\n",
-        t != nullptr ? t->name : "(null)", itf != nullptr ? itf->name : "(null)");
+        dn2cpp_type_internal_name(t, "(null)"), dn2cpp_type_internal_name(itf, "(null)"));
     dn2cpp_fail("EntryPointNotFoundException (interface dispatch)");
 }
 
