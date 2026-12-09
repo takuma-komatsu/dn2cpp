@@ -1844,7 +1844,7 @@ internal sealed partial class MethodCompiler
             // format), or (int alignment, string format). Pop them in reverse.
             var pts = msig.ParameterTypes;
             string formatExpr = "nullptr";
-            string alignExpr = "0";
+            string? alignExpr = null;
             if (pts.Length == 3)
             {
                 formatExpr = Cast(Pop(), "Dn2CppString*"); // format (string)
@@ -1862,7 +1862,7 @@ internal sealed partial class MethodCompiler
 
             var t = methodArgs[0];
             string valStr = FormatInterpolationHole(t, val, formatExpr);
-            Emit($"dn2cpp_isb_append_aligned((Dn2CppISB*)({self.Expr}), {valStr}, {alignExpr});");
+            EmitInterpolationHoleAppend(self, valStr, alignExpr);
             return;
         }
 
