@@ -3492,8 +3492,9 @@ internal sealed partial class CppEmitter
     /// wrapper is <c>inline</c> in the header so its fast path inlines into every
     /// calling TU (avoiding an opaque cross-TU call that would also force a reload of
     /// the extern statics), while plain <c>inline</c> keeps one consistent address for
-    /// the rgctx CctorEnsureFn slot; the flag's single definition lives in the primary
-    /// Data TU.</summary>
+    /// the rgctx CctorEnsureFn slot. Only the acquire check stays in the wrapper;
+    /// the slow call arguments are materialized once per initializer in the primary
+    /// Data TU, next to its flag.</summary>
     private void EmitCctorEnsures(CppOutput o, IReadOnlyList<MethodInfo> cctors, List<MethodInfo> compiledMethods)
     {
         var compiledSet = new HashSet<MethodInfo>(compiledMethods);
@@ -3508,6 +3509,15 @@ internal sealed partial class CppEmitter
             return;
 
         o.Header.AppendLine("// ---- static-constructor first-use guards ----");
+        o.Header.AppendLine("#if defined(__has_cpp_attribute)");
+        o.Header.AppendLine("#if __has_cpp_attribute(gnu::cold)");
+        o.Header.AppendLine("#define DN2CPP_CCTOR_SLOW_COLD [[gnu::cold]]");
+        o.Header.AppendLine("#endif");
+        o.Header.AppendLine("#endif");
+        o.Header.AppendLine("#ifndef DN2CPP_CCTOR_SLOW_COLD");
+        o.Header.AppendLine("#define DN2CPP_CCTOR_SLOW_COLD");
+        o.Header.AppendLine("#endif");
+        o.Data.AppendLine("// ---- static-constructor first-use guards ----");
         foreach (var cc in targets)
         {
             if (cc == cc.DeclaringClass.InvalidStaticCctor)
@@ -3520,9 +3530,8 @@ internal sealed partial class CppEmitter
             bool compiled = compiledSet.Contains(cc);
             bool bodiless = !compiled && cc.Rva == 0;
             o.Header.AppendLine($"extern std::atomic<int8_t> {cc.CppName}__done;");
-            // Forward-declare the cctor body so the inline wrapper can name it wherever
-            // the method's own prototype lands in the header (a redundant declaration is
-            // harmless); a tree-shaken cctor has no body to declare or run.
+            // Keep the cctor body declaration for the slow helper. A tree-shaken
+            // cctor has no body to declare or run.
             if (compiled)
                 o.Header.AppendLine($"void {cc.CppName}();");
             else if (bodiless)
@@ -3535,29 +3544,20 @@ internal sealed partial class CppEmitter
             string ns = reader.GetString(definition.Namespace);
             string name = reader.GetString(definition.Name);
             string typeName = string.IsNullOrEmpty(ns) ? name : ns + "." + name;
+            o.Header.AppendLine($"DN2CPP_CCTOR_SLOW_COLD DN2CPP_NOINLINE void {cc.CppName}__ensure_slow();");
             o.Header.AppendLine(
                 $"inline void {cc.CppName}__ensure() {{ if ({cc.CppName}__done.load(std::memory_order_acquire)) return; "
-                + $"dn2cpp_cctor_run_once(&{cc.CppName}__done, {body}, {CppUtf8Literal(typeName)}); }}");
-        }
-        o.Header.AppendLine();
+                + $"{cc.CppName}__ensure_slow(); }}");
 
-        o.Data.AppendLine("// ---- static-constructor first-use guards ----");
-        foreach (var cc in targets)
-        {
-            if (cc == cc.DeclaringClass.InvalidStaticCctor)
-                continue;
             o.Data.AppendLine($"std::atomic<int8_t> {cc.CppName}__done{{0}};");
-            if (!compiledSet.Contains(cc) && cc.Rva == 0)
-            {
-                var reader = cc.DeclaringClass.Module.Reader;
-                var definition = reader.GetTypeDefinition(cc.DeclaringClass.Handle);
-                string ns = reader.GetString(definition.Namespace);
-                string name = reader.GetString(definition.Name);
-                string typeName = string.IsNullOrEmpty(ns) ? name : ns + "." + name;
+            if (bodiless)
                 o.Data.AppendLine(
                     $"[[noreturn]] void {cc.CppName}__bodiless() {{ dn2cpp_throw_platform_not_supported({CppUtf8Literal(typeName + "::.cctor has no IL body")}); }}");
-            }
+            o.Data.AppendLine($"DN2CPP_NOINLINE void {cc.CppName}__ensure_slow() "
+                + $"{{ dn2cpp_cctor_run_once(&{cc.CppName}__done, {body}, {CppUtf8Literal(typeName)}); }}");
         }
+        o.Header.AppendLine("#undef DN2CPP_CCTOR_SLOW_COLD");
+        o.Header.AppendLine();
         o.Data.AppendLine();
     }
 
