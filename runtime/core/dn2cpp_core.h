@@ -527,11 +527,13 @@ constexpr Dn2CppTypeInfo dn2cpp_ti_with_formatspec(
 // genuinely member-less one are indistinguishable, so a reflection read would
 // otherwise answer an EMPTY member list. Every member-metadata entry point tests it
 // and throws a catchable PlatformNotSupportedException naming the type and the
-// remedy, and the base-chain walkers must test it AT EVERY LEVEL — a stripped base
-// is how inherited members go missing unnoticed. Constructors are NOT stripped, so
-// GetConstructor(s) / Activator.CreateInstance must not consult this bit; nor may
-// anything outside reflection (name, base, interfaces, layout, vtable, assembly,
-// Type object, enum members and the ToString/Equals/GetHashCode/Finalize slots).
+// remedy. Only field rows a backend named remain, and they answer nothing but
+// an exact-name GetField. The base-chain walkers must test it AT EVERY LEVEL — a
+// stripped base is how inherited members go missing unnoticed. Constructors are
+// NOT stripped, so GetConstructor(s) / Activator.CreateInstance must not consult
+// this bit; nor may anything outside reflection (name, base, interfaces, layout,
+// vtable, assembly, Type object, enum members and the
+// ToString/Equals/GetHashCode/Finalize slots).
 #define DN2CPP_TF_METADATA_STRIPPED 0x2000
 // Set on an enum type-info whose CLR definition carries [FlagsAttribute]. The
 // emitter stamps it (the attribute is a custom attribute, invisible to the CLR
@@ -1007,10 +1009,11 @@ struct Dn2CppType : Dn2CppObject
 };
 
 // Reflection field metadata. One entry per declared field in a type's
-// Dn2CppTypeInfo::fields table. getter/setter are CppEmitter-generated thunks that
-// do the typed access + box/unbox; null when the field has no reflectable
-// storage (a literal/const, or an opaque declaring type), in which case
-// GetValue/SetValue raise InvalidOperationException.
+// Dn2CppTypeInfo::fields table; a DN2CPP_TF_METADATA_STRIPPED type keeps only
+// the fields declared under names a backend named. getter/setter are
+// CppEmitter-generated thunks that do the typed access + box/unbox; null when
+// the field has no reflectable storage (a literal/const, or an opaque declaring
+// type), in which case GetValue/SetValue raise InvalidOperationException.
 struct Dn2CppBindingSignature;
 
 struct Dn2CppFieldInfo

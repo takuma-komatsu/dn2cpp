@@ -233,6 +233,8 @@ internal sealed partial class Compilation
                 }
                 foreach (var cls in roots.AttributeReadClasses)
                     ReachBackendAttributeRows(cls);
+                foreach (var field in roots.NamedStaticFields)
+                    KeepNamedStaticFieldRow(field);
             }
         pending |= _pendingBackendAttributes.Count > 0;
         while (_pendingBackendAttributes.Count > 0)

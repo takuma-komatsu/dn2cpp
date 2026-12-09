@@ -744,11 +744,19 @@ internal sealed partial class Compilation
             if (namedProperty && e.Kind == REntityKind.Property)
                 NoteNamedIntrinsicProperty(e);
             if (e.Kind is REntityKind.Method or REntityKind.Field or REntityKind.Property or REntityKind.Event
-                && e.Owner is { IntrinsicCppName: null } owner && !CoreIntrinsics.IsIntrinsicType(owner.FullName)
-                && !ContainsCanonPlaceholder(owner) && !ContainsGenericVar(owner))
-                NoteForceEmit(owner);
+                && e.Owner is { } owner)
+                EmitRowOwnerInFull(owner);
         }
         return members;
+    }
+
+    /// <summary>A kept row's declaring class is emitted in full: an opaque shell carries
+    /// neither the member table nor the storage a field accessor reads.</summary>
+    private void EmitRowOwnerInFull(ClassInfo owner)
+    {
+        if (owner.IntrinsicCppName is null && !CoreIntrinsics.IsIntrinsicType(owner.FullName)
+            && !ContainsCanonPlaceholder(owner) && !ContainsGenericVar(owner))
+            NoteForceEmit(owner);
     }
 
     /// <summary>A site re-applied when its finite template alternative gains a static
@@ -1006,6 +1014,42 @@ internal sealed partial class Compilation
         if (field.IsLiteral) return;
         if (reads) NoteReflectionBoxed(field.Type);
         if (field.IsStatic) ReachCctor(field.DeclaringClass);
+    }
+
+    // Static fields a backend's runtime reads by exact name on owners no site names.
+    // Sealed before the keep-set: a later nomination could not reach the tables.
+    private readonly HashSet<FieldInfo> _namedStaticFieldRows = new();
+    private bool _namedStaticFieldRowsSealed;
+
+    /// <summary>Whether a backend named <paramref name="field"/> for an exact-name
+    /// lookup. On an owner whose member tables are trimmed, every field declared under
+    /// a named field's name keeps its row, so the rows prove an exact-name answer and
+    /// nothing else. Decodes nothing.</summary>
+    internal bool KeepsNamedStaticFieldRow(FieldInfo field)
+    {
+        if (!_namedStaticFieldRowsSealed)
+            throw new InvalidOperationException(
+                $"{field.DeclaringClass.FullName}.{field.Name}: named field rows were read before reachability finished");
+        return _namedStaticFieldRows.Contains(field);
+    }
+
+    private void KeepNamedStaticFieldRow(FieldInfo field)
+    {
+        if (_namedStaticFieldRowsSealed)
+            throw new InvalidOperationException(
+                $"{field.DeclaringClass.FullName}.{field.Name}: a backend named a field after the reflection keep-set was computed");
+        if (!field.IsStatic || field.IsLiteral || field.Handle.IsNil
+            || ContainsCanonPlaceholder(field.DeclaringClass) || ContainsGenericVar(field.DeclaringClass))
+            throw new InvalidOperationException(
+                $"{field.DeclaringClass.FullName}.{field.Name}: a backend can name only a non-literal static field of a closed owner");
+        // The value is read, so its type initializer runs and the value is boxed. The
+        // getter reads the owner's storage, which nothing else emits when the owner
+        // has no initializer.
+        if (_namedStaticFieldRows.Add(field))
+        {
+            ReachReflectedField(field, reads: true);
+            EmitRowOwnerInFull(field.DeclaringClass);
+        }
     }
 
     private static bool ContextIsCanonical(GenericContext ctx)

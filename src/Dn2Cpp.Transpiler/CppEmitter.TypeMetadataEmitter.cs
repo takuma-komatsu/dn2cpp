@@ -1302,9 +1302,9 @@ internal sealed partial class CppEmitter
             {
                 if (cls.IsEnum)
                     continue;
-                // RenderFieldTable's guard.
-                if (cls.Fields.Count > 0 && !_e.IsCanonicalWorld(cls) && _c.KeepsReflectionMetadata(cls))
-                    foreach (var f in cls.Fields)
+                // RenderFieldTable's rows.
+                if (ReflectedFieldRows(cls) is { } fieldRows)
+                    foreach (var f in fieldRows)
                     {
                         NoteReflectedType(f.Type);
                         if (HasReflectionSignatureShape(f.Type))
@@ -4019,17 +4019,42 @@ internal sealed partial class CppEmitter
             return "&" + name;
         }
 
+        /// <summary>The rows <paramref name="cls"/>'s field table carries, or null for no
+        /// table: every field while its member tables are kept, otherwise every field
+        /// declared under a name a backend named
+        /// (<see cref="Compilation.KeepsNamedStaticFieldRow"/>).</summary>
+        private IReadOnlyList<FieldInfo>? ReflectedFieldRows(ClassInfo cls)
+        {
+            if (cls.IsEnum || cls.Fields.Count == 0 || _e.IsCanonicalWorld(cls))
+                return null;
+            if (_c.KeepsReflectionMetadata(cls))
+                return cls.Fields;
+            HashSet<string>? names = null;
+            foreach (var f in cls.Fields)
+                if (_c.KeepsNamedStaticFieldRow(f))
+                    (names ??= new HashSet<string>(StringComparer.Ordinal)).Add(f.Name);
+            if (names is null)
+                return null;
+            var rows = new List<FieldInfo>();
+            foreach (var f in cls.Fields)
+                if (names.Contains(f.Name))
+                    rows.Add(f);
+            return rows;
+        }
+
         // Per-type reflection field tables: one Dn2CppFieldInfo[] per type that
         // declares fields, referenced by the type-info's fields/fieldCount below. Emitted
         // before the type-info definition so the initializer can name it. Each entry
         // carries the field's name, declaring/field type-info, and accessibility bits.
         private void RenderFieldTable(ClassInfo cls)
         {
-            // Guard mirrored by NoteReflectedMemberTypes (which pre-notes the
+            // Rows mirrored by NoteReflectedMemberTypes (which pre-notes the
             // array and enum field types this table names) — keep the two in step.
-            if (cls.IsEnum || cls.Fields.Count == 0 || _e.IsCanonicalWorld(cls)
-                || !_c.KeepsReflectionMetadata(cls))
+            if (ReflectedFieldRows(cls) is not { } fields)
                 return;
+            // A stripped owner's rows answer an exact-name lookup whose caller reads the
+            // value, so each must read it rather than refuse.
+            bool namedOnly = !_c.KeepsReflectionMetadata(cls);
             // Tokens cover every module; attribute factories also cover framework
             // types whose complete surface Low retains.
             bool opaque = _e.IsOpaque(cls);
@@ -4045,7 +4070,7 @@ internal sealed partial class CppEmitter
             catch (Exception e) when (!Compilation.IsMustEscape(e))
             { /* no decodable field metadata */ }
             var rows = new List<MetadataRow>();
-            foreach (var f in cls.Fields)
+            foreach (var f in fields)
             {
                 int attrs = MetadataFieldAttrs((int)f.Attributes);
                 var fieldSignature = HasReflectionSignatureShape(f.Type) ? _e.ReflectionFieldSignature(f) : null;
@@ -4065,6 +4090,7 @@ internal sealed partial class CppEmitter
                 (string get, string set) = ("nullptr", "nullptr");
                 string valueCheck = "nullptr";
                 long literalBits = 0;
+                bool readable = false;
                 if (f.IsLiteral)
                 {
                     if (fieldHandles.TryGetValue(f.Name, out var literalHandle))
@@ -4197,7 +4223,11 @@ internal sealed partial class CppEmitter
                         valueCheck = $"&{checkName}";
                     }
                     (get, set) = ($"&{getName}", $"&{setName}");
+                    readable = unboxed is null && uninitialized is null;
                 }
+                if (namedOnly && !f.IsLiteral && !readable)
+                    throw new InvalidOperationException(
+                        $"{cls.FullName}.{f.Name}: a backend named this field for an exact-name lookup, but the image cannot read its value");
                 (string Expr, int Count) ca = ("nullptr", 0);
                 int fldToken = 0;
                 if (fieldHandles.TryGetValue(f.Name, out var fdh))
@@ -5132,7 +5162,8 @@ internal sealed partial class CppEmitter
             // what keeps the strip HONEST: a stripped type and a genuinely member-less one
             // are indistinguishable from the tables alone (nullptr, 0), so without it
             // GetMethods() would answer an empty array instead of throwing. Constructors are
-            // kept, so the bit does not speak for GetConstructor/Activator.
+            // kept, so the bit does not speak for GetConstructor/Activator. Field rows a
+            // backend named remain and answer only an exact-name GetField.
             if (!_c.KeepsReflectionMetadata(cls))
                 flagBits.Add("DN2CPP_TF_METADATA_STRIPPED");
             if (CarriesObjectMemberRows(cls))

@@ -48,7 +48,8 @@
 # Parameterless Activator binding respects constructor visibility and declared type initializers.
 # A lookup by name selects invocable rows for intrinsic types' members, bound to their call lowering.
 # Int32.GetTypeCode uses the same value directly and through a boxed reflection result.
-# The metadata codec probe checks shared missing-body/invoker refusals through every entry.
+# The metadata codec probe checks shared missing-body/invoker refusals through every entry,
+# and that a stripped type's named field rows answer only an exact-name lookup.
 # Generic method lookups and enumeration return one definition with stable parameter identities.
 # Closed generic methods check constructor and interface constraints before reporting missing AOT code.
 # Formal parameters retain their typical declaring methods, defining assembly and allocation guards.
@@ -2739,7 +2740,8 @@ gate_assert_text "$codec_native_file" "$(printf '%s\n' 'metadata codec boundarie
     'metadata missing packed invoker' 'metadata missing packed body' \
     'metadata missing invocation diagnostics OK' 'metadata unrecorded interface guard begin' \
     'metadata unrecorded interface guard OK' 'metadata Object virtual equality guard begin' \
-    'metadata Object virtual equality guard OK')"
+    'metadata Object virtual equality guard OK' 'metadata named field rows begin' \
+    'metadata named field rows OK')"
 codec_old_file="${codec_native_file}.before-metadata-unrecorded-interface-guard-begin"
 gate_output select "$codec_native_file" "$codec_old_file" --before 'metadata unrecorded interface guard begin' --policy crlf
 gate_assert_text "$codec_old_file" "$(printf '%s\n' 'metadata codec boundaries OK' \
@@ -2755,6 +2757,15 @@ gate_assert_text "$codec_object_old_file" "$(printf '%s\n' 'metadata codec bound
     'metadata missing packed invoker' 'metadata missing packed body' \
     'metadata missing invocation diagnostics OK' 'metadata unrecorded interface guard begin' \
     'metadata unrecorded interface guard OK')"
+codec_named_old_file="${codec_native_file}.before-metadata-named-field-rows-begin"
+gate_output select "$codec_native_file" "$codec_named_old_file" --before 'metadata named field rows begin' --policy crlf
+gate_assert_text "$codec_named_old_file" "$(printf '%s\n' 'metadata codec boundaries OK' \
+    'metadata invoker refusal fields OK' 'metadata missing invocation diagnostics begin' \
+    'metadata missing native invoker' 'metadata missing native body' \
+    'metadata missing packed invoker' 'metadata missing packed body' \
+    'metadata missing invocation diagnostics OK' 'metadata unrecorded interface guard begin' \
+    'metadata unrecorded interface guard OK' 'metadata Object virtual equality guard begin' \
+    'metadata Object virtual equality guard OK')"
 
 cache_project=gates/fixtures/delegate-invocation-cache/DelegateInvocationCache.csproj
 run_bounded dotnet build "$cache_project" -c "$CONFIG" --nologo -v:q

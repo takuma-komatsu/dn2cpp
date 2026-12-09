@@ -298,7 +298,7 @@ internal sealed class DotnetModuleBackend : IEmitBackend
                 if (IsScriptBridgeMethod(method))
                     methods.Add(method);
         }
-        return new BackendAllocationRoots(methods, attributes);
+        return new BackendAllocationRoots(methods, attributes, Array.Empty<FieldInfo>());
     }
 
     // LookupScriptsInAssembly uses the explicit AssemblyHasScriptsAttribute type
