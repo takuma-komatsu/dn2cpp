@@ -1882,12 +1882,17 @@ internal sealed partial class CppEmitter
             + $"{MethodCompiler.Signature(m)}\n{{\n    dn2cpp_throw_platform_not_supported(\"{msg}\");\n}}\n";
     }
 
-    /// <summary>The one-line body a grouped method bound to a hidden-parameter
-    /// shared implementation emits under its own symbol: forward every argument
-    /// plus this instantiation's rgctx table. Keeps a per-instantiation function
+    /// <summary>The body a grouped method bound to a hidden-parameter shared
+    /// implementation emits under its own symbol: forward every argument plus
+    /// this instantiation's rgctx table. Keeps a per-instantiation function
     /// with the original signature at every indirection boundary.</summary>
     private static string RgctxForwarderBody(MethodInfo m, MethodInfo impl)
     {
+        var sb = new StringBuilder();
+        sb.AppendLine($"// {MethodCompiler.SingleLineComment(m.DeclaringClass.FullName)}::{MethodCompiler.SingleLineComment(m.Name)} -> shared body + this instantiation's rgctx table");
+        sb.AppendLine(MethodCompiler.Signature(m));
+        sb.AppendLine("{");
+
         // The shared implementation spells erased parameter/return types
         // (CnRef -> Dn2CppObject*), the forwarder keeps this instantiation's real
         // signature — every position whose spelling differs converts through the SAME
@@ -1895,6 +1900,8 @@ internal sealed partial class CppEmitter
         // a headerless position (the NFI trio) wraps into the erased slot
         // and unwraps out of it instead of riding a plain C cast, and the verdict is never
         // maintained in a second place. Every other differing spelling keeps its C cast.
+        // A statement attribute would override an already forced-inline body.
+        bool noInline = MethodCompiler.InliningOf(impl) != MethodInlining.ForceInline;
         var args = new List<string>();
         int i = 0;
         if (!m.IsStatic)
@@ -1908,29 +1915,46 @@ internal sealed partial class CppEmitter
             var realT = m.Signature.ParameterTypes[p];
             string real = CppTypes.Of(realT);
             string erased = CppTypes.Of(impl.Signature.ParameterTypes[p]);
-            args.Add(real == erased ? $"a{i}"
-                : MethodCompiler.ErasedBoundaryCast($"a{i}", real, realT, erased));
+            string arg = $"a{i}";
+            if (real != erased)
+            {
+                arg = MethodCompiler.ErasedBoundaryCast(arg, real, realT, erased);
+                // Headerless conversions can call the runtime; the attribute
+                // must cover only the shared implementation call.
+                if (noInline && (MethodCompiler.IsNfiCppType(real) || MethodCompiler.IsNfiCppType(erased)))
+                {
+                    string adapted = $"adapted{i}";
+                    sb.AppendLine($"    auto {adapted} = {arg};");
+                    arg = adapted;
+                }
+            }
+            args.Add(arg);
         }
         // A generic-method instantiation appends its own per-method table (its
         // method arguments are not derivable from the class); a class-grouped
         // method appends its class's table.
         args.Add("rgctx_" + (m.NameSuffix != "" ? m.CppName : m.DeclaringClass.CppName));
+        const string noInlineCall = "DN2CPP_NOINLINE_CALL ";
+        string attribute = noInline ? noInlineCall : "";
         string call = $"{impl.CppName}({string.Join(", ", args)})";
         if (!m.Signature.ReturnType.IsVoid)
         {
             string realRet = CppTypes.Of(m.Signature.ReturnType);
             string erasedRet = CppTypes.Of(impl.Signature.ReturnType);
             if (realRet != erasedRet)
-                // Same funnel, reverse direction: an erased Dn2CppObject* return
-                // carrying a headerless position unwraps tolerantly to the
-                // instantiation's real spelling.
+            {
+                if (noInline && (MethodCompiler.IsNfiCppType(realRet) || MethodCompiler.IsNfiCppType(erasedRet)))
+                {
+                    // Attribute the assignment, not a declaration or the conversion call.
+                    sb.AppendLine($"    {erasedRet} result;");
+                    sb.AppendLine($"    {noInlineCall}result = {call};");
+                    attribute = "";
+                    call = "result";
+                }
                 call = MethodCompiler.ErasedBoundaryCast(call, erasedRet, m.Signature.ReturnType, realRet);
+            }
         }
-        var sb = new StringBuilder();
-        sb.AppendLine($"// {MethodCompiler.SingleLineComment(m.DeclaringClass.FullName)}::{MethodCompiler.SingleLineComment(m.Name)} -> shared body + this instantiation's rgctx table");
-        sb.AppendLine(MethodCompiler.Signature(m));
-        sb.AppendLine("{");
-        sb.AppendLine(m.Signature.ReturnType.IsVoid ? $"    {call};" : $"    return {call};");
+        sb.AppendLine(m.Signature.ReturnType.IsVoid ? $"    {attribute}{call};" : $"    {attribute}return {call};");
         sb.AppendLine("}");
         return sb.ToString();
     }
@@ -2885,7 +2909,7 @@ internal sealed partial class CppEmitter
                                 continue;
                             }
                             // A grouped method bound to a hidden-parameter shared body keeps
-                            // its own symbol as a one-line forwarder appending its class's
+                            // its own symbol as a forwarder appending its instantiation's
                             // rgctx table — the per-instantiation function identity every
                             // boundary (vtable, interface table, ldftn, reflection) uses.
                             if (m.SharedImpl is { } fwdImpl)

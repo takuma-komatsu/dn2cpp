@@ -60,6 +60,19 @@
 #define DN2CPP_NOINLINE [[gnu::noinline]]
 #endif
 
+// Statement-only: keep the shared body out of individual forwarders without
+// removing it from the inliner's consideration at ordinary call sites.
+#if defined(__has_cpp_attribute)
+#if defined(__clang__) && __has_cpp_attribute(clang::noinline)
+#define DN2CPP_NOINLINE_CALL [[clang::noinline]]
+#elif defined(_MSC_VER) && __has_cpp_attribute(msvc::noinline_calls)
+#define DN2CPP_NOINLINE_CALL [[msvc::noinline_calls]]
+#endif
+#endif
+#ifndef DN2CPP_NOINLINE_CALL
+#define DN2CPP_NOINLINE_CALL
+#endif
+
 // The fallback keeps definitions in the generated header valid across translation units.
 #if defined(_MSC_VER)
 #define DN2CPP_FORCE_INLINE __forceinline
