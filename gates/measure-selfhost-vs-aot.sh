@@ -24,6 +24,7 @@
 # self-contained, single native executables — InvariantGlobalization=true on
 # Dn2Cpp.Cli.csproj already keeps NativeAOT's ICU footprint out of the picture).
 source "$(dirname "$0")/_common.sh"
+source "$PWD/gates/_ildiet.sh"
 
 OUT="${1:-artifacts/selfhost-vs-aot}"
 RUNS="${RUNS:-5}"
@@ -76,7 +77,9 @@ done
 echo "== 3/6 Emitting + native-building the self-hosted dn2cpp (selfhost-emit.sh steps 1-4) =="
 managed_out="$OUT/managed-emit"
 mkdir -p "$managed_out"
-dotnet exec "$CLI" "$CLI" "${refs[@]}" --auto-ref -o "$managed_out"
+# The native binary built in this directory resolves its ILDiet companion from
+# ildiet/ beside it, which is also the emit's default ILDiet output directory.
+dotnet exec "$CLI" "$CLI" "${refs[@]}" --auto-ref --ildiet-output "$managed_out/stripped" -o "$managed_out"
 [ -f "$managed_out/generated.cpp" ] || { echo "error: no generated.cpp produced" >&2; exit 1; }
 compile_console "$managed_out" dn2cpp
 SELFHOST_BIN="$managed_out/dn2cpp"
@@ -90,6 +93,7 @@ cp -f "$BIN/DnBrotli.dll" "$managed_out/DnBrotli.dll"
 cp -f "$BIN/DnZstd.dll"   "$managed_out/DnZstd.dll"
 cp -f "$BIN/DnZstd.NOTICES.txt" "$managed_out/DnZstd.NOTICES.txt"
 cp -f "$BIN/DnHttp.dll"   "$managed_out/DnHttp.dll"
+ildiet_stage_native "$managed_out/ildiet"
 echo "self-host native binary: $SELFHOST_BIN"
 
 echo "== 4/6 NativeAOT publish of the same Dn2Cpp.Cli project =="
@@ -121,7 +125,8 @@ time_runs() {
     for ((i = 1; i <= n; i++)); do
         rm -rf "$outdir"; mkdir -p "$outdir"
         tf="$(mktemp)"
-        { time "$@" >/dev/null; } 2>"$tf"
+        # CMD's stderr leaves through fd 3, so $tf holds only `time`'s report.
+        { time "$@" >/dev/null 2>&3; } 3>&2 2>"$tf"
         t="$(cat "$tf")"; rm -f "$tf"
         times+=("$t")
         echo "  [$label] run $i/$n: ${t}s"
