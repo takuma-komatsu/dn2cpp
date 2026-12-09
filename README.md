@@ -833,7 +833,7 @@ tree-shaken to reachable methods, with real BCL IL bodies transpiled;
 | Area | State |
 |---|---|
 | Collections & strings | Real CoreLib `List<T>`/`Dictionary<K,V>`/`HashSet<T>`/`SortedDictionary`/`SortedSet`, `StringBuilder`, interpolated strings, the main `String` API, `Comparer<T>`/`EqualityComparer<T>.Default` |
-| LINQ | Real `System.Linq.dll` transpiled as-is (SIMD paths folded to scalar) — no shim |
+| LINQ | Real `System.Linq.dll` transpiled as-is (SIMD paths folded to scalar; the size-optimized variant by default, the speed-optimized one with `--fast-linq`) — no shim |
 | JSON | Real `System.Text.Json` through the source-gen path (`[JsonSerializable]` + `JsonSerializerContext`); the generated `JsonTypeInfo<T>` and converters are real STJ IL |
 | Iterators & async | Real CoreLib state machines; cooperative scheduler with real suspension, `Task.Yield`/`WhenAll`, the `ConfiguredValueTaskAwaitable(<T>)` awaiter family, `async IAsyncEnumerable<T>` |
 | `decimal` | Intrinsic 96-bit value type — exact base-10 arithmetic (round half to even), comparisons, conversions, `ToString`, the statics (`Round`/`Truncate`/`Floor`/`Ceiling`/`Parse`, …), LINQ `Sum`/`Average`, boxed virtuals |
@@ -1228,6 +1228,39 @@ from optimizations that only change how those members are stored.
 Planned: devirtualization, unused-method elimination
 via ILLink integration, incremental transpilation (per-method differential
 C++ generation), and `#line` debug info mapping generated C++ back to C#.
+
+### LINQ variant
+
+`System.Linq` carries a size-optimized and a speed-optimized implementation of
+its operators, and `Enumerable.IsSizeOptimized` selects one. Generated
+applications run the size-optimized variant by default, NativeAOT's default:
+the speed-optimized variant instantiates dedicated iterator classes per source
+shape and element type, and an ahead-of-time image carries them as code whether
+or not they run. Pass `--fast-linq` to either CLI to run the speed-optimized
+variant, CoreCLR's default behavior, at the cost of image size:
+
+```bash
+dotnet run --project src/Dn2Cpp.Cli -- MyApp.dll --auto-ref -o out --fast-linq
+```
+
+For Godot, add the flag to
+[`dotnet/dn2cpp/extra_transpile_args`](docs/EDITOR-EXPORT-DESIGN.md#3-export-ux-in-the-fork).
+
+Enumerating a query yields the same elements in both variants. The
+size-optimized variant differs from CoreCLR in:
+
+- how often a selector or predicate runs where the speed-optimized variant
+  answers from part of the sequence: over a `List<T>`, `Select(...).Last()`
+  runs the selector once in the speed-optimized variant and for every element
+  in the size-optimized one;
+- `Contains` over an operator wrapping a collection (`Append`, `Prepend`,
+  `Concat`, `Reverse`, `OrderBy`, `Order`, `Distinct`, `DefaultIfEmpty`,
+  `Union`), which compares with the default comparer instead of asking the
+  wrapped collection's own `Contains`, so a `HashSet<T>` built with a custom
+  comparer answers differently;
+- the concrete iterator types;
+- speed: queries over arrays and `List<T>` lose their dedicated fast paths, so
+  `Where(...).ToList()` or `Select(...).ToArray()` is several times slower.
 
 ### MSVC floating-point mode
 

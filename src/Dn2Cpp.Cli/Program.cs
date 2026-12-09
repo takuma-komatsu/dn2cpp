@@ -50,6 +50,7 @@ var linkFeatures = new List<string>();
 bool trimGodotClasses = false;
 var godotClassRoots = new List<string>();
 bool shadowStack = false;
+bool fastLinq = false;
 FloatingPointMode floatingPointMode = FloatingPointMode.Strict;
 int maxDegreeOfParallelism = 0;
 string? isaSurfaceDump = null;
@@ -478,6 +479,13 @@ for (int i = 0; i < args.Length; i++)
         // the C++ a successful transpile emits.
         shadowStack = true;
     }
+    else if (args[i] == "--fast-linq")
+    {
+        // System.Linq's speed-optimized variant instead of the default
+        // size-optimized one. A flag, never an environment variable: it changes
+        // the C++ a successful transpile emits.
+        fastLinq = true;
+    }
     else if (args[i] == "--dump-isa-surface" && i + 1 < args.Length)
     {
         // Diagnostic: write the platform-ISA contract surface (families, tokens, helper
@@ -599,7 +607,7 @@ if (generateBindings)
 
 if (string.IsNullOrEmpty(input))
 {
-    Console.Error.WriteLine("Usage: dn2cpp <assembly.dll> [-o <output-dir>] [-r <ref.dll>] [--no-default-ref <DnZlib|DnBrotli|DnZstd|DnHttp>] [--direct-pinvoke <module[!entrypoint]|*>] [--auto-ref] [--stripping-level <high|medium|low>] [--no-ildiet] [--ildiet-output <dir>] [--ildiet-skip-assembly <name>] [--ildiet-arg <argument>] [--link-xml <file>] [--project-root <dir>] [--link-feature <com|sre|remoting>] [--jobs <n>] [--fp-mode <strict|precise>] [--no-shared-generics] [--obfuscate] [--shadow-stack] [--no-metadata-compression] [--reflection-metadata <type>=native|packed] [--reflection-trim-level <none|conservative|aggressive>] [--reflection-root <Type.Full.Name>] [--no-manifest-resources <Assembly>] [--manifest-resource-root <manifest.name>] [--trim-godot-classes] [--godot-class-root <Godot.Full.Name>] [--max-heap-mb <n>] [--verbose] [--dump-isa-surface <file>] [--gdextension [--godot-api <extension_api.json>]] [--dotnet-module] [--hotupdate-base] [--emit-patch <patch.dll> --base-abi <base-abi.json> [--patch-version <n>] [--patch-stackcode]] [--generate-bindings <extension_api.json>] [--check-wasm-imports <side.wasm> <main.wasm> [<main.js>] [--peer-module <peer.wasm>]...] [--set-wasm-initial-memory <main.wasm> <MiB>] [--print-runtime-dir]");
+    Console.Error.WriteLine("Usage: dn2cpp <assembly.dll> [-o <output-dir>] [-r <ref.dll>] [--no-default-ref <DnZlib|DnBrotli|DnZstd|DnHttp>] [--direct-pinvoke <module[!entrypoint]|*>] [--auto-ref] [--stripping-level <high|medium|low>] [--no-ildiet] [--ildiet-output <dir>] [--ildiet-skip-assembly <name>] [--ildiet-arg <argument>] [--link-xml <file>] [--project-root <dir>] [--link-feature <com|sre|remoting>] [--jobs <n>] [--fp-mode <strict|precise>] [--no-shared-generics] [--obfuscate] [--shadow-stack] [--fast-linq] [--no-metadata-compression] [--reflection-metadata <type>=native|packed] [--reflection-trim-level <none|conservative|aggressive>] [--reflection-root <Type.Full.Name>] [--no-manifest-resources <Assembly>] [--manifest-resource-root <manifest.name>] [--trim-godot-classes] [--godot-class-root <Godot.Full.Name>] [--max-heap-mb <n>] [--verbose] [--dump-isa-surface <file>] [--gdextension [--godot-api <extension_api.json>]] [--dotnet-module] [--hotupdate-base] [--emit-patch <patch.dll> --base-abi <base-abi.json> [--patch-version <n>] [--patch-stackcode]] [--generate-bindings <extension_api.json>] [--check-wasm-imports <side.wasm> <main.wasm> [<main.js>] [--peer-module <peer.wasm>]...] [--set-wasm-initial-memory <main.wasm> <MiB>] [--print-runtime-dir]");
     return 1;
 }
 
@@ -702,6 +710,7 @@ return TranspileDriver.Run(new TranspileOptions
     ProjectRoots = projectRoots,
     LinkFeatures = linkFeatures,
     ShadowStack = shadowStack,
+    FastLinq = fastLinq,
     FloatingPointMode = floatingPointMode,
     IsaSurfaceDump = isaSurfaceDump,
 });

@@ -39,6 +39,7 @@
 #   7. Both frontends accept `--jobs 1` and `--jobs 2`.
 #   8. Both frontends reject a missing, zero, negative, or non-numeric jobs value.
 #   9. Both frontends accept the global metadata compression opt-out.
+#  10. Both frontends accept `--fast-linq`.
 source "$(dirname "$0")/_common.sh"
 
 PROJECT=HelloWorld
@@ -199,7 +200,7 @@ assert_rejected "no-default-ref unknown" "DnBogus" full "$APP" -r "$CORELIB" -o 
 
 echo "== 7/10 full CLI accepts explicit sequential and parallel worker counts =="
 echo "OK: --jobs 1 accepted by the baseline run"
-assert_accepted "full jobs 2 and precise FP" full "$APP" -r "$CORELIB" -o "$OUT" --jobs 2 --fp-mode precise
+assert_accepted "full jobs 2, fast LINQ and precise FP" full "$APP" -r "$CORELIB" -o "$OUT" --jobs 2 --fast-linq --fp-mode precise
 gate_output compare "$OUT/generated-fp-mode.txt" "$OUT/fp-precise.expected"
 precise_surface=$(_gate_surface_lines "$OUT")
 
@@ -210,7 +211,7 @@ assert_accepted "console jobs 1, metadata opt-out and precise FP" console "$APP"
 assert_native_metadata console
 assert_ildiet_budget
 gate_output compare "$OUT/generated-fp-mode.txt" "$OUT/fp-precise.expected"
-assert_accepted "console jobs 2 and strict FP" console "$APP" -r "$CORELIB" -o "$OUT" --jobs 2 --fp-mode strict
+assert_accepted "console jobs 2, fast LINQ and strict FP" console "$APP" -r "$CORELIB" -o "$OUT" --jobs 2 --fast-linq --fp-mode strict
 gate_output compare "$OUT/generated-fp-mode.txt" "$OUT/fp-strict.expected"
 [ "$precise_surface" != "$(_gate_surface_lines "$OUT")" ] \
     || { echo 'FAIL: floating-point mode is absent from the gate-cache surface' >&2; exit 1; }
@@ -327,5 +328,5 @@ gate_output witness "$OUT/isa-no-corelib.tsv" $'corelib\t'
 [ ! -e "$cold" ] || { echo "FAIL: ISA report created $cold" >&2; exit 1; }
 
 gate_cache_commit
-echo "PASS: both CLIs accept worker counts, metadata and floating-point options; invalid arguments remain hard errors"
+echo "PASS: both CLIs accept worker counts, metadata, LINQ and floating-point options; invalid arguments remain hard errors"
 echo "PASS: ILDiet arguments preserve literal values, protocol paths and disabled preprocessing"

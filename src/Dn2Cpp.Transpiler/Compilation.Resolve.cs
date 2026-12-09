@@ -2930,6 +2930,28 @@ internal sealed partial class Compilation
         && owner.Module.FeatureGuardGetters.TryGetValue((owner.Handle, name), out var getter)
             ? owner.Module.FeatureGuardValue(getter) : null;
 
+    private readonly bool _fastLinq;
+
+    /// <summary>The <see cref="CoreIntrinsics.ConstFoldedGetter"/> constant as this
+    /// compilation folds it. The table alone decides which getters fold, so the cut
+    /// rows stay pure; every reader of the folded value asks here, so the call-site
+    /// constant and the <see cref="BranchLiveness"/> verdict cannot disagree.
+    ///
+    /// Enumerable.IsSizeOptimized selects System.Linq's size- or speed-optimized
+    /// variant from an AppContext switch a transpiled binary leaves unset, so the
+    /// unfolded getter keeps both variants reachable. The table's true is NativeAOT's
+    /// default (UseSizeOptimizedLinq); <c>--fast-linq</c> folds false, CoreCLR's
+    /// default behavior. README's "LINQ variant" lists where the two differ.</summary>
+    internal bool? ConstFoldedGetter(string declType, string name) =>
+        _fastLinq && name == "get_IsSizeOptimized" && declType == "System.Linq.Enumerable"
+            ? false
+            : CoreIntrinsics.ConstFoldedGetter(declType, name);
+
+    /// <summary><see cref="CoreIntrinsics.ConstFoldedGetterValue"/> with this
+    /// compilation's constant.</summary>
+    internal bool? ConstFoldedGetterValue(MethodInfo method) =>
+        ConstFoldedGetter(method.DeclaringClass.FullName, method.Name) ?? method.FeatureGuardValue;
+
     /// <summary>The folded compile-time constant for a call token targeting a
     /// const-folded getter (see <see cref="CoreIntrinsics.ConstFoldedGetter"/>),
     /// or null for any other call. Works on raw metadata only — it must
@@ -2951,7 +2973,7 @@ internal sealed partial class Compilation
                 string name = module.Reader.GetString(module.Reader.GetMethodDefinition(h).Name);
                 if (CoreIntrinsics.IsConstFoldedGetterName(name)
                     && MethodDefParentTypeName(module, h) is { } declType
-                    && CoreIntrinsics.ConstFoldedGetter(declType, name) is { } folded)
+                    && ConstFoldedGetter(declType, name) is { } folded)
                     return folded;
                 if (module.FeatureGuardValue(h) is { } guard)
                     return guard;
@@ -2969,7 +2991,7 @@ internal sealed partial class Compilation
                 string name = module.Reader.GetString(reference.Name);
                 if (CoreIntrinsics.IsConstFoldedGetterName(name)
                     && MemberRefParentTypeName(module, h) is { } declType
-                    && CoreIntrinsics.ConstFoldedGetter(declType, name) is { } folded)
+                    && ConstFoldedGetter(declType, name) is { } folded)
                     return folded;
                 if (FeatureGuardReferenceValue(module, reference, name) is { } guard)
                     return guard;

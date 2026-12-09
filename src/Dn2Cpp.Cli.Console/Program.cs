@@ -27,6 +27,7 @@ var linkXmlFiles = new List<string>();
 bool sharedGenerics = true;
 bool obfuscate = false;
 bool shadowStack = false;
+bool fastLinq = false;
 FloatingPointMode floatingPointMode = FloatingPointMode.Strict;
 ReflectionTrimLevel? reflectionTrimLevel = null;
 bool compressMetadata = true;
@@ -221,6 +222,13 @@ for (int i = 0; i < args.Length; i++)
         // changes the emitted C++ (self-host fixpoint discipline).
         shadowStack = true;
     }
+    else if (args[i] == "--fast-linq")
+    {
+        // System.Linq's speed-optimized variant instead of the default
+        // size-optimized one. A flag, never an environment variable: it changes
+        // the emitted C++ (self-host fixpoint discipline).
+        fastLinq = true;
+    }
     else if (args[i].StartsWith('-'))
     {
         Console.Error.WriteLine($"error: unrecognized option '{args[i]}'");
@@ -239,7 +247,7 @@ for (int i = 0; i < args.Length; i++)
 
 if (string.IsNullOrEmpty(input))
 {
-    Console.Error.WriteLine("Usage: dn2cpp-console <assembly.dll> [-o <output-dir>] [-r <ref.dll>] [--no-default-ref <DnZlib|DnBrotli|DnZstd|DnHttp>] [--auto-ref] [--stripping-level <high|medium|low>] [--no-ildiet] [--ildiet-output <dir>] [--ildiet-skip-assembly <name>] [--ildiet-arg <argument>] [--link-xml <file>] [--project-root <dir>] [--link-feature <com|sre|remoting>] [--jobs <n>] [--fp-mode <strict|precise>] [--no-shared-generics] [--obfuscate] [--shadow-stack] [--reflection-trim-level <none|conservative|aggressive>] [--reflection-root <Type.Full.Name>] [--no-metadata-compression] [--reflection-metadata <type>=native|packed] [--measure] [--verbose]");
+    Console.Error.WriteLine("Usage: dn2cpp-console <assembly.dll> [-o <output-dir>] [-r <ref.dll>] [--no-default-ref <DnZlib|DnBrotli|DnZstd|DnHttp>] [--auto-ref] [--stripping-level <high|medium|low>] [--no-ildiet] [--ildiet-output <dir>] [--ildiet-skip-assembly <name>] [--ildiet-arg <argument>] [--link-xml <file>] [--project-root <dir>] [--link-feature <com|sre|remoting>] [--jobs <n>] [--fp-mode <strict|precise>] [--no-shared-generics] [--obfuscate] [--shadow-stack] [--fast-linq] [--reflection-trim-level <none|conservative|aggressive>] [--reflection-root <Type.Full.Name>] [--no-metadata-compression] [--reflection-metadata <type>=native|packed] [--measure] [--verbose]");
     return 1;
 }
 
@@ -256,6 +264,7 @@ return TranspileDriver.RunConsole(new TranspileOptions
     SharedGenerics = sharedGenerics,
     Obfuscate = obfuscate,
     ShadowStack = shadowStack,
+    FastLinq = fastLinq,
     FloatingPointMode = floatingPointMode,
     UseILDiet = useILDiet,
     StrippingLevel = strippingLevel,
