@@ -6,6 +6,11 @@ namespace Dn2Cpp;
 
 internal sealed partial class MethodCompiler
 {
+    private void EmitInterpolationHoleAppend(StackEntry self, string value, string? alignment = null) =>
+        Emit(alignment is null
+            ? $"dn2cpp_isb_append_literal((Dn2CppISB*)({self.Expr}), {value});"
+            : $"dn2cpp_isb_append_aligned((Dn2CppISB*)({self.Expr}), {value}, {alignment});");
+
     private bool TryEmitInterpStringIntrinsic(string declType, string name, MethodSignature<TypeDesc> sig)
     {
         switch (declType, name)
@@ -70,7 +75,7 @@ internal sealed partial class MethodCompiler
             {
                 var s = Pop();
                 var self = Pop();
-                Emit($"dn2cpp_isb_append_aligned((Dn2CppISB*)({self.Expr}), {Cast(s, "Dn2CppString*")}, 0);");
+                EmitInterpolationHoleAppend(self, Cast(s, "Dn2CppString*"));
                 return true;
             }
             // AppendFormatted(string, int alignment, string format) — honor the
@@ -79,7 +84,7 @@ internal sealed partial class MethodCompiler
             case ("System.Runtime.CompilerServices.DefaultInterpolatedStringHandler", "AppendFormatted")
                 when sig.ParameterTypes.Length >= 2 && sig.ParameterTypes[0].IsString:
             {
-                string alignExpr = "0";
+                string? alignExpr = null;
                 for (int i = sig.ParameterTypes.Length - 1; i >= 1; i--)
                 {
                     var arg = Pop();
@@ -88,7 +93,7 @@ internal sealed partial class MethodCompiler
                 }
                 var s = Pop();
                 var self = Pop();
-                Emit($"dn2cpp_isb_append_aligned((Dn2CppISB*)({self.Expr}), {Cast(s, "Dn2CppString*")}, {alignExpr});");
+                EmitInterpolationHoleAppend(self, Cast(s, "Dn2CppString*"), alignExpr);
                 return true;
             }
             // AppendFormatted(ReadOnlySpan<char>) and its (value, alignment, format)
@@ -96,15 +101,12 @@ internal sealed partial class MethodCompiler
             // like real .NET, which ignores `format` for both) only the alignment is
             // honored.
             //
-            // The span is materialized into a string and handed to the same
-            // dn2cpp_isb_append_aligned the string overloads use, rather than getting an
-            // append-span helper of its own: a second helper would mean a second copy of
-            // the padding rule, and the two must agree — `$"{s,10}"` and
-            // `$"{s.AsSpan(),10}"` are the same output in real .NET.
+            // Materialize the span before appending it so the string and span
+            // overloads share one padding rule.
             case ("System.Runtime.CompilerServices.DefaultInterpolatedStringHandler", "AppendFormatted")
                 when sig.ParameterTypes is [{ } sp0, ..] && IsCharSpan(sp0):
             {
-                string alignExpr = "0";
+                string? alignExpr = null;
                 for (int i = sig.ParameterTypes.Length - 1; i >= 1; i--)
                 {
                     var arg = Pop();
@@ -114,9 +116,8 @@ internal sealed partial class MethodCompiler
                 string spanCt = CppTypes.Of(sig.ParameterTypes[0]);
                 string sp = SpanPtr(Pop(), spanCt);
                 var self = Pop();
-                Emit($"dn2cpp_isb_append_aligned((Dn2CppISB*)({self.Expr}), "
-                    + $"dn2cpp_string_from_chars((const char16_t*){sp}->f__reference, {sp}->f__length), "
-                    + $"{alignExpr});");
+                string value = $"dn2cpp_string_from_chars((const char16_t*){sp}->f__reference, {sp}->f__length)";
+                EmitInterpolationHoleAppend(self, value, alignExpr);
                 return true;
             }
             // AppendFormatted(object, int alignment, string format) — the boxed hole.
@@ -128,7 +129,7 @@ internal sealed partial class MethodCompiler
                 when sig.ParameterTypes is [{ Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Object }, ..]:
             {
                 string formatExpr = "nullptr";
-                string alignExpr = "0";
+                string? alignExpr = null;
                 for (int i = sig.ParameterTypes.Length - 1; i >= 1; i--)
                 {
                     var arg = Pop();
@@ -140,7 +141,7 @@ internal sealed partial class MethodCompiler
                 var val = Pop();
                 var self = Pop();
                 string valStr = FormatInterpolationHole(sig.ParameterTypes[0], val, formatExpr);
-                Emit($"dn2cpp_isb_append_aligned((Dn2CppISB*)({self.Expr}), {valStr}, {alignExpr});");
+                EmitInterpolationHoleAppend(self, valStr, alignExpr);
                 return true;
             }
             case ("System.Runtime.CompilerServices.DefaultInterpolatedStringHandler", "ToStringAndClear"):

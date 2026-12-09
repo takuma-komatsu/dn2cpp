@@ -8652,7 +8652,7 @@ struct Dn2CppISB
 // Create a new builder. The literalLength/formattedCount args hint the initial
 // capacity but are not binding (the buffer grows as needed).
 Dn2CppISB dn2cpp_isb_new(int32_t literalLength, int32_t formattedCount);
-// Append a string literal (the fixed text between holes — never aligned).
+// Append a string as-is, whether it is a literal or an unaligned hole.
 void dn2cpp_isb_append_literal(Dn2CppISB* h, Dn2CppString* s);
 // Append an already-formatted hole value, padded to a minimum width: when
 // `alignment` > 0 the value is right-aligned (leading spaces), when < 0 it is
