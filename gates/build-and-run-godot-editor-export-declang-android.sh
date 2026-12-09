@@ -6,7 +6,6 @@ if [ "$DN2CPP_OS" != macos ] && [ "$DN2CPP_OS" != linux ] && [ "$DN2CPP_OS" != w
 fi
 source "gates/_declang.sh"
 ensure_declang_android_compiler
-ensure_declang_android_ndk
 export DN2CPP_EDITOR_EXPORT_ANDROID_OUT=gates/out-godot-editor-export-declang-android
 # Keep this lock-owning shell alive while the themed gate runs; its exit hook
 # releases the standalone lock, and the child validates the inherited owner.

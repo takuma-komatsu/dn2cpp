@@ -9,12 +9,6 @@ brew install cmake ninja openssl@3
 premerge_add_path "$(brew --prefix openssl@3)/bin"
 export CC="$(xcrun --find clang)" CXX="$(xcrun --find clang++)"
 premerge_export CC CXX
-# The r26d NDK includes Intel host tools on Apple Silicon.
-if ! arch -x86_64 /usr/bin/true; then
-    sudo softwareupdate --install-rosetta --agree-to-license
-fi
-arch -x86_64 /usr/bin/true
-
 xcodebuild -version
 xcrun --sdk iphonesimulator --show-sdk-path
 xcrun simctl list devices available --json > "$DN2CPP_PREMERGE_LOGROOT/simulators.json"

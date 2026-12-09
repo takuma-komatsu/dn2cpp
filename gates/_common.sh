@@ -46,6 +46,7 @@ first_line() { local _l="${1%%$'\n'*}"; printf '%s' "${_l%$'\r'}"; }
 DN2CPP_GATE_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[1]}")" && pwd -P)/$(basename "${BASH_SOURCE[1]}")"
 # This dependency belongs to the helper even when its caller is outside gates/.
 source "$(dirname "${BASH_SOURCE[0]}")/_python.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/_android-toolchain.sh"
 # Physical paths (`pwd -P` / `cd -P`) throughout: a stale logical $PWD would
 # propagate a since-moved repo path into every build directory.
 cd -P "$(dirname "${BASH_SOURCE[1]}")/.."
@@ -1311,7 +1312,7 @@ _cmake_app_builddir() {
 # _android_toolchain_args — echo CMake cache entries (one per line) retargeting
 # a configure at Android via the NDK toolchain file (ANDROID_NDK_ROOT required).
 ANDROID_ABI=${ANDROID_ABI:-arm64-v8a}
-ANDROID_PLATFORM=${ANDROID_PLATFORM:-android-24}
+ANDROID_PLATFORM=${ANDROID_PLATFORM:-android-$DN2CPP_ANDROID_MIN_API}
 _android_toolchain_args() {
     printf -- '-DCMAKE_TOOLCHAIN_FILE=%s/build/cmake/android.toolchain.cmake\n' "$ANDROID_NDK_ROOT"
     printf -- '-DANDROID_ABI=%s\n' "$ANDROID_ABI"
@@ -1358,10 +1359,15 @@ _ios_sdk_identity() {
 # _cmake_stamp_extra — the toolchain identity for the active build axis. WASM
 # uses the gate cache's emsdk term, distinguishing bundle-vs-pinned and a tree
 # re-unpacked at one path. iOS uses the SDK path and version selected by Xcode;
-# both matter because an SDK can be replaced in place.
+# both matter because an SDK can be replaced in place. Android includes the
+# NDK revision record, so an unchanged SDK path cannot hide a toolchain switch.
 _cmake_stamp_extra() {
     if [ -n "${WASM:-}" ]; then
         printf 'emsdk %s\n' "${_GATE_EMSDK_CTX:-}"
+        return 0
+    fi
+    if [ -n "${ANDROID:-}" ]; then
+        printf 'ndk %s\n' "$(file_text "$ANDROID_NDK_ROOT/source.properties")"
         return 0
     fi
 
@@ -1961,61 +1967,75 @@ android_sdk_root() {
     return 1
 }
 
-# Share the NDK path with shell, CMake and native Python on Windows.
+# Return 1 for a missing SDK installation, 2 for an invalid explicit override.
+# Share the selected path with Bash, CMake and native Python on Windows.
 android_select_ndk() {
-    local selected="${ANDROID_NDK_ROOT:-${ANDROID_NDK_HOME:-}}" sdk candidate
-    if [ -z "$selected" ]; then
-        if sdk="$(android_sdk_root)"; then
-            for candidate in "$sdk"/ndk/*; do
-                [ ! -f "$candidate/build/cmake/android.toolchain.cmake" ] || selected="$candidate"
-            done
-        fi
-        if [ -z "$selected" ] && [ -f "$PWD/artifacts/declang-ndk/android-ndk-r26d/build/cmake/android.toolchain.cmake" ]; then
-            selected="$PWD/artifacts/declang-ndk/android-ndk-r26d"
-        fi
+    local candidate="${ANDROID_NDK_ROOT:-${ANDROID_NDK_HOME:-}}" selected sdk="${1:-}" override=""
+    if [ -n "${ANDROID_NDK_ROOT:-}" ]; then
+        override=ANDROID_NDK_ROOT
+    elif [ -n "${ANDROID_NDK_HOME:-}" ]; then
+        override=ANDROID_NDK_HOME
+    else
+        [ -n "$sdk" ] || sdk="$(android_sdk_root)" || return 1
+        candidate="$sdk/ndk/$DN2CPP_ANDROID_NDK_VERSION"
     fi
-    [ -n "$selected" ] || return 0
-    if [ "$DN2CPP_OS" = windows ]; then selected="$(cygpath -am "$selected")"; fi
-    export ANDROID_NDK_ROOT="$selected"
-}
-
-# android_ensure_java — prepend a real JDK to PATH when the `java` already there
-# is not one, and report whether the result works. Call as a STATEMENT (or an
-# `if` condition), never in a command substitution: a subshell's PATH edit is
-# discarded. Probing means RUNNING the candidate — macOS ships a /usr/bin/java
-# stub that exists and is executable but cannot run. Candidate homes come from
-# android_jdk_candidates. The editor's own export/android/java_sdk_path is a
-# separate question — android_editor_java_sdk's.
-android_ensure_java() {
-    java -version >/dev/null 2>&1 && return 0
-    local d
-    while IFS= read -r d; do
-        if "$d/bin/java$EXE_EXT" -version >/dev/null 2>&1; then
-            PATH="$d/bin:$PATH"
-            return 0
-        fi
-    done < <(android_jdk_candidates)
+    # CMake resolves paths from its build directory. Keep the logical SDK path
+    # used by Godot so an SDK with symlinks still matches the prebuilt key.
+    if [ "$DN2CPP_OS" = windows ]; then
+        selected="$(cygpath -am -- "$candidate")" || selected=""
+    else
+        selected="$(CDPATH= cd -L -- "$candidate" 2>/dev/null && pwd -L)" || selected=""
+    fi
+    if [ -n "$selected" ] && android_ndk_matches "$selected"; then
+        export ANDROID_NDK_ROOT="$selected"
+        return 0
+    fi
+    if [ -n "$override" ]; then
+        printf 'error: %s (%s) must point to Android NDK %s\n' "$override" "$candidate" "$DN2CPP_ANDROID_NDK_VERSION" >&2
+        return 2
+    fi
     return 1
 }
 
-# android_jdk_candidates — print the JDK HOMES (not their bin/) this host is
-# likely to have, one per line, most-specific first. MSYS-flavored paths.
-# Shared with setup-android-export.sh, which wants the HOME itself (Godot's
-# export/android/java_sdk_path appends bin/java) — two lists would drift, and
-# the setup aid would then provision nothing on a host the gates call equipped.
+android_require_ndk() {
+    local rc=0
+    android_select_ndk "$@" || rc=$?
+    if [ "$rc" -eq 1 ]; then
+        gate_skip "install Android NDK $DN2CPP_ANDROID_NDK_VERSION in the Android SDK or set ANDROID_NDK_ROOT"
+    fi
+    return "$rc"
+}
+
+android_jdk_matches() {
+    local bin="$1/bin" version
+    [ -x "$bin/javac$EXE_EXT" ] && [ -x "$bin/keytool$EXE_EXT" ] || return 1
+    version="$(LC_ALL=C "$bin/java$EXE_EXT" -version 2>&1)" || return 1
+    LC_ALL=C grep -Eq '^(openjdk|java) version "'"$DN2CPP_ANDROID_JAVA_MAJOR"'([."])' <<< "$version"
+}
+
+# Candidate JDK homes for the setup aid. The gate reads the editor's actual
+# choice; a JDK on PATH cannot substitute for a missing editor setting.
 android_jdk_candidates() {
+    if [ -n "${JAVA_HOME:-}" ]; then
+        if [ "$DN2CPP_OS" = windows ]; then cygpath -u "$JAVA_HOME"; else printf '%s\n' "$JAVA_HOME"; fi
+    fi
     case "$DN2CPP_OS" in
         macos)
-            printf '%s\n' "$HOME/Applications/Android Studio.app/Contents/jbr/Contents/Home" \
+            /usr/libexec/java_home -v "$DN2CPP_ANDROID_JAVA_MAJOR" 2>/dev/null || true
+            printf '%s\n' "/opt/homebrew/opt/openjdk@$DN2CPP_ANDROID_JAVA_MAJOR/libexec/openjdk.jdk/Contents/Home" \
+                          "/usr/local/opt/openjdk@$DN2CPP_ANDROID_JAVA_MAJOR/libexec/openjdk.jdk/Contents/Home" \
+                          "$HOME/Applications/Android Studio.app/Contents/jbr/Contents/Home" \
                           "/Applications/Android Studio.app/Contents/jbr/Contents/Home"
             ;;
         windows)
+            if [ -n "${JAVA_HOME_17_X64:-}" ]; then cygpath -u "$JAVA_HOME_17_X64"; fi
             printf '%s\n' "$(cygpath -u "${LOCALAPPDATA:-$HOME/AppData/Local}")/Programs/Android Studio/jbr"
             [ -n "${PROGRAMFILES:-}" ] \
                 && printf '%s\n' "$(cygpath -u "$PROGRAMFILES")/Android/Android Studio/jbr"
             ;;
         *)
-            printf '%s\n' "/opt/android-studio/jbr" "$HOME/android-studio/jbr"
+            printf '%s\n' /usr/lib/jvm/java-"$DN2CPP_ANDROID_JAVA_MAJOR"-openjdk-* \
+                          "/opt/android-studio/jbr" "$HOME/android-studio/jbr"
             ;;
     esac
     return 0
@@ -2036,34 +2056,63 @@ godot_editor_settings_file() {
     return 0
 }
 
-# android_editor_java_sdk [GODOT_BIN] — echo the JDK the editor's
-# `export/android/java_sdk_path` names, if that JDK works; status 1 and no output
-# otherwise. The echo is a NATIVE path — `cygpath -u` it before a shell file test.
-#
-# A SEPARATE question from android_ensure_java's: Godot's Android exporter never
-# consults PATH. EditorExportPlatformAndroid::can_export reads this setting and
-# refuses the whole preset when it is empty — before any dn2cpp code runs — so a
-# box whose PATH java IS the JBR still fails the export. Provision it with
-# gates/setup-android-export.sh.
+# The editor, not PATH or the SDK environment, selects the signer and JDK.
+android_editor_setting() {
+    local key="$1" settings
+    shift
+    settings="$(godot_editor_settings_file "$@")" || return 1
+    [ -f "$settings" ] || return 1
+    LC_ALL=C sed -n "s|^export/android/$key[[:space:]]*=[[:space:]]*\"\\(.*\\)\"[[:space:]]*$|\\1|p" "$settings" | tail -1
+}
+
 android_editor_java_sdk() {
-    local es val probe
-    es="$(godot_editor_settings_file "$@")" || return 1
-    [ -f "$es" ] || return 1
-    # Last assignment wins, matching the tres reader.
-    val="$(LC_ALL=C sed -n 's|^export/android/java_sdk_path[[:space:]]*=[[:space:]]*"\(.*\)"[[:space:]]*$|\1|p' "$es" | tail -1)"
-    [ -n "$val" ] || return 1
-    probe="$val"
-    if [ "$DN2CPP_OS" = windows ]; then probe="$(cygpath -u "$val")"; fi
-    # Run it, do not merely stat it: Godot itself only tests that bin/java
-    # EXISTS, so a stub passes can_export and breaks the signing step instead.
-    "$probe/bin/java$EXE_EXT" -version >/dev/null 2>&1 || return 1
-    printf '%s\n' "$val"
+    local jdk probe
+    jdk="$(android_editor_setting java_sdk_path "$@")" || return 1
+    [ -n "$jdk" ] || return 1
+    probe="$jdk"
+    if [ "$DN2CPP_OS" = windows ]; then probe="$(cygpath -u "$probe")"; fi
+    android_jdk_matches "$probe" || return 1
+    printf '%s\n' "$jdk"
+}
+
+android_editor_sdk_root() {
+    local sdk
+    sdk="$(android_editor_setting android_sdk_path "$@")" || return 1
+    [ -n "$sdk" ] || return 1
+    if [ "$DN2CPP_OS" = windows ]; then sdk="$(cygpath -u "$sdk")"; fi
+    [ -d "$sdk" ] || return 1
+    printf '%s\n' "$sdk"
+}
+
+# On macOS Godot otherwise imports the user's shell environment and can
+# overwrite the Android values pinned by a headless gate.
+android_preserve_godot_environment() {
+    if [ "$DN2CPP_OS" = macos ]; then export TERM="${TERM:-dumb}"; fi
+}
+
+android_apk_sdk_matches() {
+    local sdk="$1" signer=apksigner expected candidate
+    [ "$DN2CPP_OS" != windows ] || signer+=.bat
+    expected="$sdk/build-tools/$DN2CPP_ANDROID_BUILD_TOOLS_VERSION/$signer"
+    [ -n "$sdk" ] && [ -f "$sdk/platforms/android-$DN2CPP_ANDROID_SDK_API/android.jar" ] && [ -f "$expected" ] || return 1
+    # Godot's direct APK export can choose a different signer by directory
+    # order. Verify with a dedicated SDK where only the pinned signer exists.
+    for candidate in "$sdk"/build-tools/*/"$signer"; do
+        [ ! -f "$candidate" ] || [ "$candidate" = "$expected" ] || return 1
+    done
     return 0
 }
 
+android_apk_signer_runs() {
+    local sdk="$1" jdk="$2"
+    [ -n "$jdk" ] || return 1
+    if [ "$DN2CPP_OS" = windows ]; then jdk="$(cygpath -u "$jdk")"; fi
+    "$jdk/bin/java$EXE_EXT" -jar "$(native_path "$sdk/build-tools/$DN2CPP_ANDROID_BUILD_TOOLS_VERSION/lib/apksigner.jar")" --version >/dev/null 2>&1
+}
+
 # android_ensure_adb — prepend the SDK's platform-tools to PATH when `adb` is not
-# already there, so the bare `adb` call sites keep working. Same
-# statement-not-substitution rule as android_ensure_java. The SDK installs adb
+# already there, so the bare `adb` call sites keep working. Call as a
+# statement to retain the PATH change. The SDK installs adb
 # but nothing puts it on PATH, so a `command -v adb` test alone answers "no
 # device lane" on a fully provisioned box.
 android_ensure_adb() {
