@@ -55,7 +55,7 @@ namespace TypeRegistryMouthsSubset
         }
 
         // A native-only probe of the legacy internal spelling, not a CLR name.
-        internal static void RunSplitName(string alias)
+        internal static void RunSplitName(string alias, string shortAlias)
         {
             Type expected = typeof(IEnumerable<KeyValuePair<string, List<int>>>);
             bool listed = Array.IndexOf(expected.Assembly.GetTypes(), expected) >= 0;
@@ -75,6 +75,12 @@ namespace TypeRegistryMouthsSubset
                 + (byref.FullName == "System.Int32[*]&") + "/"
                 + ReferenceEquals(nested.GetElementType(), rankOne) + "/"
                 + (nested.FullName == "System.Int32[*][]"));
+
+            Type equatable = typeof(IEquatable<int>);
+            Console.WriteLine("short-split-type-name="
+                + ReferenceEquals(Type.GetType(shortAlias), equatable) + "/"
+                + ReferenceEquals(equatable.Assembly.GetType(shortAlias.ToLowerInvariant(), false, true), equatable) + "/"
+                + (Type.GetType(shortAlias + "_missing") is null));
         }
 
         private static void ShowDef(string tag, Type d) =>
