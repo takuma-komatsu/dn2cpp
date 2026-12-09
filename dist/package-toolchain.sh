@@ -1209,7 +1209,7 @@ if [ "$WITH_PREBUILT" -eq 1 ]; then
 
     IOS_DEPLOYMENT_TARGET=16.3
     ANDROID_ABI_PB=arm64-v8a
-    ANDROID_PLATFORM_PB=android-24
+    ANDROID_PLATFORM_PB="android-$DN2CPP_ANDROID_MIN_API"
     pb_specs=()
     if [ "$HOST_OS" = macos ]; then
         pb_add_axis host - \
@@ -1229,25 +1229,16 @@ if [ "$WITH_PREBUILT" -eq 1 ]; then
     else
         pb_add_axis host -
     fi
-    # Android. Resolved as Dn2CppExporter.ResolveAndroidNdk resolves it — the two
-    # environment variables first, then the newest NDK under the SDK — and tested
-    # by the toolchain file cmake is actually handed, not by the directory. An
-    # editor resolving a DIFFERENT NDK is not a hazard: the NDK path is in the key,
-    # so that export refuses these archives and builds from source.
-    pb_ndk=""
-    for pb_cand in "${ANDROID_NDK_ROOT:-}" "${ANDROID_NDK_HOME:-}" \
-                   $(ls -1d "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/nonexistent}}"/ndk/* 2>/dev/null | LC_ALL=C sort -r); do
-        if [ -n "$pb_cand" ] && [ -f "$pb_cand/build/cmake/android.toolchain.cmake" ]; then
-            pb_ndk="$pb_cand"
-            break
-        fi
-    done
-    if [ -n "$pb_ndk" ]; then
+    # Use the same NDK revision as the editor and Android gates. An exporter
+    # using a different installation path will reject these cached archives.
+    if android_select_ndk; then
         pb_add_axis "android-$ANDROID_ABI_PB" - \
-            "-DCMAKE_TOOLCHAIN_FILE=$pb_ndk/build/cmake/android.toolchain.cmake" \
+            "-DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
             "-DANDROID_ABI=$ANDROID_ABI_PB" "-DANDROID_PLATFORM=$ANDROID_PLATFORM_PB"
+    elif [ "$?" -eq 1 ]; then
+        echo "-- prebuilt runtime: Android NDK $DN2CPP_ANDROID_NDK_VERSION not installed; the android axis is not staged"
     else
-        echo "-- prebuilt runtime: no Android NDK (ANDROID_NDK_ROOT/ANDROID_NDK_HOME or the SDK's ndk/); the android axis is not staged"
+        exit 1
     fi
     # Web. Built through the SDK 3b staged, so the toolchain file the key records
     # is one inside the bundle and every consumer of these archives matches it;

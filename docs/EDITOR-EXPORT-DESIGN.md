@@ -342,28 +342,30 @@ Android uses `runtime/cmake/android-declang.toolchain.cmake`. It loads the NDK
 settings, selects DeClang for compiler identification, C/C++ compilation and PCH,
 and delegates links to the NDK Clang drivers through CMake linker launchers.
 The NDK supplies the sysroot, CRT, compiler-rt, libc++ and LLD without modifying
-its installation. Install an NDK built for the host: `darwin-x86_64` on macOS,
+its installation. Install the NDK revision pinned by
+[Godot 4.7.2-stable](https://github.com/godotengine/godot/blob/4.7.2-stable/platform/android/java/app/config.gradle),
+for the host: `darwin-x86_64` on macOS,
 `linux-x86_64` on Linux, or `windows-x86_64` on Windows. The editor uses its normal
 Android NDK resolution, API 24 and `c++_static`; the selected compiler must pass
 the compatibility probe against that NDK.
 
-To prepare a compiler from a Clang 19 based DeClang checkout on macOS or Linux,
+To prepare a compiler from a DeClang source checkout on macOS or Linux,
 keep its build independent of both the NDK and the source checkout. The following
 commands expect the checkout at `../DeClang`. In a fresh artifact directory,
 archive the source and create the AntiHackOSS links used by its `script/build.sh`:
 
 ```sh
-mkdir -p artifacts/declang-android-19/source
-git -C ../DeClang archive HEAD | tar -x -C artifacts/declang-android-19/source
+mkdir -p artifacts/declang-android-source/source
+git -C ../DeClang archive HEAD | tar -x -C artifacts/declang-android-source/source
 (
-  cd artifacts/declang-android-19/source
+  cd artifacts/declang-android-source/source
   ln -s ../../../AntiHackOSS/clang/DeClangExtraProcess.cpp clang/lib/Driver/DeClangExtraProcess.cpp
   ln -s ../../../AntiHackOSS/src llvm/lib/Transforms/AntiHack
   ln -s ../../../../AntiHackOSS/include llvm/include/llvm/Transforms/AntiHack
   ln -s AntiHackOSS AntiHack
 )
-cmake -S artifacts/declang-android-19/source/llvm \
-  -B artifacts/declang-android-19/build -G Ninja \
+cmake -S artifacts/declang-android-source/source/llvm \
+  -B artifacts/declang-android-source/build -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DLLVM_ENABLE_PROJECTS=clang \
   -DLLVM_FORCE_VC_REVISION="$(git -C ../DeClang rev-parse HEAD)" \
   -DLLVM_FORCE_VC_REPOSITORY="$(git -C ../DeClang remote get-url origin)" \
@@ -371,12 +373,12 @@ cmake -S artifacts/declang-android-19/source/llvm \
   -DLLVM_ENABLE_ZSTD=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
   -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_TESTS=OFF \
   -DLLVM_INCLUDE_UTILS=OFF \
-  -DCMAKE_INSTALL_PREFIX="$PWD/artifacts/declang-android-19/compiler"
-cmake --build artifacts/declang-android-19/build \
+  -DCMAKE_INSTALL_PREFIX="$PWD/artifacts/declang-android-source/compiler"
+cmake --build artifacts/declang-android-source/build \
   --target clang clang-resource-headers --parallel
 ```
 
-Select `artifacts/declang-android-19/build/bin/clang++` by absolute path. The
+Select `artifacts/declang-android-source/build/bin/clang++` by absolute path. The
 resource headers are required alongside the compiler. Pinning the LLVM revision
 and repository prevents the archived source from reporting the enclosing dn2cpp
 checkout as compiler provenance. Compiler age alone does not establish
@@ -384,29 +386,26 @@ compatibility: the Android probe must pass against the selected
 NDK's headers and link inputs. This build preparation is a developer step; the
 exporter only inspects the executable provided in the preset.
 
-The official [Linux and Windows binaries](https://github.com/DeNA/DeClang/releases/tag/swift5.10-v1.0.0)
-are Clang 16 based. Use them with [NDK r26d](https://github.com/android/ndk/releases/tag/r26d);
-NDK r30's libc++ headers require compiler builtins these drivers do not provide.
-Extract the matching host archives under `artifacts/declang-distribution/` and
-`artifacts/declang-ndk/` respectively. The NDK setup scripts supplied by DeClang
-are unnecessary: dn2cpp selects the compiler without replacing NDK executables.
+The official [DeClang binaries](https://github.com/DeNA/DeClang/releases/tag/swift5.10-v1.0.0)
+can be staged under `artifacts/declang-distribution/`. The NDK setup scripts
+supplied by DeClang are unnecessary: dn2cpp selects the compiler without
+replacing NDK executables, and the compatibility probe tests it against the
+same NDK used by ordinary Android exports.
 
 Linux and Windows hosts support Android targets only in this integration.
-On Linux, select the compiler in the preset and set the NDK in the shell that
-launches the editor. The same compiler and NDK can be validated by the native gate:
+On Linux, select the compiler in the preset. With the pinned NDK in the SDK,
+the same compiler and NDK can be validated by the native gate:
 
 ```sh
 export DN2CPP_DECLANG_COMPILER="$PWD/artifacts/declang-distribution/Release-Linux-swift5.10-v1.0.0-ubuntu2204/compiler/bin/clang++"
-export ANDROID_NDK_ROOT="$PWD/artifacts/declang-ndk/android-ndk-r26d"
 ./gates/build-and-run-declang-android.sh
 ```
 
 On Windows, use `clang++.exe` from `Release-Win-swift5.10-v1.0.0.zip` and the
-Windows NDK archive. Set the NDK in the shell that launches the editor or gate:
+pinned Windows NDK:
 
 ```powershell
 $env:DN2CPP_DECLANG_COMPILER = "$PWD/artifacts/declang-distribution/Release-Win-swift5.10-v1.0.0/compiler/bin/clang++.exe"
-$env:ANDROID_NDK_ROOT = "$PWD/artifacts/declang-ndk/android-ndk-r26d"
 bash gates/build-and-run-declang-android.sh
 ```
 
@@ -414,7 +413,8 @@ PowerShell preserves result timestamps for Ninja's incremental builds. Compiler
 homes use isolated short paths under `%TEMP%/dn2cpp-declang` because DeClang's
 configuration reader cannot open long paths. Each invocation's configuration
 and log are also recorded in the build directory. To run only the compatibility
-probe, use absolute paths; forward slashes also work in PowerShell:
+probe, set `ANDROID_NDK_ROOT` to the pinned NDK and use absolute paths; forward
+slashes also work in PowerShell:
 
 ```powershell
 cmake "-DCOMPILER=$env:DN2CPP_DECLANG_COMPILER" `
@@ -423,10 +423,12 @@ cmake "-DCOMPILER=$env:DN2CPP_DECLANG_COMPILER" `
   -P runtime/cmake/declang_probe.cmake
 ```
 
-The exporter checks `ANDROID_NDK_ROOT`, then `ANDROID_NDK_HOME`, then the NDKs
-under the editor's Android SDK. Each candidate must contain the NDK CMake
-toolchain file. This resolution does not choose an NDK for the DeClang version;
-set an explicit compatible NDK before launching the editor.
+The exporter uses `ANDROID_NDK_ROOT` or `ANDROID_NDK_HOME` when set. Otherwise,
+it selects the exact pinned revision under the editor's Android SDK `ndk/`
+directory. The NDK CMake toolchain and the exact `Pkg.Revision` in
+`source.properties` are required. Ordinary Android exports and DeClang use the
+same NDK. The gates and toolchain packager apply the same revision check, using
+the SDK from `ANDROID_HOME`, `ANDROID_SDK_ROOT` or the host default.
 Use a fresh CMake build directory when changing NDK installations; CMake caches
 the previous toolchain's compiler identification in that directory.
 
@@ -472,11 +474,6 @@ The Android fixture routes assertions through Godot's logger so a separate
 device run can inspect `DN2CPP_DECLANG_SELECTED correct=True` and the
 `DN2CPP_EXPORT_*` markers in logcat; Android apps do not retain console stdout.
 
-Linux validation with the official Clang 16 based distribution and NDK r26d
-passes the native and editor export gates. Separate arm64 Android device runs
-of exports with IL pre-stripping enabled and disabled confirm the selected
-flattened method and the interop, signal, GC, clock and completion assertions.
-
 The gate wrappers accept `DN2CPP_DECLANG_COMPILER` as an explicit override.
 Without it, the macOS and Linux Android gates first look for a sole executable
 at `artifacts/declang-android-*/build/bin/clang++`. If none exists, they use
@@ -488,12 +485,9 @@ always requires the executable selected in its preset.
 
 The Android native gate first requires an installed NDK and checks routing and
 result-file rebuilds with its ordinary compiler. Without DeClang, the remaining
-obfuscation checks are reported as skipped. After resolving DeClang, both Android
-gate wrappers use the staged `artifacts/declang-ndk/android-ndk-r26d` for drivers
-older than Clang 19, or accept `ANDROID_NDK_ROOT` when it identifies that r26d
-revision. Newer drivers keep the NDK selected by the caller. This gate policy
-does not change the editor's NDK resolution or replace the compatibility probe.
-With the compiler and NDK configured as above, run:
+obfuscation checks are reported as skipped. Both Android gates use the Godot NDK
+pin without switching revisions based on the DeClang version. With the compiler
+and NDK configured as above, run:
 
 ```sh
 ./gates/build-and-run-declang-android.sh

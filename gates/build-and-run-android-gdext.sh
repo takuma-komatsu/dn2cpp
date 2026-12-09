@@ -9,9 +9,8 @@
 # follow-up once an Android environment is available).
 #
 # Machines without an Android NDK skip (reported as a SKIP, never as a pass —
-# see gate_skip in _common.sh): point ANDROID_NDK_ROOT at an installed NDK (the
-# directory containing build/cmake/android.toolchain.cmake) to activate the
-# gate. ANDROID_ABI / ANDROID_PLATFORM override the arm64-v8a / android-24
+# see gate_skip in _common.sh). ANDROID_ABI / ANDROID_PLATFORM override the
+# arm64-v8a / android-24
 # defaults.
 #
 # On a Windows host the CoreLib used for the transpile also needs to be a
@@ -20,40 +19,11 @@
 # P/Invokes kernel32.dll/ntdll.dll directly, which the NDK sysroot cannot
 # link). That helper fails loudly with the fetch command if none is cached.
 source "$(dirname "$0")/_common.sh"
+android_preserve_godot_environment
 
-if [ -z "${ANDROID_NDK_ROOT:-}" ]; then
-    gate_skip "ANDROID_NDK_ROOT not set — no Android NDK to cross-build with"
-fi
-if [ ! -f "$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" ]; then
-    gate_skip "no NDK toolchain file under ANDROID_NDK_ROOT ($ANDROID_NDK_ROOT)"
-fi
+android_require_ndk
 
 export ANDROID=1
-
-# The JDK half of the APK-export guard is android_ensure_java (gates/_common.sh),
-# the same predicate the two sibling Android gates ask — NOT a local `java
-# -version` test. It wants a *working* java, not merely a file on PATH: macOS
-# ships a /usr/bin/java stub that `command -v` finds but that exits nonzero with
-# "Unable to locate a Java Runtime" when no JDK is installed, so an existence
-# test reads a JDK-less machine as JDK-equipped and the APK export tail then
-# fails inside the editor instead of going gate_partial. Beyond that it also
-# PROVISIONS one from Android Studio's bundled JBR when PATH has none
-# (android_jdk_candidates), which the local copy this replaces did not: on a
-# stock Android Studio box that copy answered "no JDK" and took gate_partial
-# while build-and-run-cri-android.sh and build-and-run-godot-editor-export-android.sh
-# found the JBR and ran the export — an avoidable partial, and a spurious hard
-# failure under DN2CPP_REQUIRE_ALL=1 — a guard must ask the question the section
-# actually needs, in both directions. The section-3 guard and the cache
-# key's java= term both ask it, so a JDK appearing changes the key and forces the
-# full APK path.
-#
-# It is NOT the whole JDK story, and the other half is not on PATH at all:
-# `EditorExportPlatformAndroid::can_export` reads the editor's
-# export/android/java_sdk_path and refuses the preset when it is empty. That
-# refusal lands on a **mono editor even for this GDScript-plus-GDExtension
-# project** — the .NET-on-Android config check is not conditioned on the project
-# using C# — so this gate needs android_editor_java_sdk (gates/_common.sh) beside
-# it. Provisioned by gates/setup-android-export.sh.
 
 # assert_elf_aarch64 PATH — the artifact must be an ELF 64-bit aarch64 binary.
 assert_elf_aarch64() {
@@ -113,13 +83,19 @@ _godot_ver="$(godot_template_version_dir "$GODOT_BIN" || true)"
 # godot_user_data_dir (in _common.sh) is the OS branch — the same directory the
 # editor itself reads export_templates from.
 _tpl="$(godot_user_data_dir)/export_templates/$_godot_ver/android_debug.apk"
+SDK_ROOT="$(android_editor_sdk_root "$GODOT_BIN" || true)"
+EDITOR_JDK="$(android_editor_java_sdk "$GODOT_BIN" || true)"
+SDK_OK=no
+if android_apk_sdk_matches "$SDK_ROOT" && android_apk_signer_runs "$SDK_ROOT" "$EDITOR_JDK"; then
+    SDK_OK=yes
+fi
 # Cache: covers the .so cross-build AND the APK tail, so the key carries the
 # editor + template identity (template keyed by stat — huge zip, versioned per
 # Godot release, `none` when absent) and the .so target path itself: a cleaned
 # project bin/ must miss instead of skipping into a broken APK export. A hit
 # ends the gate — section 1 already ran above.
 if gate_cache_check "$OUT" \
-        "android-gdext|godot=$(or_none "$(first_line "$("$GODOT_BIN" --version 2>/dev/null)")")|ndk=$ANDROID_NDK_ROOT|ndkver=$(file_text "$ANDROID_NDK_ROOT/source.properties" 2)|tmpl=$(file_sig "$_tpl")|sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-none}}|java=$(android_ensure_java && command -v java || echo none)|editorjdk=$(android_editor_java_sdk "$GODOT_BIN" || echo none)" \
+        "android-gdext|godot=$(or_none "$(first_line "$("$GODOT_BIN" --version 2>/dev/null)")")|ndk=$ANDROID_NDK_ROOT|ndkver=$(file_text "$ANDROID_NDK_ROOT/source.properties" 2)|tmpl=$(file_sig "$_tpl")|sdk=$SDK_ROOT:$SDK_OK|editorjdk=${EDITOR_JDK:-none}" \
         "samples/godot/GodotSample/bin/$CONFIG/$TFM/GodotSample.dll" \
         "samples/godot/GodotSample/bin/$CONFIG/$TFM/GodotSharp.dll" \
         "$PROJECT" \
@@ -137,15 +113,8 @@ assert_elf_aarch64 "$PROJECT/bin/lib$DN2CPP_GDEXT_LIB.android.arm64.so"
 # export/android/* editor settings + debug keystore configured once).
 # Everything-missing machines still pass on the cross-build asserts above.
 if ! command -v "$GODOT_BIN" >/dev/null 2>&1 || [ ! -f "$_tpl" ] \
-    || { [ -z "${ANDROID_HOME:-}" ] && [ -z "${ANDROID_SDK_ROOT:-}" ]; } \
-    || ! android_ensure_java || ! android_editor_java_sdk "$GODOT_BIN" >/dev/null; then
-    # A SECTION opt-out, not a whole-gate one: the cross-build asserts above did
-    # run and did hold. gate_partial states the reduced coverage on stdout, and
-    # fails under DN2CPP_REQUIRE_ALL=1.
-    gate_partial "Android export stack incomplete (editor/template/SDK/JDK on PATH/the editor's export/android/java_sdk_path — run gates/setup-android-export.sh) — APK export section skipped"
-    # Safe to record green here: the editor/template/SDK/JDK availability is in
-    # the cache key (sdk=/java=/godot=/tmpl=/editorjdk= above), so completing
-    # the export stack later changes the key and forces the full APK path.
+    || [ "$SDK_OK" != yes ] || [ -z "$EDITOR_JDK" ]; then
+    gate_partial "Android editor/template or pinned SDK/Build Tools/JDK missing — run gates/setup-android-export.sh"
     gate_cache_commit
     echo "OK"
     exit 0

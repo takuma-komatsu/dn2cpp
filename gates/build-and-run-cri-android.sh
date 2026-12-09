@@ -23,6 +23,7 @@
 # the cri_* helpers in _common.sh) and the fork editor cache; each absence is a
 # gate_skip, never a silent pass.
 source "$(dirname "$0")/_common.sh"
+android_preserve_godot_environment
 cri_sdk_preflight
 source "$(dirname "$0")/_godot_fork.sh"
 
@@ -43,9 +44,8 @@ SAMPLE_SRC="$CRI_SAMPLE_ROOT/samples/GodotSampleApp"
 EXT_SRC="$CRI_SAMPLE_ROOT/samples/SampleExtensions"
 [ -d "$SAMPLE_SRC" ] && [ -d "$EXT_SRC" ] \
     || gate_skip "GodotSampleApp/SampleExtensions not found under $CRI_SAMPLE_ROOT"
-if [ -z "${ANDROID_NDK_ROOT:-}" ] || [ ! -f "$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" ]; then
-    gate_skip "no Android NDK under ANDROID_NDK_ROOT — the drop-in cannot be cross-compiled"
-fi
+SDK_ROOT="$(android_editor_sdk_root "$FORK_EDITOR" || true)"
+android_require_ndk "$SDK_ROOT"
 CRI_NATIVE_DIR="$(dirname "${CRI_NATIVE_SOS[0]}")"
 
 echo "== 1/6 Fork pin + interop-ABI tripwire =="
@@ -360,28 +360,15 @@ printf 'cri_atom\n' | diff -u - <(strip_cr_win_file "$GEN/pinvoke-libs.txt") \
     || { echo "FAIL: pinvoke-libs.txt is not exactly 'cri_atom'" >&2; exit 1; }
 echo "transpile OK: pinvoke-libs.txt = cri_atom"
 
-# Export-stack + device probes, resolved here because they are cache-key terms:
-# completing the stack (or attaching a device) later must move the key and
-# force a live re-run of the sections it unlocks. All three probes are per-OS and
-# all three live in _common.sh (android_ensure_java / android_sdk_root /
-# android_editor_java_sdk), because this
-# gate asks them TWICE — here for the key, and again at the APK tail — and the
-# copy written out at each site is what left the pair macOS-only: a Windows box
-# with Android Studio and the SDK in their ordinary places answered "no" to
-# both, and the gate recorded a partial it had no reason to take.
-JAVA_OK=no
-android_ensure_java && JAVA_OK=yes
-# A THIRD probe, and a distinct question from JAVA_OK's: Godot's Android exporter
-# never looks at PATH — can_export reads the editor's export/android/java_sdk_path
-# and refuses the preset when it is empty. So a box whose PATH `java` IS the JBR
-# still fails the export, which is how this gate died inside the engine rather than
-# recording a partial. Provisioned by gates/setup-android-export.sh.
-EDITOR_JDK_OK=no
-android_editor_java_sdk "$FORK_EDITOR" >/dev/null && EDITOR_JDK_OK=yes
+# Record the APK prerequisites before looking up the cache so a native-only
+# result cannot hide the APK checks once the missing tools are installed.
+EDITOR_JDK="$(android_editor_java_sdk "$FORK_EDITOR" || true)"
 _ver="$(godot_template_version_dir "$FORK_EDITOR" || true)"
 ANDROID_TEMPLATE="$(godot_user_data_dir)/export_templates/$_ver/android_debug.apk"
 SDK_OK=no
-android_sdk_root >/dev/null && SDK_OK=yes
+if android_apk_sdk_matches "$SDK_ROOT" && android_apk_signer_runs "$SDK_ROOT" "$EDITOR_JDK"; then
+    SDK_OK=yes
+fi
 cri_android_select_device() {
     ADB_OK=no
     SERIAL=""
@@ -400,7 +387,7 @@ cache_device="$ADB_OK:$SERIAL"
 # compiles against, and the sample tree the pck packs. Attaching a device
 # invalidates a host-only result.
 if gate_cache_check "$GEN" \
-    "cri-android|$(godot_fork_ctx)|ndk=$ANDROID_NDK_ROOT|ndkver=$(file_text "$ANDROID_NDK_ROOT/source.properties" 2)|tmpl=$(file_sig "$ANDROID_TEMPLATE")|sdk=$SDK_OK|java=$JAVA_OK|editorjdk=$EDITOR_JDK_OK|device=$cache_device|allow-missing-device=${DN2CPP_ALLOW_MISSING_CRI_ANDROID_DEVICE:-0}|cri=$CRI_ATOM_VERSION|crimanaged=$(file_sig "$CRI_MANAGED_ANDROID")|crinative=$(file_sig "${CRI_NATIVE_SOS[0]}")+$(file_sig "${CRI_NATIVE_SOS[1]}")+$(file_sig "${CRI_NATIVE_SOS[2]}")" \
+    "cri-android|$(godot_fork_ctx)|ndk=$ANDROID_NDK_ROOT|ndkver=$(file_text "$ANDROID_NDK_ROOT/source.properties" 2)|tmpl=$(file_sig "$ANDROID_TEMPLATE")|sdk=$SDK_ROOT:$SDK_OK|editorjdk=${EDITOR_JDK:-none}|device=$cache_device|allow-missing-device=${DN2CPP_ALLOW_MISSING_CRI_ANDROID_DEVICE:-0}|cri=$CRI_ATOM_VERSION|crimanaged=$(file_sig "$CRI_MANAGED_ANDROID")|crinative=$(file_sig "${CRI_NATIVE_SOS[0]}")+$(file_sig "${CRI_NATIVE_SOS[1]}")+$(file_sig "${CRI_NATIVE_SOS[2]}")" \
     "$SELFHOST_BIN" \
     dist/package-toolchain.sh \
     runtime \
@@ -453,19 +440,9 @@ done
 echo "cross-build OK: aarch64 drop-in, DT_NEEDED libcri_atom.so + libcri_ware_android_le.so, godotsharp_game_main_init exported"
 
 # ── The APK tail: fork editor headless export ─────────────────────────────────
-# Everything below needs the full Android export stack — the stock mono Android
-# template, an Android SDK, a working JDK. The same two _common.sh probes the
-# cache key above asked; asking them again (rather than reusing SDK_OK/JAVA_OK)
-# is what re-applies android_ensure_java's PATH edit after the sections between,
-# and re-asking is free.
-# A missing piece is a PARTIAL, not a skip: sections 1-4 ran and asserted.
-_ver="$(godot_template_version_dir "$FORK_EDITOR" || true)"
-ANDROID_TEMPLATE="$(godot_user_data_dir)/export_templates/$_ver/android_debug.apk"
-if [ ! -f "$ANDROID_TEMPLATE" ] \
-    || ! android_sdk_root >/dev/null \
-    || ! android_ensure_java \
-    || ! android_editor_java_sdk "$FORK_EDITOR" >/dev/null; then
-    gate_partial "Android export stack incomplete (official mono template / SDK / JDK on PATH / the editor's export/android/java_sdk_path — run gates/setup-android-export.sh) — APK export section skipped"
+# The console and drop-in sections already ran; only the APK is partial.
+if [ ! -f "$ANDROID_TEMPLATE" ] || [ "$SDK_OK" != yes ] || [ -z "$EDITOR_JDK" ]; then
+    gate_partial "Android template or pinned SDK/Build Tools/JDK missing — run gates/setup-android-export.sh"
     gate_cache_commit
     echo "OK"
     exit 0

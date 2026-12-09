@@ -1085,7 +1085,7 @@ if [ "${DN2CPP_PREMERGE_SELFTEST:-0}" = "1" ]; then
     say "CRI SDK preflight (real gates and skip helpers)"
     ST_CRI="$ST_TMP/cri-preflight"
     mkdir -p "$ST_CRI/gates" "$ST_CRI/sdk"
-    cp "$REPO/gates/_common.sh" "$REPO/gates/_python.sh" "$ST_CRI/gates/"
+    cp "$REPO/gates/_common.sh" "$REPO/gates/_python.sh" "$REPO/gates/_android-toolchain.sh" "$ST_CRI/gates/"
     cp "$REPO/gates/build-and-run-cri-android.sh" "$REPO/gates/build-and-run-cri-web.sh" \
         "$REPO/gates/build-and-run-cri-wasm-smoke.sh" "$ST_CRI/gates/"
     cat > "$ST_CRI/gates/_godot_fork.sh" <<'CRISTUB'

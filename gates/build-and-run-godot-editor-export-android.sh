@@ -38,14 +38,13 @@
 # Build-and-package only: there is no device in the suite. What a gate can hold
 # onto is the artifact, and that is what this asserts.
 #
-# Requires the artifacts of gates/setup-godot-fork.sh, an Android NDK, an
-# Android SDK, a working JDK on PATH, the editor's own
-# export/android/java_sdk_path pointing at one, and the official Godot mono
-# Android export template (gates/setup-android-export.sh installs the last two);
-# prints SKIP and exits 0 when any is absent. Registered in run-all-gates.sh's
+# Requires gates/setup-godot-fork.sh artifacts, the Godot Android toolchain and
+# official Android export template (see gates/setup-android-export.sh).
+# Registered in run-all-gates.sh's
 # SERIAL Godot phase — it launches the engine, and every launch runs under a
 # watchdog because a broken Godot run hangs rather than fails.
 source "$(dirname "$0")/_common.sh"
+android_preserve_godot_environment
 source "$(dirname "$0")/_godot_fork.sh"
 
 OUT=${DN2CPP_EDITOR_EXPORT_ANDROID_OUT:-gates/out-godot-editor-export-android}
@@ -53,32 +52,15 @@ SAMPLE=samples/godot-dotnet/EditorExportSample
 PROJECT_NAME=EditorExportSample
 
 godot_fork_preflight
-if [ -z "${ANDROID_NDK_ROOT:-}" ] || [ ! -f "$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" ]; then
-    gate_skip "no Android NDK under ANDROID_NDK_ROOT — the drop-in cannot be cross-compiled"
-fi
-# Resolved once, and through android_sdk_root (gates/_common.sh) rather than an
-# env-only probe: a stock Android Studio sets neither ANDROID_HOME nor
-# ANDROID_SDK_ROOT, so testing the vars directly skipped this gate on a fully
-# provisioned box while the migrated cri-android sibling ran. The resolved root
-# also feeds the cache key below, so cached and live see the same SDK identity
-# whichever way it was found.
-SDK_ROOT="$(android_sdk_root)" \
-    || gate_skip "no Android SDK (ANDROID_HOME/ANDROID_SDK_ROOT unset, none at the per-OS default) — the APK cannot be packaged"
-# A *working* java, not merely one on PATH (android_ensure_java, gates/_common.sh,
-# also prepends Android Studio's bundled JBR when the PATH one is a non-functional
-# stub — e.g. macOS's /usr/bin/java). The debug APK's signing step needs it; on
-# this machine java happens to already be on PATH, which is exactly the
-# "harmless until it isn't" gap cri-android's sibling check exists to close.
-android_ensure_java \
-    || gate_skip "no working JDK on PATH (android_ensure_java found none) — the APK cannot be signed"
-# And the OTHER JDK question, which is not about PATH at all: Godot's
-# `EditorExportPlatformAndroid::can_export` reads the editor's
-# export/android/java_sdk_path and refuses the whole preset when it is empty. That
-# refusal precedes every dn2cpp step, so without this probe the gate died inside
-# the engine on a config error in the editor's locale rather than skipping with a
-# remedy. Provisioned by gates/setup-android-export.sh.
+SDK_ROOT="$(android_editor_sdk_root "$FORK_EDITOR")" \
+    || gate_skip "the editor's export/android/android_sdk_path is not configured"
+android_require_ndk "$SDK_ROOT"
+android_apk_sdk_matches "$SDK_ROOT" \
+    || gate_skip "configure a dedicated SDK with API $DN2CPP_ANDROID_SDK_API and only Build Tools $DN2CPP_ANDROID_BUILD_TOOLS_VERSION, not $SDK_ROOT"
 EDITOR_JDK="$(android_editor_java_sdk "$FORK_EDITOR")" \
-    || gate_skip "the editor's export/android/java_sdk_path names no working JDK — run gates/setup-android-export.sh"
+    || gate_skip "set the editor's export/android/java_sdk_path to JDK $DN2CPP_ANDROID_JAVA_MAJOR — run gates/setup-android-export.sh"
+android_apk_signer_runs "$SDK_ROOT" "$EDITOR_JDK" \
+    || gate_skip "Android Build Tools $DN2CPP_ANDROID_BUILD_TOOLS_VERSION apksigner cannot run with JDK $DN2CPP_ANDROID_JAVA_MAJOR"
 # The stock template, resolved the way the editor resolves it: by its own
 # version, under the user's export_templates directory. Not built here — that it
 # is the OFFICIAL one is the point (see the header). The version directory is

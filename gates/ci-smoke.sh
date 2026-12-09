@@ -70,7 +70,7 @@ self_test() (
         exit "$rc"' EXIT
     mkdir -p "$fixture/gates" "$fixture/bin" "$fixture/runtime/11.0.0"
     cp "$SCRIPT_DIR/ci-smoke.sh" "$SCRIPT_DIR/gate-output.py" \
-        "$SCRIPT_DIR/_python.sh" "$fixture/gates/"
+        "$SCRIPT_DIR/_python.sh" "$SCRIPT_DIR/_android-toolchain.sh" "$fixture/gates/"
     sed 's/^run_with_watchdog() {/ci_test_run_with_watchdog() {/' \
         "$SCRIPT_DIR/_common.sh" > "$fixture/gates/_common.sh"
     # The short fixture budget targets the selected gate after slow setup.

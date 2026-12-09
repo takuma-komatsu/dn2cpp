@@ -50,9 +50,9 @@ handoff を残すため、Windows の dry-only 版は `release-github` に `--pu
 
 | ホスト | 担当レーン | 必須 |
 |---|---|---|
-| macOS（Apple Silicon） | `editor-macos` / `web` / `macos` | Xcode Command Line Tools、Xcode（iOS 軸）、Android NDK、本物の python3（Xcode 同梱のスタブは不可）、`gh`（認証済み） |
+| macOS（Apple Silicon） | `editor-macos` / `web` / `macos` | Xcode Command Line Tools、Xcode（iOS 軸）、Android NDK 29.0.14206865、本物の python3（Xcode 同梱のスタブは不可）、`gh`（認証済み） |
 | Ubuntu 24.04 LTS（x86_64） | `editor-linux` | Godot の Linux ビルド依存、Clang、CMake と Ninja、macOS と同じ .NET SDK、Python 3 と SCons、binutils、`gh`（認証済み） |
-| Windows（x86_64） | `editor-windows` | Visual Studio の C++ ワークロード、Android NDK、ホストの Python 3、`gh`（認証済み） |
+| Windows（x86_64） | `editor-windows` | Visual Studio の C++ ワークロード、Android NDK 29.0.14206865、ホストの Python 3、`gh`（認証済み） |
 
 - **順序は固定**（macOS → Ubuntu → Windows）。新規または draft のリリースでは、
   `dist/release-github.sh --publish` に全 5 レーンが必要。公開済みのリリースは
@@ -574,7 +574,7 @@ git -C <FORK> rev-parse HEAD    # → fork_commit
   失敗が表面化するのは、その後 `dist/package-editor-windows.sh` が
   `the staged toolchain carries no prebuilt/host` で die するとき。
   （Developer Command Prompt から起動した Git Bash でも同じ効果が得られる。）
-- **Android NDK を入れる。** 無いと `dist/package-toolchain.sh` は android 軸を
+- **Godot と同じ Android NDK を入れる。** 無いと `dist/package-toolchain.sh` は android 軸を
   黙って外し（情報行 1 行）、`dist/package-editor-windows.sh` が
   `missing prebuilt axes` で die する。回避は `--allow-partial-prebuilt` のみ
   だが、それはノートの `prebuilt_axes` を劣化させる。

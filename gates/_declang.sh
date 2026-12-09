@@ -48,34 +48,3 @@ ensure_declang_android_compiler() {
     fi
     ensure_declang_compiler
 }
-
-# Older DeClang drivers lack builtins required by newer NDK libc++ headers.
-# Gates select the compatible staged r26d for them; newer drivers use the caller's NDK.
-ensure_declang_android_ndk() {
-    local staged="$PWD/artifacts/declang-ndk/android-ndk-r26d"
-    local revision='Pkg.Revision = 26.3.11579264'
-    local version major
-    version="$("$DN2CPP_DECLANG_COMPILER" --version 2>&1)"
-    major="$(sed -n 's/^clang version \([0-9][0-9]*\).*/\1/p' <<<"$version")"
-    major="${major%%$'\n'*}"
-    [ -n "$major" ] \
-        || { echo "FAIL: DeClang did not report a Clang version" >&2; return 1; }
-    if [ "$major" -lt 19 ]; then
-        if [ -f "$staged/build/cmake/android.toolchain.cmake" ]; then
-            ANDROID_NDK_ROOT="$staged"
-        elif [ -f "${ANDROID_NDK_ROOT:-}/build/cmake/android.toolchain.cmake" ] \
-            && grep -qF "$revision" "$ANDROID_NDK_ROOT/source.properties"; then
-            :
-        else
-            gate_skip "this gate requires NDK r26d for Clang $major based DeClang; stage it under artifacts/declang-ndk/android-ndk-r26d or set ANDROID_NDK_ROOT"
-        fi
-    elif [ ! -f "${ANDROID_NDK_ROOT:-}/build/cmake/android.toolchain.cmake" ]; then
-        gate_skip "set ANDROID_NDK_ROOT to an installed Android NDK"
-    else
-        :
-    fi
-    if [ "$DN2CPP_OS" = windows ]; then
-        ANDROID_NDK_ROOT="$(cygpath -am "$ANDROID_NDK_ROOT")"
-    fi
-    export ANDROID_NDK_ROOT
-}

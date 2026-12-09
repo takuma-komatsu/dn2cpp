@@ -227,10 +227,13 @@ Web のプリセットで:
 
 ## Android へのエクスポート
 
-Godot 公式の Android エクスポートテンプレートと、Godot の Android エクスポート自体が要求する Android SDK（エディタ設定 `export/android/android_sdk_path`）に加えて、次の 2 つを用意する必要があります。
+Godot 公式の Android エクスポートテンプレートと、
+[Godot 4.7.2-stable の設定](https://github.com/godotengine/godot/blob/4.7.2-stable/platform/android/java/app/config.gradle)
+に合わせた Android ツールを用意します。
 
-- **NDK** — 環境変数 `ANDROID_NDK_ROOT` か `ANDROID_NDK_HOME` を参照します。どちらも設定されていない場合は、エディタ設定 `export/android/android_sdk_path` 配下の `ndk/` から探します。
-- **JDK** — エディタ設定 `export/android/java_sdk_path` に指定してください。**`PATH` の `java` は Godot が参照しません。**
+- **Android SDK** — エディタ設定 `export/android/android_sdk_path` に SDK の場所を指定します。Godot の SDK 設定は Android API 36、Build Tools 36.1.0 です。公式テンプレートから直接 APK を作る場合、Godot が別の署名ツールを選ばないよう、Build Tools がこの版だけの SDK を指定してください。
+- **NDK** — `29.0.14206865` を SDK Manager でインストールします。既定で SDK 配下の `ndk/29.0.14206865` を使用します。`ANDROID_NDK_ROOT` または `ANDROID_NDK_HOME` を明示する場合も同じバージョンが必要です。DeClang を有効にしても NDK は変わりません。
+- **JDK** — OpenJDK 17 をエディタ設定 `export/android/java_sdk_path` に指定します。`PATH` の `java` では代用できません。
 
 ## トラブルシューティング
 

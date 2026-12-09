@@ -56,7 +56,7 @@ godot_dotnet_transpile "$OUT"
 # rather than serving the other flavor's result — and its source.properties
 # CONTENT hash beside it, so an in-place NDK upgrade under the same path misses
 # too (path alone cannot see one).
-android_select_ndk
+android_select_ndk || [ "$?" -eq 1 ]
 ndk_fp=none
 [ -n "${ANDROID_NDK_ROOT:-}" ] && [ -f "$ANDROID_NDK_ROOT/source.properties" ] \
     && ndk_fp=$(shasum -a 256 "$ANDROID_NDK_ROOT/source.properties" | awk '{print $1}')
@@ -105,8 +105,8 @@ fi
 echo "== 4/4 Cross-building the drop-in for Android (NDK) =="
 if [ -z "${ANDROID_NDK_ROOT:-}" ] || [ ! -f "$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" ]; then
     # A SECTION opt-out, not a whole-gate one: the host build above did run and
-    # did hold. Point ANDROID_NDK_ROOT at an installed NDK to activate this.
-    gate_partial "no Android NDK under ANDROID_NDK_ROOT — the Android cross-build section did not run"
+    # did hold. The Android cross-build still needs the pinned NDK.
+    gate_partial "Android NDK $DN2CPP_ANDROID_NDK_VERSION not installed — the Android cross-build section did not run"
     gate_cache_commit   # records status:partial with the reason above
     echo "OK"
     exit 0

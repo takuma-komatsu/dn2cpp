@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Hosted prerequisites only; pre-merge.sh owns gate selection and the verdict.
+source "$(dirname "${BASH_SOURCE[0]}")/_android-toolchain.sh"
 
 premerge_setup_init() {
     : "${RUNNER_TEMP:?GitHub runner temporary directory required}"
@@ -26,7 +27,7 @@ premerge_setup_init() {
     export DN2CPP_GODOT_CLONE="$PREMERGE_TOOLS/godot-source"
     export DN2CPP_GODOT_DOWNLOAD_CACHE="$PREMERGE_TOOLS/downloads"
     export DN2CPP_GODOT_DOTNET_ROOT="$PREMERGE_TOOLS/godot-dotnet"
-    export ANDROID_NDK_ROOT="$PREMERGE_TOOLS/ndk/android-ndk-r26d"
+    export ANDROID_NDK_ROOT="$PREMERGE_TOOLS/ndk/android-ndk-r${DN2CPP_ANDROID_NDK_VERSION%%.*}"
     df -h "$PWD" "$RUNNER_TEMP"
 }
 
@@ -98,21 +99,21 @@ premerge_prepare_compilers() {
             declang_dir="$declang_archive"
             declang_hash=ecba55e723a1fcbba7a64452f6de848f84f63eeb93079e162a557490c75bf249
             ndk_host=linux
-            ndk_hash=fcdad75a765a46a9cf6560353f480db251d14765
+            ndk_hash=87e2bb7e9be5d6a1c6cdf5ec40dd4e0c6d07c30b
             ;;
         macos)
             declang_archive=Release-MacArm-swift5.10-v1.0.0
             declang_dir=Release-swift5.10-v1.0.0
             declang_hash=5f4c6d2c68618d43ba120f662034ee35357dbb515d57fa4c758b0601f4d65e35
             ndk_host=darwin
-            ndk_hash=cebe7af9bdadc67b8f919d549e9ab269831fd2c9
+            ndk_hash=03d29fbb57e3c05a7d53597dd011d856c1456a4f
             ;;
         windows)
             declang_archive=Release-Win-swift5.10-v1.0.0
             declang_dir="$declang_archive"
             declang_hash=adfd4c602d2e41e85a092197f6112d4ddd9f05b701f1ffdebca8cca79a16e8a2
             ndk_host=windows
-            ndk_hash=c7ea35ffe916082876611da1a6d5618d15430c29
+            ndk_hash=ab3bb30fbb9e6903666d60c55d11e78b04e07472
             suffix=.exe
             ;;
         *) echo "error: no compiler inputs for $PREMERGE_HOST" >&2; return 1 ;;
@@ -122,11 +123,12 @@ premerge_prepare_compilers() {
         "https://github.com/DeNA/DeClang/releases/download/swift5.10-v1.0.0/$declang_archive.zip" \
         "$PREMERGE_TOOLS/downloads/$declang_archive.zip" sha256 "$declang_hash"
     # Google's repository2-3.xml publishes these zip URLs and SHA1 checksums.
-    local ndk_zip="$PREMERGE_TOOLS/downloads/android-ndk-r26d-$ndk_host.zip"
-    premerge_download "https://dl.google.com/android/repository/android-ndk-r26d-$ndk_host.zip" \
+    local ndk_asset="${ANDROID_NDK_ROOT##*/}-$ndk_host.zip"
+    local ndk_zip="$PREMERGE_TOOLS/downloads/$ndk_asset"
+    premerge_download "https://dl.google.com/android/repository/$ndk_asset" \
         "$ndk_zip" sha1 "$ndk_hash"
     if [ "$PREMERGE_HOST" = linux ]; then
-        premerge_verify_archive "$ndk_zip" sha256 eefeafe7ccf177de7cc57158da585e7af119bb7504a63604ad719e4b2a328b54
+        premerge_verify_archive "$ndk_zip" sha256 4abbbcdc842f3d4879206e9695d52709603e52dd68d3c1fff04b3b5e7a308ecf
     fi
     mkdir -p "$PREMERGE_TOOLS/declang" "$PREMERGE_TOOLS/ndk"
     premerge_extract_zip "$PREMERGE_TOOLS/downloads/$declang_archive.zip" "$PREMERGE_TOOLS/declang"
@@ -134,14 +136,12 @@ premerge_prepare_compilers() {
     rm "$PREMERGE_TOOLS/downloads/$declang_archive.zip" "$ndk_zip"
     export DN2CPP_DECLANG_COMPILER="$PREMERGE_TOOLS/declang/$declang_dir/compiler/bin/clang++$suffix"
     test -x "$DN2CPP_DECLANG_COMPILER"
-    local ndk_revision='Pkg.Revision = 26.3.11579264'
-    grep -Fxq -e "$ndk_revision" -e "$ndk_revision"$'\r' "$ANDROID_NDK_ROOT/source.properties"
-    test -f "$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake"
+    android_ndk_matches "$ANDROID_NDK_ROOT"
     bash gates/setup-emsdk.sh --out "$DN2CPP_EMSDK"
 }
 
 premerge_prepare_godot() {
-    local pin tag asset editor_hash editor template suffix=
+    local pin tag asset editor_hash editor template android_settings setting suffix=
     pin=$(sed -n 's/^PINNED_COMMIT=//p' gates/setup-godot-dotnet.sh)
     tag=$(sed -n 's/^PINNED_TAG=//p' gates/setup-godot-dotnet.sh)
     [[ "$pin" =~ ^[0-9a-f]{40}$ && "$tag" = 4.7.2-stable ]] || {
@@ -152,6 +152,16 @@ premerge_prepare_godot() {
     git -C "$DN2CPP_GODOT_CLONE" fetch --depth 1 origin "$pin"
     git -C "$DN2CPP_GODOT_CLONE" checkout --detach FETCH_HEAD
     [[ "$(git -C "$DN2CPP_GODOT_CLONE" rev-parse HEAD)" = "$pin" ]]
+    android_settings=$(LC_ALL=C awk '{ gsub(/[[:space:]]/, ""); sub(/,.*/, ""); print }' \
+        "$DN2CPP_GODOT_CLONE/platform/android/java/app/config.gradle")
+    for setting in "compileSdk:$DN2CPP_ANDROID_SDK_API" "targetSdk:$DN2CPP_ANDROID_SDK_API" \
+        "minSdk:$DN2CPP_ANDROID_MIN_API" "buildTools:'$DN2CPP_ANDROID_BUILD_TOOLS_VERSION'" \
+        "javaVersion:JavaVersion.VERSION_$DN2CPP_ANDROID_JAVA_MAJOR" "ndkVersion:'$DN2CPP_ANDROID_NDK_VERSION'"; do
+        grep -Fxq -- "$setting" <<< "$android_settings" || {
+            printf 'error: Android toolchain pin (%s) does not match Godot %s\n' "$setting" "$tag" >&2
+            return 1
+        }
+    done
     case "$PREMERGE_HOST" in
         linux)
             asset="Godot_v${tag}_mono_linux_x86_64"
@@ -242,7 +252,7 @@ for path in archives:
 PY
     cp gates/expected/emsdk-pin.txt gates/expected/node-pin.txt \
         gates/setup-culture-reference.py gates/setup-godot-dotnet.sh \
-        gates/_setup-premerge.sh "gates/setup-$PREMERGE_HOST-premerge.sh" \
+        gates/_android-toolchain.sh gates/_setup-premerge.sh "gates/setup-$PREMERGE_HOST-premerge.sh" \
         "$DN2CPP_PREMERGE_LOGROOT/"
     df -h "$PWD" "$RUNNER_TEMP"
 }
