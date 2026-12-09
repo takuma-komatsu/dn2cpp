@@ -4335,7 +4335,7 @@ internal sealed partial class CppEmitter
             // element is actually used as a collection interface at runtime AND the wrapper
             // resolved. Carries the full CLR SZArray interface set (IEnumerable<T>/ICollection
             // <T>/IList<T>/IReadOnly{List,Collection}<T> + non-generic IEnumerable/ICollection/
-            // IList), each forwarding through a fresh SZArrayEnumerable<T>.
+            // IList), normally forwarding through a fresh SZArrayEnumerable<T>.
             string itfsExpr = "nullptr", itfCount = "0";
             if (_c.ArrayEnumerableElementTypes.TryGetValue(key, out var aei)
                 && EmitArrayEnumerableMap(sb, key, aei, arrItfPools, arrSlotStubs,
@@ -4411,6 +4411,8 @@ internal sealed partial class CppEmitter
     {
         if (!_emit.Contains(aei.Szae) || !_c.Reachable.Contains(aei.Ctor) || aei.Dispatches.Count == 0)
             return null;
+        bool canShareCount = !_hotUpdateBase && !_c.TakesSZArrayCountSlotAddress
+            && CanSkipSZArrayCountBody(aei.Ctor);
         string arrCpp = CppTypes.Of(aei.Ctor.Signature.ParameterTypes[0]); // T[] C++ type
         var owner = UseStructuralTypeNames
             ? ("&ti_arr_" + key, true) : (SlotDiagnosticName(ArrayClrName(aei.Elem) + "[]"), false);
@@ -4441,6 +4443,14 @@ internal sealed partial class CppEmitter
                     slots[decl.VtableSlot] = ReceiverIsFirstArg(decl.Signature.ReturnType)
                         ? $"(const void*)&{SlotTrapThunk(decl, vcall: false) ?? "dn2cpp_itf_slot_missing"}"
                         : $"(const void*)&{ArraySlotMissStub(sb, arrSlotStubs, "arrslotmiss_", owner, disp.Itf, decl)}";
+                    continue;
+                }
+                if (canShareCount && _c.IsSZArrayCountSlot(decl) && CanSkipSZArrayCountBody(impl)
+                    && _c.IsTrivialSZArrayCount(aei, impl))
+                {
+                    // Pointer receiver, int32 result: the same slot ABI as the thunk.
+                    // Only the executable slot changes; reflection keeps its own row.
+                    slots[decl.VtableSlot] = "(const void*)&dn2cpp_array_length";
                     continue;
                 }
                 string retCpp = CppTypes.Of(decl.Signature.ReturnType);
@@ -4507,6 +4517,14 @@ internal sealed partial class CppEmitter
             i++;
         }
         return (EmitInterfaceTable(sb, "arr_itfs_" + key, entries, external: externalMap), entries.Count);
+    }
+
+    private bool CanSkipSZArrayCountBody(MethodInfo method)
+    {
+        var body = method.Emittable;
+        return method.Rva != 0 && !body.IsSynchronized && !body.IsRuntimeAsync
+            && !body.IsObfuscationTarget && !_c.IsBoundedMethod(method.DeclaringClass.FullName, method.Name)
+            && !HasReplacedBody(body.DeclaringClass, body);
     }
 
     private void EmitCompletedTaskAccessor(CppOutput o)
