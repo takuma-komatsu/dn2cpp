@@ -70,7 +70,7 @@ internal sealed partial class CppEmitter
 
         private TypeMetadata GenericDefinitionMembers(TypeMetadata data)
         {
-            string key = data.DefinitionKey ?? data.Name;
+            string key = data.DefinitionKey ?? data.Name!;
             var owner = _constraintDefinitions.GetValueOrDefault("generic:" + key);
             if (_c.OpenGenericDefHandleByName(key) is { } nestedOwner)
             {

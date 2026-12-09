@@ -96,12 +96,9 @@ Dn2CppObject* dn2cpp_default_equality_comparer(const Dn2CppTypeInfo* comparerTyp
         { genericInterface, nullptr }, { nongenericInterface, nullptr }
     };
     auto* concreteType = new Dn2CppTypeInfo{};
-    const char* elementName = genericInterface->genericArgCount == 1
-        && genericInterface->genericArgs != nullptr
-        && genericInterface->genericArgs[0] != nullptr
-        ? dn2cpp_type_internal_name(genericInterface->genericArgs[0], "?") : "?";
     std::string concreteName = "System.Collections.Generic.DefaultEqualityComparer<";
-    concreteName += elementName;
+    concreteName += genericInterface->genericArgCount == 1 && genericInterface->genericArgs != nullptr
+        ? dn2cpp_diagnostic_type_name(genericInterface->genericArgs[0]) : "?";
     concreteName += ">";
     auto* ownedName = new char[concreteName.size() + 1];
     std::memcpy(ownedName, concreteName.c_str(), concreteName.size() + 1);
@@ -1179,70 +1176,6 @@ uint32_t dn2cpp_reg_name_hash(const char* s, size_t len)
 }
 }
 
-namespace
-{
-size_t dn2cpp_type_name_stem_length(const char* definitionName)
-{
-    // The emitter verifies the top-level stem of the actual definition.
-    return static_cast<size_t>(std::strchr(definitionName, '`') - definitionName);
-}
-
-template <class Char>
-bool dn2cpp_split_name_matches(const Dn2CppTypeInfo* type, const Char* name, size_t len, bool ignoreCase)
-{
-    const char* definition = type->genericDef->name;
-    const size_t stem = dn2cpp_type_name_stem_length(definition);
-    if (len <= stem || name[stem] != static_cast<Char>('_'))
-        return false;
-    auto fold = [ignoreCase](Char c) {
-        return ignoreCase && c >= 'A' && c <= 'Z'
-            ? static_cast<Char>(c + ('a' - 'A')) : c;
-    };
-    if (!std::equal(definition, definition + stem, name,
-            [fold](char left, Char right) { return fold(static_cast<Char>(left)) == fold(right); }))
-        return false;
-    const char* suffix = type->name;
-    for (size_t i = 0; i < len - stem; i++)
-        if (suffix[i] == '\0' || fold(static_cast<Char>(suffix[i])) != fold(name[stem + i]))
-            return false;
-    return suffix[len - stem] == '\0';
-}
-}
-
-const char* dn2cpp_expand_type_internal_name(const Dn2CppTypeInfo* ti)
-{
-    // Only consumers that need a stable, contiguous diagnostic or synthesized
-    // name enter here. Registry matching compares both fragments in place.
-    static auto& lock = dn2cpp_never_destroyed<std::mutex>();
-    static auto& names = dn2cpp_never_destroyed<std::unordered_map<const Dn2CppTypeInfo*, std::string>>();
-    std::lock_guard<std::mutex> guard(lock);
-    if (auto pos = names.find(ti); pos != names.end())
-        return pos->second.c_str();
-    const char* definition = ti->genericDef->name;
-    std::string name(definition, dn2cpp_type_name_stem_length(definition));
-    name += ti->name;
-    return names.try_emplace(ti, std::move(name)).first->second.c_str();
-}
-
-bool dn2cpp_type_internal_name_eq(const Dn2CppTypeInfo* ti, const char* name)
-{
-    if (ti == nullptr || ti->name == nullptr || name == nullptr)
-        return false;
-    return dn2cpp_type_has_split_name(ti)
-        ? dn2cpp_split_name_matches(ti, name, std::strlen(name), false)
-        : std::strcmp(ti->name, name) == 0;
-}
-
-bool Dn2CppTypeRegEntry::matches_split_name(const char* name, size_t len, bool ignoreCase) const
-{
-    return dn2cpp_type_has_split_name(type) && dn2cpp_split_name_matches(type, name, len, ignoreCase);
-}
-
-bool Dn2CppTypeRegEntry::matches_split_name(const char16_t* name, size_t len, bool ignoreCase) const
-{
-    return dn2cpp_type_has_split_name(type) && dn2cpp_split_name_matches(type, name, len, ignoreCase);
-}
-
 static std::atomic<const Dn2CppTypeRegIndex*> g_type_registry_index{nullptr};
 
 static const Dn2CppTypeRegIndex* dn2cpp_type_registry_index()
@@ -1255,8 +1188,11 @@ static const Dn2CppTypeRegIndex* dn2cpp_type_registry_index()
     idx = g_type_registry_index.load(std::memory_order_acquire);
     if (idx != nullptr)
         return idx; // another thread built it while we waited on the mutex
+    uint32_t named = 0;
+    for (int32_t i = 0; i < dn2cpp_type_registry_info.count; i++)
+        named += dn2cpp_type_registry[i].has_name();
     uint32_t cap = 16;
-    while (cap < static_cast<uint32_t>(dn2cpp_type_registry_info.count) * 2u)
+    while (cap < named * 2u)
         cap <<= 1;
     auto* built = new Dn2CppTypeRegIndex;
     built->mask = cap - 1;
@@ -1266,7 +1202,7 @@ static const Dn2CppTypeRegIndex* dn2cpp_type_registry_index()
     for (int32_t i = 0; i < dn2cpp_type_registry_info.count; i++)
     {
         const auto& row = dn2cpp_type_registry[i];
-        if (row.is_split())
+        if (!row.has_name())
             continue;
         const char* rn = row.plain_name();
         size_t len = std::strlen(rn);
@@ -1306,8 +1242,6 @@ const Dn2CppTypeInfo* dn2cpp_type_registry_find(const char* name, int32_t len)
     // above), so `rn[len]` is in bounds: strncmp returning 0 over `len` bytes
     // means the entry has at least len non-NUL bytes.
     const uint32_t hash = dn2cpp_reg_name_hash(name, static_cast<size_t>(len));
-    const bool lookForSplit = static_cast<size_t>(len) >= dn2cpp_type_registry_info.shortestSplitName;
-    int32_t firstPlain = dn2cpp_type_registry_info.count;
     uint32_t s = hash & idx->mask;
     for (;;)
     {
@@ -1316,26 +1250,8 @@ const Dn2CppTypeInfo* dn2cpp_type_registry_find(const char* name, int32_t len)
             break;
         const char* rn = dn2cpp_type_registry[cur].plain_name();
         if (std::strncmp(rn, name, len) == 0 && rn[len] == '\0')
-        {
-            if (!lookForSplit)
-                return dn2cpp_type_registry[cur].type;
-            firstPlain = cur;
-            break;
-        }
+            return dn2cpp_type_registry[cur].type;
         s = (s + 1) & idx->mask;
-    }
-    if (lookForSplit)
-    {
-        const auto* first = dn2cpp_type_registry_info.splitNames;
-        const auto* end = first + dn2cpp_type_registry_info.splitNameCount;
-        for (auto* hit = std::lower_bound(first, end, hash,
-                [](const Dn2CppSplitTypeName& entry, uint32_t key) { return entry.hash < key; });
-            hit != end && hit->hash == hash && hit->row < firstPlain; ++hit)
-            if (const auto& row = dn2cpp_type_registry[hit->row];
-                row.matches_split_name(name, static_cast<size_t>(len), false))
-                return row.type;
-        if (firstPlain < dn2cpp_type_registry_info.count)
-            return dn2cpp_type_registry[firstPlain].type;
     }
     for (const Dn2CppDynTypeReg* e = g_dyn_type_registry; e != nullptr; e = e->next)
     {
@@ -1361,7 +1277,6 @@ struct Dn2CppSignatureType
     Dn2CppTypeInfo type{};
     int32_t convention;
     std::vector<const Dn2CppTypeInfo*> children;
-    std::string name;
 };
 
 static const Dn2CppSignatureType* dn2cpp_signature_companion(const Dn2CppTypeInfo* ti)
@@ -1378,7 +1293,7 @@ const Dn2CppTypeInfo* dn2cpp_compound_type(int32_t kind, int32_t convention,
     for (int32_t i = 0; i < count; i++)
         if (children[i] == nullptr || children[i] == &dn2cpp_unresolved_metadata_type)
             dn2cpp_throw_platform_not_supported("Reflection: unresolved signature type");
-    // Companions and their strings live for the process, like array TypeInfos.
+    // Signature companions live for the process, like array TypeInfos.
     static std::mutex& mutex = dn2cpp_never_destroyed<std::mutex>();
     static auto& types = dn2cpp_never_destroyed<std::vector<Dn2CppSignatureType*>>();
     std::lock_guard<std::mutex> lock(mutex);
@@ -1392,12 +1307,7 @@ const Dn2CppTypeInfo* dn2cpp_compound_type(int32_t kind, int32_t convention,
     t->children.assign(children, children + count);
     t->type.arrayRank = -kind;
     if (kind != 3)
-    {
         t->type.elementType = children[0];
-        t->name = dn2cpp_type_internal_name(children[0]);
-        t->name += kind == 1 ? '*' : '&';
-    }
-    t->type.name = t->name.c_str();
     types.push_back(t);
     return &t->type;
 }
@@ -1571,8 +1481,7 @@ const char* dn2cpp_ti_assembly_name(const Dn2CppTypeInfo* ti)
 
 // Composes CLR generic and array names recursively. `qualify`
 // wraps each argument as [<fullname>, <assembly display name>] — the difference
-// between Type.FullName and Type.ToString. See dn2cpp_core.h for why ti->name is
-// not the answer and may not be changed.
+// between Type.FullName and Type.ToString. Constructed types need no stored name.
 static void dn2cpp_append_type_display(const Dn2CppTypeInfo* ti, bool qualify, std::string& out)
 {
     if (dn2cpp_signature_kind(ti) != 0)
@@ -1664,6 +1573,35 @@ Dn2CppString* dn2cpp_type_fullname(const Dn2CppTypeInfo* ti)
 void dn2cpp_append_type_tostring(const Dn2CppTypeInfo* ti, std::string& output)
 {
     dn2cpp_append_type_display(ti, false, output);
+}
+
+std::string dn2cpp_diagnostic_type_name(const Dn2CppTypeInfo* ti, const char* fallback)
+{
+    if (!dn2cpp_type_has_name(ti))
+        return fallback;
+    std::string name;
+    dn2cpp_append_type_display(ti, false, name);
+    return name;
+}
+
+std::string dn2cpp_reflection_root_name(const Dn2CppTypeInfo* ti)
+{
+    if (!dn2cpp_type_has_name(ti))
+        return {};
+    // A partly open specialization has no CLR FullName. Point to its definition
+    // instead of suggesting a root with formal parameters as type arguments.
+    if (dn2cpp_ti_is_closed_generic(ti) && dn2cpp_type_contains_generic_parameters(ti))
+        ti = ti->genericDef;
+    std::string name;
+    dn2cpp_append_type_display(ti, true, name);
+    // The command accepts standard CLR syntax. The simple owning assembly is enough
+    // to identify the definition, including a same-named type in another assembly.
+    if (const char* assembly = ti->reflection().assemblyName)
+    {
+        name += ", ";
+        name += assembly;
+    }
+    return name;
 }
 
 Dn2CppString* dn2cpp_type_tostring(const Dn2CppTypeInfo* ti)

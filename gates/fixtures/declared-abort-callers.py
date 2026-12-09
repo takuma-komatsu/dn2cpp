@@ -75,14 +75,16 @@ assert_log_contains() { grep -Fq "$2" "$1"; }
                                self.directory.as_posix(), host])
 
     def test_paired_wrapper_declarations(self):
+        finalizer_type = ('FinalizerExceptionSubset.FinalizerFault`1'
+                          '[System.Collections.Generic.List`1[System.Int32]]')
         for name, expected in (
             ('build-and-run-unhandled-exit-subset.sh',
              ['UnhandledExitSubset', 'before throw',
               'Unhandled exception. System.InvalidOperationException: escaped Main']),
             ('build-and-run-finalizers.sh',
              ['Finalizers', 'about to throw from finalizer',
-              'dn2cpp fatal: unhandled exception in finalizer: System.InvalidOperationException',
-              '--oracle-diagnostic', 'Unhandled exception. System.InvalidOperationException: boom',
+              f'dn2cpp fatal: unhandled exception in finalizer: {finalizer_type}',
+              '--oracle-diagnostic', f'Unhandled exception. {finalizer_type}: boom',
               '--link-xml', 'samples/dotnet/Finalizers/link.xml'])):
             body = "corelib_diff_abort_gate() { printf '%s\\0' \"$@\"; }\n"
             result = self.run_shell(body + statement(source(name), 'corelib_diff_abort_gate '))

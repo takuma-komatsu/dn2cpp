@@ -1682,7 +1682,8 @@ internal sealed partial class CppEmitter
                 var (attrs, token) = TypeIlMeta(c);
                 var metadata = new TypeMetadata {
                     Native = _c.UsesNativeReflectionMetadata(c),
-                    Name = displayName, Base = baseExpr, InstanceSize = size,
+                    Name = _e.UseStructuralTypeNames && genericCount > 0 ? null : displayName,
+                    Base = baseExpr, InstanceSize = size,
                     Interfaces = interfaces, InterfaceCount = interfaceCount,
                     ToStringFn = toString, HashFn = getHash, EqualsFn = equals, Flags = flags,
                     GenericDef = genericDef, GenericArgs = genericArgs, GenericArgCount = genericCount,
@@ -3089,10 +3090,11 @@ internal sealed partial class CppEmitter
 
         // Keep the slot's exact C++ signature so a wasm call_indirect reaches
         // the diagnostic even when the receiver cannot be read.
-        private string SlotMissStub(string owner, string? itf, MethodInfo decl)
+        private string SlotMissStub(ClassInfo owner, ClassInfo? itf, MethodInfo decl)
         {
-            string args = _e.NamedSlotMissArgs(owner, itf, decl);
-            return PooledSlotStub("slotmiss_", args, decl, name => _e.NamedSlotMissStubDef(name, args, decl));
+            var args = _e.NamedSlotMissArgs(_e.SlotDiagnosticOwner(owner), itf, decl);
+            return PooledSlotStub("slotmiss_", args.Text + "," + args.TypeMask, decl,
+                name => _e.NamedSlotMissStubDef(name, args, decl));
         }
 
         // A boxed value type's override is entered through a type-info slot, where no
@@ -3479,7 +3481,7 @@ internal sealed partial class CppEmitter
                 // signature — the trap must carry it either way.
                 var decl = m ?? (i < owners.Count ? owners[i] : null);
                 if (decl is not null && !ReceiverIsFirstArg(decl.Signature.ReturnType))
-                    return $"(const void*)&{SlotMissStub(cls.FullName, null, decl)}";
+                    return $"(const void*)&{SlotMissStub(cls, null, decl)}";
                 if (decl is not null && _e.SlotTrapThunk(decl, vcall: true) is { } trap)
                     return $"(const void*)&{trap}";
                 return "(const void*)&dn2cpp_vcall_unimplemented";
@@ -3662,7 +3664,7 @@ internal sealed partial class CppEmitter
                         // exact even where the receiver's metadata is stripped.
                         slots.Add(ReceiverIsFirstArg(im.Signature.ReturnType)
                             ? $"(const void*)&{_e.SlotTrapThunk(im, vcall: false) ?? "dn2cpp_itf_slot_missing"}"
-                            : $"(const void*)&{SlotMissStub(cls.FullName, itf.FullName, im)}");
+                            : $"(const void*)&{SlotMissStub(cls, itf, im)}");
                         continue;
                     }
                     // A reference-type impl receives the object pointer directly.
@@ -5236,7 +5238,9 @@ internal sealed partial class CppEmitter
             // types leave these 0 (trailing-member convention). (Gate mirrored by
             // NoteReflectedMemberTypes for array and enum type arguments.)
             string genDefExpr = "nullptr", genArgsExpr = "nullptr";
-            string typeName = Compilation.ReflectionTypeName(cls);
+            string? typeName = (_e.IsCanonicalWorld(cls) || _e.IsRuntimeTemplateLevel(cls)) && cls.Context.TypeArgs.Length != 0
+                ? TypeDefinitionDiagnosticName(cls)
+                : Compilation.ReflectionTypeName(cls);
             int genArgCount = 0;
             if (!_e.IsCanonicalWorld(cls)
                 && _e.GenericDefInfo(cls) is { } gdi && _e._genericDefSyms.TryGetValue(gdi.DefName, out var defSym))
@@ -5249,11 +5253,8 @@ internal sealed partial class CppEmitter
                 {
                     genArgsExpr = GenericArgVector(cls);
                     genArgCount = cls.Context.TypeArgs.Length;
-                    if (_e.CompactTypeName(cls, gdi.DefName, typeName) is string suffix)
-                    {
-                        typeName = suffix;
-                        flags += " | DN2CPP_TF_SPLIT_NAME";
-                    }
+                    if (_e.UseStructuralTypeNames && genArgCount > 0 && CoreIntrinsics.RuntimeTypeInfoSymbol(cls) is null)
+                        typeName = null;
                 }
             }
             var (nestedExpr, nestedCount) = NestedTypeTable(cls.Module, cls.Handle, cls.CppName);

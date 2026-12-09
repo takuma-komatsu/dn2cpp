@@ -339,8 +339,12 @@ echo "hard-error OK: exit $typo_code, named the missing root, emitted nothing"
 
 if [ "$DN2CPP_TRIM_REFLECTION_FULL" = 1 ]; then
 echo "== ILDiet accepts generic roots and rejects missing roots before emission =="
-for root in "$LIBNAME.LibBox" "$LIBNAME.LibBox_Int32"; do
-    OUT="artifacts/trimreflect-ildiet-$root"
+for kind in definition constructed; do
+    root="$LIBNAME.LibBox"
+    if [ "$kind" = constructed ]; then
+        root="$LIBNAME.LibBox\`1[System.Int32], $LIBNAME"
+    fi
+    OUT="artifacts/trimreflect-ildiet-$kind"
     invoke_cli "$APP" -r "$CORELIB" -r "$LIBDLL" --reflection-trim-level conservative \
         --reflection-root "$root" -o "$OUT"
     [ -f "$(ildiet_generation "$OUT/ildiet")/$LIBNAME.dll" ] && [ -f "$OUT/generated.h" ] \
@@ -428,7 +432,9 @@ for mode in $strip_modes; do
         fi
         grep -Eq "^const Dn2CppTypeInfo ti_TrimReflectLib_$owner = .*DN2CPP_TF_METADATA_STRIPPED" "$OUT"/generated*.cpp \
             || { echo "FAIL: unrelated member owner was kept: $mode/$owner" >&2; exit 1; }
-        grep -Fq "PNSE: Reflection over the members of 'TrimReflectLib.$owner'" "$strip_native.records" \
+        display_owner="$owner"
+        [ "$owner" != LibBox_Int32 ] || display_owner='LibBox`1[System.Int32]'
+        grep -Fq "PNSE: Reflection over the members of 'TrimReflectLib.$display_owner'" "$strip_native.records" \
             || { echo "FAIL: stripped member read did not name its owner: $mode/$owner" >&2; exit 1; }
     done
     if [ "$mode" = trimmed ]; then
@@ -532,7 +538,7 @@ for mode in $lookup_modes; do
         grep -Eq "^const Dn2CppTypeInfo gendef_TrimReflectLib_LibBox_1 = .*DN2CPP_TF_METADATA_STRIPPED" "$OUT"/generated*.cpp \
             || { echo "FAIL: type formation kept the open Box member tables" >&2; exit 1; }
         grep -Fq "profile refused: Reflection over the members of '$profile_type'" "$profile_output" \
-            && grep -Fq -- "--reflection-root $profile_type" "$profile_output" \
+            && grep -Fq -- "--reflection-root '$profile_type, RecognizedLookupOnly'" "$profile_output" \
             && grep -Fq -- '--reflection-trim-level none' "$profile_output" \
             || { echo "FAIL: default Aggressive kept identity-only members or offered the wrong remedy" >&2; exit 1; }
     else

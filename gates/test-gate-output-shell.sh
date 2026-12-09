@@ -780,14 +780,15 @@ printf 'about to throw from finalizer\n' > "$fixture/native.input"
 printf 'about to throw from finalizer\r\n' > "$fixture/oracle.input"
 printf '1\n' > "$fixture/native.code"
 printf '127\n' > "$fixture/oracle.code"
-printf '%s\n' 'dn2cpp fatal: unhandled exception in finalizer: System.InvalidOperationException' > "$fixture/native.error"
-printf '%s\r\n' 'Unhandled exception. System.InvalidOperationException: boom' > "$fixture/oracle.error"
+finalizer_type='FinalizerExceptionSubset.FinalizerFault`1[System.Collections.Generic.List`1[System.Int32]]'
+printf 'dn2cpp fatal: unhandled exception in finalizer: %s\n' "$finalizer_type" > "$fixture/native.error"
+printf 'Unhandled exception. %s: boom\r\n' "$finalizer_type" > "$fixture/oracle.error"
 run_case 0 wasm-finalizers
 run_case 1 wasm-finalizers-linux
 run_case 0 wasm-cache-host
 printf 'command not found\n' > "$fixture/oracle.error"
 run_case 1 wasm-finalizers
-printf '%s\r\n' 'Unhandled exception. System.InvalidOperationException: boom' > "$fixture/oracle.error"
+printf 'Unhandled exception. %s: boom\r\n' "$finalizer_type" > "$fixture/oracle.error"
 printf '127\n' > "$fixture/native.code"
 run_case 1 wasm-finalizers
 bash gates/fixtures/luacsharp-output.sh "$py"

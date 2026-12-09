@@ -7,7 +7,8 @@ internal sealed partial class CppEmitter
     private sealed class TypeMetadata
     {
         internal bool Native;
-        internal string Name = "", Base = "nullptr", Vtable = "nullptr", Interfaces = "nullptr";
+        internal string? Name = "";
+        internal string Base = "nullptr", Vtable = "nullptr", Interfaces = "nullptr";
         internal string ToStringFn = "nullptr", HashFn = "nullptr", EqualsFn = "nullptr";
         internal string GenericDef = "nullptr", GenericArgs = "nullptr", EnumUnderlying = "nullptr", ElementType = "nullptr";
         internal string FinalizeFn = "nullptr", Rgctx = "nullptr", TypeObject = "nullptr", FormatSpec = "nullptr";
@@ -32,7 +33,7 @@ internal sealed partial class CppEmitter
     private void EmitTypeInfo(StringBuilder sb, string symbol, TypeMetadata data)
     {
         if (data.Flags.Contains("DN2CPP_TF_GENERICDEF", StringComparison.Ordinal)
-            && _strippedGenericMetadata.Contains(data.DefinitionKey ?? data.Name))
+            && _strippedGenericMetadata.Contains(data.DefinitionKey ?? data.Name!))
             data.Flags = "(" + data.Flags + " | DN2CPP_TF_METADATA_STRIPPED)";
         var coldValues = new List<MetadataValue> {
             MetadataValue.Ref(data.Fields), MetadataValue.Signed(data.FieldCount), MetadataValue.Ref(data.Methods), MetadataValue.Signed(data.MethodCount),
@@ -57,8 +58,10 @@ internal sealed partial class CppEmitter
         string coldHandle = hasCold
             ? $"Dn2CppMetadataHandle<Dn2CppTypeReflection>::from_raw({EmitTypeReflectionRow(sb, "refl_" + symbol, data, cold)})"
             : "nullptr";
+        if (data.Name is null)
+            _namelessTypeInfos.Add(symbol);
         string[] hot = {
-            InternMetadataName(data.Name), data.Base, data.Vtable, data.Interfaces, data.ToStringFn, data.HashFn, data.EqualsFn,
+            data.Name is null ? "nullptr" : InternMetadataName(data.Name), data.Base, data.Vtable, data.Interfaces, data.ToStringFn, data.HashFn, data.EqualsFn,
             data.GenericDef, data.GenericArgs, data.EnumUnderlying, data.ElementType, data.FinalizeFn, data.Rgctx, data.TypeObject, data.FormatSpec,
             data.InstanceSize, data.InterfaceCount.ToString(), data.Flags, data.GenericArgCount.ToString(), data.ArrayRank.ToString(), data.VarianceMask.ToString(),
             coldHandle,

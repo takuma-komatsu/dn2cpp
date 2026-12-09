@@ -12,8 +12,7 @@ using System.Runtime.Intrinsics;
 //
 // The section's subject is therefore the REGISTRY, not the names: every line below
 // asks whether some route reaches the same handle typeof carries — the one-type-info
-// identity guarantee, one route further. Only the mangled-name line is dn2cpp-only,
-// and it is marked at its site.
+// identity guarantee, one route further.
 
 namespace IntrinsicTypeNameSubset
 {
@@ -35,10 +34,6 @@ namespace IntrinsicTypeNameSubset
             Console.WriteLine("vec byfullname=" + (Type.GetType(t.FullName) == t)
                 + " byaqn=" + (Type.GetType(t.AssemblyQualifiedName) == t)
                 + " bytostring=" + (Type.GetType(t.ToString()) == t));
-            // DIVERGES: the dn2cpp-mangled instantiation name IS this handle's registry
-            // key, as it is for every closed generic; real .NET knows no such name and
-            // answers null.
-            Console.WriteLine("vec bymangled=" + (Type.GetType("System.Runtime.Intrinsics.Vector128_Int32") == t));
             // The definition handle, and the MakeGenericType relation — which reads the
             // same table the rows above joined, so it failed for the same reason.
             Console.WriteLine("vecdef byname=" + (Type.GetType("System.Runtime.Intrinsics.Vector128`1") == def)

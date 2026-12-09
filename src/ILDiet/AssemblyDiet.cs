@@ -341,7 +341,7 @@ internal sealed partial class AssemblyDiet : IDisposable
             if (!RootTypes(root.Assembly, root.Type).Any())
                 throw new NotSupportedException("preservation root was not found: " + root.Type);
         foreach (string root in _request.ReflectionRoots)
-            if (!RootTypes("", root).Any())
+            if (!ReflectionRootTypes(root).Any())
                 throw new NotSupportedException("reflection root was not found: " + root);
         foreach (var root in _request.TypeRoots) FindPolicyType(root.Assembly, root.Type);
         foreach (var root in _request.MethodRoots)
@@ -354,6 +354,21 @@ internal sealed partial class AssemblyDiet : IDisposable
         .SelectMany(a => AllTypes(a.Assembly.MainModule.Types))
         .Where(t => RootMatches(t, type, assembly.Length != 0));
 
+    // The IL stage keeps the definition. The transpiler selects the requested
+    // instantiation (and validates its exact arguments) once those handles exist.
+    private IEnumerable<TypeDefinition> ReflectionRootTypes(string text)
+    {
+        if (ReflectionTypeName.Parse(text) is not { Modifiers.Length: 0 } root)
+            throw new NotSupportedException("--reflection-root: invalid CLR type name " + text);
+        string type = root.DefinitionName;
+        string? scope = root.AssemblySimpleName;
+        return _assemblies.Where(a => scope is null
+                || string.Equals(a.Assembly.Name.Name, scope, StringComparison.OrdinalIgnoreCase))
+            .SelectMany(a => AllTypes(a.Assembly.MainModule.Types))
+            .Where(t => Name(t) == type || root.GenericArguments.Length == 0
+                && RootMatches(t, type, qualified: false, allowMangled: false));
+    }
+
     private void Seed()
     {
         foreach (var pair in _policyTypes.OrderBy(p => _byModule[p.Key.Module].Index)
@@ -361,7 +376,7 @@ internal sealed partial class AssemblyDiet : IDisposable
         foreach (var root in _request.Roots)
             foreach (var type in RootTypes(root.Assembly, root.Type)) KeepAll(type);
         foreach (string root in _request.ReflectionRoots)
-            foreach (var type in RootTypes("", root))
+            foreach (var type in ReflectionRootTypes(root))
             {
                 Require(type, TypeState.Metadata | TypeState.Members | TypeState.Explicit);
                 KeepReflectionAncestors(type, new HashSet<TypeDefinition>());
@@ -438,7 +453,7 @@ internal sealed partial class AssemblyDiet : IDisposable
     private static bool PublicType(TypeDefinition type) => type.IsPublic
         || type.IsNestedPublic && type.DeclaringType is not null && PublicType(type.DeclaringType);
 
-    private static bool RootMatches(TypeDefinition type, string root, bool qualified)
+    private static bool RootMatches(TypeDefinition type, string root, bool qualified, bool allowMangled = true)
     {
         if (Name(type) == root) return true;
         if (qualified) return false;
@@ -450,7 +465,7 @@ internal sealed partial class AssemblyDiet : IDisposable
         if (Full(name) == root) return true;
         // Closed mangled roots keep their definition; Compilation subsequently validates
         // that the requested instantiation actually exists in the program.
-        return root.StartsWith(GenericNameStem(type) + "_", StringComparison.Ordinal);
+        return allowMangled && root.StartsWith(GenericNameStem(type) + "_", StringComparison.Ordinal);
     }
 
     private static string GenericNameStem(TypeDefinition type)

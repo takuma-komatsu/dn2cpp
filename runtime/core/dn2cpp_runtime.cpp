@@ -130,7 +130,7 @@ int32_t dn2cpp_str_is_null_or_whitespace(Dn2CppString* s)
 // Object.ToString's own body: GetType().ToString().
 static Dn2CppString* dn2cpp_object_type_display(const Dn2CppTypeInfo* t)
 {
-    if (t == nullptr || t->name == nullptr)
+    if (!dn2cpp_type_has_name(t))
         return dn2cpp_string_from_utf8("System.Object", 13);
     return dn2cpp_type_tostring(t);
 }
@@ -214,7 +214,7 @@ Dn2CppString* dn2cpp_object_tostring(Dn2CppObject* obj)
     if (t == &dn2cpp_type_type)
     {
         const Dn2CppTypeInfo* w = reinterpret_cast<Dn2CppType*>(obj)->typeInfo;
-        if (w != nullptr && w->name != nullptr)
+        if (dn2cpp_type_has_name(w))
             return dn2cpp_type_tostring(w);
     }
     if (t != nullptr && t->reflection().eventSourceName != nullptr)
@@ -310,7 +310,7 @@ Dn2CppObject* dn2cpp_object_memberwise_clone(Dn2CppObject* obj)
     if (t != nullptr && (t->flags & DN2CPP_TF_NO_SHALLOW_CLONE) != 0)
         dn2cpp_throw_platform_not_supported(
             (std::string("MemberwiseClone of '")
-             + ((t->name != nullptr) ? t->name : "<unnamed type>")
+             + dn2cpp_diagnostic_type_name(t, "<unnamed type>")
              + "' is not supported: dn2cpp represents this type as a hand-written runtime "
                "struct that owns native state singularly — a native-heap allocation, an "
                "embedded mutex/condition variable, a running OS thread, or a slot in a "
@@ -342,7 +342,7 @@ Dn2CppObject* dn2cpp_object_memberwise_clone(Dn2CppObject* obj)
         // intrinsic-represented one.
         dn2cpp_throw_platform_not_supported(
             (std::string("MemberwiseClone of '")
-             + ((t != nullptr && t->name != nullptr) ? t->name : "<unnamed type>")
+             + dn2cpp_diagnostic_type_name(t, "<unnamed type>")
              + "' is not supported: no type-info states this type's instance extent, so "
                "there is nothing to copy. Clone it through a type-specific member "
                "instead.").c_str());
@@ -677,7 +677,7 @@ int32_t dn2cpp_array_search_equals(Dn2CppObject* element, Dn2CppObject* value, i
         && t != &dn2cpp_yield_awaiter_type)
     {
         std::string reason = "Non-generic Array search requires an Equals(object) body for value type ";
-        reason += t->name != nullptr ? t->name : "<unknown>";
+        reason += dn2cpp_diagnostic_type_name(t, "<unknown>");
         reason += ".";
         dn2cpp_throw_not_supported_msg(reason.c_str());
     }

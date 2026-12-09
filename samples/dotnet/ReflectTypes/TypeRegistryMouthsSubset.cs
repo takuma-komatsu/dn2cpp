@@ -1,6 +1,7 @@
 #nullable disable
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Text;
 using System.Threading;
@@ -32,6 +33,11 @@ using System.Threading;
 
 namespace TypeRegistryMouthsSubset
 {
+    internal static class RegistryOuter<T>
+    {
+        public struct Entry<U> { }
+    }
+
     class Program
     {
         internal static void Run()
@@ -54,33 +60,50 @@ namespace TypeRegistryMouthsSubset
             SameByName("System.AggregateException", typeof(AggregateException));
         }
 
-        // A native-only probe of the legacy internal spelling, not a CLR name.
-        internal static void RunSplitName(string alias, string shortAlias)
-        {
-            Type expected = typeof(IEnumerable<KeyValuePair<string, List<int>>>);
-            bool listed = Array.IndexOf(expected.Assembly.GetTypes(), expected) >= 0;
-            Console.WriteLine("split-type-name="
-                + ReferenceEquals(Type.GetType(alias), expected) + "/"
-                + ReferenceEquals(expected.Assembly.GetType(alias.ToLowerInvariant(), false, true), expected) + "/"
-                + ReferenceEquals(Type.GetType(expected.AssemblyQualifiedName), expected) + "/"
-                + listed + "/" + (Type.GetType(alias + "_missing") is null));
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static Type Global(string name) => Type.GetType(name, false);
 
-            // Rank-one non-SZ arrays use the same flag bit, in a different
-            // type category. Compound-type naming must read their own name.
+        internal static void RunStructuralNames(bool nativeInventory)
+        {
+            Type expected = typeof(RegistryOuter<List<int>>.Entry<List<int>>);
+            Type itf = typeof(IEnumerable<KeyValuePair<string, List<int>>>);
+            Type equatable = typeof(IEquatable<int>);
+            var typeArgs = expected.GetGenericArguments();
+            Console.WriteLine("constructed-type-name="
+                + ReferenceEquals(Global(expected.AssemblyQualifiedName), expected) + "/"
+                + ReferenceEquals(expected.Assembly.GetType(expected.FullName.ToLowerInvariant(), true, true), expected) + "/"
+                + ReferenceEquals(expected.GetGenericTypeDefinition().MakeGenericType(typeArgs), expected) + "/"
+                + ReferenceEquals(typeArgs[0], typeArgs[1]) + "/"
+                + ReferenceEquals(Global(itf.AssemblyQualifiedName), itf) + "/"
+                + ReferenceEquals(equatable.Assembly.GetType(equatable.FullName, false), equatable) + "/"
+                + ReferenceEquals(typeof(int).GetInterface("IEquatable`1"), equatable) + "/"
+                + (Global(expected.FullName.Replace("+Entry", "+Missing")) is null));
+
+            Type md = typeof(RegistryOuter<List<int>>.Entry<List<int>>[,]);
+            Type sz = typeof(RegistryOuter<List<int>>.Entry<List<int>>[]);
+            // Owns a registry row beyond the recursion limit for generic arguments.
+            Type deep = typeof(int[][][][][][][][][][][][][][][][][]);
             Type rankOne = typeof(int).MakeArrayType(1);
             Type byref = rankOne.MakeByRefType();
             Type nested = rankOne.MakeArrayType();
-            Console.WriteLine("non-sz-type-name=" + (!rankOne.IsSZArray) + "/"
+            Console.WriteLine("structural-array-name=" + (!rankOne.IsSZArray) + "/"
                 + ReferenceEquals(byref.GetElementType(), rankOne) + "/"
                 + (byref.FullName == "System.Int32[*]&") + "/"
                 + ReferenceEquals(nested.GetElementType(), rankOne) + "/"
-                + (nested.FullName == "System.Int32[*][]"));
-
-            Type equatable = typeof(IEquatable<int>);
-            Console.WriteLine("short-split-type-name="
-                + ReferenceEquals(Type.GetType(shortAlias), equatable) + "/"
-                + ReferenceEquals(equatable.Assembly.GetType(shortAlias.ToLowerInvariant(), false, true), equatable) + "/"
-                + (Type.GetType(shortAlias + "_missing") is null));
+                + (nested.FullName == "System.Int32[*][]") + "/"
+                + ReferenceEquals(Global(rankOne.AssemblyQualifiedName), rankOne) + "/"
+                + ReferenceEquals(Global(md.AssemblyQualifiedName), md) + "/"
+                + ReferenceEquals(sz.Assembly.GetType(sz.FullName, false), sz) + "/"
+                + ReferenceEquals(sz.GetElementType(), md.GetElementType()) + "/"
+                + ReferenceEquals(deep.Assembly.GetType(deep.FullName, false), deep));
+            // Unlike CLR definition-only enumeration, the native registry lists
+            // retained instantiated handles too. Dropping their names must not drop the rows.
+            if (nativeInventory)
+                Console.WriteLine("constructed-type-inventory="
+                    + (Array.IndexOf(itf.Assembly.GetTypes(), itf) >= 0));
+            if (nativeInventory)
+                Console.WriteLine("unretained-array-misses="
+                    + (expected.Assembly.GetType(expected.FullName + "[,,,,]", false) is null));
         }
 
         private static void ShowDef(string tag, Type d) =>

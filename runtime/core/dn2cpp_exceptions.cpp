@@ -58,11 +58,12 @@
 {
     char buf[512];
     const Dn2CppTypeInfo* t = self != nullptr ? self->type : nullptr;
-    if (t == nullptr || t->name == nullptr)
+    if (!dn2cpp_type_has_name(t))
         dn2cpp_fail("virtual call through a slot with no emitted implementation "
                     "(receiver unreadable — a struct-returning virtual?)");
     int n = std::snprintf(buf, sizeof(buf),
-        "virtual call on %s through a slot with no emitted implementation", t->name);
+        "virtual call on %s through a slot with no emitted implementation",
+        dn2cpp_diagnostic_type_name(t).c_str());
     if (t->vtable != nullptr)
     {
         const char* sep = " — the method is one of: ";
@@ -74,7 +75,7 @@
                 if (m.vtableSlot < 0 || t->vtable[m.vtableSlot] != trap)
                     continue;
                 n += std::snprintf(buf + n, sizeof(buf) - static_cast<size_t>(n), "%s%s.%s",
-                    sep, b->name != nullptr ? b->name : "?", m.name != nullptr ? m.name : "?");
+                    sep, dn2cpp_diagnostic_type_name(b).c_str(), m.name != nullptr ? m.name : "?");
                 sep = ", ";
                 if (n <= 0 || n >= static_cast<int>(sizeof(buf)))
                     break;
@@ -206,7 +207,8 @@ bool dn2cpp_type_is_exception(const Dn2CppTypeInfo* ti)
 {
     for (const Dn2CppTypeInfo* t = ti; t != nullptr; t = t->base)
     {
-        if (t == &dn2cpp_exception_type || std::strcmp(t->name, "System.Exception") == 0)
+        if (t == &dn2cpp_exception_type
+            || (t->name != nullptr && std::strcmp(t->name, "System.Exception") == 0))
             return true;
     }
     return false;
@@ -1072,7 +1074,7 @@ void dn2cpp_require_layout(const Dn2CppTypeInfo* ti)
         dn2cpp_throw_platform_not_supported("Reflection: a signature type has no allocation layout");
     if (ti == nullptr || (ti->flags & DN2CPP_TF_LAYOUT_UNKNOWN) == 0)
         return;
-    const char* name = ti->name != nullptr ? ti->name : "<unnamed type>";
+    const auto name = dn2cpp_diagnostic_type_name(ti, "<unnamed type>");
     char buf[512];
     std::snprintf(buf, sizeof(buf),
         "The size of '%s' is not available: the transpiler reached this value type "
@@ -1082,7 +1084,7 @@ void dn2cpp_require_layout(const Dn2CppTypeInfo* ti)
         "explicit layout the emitted C++ cannot represent). Use the type in code — a "
         "value of it anywhere gives it a real layout — rather than naming it only in a "
         "typeof/MakeGenericType.",
-        name);
+        name.c_str());
     dn2cpp_throw_platform_not_supported(buf);
 }
 
@@ -1258,7 +1260,7 @@ Dn2CppString* dn2cpp_exception_message_stored(Dn2CppObject* ex)
     // message, so this base form is the documented approximation for the rare
     // default-constructed case.
     std::string s = "Exception of type '";
-    s += (ex->type != nullptr && ex->type->name != nullptr) ? ex->type->name : "System.Exception";
+    s += dn2cpp_diagnostic_type_name(ex->type, "System.Exception");
     s += "' was thrown.";
     return dn2cpp_string_from_utf8(s.c_str(), static_cast<int32_t>(s.size()));
 }
@@ -1300,8 +1302,8 @@ Dn2CppString* dn2cpp_exception_message(Dn2CppObject* ex)
 // Declared degradations:
 //   - -O2 inlining erases frames; only what the unwinder sees is reported.
 //   - A shared-generic canonical body emits no row of its own; every
-//     instantiation's row points at it. The index keeps the lexicographically
-//     smallest (declaringType, name) pair and marks the frame
+//     instantiation's row points at it. The index picks a representative in
+//     deterministic emitted order and marks the frame
 //     "[shared generic]" — deterministic, but the named instantiation may not
 //     be the executing one. Linker ICF collapses the same way.
 //   - A frame whose function is not a table row (runtime C++, an intrinsic body, an
@@ -1321,16 +1323,27 @@ void dn2cpp_stack_names_install(const Dn2CppStackNameImage* image)
 struct Dn2CppExcFrameEntry
 {
     uintptr_t fn;
+    const Dn2CppTypeInfo* owner;
     const char* typeName;
     const char* methodName;
     bool collapsed; // distinct names share this fnPtr (shared generics / ICF)
 };
 
-static int dn2cpp_exc_compare_names(const Dn2CppExcFrameEntry& a, const Dn2CppExcFrameEntry& b)
+static bool dn2cpp_exc_same_name(const Dn2CppExcFrameEntry& a, const Dn2CppExcFrameEntry& b)
 {
-    int c = std::strcmp(a.typeName != nullptr ? a.typeName : "", b.typeName != nullptr ? b.typeName : "");
-    return c != 0 ? c : std::strcmp(a.methodName != nullptr ? a.methodName : "",
-                                     b.methodName != nullptr ? b.methodName : "");
+    if (a.owner != nullptr && b.owner != nullptr && a.owner != b.owner)
+        return false;
+    auto name = [](const Dn2CppExcFrameEntry& row) {
+        return row.owner != nullptr ? row.owner->name : row.typeName;
+    };
+    const char* aName = name(a);
+    const char* bName = name(b);
+    if (aName != bName && (aName == nullptr || bName == nullptr || std::strcmp(aName, bName) != 0))
+        return false;
+    if (aName == nullptr && a.owner != b.owner)
+        return false;
+    return std::strcmp(a.methodName != nullptr ? a.methodName : "",
+                       b.methodName != nullptr ? b.methodName : "") == 0;
 }
 
 struct Dn2CppExcFrameIndex
@@ -1351,7 +1364,7 @@ static std::vector<Dn2CppExcFrameEntry>& dn2cpp_exc_fn_index()
             {
                 const auto* owner = mi->declaringType;
                 rows.push_back({ reinterpret_cast<uintptr_t>(mi->fnPtr),
-                    dn2cpp_type_internal_name(owner), mi->name, false });
+                    owner, nullptr, mi->name, false });
             }
         };
         auto add = [&addMethod](Dn2CppMetadataTable<Dn2CppMethodInfo> table, int32_t count)
@@ -1382,23 +1395,26 @@ static std::vector<Dn2CppExcFrameEntry>& dn2cpp_exc_fn_index()
                 for (int32_t i = 0; i < block.count; i++)
                 {
                     const auto& row = block.rows[i];
-                    rows.push_back({ reinterpret_cast<uintptr_t>(row.entry),
-                        nameAt(row.typeOffset), nameAt(row.methodOffset), false });
+                    const auto typeIndex = (row.typeOffset & 0x80000000u) != 0
+                        ? (row.typeOffset & 0x7fffffffu) - image->ownerTypeStart
+                        : UINT32_MAX;
+                    const auto* owner = typeIndex < static_cast<uint32_t>(dn2cpp_type_registry_info.count)
+                        ? dn2cpp_type_registry[typeIndex].type : nullptr;
+                    rows.push_back({ reinterpret_cast<uintptr_t>(row.entry), owner,
+                        owner == nullptr ? nameAt(row.typeOffset) : nullptr, nameAt(row.methodOffset), false });
                 }
             }
         }
-        std::sort(rows.begin(), rows.end(),
-            [](const Dn2CppExcFrameEntry& a, const Dn2CppExcFrameEntry& b)
-            {
-                return a.fn == b.fn ? dn2cpp_exc_compare_names(a, b) < 0 : a.fn < b.fn;
-            });
+        // Stable within one function: no type-name reconstruction to sort the index.
+        std::stable_sort(rows.begin(), rows.end(),
+            [](const Dn2CppExcFrameEntry& a, const Dn2CppExcFrameEntry& b) { return a.fn < b.fn; });
         for (size_t i = 0; i < rows.size(); i++)
         {
             if (!state.entries.empty() && state.entries.back().fn == rows[i].fn)
             {
                 // A second row naming the same body: keep the representative,
                 // note the collapse when it is a genuinely different identity.
-                if (dn2cpp_exc_compare_names(state.entries.back(), rows[i]) != 0)
+                if (!dn2cpp_exc_same_name(state.entries.back(), rows[i]))
                     state.entries.back().collapsed = true;
                 continue;
             }
@@ -1445,7 +1461,10 @@ static bool dn2cpp_exc_frame_text(void* fnEntry, std::string& out)
     const Dn2CppExcFrameEntry* e = dn2cpp_exc_resolve_entry(fnEntry);
     if (e == nullptr)
         return false;
-    out += e->typeName != nullptr ? e->typeName : "<unknown>";
+    if (e->owner != nullptr)
+        out += dn2cpp_diagnostic_type_name(e->owner, "<unknown>");
+    else
+        out += e->typeName != nullptr ? e->typeName : "<unknown>";
     out += '.';
     out += e->methodName != nullptr ? e->methodName : "<unknown>";
     out += "()";
@@ -1541,7 +1560,7 @@ Dn2CppString* dn2cpp_exception_base_tostring(Dn2CppObject* ex)
     if (ex == nullptr)
         dn2cpp_throw_null_reference();
     std::u16string s;
-    if (ex->type != nullptr && ex->type->name != nullptr)
+    if (dn2cpp_type_has_name(ex->type))
         dn2cpp_append_exception_text(s, dn2cpp_type_tostring(ex->type));
     else
         s = u"System.Exception";
@@ -1651,11 +1670,10 @@ int dn2cpp_boundary_sink_installed()
 // existing consumer greps for.
 static void dn2cpp_report_boundary_tostring_failure(Dn2CppObject* exc, const char* where)
 {
-    const char* type = exc->type != nullptr && exc->type->name != nullptr
-        ? exc->type->name : "<unknown>";
+    const auto type = dn2cpp_diagnostic_type_name(exc->type, "<unknown>");
     std::fprintf(stderr,
         "[dn2cpp] unhandled managed exception in %s: %s (its ToString threw)\n",
-        where, type);
+        where, type.c_str());
     std::fflush(stderr);
 }
 

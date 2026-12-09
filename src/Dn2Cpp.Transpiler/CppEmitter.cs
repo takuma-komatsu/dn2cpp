@@ -248,6 +248,7 @@ internal sealed partial class CppEmitter
     /// <see cref="EmitArrayTypeInfos"/> so <see cref="EmitTypeRegistry"/> can resolve
     /// <c>Type.GetType("T[]")</c> to it.</summary>
     private readonly Dictionary<string, string> _arrayTypeSyms = new(System.StringComparer.Ordinal);
+    private readonly List<string> _structuralArrayTypeRefs = new();
 
     /// <summary>The intrinsic-modeled classes given a minimal <c>ti_</c> because a lowering
     /// named their own handle and nothing else emits them
@@ -3678,7 +3679,7 @@ internal sealed partial class CppEmitter
                 {
                     slots[decl.VtableSlot] = ReceiverIsFirstArg(decl.Signature.ReturnType)
                         ? $"(const void*)&{SlotTrapThunk(decl, vcall: false) ?? "dn2cpp_itf_slot_missing"}"
-                        : $"(const void*)&{ArraySlotMissStub(sb, stubs, "mdarrslotmiss_", "(rank>=2 array)", disp.Itf.FullName, decl)}";
+                        : $"(const void*)&{ArraySlotMissStub(sb, stubs, "mdarrslotmiss_", (SlotDiagnosticName("(rank>=2 array)"), false), disp.Itf, decl)}";
                     continue;
                 }
                 string retCpp = CppTypes.Of(decl.Signature.ReturnType);
@@ -3862,7 +3863,7 @@ internal sealed partial class CppEmitter
                 {
                     slots[decl.VtableSlot] = ReceiverIsFirstArg(decl.Signature.ReturnType)
                         ? $"(const void*)&{SlotTrapThunk(decl, vcall: false) ?? "dn2cpp_itf_slot_missing"}"
-                        : $"(const void*)&{ArraySlotMissStub(sb, stubs, "enumslotmiss_", "System.Enum", disp.Itf.FullName, decl)}";
+                        : $"(const void*)&{ArraySlotMissStub(sb, stubs, "enumslotmiss_", (SlotDiagnosticName("System.Enum"), false), disp.Itf, decl)}";
                     continue;
                 }
                 slots[decl.VtableSlot] = $"(const void*)&{impl.Emittable.CppName}";
@@ -4243,8 +4244,8 @@ internal sealed partial class CppEmitter
     /// <summary>Per-element array type-infos: one <c>ti_arr_&lt;T&gt;</c> per
     /// SZArray element type reached via <c>newarr</c>/<c>typeof(T[])</c>, carrying
     /// DN2CPP_TF_ARRAY, the element's type-info (elementType — backs GetElementType) and
-    /// rank 1. Each is registered under its CLR array name (e.g. "System.Int32[]") so
-    /// Type.GetType("T[]") resolves to it. When an array of T is cast to
+    /// rank 1. Its row is found by element and rank when resolving Type.GetType("T[]").
+    /// When an array of T is cast to
     /// <c>IEnumerable&lt;T&gt;</c> at runtime, the type-info also gets a real
     /// interface-dispatch map whose <c>GetEnumerator</c> wraps the array into the
     /// <c>SZArrayEnumerable&lt;T&gt;</c> enumerator — so the cast/foreach resolve on the
@@ -4272,22 +4273,26 @@ internal sealed partial class CppEmitter
         // constant that constructed generic arguments and nested array elements name. Shape matches
         // dn2cpp_array_ti's fabricated identity (ARRAY|SEALED, real elementType and rank, no
         // rows — MD dispatch is the shared rank-keyed table); the registry row
-        // EmitTypeRegistry takes from _arrayTypeSyms is what makes the interner answer THIS
-        // handle for every `new T[,]` of the shape, so the static symbol and the interned
+        // makes the interner answer THIS handle for every `new T[,]` of the shape,
+        // so the static symbol and the interned
         // identity stay one.
         foreach (var (key, md) in _c.MdArrayTypes.OrderBy(kv => kv.Key, System.StringComparer.Ordinal))
         {
             var sb = output.BeginDataBlock();
-            string clr = ArrayClrName(md);
+            string elemTi = ElemTi(md.Element!);
+            string? clr = UseStructuralTypeNames && elemTi != UnresolvedReflectionType ? null : ArrayClrName(md);
             DeclareLateArrayHandles(output, "md_" + key);
             EmitTypeInfo(sb, $"ti_md_{key}", new TypeMetadata {
                 Native = _c.UsesNativeReflectionMetadata(md),
                 Name = clr, Flags = "DN2CPP_TF_ARRAY | DN2CPP_TF_SEALED"
                     + (md.Rank == 1 ? " | DN2CPP_TF_NON_SZ_ARRAY" : ""),
-                ElementType = ElemTi(md.Element!), ArrayRank = md.Rank, TypeObject = "&ty_md_" + key,
+                ElementType = elemTi, ArrayRank = md.Rank, TypeObject = "&ty_md_" + key,
             });
             sb.AppendLine($"const Dn2CppType ty_md_{key} = {{ {{ &dn2cpp_type_type }}, &ti_md_{key} }};");
-            _arrayTypeSyms[clr] = "&ti_md_" + key;
+            if (clr is null)
+                _structuralArrayTypeRefs.Add("&ti_md_" + key);
+            else
+                _arrayTypeSyms[clr] = "&ti_md_" + key;
         }
         foreach (var (key, element) in _c.ArrayElementTypes.OrderBy(kv => kv.Key, System.StringComparer.Ordinal))
         {
@@ -4298,7 +4303,9 @@ internal sealed partial class CppEmitter
             }
             var sb = output.BeginDataBlock();
             string sym = "ti_arr_" + key;
-            string clrName = ArrayClrName(element) + "[]";
+            string elemTi = ElemTi(element);
+            string? clrName = UseStructuralTypeNames && elemTi != UnresolvedReflectionType
+                ? null : ArrayClrName(element) + "[]";
             DeclareLateArrayHandles(output, "arr_" + key);
             // SZArray interface dispatch map: wired only when an array of this
             // element is actually used as a collection interface at runtime AND the wrapper
@@ -4337,10 +4344,13 @@ internal sealed partial class CppEmitter
             EmitTypeInfo(sb, sym, new TypeMetadata {
                 Native = _c.UsesNativeReflectionMetadata(TypeDesc.MakeSZArray(element)),
                 Name = clrName, Interfaces = itfsExpr, InterfaceCount = int.Parse(itfCount),
-                Flags = "DN2CPP_TF_ARRAY | DN2CPP_TF_SEALED", ElementType = ElemTi(element), ArrayRank = 1, TypeObject = "&ty_arr_" + key,
+                Flags = "DN2CPP_TF_ARRAY | DN2CPP_TF_SEALED", ElementType = elemTi, ArrayRank = 1, TypeObject = "&ty_arr_" + key,
             });
             sb.AppendLine($"const Dn2CppType ty_arr_{key} = {{ {{ &dn2cpp_type_type }}, &{sym} }};");
-            _arrayTypeSyms[clrName] = "&" + sym;
+            if (clrName is null)
+                _structuralArrayTypeRefs.Add("&" + sym);
+            else
+                _arrayTypeSyms[clrName] = "&" + sym;
         }
     }
 
@@ -4378,7 +4388,8 @@ internal sealed partial class CppEmitter
         if (!_emit.Contains(aei.Szae) || !_c.Reachable.Contains(aei.Ctor) || aei.Dispatches.Count == 0)
             return null;
         string arrCpp = CppTypes.Of(aei.Ctor.Signature.ParameterTypes[0]); // T[] C++ type
-        string arrClr = ArrayClrName(aei.Elem) + "[]";
+        var owner = UseStructuralTypeNames
+            ? ("&ti_arr_" + key, true) : (SlotDiagnosticName(ArrayClrName(aei.Elem) + "[]"), false);
         var entries = new List<(string Row, string Targets)>();
         int i = 0;
         foreach (var disp in aei.Dispatches)
@@ -4405,7 +4416,7 @@ internal sealed partial class CppEmitter
                     // struct-returning slot's descriptor is baked into a named stub.
                     slots[decl.VtableSlot] = ReceiverIsFirstArg(decl.Signature.ReturnType)
                         ? $"(const void*)&{SlotTrapThunk(decl, vcall: false) ?? "dn2cpp_itf_slot_missing"}"
-                        : $"(const void*)&{ArraySlotMissStub(sb, arrSlotStubs, "arrslotmiss_", arrClr, disp.Itf.FullName, decl)}";
+                        : $"(const void*)&{ArraySlotMissStub(sb, arrSlotStubs, "arrslotmiss_", owner, disp.Itf, decl)}";
                     continue;
                 }
                 string retCpp = CppTypes.Of(decl.Signature.ReturnType);
@@ -6094,45 +6105,20 @@ internal sealed partial class CppEmitter
         .Replace("\\", "\\\\").Replace("\"", "\\\"")
         .Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t");
 
-    private readonly HashSet<ClassInfo> _splitTypeNames = new();
+    // Patch imports bind the names written by the matching base's ABI manifest.
+    // Standalone console images need names only for definitions and ordinary types.
+    private bool UseStructuralTypeNames => !_hotUpdateBase && _backend is ConsoleBackend;
 
-    private string? CompactTypeName(ClassInfo cls, string definitionKey, string name)
-    {
-        // Prove the old spelling at emission. The runtime uses the definition's
-        // stem and this exact suffix, not a second implementation of IL mangling.
-        // Limit this to top-level closed interfaces with normal AOT identity;
-        // symbols and HotUpdate's image/manifest names keep the old representation.
-        if (_hotUpdateBase || _backend is not ConsoleBackend || !cls.IsInterface
-            || name.Any(c => c < '!' || c > '~' || c is '+' or '[' or ']' or ',' or '\\')
-            || _metadataNameIds.ContainsKey(name) || _slotNameIds.ContainsKey(name))
-            return null;
-        string definition = Compilation.GenericDefinitionName(definitionKey);
-        int arity = definition.IndexOf('`');
-        if (arity <= 0 || definition.Contains('+') || name.Length <= arity || name[arity] != '_'
-            || !name.AsSpan(0, arity).SequenceEqual(definition.AsSpan(0, arity)))
-            return null;
-        _splitTypeNames.Add(cls);
-        return name.Substring(arity);
-    }
+    private readonly HashSet<string> _namelessTypeInfos = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _typeRegistryIndices = new(StringComparer.Ordinal);
 
-    /// <summary>Type name registry: a CLR-reflection-name → Dn2CppTypeInfo* table
-    /// backing Type.GetType(string). Seeds every runtime-owned/bound/raised handle from
-    /// <see cref="CoreIntrinsics.RuntimeTypeInfoRows"/> — the same table typeof asks — then
-    /// every emitted user type/enum keyed by <see cref="Compilation.ReflectionTypeName"/>
-    /// — the same string baked into its type-info's <c>name</c>, so a nested type
-    /// resolves under the CLR '+' syntax (<c>Type.GetType("Ns.Outer+Inner")</c>) and
-    /// two same-named nested types get distinct keys instead of the first silently
-    /// swallowing the second. Deduped by name (the runtime seed wins). A closed generic's
-    /// key stays the MANGLED instantiation name; the CLR <c>Ns.List`1[[…]]</c>
-    /// spelling resolves through the runtime's structural fallback instead
-    /// (<c>dn2cpp_resolve_type_name</c>), never through a key here. Still out
-    /// of scope, like IL2CPP's metadata resolving only built-in types: any type this
-    /// emission defines no type-info for.</summary>
+    /// <summary>Assembly-scoped names resolve leaves and generic definitions.
+    /// Constructed types keep their original handles for structural lookup and enumeration.</summary>
     private void EmitTypeRegistry(StringBuilder sb)
     {
         sb.AppendLine("// ---- type name registry (Type.GetType) ----");
         var seen = new HashSet<(string Name, string? Assembly)>();
-        var rows = new List<(string Name, string Handle, int Rank, bool ParentWinner, bool SplitName)>();
+        var rows = new List<(string? Name, string Handle, int Rank, bool ParentWinner)>();
         var caseRanks = BuildTypeNameCaseRanks();
         // Nested folded lookup compares siblings only after its exact parent is chosen.
         var maxSiblingRanks = new Dictionary<(string Assembly, string Parent), Dictionary<string, int>>();
@@ -6167,13 +6153,16 @@ internal sealed partial class CppEmitter
             }
             return true;
         }
-        void Add(string name, string handle, string? assembly = null, bool splitName = false)
+        void Add(string? name, string handle, string? assembly = null)
         {
-            if (!seen.Add((name, assembly)))
+            if (name is not null && _namelessTypeInfos.Contains(handle.Substring(1)))
+                name = null;
+            if (name is null ? _typeRegistryIndices.ContainsKey(handle) : !seen.Add((name, assembly)))
                 return;
-            int rank = assembly is not null && caseRanks.TryGetValue((assembly, name), out int known)
-                ? known : 0;
-            rows.Add((name, handle, rank, ParentWinner(name, assembly), splitName));
+            int rank = name is not null && assembly is not null
+                && caseRanks.TryGetValue((assembly, name), out int known) ? known : 0;
+            _typeRegistryIndices.TryAdd(handle, rows.Count);
+            rows.Add((name, handle, rank, name is null || ParentWinner(name, assembly)));
         }
         // The seed is DERIVED from the three runtime type-info tables, never listed here:
         // typeof asks them through ClassInfo.CppTypeInfoName, so a second list is a second
@@ -6184,13 +6173,11 @@ internal sealed partial class CppEmitter
         // load, and eh_catch_matches aborts the process the first time it is tested.
         foreach (var (name, handle) in CoreIntrinsics.RuntimeTypeInfoRows())
             Add(name, handle, CoreIntrinsics.RuntimeTypeInfoAssemblyName(name));
-        // A runtime-template level's ti_ exists but is NOT a CLR type — the
-        // synthesized clones register their closed names on the dynamic
-        // side-chain at MakeGenericType time.
+        // A runtime-template level is not a CLR type. Its synthesized clones
+        // are interned separately by definition and ordered arguments.
         foreach (var cls in EmittedClasses.Where(c => !c.IsEnum && !IsCanonicalWorld(c)
                      && !IsRuntimeTemplateLevel(c)))
-            Add(Compilation.ReflectionTypeName(cls), TypeInfoRef(cls, "type-name registry row"), cls.Module.AssemblyName,
-                _splitTypeNames.Contains(cls));
+            Add(Compilation.ReflectionTypeName(cls), TypeInfoRef(cls, "type-name registry row"), cls.Module.AssemblyName);
         foreach (var en in _c.ReferencedTypes.Where(c => c.IsEnum))
             Add(Compilation.ReflectionTypeName(en), TypeInfoRef(en, "type-name registry row (enum)"), en.Module.AssemblyName);
         // The minimal type-infos of the referenced intrinsics (StringBuilder, CultureInfo,
@@ -6214,6 +6201,8 @@ internal sealed partial class CppEmitter
         // EmitTypeInfos, which precedes this method).
         foreach (var (name, handle) in _arrayTypeSyms)
             Add(name, handle);
+        foreach (string handle in _structuralArrayTypeRefs)
+            Add(null, handle);
         var forwarders = BuildTypeForwarders(caseRanks,
             new HashSet<string>(seen.Select(entry => entry.Name), StringComparer.OrdinalIgnoreCase));
         if (forwarders.Count != 0)
@@ -6230,8 +6219,6 @@ internal sealed partial class CppEmitter
             sb.AppendLine(" };");
         }
         var literalNames = new List<string>();
-        var splitNames = new List<(uint Hash, int Row)>();
-        int shortestSplitName = int.MaxValue;
         sb.Append("const Dn2CppTypeRegEntry dn2cpp_type_registry[] = { ");
         for (int i = 0; i < rows.Count; i++)
         {
@@ -6240,16 +6227,8 @@ internal sealed partial class CppEmitter
             // Every alias denotes a byte in the same array. Keep other names'
             // exact UTF-8 literals out of the metadata pool.
             string name;
-            if (row.SplitName)
-            {
-                name = "Dn2CppTypeRegEntry::splitNameRef";
-                shortestSplitName = Math.Min(shortestSplitName, row.Name.Length);
-                // The selected legacy spellings are ASCII. Match the runtime's FNV-1a.
-                uint hash = 2166136261u;
-                foreach (char c in row.Name)
-                    hash = unchecked((hash ^ (uint)c) * 16777619u);
-                splitNames.Add((hash, i));
-            }
+            if (row.Name is null)
+                name = "Dn2CppTypeRegEntry::nameless";
             else if (_metadataNameIds.ContainsKey(row.Name) && IsCLiteralSafe(row.Name))
                 name = InternMetadataName(row.Name) + " - md_name_pool";
             else
@@ -6267,17 +6246,7 @@ internal sealed partial class CppEmitter
             sb.AppendLine("static const char* const dn2cpp_type_name_literals[] = { " + string.Join(", ", literalNames) + " };");
         string forwarderTable = forwarders.Count == 0 ? "nullptr" : "dn2cpp_type_forwarders";
         string literalTable = literalNames.Count == 0 ? "nullptr" : "dn2cpp_type_name_literals";
-        string splitIndex = "";
-        if (splitNames.Count != 0)
-        {
-            // Keep these cold aliases out of the eagerly built ordinary name index.
-            sb.AppendLine("static const Dn2CppSplitTypeName dn2cpp_split_type_names[] = {");
-            foreach (var (hash, row) in splitNames.OrderBy(e => e.Hash).ThenBy(e => e.Row))
-                sb.AppendLine($"    {{ {hash}u, {row} }},");
-            sb.AppendLine("};");
-            splitIndex = $", dn2cpp_split_type_names, {splitNames.Count}, {shortestSplitName}";
-        }
-        sb.AppendLine($"const Dn2CppTypeRegistryInfo dn2cpp_type_registry_info = {{ {rows.Count}, {forwarders.Count}, {forwarderTable}, md_name_pool, {literalTable}{splitIndex} }};");
+        sb.AppendLine($"const Dn2CppTypeRegistryInfo dn2cpp_type_registry_info = {{ {rows.Count}, {forwarders.Count}, {forwarderTable}, md_name_pool, {literalTable} }};");
         sb.AppendLine();
     }
 
@@ -7866,19 +7835,39 @@ internal sealed partial class CppEmitter
         return "dn2cpp_slot_name_" + id;
     }
 
-    private string NamedSlotMissArgs(string owner, string? itf, MethodInfo decl) =>
-        $"{SlotDiagnosticName(owner)}, {(itf is null ? "nullptr" : SlotDiagnosticName(itf))}, {SlotDiagnosticName(decl.Name)}";
+    private (string Expression, bool IsType) SlotDiagnosticOwner(ClassInfo cls)
+    {
+        if (!UseStructuralTypeNames || cls.Context.TypeArgs.Length == 0)
+            return (SlotDiagnosticName(cls.FullName), false);
+        // Failure stubs must not root a type just to report a name.
+        if (TypeInfoSymbolDefined(cls.CppTypeInfoName))
+            return (TypeInfoRef(cls, "named dispatch failure"), true);
+        return (SlotDiagnosticName(TypeDefinitionDiagnosticName(cls)), false);
+    }
+
+    private static string TypeDefinitionDiagnosticName(ClassInfo cls) =>
+        cls.Handle.IsNil ? cls.Name : MethodCompiler.OpenDefBacktickName(cls.Module, cls.Handle) ?? cls.Name;
+
+    private (string Text, int TypeMask) NamedSlotMissArgs((string Expression, bool IsType) owner,
+        ClassInfo? itf, MethodInfo decl)
+    {
+        var iface = itf is null ? (Expression: "nullptr", IsType: false) : SlotDiagnosticOwner(itf);
+        return ($"{owner.Expression}, {iface.Expression}, {SlotDiagnosticName(decl.Name)}",
+            (owner.IsType ? 1 : 0) | (iface.IsType ? 2 : 0));
+    }
 
     // Keep the existing slot signature (including wasm call_indirect) and the
     // stub's own address for distinguishing managed reflection from fatal dispatch.
-    private string NamedSlotMissStubDef(string name, string args, MethodInfo decl) =>
-        SlotStubDef(name, $"dn2cpp_slot_missing_named_parts({args}, (const void*)&{name});", decl);
+    private string NamedSlotMissStubDef(string name, (string Text, int TypeMask) args, MethodInfo decl) =>
+        SlotStubDef(name, args.TypeMask == 0
+            ? $"dn2cpp_slot_missing_named_parts({args.Text}, (const void*)&{name});"
+            : $"dn2cpp_slot_missing_structural_parts({args.Text}, (const void*)&{name}, {args.TypeMask}u);", decl);
 
     private string ArraySlotMissStub(StringBuilder sb, Dictionary<string, string> stubs,
-        string prefix, string owner, string itf, MethodInfo decl)
+        string prefix, (string Expression, bool IsType) owner, ClassInfo itf, MethodInfo decl)
     {
-        string args = NamedSlotMissArgs(owner, itf, decl);
-        string key = SlotStubKey(args, decl);
+        var args = NamedSlotMissArgs(owner, itf, decl);
+        string key = SlotStubKey(args.Text + "," + args.TypeMask, decl);
         if (!stubs.TryGetValue(key, out var name))
         {
             name = prefix + stubs.Count;
