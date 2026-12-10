@@ -1042,6 +1042,7 @@ internal sealed partial class CppEmitter
         // which is one of the seeds. A no-op when trimming is disabled.
         _c.ComputeReflectionKeepSet();
         EmitTypeInfos(o);
+        EmitNamedSlotMissReporters(o.Header);
         EmitReflectionTypeTokens(o);
         _c.ValidateInvariantCompareInfoDispatch();
         // Every ti_ an emitted body named is now either defined by the type-info emission
@@ -4338,7 +4339,7 @@ internal sealed partial class CppEmitter
             // IList), normally forwarding through a fresh SZArrayEnumerable<T>.
             string itfsExpr = "nullptr", itfCount = "0";
             if (_c.ArrayEnumerableElementTypes.TryGetValue(key, out var aei)
-                && EmitArrayEnumerableMap(sb, key, aei, arrItfPools, arrSlotStubs,
+                && EmitArrayEnumerableMap(sb, key, aei, arrItfPools, arrSlotStubs, -output.DataChunks,
                     output.SplitData && IsReferenceFallbackArray(aei), output.SplitData ? output.Data : null) is { } map)
             {
                 itfsExpr = map.Sym;
@@ -4406,7 +4407,7 @@ internal sealed partial class CppEmitter
     /// emitted (defensive — then the array keeps no map).
     /// </summary>
     private (string Sym, int Count)? EmitArrayEnumerableMap(StringBuilder sb, string key, Compilation.ArrayEnumerableInfo aei,
-        Dictionary<string, string> arrItfPools, Dictionary<string, string> arrSlotStubs, bool externalMap,
+        Dictionary<string, string> arrItfPools, Dictionary<string, string> arrSlotStubs, int reportUnit, bool externalMap,
         StringBuilder? directMetadataOwner)
     {
         if (!_emit.Contains(aei.Szae) || !_c.Reachable.Contains(aei.Ctor) || aei.Dispatches.Count == 0)
@@ -4442,7 +4443,7 @@ internal sealed partial class CppEmitter
                     // struct-returning slot's descriptor is baked into a named stub.
                     slots[decl.VtableSlot] = ReceiverIsFirstArg(decl.Signature.ReturnType)
                         ? $"(const void*)&{SlotTrapThunk(decl, vcall: false) ?? "dn2cpp_itf_slot_missing"}"
-                        : $"(const void*)&{ArraySlotMissStub(sb, arrSlotStubs, "arrslotmiss_", owner, disp.Itf, decl)}";
+                        : $"(const void*)&{ArraySlotMissStub(sb, arrSlotStubs, "arrslotmiss_", owner, disp.Itf, decl, reportUnit)}";
                     continue;
                 }
                 if (canShareCount && _c.IsSZArrayCountSlot(decl) && CanSkipSZArrayCountBody(impl)
@@ -7890,30 +7891,84 @@ internal sealed partial class CppEmitter
     private static string TypeDefinitionDiagnosticName(ClassInfo cls) =>
         cls.Handle.IsNil ? cls.Name : MethodCompiler.OpenDefBacktickName(cls.Module, cls.Handle) ?? cls.Name;
 
-    private (string Text, int TypeMask) NamedSlotMissArgs((string Expression, bool IsType) owner,
+    private readonly record struct NamedSlotMiss(string Owner, string Interface, string Member, int TypeMask)
+    {
+        public string Text => $"{Owner}, {Interface}, {Member}";
+    }
+
+    private NamedSlotMiss NamedSlotMissArgs((string Expression, bool IsType) owner,
         ClassInfo? itf, MethodInfo decl)
     {
         var iface = itf is null ? (Expression: "nullptr", IsType: false) : SlotDiagnosticOwner(itf);
-        return ($"{owner.Expression}, {iface.Expression}, {SlotDiagnosticName(decl.Name)}",
+        return new NamedSlotMiss(owner.Expression, iface.Expression, SlotDiagnosticName(decl.Name),
             (owner.IsType ? 1 : 0) | (iface.IsType ? 2 : 0));
     }
 
+    private readonly record struct SlotMissReporterKey(int Unit, string Member, int TypeMask, bool HasInterface);
+    private readonly Dictionary<SlotMissReporterKey, int> _slotMissReporterIds = new();
+    private readonly List<(SlotMissReporterKey Key, int Uses)> _slotMissReporters = new();
+
     // Keep the existing slot signature (including wasm call_indirect) and the
     // stub's own address for distinguishing managed reflection from fatal dispatch.
-    private string NamedSlotMissStubDef(string name, (string Text, int TypeMask) args, MethodInfo decl) =>
-        SlotStubDef(name, args.TypeMask == 0
-            ? $"dn2cpp_slot_missing_named_parts({args.Text}, (const void*)&{name});"
-            : $"dn2cpp_slot_missing_structural_parts({args.Text}, (const void*)&{name}, {args.TypeMask}u);", decl);
+    private string NamedSlotMissStubDef(string name, NamedSlotMiss args, MethodInfo decl, int? reportUnit = null)
+    {
+        string slotFn = $"(const void*)&{name}";
+        if (reportUnit is not { } unit)
+            return SlotStubDef(name, NamedSlotMissCall(args.Text, slotFn, args.TypeMask) + ";", decl);
+        bool hasInterface = args.Interface != "nullptr";
+        // Unit 0 is the primary file; metadata and data chunks have opposite signs.
+        var key = new SlotMissReporterKey(unit, args.Member, args.TypeMask, hasInterface);
+        if (!_slotMissReporterIds.TryGetValue(key, out int id))
+        {
+            id = _slotMissReporters.Count;
+            _slotMissReporterIds.Add(key, id);
+            _slotMissReporters.Add((key, 0));
+        }
+        _slotMissReporters[id] = (key, _slotMissReporters[id].Uses + 1);
+        string ifaceArg = hasInterface ? $", {args.Interface}" : "";
+        return SlotStubDef(name, $"dn2cpp_slot_report_{id}({args.Owner}{ifaceArg}, {slotFn});", decl);
+    }
+
+    private static string NamedSlotMissCall(string args, string slotFn, int typeMask) => typeMask == 0
+        ? $"dn2cpp_slot_missing_named_parts({args}, {slotFn})"
+        : $"dn2cpp_slot_missing_structural_parts({args}, {slotFn}, {typeMask}u)";
+
+    // Chunks are streamed before this header is sealed. Defer the choice until
+    // every stub in the chunk has registered, so infrequent reports keep the
+    // original direct call instead of paying for an extra function.
+    private void EmitNamedSlotMissReporters(StringBuilder header)
+    {
+        for (int i = 0; i < _slotMissReporters.Count; i++)
+        {
+            var (key, uses) = _slotMissReporters[i];
+            string name = $"dn2cpp_slot_report_{i}";
+            string iface = key.HasInterface ? "itf" : "nullptr";
+            string body = NamedSlotMissCall($"owner, {iface}, {key.Member}", "slotFn", key.TypeMask);
+            if (uses < 4)
+            {
+                string args = key.HasInterface ? "owner, itf, slotFn" : "owner, slotFn";
+                header.AppendLine($"#define {name}({args}) {body}");
+            }
+            else
+            {
+                string part = key.TypeMask == 0 ? "const char*" : "const void*";
+                string ifaceDecl = key.HasInterface ? $", {part} itf" : "";
+                header.AppendLine($"[[maybe_unused, noreturn]] DN2CPP_NOINLINE static void {name}"
+                    + $"({part} owner{ifaceDecl}, const void* slotFn) {{ {body}; }}");
+            }
+        }
+    }
 
     private string ArraySlotMissStub(StringBuilder sb, Dictionary<string, string> stubs,
-        string prefix, (string Expression, bool IsType) owner, ClassInfo itf, MethodInfo decl)
+        string prefix, (string Expression, bool IsType) owner, ClassInfo itf, MethodInfo decl,
+        int? reportUnit = null)
     {
         var args = NamedSlotMissArgs(owner, itf, decl);
         string key = SlotStubKey(args.Text + "," + args.TypeMask, decl);
         if (!stubs.TryGetValue(key, out var name))
         {
             name = prefix + stubs.Count;
-            sb.AppendLine(NamedSlotMissStubDef(name, args, decl));
+            sb.AppendLine(NamedSlotMissStubDef(name, args, decl, reportUnit));
             stubs[key] = name;
         }
         return name;

@@ -3093,8 +3093,9 @@ internal sealed partial class CppEmitter
         private string SlotMissStub(ClassInfo owner, ClassInfo? itf, MethodInfo decl)
         {
             var args = _e.NamedSlotMissArgs(_e.SlotDiagnosticOwner(owner), itf, decl);
+            int reportUnit = _o.MetadataChunks + (_o.MetadataWillRoll ? 1 : 0);
             return PooledSlotStub("slotmiss_", args.Text + "," + args.TypeMask, decl,
-                name => _e.NamedSlotMissStubDef(name, args, decl));
+                name => _e.NamedSlotMissStubDef(name, args, decl, reportUnit));
         }
 
         // A boxed value type's override is entered through a type-info slot, where no
