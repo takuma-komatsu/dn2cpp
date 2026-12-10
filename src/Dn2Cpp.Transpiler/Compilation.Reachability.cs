@@ -526,8 +526,8 @@ internal sealed partial class Compilation
         // they land here too) — is a dispatchable receiver for the MemoryExtensions
         // span scans' trailing comparer operand. Register the interface (and its
         // canonical alias) so UserComparerInterfaceMethod knows dispatch through it
-        // is link-safe: this type's RenderItfTables row is what emits the
-        // interface's type-info the probe names.
+        // is link-safe: the probe marks the interface used (ItfDispatchTi), so this
+        // type's RenderItfTables row and the type-info the probe names are emitted.
         for (var b = c; b is not null; b = b.BaseClass)
             foreach (var itf in b.Interfaces)
                 if (GenericDefFullName(itf) == "System.Collections.Generic.IEqualityComparer"
@@ -3836,8 +3836,8 @@ internal sealed partial class Compilation
     /// <summary>Closed <c>IEqualityComparer&lt;T&gt;</c> interfaces (concrete AND their
     /// shared-generics canonical forms) some allocated comparer receiver carries — a user
     /// <c>EqualityComparer&lt;T&gt;</c> subclass, a direct implementer, a boxed struct
-    /// comparer — precisely the ones whose type-info <see cref="ReachAllocatedType"/>
-    /// caused to be emitted (the receiver's RenderItfTables row lays it down), so
+    /// comparer — precisely the ones a probe may name: the probe marks the interface
+    /// used, so its type-info and the receiver's RenderItfTables row are emitted, and
     /// dispatching a real receiver through them is link-safe.</summary>
     private readonly HashSet<ClassInfo> _userComparerInterfaces = new();
     private bool _anyUserComparerSubclass;

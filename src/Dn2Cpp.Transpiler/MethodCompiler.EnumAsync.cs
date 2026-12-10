@@ -873,7 +873,7 @@ internal sealed partial class MethodCompiler
             _c.NoteReferencedType(itf);
             return GuardRegistration(build
                  + $"Dn2CppObject* __aw = *(Dn2CppObject**)({awaiterRef.Expr}); "
-                 + $"const void** __awslots = dn2cpp_resolve_interface(__aw->type, &{itf.CppTypeInfoName}); "
+                 + $"const void** __awslots = dn2cpp_resolve_interface(__aw->type, &{ItfDispatchTi(itf).CppTypeInfoName}); "
                  + $"(({FnPtrType(onCompleted)})(__awslots[{onCompleted.VtableSlot}]))"
                  + $"(({itf.CppStructName}*)__aw, ({CppTypes.Of(actionParam)})__act);", reraise);
         }

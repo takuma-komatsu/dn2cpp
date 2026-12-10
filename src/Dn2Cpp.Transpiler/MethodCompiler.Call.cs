@@ -2661,6 +2661,7 @@ internal sealed partial class MethodCompiler
             // failed the callvirt null check above.
             if (defaultComparerReceiver)
             {
+                _c.NoteInterfaceDefinitionUse("System", "IEquatable`1");
                 string dflt = callee.Name == "GetHashCode"
                     ? $"dn2cpp_object_gethashcode((Dn2CppObject*)({args[1]}))"
                     : $"dn2cpp_default_equality_comparer_equals_nongeneric((Dn2CppObject*)({receiver}), "
@@ -4189,10 +4190,12 @@ internal sealed partial class MethodCompiler
         // The closed element type decides whether GenericEqualityComparer<T> calls
         // IEquatable<T>.Equals. A shared body reads that type from its call-site
         // context; the receiver's runtime type may implement other instantiations.
+        // The runtime finds that interface among the element type's rows by name.
         if (IsReferenceKeyType(keyType))
         {
             if (keyType.Kind is TypeKind.SZArray or TypeKind.MDArray or TypeKind.External)
                 return $"dn2cpp_object_equals_default({Cast(a, "Dn2CppObject*")}, {Cast(b, "Dn2CppObject*")})";
+            _c.NoteInterfaceDefinitionUse("System", "IEquatable`1");
             string ti = SharedTrial && Compilation.ContainsCanonPlaceholder(keyType)
                 ? "(const Dn2CppTypeInfo*)" + RgctxSlotAccess(
                     RgctxSlotKind.EqualityElementType, _callSiteToken, "equality element", keyType)

@@ -1181,7 +1181,10 @@ from optimizations that only change how those members are stored.
   not remove type identity. Aggressive keeps constructor tables only for those
   types, recognized construction targets and the types a backend's runtime
   constructs; reflection over any other type's constructors, including
-  `Activator.CreateInstance`, is refused.
+  `Activator.CreateInstance`, is refused. Aggressive also leaves out an
+  interface definition that only implementers' interface lists name, so
+  `GetInterfaces` and `GetInterface` can report a subset of the implemented
+  interfaces; compiled casts, interface calls and variance are unaffected.
   A query requiring trimmed tables throws `PlatformNotSupportedException`
   rather than answering empty; preserve its target with `--reflection-root`
   or use a less aggressive level. A backend can keep the field rows its

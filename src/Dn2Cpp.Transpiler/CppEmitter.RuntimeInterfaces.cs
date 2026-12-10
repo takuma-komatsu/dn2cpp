@@ -112,7 +112,7 @@ internal sealed partial class CppEmitter
                 entries.Add(InterfaceRow(TypeInfoRef(itf, "runtime interface map"), table, methods));
                 aliases.Add(itf);
                 if (_c.SharedGenericsEnabled && _c.CanonicalInterfaceOf(itf) is { } canonical
-                    && aliases.Add(canonical))
+                    && HasCanonicalAliasRows(canonical) && aliases.Add(canonical))
                     entries.Add(InterfaceRow(TypeInfoRef(canonical, "runtime interface canonical alias"), table, methods));
                 NoteRuntimeMapInterface(group.Key, itf);
             }

@@ -34,6 +34,14 @@ Read("gadget nested types", () => "count="
 // owner; both types here are factory results.
 Read("gadget constructors", () => "any=" + (gadget.GetType().GetConstructors().Length > 0));
 Read("widget constructors", () => "any=" + (widget.GetType().GetConstructors().Length > 0));
+// A root on an interface that only a runtime name reaches keeps its implementers' rows.
+Read("rooted interface", () => "instance="
+    + (Type.GetType(RootedInterfaceName()) is { } rooted && rooted.IsInstanceOfType(new RootedKind())));
+// An array of an interface only a reflected property type names still checks its
+// element's base interface and covariant stores.
+Read("reflected interface array", ReflectedInterfaceArray);
+// A covariant store into such an array checks a class argument through its base chain.
+Read("reflected interface argument", ReflectedInterfaceArgument);
 
 static void Read(string label, Func<string> read)
 {
@@ -53,4 +61,50 @@ static string InitializerMatchesRuntime(Type type)
     try { RuntimeHelpers.RunClassConstructor(type.TypeHandle); }
     catch (PlatformNotSupportedException) { refused = true; }
     return "matches runtime=" + (refused != RuntimeFeature.IsDynamicCodeCompiled);
+}
+
+static string RootedInterfaceName() => "TrimReflectLib.ILibKind, TrimReflectLib";
+
+static string ReflectedInterfaceArray()
+{
+    GC.KeepAlive(new LibProducerSchema());
+    PropertyInfo property = typeof(LibProducerSchema).GetProperty(ProducersName());
+    object[] array = (object[])Array.CreateInstanceFromArrayType(property.PropertyType, 2);
+    array[0] = new LibObjectProducer();
+    string store;
+    try
+    {
+        array[1] = new LibTextProducer();
+        store = "stored";
+    }
+    catch (ArrayTypeMismatchException)
+    {
+        store = "mismatch";
+    }
+    return "source=" + (array is ILibSource[]) + "/" + store;
+}
+
+static string ReflectedInterfaceArgument()
+{
+    GC.KeepAlive(new LibAnimalSchema());
+    PropertyInfo property = typeof(LibAnimalSchema).GetProperty(ProducersName());
+    object[] array = (object[])Array.CreateInstanceFromArrayType(property.PropertyType, 1);
+    string store;
+    try
+    {
+        array[0] = new LibCatProducer();
+        store = "stored";
+    }
+    catch (ArrayTypeMismatchException)
+    {
+        store = "mismatch";
+    }
+    return "instance=" + property.PropertyType.GetElementType().IsInstanceOfType(new LibCatProducer()) + "/" + store;
+}
+
+static string ProducersName() => "Producers";
+
+sealed class RootedKind : ILibKind
+{
+    public string Kind() => "rooted";
 }

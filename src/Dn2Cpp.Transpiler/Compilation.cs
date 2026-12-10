@@ -1033,6 +1033,21 @@ internal sealed partial class Compilation
 
     internal bool IsIdentityOnlyReference(ClassInfo cls) => _identityOnlyReferences.Contains(cls);
 
+    /// <summary>Interface definitions a lowering depends on without a type token: a
+    /// dispatch probe's handle, or a runtime helper that searches a receiver's rows by
+    /// definition. Their rows stay when unused definitions are dropped
+    /// (<see cref="TrimsUnusedInterfaces"/>), so a dropped row never changes what compiled
+    /// code does.</summary>
+    private readonly HashSet<(Module Module, TypeDefinitionHandle Handle)> _interfaceDefinitionUses = new();
+
+    internal void NoteInterfaceUse(ClassInfo itf) => _interfaceDefinitionUses.Add((itf.Module, itf.Handle));
+
+    internal void NoteInterfaceDefinitionUse(string @namespace, string name)
+    {
+        if (TypeIndex().TryGetValue((@namespace, name), out var definitions))
+            _interfaceDefinitionUses.UnionWith(definitions);
+    }
+
     internal readonly Dictionary<string, CppEmitter.BindingSignature> ReflectionTypeTokens = new(StringComparer.Ordinal);
 
     internal string NoteReflectionTypeToken(MethodInfo method, int token, CppEmitter.BindingSignature signature,
@@ -1271,6 +1286,89 @@ internal sealed partial class Compilation
         _reflectionCtorKeep is null || _reflectionCtorKeep.Contains(cls);
 
     public bool TrimsReflection => _reflectionTrimLevel != ReflectionTrimLevel.None;
+
+    /// <summary>Whether the emit closure leaves out an interface definition that only
+    /// implementers' interface lists name: no instantiation of it gets a type-info, so no
+    /// row points at one. Only Aggressive does.</summary>
+    public bool TrimsUnusedInterfaces => _reflectionTrimLevel == ReflectionTrimLevel.Aggressive;
+
+    /// <summary>The interface definitions in use before the emit closure runs: what a body
+    /// or the runtime names (<see cref="ReferencedTypes"/>, the noted lowering uses,
+    /// runtime interface metadata, an open <c>typeof</c>), what a noted array type names
+    /// through its elements and their generic arguments, the keep-set's member-table seeds
+    /// with their interface ancestry, and definitions the runtime finds rows of by name:
+    /// an array's generic collection interfaces, which an element first noted during
+    /// emission still names, and IConvertible, which decides Convert.GetTypeCode.</summary>
+    internal HashSet<(Module Module, TypeDefinitionHandle Handle)> UsedInterfaceDefinitions()
+    {
+        var used = new HashSet<(Module Module, TypeDefinitionHandle Handle)>(_interfaceDefinitionUses);
+        void Use(ClassInfo itf) => used.Add((itf.Module, itf.Handle));
+        foreach (var cls in ReferencedTypes)
+            if (cls.IsInterface)
+                Use(cls);
+        foreach (var itf in RuntimeInterfaceMetadata)
+            Use(itf);
+        foreach (var defName in TypeofOpenGenericDefs.Keys)
+            if (OpenGenericDefHandleByName(defName) is { } definition)
+                used.Add(definition);
+        // An array's covariance check reads its element's rows, so a type test, cast or
+        // allocation that names the array uses every interface the element names.
+        foreach (var element in ArrayElementTypes.Values)
+            VisitNamedInterfaces(element, Use);
+        foreach (var array in MdArrayTypes.Values)
+            VisitNamedInterfaces(array, Use);
+        var owners = new List<ClassInfo>(_explicitReflectionKeep);
+        owners.AddRange(_reflectionMemberMetadataOwners);
+        if (_backend is not null)
+            owners.AddRange(_backend.ReflectionMemberMetadataRoots);
+        if (_reflectionRoots.Length > 0)
+            foreach (var cls in Classes.ToList())
+                foreach (var root in _reflectionRoots)
+                    if (MatchesReflectionRoot(cls, root.Name))
+                    {
+                        owners.Add(cls);
+                        break;
+                    }
+        var seen = new HashSet<ClassInfo>();
+        void NoteAncestry(ClassInfo cls)
+        {
+            for (ClassInfo? c = cls; c is not null && seen.Add(c); c = c.BaseClass)
+                foreach (var itf in c.Interfaces)
+                {
+                    Use(itf);
+                    NoteAncestry(itf);
+                }
+        }
+        foreach (var owner in owners)
+        {
+            if (owner.IsInterface)
+                Use(owner);
+            NoteAncestry(owner);
+        }
+        foreach (var name in new[]
+            { "IList`1", "ICollection`1", "IEnumerable`1", "IReadOnlyList`1", "IReadOnlyCollection`1" })
+            if (TypeIndex().TryGetValue(("System.Collections.Generic", name), out var definitions))
+                used.UnionWith(definitions);
+        if (TypeIndex().TryGetValue(("System", "IConvertible"), out var convertible))
+            used.UnionWith(convertible);
+        return used;
+    }
+
+    /// <summary>Visits every interface <paramref name="type"/> names: itself, its array
+    /// elements at any rank and depth, and its generic arguments.</summary>
+    internal void VisitNamedInterfaces(TypeDesc type, Action<ClassInfo> visit)
+    {
+        while (type is { Kind: TypeKind.ByRef or TypeKind.Pointer or TypeKind.SZArray or TypeKind.MDArray, Element: { } element })
+            type = element;
+        if (type.Kind == TypeKind.External && ResolveExternalClass(type) is { } loaded)
+            type = TypeDesc.MakeClass(loaded);
+        if (type is not { Kind: TypeKind.Class, Class: { } cls })
+            return;
+        if (cls.IsInterface)
+            visit(cls);
+        foreach (var argument in cls.Context.TypeArgs)
+            VisitNamedInterfaces(argument, visit);
+    }
 
     /// <summary>Materializes the reflection keep-set. Called by the emitter immediately
     /// before <c>EmitTypeInfos</c>, after <c>ComputeEmitted</c>'s delegate-invoker pass

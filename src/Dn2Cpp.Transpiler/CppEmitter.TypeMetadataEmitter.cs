@@ -1168,7 +1168,16 @@ internal sealed partial class CppEmitter
         /// decode-free (names, flags and <see cref="ClassInfo.CppTypeInfoName"/> only) and
         /// selects exactly: a type whose body-path type-info expression IS its own <c>ti_</c>
         /// (not a shared runtime handle like Decimal/Task/an exception) yet which nothing
-        /// emits. Enums are excluded (emitted by their own loop).</summary>
+        /// emits. Enums are excluded (emitted by their own loop).
+        ///
+        /// <para>An interface whose definition the emit closure deferred joins here as a
+        /// whole, as the closure would have joined it: with its base interfaces and with
+        /// every instantiation of its definition the closure deferred. Each states its base
+        /// interfaces and every emitted implementer gets a relation row, so a cast or
+        /// variance check through its handle answers as if the definition had been used
+        /// before the closure. A deferred instantiation's arguments already carry their
+        /// base chains and rows: <see cref="CppEmitter.Emit"/> emits them as it emits an
+        /// emitted instantiation's.</para></summary>
         private List<ClassInfo> ReferencedIntrinsicTypeInfos()
         {
             var topo = _e.TopoOrder().ToHashSet();
@@ -1181,14 +1190,26 @@ internal sealed partial class CppEmitter
                 && MethodCompiler.TypeInfoExprOf(TypeDesc.MakeClass(c)) == "&" + c.CppTypeInfoName;
             var result = _c.ReferencedTypes.Where(Eligible).ToHashSet();
             var pending = result.ToList();
+            void Join(ClassInfo c)
+            {
+                if (Eligible(c) && result.Add(c))
+                    pending.Add(c);
+            }
             for (int i = 0; i < pending.Count; i++)
             {
-                foreach (var arg in pending[i].Context.TypeArgs)
+                var cls = pending[i];
+                foreach (var arg in cls.Context.TypeArgs)
                 {
-                    if (arg is { Kind: TypeKind.Class, Class: { } nested }
-                        && Eligible(nested) && result.Add(nested))
-                        pending.Add(nested);
+                    if (arg is { Kind: TypeKind.Class, Class: { } nested })
+                        Join(nested);
                 }
+                if (_e.DeferredInstantiations(cls) is not { Count: > 0 } deferred)
+                    continue;
+                foreach (var inherited in cls.Interfaces)
+                    Join(inherited);
+                foreach (var instantiation in deferred)
+                    if (!Compilation.ContainsCanonPlaceholder(instantiation))
+                        Join(instantiation);
             }
             return result.OrderBy(c => c.CppName, System.StringComparer.Ordinal).ToList();
         }
@@ -1276,6 +1297,10 @@ internal sealed partial class CppEmitter
                     _c.NoteMdArrayType(t);
                 return;
             }
+            // A member row names a canonical interface only on a runtime-template
+            // level, whose clones copy the row.
+            if (t is { Kind: TypeKind.Class, Class: { IsInterface: true } itf })
+                _e.NoteTemplateCanonicalInterface(itf);
             if (t is not { Kind: TypeKind.SZArray, Element: { Kind: TypeKind.Primitive or TypeKind.Class or TypeKind.External or TypeKind.SZArray or TypeKind.MDArray } el })
                 return;
             if (TryNoteArrayElementIdentity(el))
@@ -1302,6 +1327,11 @@ internal sealed partial class CppEmitter
             {
                 if (cls.IsEnum)
                     continue;
+                // RenderItfTables' rows of a runtime-template level, which its clones copy.
+                if (_e.IsRuntimeTemplateLevel(cls))
+                    for (var c = cls; c is not null; c = c.BaseClass)
+                        foreach (var itf in c.Interfaces)
+                            _e.NoteTemplateCanonicalInterface(itf);
                 // RenderFieldTable's rows.
                 if (ReflectedFieldRows(cls) is { } fieldRows)
                     foreach (var f in fieldRows)
@@ -1420,6 +1450,25 @@ internal sealed partial class CppEmitter
                         NoteReflectedType(a);
         }
 
+        /// <summary>Notes the generic arguments of the type-infos
+        /// <see cref="EmitReferencedIntrinsicTypeInfos"/> defines until the set stops
+        /// growing: an interface that joins there late brings instantiations nothing else
+        /// names, so their argument vectors are the first to name those arguments.</summary>
+        private void NoteReferencedIntrinsicArguments()
+        {
+            while (true)
+            {
+                foreach (var cls in _e._referencedIntrinsicTis)
+                    if (_e.GenericDefInfo(cls) is not null)
+                        foreach (var a in cls.Context.TypeArgs)
+                            NoteReflectedType(a);
+                var joined = ReferencedIntrinsicTypeInfos();
+                if (joined.SequenceEqual(_e._referencedIntrinsicTis))
+                    return;
+                _e._referencedIntrinsicTis = joined;
+            }
+        }
+
         /// <summary>The pooled <c>genargpool_</c> symbol for <paramref name="cls"/>'s closed
         /// type arguments. Byte-identical vectors are interned across the whole emission
         /// (first definition wins; explicit <c>extern</c> because a namespace-scope const
@@ -1502,10 +1551,16 @@ internal sealed partial class CppEmitter
                 string defBase = CppNaming.GenericDefinitionStem(gi.DefName);
                 string defSym = "gendef_" + defBase;
                 _e._genericDefSyms[gi.DefName] = defSym;
+                // Variance rides the definition handle, whichever route mints it.
+                int varMask = _c.GenericVarianceMask(c);
                 var defFlagBits = new List<string> { "DN2CPP_TF_GENERICDEF" };
                 AddGenericDefKindFlags(defFlagBits, c.IsValueType, c.IsInterface, c.IsAbstract, c.IsSealed, c.IsDelegate);
                 if (IsNestedType(c))
                     defFlagBits.Add("DN2CPP_TF_NESTED");
+                if (varMask != 0)
+                    defFlagBits.Add("DN2CPP_TF_VARIANT");
+                if (_e.IsCovariantGenericDef(c))
+                    defFlagBits.Add("DN2CPP_TF_COVARIANT");
                 if (IsArrayGenericItfDef(gi.DefName))
                     defFlagBits.Add("DN2CPP_TF_ARRAY_GEN_ITF");
                 string defFlags = "(" + string.Join(" | ", defFlagBits) + ")";
@@ -1519,7 +1574,7 @@ internal sealed partial class CppEmitter
                 _e.EmitTypeInfo(_sb, defSym, GenericDefinitionMembers(new TypeMetadata {
                     Native = _c.UsesNativeReflectionMetadata(gi.DefName),
                     Name = Compilation.GenericDefinitionName(gi.DefName), DefinitionKey = gi.DefName, Base = dfBase, Interfaces = dfItfs, InterfaceCount = dfItfCount,
-                    Flags = defFlags, GenericDef = "&" + defSym, TypeObject = "&ty_" + defSym,
+                    Flags = defFlags, GenericDef = "&" + defSym, TypeObject = "&ty_" + defSym, VarianceMask = varMask,
                     GenericParamNames = Compilation.GenericParamNames(c.Module, c.Handle),
                     IlAttrs = unchecked((uint)defIlAttrs), MetadataToken = defToken,
                     AssemblyName = string.IsNullOrEmpty(c.Module.AssemblyName) ? null : c.Module.AssemblyName,
@@ -1568,6 +1623,21 @@ internal sealed partial class CppEmitter
                     var ancestry = _c.OpenGenericDefAncestry(c.Module, c.Handle);
                     (_, interfaces, interfaceCount) = GenericDefRelations(c.CppName,
                         ancestry.Base, ancestry.Interfaces, c.IsValueType, c.IsInterface);
+                }
+                // An interface of a deferred definition states its base interfaces as
+                // RenderItfTables states an emitted one's; ReferencedIntrinsicTypeInfos
+                // made them join with it.
+                if (_e.DeferredInstantiations(c).Count > 0)
+                {
+                    var relations = c.Interfaces.Distinct().Where(_e.RelationRowDefined)
+                        .Select(i => $"{{ {_e.TypeInfoRef(i, "interface relation-only table row")}, nullptr }}")
+                        .ToList();
+                    if (relations.Count > 0)
+                    {
+                        interfaces = $"itfrel_{c.CppName}";
+                        interfaceCount = relations.Count;
+                        _sb.AppendLine($"static const Dn2CppInterfaceEntry {interfaces}[] = {{ {string.Join(", ", relations)} }};");
+                    }
                 }
                 string baseExpr = c.IsValueType || c.IsInterface ? "nullptr"
                     : isTask
@@ -1638,7 +1708,7 @@ internal sealed partial class CppEmitter
                         entries.Add($"{{ {_e.TypeInfoRef(itf, "vector value interface")}, {stem}_slots }}");
                         aliases.Add(itf);
                         if (_c.SharedGenericsEnabled && _c.CanonicalInterfaceOf(itf) is { } canonical
-                            && aliases.Add(canonical))
+                            && _e.HasCanonicalAliasRows(canonical) && aliases.Add(canonical))
                             entries.Add($"{{ {_e.TypeInfoRef(canonical, "vector value canonical interface")}, {stem}_slots }}");
                     }
                     if (entries.Count > 0)
@@ -1728,6 +1798,7 @@ internal sealed partial class CppEmitter
             // can first become referenced here; refresh the minimal type-info set
             // before its forward declarations are emitted.
             _e._referencedIntrinsicTis = ReferencedIntrinsicTypeInfos();
+            NoteReferencedIntrinsicArguments();
 
             // The noted-array set is final HERE, so this is where the relation-only generic
             // interface rows are planted: an element the pass above just discovered is
@@ -1761,6 +1832,7 @@ internal sealed partial class CppEmitter
             // emitted by the definition loop below — so it needs a matching forward
             // declaration here, or a field table naming &ti_base fails to compile.
             foreach (var cls in _e.TopoOrder().Where(c => !c.IsEnum && !_e.SkipsCanonicalMetadata(c)
+                                                          && !_e.SkipsCanonicalInterfaceTypeInfo(c)
                                                           && !CoreIntrinsics.RuntimeOwnsTypeInfo(c)))
             {
                 // CppTypeInfoDefName, not CppTypeInfoName: a runtime-raised exception type's
@@ -3566,7 +3638,7 @@ internal sealed partial class CppEmitter
             // interfaces silently answers False. The slot-resolving walkers skip
             // nullptr-slot rows, so a relation row on an abstract base can never shadow a
             // concrete ancestor's real slot table.
-            if (cls.IsEnum || _e.SkipsCanonicalMetadata(cls))
+            if (cls.IsEnum || _e.SkipsCanonicalMetadata(cls) || _e.SkipsCanonicalInterfaceTypeInfo(cls))
                 return;
             // An intrinsic-shaped class's members are intrinsic-dispatched, so its own table
             // could carry no slot. One whose emitted ti_ is its only type-info states its CLR
@@ -3598,7 +3670,9 @@ internal sealed partial class CppEmitter
                 foreach (var itf in c.Interfaces)
                     // Intrinsic interface handles can be declared outside the layout
                     // set. Their relations survive even when no slot body is reached.
-                    if ((_e._emit.Contains(itf) || _e._referencedIntrinsicTis.Contains(itf))
+                    // A canonical interface without a type-info has no row to state.
+                    if (((_e._emit.Contains(itf) && !_e.SkipsCanonicalInterfaceTypeInfo(itf))
+                            || _e._referencedIntrinsicTis.Contains(itf))
                         && !transitive.Contains(itf))
                         transitive.Add(itf);
             if (transitive.Count == 0)
@@ -3636,6 +3710,15 @@ internal sealed partial class CppEmitter
             bool recordRenamed = RecordsRenamedSlotBodies;
             foreach (var itf in transitive)
             {
+                // A non-intrinsic interface outside the layout set has a type-info only
+                // because it joined after the emit closure (ReferencedIntrinsicTypeInfos).
+                // No compiled dispatch probes it and no struct exists for a slot thunk to
+                // name, so its row states the relation alone.
+                if (!_e._emit.Contains(itf) && itf.IntrinsicCppName is null)
+                {
+                    slotSyms[itf] = "nullptr";
+                    continue;
+                }
                 var slots = new List<string>();
                 var targets = new List<string>();
                 var ims = itf.Methods.ToList();
@@ -3765,15 +3848,16 @@ internal sealed partial class CppEmitter
             // shared body's dn2cpp_resolve_interface against the canonical
             // handle (e.g. ti_IEqualityComparer_$CnInt32) dispatches on this
             // receiver — including a user comparer implementing
-            // IEqualityComparer<SomeEnum>. First row wins when two real
-            // interfaces collapse onto one canonical form (deterministic; such
-            // a dispatch is inherently ambiguous and the colliding class is
-            // vtable-shape-dropped from sharing anyway).
+            // IEqualityComparer<SomeEnum>. Only a canonical form with a type-info
+            // gets a row: no other handle exists for a probe to carry. First row wins
+            // when two real interfaces collapse onto one canonical form
+            // (deterministic; such a dispatch is inherently ambiguous and the
+            // colliding class is vtable-shape-dropped from sharing anyway).
             if (_c.SharedGenericsEnabled)
             {
                 var aliased = new HashSet<ClassInfo>(transitive);
                 foreach (var itf in transitive)
-                    if (_c.CanonicalInterfaceOf(itf) is { } citf && aliased.Add(citf))
+                    if (_c.CanonicalInterfaceOf(itf) is { } citf && _e.HasCanonicalAliasRows(citf) && aliased.Add(citf))
                         entries.Add(InterfaceRow(_e.TypeInfoRef(citf, "interface-dispatch table (canonical alias row)"),
                             slotSyms[itf], targetSyms.GetValueOrDefault(itf, "nullptr")));
             }
@@ -5026,7 +5110,7 @@ internal sealed partial class CppEmitter
 
         private void RenderTypeInfo(ClassInfo cls)
         {
-            if (cls.IsEnum || _e.SkipsCanonicalMetadata(cls))
+            if (cls.IsEnum || _e.SkipsCanonicalMetadata(cls) || _e.SkipsCanonicalInterfaceTypeInfo(cls))
                 return;
             // A base whose type-info the C++ runtime defines — System.Object, the exception
             // set the traps raise, System.Enum — chains to THAT handle: otherwise an object

@@ -9,11 +9,14 @@ using System;
 // covariance guard rejects a Span<object> over a string[] while accepting one over a
 // genuine object[] — all matching real .NET. (Catching an InvalidCastException from a
 // hard cast is a separate, unmodeled feature, so invalid downcasts are probed via `is`.)
+// An implementer array is an array of a variant instantiation of its interface even
+// when only that array type test names the interface.
 
 namespace ArrayCovarianceSubset
 {
     class Animal { public virtual string N() { return "animal"; } }
     class Dog : Animal { public override string N() { return "dog"; } }
+    sealed class Reporter : IProgress<object> { public void Report(object value) { } }
 
     static class Program
     {internal static int Run()
@@ -54,6 +57,12 @@ namespace ArrayCovarianceSubset
             Span<object> sp2 = real;
             Console.WriteLine("span ok " + sp2.Length);
             return 0;
+        }
+
+        internal static void RunVariantElement()
+        {
+            object reporters = new Reporter[1];
+            Console.WriteLine("variantElementIsArr=" + (reporters is IProgress<string>[]));
         }
     }
 }

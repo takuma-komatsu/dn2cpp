@@ -1193,6 +1193,7 @@ internal sealed partial class MethodCompiler
         var compare = icmp.Methods.FirstOrDefault(m => m.Name == "Compare")
             ?? throw new NotSupportedException(
                 $"{Method.DeclaringClass.FullName}.{Method.Name}: System.Collections.IComparer has no Compare");
+        Comp.NoteInterfaceUse(icmp);
         return (icmp.CppTypeInfoName, compare.VtableSlot);
     }
 

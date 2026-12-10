@@ -377,15 +377,27 @@ internal sealed partial class MethodCompiler : IEvalStack
     /// interface, which flattens a constructed reference argument
     /// (IEnumerable&lt;SymbolicRegexNode&lt;CnRef&gt;&gt; →
     /// IEnumerable&lt;CnRef&gt;) — a partially-canonical handle would match no row
-    /// and trap. A real (placeholder-free) handle probes itself. The flattened
-    /// form is noted for (opaque) emission so its ti_ symbol exists.</summary>
+    /// and trap. A real (placeholder-free) handle probes itself. The canonical
+    /// form, flattened or already flat, is noted for (opaque) emission and recorded
+    /// as a probe: outside the runtime-template levels' tables, alias rows and
+    /// canonical type-infos are emitted only for the forms a body names this way, so
+    /// every compiled canonical probe must pass here. A real handle marks its
+    /// definition used, because an implementer's row is not what keeps a dispatched
+    /// interface in the image.</summary>
     private ClassInfo ItfDispatchTi(ClassInfo itf)
     {
         if (!Compilation.ContainsCanonPlaceholder(itf))
+        {
+            _c.NoteInterfaceUse(itf);
             return itf;
+        }
         var flat = _c.CanonicalInterfaceOf(itf) ?? itf;
-        if (!ReferenceEquals(flat, itf) && flat.IntrinsicCppName is null)
+        if (flat.IntrinsicCppName is null && !Compilation.ContainsGenericVar(flat))
+        {
             NoteReferencedType(flat);
+            _c.NoteCanonicalInterfaceProbe(flat);
+            _c.NoteNamedTypeInfoSymbol(_method, "&" + flat.CppTypeInfoName);
+        }
         return flat;
     }
 

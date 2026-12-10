@@ -336,6 +336,36 @@ internal sealed partial class CppEmitter
         _c.SharedGenericsEnabled && Compilation.ContainsCanonPlaceholder(c)
         && !IsRuntimeTemplateLevel(c);
 
+    /// <summary>A canonical interface the image gives no type-info, and its implementers
+    /// no alias row for; its layout-set membership is unaffected. Outside a hot-update
+    /// base only a form a compiled body probes (<see cref="Compilation.CanonicalInterfaceProbes"/>)
+    /// or a runtime-template level's tables name (<see cref="_templateCanonicalInterfaces"/>)
+    /// has a reader: a probe matches rows by handle, and no reader hands a canonical
+    /// handle outward.</summary>
+    private bool SkipsCanonicalInterfaceTypeInfo(ClassInfo c) =>
+        c.IsInterface && c.IntrinsicCppName is null && !_hotUpdateBase && IsCanonicalWorld(c)
+        && !_c.CanonicalInterfaceProbes.Contains(c) && !_templateCanonicalInterfaces.Contains(c);
+
+    /// <summary>Whether implementers carry an alias row for the canonical form
+    /// <paramref name="citf"/>: only a form with a type-info has a handle a probe can
+    /// carry.</summary>
+    private bool HasCanonicalAliasRows(ClassInfo citf) =>
+        _emit.Contains(citf) && !SkipsCanonicalInterfaceTypeInfo(citf);
+
+    /// <summary>The canonical interfaces a runtime-template level's interface rows and
+    /// reflected member types name, closed over their base interfaces: a MakeGenericType
+    /// clone copies those tables. Filled by the metadata note pass, before any type-info
+    /// is declared.</summary>
+    private readonly HashSet<ClassInfo> _templateCanonicalInterfaces = new();
+
+    private void NoteTemplateCanonicalInterface(ClassInfo itf)
+    {
+        if (!itf.IsInterface || !IsCanonicalWorld(itf) || !_templateCanonicalInterfaces.Add(itf))
+            return;
+        foreach (var inherited in itf.Interfaces)
+            NoteTemplateCanonicalInterface(inherited);
+    }
+
     /// <summary>An eligible runtime-instantiation template chain level (see
     /// <c>Compilation.JudgeRuntimeTemplates</c>): the one canonical-world class
     /// kind that emits full metadata — ti_, vtable, member tables, flagged
@@ -457,14 +487,54 @@ internal sealed partial class CppEmitter
     {
         _emittedCache = null;
         _c.EnsureCompleted(c);
+        // An interface type-info exists only together with every emitted implementer's
+        // row, so a definition the final closure left out comes in whole.
+        if (c.IsInterface && _pendingInterfaces is not null
+            && _pendingInterfaces.TryGetValue((c.Module, c.Handle), out var deferred))
+        {
+            if (_interfaceRowsFinal)
+                throw new InvalidOperationException(
+                    $"emit protocol: interface {c.FullName} joined the emit set after its implementers' rows were final");
+            _pendingInterfaces.Remove((c.Module, c.Handle));
+            foreach (var itf in deferred)
+                if (!ReferenceEquals(itf, c) && EmitAdd(itf))
+                    _opaque.Add(itf);
+        }
         return _emit.Add(c);
     }
+
+    /// <summary>The final emit closure's implementer edges to interface definitions nothing
+    /// else uses (<see cref="Compilation.TrimsUnusedInterfaces"/>), by definition. Null when
+    /// the closure defers nothing.</summary>
+    private Dictionary<(Module, TypeDefinitionHandle), List<ClassInfo>>? _pendingInterfaces;
+
+    /// <summary>The instantiations of <paramref name="itf"/>'s definition that emitted types
+    /// implement and the final emit closure deferred.</summary>
+    private IReadOnlyList<ClassInfo> DeferredInstantiations(ClassInfo itf) =>
+        _pendingInterfaces is not null && _pendingInterfaces.TryGetValue((itf.Module, itf.Handle), out var deferred)
+            ? deferred
+            : System.Array.Empty<ClassInfo>();
+
+    /// <summary>Every instantiation the final emit closure deferred, in deferral order,
+    /// including one a later use released into the emit set.</summary>
+    private List<ClassInfo> _deferredInstantiations = [];
+
+    /// <summary>Set when struct layouts start: the emit set, and with it every interface
+    /// row, is final, so a deferred interface can no longer join.</summary>
+    private bool _interfaceRowsFinal;
 
     /// <summary>Computes the set of classes whose struct/vtable/type-info must be
     /// emitted: the app module, every class that declares a reachable method or
     /// appears in a reachable method's signature, runtime template levels, and the
-    /// transitive closure of their base classes, interfaces and field types.</summary>
-    private HashSet<ClassInfo> ComputeEmitted()
+    /// transitive closure of their base classes, interfaces and field types.
+    /// <para>The <paramref name="final"/> closure, under
+    /// <see cref="Compilation.TrimsUnusedInterfaces"/>, follows an implementer's edge to an
+    /// interface only once the interface's definition is used: named by another edge, a
+    /// body, the runtime, or the emitter's own late declarations. Instantiations of one
+    /// definition stay or go together, so a cast or variance check through any handle the
+    /// image holds still sees every implementer. Earlier closures follow every edge: the
+    /// decodes and reachability they drive must not depend on that verdict.</para></summary>
+    private HashSet<ClassInfo> ComputeEmitted(bool final = false)
     {
         // The layout closure runs BEFORE the shareability verdicts (AGENTS.md): a
         // field-type decode here mints closed generics, and an instantiation nothing has
@@ -478,6 +548,9 @@ internal sealed partial class CppEmitter
         var set = new HashSet<ClassInfo>();
         var queue = new Queue<ClassInfo>();
         var activationDemands = new HashSet<ClassInfo>();
+        var usedInterfaces = final && _c.TrimsUnusedInterfaces ? _c.UsedInterfaceDefinitions() : null;
+        var pending = usedInterfaces is null ? null : new Dictionary<(Module, TypeDefinitionHandle), List<ClassInfo>>();
+        var deferredInstantiations = new List<ClassInfo>();
         void Add(ClassInfo? c)
         {
             // Task-family async types are provided by the runtime header, not
@@ -486,8 +559,65 @@ internal sealed partial class CppEmitter
             // by name.
             if (c is { IntrinsicCppName: not null })
                 return;
+            if (c is { IsInterface: true } && usedInterfaces is not null)
+                MarkInterfaceUsed(c);
             if (c is not null && set.Add(c))
                 queue.Enqueue(c);
+        }
+        // Whether marking itf's definition used released deferred implementer edges.
+        bool MarkInterfaceUsed(ClassInfo itf)
+        {
+            var definition = (itf.Module, itf.Handle);
+            if (!usedInterfaces!.Add(definition) || !pending!.Remove(definition, out var deferred))
+                return false;
+            foreach (var d in deferred)
+                Add(d);
+            return true;
+        }
+        void AddImplemented(ClassInfo itf)
+        {
+            var definition = (itf.Module, itf.Handle);
+            if (usedInterfaces is null || itf.IntrinsicCppName is not null || usedInterfaces.Contains(definition))
+            {
+                Add(itf);
+                return;
+            }
+            if (!pending!.TryGetValue(definition, out var deferred))
+                pending[definition] = deferred = new List<ClassInfo>();
+            deferred.Add(itf);
+            deferredInstantiations.Add(itf);
+        }
+        // The emitter names more once this closure is taken: a delegate invoker's signature
+        // types and the closed generic arguments whose identities it notes, a deferred
+        // instantiation's included. A definition they name is used, so its implementers'
+        // rows must be in this closure.
+        bool NoteLateInterfaceUses()
+        {
+            bool released = false;
+            void Note(TypeDesc type) => _c.VisitNamedInterfaces(type, itf => released |= MarkInterfaceUsed(itf));
+            var invokers = set.Where(c => c.IsDelegate).Concat(_c.ShippedDelegateInvokerUses).ToList();
+            var seeds = set.Concat(_c.ReferencedTypes).Concat(deferredInstantiations).ToList();
+            foreach (var d in invokers)
+            {
+                _c.EnsureCompleted(d);
+                if (d.Methods.FirstOrDefault(m => m.Name == "Invoke") is { } invoke)
+                    foreach (var type in invoke.Signature.ParameterTypes.Append(invoke.Signature.ReturnType))
+                    {
+                        Note(type);
+                        var named = type;
+                        while (named is { Kind: TypeKind.ByRef, Element: { } element })
+                            named = element;
+                        if (named is { Kind: TypeKind.Class, Class: { } cls })
+                            seeds.Add(cls);
+                    }
+            }
+            var walked = new HashSet<ClassInfo>();
+            foreach (var seed in seeds)
+                for (ClassInfo? owner = seed; owner is not null && walked.Add(owner); owner = owner.BaseClass)
+                    foreach (var argument in owner.Context.TypeArgs)
+                        if (!Compilation.ContainsGenericVar(argument) && !Compilation.ContainsCanonPlaceholder(argument))
+                            Note(argument);
+            return released;
         }
         void AddType(TypeDesc t, bool signatureRoot = false, bool activationDemand = false)
         {
@@ -616,6 +746,12 @@ internal sealed partial class CppEmitter
 
         void DrainLayouts()
         {
+            DrainQueue();
+            while (pending is { Count: > 0 } && NoteLateInterfaceUses())
+                DrainQueue();
+        }
+        void DrainQueue()
+        {
             while (queue.Count > 0)
             {
                 var c = queue.Dequeue();
@@ -639,7 +775,7 @@ internal sealed partial class CppEmitter
                 if (CoreIntrinsics.IsIntrinsicType(c.FullName))
                     continue;
                 foreach (var itf in c.Interfaces)
-                    Add(itf);
+                    AddImplemented(itf);
                 foreach (var f in c.Fields)
                     AddType(f.Type);
             }
@@ -678,6 +814,11 @@ internal sealed partial class CppEmitter
             if (IsReflectionDelegateBindCandidate(receiver))
                 _c.NoteReflectionDelegateCloneReceiver(receiver);
         _c.AddConservativeArraySearchLayouts(set);
+        if (final)
+        {
+            _pendingInterfaces = pending is { Count: > 0 } ? pending : null;
+            _deferredInstantiations = deferredInstantiations;
+        }
         return set;
     }
 
@@ -848,7 +989,7 @@ internal sealed partial class CppEmitter
         Timing.Mark("compile-bodies");
 
         NoteRuntimeExceptionAncestors();
-        _emit = ComputeEmitted();
+        _emit = ComputeEmitted(final: true);
         _emittedCache = null;
         // A delegate invoker names its Invoke signature types by value or pointer; ensure
         // any class type there is at least opaquely emitted even when it is otherwise only
@@ -868,9 +1009,12 @@ internal sealed partial class CppEmitter
                         _c.NoteReferencedType(tc);
                 }
         // Reading GetGenericArguments materializes every element. Preserve the
-        // identity of closed arguments before building the opaque base closure.
+        // identity of closed arguments before building the opaque base closure. A
+        // deferred instantiation's arguments are noted too: reflection metadata can
+        // still bring the instantiation in late, and its arguments must then carry the
+        // base chains and rows an emitted instantiation's arguments carry.
         var notedGenericOwners = new HashSet<ClassInfo>();
-        foreach (var seed in _emit.Concat(_c.ReferencedTypes).Distinct().ToList())
+        foreach (var seed in _emit.Concat(_c.ReferencedTypes).Concat(_deferredInstantiations).Distinct().ToList())
             for (ClassInfo? owner = seed; owner is not null && notedGenericOwners.Add(owner); owner = owner.BaseClass)
                 foreach (var argument in owner.Context.TypeArgs)
                 {
@@ -913,11 +1057,16 @@ internal sealed partial class CppEmitter
                         _opaque.Add(bc);
             }
         // Canonical shared generics: interface tables grow an alias row per
-        // implemented closed generic interface whose canonical form differs
+        // implemented closed generic interface whose canonical form has a type-info
         // (see EmitTypeInfos), so a shared body's canonical-interface probe
         // (dn2cpp_resolve_interface with e.g. ti_IEqualityComparer_$CnInt32)
-        // resolves on real receivers. Make sure each such canonical interface
-        // is at least opaquely emitted so its type-info symbol exists.
+        // resolves on real receivers. Only a form a compiled body probes
+        // (MethodCompiler.ItfDispatchTi) or a runtime-template level's tables name
+        // gets a type-info; any other canonical interface keeps at most its struct
+        // layout and gets neither a type-info nor alias rows
+        // (SkipsCanonicalInterfaceTypeInfo). A hot-update base keeps every canonical
+        // form, so the dispatch surface a patch binds against does not depend on which
+        // probes the base image compiled.
         if (_c.SharedGenericsEnabled)
         {
             // The alias row rides on the REAL interface's slot table, which only
@@ -943,21 +1092,24 @@ internal sealed partial class CppEmitter
                             && probedCanonItfs.Contains(citf) && EmitAdd(itf))
                             _opaque.Add(itf);
             }
+            // Every canonical form is decoded either way: a slot thunk compares the
+            // implementation with the canonical form's signature (NfiErasedSlotThunk).
+            void NoteCanonicalInterface(ClassInfo citf)
+            {
+                if (!_hotUpdateBase)
+                    _c.EnsureCompleted(citf);
+                else if (EmitAdd(citf))
+                    _opaque.Add(citf);
+            }
             foreach (var cls in _emit.ToList())
                 for (var c = cls; c is not null; c = c.BaseClass)
                     foreach (var itf in c.Interfaces)
                         if (_c.CanonicalInterfaceOf(itf) is { } citf && !_emit.Contains(citf))
-                        {
-                            _opaque.Add(citf);
-                            EmitAdd(citf);
-                        }
+                            NoteCanonicalInterface(citf);
             foreach (var aei in _c.ArrayEnumerableElementTypes.Values.ToList())
                 foreach (var disp in aei.Dispatches)
                     if (_c.CanonicalInterfaceOf(disp.Itf) is { } citf && !_emit.Contains(citf))
-                    {
-                        _opaque.Add(citf);
-                        EmitAdd(citf);
-                    }
+                        NoteCanonicalInterface(citf);
             _c.CompletePendingSpecializations();
         }
         // Signature-only delegates need declarations, without recursively rooting invokers.
@@ -1019,6 +1171,7 @@ internal sealed partial class CppEmitter
         // struct by value, so its extern "C" declaration references the managed struct's
         // complete C++ layout (t_<Name>), which EmitStructs defines.
         _metadataStringHeaderOffset = o.Header.Length;
+        _interfaceRowsFinal = true;
         EmitStructs(o.Header);
         Timing.Mark("emit-structs");
         // After EmitStructs (which defines every managed t_<Name> layout) and before the
@@ -1709,13 +1862,17 @@ internal sealed partial class CppEmitter
         SkipsCanonicalMetadata(c)
             ? "a canonical group owner — in the emit set (struct layout + retained shared "
               + "bodies), but its per-instantiation metadata, type-info included, never emits"
-            : c.IsEnum && !_c.ReferencedTypes.Contains(c)
-                ? "an enum, and enum type-infos are emitted from ReferencedTypes alone — "
-                  + "nothing referenced this one as a type token"
-                : !_emit.Contains(c)
-                    ? "not in the emit set, and not pulled into TopoOrder as an emitted class's "
-                      + "base or canonical owner either"
-                    : "in the emit set, yet the declaration loop wrote no ti_ for it";
+            : SkipsCanonicalInterfaceTypeInfo(c)
+                ? "a canonical interface no compiled body probes (MethodCompiler.ItfDispatchTi) "
+                  + "and no runtime-template level's tables name, so neither its type-info nor "
+                  + "its implementers' alias rows emit"
+                : c.IsEnum && !_c.ReferencedTypes.Contains(c)
+                    ? "an enum, and enum type-infos are emitted from ReferencedTypes alone — "
+                      + "nothing referenced this one as a type token"
+                    : !_emit.Contains(c)
+                        ? "not in the emit set, and not pulled into TopoOrder as an emitted class's "
+                          + "base or canonical owner either"
+                        : "in the emit set, yet the declaration loop wrote no ti_ for it";
 
     /// <summary>The C++ struct-type half of the named-symbol backstop, the sibling of
     /// <see cref="AssertNamedTypeInfosDefined"/>: every <c>t_&lt;T&gt;</c> struct-type symbol an
@@ -3827,7 +3984,7 @@ internal sealed partial class CppEmitter
             string methods = EmitInterfaceMethodTargets(sb, $"str_itf_methods_{i}", slotCount, disp.Methods);
             entries.Add(InterfaceRow(TypeInfoRef(disp.Itf, "String interface-dispatch map"), $"str_itf_{i}", methods));
             NoteRuntimeMapInterface(CoreIntrinsics.RuntimeTypeInfoSymbol("System.String")!, disp.Itf);
-            if (_c.SharedGenericsEnabled && _c.CanonicalInterfaceOf(disp.Itf) is { } citf)
+            if (_c.SharedGenericsEnabled && _c.CanonicalInterfaceOf(disp.Itf) is { } citf && HasCanonicalAliasRows(citf))
                 entries.Add(InterfaceRow(TypeInfoRef(citf, "String interface-dispatch map (canonical alias row)"), $"str_itf_{i}", methods));
             i++;
         }
@@ -4523,7 +4680,7 @@ internal sealed partial class CppEmitter
             // Canonical alias row (shared generics): a shared body enumerating
             // an enum-element array through the canonical interface handle must
             // resolve on the array's own dispatch map too.
-            if (_c.SharedGenericsEnabled && _c.CanonicalInterfaceOf(disp.Itf) is { } citf)
+            if (_c.SharedGenericsEnabled && _c.CanonicalInterfaceOf(disp.Itf) is { } citf && HasCanonicalAliasRows(citf))
                 entries.Add(InterfaceRow(TypeInfoRef(citf, "SZArray interface-dispatch map (canonical alias row)"), slotSym, methods));
             i++;
         }
