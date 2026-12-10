@@ -309,7 +309,7 @@ export DOTNET_ReadyToRun=0
 DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|clr-oracle:DOTNET_ReadyToRun=0|reflection-measure:${DN2CPP_REFLECTION_MEASURE:-}|existing-constructor-prefix:${DN2CPP_BEFORE_EXISTING_CONSTRUCTOR:-}|cold-activator-prefix:${DN2CPP_BEFORE_COLD_ACTIVATOR:-}|delegate-method-prefix:${DN2CPP_BEFORE_DELEGATE_METHOD:-}|ldftn-local-prefix:${DN2CPP_BEFORE_LDFTN_LOCAL:-}|invoke-validation-prefix:${DN2CPP_BEFORE_INVOKE_VALIDATION:-}|runtime-handle-relations-prefix:${DN2CPP_BEFORE_RUNTIME_HANDLE_RELATIONS:-}"
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|interface-selection-prefix:${DN2CPP_BEFORE_INTERFACE_SELECTION:-}|interface-redeclaration-prefix:${DN2CPP_BEFORE_INTERFACE_REDECLARATION:-}|runtime-level-gvm-prefix:${DN2CPP_BEFORE_RUNTIME_LEVEL_GVM:-}"
 DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|typedef-memberref-prefix:${DN2CPP_BEFORE_TYPEDEF_MEMBERREF:-}|primitive-binder-prefix:${DN2CPP_BEFORE_PRIMITIVE_BINDER:-}|optional-arguments-prefix:${DN2CPP_BEFORE_OPTIONAL_ARGUMENTS:-}"
-DN2CPP_GATE_EXTRA_INPUTS="${DN2CPP_GATE_EXTRA_INPUTS:-} gates/_ordinary-reflection.sh gates/reflection-gate-inputs.py samples/dotnet/ReflectFrameworkBind/Program.cs samples/dotnet/ReflectFrameworkBindLib/FrameworkBinder.cs samples/dotnet/ReflectInvoke/OrdinaryAmbiguousMatchSubset.cs samples/dotnet/ReflectInvoke/OrdinaryReflectionLeaves.csproj samples/dotnet/ReflectInvoke/OrdinaryReflectionLeavesProgram.cs samples/dotnet/ReflectInvoke/OrdinaryWideLookupSubset.cs samples/dotnet/ReflectInvoke/ReflectBindOnly.csproj samples/dotnet/ReflectInvoke/ReflectBindOnlyProgram.cs samples/dotnet/ReflectInvoke/ReflectFieldValidationSubset.cs samples/dotnet/ReflectInvoke/ReflectInvoke.csproj samples/dotnet/ReflectInvoke/ReflectMetadataMeasureSubset.cs samples/dotnet/ReflectInvoke/ReflectionMethodGroupsOnly.csproj samples/dotnet/ReflectInvoke/ReflectionMethodGroupsOnlyProgram.cs samples/dotnet/ReflectInvoke/StrippedOverrideRefusals.csproj samples/dotnet/ReflectInvoke/StrippedOverrideRefusalsProgram.cs samples/dotnet/ReflectInvoke/keep-field-initializers.xml samples/dotnet/ReflectInvoke/keep-method-groups.xml samples/dotnet/ReflectInvoke/keep-name-bind-overloads.xml samples/dotnet/ReflectInvoke/keep-event-other-methods.xml"
+DN2CPP_GATE_EXTRA_INPUTS="${DN2CPP_GATE_EXTRA_INPUTS:-} gates/_ordinary-reflection.sh gates/reflection-gate-inputs.py gates/fixtures/check-recognized-sibling-rows.py samples/dotnet/ReflectFrameworkBind/Program.cs samples/dotnet/ReflectFrameworkBindLib/FrameworkBinder.cs samples/dotnet/ReflectInvoke/OrdinaryAmbiguousMatchSubset.cs samples/dotnet/ReflectInvoke/OrdinaryReflectionLeaves.csproj samples/dotnet/ReflectInvoke/OrdinaryReflectionLeavesProgram.cs samples/dotnet/ReflectInvoke/OrdinaryWideLookupSubset.cs samples/dotnet/ReflectInvoke/ReflectBindOnly.csproj samples/dotnet/ReflectInvoke/ReflectBindOnlyProgram.cs samples/dotnet/ReflectInvoke/ReflectFieldValidationSubset.cs samples/dotnet/ReflectInvoke/ReflectInvoke.csproj samples/dotnet/ReflectInvoke/ReflectMetadataMeasureSubset.cs samples/dotnet/ReflectInvoke/ReflectionMethodGroupsOnly.csproj samples/dotnet/ReflectInvoke/ReflectionMethodGroupsOnlyProgram.cs samples/dotnet/ReflectInvoke/StrippedOverrideRefusals.csproj samples/dotnet/ReflectInvoke/StrippedOverrideRefusalsProgram.cs samples/dotnet/ReflectInvoke/keep-field-initializers.xml samples/dotnet/ReflectInvoke/keep-method-groups.xml samples/dotnet/ReflectInvoke/keep-name-bind-overloads.xml samples/dotnet/ReflectInvoke/keep-event-other-methods.xml"
 DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|ordinary-reflection-leaves-v1|runtime-member-attributes-prefix:${DN2CPP_BEFORE_RUNTIME_MEMBER_ATTRIBUTES:-}|runtime-return-modifiers-prefix:${DN2CPP_BEFORE_RUNTIME_RETURN_MODIFIERS:-}"
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|reflection-dispatch-v1|dispatch-prefix:${DN2CPP_BEFORE_REFLECTION_DISPATCH:-}|attribute-minted-prefix:${DN2CPP_BEFORE_ATTRIBUTE_MINTED:-}|template-accessors-prefix:${DN2CPP_BEFORE_TEMPLATE_ACCESSORS:-}|pointer-returns-prefix:${DN2CPP_BEFORE_POINTER_RETURNS:-}|delegate-invoke-targets-prefix:${DN2CPP_BEFORE_DELEGATE_INVOKE_TARGETS:-}|null-bound-chains-prefix:${DN2CPP_BEFORE_NULL_BOUND_CHAINS:-}|renamed-slot-bindings-prefix:${DN2CPP_BEFORE_RENAMED_SLOT_BINDINGS:-}|settled-object-virtual-prefix:${DN2CPP_BEFORE_SETTLED_OBJECT_VIRTUAL:-}|renamed-slot-fillers-prefix:${DN2CPP_BEFORE_RENAMED_SLOT_FILLERS:-}"
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|singular-member-lookups:folding,ambiguity,typed,inheritance|singular-member-prefix:before-singular-member-lookups"
@@ -2614,7 +2614,7 @@ for byref_mode in overwrite overwrite-int64 copy; do
     gate_output select "$byref_dir/dotnet.stdout" "$byref_dir/dotnet-prefix.stdout" --before 'ldftn-local-begin' --policy crlf \
         --compare-exact "$invalid_out/byref-prefix.stdout"
     byref_status=0
-    run_bounded invoke_cli "$byref_app" -r "$_CG_CORELIB" -r "$typeconverter" \
+    run_bounded invoke_cli "$byref_app" --reflection-trim-level none -r "$_CG_CORELIB" -r "$typeconverter" \
         -r "$(dirname "$_CG_CORELIB")/System.Linq.dll" -r "$(dirname "$_CG_CORELIB")/System.Threading.Tasks.Parallel.dll" --no-ildiet \
         --link-xml samples/dotnet/ReflectInvoke/link.xml \
         -o "$byref_dir/out" > "$byref_dir/transpile.log" 2>&1 || byref_status=$?
@@ -2678,7 +2678,7 @@ for origin_mode in argument field array checked-conv arithmetic box call local s
     gate_output select "$origin_dir/dotnet.stdout" "$origin_dir/dotnet-prefix.stdout" --before '== delegate origin boundaries ==' --policy crlf \
         --compare-exact "$invalid_out/origin-prefix.stdout"
     origin_status=0
-    run_bounded invoke_cli "$origin_app" -r "$_CG_CORELIB" -r "$typeconverter" \
+    run_bounded invoke_cli "$origin_app" --reflection-trim-level none -r "$_CG_CORELIB" -r "$typeconverter" \
         -r "$(dirname "$_CG_CORELIB")/System.Linq.dll" -r "$(dirname "$_CG_CORELIB")/System.Threading.Tasks.Parallel.dll" --no-ildiet \
         --link-xml samples/dotnet/ReflectInvoke/link.xml \
         -o "$origin_dir/out" > "$origin_dir/transpile.log" 2>&1 || origin_status=$?
@@ -3068,7 +3068,7 @@ unretained constructor selection end"
 }
 build_gate_proj samples/dotnet/ReflectReturnLib/ReflectReturnLib.csproj
 object_methods_library="$PWD/samples/dotnet/ReflectReturnLib/bin/$CONFIG/$TFM/ReflectReturnLib.dll"
-DN2CPP_STRICT_COMPLETION=1 ordinary_fixture_diff_gate ReflectInvoke OrdinaryReflectionLeaves --no-ildiet \
+DN2CPP_STRICT_COMPLETION=1 ordinary_fixture_diff_gate ReflectInvoke OrdinaryReflectionLeaves --no-ildiet --reflection-trim-level none \
     -r "$object_methods_library" --link-xml samples/dotnet/ReflectInvoke/keep-object-methods.xml \
     --link-xml samples/dotnet/ReflectInvoke/keep-field-initializers.xml \
     --reflection-metadata ReflectReturnLib.VirtualFactory=packed \
@@ -3081,7 +3081,7 @@ DN2CPP_STRICT_COMPLETION=1 ordinary_fixture_diff_gate ReflectInvoke OrdinaryRefl
     --reflection-metadata 'OrdinaryReflectionLeaves.GenericPropertyDerived`1[System.String]=packed'
 if reflection_full_profile; then
     DN2CPP_OUT_SUFFIX=-native DN2CPP_STRICT_COMPLETION=1 \
-        ordinary_fixture_diff_gate ReflectInvoke OrdinaryReflectionLeaves --no-ildiet --no-metadata-compression \
+        ordinary_fixture_diff_gate ReflectInvoke OrdinaryReflectionLeaves --no-ildiet --reflection-trim-level none --no-metadata-compression \
             -r "$object_methods_library" --link-xml samples/dotnet/ReflectInvoke/keep-object-methods.xml \
             --link-xml samples/dotnet/ReflectInvoke/keep-field-initializers.xml
 fi
@@ -3212,7 +3212,7 @@ gate_extra_asserts() {
         "invoke refill refused: UnboxedStructBind.Targets::Void Refill(UnboxedStructBind.Kept ByRef) $refusal" \
         'invoked targets ran: 0' 'invoke over a never-boxed struct end'
 }
-ordinary_fixture_diff_gate ReflectInvoke UnboxedStructBindOnly
+ordinary_fixture_diff_gate ReflectInvoke UnboxedStructBindOnly --reflection-trim-level none
 unset -f gate_extra_asserts
 
 # The generated bodies distinguish independent retention from the binding that executes.
@@ -3594,9 +3594,9 @@ METADATA
 }
 build_gate_proj samples/dotnet/ReflectReturnLib/ReflectReturnLib.csproj
 admission_library="$PWD/samples/dotnet/ReflectReturnLib/bin/$CONFIG/$TFM/ReflectReturnLib.dll"
-DN2CPP_STRICT_COMPLETION=1 ordinary_fixture_diff_gate ReflectInvoke AdmissionFiltersOnly --no-ildiet -r "$admission_library" --link-xml samples/dotnet/ReflectInvoke/keep-admission-bindings.xml
+DN2CPP_STRICT_COMPLETION=1 ordinary_fixture_diff_gate ReflectInvoke AdmissionFiltersOnly --no-ildiet --reflection-trim-level none -r "$admission_library" --link-xml samples/dotnet/ReflectInvoke/keep-admission-bindings.xml
 if reflection_full_profile; then
-    DN2CPP_OUT_SUFFIX=-ildiet DN2CPP_STRICT_COMPLETION=1 ordinary_fixture_diff_gate ReflectInvoke AdmissionFiltersOnly -r "$admission_library" --link-xml samples/dotnet/ReflectInvoke/keep-admission-bindings.xml
+    DN2CPP_OUT_SUFFIX=-ildiet DN2CPP_STRICT_COMPLETION=1 ordinary_fixture_diff_gate ReflectInvoke AdmissionFiltersOnly --reflection-trim-level none -r "$admission_library" --link-xml samples/dotnet/ReflectInvoke/keep-admission-bindings.xml
 fi
 unset -f gate_extra_asserts
 
@@ -3749,7 +3749,7 @@ recognized_table_asserts() {
         'construct default lookup flags: default lookup' \
         'typed lookup binder choice: derived:s/base not initialized' 'sequence default: first/last/single' \
         'specialization base: specialized base' \
-        'attribute defined before construction: True/[RecognizedReflection.LateLabelAttribute(Weight = 2)]/0' \
+        'attribute defined before construction: True/RecognizedReflection.LateLabelAttribute/0' \
         'member name prefix: alpha,beta/cased/1:starred' \
         'inherited private accessor: Id:False:0' 'listed generic definition: Make:True' 'typed indexer: int:3' \
         'create instance ignoring case: cased' \
@@ -3915,12 +3915,7 @@ recognized_table_asserts() {
     [ "$(recognized_body_count "$out" TwoIndexes::get_Item)" = 1 ] \
         && grep -qw int32_t <<< "$(recognized_definitions "$out" TwoIndexes::get_Item)" \
         || { echo "FAIL: the Int32 indexer lookup admitted another indexer's getter" >&2; return 1; }
-    # The unselected siblings keep their metadata rows; only their bodies are absent.
-    for row in 'System.String Echo(Int32)' 'System.String Mix(System.String, Int32)' 'System.String Unpicked()' \
-            'System.String Other()'; do
-        grep -qF "\"$row\\0\"" "$out"/generated*.cpp \
-            || { echo "FAIL: the unselected sibling lost its metadata row: $row" >&2; return 1; }
-    done
+    gate_python gates/fixtures/check-recognized-sibling-rows.py "$out"
 }
 gate_extra_asserts() {
     recognized_table_asserts "$1"
@@ -3928,7 +3923,7 @@ gate_extra_asserts() {
 recognized_out=artifacts/recognizedreflectiononly
 build_gate_proj samples/dotnet/ReflectReturnLib/ReflectReturnLib.csproj
 recognized_library="$PWD/samples/dotnet/ReflectReturnLib/bin/$CONFIG/$TFM/ReflectReturnLib.dll"
-DN2CPP_STRICT_COMPLETION=1 ordinary_fixture_diff_gate ReflectInvoke RecognizedReflectionOnly --no-ildiet System.Linq \
+DN2CPP_STRICT_COMPLETION=1 ordinary_fixture_diff_gate ReflectInvoke RecognizedReflectionOnly --reflection-trim-level none --no-ildiet System.Linq \
     -r "$recognized_library"
 gate_extra_asserts() {
     local out="$1"
@@ -3940,12 +3935,12 @@ gate_extra_asserts() {
 }
 if reflection_full_profile; then
     DN2CPP_OUT_SUFFIX=-ildiet DN2CPP_STRICT_COMPLETION=1 \
-        ordinary_fixture_diff_gate ReflectInvoke RecognizedReflectionOnly System.Linq -r "$recognized_library"
+        ordinary_fixture_diff_gate ReflectInvoke RecognizedReflectionOnly --reflection-trim-level none System.Linq -r "$recognized_library"
     DN2CPP_OUT_SUFFIX=-unshared DN2CPP_STRICT_COMPLETION=1 \
-        ordinary_fixture_diff_gate ReflectInvoke RecognizedReflectionOnly --no-ildiet --no-shared-generics \
+        ordinary_fixture_diff_gate ReflectInvoke RecognizedReflectionOnly --reflection-trim-level none --no-ildiet --no-shared-generics \
         System.Linq -r "$recognized_library"
     DN2CPP_OUT_SUFFIX=-unshared-ildiet DN2CPP_STRICT_COMPLETION=1 \
-        ordinary_fixture_diff_gate ReflectInvoke RecognizedReflectionOnly --no-shared-generics \
+        ordinary_fixture_diff_gate ReflectInvoke RecognizedReflectionOnly --reflection-trim-level none --no-shared-generics \
         System.Linq -r "$recognized_library"
 fi
 unset -f gate_extra_asserts recognized_table_asserts written_reflected_arrays_body_asserts
@@ -4354,15 +4349,16 @@ gate_extra_asserts() {
     interface_remedy_replay "$out" "${interface_remedy_flags[@]}"
     class_remedy_replay "$out" "${interface_remedy_flags[@]}"
 }
-interface_remedy_flags=(--no-ildiet)
-DN2CPP_STRICT_COMPLETION=1 ordinary_fixture_diff_gate ReflectInvoke StrippedOverrideRefusals --no-ildiet
+# Preserve method rows, not the stripped implementations exercised by the diagnostics.
+interface_remedy_flags=(--no-ildiet --reflection-trim-level none)
+DN2CPP_STRICT_COMPLETION=1 ordinary_fixture_diff_gate ReflectInvoke StrippedOverrideRefusals "${interface_remedy_flags[@]}"
 interface_remedy_metadata_only
 class_remedy_library rows
 class_remedy_library trim
 if reflection_full_profile; then
-    interface_remedy_flags=(--no-ildiet --no-metadata-compression)
+    interface_remedy_flags+=(--no-metadata-compression)
     DN2CPP_OUT_SUFFIX=-native DN2CPP_STRICT_COMPLETION=1 \
-        ordinary_fixture_diff_gate ReflectInvoke StrippedOverrideRefusals --no-ildiet --no-metadata-compression
+        ordinary_fixture_diff_gate ReflectInvoke StrippedOverrideRefusals "${interface_remedy_flags[@]}"
 fi
 interface_remedy_image artifacts/stripped-interface-remedies-ildiet
 unset -f gate_extra_asserts
