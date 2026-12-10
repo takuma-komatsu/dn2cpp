@@ -726,8 +726,8 @@ internal sealed partial class CppEmitter
     {
         bool initializer = IsRuntimeInitializer(method);
         bool ctor = IsRuntimeConstructor(method) || initializer;
-        if (!ctor && (!_c.KeepsReflectionMetadata(cls)
-            || !HasReflectableMethodArguments(method)))
+        if (ctor ? !_c.KeepsConstructorRows(cls)
+            : !_c.KeepsReflectionMetadata(cls) || !HasReflectableMethodArguments(method))
             return false;
         if (!initializer && cls.Module != _c.AppModule && !_hotUpdateBase && method.Rva != 0
             && !_c.Reachable.Contains(method) && !_c.KeepsUnreachedRow(method)
@@ -3277,7 +3277,10 @@ internal sealed partial class CppEmitter
         {
             _listedCtors.Remove(cls, out var listed);
             _listedDefaultCtorCounts.Remove(cls, out var listedCounts);
-            if (cls.Handle.IsNil || cls.IsInterface || cls.IsEnum || _e.IsIntrinsicShaped(cls))
+            // An intrinsic-shaped type's rows describe its constructors; once its table is
+            // trimmed, these bits must, as for any other type.
+            if (cls.Handle.IsNil || cls.IsInterface || cls.IsEnum
+                || _e.IsIntrinsicShaped(cls) && _c.KeepsConstructorRows(cls))
                 return 0;
             var reader = cls.Module.Reader;
             var lastBare = LoaderSelectedBareDefaultCtor(cls);
@@ -3398,6 +3401,7 @@ internal sealed partial class CppEmitter
             FirstNonPubCtorVarArg = TypeNameSnapshot.FirstNonPubCtorVarArg,
             NonPubCtorBeforePubCtor = TypeNameSnapshot.NonPubCtorBeforePubCtor,
             InvalidCctor = TypeNameSnapshot.InvalidCctor,
+            CtorRowsTrimmed = 0x400000, // DN2CPP_TA_CTOR_ROWS_TRIMMED
             UnretainedCctor = 0x800000, // DN2CPP_TA_UNRETAINED_CCTOR
             UnresolvedBase = 0x1000000; // DN2CPP_TA_UNRESOLVED_BASE
 
@@ -3428,6 +3432,8 @@ internal sealed partial class CppEmitter
         private int ActivationBits(ClassInfo cls)
         {
             int bits = OmittedCtorBits(cls) | DeclaredCctorBits(cls);
+            if (!_c.KeepsConstructorRows(cls) && DeclaresConstructor(cls, bits))
+                bits |= CtorRowsTrimmed;
             if (HasUnresolvedBaseOnChain(cls))
                 bits |= AllocationUnsupported | UnresolvedBase;
             // A permanent runtime capability refusal, independent of retention/hot-update.
@@ -3438,6 +3444,29 @@ internal sealed partial class CppEmitter
                 && (cls.IsValueType ? _e.UnallocatedUserStruct(cls) : _e.UnallocatedUserClass(cls)) is not null)
                 bits |= Unallocated;
             return bits;
+        }
+
+        // Without a table, only a type that declares no constructor or initializer has an
+        // exact empty answer. `bits` carries the pre-strip declarations ILDiet removed.
+        private static bool DeclaresConstructor(ClassInfo cls, int bits)
+        {
+            const int declared = OmittedPublicDefaultCtor | OmittedNonPublicDefaultCtor
+                | BodilessPublicDefaultCtor | BodilessNonPublicDefaultCtor
+                | ModifiedPublicZeroArgCtor | ModifiedNonPublicZeroArgCtor
+                | DeclaredPublicCctor | DeclaredNonPublicCctor;
+            if ((bits & declared) != 0)
+                return true;
+            if (cls.Handle.IsNil)
+                return cls.Methods.Any(m => IsRuntimeConstructor(m) || IsRuntimeInitializer(m));
+            var reader = cls.Module.Reader;
+            foreach (var handle in reader.GetTypeDefinition(cls.Handle).GetMethods())
+            {
+                var md = reader.GetMethodDefinition(handle);
+                if ((md.Attributes & System.Reflection.MethodAttributes.RTSpecialName) != 0
+                    && (reader.StringComparer.Equals(md.Name, ".ctor") || reader.StringComparer.Equals(md.Name, ".cctor")))
+                    return true;
+            }
+            return false;
         }
 
         // Type.ToString's spelling.
@@ -4822,14 +4851,22 @@ internal sealed partial class CppEmitter
             // lookup answers those from the runtime's rows (dn2cpp_meta_lookup).
             if (cls.IsEnum || _e.IsCanonicalWorld(cls))
                 return;
+            // A class without a constructor table refuses constructor queries
+            // (DN2CPP_TA_CTOR_ROWS_TRIMMED); its frames keep their names.
+            bool keepCtors = _c.KeepsConstructorRows(cls);
             if (_e.IsOpaque(cls) && !_c.RuntimeInterfaceMetadata.Contains(cls))
             {
                 var activationCtors = cls.Methods.Where(m => IsRuntimeInitializer(m)
                     || _e._activationConstructorRows.Contains(m)
                     || IsRuntimeConstructor(m) && IsRetainedOpaqueMemberRow(m) && RendersSelectedRow(m)).ToList();
-                if (BuildMemberTable(cls, activationCtors, "ctortab") is { } table)
-                    _ctorTabs[cls] = table;
-                NoteListedCtors(cls, activationCtors);
+                if (!keepCtors)
+                    _e.NoteStrippedStackNames(cls, activationCtors);
+                else
+                {
+                    if (BuildMemberTable(cls, activationCtors, "ctortab") is { } table)
+                        _ctorTabs[cls] = table;
+                    NoteListedCtors(cls, activationCtors);
+                }
                 var properties = _c.NamedIntrinsicProperties.GetValueOrDefault(cls);
                 var methodsWithRows = cls.Methods.Where(m => !IsRuntimeConstructor(m) && !IsRuntimeInitializer(m)
                     && IsRetainedOpaqueMemberRow(m));
@@ -4851,7 +4888,7 @@ internal sealed partial class CppEmitter
             var seenMethod = new HashSet<string>(System.StringComparer.Ordinal);
             bool keepRefl = _c.KeepsReflectionMetadata(cls);
             if (!keepRefl)
-                _e.NoteStrippedStackNames(cls);
+                _e.NoteStrippedStackNames(cls, cls.Methods.Where(m => !IsRuntimeConstructor(m) && !IsRuntimeInitializer(m)));
             var propertyAccessors = ReflectionAccessorHandles(cls);
             var methods = !keepRefl ? new List<MethodInfo>() : _e.ReflectionMethods(cls)
                 .Where(m => !IsRuntimeConstructor(m) && !IsRuntimeInitializer(m)
@@ -4862,19 +4899,20 @@ internal sealed partial class CppEmitter
             var ctors = cls.Methods
                 .Where(m => (IsRuntimeConstructor(m) || IsRuntimeInitializer(m)) && seenCtor.Add(m.CppName))
                 .ToList();
-            // reflection trimming strips the METHOD and PROPERTY tables but keeps the
-            // CONSTRUCTOR table: constructors are the one member family a reachable
-            // cross-assembly caller resolves against a type chosen at RUN time (GodotSharp's
-            // RuntimeTypeConversionHelper calls Type.GetConstructor on a type it picks out
-            // of a Variant), i.e. exactly the undecidable case the keep-set cannot see, and
-            // ctor rows are a small fraction of the relocation budget the other three tables
-            // are. Constructors are never inherited, so nothing base-walks them and the kept
-            // table is self-contained.
+            // The constructor table follows its own keep-set (Compilation.KeepsConstructorRows):
+            // a type chosen at run time can be constructed without any member table, as the
+            // .NET-module glue does with script types and typed collections. Constructors are
+            // never inherited, so nothing base-walks them and a kept table is self-contained.
             if (keepRefl && BuildMemberTable(cls, methods, "methtab") is { } mt)
                 _methodTabs[cls] = mt;
-            if (BuildMemberTable(cls, ctors, "ctortab") is { } ct)
-                _ctorTabs[cls] = ct;
-            NoteListedCtors(cls, ctors);
+            if (!keepCtors)
+                _e.NoteStrippedStackNames(cls, ctors);
+            else
+            {
+                if (BuildMemberTable(cls, ctors, "ctortab") is { } ct)
+                    _ctorTabs[cls] = ct;
+                NoteListedCtors(cls, ctors);
+            }
             if (keepRefl && _c.NamedDelegateBindingUsed && cls.StaticCctor is { } initializer
                 && _memberAddr.TryGetValue(initializer, out var initializerRow))
                 _initializerRows[cls] = initializerRow;
@@ -5161,9 +5199,10 @@ internal sealed partial class CppEmitter
             // reflection trimming removed this type's field/method/property tables. The bit is
             // what keeps the strip HONEST: a stripped type and a genuinely member-less one
             // are indistinguishable from the tables alone (nullptr, 0), so without it
-            // GetMethods() would answer an empty array instead of throwing. Constructors are
-            // kept, so the bit does not speak for GetConstructor/Activator. Field rows a
-            // backend named remain and answer only an exact-name GetField.
+            // GetMethods() would answer an empty array instead of throwing. The constructor
+            // table has its own keep-set and marker (DN2CPP_TA_CTOR_ROWS_TRIMMED), so the bit
+            // does not speak for GetConstructor/Activator. Field rows a backend named remain
+            // and answer only an exact-name GetField.
             if (!_c.KeepsReflectionMetadata(cls))
                 flagBits.Add("DN2CPP_TF_METADATA_STRIPPED");
             if (CarriesObjectMemberRows(cls))

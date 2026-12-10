@@ -64,7 +64,9 @@ internal sealed partial class AssemblyDiet
         else if (reference.MetadataType == MetadataType.Object) exact = false;
         else if (reference.IsPrimitive || reference.MetadataType is MetadataType.String or MetadataType.Void or MetadataType.TypedByReference)
             exact = true;
-        else exact = Resolve(reference) is { } definition && (definition.IsValueType || definition.IsSealed);
+        // A variant type parameter lets a sealed delegate type hold another instantiation.
+        else exact = Resolve(reference) is { } definition && (definition.IsValueType || definition.IsSealed)
+            && !(reference is GenericInstanceType && definition.GenericParameters.Any(p => p.IsCovariant || p.IsContravariant));
         _exactSummaryRuntimeTypes.Add(reference, exact);
         return exact;
     }

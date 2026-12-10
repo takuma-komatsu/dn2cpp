@@ -83,6 +83,10 @@
 #     activation, type/field/method handles, GC queries, delegates and
 #     known-constant searches) reach private CoreLib members that Medium
 #     retains, through public APIs only.
+#  GetType() on a sealed class's this, on a parameter, local, field or call result whose
+#     static type is sealed, and Type.UnderlyingSystemType name an exact reflection
+#     receiver, so default trimming keeps the constructor tables they read. A
+#     construction through IReflect.InvokeMember is recognized as Type.InvokeMember's.
 # Driven by the real System.Private.CoreLib (passed with -r) -> cross-assembly resolve
 # + tree-shake -> native binary -> run, asserting the output diffs exact vs real .NET.
 # Non-public Math metadata stays discoverable without retaining its body; reflected
@@ -136,7 +140,8 @@ gate_extra_asserts() {
         --before '== Runtime method enumeration contract ==' --policy crlf || return 1
     gate_output witness "$out/native.stdout" 'math-overflow-helper:True' 'Non-public CoreLib metadata end' \
         'closed generic intrinsics=2,37' 'TypeInfo.GetDeclaredMethods group=1' \
-        'Task.ContinueWith groups=mapped4,4,False' --count 1 --policy crlf || return 1
+        'Task.ContinueWith groups=mapped4,4,False' 'Activator over exact receivers end' \
+        'Activator over sealed static receivers end' 'Activator through IReflect end' --count 1 --policy crlf || return 1
     gate_capture_ok "$out/corelib-before" run_bounded dotnet "$_CG_APP" before-corelib-nonpublic || return 1
     gate_output prefix "$out/native.stdout" "$out/corelib-before.stdout" \
         --before '== Non-public CoreLib metadata ==' --policy crlf || return 1

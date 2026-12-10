@@ -12,7 +12,7 @@ reflection targets from collections end
 == construction of omitted and never-boxed types ==
 library class refused: PlatformNotSupportedException: ActivationTargets.LibraryClass::Void .ctor() in ActivationTargets: reflection found this member but its body was not retained; fix: [Preserve] on the target, or link.xml <assembly fullname="ActivationTargets"><type fullname="ActivationTargets.LibraryClass"><method name=".ctor" /></type></assembly>
 arguments only missing: MissingMethodException
-library class with count refused: PlatformNotSupportedException: ActivationTargets.LibraryClass::Void .ctor(Int32) in ActivationTargets: reflection found this member but its body was not retained; fix: [Preserve] on the target, or link.xml <assembly fullname="ActivationTargets"><type fullname="ActivationTargets.LibraryClass"><method name=".ctor" /></type></assembly>
+library class with count refused: PlatformNotSupportedException: ActivationTargets.LibraryClass::.ctor in ActivationTargets: its constructors were not retained; fix: [Preserve] on the target, or link.xml <assembly fullname="ActivationTargets"><type fullname="ActivationTargets.LibraryClass"><method name=".ctor" /></type></assembly>
 boxed default=library struct 0
 library struct refused: PlatformNotSupportedException: ActivationTargets.LibraryStruct::Void .ctor() in ActivationTargets: reflection found this member but its body was not retained; fix: [Preserve] on the target, or link.xml <assembly fullname="ActivationTargets"><type fullname="ActivationTargets.LibraryStruct"><method name=".ctor" /></type></assembly>
 unboxed struct refused: PlatformNotSupportedException: ILDietUnknownTargetOnly.UnboxedTarget::Void .ctor() in UnknownTargetOnly: constructing it boxes ILDietUnknownTargetOnly.UnboxedTarget, which this image never allocates; fix: [Preserve] on the target, or link.xml <assembly fullname="UnknownTargetOnly"><type fullname="ILDietUnknownTargetOnly.UnboxedTarget" preserve="all" /></assembly>
@@ -41,6 +41,6 @@ blank refused: PlatformNotSupportedException: ILDietUnknownTargetOnly.BlankTarge
 a virtual delegate's method, a name bound per instantiation and an uninitialized parameter type end
 == unknown named activation ==
 named static root=held
-named static=held
-named unknown refused: PlatformNotSupportedException: ILDietUnknownTargetOnly.ConstructedTarget::Void .ctor() in UnknownTargetOnly: reflection found this member but its body was not retained; fix: [Preserve] on the target, or link.xml <assembly fullname="UnknownTargetOnly"><type fullname="ILDietUnknownTargetOnly.ConstructedTarget"><method name=".ctor" /></type></assembly>
+named static refused: PlatformNotSupportedException: ILDietUnknownTargetOnly.NamedHeld::.ctor in UnknownTargetOnly: its constructors were not retained; fix: [Preserve] on the target, or link.xml <assembly fullname="UnknownTargetOnly"><type fullname="ILDietUnknownTargetOnly.NamedHeld"><method name=".ctor" /></type></assembly>
+named unknown refused: PlatformNotSupportedException: ILDietUnknownTargetOnly.ConstructedTarget::.ctor in UnknownTargetOnly: its constructors were not retained; fix: [Preserve] on the target, or link.xml <assembly fullname="UnknownTargetOnly"><type fullname="ILDietUnknownTargetOnly.ConstructedTarget"><method name=".ctor" /></type></assembly>
 unknown named activation end

@@ -1595,7 +1595,15 @@ Dn2CppObject* dn2cpp_enum_to_object(Dn2CppType* t, int64_t value)
     return dn2cpp_box(ti, &v, sizeof(int32_t));
 }
 
-static void dn2cpp_require_metadata(const Dn2CppTypeInfo* ti);
+// The tables a reflection query can need; reflection trimming removes each under its own
+// marker.
+enum class Dn2CppMetadataRows
+{
+    Members,      // fields, methods, properties and events: DN2CPP_TF_METADATA_STRIPPED
+    Constructors, // constructors and the type initializer: DN2CPP_TA_CTOR_ROWS_TRIMMED
+};
+static void dn2cpp_require_metadata(const Dn2CppTypeInfo* ti,
+    Dn2CppMetadataRows rows = Dn2CppMetadataRows::Members);
 static bool dn2cpp_member_name_matches(const char* candidate, Dn2CppString* name, int32_t flags, bool pattern);
 
 static bool dn2cpp_nested_matches(const Dn2CppTypeInfo* nested, int32_t flags)
@@ -2145,14 +2153,15 @@ static void dn2cpp_reflection_check_binder(Dn2CppObject* binder)
 // lookup asks dn2cpp_require_named_field_rows, which refuses here unless the level's
 // named rows prove the answer.
 //
-// Constructors are deliberately outside this rule — reflection trimming keeps the ctor
-// tables, because Type.GetConstructor over a type chosen at RUN time is a live
-// cross-assembly path (GodotSharp's RuntimeTypeConversionHelper) no static keep-set can
-// see. So dn2cpp_collect_ctors / _type_get_constructor_full / the two Activator entry
-// points do NOT call this, and keep answering on a stripped type.
-static void dn2cpp_require_metadata(const Dn2CppTypeInfo* ti)
+// Constructors follow the same rule under their own marker: a stripped type can keep
+// its constructor table and a kept one can lose it. Every reader of the constructor
+// rows asks for Dn2CppMetadataRows::Constructors first, except the parameterless
+// activations, which the DN2CPP_TA_OMITTED_* bits decide without rows.
+static void dn2cpp_require_metadata(const Dn2CppTypeInfo* ti, Dn2CppMetadataRows rows)
 {
-    if (ti == nullptr || (ti->flags & DN2CPP_TF_METADATA_STRIPPED) == 0)
+    const bool constructors = rows == Dn2CppMetadataRows::Constructors;
+    if (ti == nullptr || (constructors ? (ti->reflection().activation & DN2CPP_TA_CTOR_ROWS_TRIMMED) == 0
+            : (ti->flags & DN2CPP_TF_METADATA_STRIPPED) == 0))
         return;
     const auto name = dn2cpp_diagnostic_type_name(ti, "<unnamed type>");
     const auto root = dn2cpp_reflection_root_name(ti);
@@ -2166,12 +2175,16 @@ static void dn2cpp_require_metadata(const Dn2CppTypeInfo* ti)
         else
             quoted += c;
     }
-    const std::string message = std::string("Reflection over the members of '") + name
-        + "' is not available: reflection trimming removed this type's member metadata. "
-        + (root.empty() ? "Use --reflection-trim-level none. "
+    // Only the Aggressive level trims constructor tables; Conservative keeps them all.
+    const std::string level = constructors ? "conservative" : "none";
+    std::string message = std::string("Reflection over the ") + (constructors ? "constructors" : "members")
+        + " of '" + name + "' is not available: reflection trimming removed this type's "
+        + (constructors ? "constructor" : "member") + " metadata. "
+        + (root.empty() ? "Use --reflection-trim-level " + level + "."
             : "Keep this type with --reflection-root '" + quoted
-                + "', or transpile with --reflection-trim-level none. ")
-        + "(GetConstructor and Activator.CreateInstance still work on this type.)";
+                + "', or transpile with --reflection-trim-level " + level + ".");
+    if (!constructors && (ti->reflection().activation & DN2CPP_TA_CTOR_ROWS_TRIMMED) == 0)
+        message += " (GetConstructor and Activator.CreateInstance still work on this type.)";
     dn2cpp_throw_platform_not_supported(message.c_str());
 }
 
@@ -7909,6 +7922,9 @@ Dn2CppObject* dn2cpp_delegate_create_named(Dn2CppType* dt, Dn2CppObject* target,
     };
     auto constructor = [&](const Dn2CppTypeInfo* ti) {
         Dn2CppMetadataHandle<Dn2CppMethodInfo> selected;
+        // Only a constructor's own name can bind one of these rows.
+        if (dn2cpp_dgbind_name_matches(staticForm != 0 ? ".cctor" : ".ctor", name, ignoreCase))
+            dn2cpp_require_metadata(ti, Dn2CppMetadataRows::Constructors);
         const auto reflection = ti->reflection();
         if (staticForm != 0)
         {
@@ -9500,6 +9516,7 @@ void dn2cpp_array_initialize(Dn2CppObject* a)
 static int32_t dn2cpp_collect_ctors(const Dn2CppTypeInfo* ti, int32_t flags, Dn2CppObject** out)
 {
     int32_t n = 0;
+    dn2cpp_require_metadata(ti, Dn2CppMetadataRows::Constructors);
     const auto reflection = dn2cpp_constructor_metadata(ti);
     for (int32_t i = 0; i < reflection.ctorCount; i++)
     {
@@ -9545,6 +9562,7 @@ Dn2CppMethodRef* dn2cpp_type_get_constructor_full(Dn2CppType* t, Dn2CppArrayRef*
         && dn2cpp_member_matches(localConstructor->attrs, bindingFlags, false)
         && dn2cpp_params_match_types(localConstructor, paramTypes, ti))
         return dn2cpp_make_methodref(localConstructor, ti);
+    dn2cpp_require_metadata(ti, Dn2CppMetadataRows::Constructors);
     const auto reflection = dn2cpp_constructor_metadata(ti);
     Dn2CppMetadataHandle<Dn2CppMethodInfo> found;
     for (int32_t i = 0; i < reflection.ctorCount; i++)
@@ -9586,6 +9604,7 @@ Dn2CppMethodRef* dn2cpp_type_get_constructor_full(Dn2CppType* t, Dn2CppArrayRef*
 Dn2CppMethodRef* dn2cpp_type_get_type_initializer(Dn2CppType* t)
 {
     const auto* ti = dn2cpp_type_require(t);
+    dn2cpp_require_metadata(ti, Dn2CppMetadataRows::Constructors);
     const auto reflection = ti->reflection();
     for (int32_t i = 0; i < reflection.ctorCount; i++)
     {
@@ -10501,6 +10520,10 @@ static int32_t dn2cpp_collect_member_matches(const Dn2CppTypeInfo* type, Dn2CppS
     }
     if (memberTypes & DN2CPP_MT_CONSTRUCTOR)
     {
+        // Rows only matter to a name a constructor can carry.
+        if (dn2cpp_member_name_matches(".ctor", name, flags, true)
+            || dn2cpp_member_name_matches(".cctor", name, flags, true))
+            dn2cpp_require_metadata(type, Dn2CppMetadataRows::Constructors);
         const auto reflection = dn2cpp_constructor_metadata(type);
         for (int32_t i = 0; i < reflection.ctorCount; i++)
         {
@@ -10856,9 +10879,14 @@ int32_t dn2cpp_memberinfo_has_same_metadata(Dn2CppObject* member, Dn2CppObject* 
             dn2cpp_metadata_definition_unavailable();
         if (ar.metadataToken != 0 && br.metadataToken != 0)
             return dn2cpp_same_recorded_metadata_def(ar.metadataToken, ao, br.metadataToken, bo);
+        const bool constructor = member->type == &dn2cpp_runtimeconstructorinfo_type;
+        if (constructor)
+        {
+            dn2cpp_require_metadata(ar.declaringType, Dn2CppMetadataRows::Constructors);
+            dn2cpp_require_metadata(br.declaringType, Dn2CppMetadataRows::Constructors);
+        }
         const auto at = ar.declaringType->reflection();
         const auto bt = br.declaringType->reflection();
-        const bool constructor = member->type == &dn2cpp_runtimeconstructorinfo_type;
         const auto* ad = dn2cpp_meta_desc_of(a);
         const auto* bd = dn2cpp_meta_desc_of(b);
         if (ad != nullptr || bd != nullptr)
@@ -10922,11 +10950,14 @@ Dn2CppObject* dn2cpp_type_get_member_same_metadata(Dn2CppType* t, Dn2CppObject* 
         Dn2CppMetadataHandle<Dn2CppMethodInfo> m = reinterpret_cast<Dn2CppMethodRef*>(member)->method;
         const auto memberRow = m.operator->();
         const bool rankedConstructor = dn2cpp_is_ranked_array_ctor(memberRow->invoker);
+        const bool constructor = member->type == &dn2cpp_runtimeconstructorinfo_type;
         const char* assembly = memberRow->declaringType != nullptr
             ? memberRow->declaringType->reflection().assemblyName : nullptr;
         for (const Dn2CppTypeInfo* ti = t->typeInfo; ti != nullptr; ti = dn2cpp_reflection_base(ti))
         {
             dn2cpp_require_metadata(ti);
+            if (constructor)
+                dn2cpp_require_metadata(ti, Dn2CppMetadataRows::Constructors);
             const auto reflection = rankedConstructor ? dn2cpp_constructor_metadata(ti) : ti->reflection();
             for (int32_t i = 0; i < reflection.methodCount; i++)
             {
@@ -14396,6 +14427,11 @@ Dn2CppObject* dn2cpp_activator_create_instance_args(Dn2CppType* t, Dn2CppArrayRe
     const bool nonPublic = (bindingFlags & DN2CPP_BF_NONPUBLIC) != 0;
     if (argc == 0 && instance && allowPublic && (ti->flags & DN2CPP_TF_VALUETYPE) != 0)
         return dn2cpp_activator_create_default(t, nonPublic, wrapExceptions);
+    // Binding arguments needs every candidate's row, so a trimmed table cannot prove
+    // that no constructor matches.
+    if ((ti->reflection().activation & DN2CPP_TA_CTOR_ROWS_TRIMMED) != 0)
+        dn2cpp_throw_unretained(ti, dn2cpp_unretained_subject(ti, ".ctor"),
+            "its constructors were not retained", "method", ".ctor");
     Dn2CppZeroArgumentConstructors zeroConstructors;
     bool hasUnexpandedOverload = false;
     Dn2CppMethodCandidates cands;

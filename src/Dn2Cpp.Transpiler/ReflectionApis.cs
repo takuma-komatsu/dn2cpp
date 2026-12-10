@@ -216,6 +216,10 @@ internal static class ReflectionApis
         return parent switch
         {
             TType => TypeMember(name, ps, hasThis, methodArity),
+            // A call through IReflect on a Type runs the Type member. Another implementation's
+            // UnderlyingSystemType can return any type, so its result is not read as the receiver.
+            "System.Reflection.IReflect" when name != "get_UnderlyingSystemType" =>
+                TypeMember(name, ps, hasThis, methodArity),
             "System.Reflection.TypeInfo" => TypeInfoMember(name, ps, plain),
             "System.Reflection.RuntimeReflectionExtensions" => RuntimeExtension(name, ps, onStatic),
             "System.Reflection.IntrospectionExtensions" when name == "GetTypeInfo" =>
@@ -316,6 +320,9 @@ internal static class ReflectionApis
             case "GetElementType": return OnReceiver(ReflectionOp.GetElementType, T, ps, plain);
             // A RuntimeTypeHandle stands for the Type it carries.
             case "get_TypeHandle": return OnReceiver(ReflectionOp.TypeHandle, ReflectionOpKind.Transfer, ps, plain);
+            // The emitted getter returns its receiver: every runtime Type is its own underlying type.
+            case "get_UnderlyingSystemType":
+                return OnReceiver(ReflectionOp.TypeInfoView, ReflectionOpKind.Transfer, ps, plain);
             case "GetGenericTypeDefinition": return OnReceiver(ReflectionOp.GetGenericTypeDefinition, T, ps, plain);
             case "GetGenericArguments" or "get_GenericTypeArguments":
                 return OnReceiver(ReflectionOp.GetGenericArguments, T, ps, plain);

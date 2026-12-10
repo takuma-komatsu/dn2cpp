@@ -447,6 +447,10 @@ internal sealed partial class Compilation
     // Keep identity discoveries in the ordinary owner set: attribute and field
     // admission must not depend on the member-table policy.
     private readonly HashSet<ClassInfo> _reflectionMemberMetadataOwners = new();
+    // The receivers of recognized constructions and the owners of the constructors and
+    // initializers a recognized site or a run-time lowering selects: the runtime answers
+    // them from these classes' constructor tables (see KeepsConstructorRows).
+    private readonly HashSet<ClassInfo> _reflectionConstructedOwners = new();
     internal IReadOnlyList<ClassInfo> ReflectionMetadataOwners => _reflectionMetadataOwners;
     private readonly HashSet<string> _reflectionDefinitionMemberOwners = new(StringComparer.Ordinal);
     private readonly HashSet<string> _reflectionDefinitionConstraintOwners = new(StringComparer.Ordinal);
@@ -1476,6 +1480,8 @@ internal sealed partial class Compilation
         CoreIntrinsics.ValidateVectorAlignment(target);
         CoreIntrinsics.ValidateConcreteVectorReduction(target);
         _reflectionSelectionCount++;
+        if ((target.Attributes & MethodAttributes.RTSpecialName) != 0)
+            _reflectionConstructedOwners.Add(cls);
         if (target.IsStatic && target.Name == ".cctor" && (target.Attributes & MethodAttributes.RTSpecialName) != 0)
         {
             ReachCctor(cls);
@@ -1739,6 +1745,9 @@ internal sealed partial class Compilation
     private void ConstructActivation(ClassInfo cls, IReadOnlyList<int> flagSet, int arguments,
         bool flagsKnown, bool directDefault)
     {
+        // The runtime binder answers from the whole constructor table, a
+        // MissingMethodException included.
+        _reflectionConstructedOwners.Add(cls);
         var ctors = SelectActivationConstructors(cls, flagSet, arguments, flagsKnown, directDefault,
             out bool implicitValueDefault);
         foreach (var ctor in ctors)
@@ -1906,6 +1915,7 @@ internal sealed partial class Compilation
         if (ContainsCanonPlaceholder(cls) || ContainsGenericVar(cls) || _backend?.ShouldSkipMethodBody(cls, ctor) == true
             || ctor.Signature.Header.CallingConvention == SignatureCallingConvention.VarArgs)
             return;
+        _reflectionConstructedOwners.Add(cls);
         _reflectionSelectionCount++;
         if (CoreIntrinsics.IsTaskLifecycle(ctor) || ctor.Rva != 0 && cls.IntrinsicCppName is null)
             Reach(ctor);
@@ -3008,6 +3018,7 @@ internal sealed partial class Compilation
             NoteTypeIdentityClosure(TypeDesc.MakeClass(cls));
             if (construct)
             {
+                _reflectionConstructedOwners.Add(cls);
                 foreach (var c in SelectMembers(cls, LookupMemberKind.Constructor, ".ctor", lookup.Flags,
                              lookup.Types, -1))
                     ApplyActivationConstructor(c, arguments, lookup.Flags);
@@ -4548,6 +4559,14 @@ internal sealed partial class Compilation
             case TermKind.TypeToken:
             {
                 var type = ResolveTypeTokenForScan(module, SRME.EntityHandle(t.Token), m.Context);
+                if (t.Number == ReflectionSummary.StaticReceiver)
+                {
+                    if (type is not null && IsExactRuntimeType(type))
+                        AddType(result, type, app);
+                    else
+                        result.Merge(Child(app, t, 0));
+                    break;
+                }
                 // Boxing a Nullable makes its underlying value.
                 if (t.Number == ReflectionSummary.InexactBox && type is not null) type = NullableUnderlying(type) ?? type;
                 AddType(result, type, app);
@@ -4964,17 +4983,19 @@ internal sealed partial class Compilation
 
     /// <summary>A box whose operand may be a reference type yields that object, whose
     /// runtime type is the token's only when no type derives from it.</summary>
-    private static void NoteInexactBox(RResolved result, RTerm t, TypeDesc? type)
+    private void NoteInexactBox(RResolved result, RTerm t, TypeDesc? type)
     {
         if (t.Number == ReflectionSummary.InexactBox && type is not null && !IsExactRuntimeType(type))
             result.Unknown ??= "an object whose type may derive from " + type;
     }
 
-    private static bool IsExactRuntimeType(TypeDesc t) => t.Kind switch
+    /// <summary>Whether a value of type <paramref name="t"/> is null or exactly that type. A
+    /// variant type parameter lets a sealed delegate type hold another instantiation.</summary>
+    private bool IsExactRuntimeType(TypeDesc t) => t.Kind switch
     {
         TypeKind.Primitive => !t.IsCanonPlaceholder && t.Primitive != PrimitiveTypeCode.Object,
         TypeKind.SZArray or TypeKind.MDArray => t.Element is { } e && IsExactRuntimeType(e),
-        TypeKind.Class => t.Class!.IsValueType || t.Class.IsSealed,
+        TypeKind.Class => (t.Class!.IsValueType || t.Class.IsSealed) && GenericVarianceMask(t.Class) == 0,
         _ => false,
     };
 

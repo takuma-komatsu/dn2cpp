@@ -219,7 +219,8 @@ internal static class Program
             return;
         Console.WriteLine("== unknown named activation ==");
         Console.WriteLine("named static root=" + new NamedHeld());
-        Console.WriteLine("named static=" + NamedPair("UnknownTargetOnly", "ILDietUnknownTargetOnly.NamedHeld"));
+        try { Console.WriteLine("named static=" + NamedPair("UnknownTargetOnly", "ILDietUnknownTargetOnly.NamedHeld")); }
+        catch (NotSupportedException e) { Console.WriteLine("named static refused: " + e.GetType().Name + ": " + e.Message); }
         try { Console.WriteLine("named unknown=" + NamedPair(null, "ILDietUnknownTargetOnly.ConstructedTarget")); }
         catch (NotSupportedException e) { Console.WriteLine("named unknown refused: " + e.GetType().Name + ": " + e.Message); }
         Console.WriteLine("unknown named activation end");

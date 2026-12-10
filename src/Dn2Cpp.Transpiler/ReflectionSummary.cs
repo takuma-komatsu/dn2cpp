@@ -25,7 +25,9 @@ internal enum TermKind : byte
 {
     /// <summary>A type token: TypeDef, TypeRef or TypeSpec. With <see cref="RTerm.Number"/>
     /// <see cref="ReflectionSummary.InexactBox"/>, the runtime type of an
-    /// <see cref="ExactObject"/> of that number.</summary>
+    /// <see cref="ExactObject"/> of that number; with
+    /// <see cref="ReflectionSummary.StaticReceiver"/>, the runtime type of a value of that
+    /// static type, whose unknown is child 0.</summary>
     TypeToken,
     /// <summary>Type argument <see cref="RTerm.Number"/> of the MethodSpec <see cref="RTerm.Token"/>.</summary>
     MethodSpecArg,
@@ -241,8 +243,16 @@ internal sealed class ReflectionSummary
     internal const int LookupReturnType = 5, LookupMemberTypes = 6, LookupDelegateType = 7;
     /// <summary>The <see cref="RTerm.Number"/> of an inexact <see cref="TermKind.ExactObject"/>
     /// and of the <see cref="TermKind.TypeToken"/> its GetType makes. A consumer treats the
-    /// type as exact only where the token resolves to a value type or a sealed type.</summary>
+    /// type as exact only where the token resolves to a value type or a sealed type without
+    /// variant type parameters.</summary>
     internal const long InexactBox = 1;
+    /// <summary>The <see cref="RTerm.Number"/> of the <see cref="TermKind.TypeToken"/> GetType
+    /// makes from the static type of a receiver whose value is unknown: a value whose static
+    /// type is sealed is null or exactly that type, unless a variant type parameter lets it
+    /// hold another instantiation. A consumer reads the type only where the token resolves to
+    /// a value type or a sealed type without variant type parameters, and otherwise child 0,
+    /// the receiver's unknown.</summary>
+    internal const long StaticReceiver = 2;
     /// <summary>The <see cref="RTerm.Number"/> of an <c>ldvirtftn</c> <see cref="TermKind.MemberToken"/>.</summary>
     internal const long VirtualTarget = 1;
 
@@ -464,6 +474,11 @@ internal sealed class SummaryRenderer
                 text.Append("typeof(").Append(TypeName(t.Token)).Append(')');
                 if (t.Number == ReflectionSummary.InexactBox)
                     text.Append("+derived");
+                else if (t.Number == ReflectionSummary.StaticReceiver)
+                {
+                    text.Append(" if sealed, else ");
+                    Child(text, c.Length > 0 ? c[0] : -1, d);
+                }
                 break;
             case TermKind.MethodSpecArg:
                 text.Append("targ(").Append(Member(t.Token)).Append(',').Append(t.Number).Append(')');
@@ -1008,9 +1023,9 @@ internal sealed class ReflectionSummarizer
 
     // The members the table classifies as Transfer, whose names IsCandidateName omits.
     private static bool IsTransferName(string name) => name is
-        "GetTypeInfo" or "AsType" or "get_TypeHandle" or "GetEnumerator" or "get_Current" or "First" or "FirstOrDefault" or "Single"
-        or "SingleOrDefault" or "Last" or "LastOrDefault" or "ElementAt" or "ElementAtOrDefault" or "Where"
-        or "ToArray" or "ToList" or "OfType" or "Cast" or "AsEnumerable";
+        "GetTypeInfo" or "AsType" or "get_TypeHandle" or "get_UnderlyingSystemType" or "GetEnumerator" or "get_Current"
+        or "First" or "FirstOrDefault" or "Single" or "SingleOrDefault" or "Last" or "LastOrDefault" or "ElementAt"
+        or "ElementAtOrDefault" or "Where" or "ToArray" or "ToList" or "OfType" or "Cast" or "AsEnumerable";
 
     /// <summary>The generic definition of a TypeSpec instantiation, or the handle itself.</summary>
     internal EntityHandle DefinitionOf(EntityHandle type)
@@ -1076,6 +1091,135 @@ internal sealed class ReflectionSummarizer
     /// <summary>Whether a TypeDef is a C# lambda display class: a nested
     /// <c>&lt;&gt;c__DisplayClass</c> type marked [CompilerGenerated].</summary>
     internal bool IsDisplayClass(int typeDef) => CompilerClass(typeDef) == DisplayClassKind;
+
+    /// <summary>Whether every instance of a TypeDef has exactly that runtime type: a sealed,
+    /// non-generic class. A struct is sealed too, but its methods' this refers to a value.</summary>
+    internal bool IsExactClass(int typeDef)
+    {
+        var type = Reader.GetTypeDefinition((TypeDefinitionHandle)SRME.EntityHandle(typeDef));
+        if ((type.Attributes & System.Reflection.TypeAttributes.Sealed) == 0 || type.GetGenericParameters().Count != 0)
+            return false;
+        string? baseName = type.BaseType.Kind switch
+        {
+            HandleKind.TypeReference => RawSignatureProvider.TypeReferenceName(Reader, (TypeReferenceHandle)type.BaseType),
+            HandleKind.TypeDefinition => RawSignatureProvider.TypeDefinitionName(Reader, (TypeDefinitionHandle)type.BaseType),
+            _ => null,
+        };
+        return baseName is not ("System.ValueType" or "System.Enum");
+    }
+
+    // Static types of the values a parameter, local, field or call pushes, as type tokens of
+    // this module (see ReadTypeToken); 0 where no token names the type.
+
+    internal int ParameterTypeToken(MethodDefinitionHandle method, int parameter)
+    {
+        var blob = Reader.GetBlobReader(Reader.GetMethodDefinition(method).Signature);
+        if (blob.ReadSignatureHeader().IsGeneric)
+            blob.ReadCompressedInteger();
+        if (parameter >= blob.ReadCompressedInteger())
+            return 0;
+        // The return type, then the parameters before this one.
+        for (int k = 0; k <= parameter; k++)
+            SkipType(ref blob);
+        return ReadTypeToken(ref blob, callee: false);
+    }
+
+    internal int LocalTypeToken(StandaloneSignatureHandle locals, int local)
+    {
+        if (locals.IsNil)
+            return 0;
+        var blob = Reader.GetBlobReader(Reader.GetStandaloneSignature(locals).Signature);
+        if (blob.ReadSignatureHeader().Kind != SignatureKind.LocalVariables || local >= blob.ReadCompressedInteger())
+            return 0;
+        for (int k = 0; k < local; k++)
+            SkipType(ref blob);
+        return ReadTypeToken(ref blob, callee: false);
+    }
+
+    internal int FieldTypeToken(int token)
+    {
+        var handle = SRME.EntityHandle(token);
+        var signature = handle.Kind switch
+        {
+            HandleKind.FieldDefinition => Reader.GetFieldDefinition((FieldDefinitionHandle)handle).Signature,
+            HandleKind.MemberReference => Reader.GetMemberReference((MemberReferenceHandle)handle).Signature,
+            _ => default,
+        };
+        if (signature.IsNil)
+            return 0;
+        var blob = Reader.GetBlobReader(signature);
+        return blob.ReadSignatureHeader().Kind == SignatureKind.Field ? ReadTypeToken(ref blob, callee: true) : 0;
+    }
+
+    internal int ReturnTypeToken(int token)
+    {
+        var handle = SRME.EntityHandle(token);
+        if (handle.Kind == HandleKind.MethodSpecification)
+            handle = Reader.GetMethodSpecification((MethodSpecificationHandle)handle).Method;
+        var signature = handle.Kind switch
+        {
+            HandleKind.MethodDefinition => Reader.GetMethodDefinition((MethodDefinitionHandle)handle).Signature,
+            HandleKind.MemberReference => Reader.GetMemberReference((MemberReferenceHandle)handle).Signature,
+            _ => default,
+        };
+        if (signature.IsNil)
+            return 0;
+        var blob = Reader.GetBlobReader(signature);
+        var header = blob.ReadSignatureHeader();
+        if (header.Kind != SignatureKind.Method)
+            return 0;
+        if (header.IsGeneric)
+            blob.ReadCompressedInteger();
+        blob.ReadCompressedInteger();
+        return ReadTypeToken(ref blob, callee: true);
+    }
+
+    // The token naming the type at the reader's position: the TypeDef or TypeRef of a class
+    // or value type, or the TypeSpec of this module with the same instantiation blob. A
+    // callee's signature reads its generic parameters in its own context, which the
+    // summarized method's would misread, so an instantiation there must be closed.
+    private int ReadTypeToken(ref BlobReader blob, bool callee)
+    {
+        var start = blob;
+        var code = blob.ReadSignatureTypeCode();
+        while (code is SignatureTypeCode.RequiredModifier or SignatureTypeCode.OptionalModifier)
+        {
+            blob.ReadTypeHandle();
+            start = blob;
+            code = blob.ReadSignatureTypeCode();
+        }
+        if (code == SignatureTypeCode.TypeHandle)
+            return SRME.GetToken(blob.ReadTypeHandle());
+        if (code != SignatureTypeCode.GenericTypeInstance)
+            return 0;
+        blob = start;
+        string spelled = SkipType(ref blob);
+        if (callee && spelled.Contains('!'))
+            return 0;
+        _typeSpecs ??= TypeSpecTokens();
+        return _typeSpecs.TryGetValue(Convert.ToBase64String(start.ReadBytes(blob.Offset - start.Offset)), out int token)
+            ? token : 0;
+    }
+
+    private Dictionary<string, int>? _typeSpecs;
+
+    private Dictionary<string, int> TypeSpecTokens()
+    {
+        var tokens = new Dictionary<string, int>(StringComparer.Ordinal);
+        int count = System.Reflection.Metadata.Ecma335.MetadataReaderExtensions.GetTableRowCount(Reader,
+            System.Reflection.Metadata.Ecma335.TableIndex.TypeSpec);
+        for (int row = 1; row <= count; row++)
+        {
+            var handle = SRME.TypeSpecificationHandle(row);
+            tokens.TryAdd(Convert.ToBase64String(Reader.GetBlobBytes(Reader.GetTypeSpecification(handle).Signature)),
+                SRME.GetToken(handle));
+        }
+        return tokens;
+    }
+
+    private string SkipType(ref BlobReader blob) =>
+        new System.Reflection.Metadata.Ecma335.SignatureDecoder<string, object?>(RawSignatureProvider.Instance, Reader, null)
+            .DecodeType(ref blob);
 
     private const byte DisplayClassKind = 1, DelegateCacheKind = 2;
 
@@ -1630,12 +1774,14 @@ internal sealed class SummaryInterpreter
     private readonly byte[] _localPin;
     private readonly ImmutableArray<CliDefault> _localDefaults;
     private readonly ImmutableArray<string> _localTypes;
+    private readonly StandaloneSignatureHandle _localSignature;
     private readonly ImmutableArray<string> _parameterTypes;
     private readonly bool _initLocals;
     private readonly byte[] _argPin;
     private readonly int _method;
     private readonly bool _hasThis;
-    private readonly int _thisClosure;
+    // The TypeDef this is a closure of, or an exact object of (IsExactClass); 0 otherwise.
+    private readonly int _thisClosure, _thisExact;
     private readonly bool _malformed;
     private readonly int _maxVisits;
     private readonly HashSet<int> _escaped = new();
@@ -1692,12 +1838,14 @@ internal sealed class SummaryInterpreter
         _parameterTypes = signature.ParameterTypes;
         int declaring = SRME.GetToken(definition.GetDeclaringType());
         _thisClosure = _hasThis && _s.IsDisplayClass(declaring) ? declaring : 0;
+        _thisExact = _hasThis && _thisClosure == 0 && _s.IsExactClass(declaring) ? declaring : 0;
         int argCount = signature.ParameterTypes.Length + (_hasThis ? 1 : 0);
         _initLocals = body.LocalVariablesInitialized;
         _localDefaults = body.LocalSignature.IsNil ? ImmutableArray<CliDefault>.Empty
             : _r.GetStandaloneSignature(body.LocalSignature).DecodeLocalSignature(CliDefaultProvider.Instance, null);
         _localTypes = body.LocalSignature.IsNil ? ImmutableArray<string>.Empty
             : _r.GetStandaloneSignature(body.LocalSignature).DecodeLocalSignature(RawSignatureProvider.Instance, null);
+        _localSignature = body.LocalSignature;
         int localCount = _localDefaults.Length;
         foreach (var insn in code)
             if (ILDecoder.LocalIndex(insn) is int local && local >= localCount)
@@ -1904,7 +2052,8 @@ internal sealed class SummaryInterpreter
         var args = new RValue[_args.Length];
         for (int i = 0; i < args.Length; i++)
             args[i] = _hasThis && i == 0
-                ? _thisClosure != 0 ? Known(Term(TermKind.Closure, _thisClosure)) : Unknown(UnknownReason.ThisType)
+                ? _thisClosure != 0 ? Known(Term(TermKind.Closure, _thisClosure))
+                    : _thisExact != 0 ? Known(Term(TermKind.ExactObject, _thisExact)) : Unknown(UnknownReason.ThisType)
                 : Unknown(UnknownReason.Parameter, 0, i - (_hasThis ? 1 : 0));
         var locals = new RValue[_locals.Length];
         for (int i = 0; i < locals.Length; i++)
@@ -2612,7 +2761,7 @@ internal sealed class SummaryInterpreter
                 return named;
             }
             case ReflectionOp.ObjectGetType:
-                return TypeOfObject(target, token);
+                return TypeOfObject(target, token, target.Unknown >= 0 ? ReceiverTypeToken(IndexOf(offset)) : 0);
             case ReflectionOp.GetTypeFromHandle or ReflectionOp.MemberFromHandle or ReflectionOp.TypeInfoView
                 or ReflectionOp.TypeHandle:
                 return target;
@@ -2732,7 +2881,9 @@ internal sealed class SummaryInterpreter
         return flags;
     }
 
-    private RValue TypeOfObject(RValue value, int token)
+    // The runtime type of an object. A receiver the summary does not know contributes the
+    // static type it was read with, when ReceiverTypeToken finds one.
+    private RValue TypeOfObject(RValue value, int token, int staticType = 0)
     {
         var result = RValue.None;
         for (int k = 0; k < value.Count; k++)
@@ -2753,8 +2904,38 @@ internal sealed class SummaryInterpreter
             });
         }
         if (value.Unknown >= 0)
-            result = Join(result, new RValue(null, value.Unknown));
+            result = Join(result, staticType == 0 ? new RValue(null, value.Unknown)
+                : Known(Term(TermKind.TypeToken, staticType, null, ReflectionSummary.StaticReceiver,
+                    new[] { Child(new RValue(null, value.Unknown)) })));
         return result.IsEmpty ? Unknown(UnknownReason.CallResult, token) : result;
+    }
+
+    // The static type token of the receiver of the call at i, where the instruction before it
+    // in its block pushed that receiver from a parameter, local, field or call result. The
+    // this of an instance method is left to _thisExact.
+    private int ReceiverTypeToken(int i)
+    {
+        if (i <= 0 || _blockStart[_blockOf[i]] == i)
+            return 0;
+        var producer = _code[i - 1];
+        switch (producer.OpCode)
+        {
+            case ILOpCode.Ldarg_0 or ILOpCode.Ldarg_1 or ILOpCode.Ldarg_2 or ILOpCode.Ldarg_3
+                or ILOpCode.Ldarg_s or ILOpCode.Ldarg:
+            {
+                int parameter = ArgIndex(producer)!.Value - (_hasThis ? 1 : 0);
+                return parameter < 0 ? 0
+                    : _s.ParameterTypeToken((MethodDefinitionHandle)SRME.EntityHandle(_method), parameter);
+            }
+            case ILOpCode.Ldloc_0 or ILOpCode.Ldloc_1 or ILOpCode.Ldloc_2 or ILOpCode.Ldloc_3
+                or ILOpCode.Ldloc_s or ILOpCode.Ldloc:
+                return _s.LocalTypeToken(_localSignature, ILDecoder.LocalIndex(producer)!.Value);
+            case ILOpCode.Ldfld or ILOpCode.Ldsfld:
+                return _s.FieldTypeToken(producer.Token);
+            case ILOpCode.Call or ILOpCode.Callvirt:
+                return _s.ReturnTypeToken(producer.Token);
+        }
+        return 0;
     }
 
     private bool IsRuntimeConstructorResult(RTerm term) =>

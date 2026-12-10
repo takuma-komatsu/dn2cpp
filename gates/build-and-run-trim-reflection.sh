@@ -440,13 +440,16 @@ for mode in $strip_modes; do
     done
     grep -Fq "gadget nested types -> PNSE: Reflection over the members of 'TrimReflectLib.LibGadget'" "$strip_native.records" \
         || { echo "FAIL: GetMember answered a stripped type's nested types: $mode" >&2; exit 1; }
+    grep -Fq "gadget constructors -> PNSE: Reflection over the constructors of 'TrimReflectLib.LibGadget'" "$strip_native.records" \
+        || { echo "FAIL: a trimmed constructor table answered GetConstructors: $mode" >&2; exit 1; }
     if [ "$mode" = trimmed ]; then
-        test "$(grep -Fc -- ' -> PNSE:' "$strip_native.records")" = 9
+        test "$(grep -Fc -- ' -> PNSE:' "$strip_native.records")" = 11
         grep -qw 'md_native_refl_ti_TrimReflectLib_LibWidget' "$OUT"/generated*.cpp
     else
-        test "$(grep -Fc -- ' -> PNSE:' "$strip_native.records")" = 3
+        test "$(grep -Fc -- ' -> PNSE:' "$strip_native.records")" = 4
         for line in 'widget methods -> any=True' 'widget field -> found=True' \
             'widget property -> found=True' 'widget name bind -> 42' \
+            'widget constructors -> any=True' \
             'box methods -> any=True' 'box field -> found=True'; do
             gate_output witness "$strip_native" "$line" --count any --policy crlf \
                 || { echo "FAIL: rooted member read missing: $line" >&2; exit 1; }
@@ -534,7 +537,7 @@ for mode in $lookup_modes; do
         "$profile_type, RecognizedLookupOnly"
     profile_output="$OUT/lookup-profile.stdout"
     gate_output witness "$profile_output" --count 1 --policy crlf \
-        "profile typeof=$profile_type" 'profile direct=42' "profile type=$profile_type" 'profile ctor=True' \
+        "profile typeof=$profile_type" 'profile direct=42' "profile type=$profile_type" \
         'profile box=42' 'profile reclose=True' 'profile invalid arity rejected' \
         'profile inherited direct=42/fixed' 'profile inherited generic=Echo' 'profile inherited fixed=FixedName'
     if [ "$mode" = trimmed ]; then
@@ -544,8 +547,11 @@ for mode in $lookup_modes; do
             && grep -Fq -- "--reflection-root '$profile_type, RecognizedLookupOnly'" "$profile_output" \
             && grep -Fq -- '--reflection-trim-level none' "$profile_output" \
             || { echo "FAIL: default Aggressive kept identity-only members or offered the wrong remedy" >&2; exit 1; }
+        # Allocating the type and calling its constructor keep no constructor table either.
+        grep -Fq "profile ctor refused: Reflection over the constructors of '$profile_type' is not available: reflection trimming removed this type's constructor metadata. Keep this type with --reflection-root '$profile_type, RecognizedLookupOnly', or transpile with --reflection-trim-level conservative." "$profile_output" \
+            || { echo "FAIL: default Aggressive answered an identity-only type's constructors" >&2; exit 1; }
     else
-        gate_output witness "$profile_output" --count 1 --policy crlf 'profile method=Marker'
+        gate_output witness "$profile_output" --count 1 --policy crlf 'profile ctor=True' 'profile method=Marker'
     fi
 
     lookup_records="$OUT/lookup-diagnostics.records"

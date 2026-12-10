@@ -4,16 +4,15 @@ internal sealed partial class CppEmitter
 {
     private readonly HashSet<(string Body, ClassInfo Owner, string Method)> _strippedStackNames = new();
 
-    private void NoteStrippedStackNames(ClassInfo cls)
+    // Names the frames of `members`, whose metadata rows trimming dropped.
+    private void NoteStrippedStackNames(ClassInfo cls, IEnumerable<MethodInfo> members)
     {
-        // Constructor rows remain available to the stack index. Canonical
-        // instantiations have no name of their own; use their real method rows.
+        // Canonical instantiations have no name of their own; use their real method rows.
         if (IsRuntimeTemplateLevel(cls))
             return;
-        foreach (var m in cls.Methods)
+        foreach (var m in members)
         {
-            if (!_c.Reachable.Contains(m) || IsRuntimeConstructor(m) || IsRuntimeInitializer(m)
-                || !HasReflectableMethodArguments(m) || _c.RefusesBackendCall(m)
+            if (!_c.Reachable.Contains(m) || !HasReflectableMethodArguments(m) || _c.RefusesBackendCall(m)
                 || (_backend.ShouldSkipMethodBody(m.DeclaringClass, m) && !_syntheticBodies.Contains(m)))
                 continue;
             string body = m.Emittable.CppName;

@@ -1256,6 +1256,20 @@ internal sealed partial class Compilation
     public bool KeepsReflectionMetadata(ClassInfo? cls) =>
         _reflectionKeep is null || cls is not null && _reflectionKeep.Contains(cls);
 
+    /// <summary>The classes that keep their constructor tables, or null when every class
+    /// does (every level but Aggressive).</summary>
+    private HashSet<ClassInfo>? _reflectionCtorKeep;
+
+    /// <summary>Whether <paramref name="cls"/> keeps its constructor table. At the
+    /// Aggressive level only the reflection keep-set without its delegate seed, the
+    /// receivers of recognized constructions, the owners of the constructors a recognized
+    /// site or a run-time lowering selects and the backend's constructor roots do: a lookup
+    /// or activation whose receiver is known only at run time is refused on any other class
+    /// (<c>DN2CPP_TA_CTOR_ROWS_TRIMMED</c>) instead of answering from a table that would
+    /// list only the constructors something else reached.</summary>
+    public bool KeepsConstructorRows(ClassInfo cls) =>
+        _reflectionCtorKeep is null || _reflectionCtorKeep.Contains(cls);
+
     public bool TrimsReflection => _reflectionTrimLevel != ReflectionTrimLevel.None;
 
     /// <summary>Materializes the reflection keep-set. Called by the emitter immediately
@@ -1273,6 +1287,7 @@ internal sealed partial class Compilation
             return;
         bool conservative = _reflectionTrimLevel == ReflectionTrimLevel.Conservative;
         var keep = new HashSet<ClassInfo>();
+        var delegates = new List<ClassInfo>();
         var rootsHit = new HashSet<string>(StringComparer.Ordinal);
         // Nothing below decodes — Module/FullName/BaseClass/Interfaces are *shape*, which a
         // completed specialization populates eagerly — so Classes cannot grow underneath this
@@ -1280,10 +1295,13 @@ internal sealed partial class Compilation
         // otherwise turn a keep-set into a "collection was modified".
         foreach (var cls in Classes.ToList())
         {
-            // Delegate.CreateDelegate reads the delegate type's own Invoke row.
+            // Delegate.CreateDelegate reads the delegate type's own Invoke row, never
+            // its constructors, so this seed joins after the constructor keep-set.
             // Conservative also keeps the application and referenced types for
             // lookups whose receiver is only known at run time.
-            if (cls.IsDelegate || conservative && (cls.Module == AppModule
+            if (cls.IsDelegate)
+                delegates.Add(cls);
+            else if (conservative && (cls.Module == AppModule
                 || ReferencedTypes.Contains(cls) && !_identityOnlyReferences.Contains(cls)))
                 keep.Add(cls);
             // The escape hatch. rootsHit records the ROOT that matched, not the class, because
@@ -1344,17 +1362,33 @@ internal sealed partial class Compilation
         foreach (var (defName, template, _) in EligibleRuntimeTemplates)
             if (TypeofOpenGenericDefs.ContainsKey(defName))
                 keep.Add(template);
-        var work = new Stack<ClassInfo>(keep);
-        while (work.Count > 0)
+        CloseOverAncestry(keep, keep);
+        // Constructors are never inherited, so the owners added here need no closure.
+        if (!conservative)
         {
-            var c = work.Pop();
-            if (c.BaseClass is { } b && keep.Add(b))
-                work.Push(b);
-            foreach (var itf in c.Interfaces)
-                if (keep.Add(itf))
-                    work.Push(itf);
+            var constructors = new HashSet<ClassInfo>(keep);
+            constructors.UnionWith(_reflectionConstructedOwners);
+            if (_backend is not null)
+                constructors.UnionWith(_backend.ReflectionConstructorRoots);
+            _reflectionCtorKeep = constructors;
         }
+        keep.UnionWith(delegates);
+        CloseOverAncestry(keep, delegates);
         _reflectionKeep = keep;
+
+        static void CloseOverAncestry(HashSet<ClassInfo> set, IEnumerable<ClassInfo> from)
+        {
+            var work = new Stack<ClassInfo>(from);
+            while (work.Count > 0)
+            {
+                var c = work.Pop();
+                if (c.BaseClass is { } b && set.Add(b))
+                    work.Push(b);
+                foreach (var itf in c.Interfaces)
+                    if (set.Add(itf))
+                        work.Push(itf);
+            }
+        }
     }
 
     // Use the same CLR name grammar as the reflection recognizer. Once parsed,
@@ -4867,12 +4901,12 @@ internal sealed partial class Compilation
         ReachRuntimeArrayInitializeCtors();
     }
 
-    /// <summary>Once <see cref="NoteRuntimeArrayInitialize"/> armed it, reaches the
-    /// parameterless constructor of every user-module value type that declares one, so the
-    /// constructor row <c>dn2cpp_array_initialize</c> invokes carries a body. No framework
-    /// value type a program can name declares one. Driven by discovery's last fixpoint and
-    /// again each round, like <see cref="ApplyPendingReflectionSelections"/>: a compiled
-    /// body can mint a closed generic value type.</summary>
+    /// <summary>Once <see cref="NoteRuntimeArrayInitialize"/> armed it, keeps the constructor
+    /// table of every value type that declares a parameterless constructor with a body, whose
+    /// row <c>dn2cpp_array_initialize</c> invokes, and reaches that constructor in a user
+    /// module. No framework value type a program can name declares one. Driven by discovery's
+    /// last fixpoint and again each round, like <see cref="ApplyPendingReflectionSelections"/>:
+    /// a compiled body can mint a closed generic value type.</summary>
     public void ReachRuntimeArrayInitializeCtors()
     {
         if (!_runtimeArrayInitialize)
@@ -4888,11 +4922,14 @@ internal sealed partial class Compilation
             if (!cls.ShapeReady)
                 throw new InvalidOperationException($"{cls.FullName} is in Classes but was never queued for its shape");
             _runtimeArrayInitializeCursor++;
-            if (!cls.IsValueType || cls.IsEnum || cls.IntrinsicCppName is not null || !IsUserModule(cls.Module)
+            if (!cls.IsValueType || cls.IsEnum || cls.IntrinsicCppName is not null
                 || ContainsCanonPlaceholder(cls) || ContainsGenericVar(cls))
                 continue;
             var ctor = ParameterlessCtorHandle(cls);
             if (ctor.IsNil || cls.Module.Reader.GetMethodDefinition(ctor).RelativeVirtualAddress == 0)
+                continue;
+            _reflectionConstructedOwners.Add(cls);
+            if (!IsUserModule(cls.Module))
                 continue;
             EnsureCompleted(cls);
             foreach (var m in cls.Methods)

@@ -1776,6 +1776,8 @@ internal sealed partial class Compilation
             var lookup = selection.Lookup;
             if (selection.Construct)
             {
+                // A clone answers construction from this level's constructor table.
+                _reflectionConstructedOwners.Add(tmpl);
                 foreach (var e in SelectMembers(tmpl, LookupMemberKind.Constructor, ".ctor", lookup.Flags,
                              lookup.Types, -1))
                     if (e.Method is { Name: ".ctor", IsStatic: false } ctor && ctor.Rva != 0
