@@ -41,6 +41,10 @@ internal sealed partial class CppEmitter
             }
         }
 
+        // The tables contain TypeInfo identities; their own addresses are not identities.
+        private readonly Dictionary<string, string> _primaryNestedTypeTables = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _chunkNestedTypeTables = new(StringComparer.Ordinal);
+
         // Nested declarations are definition identities even on a closed owner.
         // Only already-retained handles enter the table; no member body is admitted here.
         private (string Expr, int Count) NestedTypeTable(Module module, TypeDefinitionHandle handle, string stem)
@@ -63,8 +67,14 @@ internal sealed partial class CppEmitter
             }
             if (entries.Count == 0)
                 return ("nullptr", 0);
+            // A file-local table cannot be referenced from another metadata chunk.
+            var pool = _o.SplitData && _sb != _o.Data ? _chunkNestedTypeTables : _primaryNestedTypeTables;
+            string initializer = string.Join(", ", entries);
+            if (pool.TryGetValue(initializer, out string? pooled))
+                return (pooled, entries.Count);
             string symbol = "nested_" + stem;
-            _sb.AppendLine($"static const Dn2CppTypeInfo* const {symbol}[] = {{ {string.Join(", ", entries)} }};");
+            _sb.AppendLine($"static const Dn2CppTypeInfo* const {symbol}[] = {{ {initializer} }};");
+            pool.Add(initializer, symbol);
             return (symbol, entries.Count);
         }
 

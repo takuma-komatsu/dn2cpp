@@ -2069,8 +2069,8 @@ internal sealed partial class CppEmitter
             // a chunk boundary. File-local references resolve in the same translation
             // unit; cross-TU references use the header externs. Two dedup scopes:
             //
-            // - PER-CHUNK: static invoker thunks, slotmiss_/invmiss_ stubs, and
-            //   immutable constraint recipes. Each chunk must define its own references.
+            // - PER-CHUNK: static invoker thunks, slotmiss_/invmiss_ stubs,
+            //   constraint recipes, and nested-type vectors. Each chunk defines its own references.
             //   Reset BEFORE rendering whenever the upcoming append opens a fresh chunk —
             //   sound because MetadataWillRoll ignores the incoming block's size, so the
             //   verdict cannot change between this check and the append.
@@ -2112,6 +2112,7 @@ internal sealed partial class CppEmitter
                     _slotStubs.Clear();
                     _invokerMissStubs.Clear();
                     _chunkConstraintRecipes.Clear();
+                    _chunkNestedTypeTables.Clear();
                 }
                 _sb = block;
                 _e.BeginMetadataBlock(_c.UsesNativeReflectionMetadata(cls));
