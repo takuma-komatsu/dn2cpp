@@ -32,7 +32,9 @@ namespace InitializerTriggersOnly;
 // block calls static abstract and static virtual members through constrained calls. The
 // UninitializedChainEntries block allocates without a constructor types whose base
 // chains mix precise-init and beforefieldinit levels.
-// Binding snapshots printed at the end distinguish pointer acquisition from invocation.
+// Binding snapshots printed after those blocks distinguish pointer acquisition from
+// invocation. The HandlerEntries block then first uses a type in a catch and in a
+// finally handler whose protected block names it only past the statement that throws.
 internal static class Witness
 {
     internal static bool Entry;
@@ -127,6 +129,8 @@ internal static class Witness
     internal static string? InheritedStaticVirtualInterface;
     internal static string? OverriddenStaticVirtualImpl;
     internal static string? OverriddenStaticVirtualInterface;
+    internal static string? CaughtField;
+    internal static string? FinallyField;
 
     internal static string Stage => Registered ? "registered" : "too-early";
 
@@ -1038,6 +1042,65 @@ internal static class UninitializedChainEntries
     private static int ReadRelaxedBase() => ChainRelaxedBase.Value;
 }
 
+internal static class CaughtField
+{
+    internal static readonly int Value;
+
+    static CaughtField()
+    {
+        Witness.CaughtField = Witness.Stage;
+        Value = 49;
+    }
+}
+
+internal static class FinallyField
+{
+    internal static readonly int Value;
+
+    static FinallyField()
+    {
+        Witness.FinallyField = Witness.Stage;
+        Value = 50;
+    }
+}
+
+// Each protected block throws before its own use of the type, so the handler's use is
+// the first one.
+internal static class HandlerEntries
+{
+    internal static void Run()
+    {
+        try
+        {
+            if (!Witness.TakeRareBranch)
+                throw new InvalidOperationException();
+            _ = CaughtField.Value;
+        }
+        catch (InvalidOperationException)
+        {
+            Console.WriteLine($"catch handler static field={CaughtField.Value}/{Witness.CaughtField ?? "not-run"}");
+        }
+
+        try
+        {
+            try
+            {
+                if (!Witness.TakeRareBranch)
+                    throw new InvalidOperationException();
+                _ = FinallyField.Value;
+            }
+            finally
+            {
+                Console.WriteLine($"finally handler static field={FinallyField.Value}/{Witness.FinallyField ?? "not-run"}");
+            }
+        }
+        catch (InvalidOperationException)
+        {
+        }
+        Console.WriteLine("handler initializer entries end");
+    }
+}
+
 internal static class Factory
 {
     internal static T Make<T>() where T : new() => new T();
@@ -1354,6 +1417,7 @@ internal static class Program
         Console.WriteLine($"generic delegate binding={genericFunctionBefore ?? "not-run"}/{Witness.GenericFunction}");
         Console.WriteLine($"shared delegate binding={sharedFunctionBefore ?? "not-run"}/{Witness.SharedFunction}");
         Console.WriteLine($"reflection delegate binding={boundBefore}/{Witness.BoundGenericRuns}");
+        HandlerEntries.Run();
         return 0;
     }
 
