@@ -4598,7 +4598,9 @@ struct Dn2CppShadowFrame
 
 // The exception a finally or fault handler re-raises after its body. One
 // trivially destructible pointer, so a region emits no cleanup: a handler body
-// that throws while an exception is held abandons the box and its reference.
+// that throws while an exception is held abandons the box and its reference,
+// and only a later capture by the same region reclaims them. Emptiness is
+// therefore no test of the current pass, and the holder offers none.
 // The std::exception_ptr lives in a heap box because a buffer for it in the
 // holder would put a stack protector in every function with a region.
 struct Dn2CppHeldException
@@ -4608,7 +4610,6 @@ struct Dn2CppHeldException
     Dn2CppHeldException() = default;
     Dn2CppHeldException(const Dn2CppHeldException&) = delete;
     Dn2CppHeldException& operator=(const Dn2CppHeldException&) = delete;
-    explicit operator bool() const noexcept { return box != nullptr; }
 };
 static_assert(std::is_trivially_destructible_v<Dn2CppHeldException>
     && sizeof(Dn2CppHeldException) == sizeof(void*));

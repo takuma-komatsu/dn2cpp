@@ -132,6 +132,12 @@ internal sealed partial class MethodCompiler : IEvalStack
     {
         public Dictionary<int, int> LeaveTargets { get; } = new();
     }
+    // What a finally's leave selector holds on a pass an exception ended; leave
+    // ids count up from zero. Every entry into the handler body sets the
+    // selector first, and the dispatch after the body follows it alone: the
+    // held exception is no evidence of the current pass, because a body that
+    // throws leaves it behind for later ones.
+    private const string ExceptionalLeave = "-1";
     // A fault region's handler runs only when an exception propagates out of the
     // try (never on normal completion or `leave`), then re-raises. Unlike a
     // finally it has no leave routing: valid IL ends the try with `leave`, which
@@ -903,7 +909,7 @@ internal sealed partial class MethodCompiler : IEvalStack
             // 2. Finally transition: close try, capture exception, fall into body.
             if (_finallyHandlerStarts.TryGetValue(insn.Offset, out var finRegion))
             {
-                _body.AppendLine($"    }} catch (...) {{ dn2cpp_exc_capture(__eptr{finRegion.Index}); }}");
+                _body.AppendLine($"    }} catch (...) {{ dn2cpp_exc_capture(__eptr{finRegion.Index}); __leave{finRegion.Index} = {ExceptionalLeave}; }}");
                 // The label is the join target for `leave`s routed through this
                 // finally. By here every such leave (direct, and chained from inner
                 // finallys) is already emitted, so skip the label when there are
@@ -3064,9 +3070,9 @@ internal sealed partial class MethodCompiler : IEvalStack
                 var fr = _finallyRegions.FirstOrDefault(f =>
                     insn.Offset >= f.HandlerStart && insn.Offset < f.HandlerEnd)
                     ?? throw new NotSupportedException($"{_method.Name}: endfinally outside a finally region");
-                Emit($"if (__eptr{fr.Index}) dn2cpp_exc_rethrow(__eptr{fr.Index});");
                 Emit($"switch (__leave{fr.Index})");
                 Emit("{");
+                Emit($"    case {ExceptionalLeave}: dn2cpp_exc_rethrow(__eptr{fr.Index});");
                 foreach (var (target, id) in fr.LeaveTargets)
                 {
                     // A `leave` that exits several nested finallys must run each in
