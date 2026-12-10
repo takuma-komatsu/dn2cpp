@@ -75,6 +75,8 @@
 # .NET, with the generic and non-generic late witnesses telling a first-use guard from
 # a startup run, and types reached only from an untaken branch never initializing.
 # Static method groups and reflection binding leave initializers dormant until invocation.
+# A protected block that throws before its own use of a type leaves the initializer to
+# the catch or finally handler that uses the type next.
 source "$(dirname "$0")/_common.sh"
 unset DN2CPP_THROW_MODULE_INITIALIZER
 
@@ -141,7 +143,8 @@ echo "== Precise type initializers run on every trigger, and only on a trigger =
             'uninitialized over beforefieldinit middle=True/ChainOuterLeaf,ChainOuterRoot' \
             'uninitialized chain entries end' 'static delegate binding=False/True' \
             'generic delegate binding=not-run/registered' 'shared delegate binding=not-run/registered' \
-            'reflection delegate binding=0/1' || return 1
+            'reflection delegate binding=0/1' 'catch handler static field=49/registered' \
+            'finally handler static field=50/registered' 'handler initializer entries end' || return 1
     }
     corelib_diff_gate InitializerTriggersOnly
     DN2CPP_OUT_SUFFIX=-no-ildiet

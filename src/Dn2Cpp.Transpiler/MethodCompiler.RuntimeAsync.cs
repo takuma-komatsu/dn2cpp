@@ -544,6 +544,9 @@ internal sealed partial class MethodCompiler
             ? $"__astate = {state}; goto __asuspend;"
             : $"if ({pending}) {{ __astate = {state}; goto __asuspend; }}");
         _body.AppendLine($"__ar_{state}:;");
+        // A resumed activation enters here, outside any initialization an earlier
+        // guard returned into.
+        _dominatingGuards.Clear();
         Emit("__astate = 0;");
         if (yields)
             return;

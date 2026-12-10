@@ -166,6 +166,13 @@ internal sealed partial class MethodCompiler : IEvalStack
     private int _tempCounter;
     private string? _builderFormatScope;
     private bool _unreachable;
+    // Initializer guard statements that every path to the current position has run in
+    // this activation. Repeating one does nothing: the first returned with the
+    // initializer complete, or into a run of it that cannot end before this frame does.
+    // A guard enters only as the first text of an instruction's lowering, where no
+    // block of that lowering encloses it; the set empties wherever another path joins.
+    private readonly HashSet<string> _dominatingGuards = new(StringComparer.Ordinal);
+    private int _insnBodyStart; // _body.Length where the current instruction's lowering begins
     // Folded-guard branch liveness for this body (null: everything live). The
     // reachability scanner computed the identical pass, so the offsets skipped
     // here were never scanned — emission and reachability stay in lockstep.
@@ -899,6 +906,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                         or CallableBinding.SealedRuntimeTypeIdentity), virtFtn));
             }
 
+        int insnBodyEnd = _body.Length;
         foreach (var insn in insns)
         {
             // 1. Close catch blocks ending here (innermost first).
@@ -1027,11 +1035,17 @@ internal sealed partial class MethodCompiler : IEvalStack
             // exactly the stack the branch continues with.
             if (_liveness?.ElidedAt(insn.Offset) == true)
                 continue;
+            // Text emitted since the last translated instruction is a label or an
+            // exception-region boundary, where another path can join.
+            if (_body.Length != insnBodyEnd)
+                _dominatingGuards.Clear();
             if (_nullReceiverDictionaryChecks?.Contains(insn.Offset) == true)
                 Emit("dn2cpp_null_check(a0);");
+            _insnBodyStart = _body.Length;
             TranslateWithPendingReferenceBarriers(insn);
             if (numberResults is not null && numberResults.TryGetValue(insn.Offset, out int narrow))
                 Push(StackKind.I4, "int32_t", $"(sizeof(uintptr_t) == 4 ? {narrow} : {Pop().Expr})");
+            insnBodyEnd = _body.Length;
         }
 
         if (_async is not null)
@@ -2302,7 +2316,19 @@ internal sealed partial class MethodCompiler : IEvalStack
         if (cc is null || cc.Rva == 0 && Compilation.IsFrameworkEventSourceProvider(cls))
             return; // no static constructor — nothing to order
         NoteCctorEnsure(cc);
-        Emit($"{cc.CppName}__ensure();");
+        EmitCctorGuard($"{cc.CppName}__ensure();");
+    }
+
+    /// <summary>Emits the initializer guard statement <paramref name="guard"/> unless
+    /// <see cref="_dominatingGuards"/> holds it. The text is the key: an initializer's
+    /// own wrapper symbol, or the rgctx slot whose value this activation never changes.</summary>
+    private void EmitCctorGuard(string guard)
+    {
+        if (_dominatingGuards.Contains(guard))
+            return;
+        if (_body.Length == _insnBodyStart)
+            _dominatingGuards.Add(guard);
+        Emit(guard);
     }
 
     private FieldInfo ReflectionStaticFieldAlias(FieldInfo field) =>
@@ -2326,7 +2352,7 @@ internal sealed partial class MethodCompiler : IEvalStack
             && !(ReferenceEquals(fld.DeclaringClass, _method.DeclaringClass) && _method.IsStatic
                 && _method.Name == ".cctor"
                 && (_method.Attributes & System.Reflection.MethodAttributes.RTSpecialName) != 0))
-            Emit($"((void(*)()){RgctxSlotAccess(RgctxSlotKind.CctorEnsureFn, token, "statics", fld.Name)})();");
+            EmitCctorGuard($"((void(*)()){RgctxSlotAccess(RgctxSlotKind.CctorEnsureFn, token, "statics", fld.Name)})();");
         string addr = RgctxSlotAccess(RgctxSlotKind.StaticFieldAddr, token, "statics", fld.Name);
         // The rgctx slot is a void* to the real sf_ storage, so the cast must name the
         // slot's own width (CppTypes.FieldOf), not the int32-promoted stack model —
