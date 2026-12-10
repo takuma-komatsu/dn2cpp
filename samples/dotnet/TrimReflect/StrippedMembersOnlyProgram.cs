@@ -27,6 +27,9 @@ Read("gadget class constructor", () => { RuntimeHelpers.RunClassConstructor(gadg
 // A parameter hides the type from initializer retention, so System.Enum's handle
 // refuses where the CLR runs its initializer.
 Read("enum base class constructor", () => InitializerMatchesRuntime(typeof(DayOfWeek).BaseType));
+// A stripped type's nested-type table can be partial, so GetMember refuses it too.
+Read("gadget nested types", () => "count="
+    + gadget.GetType().GetMember("*", MemberTypes.NestedType, BindingFlags.Public | BindingFlags.DeclaredOnly).Length);
 
 static void Read(string label, Func<string> read)
 {

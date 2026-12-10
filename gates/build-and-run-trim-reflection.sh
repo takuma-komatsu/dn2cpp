@@ -6,6 +6,7 @@
 # identities and pins the stripped reads and exact/generic-definition roots.
 # A stripped type without an initializer still answers RunClassConstructor, and
 # System.Enum's runtime handle refuses it when the image compiles no Enum initializer.
+# GetMember over a stripped type's nested types refuses, as GetNestedTypes does.
 # Keep original IL metadata while comparing the native reflection policies.
 # ILDiet with Conservative reflection trimming is covered by build-and-run-preserve-control.sh.
 # A recognized lookup keeps its owner's metadata without a root; an unrecognized lookup
@@ -437,11 +438,13 @@ for mode in $strip_modes; do
         grep -Fq "PNSE: Reflection over the members of 'TrimReflectLib.$display_owner'" "$strip_native.records" \
             || { echo "FAIL: stripped member read did not name its owner: $mode/$owner" >&2; exit 1; }
     done
+    grep -Fq "gadget nested types -> PNSE: Reflection over the members of 'TrimReflectLib.LibGadget'" "$strip_native.records" \
+        || { echo "FAIL: GetMember answered a stripped type's nested types: $mode" >&2; exit 1; }
     if [ "$mode" = trimmed ]; then
-        test "$(grep -Fc -- ' -> PNSE:' "$strip_native.records")" = 8
+        test "$(grep -Fc -- ' -> PNSE:' "$strip_native.records")" = 9
         grep -qw 'md_native_refl_ti_TrimReflectLib_LibWidget' "$OUT"/generated*.cpp
     else
-        test "$(grep -Fc -- ' -> PNSE:' "$strip_native.records")" = 2
+        test "$(grep -Fc -- ' -> PNSE:' "$strip_native.records")" = 3
         for line in 'widget methods -> any=True' 'widget field -> found=True' \
             'widget property -> found=True' 'widget name bind -> 42' \
             'box methods -> any=True' 'box field -> found=True'; do
