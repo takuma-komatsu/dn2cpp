@@ -10557,6 +10557,7 @@ static int32_t dn2cpp_collect_member_matches(const Dn2CppTypeInfo* type, Dn2CppS
         }
     if ((memberTypes & (DN2CPP_MT_NESTEDTYPE | DN2CPP_MT_TYPEINFO)) != 0)
     {
+        dn2cpp_require_metadata(type);
         const auto reflection = type->reflection();
         for (int32_t i = 0; i < reflection.nestedCount; i++)
         {
