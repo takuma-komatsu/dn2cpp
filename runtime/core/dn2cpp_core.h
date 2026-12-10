@@ -4596,6 +4596,29 @@ struct Dn2CppShadowFrame
 // to a bare C++ `throw;` and never comes through here.
 [[noreturn]] void dn2cpp_rethrow(Dn2CppObject* obj);
 
+// The exception a finally or fault handler re-raises after its body. One
+// trivially destructible pointer, so a region emits no cleanup: a handler body
+// that throws while an exception is held abandons the box and its reference.
+// The std::exception_ptr lives in a heap box because a buffer for it in the
+// holder would put a stack protector in every function with a region.
+struct Dn2CppHeldException
+{
+    std::exception_ptr* box = nullptr;
+
+    Dn2CppHeldException() = default;
+    Dn2CppHeldException(const Dn2CppHeldException&) = delete;
+    Dn2CppHeldException& operator=(const Dn2CppHeldException&) = delete;
+    explicit operator bool() const noexcept { return box != nullptr; }
+};
+static_assert(std::is_trivially_destructible_v<Dn2CppHeldException>
+    && sizeof(Dn2CppHeldException) == sizeof(void*));
+
+// Out of line so a region spends one call on each. The capture runs inside the
+// catch-all that ends the protected block; the re-raise empties the holder
+// first, so the region can be entered again.
+DN2CPP_NOINLINE void dn2cpp_exc_capture(Dn2CppHeldException& held) noexcept;
+[[noreturn]] DN2CPP_NOINLINE void dn2cpp_exc_rethrow(Dn2CppHeldException& held);
+
 // A managed exception object that carries its Message. Any `new <Exception-derived>`
 // with a parameterless, (string) or (string, Exception) ctor is intercepted at newobj
 // and allocated here instead of running the real (untranspilable) exception ctor IL.

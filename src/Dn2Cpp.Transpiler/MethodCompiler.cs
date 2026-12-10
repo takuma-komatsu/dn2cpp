@@ -903,7 +903,7 @@ internal sealed partial class MethodCompiler : IEvalStack
             // 2. Finally transition: close try, capture exception, fall into body.
             if (_finallyHandlerStarts.TryGetValue(insn.Offset, out var finRegion))
             {
-                _body.AppendLine($"    }} catch (...) {{ __eptr{finRegion.Index} = std::current_exception(); }}");
+                _body.AppendLine($"    }} catch (...) {{ dn2cpp_exc_capture(__eptr{finRegion.Index}); }}");
                 // The label is the join target for `leave`s routed through this
                 // finally. By here every such leave (direct, and chained from inner
                 // finallys) is already emitted, so skip the label when there are
@@ -921,7 +921,7 @@ internal sealed partial class MethodCompiler : IEvalStack
             // `endfault` re-raises the captured exception.
             if (_faultHandlerStarts.TryGetValue(insn.Offset, out var fltRegion))
             {
-                _body.AppendLine($"    }} catch (...) {{ __feptr{fltRegion.Index} = std::current_exception(); }}");
+                _body.AppendLine($"    }} catch (...) {{ dn2cpp_exc_capture(__feptr{fltRegion.Index}); }}");
                 _stack = new List<StackEntry>();
                 _unreachable = false;
             }
@@ -1820,7 +1820,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 _finallyRegions.Add(fr);
                 _finallyHandlerStarts[r.HandlerOffset] = fr;
                 _tryOpens.Add((r.TryOffset, r.TryOffset + r.TryLength));
-                _decls.Add(("std::exception_ptr", $"__eptr{idx}"));
+                _decls.Add(("Dn2CppHeldException", $"__eptr{idx}"));
                 _decls.Add(("int32_t", $"__leave{idx}"));
                 _declared.Add($"__eptr{idx}");
                 _declared.Add($"__leave{idx}");
@@ -1833,7 +1833,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 _faultRegions.Add(fr);
                 _faultHandlerStarts[r.HandlerOffset] = fr;
                 _tryOpens.Add((r.TryOffset, r.TryOffset + r.TryLength));
-                _decls.Add(("std::exception_ptr", $"__feptr{idx}"));
+                _decls.Add(("Dn2CppHeldException", $"__feptr{idx}"));
                 _declared.Add($"__feptr{idx}");
                 idx++;
             }
@@ -3057,14 +3057,14 @@ internal sealed partial class MethodCompiler : IEvalStack
                     insn.Offset >= f.HandlerStart && insn.Offset < f.HandlerEnd);
                 if (flt is not null)
                 {
-                    Emit($"{{ auto __e = __feptr{flt.Index}; __feptr{flt.Index} = nullptr; std::rethrow_exception(__e); }}");
+                    Emit($"dn2cpp_exc_rethrow(__feptr{flt.Index});");
                     _unreachable = true;
                     break;
                 }
                 var fr = _finallyRegions.FirstOrDefault(f =>
                     insn.Offset >= f.HandlerStart && insn.Offset < f.HandlerEnd)
                     ?? throw new NotSupportedException($"{_method.Name}: endfinally outside a finally region");
-                Emit($"if (__eptr{fr.Index}) {{ auto __e = __eptr{fr.Index}; __eptr{fr.Index} = nullptr; std::rethrow_exception(__e); }}");
+                Emit($"if (__eptr{fr.Index}) dn2cpp_exc_rethrow(__eptr{fr.Index});");
                 Emit($"switch (__leave{fr.Index})");
                 Emit("{");
                 foreach (var (target, id) in fr.LeaveTargets)

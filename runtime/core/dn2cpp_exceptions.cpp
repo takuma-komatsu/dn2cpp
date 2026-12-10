@@ -332,6 +332,22 @@ void dn2cpp_exc_stamp_trace(Dn2CppObject* obj)
     throw Dn2CppException{ obj };
 }
 
+DN2CPP_NOINLINE void dn2cpp_exc_capture(Dn2CppHeldException& held) noexcept
+{
+    // A box left by a handler body that threw is reused.
+    if (held.box == nullptr)
+        held.box = new std::exception_ptr();
+    *held.box = std::current_exception();
+}
+
+[[noreturn]] DN2CPP_NOINLINE void dn2cpp_exc_rethrow(Dn2CppHeldException& held)
+{
+    std::exception_ptr e = *held.box;
+    delete held.box;
+    held.box = nullptr;
+    std::rethrow_exception(e);
+}
+
 const char* dn2cpp_sr_text(const char* key)
 {
     for (int32_t i = 0; i < dn2cpp_bcl_message_count; i++)
