@@ -720,6 +720,14 @@ internal sealed partial class AssemblyDiet
                 result.Add(Child(0));
                 result.HasObjectOwners = true;
                 break;
+            case TermKind.TypeToken when term.Number == ReflectionSummary.StaticReceiver:
+            {
+                if (SummaryToken(caller, term.Token) is TypeReference declared && ExactSummaryRuntimeType(declared))
+                    result.Types.Add(declared);
+                else
+                    result.Add(Child(0));
+                break;
+            }
             case TermKind.TypeToken:
             case TermKind.ExactObject:
             case TermKind.Closure:

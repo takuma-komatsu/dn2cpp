@@ -17,6 +17,24 @@ internal static class ActivatorChecks
     private struct Plain { public int Value; }
     private struct Explicit { public int Value; public Explicit() { Value = 42; } }
     private enum EnumValue : short { One = 1 }
+    private sealed class SelfActivated
+    {
+        public int Value;
+        public SelfActivated() { Value = 43; }
+        public object Another() => Activator.CreateInstance(GetType());
+    }
+    private sealed class UnderlyingOwner
+    {
+        public UnderlyingOwner() { }
+        public UnderlyingOwner(int value) { }
+    }
+    private sealed class ParameterOwner { public int Value; public ParameterOwner() { Value = 44; } }
+    private sealed class GenericOwner<T> { public int Value; public GenericOwner() { Value = 45; } }
+    private sealed class LocalOwner { public int Value; public LocalOwner() { Value = 46; } }
+    private sealed class FieldOwner { public int Value; public FieldOwner() { Value = 47; } }
+    private sealed class ResultOwner { public int Value; public ResultOwner() { Value = 48; } }
+    private sealed class ReflectOwner { public int Value; public ReflectOwner() { Value = 49; } }
+    private static FieldOwner s_fieldOwner;
     private static void Check(string label, bool success)
     {
         Console.WriteLine("activator-default-" + label + ":" + success);
@@ -39,6 +57,8 @@ internal static class ActivatorChecks
         Activator.CreateInstance(typeof(PrivateClass), true);
         Error(() => Activator.CreateInstance(typeof(ThrowingPublic), true));
         Error(() => Activator.CreateInstance(typeof(ThrowingPrivate), true));
+        Error(() => Activator.CreateInstance(typeof(NoDefault), true));
+        Error(() => Activator.CreateInstance(typeof(AbstractClass), true));
         Activator.CreateInstance(typeof(Plain), true);
         Activator.CreateInstance(typeof(Explicit), true);
         Activator.CreateInstance(typeof(int), true);
@@ -92,5 +112,43 @@ internal static class ActivatorChecks
         Check("public-array-sibling-address", sibling(typeof(PublicClass), Array.Empty<object>(), Array.Empty<object>())
             is PublicClass bound && bound.Value == 41);
         Console.WriteLine("Activator default construction end");
+    }
+    private static object CopyParameter(ParameterOwner owner) => Activator.CreateInstance(owner.GetType());
+    private static object CopyGeneric(GenericOwner<int> owner) => Activator.CreateInstance(owner.GetType());
+    private static object CopyLocal(LocalOwner given)
+    {
+        LocalOwner owner = given;
+        if (owner.Value != 46)
+            owner = null;
+        return Activator.CreateInstance(owner.GetType());
+    }
+    private static object CopyField() => Activator.CreateInstance(s_fieldOwner.GetType());
+    private static ResultOwner MakeResult() => new ResultOwner();
+    private static object CopyResult() => Activator.CreateInstance(MakeResult().GetType());
+    // Each receiver names exactly one type, as typeof does: the this of a sealed class,
+    // Type.UnderlyingSystemType, and a parameter, local, field or call result whose static
+    // type is sealed. Default trimming keeps the constructors they reach. Each type is
+    // otherwise only allocated directly.
+    internal static void RunExactReceivers()
+    {
+        Console.WriteLine("== Activator over exact receivers ==");
+        Check("sealed-this", new SelfActivated().Another() is SelfActivated { Value: 43 });
+        Check("underlying-system-type", new UnderlyingOwner() is not null
+            && typeof(UnderlyingOwner).UnderlyingSystemType.GetConstructors().Length == 2);
+        Console.WriteLine("Activator over exact receivers end");
+        Console.WriteLine("== Activator over sealed static receivers ==");
+        Check("sealed-parameter", CopyParameter(new ParameterOwner()) is ParameterOwner { Value: 44 });
+        Check("sealed-generic-parameter", CopyGeneric(new GenericOwner<int>()) is GenericOwner<int> { Value: 45 });
+        Check("sealed-local", CopyLocal(new LocalOwner()) is LocalOwner { Value: 46 });
+        s_fieldOwner = new FieldOwner();
+        Check("sealed-field", CopyField() is FieldOwner { Value: 47 });
+        Check("sealed-call-result", CopyResult() is ResultOwner { Value: 48 });
+        Console.WriteLine("Activator over sealed static receivers end");
+        // An IReflect call on a Type runs the Type member, so it is recognized as that member.
+        Console.WriteLine("== Activator through IReflect ==");
+        Check("ireflect-invoke-member", new ReflectOwner() is not null
+            && ((IReflect)typeof(ReflectOwner)).InvokeMember("", BindingFlags.CreateInstance, null, null, null, null,
+                null, null) is ReflectOwner { Value: 49 });
+        Console.WriteLine("Activator through IReflect end");
     }
 }

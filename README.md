@@ -315,8 +315,11 @@ application static constructor.
 A reflection site is recognized from the values that reach it within one
 method: constants, `typeof`, locals, captured closure variables, small arrays
 such as `new[] { typeof(int) }`, `BindingFlags` arithmetic, the members a lookup
-or an enumeration in the same method returns, and known generic definitions over
-known type arguments. Under High or Medium, a recognized lookup or enumeration such as
+or an enumeration in the same method returns, known generic definitions over
+known type arguments, and `GetType()` on the `this` of a sealed non-generic
+class or on a parameter, local, field or call result whose declared type is a
+sealed type the module names by a type token, other than a generic delegate
+with variant type parameters. Under High or Medium, a recognized lookup or enumeration such as
 `typeof(T).GetMethod("Name")` retains metadata only, and a constant name passed
 to `Type.GetType` or `Assembly.GetType` resolves to the type's identity and
 member metadata without its bodies or static constructor; a constant closed
@@ -1175,7 +1178,10 @@ from optimizations that only change how those members are stored.
   lookups, enumerations and attribute reads, plus explicit preservation and
   tables required by the runtime. Merely identifying a closed type, for example
   with `typeof(T)`, does not keep its member tables in Aggressive mode. This does
-  not remove type identity or the constructor lookup and activation surface.
+  not remove type identity. Aggressive keeps constructor tables only for those
+  types, recognized construction targets and the types a backend's runtime
+  constructs; reflection over any other type's constructors, including
+  `Activator.CreateInstance`, is refused.
   A query requiring trimmed tables throws `PlatformNotSupportedException`
   rather than answering empty; preserve its target with `--reflection-root`
   or use a less aggressive level. A backend can keep the field rows its

@@ -281,7 +281,11 @@ internal sealed class DotnetModuleBackend : IEmitBackend
     public BackendAllocationRoots? AllocatedTypeRoots(Compilation c, ClassInfo allocated)
     {
         if (allocated.Module.AssemblyName == "GodotSharp")
+        {
+            if (IsTypedCollection(c, allocated))
+                _typedCollections.Add(allocated);
             return TypedCollectionRoots(c, allocated);
+        }
         if (_scriptBridgeClasses.Contains(allocated) || !DerivesFromGodotObject(allocated))
             return null;
         // Code-created objects enter ScriptManagerBridge without assembly script
@@ -307,9 +311,7 @@ internal sealed class DotnetModuleBackend : IEmitBackend
     // engine class's NativeName. Only that row and its initializer are kept.
     private static BackendAllocationRoots? TypedCollectionRoots(Compilation c, ClassInfo allocated)
     {
-        if (allocated.GenericArity == 0 || Compilation.ContainsCanonPlaceholder(allocated)
-            || Compilation.ContainsGenericVar(allocated)
-            || c.GenericDefFullName(allocated) is not ("Godot.Collections.Array" or "Godot.Collections.Dictionary"))
+        if (!IsTypedCollection(c, allocated))
             return null;
         List<FieldInfo>? fields = null;
         foreach (var argument in allocated.Context.TypeArgs)
@@ -319,6 +321,16 @@ internal sealed class DotnetModuleBackend : IEmitBackend
         return fields is null ? null
             : new BackendAllocationRoots(Array.Empty<MethodInfo>(), Array.Empty<ClassInfo>(), fields);
     }
+
+    private static bool IsTypedCollection(Compilation c, ClassInfo cls) => cls.GenericArity != 0
+        && !Compilation.ContainsCanonPlaceholder(cls) && !Compilation.ContainsGenericVar(cls)
+        && c.GenericDefFullName(cls) is "Godot.Collections.Array" or "Godot.Collections.Dictionary";
+
+    // The glue converts an untyped engine collection to a typed one by looking up the
+    // typed collection's constructor on a type it reads from a script signature.
+    private readonly HashSet<ClassInfo> _typedCollections = new();
+
+    public IEnumerable<ClassInfo> ReflectionConstructorRoots => _typedCollections;
 
     private static bool IsEngineClass(ClassInfo cls) => cls.Module.AssemblyName == "GodotSharp"
         && (cls.FullName == "Godot.GodotObject" || DerivesFromGodotObject(cls));

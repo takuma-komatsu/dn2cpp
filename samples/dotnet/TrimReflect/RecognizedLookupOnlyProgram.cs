@@ -63,7 +63,14 @@ internal static class Program
         Console.WriteLine("profile direct=" + new IdentityOnly().Marker());
         Type target = Type.GetType(name, throwOnError: true)!;
         Console.WriteLine("profile type=" + target.FullName);
-        Console.WriteLine("profile ctor=" + (target.GetConstructor(Type.EmptyTypes) is not null));
+        try
+        {
+            Console.WriteLine("profile ctor=" + (target.GetConstructor(Type.EmptyTypes) is not null));
+        }
+        catch (PlatformNotSupportedException e)
+        {
+            Console.WriteLine("profile ctor refused: " + e.Message);
+        }
         try
         {
             Console.WriteLine("profile method=" + target.GetMethod("Marker")?.Name);

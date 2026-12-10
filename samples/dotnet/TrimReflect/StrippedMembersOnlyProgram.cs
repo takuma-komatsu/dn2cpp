@@ -30,6 +30,10 @@ Read("enum base class constructor", () => InitializerMatchesRuntime(typeof(DayOf
 // A stripped type's nested-type table can be partial, so GetMember refuses it too.
 Read("gadget nested types", () => "count="
     + gadget.GetType().GetMember("*", MemberTypes.NestedType, BindingFlags.Public | BindingFlags.DeclaredOnly).Length);
+// Trimming keeps a constructor table only for a rooted or recognized construction
+// owner; both types here are factory results.
+Read("gadget constructors", () => "any=" + (gadget.GetType().GetConstructors().Length > 0));
+Read("widget constructors", () => "any=" + (widget.GetType().GetConstructors().Length > 0));
 
 static void Read(string label, Func<string> read)
 {

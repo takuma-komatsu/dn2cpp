@@ -196,9 +196,8 @@ namespace TrimReflect
             Probe("GetMember(Twice)", () => "any=" + (s.GetMember("Twice").Length > 0));
 
             Console.WriteLine("== stripped type: constructors are NOT stripped ==");
-            // Deliberately outside the rule: Type.GetConstructor over a type chosen at RUN
-            // time is a live cross-assembly path no static keep-set can see, so these must
-            // answer in every arm.
+            // Conservative keeps every constructor table: a type chosen at run time may be
+            // constructed with no other table, so these answer in every arm.
             Probe("GetConstructors", () => "count=" + s.GetConstructors().Length);
             Probe("GetConstructor(int)", () => "found=" + (s.GetConstructor(new Type[] { typeof(int) }) != null));
             Probe("Activator.CreateInstance", () => "made=" + Activator.CreateInstance(s));
@@ -234,7 +233,7 @@ namespace TrimReflect
             // and the rooted arm: a root keeps EXACTLY the type it names and no more.
             Probe("GetMethods", () => "any=" + (gt.GetMethods().Length > 0));
             Probe("GetField(Size)", () => "found=" + (gt.GetField("Size") != null));
-            // Constructors are never stripped, so this answers in every arm.
+            // Conservative keeps every constructor table, so this answers in every arm.
             Probe("GetConstructors", () => "count=" + gt.GetConstructors().Length);
 
             Console.WriteLine("== rooted by generic definition name (LibBox) ==");

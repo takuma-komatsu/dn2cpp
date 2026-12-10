@@ -154,5 +154,6 @@ internal static class Program
         Console.WriteLine("Non-public CoreLib metadata end");
         RuntimeMethodHandleSubset.Program.RunPreparation();
         MiscIntrinsicSubset.Program.RunOwnerGroups();
+        ActivatorDefaultSubset.ActivatorChecks.RunExactReceivers();
     }
 }

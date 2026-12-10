@@ -370,7 +370,8 @@ struct Dn2CppTypeReflection
 // type declares with a body but whose rows the image omits, so a binder that finds no
 // row refuses instead of answering MissingMethodException for a constructor that
 // exists: the parameterless one per visibility. Constructors with arguments keep
-// signature rows so the binder selects them before refusing. UNALLOCATED marks a concrete user type no instance of which
+// signature rows so the binder selects them before refusing, unless CTOR_ROWS_TRIMMED
+// says the whole table is gone. UNALLOCATED marks a concrete user type no instance of which
 // (for a value type, no box) the image allocates: its overrides and interface slots are
 // not wired, so reflection makes no instance of it. The DECLARED_*_CCTOR bits record
 // declared .cctor visibility independently of whether an initializer row or body was emitted;
@@ -401,6 +402,11 @@ struct Dn2CppTypeReflection
 #define DN2CPP_TA_FIRST_NONPUB_CTOR_VARARG 0x80000
 #define DN2CPP_TA_NONPUB_CTOR_BEFORE_PUB_CTOR 0x100000
 #define DN2CPP_TA_INVALID_CCTOR 0x200000
+// Reflection trimming removed the constructor table of a type that declares a .ctor or
+// .cctor, so no constructor query or argument binding on it can be answered from rows:
+// each refuses through dn2cpp_require_metadata. The OMITTED bits still decide the
+// parameterless constructor, which they describe without rows.
+#define DN2CPP_TA_CTOR_ROWS_TRIMMED 0x400000
 // A declared .cctor no compiled initializer runs, in an image that runs class constructors
 // from runtime type handles. Its absence means the image has nothing to run.
 #define DN2CPP_TA_UNRETAINED_CCTOR 0x800000
@@ -529,11 +535,11 @@ constexpr Dn2CppTypeInfo dn2cpp_ti_with_formatspec(
 // and throws a catchable PlatformNotSupportedException naming the type and the
 // remedy. Only field rows a backend named remain, and they answer nothing but
 // an exact-name GetField. The base-chain walkers must test it AT EVERY LEVEL — a
-// stripped base is how inherited members go missing unnoticed. Constructors are
-// NOT stripped, so GetConstructor(s) / Activator.CreateInstance must not consult
-// this bit; nor may anything outside reflection (name, base, interfaces, layout,
-// vtable, assembly, Type object, enum members and the
-// ToString/Equals/GetHashCode/Finalize slots).
+// stripped base is how inherited members go missing unnoticed. The constructor table
+// has its own marker (DN2CPP_TA_CTOR_ROWS_TRIMMED), so GetConstructor(s) /
+// Activator.CreateInstance must not consult this bit; nor may anything outside
+// reflection (name, base, interfaces, layout, vtable, assembly, Type object, enum
+// members and the ToString/Equals/GetHashCode/Finalize slots).
 #define DN2CPP_TF_METADATA_STRIPPED 0x2000
 // Set on an enum type-info whose CLR definition carries [FlagsAttribute]. The
 // emitter stamps it (the attribute is a custom attribute, invisible to the CLR

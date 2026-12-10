@@ -113,6 +113,11 @@ internal interface IEmitBackend
     /// Queried after reachability so allocation-derived owners are included. Keeps metadata, not bodies.</summary>
     IEnumerable<ClassInfo> ReflectionMemberMetadataRoots => Array.Empty<ClassInfo>();
 
+    /// <summary>Classes whose constructor tables the backend's runtime reads on a type it
+    /// discovers at run time, since the Aggressive level keeps only rooted tables.
+    /// Queried with <see cref="ReflectionMemberMetadataRoots"/>. Keeps rows, not bodies.</summary>
+    IEnumerable<ClassInfo> ReflectionConstructorRoots => Array.Empty<ClassInfo>();
+
     /// <summary>Runtime reflection demands introduced by an allocated type. Called once
     /// per allocation identity during reachability draining, after the initial backend
     /// seeds. A named static field keeps only the rows declared under its name on an
