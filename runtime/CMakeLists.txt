@@ -372,6 +372,9 @@ endif()
 # links and runs).
 if(DN2CPP_HIDDEN_VISIBILITY AND NOT MSVC)
     add_compile_options(-fvisibility=hidden -fvisibility-inlines-hidden)
+    # The flag hides definitions only. generated.h hides its declarations when
+    # it sees this, so the definition has to follow the flag.
+    add_compile_definitions(DN2CPP_HIDDEN_VISIBILITY)
 endif()
 
 # ── Shared per-target compile options ─────────────────────────────────────────

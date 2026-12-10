@@ -1027,6 +1027,14 @@ internal sealed partial class CppEmitter
         // field-by-field marshal-in/out helpers (-> data).
         EmitPInvokeMarshalStructs(o);
         EmitPInvokeDeclarations(o.Header);
+        // Every symbol declared from here to the end of the header is defined by this
+        // image's own translation units, so its declaration is hidden: -fvisibility=hidden
+        // reaches definitions only, and a reference through a default-visibility
+        // declaration binds through the GOT. A symbol another link unit may define, like
+        // the P/Invoke entry points above, must be declared ahead of this line. The type
+        // layouts stay ahead of it too: a variable takes the visibility its type was
+        // declared with, which would hide a declaration that has to stay default.
+        BeginHiddenDeclarations(o.Header);
         EmitLazyPInvokeCaches(o.Header);
         EmitStaticFields(o);
 
@@ -1212,6 +1220,8 @@ internal sealed partial class CppEmitter
         // The entry point / Godot tables are definitions, so they land in the primary
         // Data TU (generated.cpp); they reference only header-visible symbols.
         _backend.EmitEpilogue(this, o.Data, startupCctors);
+        // Nothing appends to the header after the epilogue.
+        EndHiddenDeclarations(o.Header);
 
         // Every mouth that can name a precise ti_arr_ handle has now run — the reflection
         // tables, the attribute rows, the assembly registry and the backend's epilogue — so
@@ -8344,6 +8354,24 @@ internal sealed partial class CppEmitter
         sb.AppendLine();
     }
 
+    /// <summary>Open and close the part of generated.h whose declarations are hidden.
+    /// The build defines <c>DN2CPP_HIDDEN_VISIBILITY</c> exactly when it compiles with
+    /// <c>-fvisibility=hidden</c>, so a build that keeps default visibility keeps it for
+    /// these declarations too. A PE image has no symbol visibility, and position-independent
+    /// wasm spends more code addressing a hidden symbol than reading its GOT global.</summary>
+    private static void BeginHiddenDeclarations(StringBuilder header) =>
+        AppendVisibilityPragma(header, "push(hidden)");
+
+    private static void EndHiddenDeclarations(StringBuilder header) =>
+        AppendVisibilityPragma(header, "pop");
+
+    private static void AppendVisibilityPragma(StringBuilder header, string action)
+    {
+        header.AppendLine("#if defined(DN2CPP_HIDDEN_VISIBILITY) && !defined(_WIN32) && !defined(__EMSCRIPTEN__)");
+        header.AppendLine($"#pragma GCC visibility {action}");
+        header.AppendLine("#endif");
+    }
+
     /// <summary>Program-wide fixup cells for lazy imported MethodDefs and their optional
     /// address-taken forwarders. Inline variables keep the header usable from split body
     /// TUs while stable names and a sorted walk make the emitted bytes independent of
@@ -9266,7 +9294,15 @@ internal sealed partial class CppEmitter
             // GC-visible block above); non-GC statics stay unmarked so they waste no
             // scanned bytes.
             string root = !f.IsThreadStatic && f.Type.ContainsGcReferences() ? "DN2CPP_GC_STATIC_ROOT " : "";
+            // A thread_local stays at default visibility. Another TU reaches it through
+            // a weak reference to its TLS init function, which nothing defines for a
+            // constant initializer. Hidden, x86-64 ELF takes that reference's address
+            // PC-relative, which is not null in a position-independent image.
+            if (f.IsThreadStatic)
+                EndHiddenDeclarations(o.Header);
             o.Header.AppendLine($"extern {storage}{t} {f.CppStaticName};");
+            if (f.IsThreadStatic)
+                BeginHiddenDeclarations(o.Header);
             o.BeginDataBlock().AppendLine($"{root}[[maybe_unused]] {storage}{t} {f.CppStaticName} = {CppTypes.ZeroInit(t)};");
         }
         if (gcThreadStatics.Count > 0)
