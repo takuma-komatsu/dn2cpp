@@ -1255,13 +1255,21 @@ dotnet run --project src/Dn2Cpp.Cli -- MyApp.dll --auto-ref -o out --fast-linq
 For Godot, add the flag to
 [`dotnet/dn2cpp/extra_transpile_args`](docs/EDITOR-EXPORT-DESIGN.md#3-export-ux-in-the-fork).
 
-Enumerating a query yields the same elements in both variants. The
-size-optimized variant differs from CoreCLR in:
+The default also runs `Select` over another operator's result through
+`Select`'s own iterator where that operator's fused iterator only saves time:
+`Where(...).Select(...)` over a source that is not an `IList<T>`, and
+`OfType<T>().Select(...)`. NativeAOT's size-optimized variant does so only for
+value-type results; `--fast-linq` keeps the fused iterators.
+
+Enumerating a query yields the same elements in both variants. The default
+differs from CoreCLR in:
 
 - how often a selector or predicate runs where the speed-optimized variant
   answers from part of the sequence: over a `List<T>`, `Select(...).Last()`
   runs the selector once in the speed-optimized variant and for every element
   in the size-optimized one;
+- `TryGetNonEnumeratedCount`, which answers false over `Select` of a list or an
+  array;
 - `Contains` over an operator wrapping a collection (`Append`, `Prepend`,
   `Concat`, `Reverse`, `OrderBy`, `Order`, `Distinct`, `DefaultIfEmpty`,
   `Union`), which compares with the default comparer instead of asking the
@@ -1269,7 +1277,8 @@ size-optimized variant differs from CoreCLR in:
   comparer answers differently;
 - the concrete iterator types;
 - speed: queries over arrays and `List<T>` lose their dedicated fast paths, so
-  `Where(...).ToList()` or `Select(...).ToArray()` is several times slower.
+  `Where(...).ToList()` or `Select(...).ToArray()` is several times slower, and
+  the `Select` chains above enumerate through one more iterator.
 
 ### MSVC floating-point mode
 

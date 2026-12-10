@@ -2935,7 +2935,9 @@ internal sealed partial class Compilation
     /// <summary>The <see cref="CoreIntrinsics.ConstFoldedGetter"/> constant as this
     /// compilation folds it. The table alone decides which getters fold, so the cut
     /// rows stay pure; every reader of the folded value asks here, so the call-site
-    /// constant and the <see cref="BranchLiveness"/> verdict cannot disagree.
+    /// constant, the <see cref="BranchLiveness"/> verdict and the generic virtual
+    /// overrides a true makes optional
+    /// (<see cref="CoreIntrinsics.OptionalGvmOverrides"/>) cannot disagree.
     ///
     /// Enumerable.IsSizeOptimized selects System.Linq's size- or speed-optimized
     /// variant from an AppContext switch a transpiled binary leaves unset, so the
