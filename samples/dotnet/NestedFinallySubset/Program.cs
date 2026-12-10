@@ -73,6 +73,27 @@ namespace NestedFinallySubset
             }
         }
 
+        // An exception thrown by a finally body replaces the one unwinding
+        // through it.
+        private static int Replaced()
+        {
+            try
+            {
+                try
+                {
+                    throw new InvalidOperationException();
+                }
+                finally
+                {
+                    throw new ArgumentException();
+                }
+            }
+            catch (Exception e)
+            {
+                return e is ArgumentException ? 7 : 0;
+            }
+        }
+
         internal static void Main()
         {
             Console.WriteLine(Deep());      // f3, f2, f1, 1
@@ -80,6 +101,8 @@ namespace NestedFinallySubset
             Console.WriteLine(Boom());      // b-inner, b-outer, 9
 
             InflightExcRoot.Program.__GateEntry();
+
+            Console.WriteLine(Replaced());  // 7
         }
     }
 }
