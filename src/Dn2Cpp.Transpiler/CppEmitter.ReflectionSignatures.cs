@@ -238,6 +238,13 @@ internal sealed partial class CppEmitter
             return EmitBindingSignature(sb, new BindingSignature(type: type), query: true);
         if (!HasReflectionSignatureShape(type))
         {
+            // A query-only intrinsic keeps its identity even though the ABI column
+            // deliberately carries Object and cannot provide binding evidence.
+            if (type.Class is { } intrinsic && IsQueryOnlyIntrinsic(intrinsic)
+                && CoreIntrinsics.RuntimeTypeInfoSymbol(intrinsic) is null
+                && TypeInfoSymbolDefined(intrinsic.CppTypeInfoName)
+                && !Compilation.ContainsGenericVar(type) && !Compilation.ContainsCanonPlaceholder(type))
+                return EmitBindingSignature(sb, new BindingSignature(type: type), query: true);
             if (!keepUnavailableName)
                 return "nullptr";
             if (type.Kind == TypeKind.External && _c.ResolveExternalClass(type) is { } loaded)

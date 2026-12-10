@@ -1712,8 +1712,9 @@ static class Program
     private static string AttributeDefinedBeforeConstruction()
     {
         bool defined = typeof(LateLabeled).IsDefined(typeof(LateLabelAttribute), false);
-        string data = string.Join(",", typeof(LateLabeled).GetCustomAttributesData());
-        return defined + "/" + data + "/" + LateLabelAttribute.Make().Weight;
+        var data = typeof(LateLabeled).GetCustomAttributesData();
+        string? attribute = data.Count == 1 ? data[0].AttributeType.FullName : null;
+        return defined + "/" + attribute + "/" + LateLabelAttribute.Make().Weight;
     }
 
     private static string MemberNamePrefix()
