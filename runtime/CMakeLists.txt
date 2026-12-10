@@ -81,6 +81,7 @@ if(MSVC)
 endif()
 
 include(CheckCXXSourceCompiles)
+include(CheckLinkerFlag)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/dn2cpp_native_assets.cmake")
 
 # ── Options / inputs ──────────────────────────────────────────────────────────
@@ -1952,6 +1953,14 @@ extern "C" const PfnDliHook __pfnDliNotifyHook2 = dn2cpp_delay_hook;
             target_link_options(${DN2CPP_APP_NAME} PRIVATE "/OPT:REF" "/OPT:ICF")
         else()
             target_link_options(${DN2CPP_APP_NAME} PRIVATE "-Wl,--gc-sections")
+            # ELF's counterpart of /OPT:ICF. GNU ld has no such pass, so the
+            # linker in use answers. MinGW shares this arm and is not asked.
+            if(UNIX)
+                check_linker_flag(CXX "-Wl,--icf=all" DN2CPP_LINKER_HAS_ICF)
+                if(DN2CPP_LINKER_HAS_ICF)
+                    target_link_options(${DN2CPP_APP_NAME} PRIVATE "-Wl,--icf=all")
+                endif()
+            endif()
         endif()
     endif()
 
