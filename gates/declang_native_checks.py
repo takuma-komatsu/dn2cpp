@@ -129,12 +129,14 @@ class Program {
         }
         return items;
     }
+    // Not Mix's body: a linker folds identical functions, and the disassembly
+    // lists a folded body under one of its names.
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static int Unselected(int value) {
         int result = 0;
         for (int i = 0; i < value; ++i) {
             if (i % 3 == 0) result = (result + i * 31) % 1009;
-            else result = (result - i * 7) % 1009;
+            else result = (result - i * 5) % 1009;
         }
         return result;
     }

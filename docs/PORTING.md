@@ -641,7 +641,8 @@ Generalisable to any target you cannot drive from a shell:
 
 Linux is a supported target with no CMake branch of its own: it takes the POSIX
 PAL, `find_package(Threads)`, `--gc-sections` and `strip` through the `else()`
-arms, and the only mention of it in `runtime/CMakeLists.txt` is prose.
+arms, with `--icf=all` beside `--gc-sections` when the linker implements it, and
+the only mention of it in `runtime/CMakeLists.txt` is prose.
 
 **What is Linux-specific in the runtime**, all cited in §5: the OpenSSL crypto PAL
 (H6.2), the `membarrier(2)` fast path with its mprotect-IPI fallback,
