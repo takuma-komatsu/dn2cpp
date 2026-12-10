@@ -232,7 +232,8 @@ internal sealed partial class CppEmitter
             return InternConstraintRecipe(use, form, "{ " + string.Join(", ", values) + " }");
         }
 
-        private string RenderFormalParameters(Module module, GenericParameterHandleCollection handles, ConstraintRecipeUse use)
+        private string RenderFormalParameters(Module module, GenericParameterHandleCollection handles, ConstraintRecipeUse use,
+            Dictionary<string, string>? typeVectors = null)
         {
             if (handles.Count == 0)
                 return "nullptr";
@@ -246,7 +247,11 @@ internal sealed partial class CppEmitter
                     + "\", " + (int)parameter.Attributes + ", " + vector + ", " + constraints.Length + " }";
             }
             string symbol = "constraint_params_" + _constraintSequence++;
-            _sb.AppendLine($"static const Dn2CppMethodGenericParameter {symbol}[] = {{ {string.Join(", ", entries)} }};");
+            string initializer = string.Join(", ", entries);
+            if (typeVectors is not null && typeVectors.TryGetValue(initializer, out string? pooled))
+                return pooled;
+            _sb.AppendLine($"static const Dn2CppMethodGenericParameter {symbol}[] = {{ {initializer} }};");
+            typeVectors?.Add(initializer, symbol);
             return symbol;
         }
 
@@ -286,11 +291,13 @@ internal sealed partial class CppEmitter
 
         private void EmitConstraintMetadata()
         {
+            // These vectors and their recipes are file-local; formal identity remains with the owning type.
+            var typeVectors = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var pair in _constraintDefinitions.OrderBy(p => p.Key, StringComparer.Ordinal))
             {
                 var definition = pair.Value;
                 var handles = definition.Module.Reader.GetTypeDefinition(definition.Handle).GetGenericParameters();
-                string parameters = RenderFormalParameters(definition.Module, handles, ConstraintRecipeUse.TypeParameter);
+                string parameters = RenderFormalParameters(definition.Module, handles, ConstraintRecipeUse.TypeParameter, typeVectors);
                 string baseType = definition.Base is { } b ? RenderConstraintSignature(b, ConstraintRecipeUse.Ancestry) : "nullptr";
                 string interfaces = RenderConstraintVector(definition.Interfaces, ConstraintRecipeUse.Ancestry);
                 string symbol = "constraint_type_" + _constraintSequence++;
