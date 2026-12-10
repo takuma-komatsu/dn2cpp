@@ -6,7 +6,8 @@
 # in the loop, so the assertion is that each artifact is a well-formed
 # ELF 64-bit aarch64 binary (the Boehm GC, posix PAL and pthreads all have
 # __ANDROID__/bionic arms and compile unchanged; running them on-device is a
-# follow-up once an Android environment is available).
+# follow-up once an Android environment is available) whose dynamic relocations
+# are packed in the format ANDROID_PLATFORM's loader reads.
 #
 # Machines without an Android NDK skip (reported as a SKIP, never as a pass —
 # see gate_skip in _common.sh). ANDROID_ABI / ANDROID_PLATFORM override the
@@ -35,6 +36,22 @@ assert_elf_aarch64() {
     esac
 }
 
+LLVM_NM="$(android_llvm_nm)" \
+    || { echo "FAIL: no llvm-nm under $ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/*/bin" >&2; exit 1; }
+LLVM_READELF="$(dirname "$LLVM_NM")/llvm-readelf$EXE_EXT"
+
+# assert_packed_relocs PATH — the dynamic section names the packed relocation
+# format ANDROID_PLATFORM's loader reads. An unpacked link builds and loads the
+# same, so nothing else here tells the two apart.
+assert_packed_relocs() {
+    local tag=ANDROID_RELA dynamic
+    [ "${ANDROID_PLATFORM#android-}" -lt 28 ] || tag=ANDROID_RELR
+    dynamic="$("$LLVM_READELF" -d "$1")"
+    grep -qw "$tag" <<<"$dynamic" \
+        || { echo "FAIL: no $tag dynamic tag: $1" >&2; return 1; }
+    printf '%s: packed relocations (%s)\n' "$1" "$tag"
+}
+
 echo "== 1/3 Console program (StringCore) cross-built for Android =="
 corelib=$(locate_corelib_cross_posix)
 bcl=$(dirname "$corelib")
@@ -53,12 +70,13 @@ invoke_cli "samples/dotnet/StringCore/bin/$CONFIG/$TFM/StringCore.dll" "${refs[@
 # would only reproduce its last green ELF. A hit skips this section only — the
 # GDExtension section below keeps its own cache entry (separate OUT).
 if gate_cache_check "$OUT" \
-        "android-gdext-stringcore|ndk=$ANDROID_NDK_ROOT|ndkver=$(file_text "$ANDROID_NDK_ROOT/source.properties" 2)" \
+        "android-gdext-stringcore|platform=$ANDROID_PLATFORM|ndk=$ANDROID_NDK_ROOT|ndkver=$(file_text "$ANDROID_NDK_ROOT/source.properties" 2)" \
         "samples/dotnet/StringCore/bin/$CONFIG/$TFM/StringCore.dll"; then
     gate_cache_hit_msg
 else
     compile_console "$OUT" StringCore
     assert_elf_aarch64 "$OUT/StringCore"
+    assert_packed_relocs "$OUT/StringCore"
     gate_cache_commit
 fi
 
@@ -95,7 +113,7 @@ fi
 # project bin/ must miss instead of skipping into a broken APK export. A hit
 # ends the gate — section 1 already ran above.
 if gate_cache_check "$OUT" \
-        "android-gdext|godot=$(or_none "$(first_line "$("$GODOT_BIN" --version 2>/dev/null)")")|ndk=$ANDROID_NDK_ROOT|ndkver=$(file_text "$ANDROID_NDK_ROOT/source.properties" 2)|tmpl=$(file_sig "$_tpl")|sdk=$SDK_ROOT:$SDK_OK|editorjdk=${EDITOR_JDK:-none}" \
+        "android-gdext|platform=$ANDROID_PLATFORM|godot=$(or_none "$(first_line "$("$GODOT_BIN" --version 2>/dev/null)")")|ndk=$ANDROID_NDK_ROOT|ndkver=$(file_text "$ANDROID_NDK_ROOT/source.properties" 2)|tmpl=$(file_sig "$_tpl")|sdk=$SDK_ROOT:$SDK_OK|editorjdk=${EDITOR_JDK:-none}" \
         "samples/godot/GodotSample/bin/$CONFIG/$TFM/GodotSample.dll" \
         "samples/godot/GodotSample/bin/$CONFIG/$TFM/GodotSharp.dll" \
         "$PROJECT" \
@@ -106,6 +124,7 @@ fi
 mkdir -p "$PROJECT/bin"
 compile_gdextension_android "$OUT" "$PROJECT/bin/lib$DN2CPP_GDEXT_LIB.android.arm64.so"
 assert_elf_aarch64 "$PROJECT/bin/lib$DN2CPP_GDEXT_LIB.android.arm64.so"
+assert_packed_relocs "$PROJECT/bin/lib$DN2CPP_GDEXT_LIB.android.arm64.so"
 
 # Optional tail — the Unity-style "produce an APK" step. Runs only when the
 # whole Android export stack is present: the Godot editor, its Android export

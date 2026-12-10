@@ -128,6 +128,14 @@ set(DN2CPP_RUNTIME_EXPORT ""    CACHE FILEPATH "Prebuilt dn2cpp-targets.cmake to
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/dn2cpp_declang.cmake")
 option(DN2CPP_STRIP       "Strip the final binary's symbol table"                   ON)
 option(DN2CPP_DEAD_STRIP  "Dead-strip unreferenced code from the final binary"      ON)
+# A packed binary loads only where the loader reads the format. An Android API
+# level names the formats its loader reads; a Linux libc reads RELR only from
+# glibc 2.36 or musl 1.2.4, which the build cannot see.
+set(_dn2cpp_pack_relocs_default OFF)
+if(ANDROID)
+    set(_dn2cpp_pack_relocs_default ON)
+endif()
+option(DN2CPP_PACK_RELOCS "Pack the final ELF binary's dynamic relocations"         ${_dn2cpp_pack_relocs_default})
 option(DN2CPP_HIDDEN_VISIBILITY "Compile the runtime and generated code with hidden symbol visibility" ON)
 option(DN2CPP_PCH         "Precompile generated.h for the app target"               ON)
 # The two managed-fault guards the emitted body carries: a null receiver raises
@@ -1962,6 +1970,31 @@ extern "C" const PfnDliHook __pfnDliNotifyHook2 = dn2cpp_delay_hook;
                 endif()
             endif()
         endif()
+    endif()
+
+    # ── Pack dynamic relocations ──────────────────────────────────────────────
+    # A position-independent ELF binary pays a RELA entry, three times the
+    # pointer it relocates, for every pointer in its type and metadata tables.
+    # bionic reads the Android packed format from API 23 and RELR from API 28,
+    # the latter under Android's own dynamic tags until API 30. Which of them an
+    # NDK links by default depends on its release, so the format is named here.
+    # ANDROID_PLATFORM_LEVEL is the level the NDK toolchain file resolved;
+    # CMAKE_SYSTEM_VERSION is not that level in the file's legacy mode.
+    if(DN2CPP_PACK_RELOCS AND ANDROID)
+        if(ANDROID_PLATFORM_LEVEL GREATER_EQUAL 28)
+            target_link_options(${DN2CPP_APP_NAME} PRIVATE
+                "-Wl,--pack-dyn-relocs=relr" "-Wl,--use-android-relr-tags")
+        elseif(ANDROID_PLATFORM_LEVEL GREATER_EQUAL 23)
+            target_link_options(${DN2CPP_APP_NAME} PRIVATE "-Wl,--pack-dyn-relocs=android")
+        endif()
+    elseif(DN2CPP_PACK_RELOCS AND UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
+        # GNU ld only warns about a -z keyword it does not know.
+        check_linker_flag(CXX "-Wl,--fatal-warnings,-z,pack-relative-relocs"
+            DN2CPP_LINKER_HAS_PACK_RELATIVE_RELOCS)
+        if(NOT DN2CPP_LINKER_HAS_PACK_RELATIVE_RELOCS)
+            message(FATAL_ERROR "DN2CPP_PACK_RELOCS=ON: the linker does not accept -z pack-relative-relocs")
+        endif()
+        target_link_options(${DN2CPP_APP_NAME} PRIVATE "-Wl,-z,pack-relative-relocs")
     endif()
 
     # ── Strip the symbol table ────────────────────────────────────────────────
