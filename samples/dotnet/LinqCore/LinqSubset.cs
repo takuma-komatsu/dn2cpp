@@ -61,5 +61,32 @@ namespace LinqSubset
 
             return 0;
         }
+
+        // Select over Range(...) and over a list's Skip(...) answers
+        // TryGetNonEnumeratedCount and skips without running the selector, and
+        // Last over these and over a Select of a Select runs the selector once,
+        // in both LINQ variants. Program.Main runs this last.
+        internal static void RunCountedSelect()
+        {
+            int calls = 0;
+            Func<int, string> label = i => { calls++; return "v" + i; };
+            List<int> list = Enumerable.Range(0, 10).ToList();
+            IEnumerable<string>[] queries =
+            {
+                Enumerable.Range(0, 10).Select(label),
+                list.Skip(2).Select(label),
+                new Queue<int>(list).Select(label).Select(s => s + "!"),
+            };
+            foreach (IEnumerable<string> query in queries)
+            {
+                bool known = query.TryGetNonEnumeratedCount(out int count);
+                calls = 0;
+                List<string> tail = query.Skip(5).ToList();
+                int skipCalls = calls;
+                calls = 0;
+                string last = query.Last();
+                Console.WriteLine(known + " " + count + " " + string.Join(",", tail) + " " + skipCalls + " " + last + " " + calls);
+            }
+        }
     }
 }

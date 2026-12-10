@@ -2428,6 +2428,11 @@ internal sealed partial class Compilation
         // enters the dispatcher, through the row's invoker.
         public bool CallSite;
         public bool BindingSite;
+        // Class GVM receivers that run Gvm's own body in place of their override
+        // (SetOptionalGvmOverrides): all of them, or those whose override a type in
+        // OptionalOverrideOwners declares.
+        public bool RunsDeclarationBody;
+        public HashSet<TypeDefinitionHandle>? OptionalOverrideOwners;
         // concrete allocated type -> its override impl (or Gvm itself for the base default).
         public readonly Dictionary<ClassInfo, MethodInfo> Cases = new();
         // Interface GVM receivers whose derived-interface overrides have no most
@@ -2491,6 +2496,7 @@ internal sealed partial class Compilation
         var disp = NewGvmDispatch(gvm, callSite);
         disp.Strips = strips;
         disp.BindingSite = bindingSite;
+        SetOptionalGvmOverrides(disp);
         _usedGvms.Add(gvm.CppName, disp);
         foreach (var c in _allocatedRefTypes.ToList())
             ReachGvmImpl(disp, c);
@@ -2526,9 +2532,47 @@ internal sealed partial class Compilation
         CallSite = callSite,
     };
 
+    // The override owners each CoreIntrinsics.OptionalGvmOverrides row lists, resolved
+    // once in its method's module.
+    private readonly Dictionary<(int Module, int Row), HashSet<TypeDefinitionHandle>> _optionalGvmOverrideOwners = new();
+
+    /// <summary>Decides which receivers of class GVM dispatcher <paramref name="disp"/>
+    /// run the declaration's own body in place of their override. None unless it has a
+    /// body, a <see cref="CoreIntrinsics.OptionalGvmOverrides"/> row names it and this
+    /// compilation folds the row's getter to true; then every receiver at value-type
+    /// method arguments, else each whose override a type the row lists declares.</summary>
+    private void SetOptionalGvmOverrides(GvmDispatch disp)
+    {
+        var gvm = disp.Gvm;
+        if (gvm.IsAbstract || gvm.Rva == 0 || CoreIntrinsics.OptionalGvmOverrides(gvm) is not { } row
+            || ConstFoldedGetter(row.GetterType, row.Getter) != true)
+            return;
+        if (disp.MethodArgs.All(IsValueElement))
+        {
+            disp.RunsDeclarationBody = true;
+            return;
+        }
+        var key = (gvm.Module.Index, row.Row);
+        if (!_optionalGvmOverrideOwners.TryGetValue(key, out var owners))
+        {
+            owners = new HashSet<TypeDefinitionHandle>();
+            foreach (string name in row.Overrides)
+                if (RawMetadataDefinition(gvm.Module, name) is { } owner)
+                    owners.Add(owner);
+            _optionalGvmOverrideOwners[key] = owners;
+        }
+        disp.OptionalOverrideOwners = owners;
+    }
+
+    /// <summary>Whether dispatcher <paramref name="disp"/> runs the declaration's own
+    /// body for a receiver whose override <paramref name="level"/> declares.</summary>
+    private static bool SkipsGvmOverride(GvmDispatch disp, ClassInfo level) =>
+        disp.OptionalOverrideOwners is { } owners && level.Module == disp.Gvm.Module && owners.Contains(level.Handle);
+
     /// <summary>Reaches concrete type <paramref name="c"/>'s override of GVM
     /// <paramref name="disp"/> at the dispatcher's method args, recording the case.
-    /// Routes to the base default when <paramref name="c"/> declares no override.</summary>
+    /// Routes to the base default when <paramref name="c"/> declares no override or
+    /// the dispatcher skips it (<see cref="SetOptionalGvmOverrides"/>).</summary>
     private void ReachGvmImpl(GvmDispatch disp, ClassInfo c)
     {
         if (disp.Cases.ContainsKey(c) || disp.Ambiguous.Contains(c) || disp.Stripped.Contains(c))
@@ -2579,7 +2623,8 @@ internal sealed partial class Compilation
             ReachTemplateLevelGvmImpl(disp, c);
             return;
         }
-        if (ClassGvmOverrideTemplate(disp, c, out var level) is { } tmpl)
+        if (!disp.RunsDeclarationBody && ClassGvmOverrideTemplate(disp, c, out var level) is { } tmpl
+            && !SkipsGvmOverride(disp, level))
         {
             if (disp.Strips && StripsGvmBody(level, tmpl) && !GvmOverrideReached(level, tmpl, disp.MethodArgs))
             {
@@ -2724,13 +2769,18 @@ internal sealed partial class Compilation
         {
             if (lv.Module != disp.Decl.Module || lv.Handle != disp.Decl.Handle)
                 continue;
+            if (disp.RunsDeclarationBody)
+            {
+                disp.Cases[c] = disp.Gvm;
+                return;
+            }
             var slot = new GvmDispatch
             {
                 Gvm = InstantiateMethodOnClass(lv, disp.Gvm.Module, disp.Gvm.Handle, disp.MethodArgs),
                 Decl = lv,
                 MethodArgs = disp.MethodArgs,
             };
-            if (ClassGvmOverrideTemplate(slot, c, out var level) is { } tmpl)
+            if (ClassGvmOverrideTemplate(slot, c, out var level) is { } tmpl && !SkipsGvmOverride(disp, level))
             {
                 if (disp.Strips && StripsGvmBody(level, tmpl) && !GvmOverrideReached(level, tmpl, disp.MethodArgs))
                 {

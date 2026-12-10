@@ -27,6 +27,7 @@ namespace LinqCore
             ArrayLinqSubset.Program.Run();
             ValueLinqWhereSubset.Program.Run();
             ValueArrayFromCallLinqSubset.Program.Run();
+            LinqSubset.Program.RunCountedSelect();
         }
     }
 }

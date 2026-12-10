@@ -10,8 +10,8 @@
 #
 # --fast-linq makes this the gate for System.Linq's speed-optimized variant
 # (Enumerable.IsSizeOptimized folded to false): the iterators dedicated to an
-# array, List or IList source and the Iterator shortcuts, which the default gate's
-# size-optimized transpile prunes.
+# array, List or IList source, the Iterator shortcuts and the fused
+# Where-then-Select iterators, which the default gate's transpile prunes.
 #
 # Diffed EXACT vs real .NET: the reductions exercised here are over integer lanes
 # (bit-exact regardless of vectorization) and float lanes whose magnitudes stay in
@@ -21,14 +21,21 @@
 source "$(dirname "$0")/_common.sh"
 
 # A Select iterator dedicated to an array source exists only in the
-# speed-optimized variant, so its struct proves the flag reached the fold.
+# speed-optimized variant, and a fused Where-then-Select iterator only where the
+# Where or OfType iterators' Select overrides are reached, so their structs prove
+# the flag reached the fold.
 gate_extra_asserts() {
     local out="$1"
     if ! grep -q '^struct t_Enumerable_ArraySelectIterator_' "$out/generated.h"; then
         echo "FAIL: the --fast-linq transpile emitted no Enumerable.ArraySelectIterator, which System.Linq's speed-optimized variant instantiates" >&2
         return 1
     fi
+    if ! grep -q '^struct t_Enumerable_[A-Za-z]*WhereSelectIterator_' "$out/generated.h"; then
+        echo "FAIL: the --fast-linq transpile emitted no Enumerable.*WhereSelectIterator, which System.Linq's Select overrides allocate" >&2
+        return 1
+    fi
     echo "speed-optimized LINQ variant, ArraySelectIterator emitted: OK"
+    echo "Select overrides kept, WhereSelectIterator emitted: OK"
 }
 
 export SCALAR=1
