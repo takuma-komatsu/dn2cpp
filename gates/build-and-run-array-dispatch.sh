@@ -76,7 +76,8 @@ derived comparer again: True/False/5'
 cat
 string direct: 0
 string pair: 0/0
-string contravariant: compare:0'
+string contravariant: compare:0
+variantElementIsArr=True'
     printf '%s\n%s\n' "$closure_tail" "$string_variance_tail" > "$out/dispatch-tail.expected"
     gate_output suffix "$out/native.stdout" "$out/dispatch-tail.expected" --policy crlf
 
@@ -121,7 +122,8 @@ string contravariant: compare:0'
     echo "OK (missing support shim rejected)"
 
     # The full bucket invokes reflection, which roots every app method. Exclude
-    # those entry calls so only variant dispatch can reach the StringPair slots.
+    # those entry calls so only variant dispatch can reach the StringPair slots, and
+    # only an array type test names the variant element's interface.
     echo "-- string variance without reflection rooting --"
     variance_only=$(mktemp -d artifacts/string-variance.XXXXXX)
     dotnet build samples/dotnet/ArrayDispatch/ArrayDispatch.csproj -c "$CONFIG" \

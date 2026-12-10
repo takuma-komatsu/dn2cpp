@@ -191,6 +191,32 @@ namespace TrimReflectLib
         public event System.Action Tick;
     }
 
+    // Only the schemas' property types name ILibProducer<T>.
+    public interface ILibSource { }
+
+    public interface ILibProducer<out T> : ILibSource { }
+
+    public sealed class LibObjectProducer : ILibProducer<object> { }
+
+    public sealed class LibTextProducer : ILibProducer<string> { }
+
+    public sealed class LibProducerSchema
+    {
+        public ILibProducer<object>[] Producers => null;
+    }
+
+    public class LibAnimal { }
+
+    // Only LibCatProducer's interface names LibCat.
+    public sealed class LibCat : LibAnimal { }
+
+    public sealed class LibCatProducer : ILibProducer<LibCat> { }
+
+    public sealed class LibAnimalSchema
+    {
+        public ILibProducer<LibAnimal>[] Producers => null;
+    }
+
     public static class Factory
     {
         // Each returns `object`, never the concrete type: the app's IL must not name what

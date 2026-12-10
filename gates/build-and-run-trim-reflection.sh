@@ -11,6 +11,9 @@
 # ILDiet with Conservative reflection trimming is covered by build-and-run-preserve-control.sh.
 # A recognized lookup keeps its owner's metadata without a root; an unrecognized lookup
 # warns when metadata or unreached method rows can strip; a root keeps rows, not bodies.
+# A rooted interface that only a runtime name reaches keeps its implementers' rows.
+# An array of an interface only a reflected property type names keeps its relations,
+# a class argument's base chain included.
 # A constant Type.GetType or Assembly.GetType name emits its type without bodies.
 source "$(dirname "$0")/_common.sh"
 source "$(dirname "$0")/_ildiet.sh"
@@ -392,7 +395,7 @@ for mode in $strip_modes; do
     case "$mode" in
         plain) strip_flags=(--reflection-trim-level conservative --reflection-trim-level none --stripping-level high) ;;
         trimmed) strip_flags=(--reflection-metadata "$LIBNAME.LibWidget=native") ;;
-        rooted) strip_flags=(--reflection-trim-level none --reflection-trim-level aggressive --stripping-level medium --reflection-root "$LIBNAME.LibWidget" --reflection-root "$LIBNAME.LibBox") ;;
+        rooted) strip_flags=(--reflection-trim-level none --reflection-trim-level aggressive --stripping-level medium --reflection-root "$LIBNAME.LibWidget" --reflection-root "$LIBNAME.LibBox" --reflection-root "$LIBNAME.ILibKind") ;;
     esac
     invoke_cli "$strip_app" --no-ildiet -r "$CORELIB" -r "$LIBDLL" ${strip_flags[@]+"${strip_flags[@]}"} -o "$OUT"
     if [ "$mode" = rooted ]; then
@@ -450,7 +453,10 @@ for mode in $strip_modes; do
         for line in 'widget methods -> any=True' 'widget field -> found=True' \
             'widget property -> found=True' 'widget name bind -> 42' \
             'widget constructors -> any=True' \
-            'box methods -> any=True' 'box field -> found=True'; do
+            'box methods -> any=True' 'box field -> found=True' \
+            'rooted interface -> instance=True' \
+            'reflected interface array -> source=True/stored' \
+            'reflected interface argument -> instance=True/stored'; do
             gate_output witness "$strip_native" "$line" --count any --policy crlf \
                 || { echo "FAIL: rooted member read missing: $line" >&2; exit 1; }
         done

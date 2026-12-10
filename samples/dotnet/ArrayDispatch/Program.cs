@@ -32,6 +32,7 @@ namespace ArrayDispatch
             InterfaceClosureDispatchSubset.Program.Run();
 #endif
             GenericVarianceDispatchSubset.Program.RunStringVariance();
+            ArrayCovarianceSubset.Program.RunVariantElement();
         }
     }
 }

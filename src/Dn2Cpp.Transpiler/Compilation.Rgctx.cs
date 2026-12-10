@@ -946,6 +946,19 @@ internal sealed partial class Compilation
     /// is ambiguous, and every body dispatching through it must not share
     /// (see <see cref="FinalizeSharedGenerics"/>).</summary>
     internal readonly Dictionary<MethodInfo, HashSet<ClassInfo>> SharedItfDispatches = new();
+    /// <summary>The canonical interface handles the emitted bodies probe
+    /// (<c>MethodCompiler.ItfDispatchTi</c>): the only canonical handles compiled code
+    /// names, so outside a hot-update base and the runtime-template levels' tables only
+    /// these get a type-info and implementers' alias rows
+    /// (<see cref="CppEmitter"/>'s <c>SkipsCanonicalInterfaceTypeInfo</c>). Recorded in
+    /// the emission pass alone: a planning body may still be dropped.</summary>
+    internal readonly HashSet<ClassInfo> CanonicalInterfaceProbes = new();
+
+    internal void NoteCanonicalInterfaceProbe(ClassInfo itf)
+    {
+        if (Phase == EmitPhase.Emission)
+            CanonicalInterfaceProbes.Add(itf);
+    }
     /// <summary>Per canonical method, the (owner class, slot) keys its trial
     /// compile allocated — so a slot whose planning-pass fill failed to resolve
     /// for some real instantiation taints exactly the bodies that use it.</summary>
