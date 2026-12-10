@@ -94,6 +94,41 @@ namespace NestedFinallySubset
             }
         }
 
+        // The exception a finally body replaced stays replaced: the region's
+        // next pass leaves its try normally and re-raises nothing.
+        private static int Stale()
+        {
+            int n = 0;
+            for (int i = 0; i < 2; i++)
+            {
+                try
+                {
+                    try
+                    {
+                        if (i == 0)
+                        {
+                            throw new InvalidOperationException();
+                        }
+                    }
+                    finally
+                    {
+                        if (i == 0)
+                        {
+                            throw new ArgumentException();
+                        }
+                    }
+
+                    n += 10;
+                }
+                catch (Exception e)
+                {
+                    n += e is ArgumentException ? 1 : 100;
+                }
+            }
+
+            return n;
+        }
+
         internal static void Main()
         {
             Console.WriteLine(Deep());      // f3, f2, f1, 1
@@ -103,6 +138,7 @@ namespace NestedFinallySubset
             InflightExcRoot.Program.__GateEntry();
 
             Console.WriteLine(Replaced());  // 7
+            Console.WriteLine(Stale());     // 11
         }
     }
 }
