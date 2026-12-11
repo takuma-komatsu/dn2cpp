@@ -2067,10 +2067,6 @@ internal sealed partial class CppEmitter
                 var anc = _c.OpenGenericDefAncestry(cls.Module, cls.Handle);
                 var (relBase, relItfs, relItfCount) =
                     GenericDefRelations(symBase, anc.Base, anc.Interfaces, cls.IsValueType, cls.IsInterface);
-                // A variant def spells the members between typeObject and varianceMask that the
-                // trailing 0-fill convention would otherwise leave implicit (formatspec, ilAttrs,
-                // metadataToken, defaultMemberName); an invariant one stops at typeObject exactly
-                // as before, so its text is unchanged.
                 var (defIlAttrs, defToken) = TypeIlMeta(cls);
                 _e.EmitTypeInfo(_sb, sym, GenericDefinitionMembers(new TypeMetadata {
                     Native = _c.UsesNativeReflectionMetadata(gi.DefName),
@@ -5547,9 +5543,6 @@ internal sealed partial class CppEmitter
             // Trailing rgctx member: the grouped instantiation's slot table
             // (see the rgctx tables above); every other type leaves it null.
             string rgctxExpr = _rgctxTableSyms.Contains(cls) ? $"rgctx_{cls.CppName}" : "nullptr";
-            // The members after typeObject are formatspec (never wired for an
-            // emitted class), the raw ECMA TypeAttributes word + metadata token,
-            // and the [DefaultMember]-declared member name (GetDefaultMembers).
             var (tIlAttrs, tToken) = TypeIlMeta(cls);
             int activation = ActivationBits(cls);
             string? ensure = !cls.IsBeforeFieldInit || _c.ReflectionInvokeUsed || _c.NeedsRuntimeClassConstructor

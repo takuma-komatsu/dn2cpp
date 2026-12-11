@@ -15,10 +15,10 @@ symbol = "ti_System_Gen2GcCallback"
 rows = re.findall(r"^const Dn2CppTypeInfo " + symbol + r" = \{ ([^\n]+) \};$", text, re.MULTILINE)
 require(len(rows) == 1, "expected one Gen2 type-info definition")
 hot = [value.strip() for value in rows[0].split(",")]
-require(len(hot) == 22, "unexpected Gen2 type-info schema")
-require(hot[15] == "0", "Gen2 was emitted with a full instance layout instead of reference-only metadata")
+require(len(hot) == 21, "unexpected Gen2 type-info schema")
+require(hot[14] == "0", "Gen2 was emitted with a full instance layout instead of reference-only metadata")
 require(hot[2] == hot[11] == hot[13] == "nullptr", "reference-only Gen2 must have no vtable, finalizer or full type object")
-require(hot[21] == "Dn2CppMetadataHandle<Dn2CppTypeReflection>::from_raw(md_native_refl_" + symbol + " + 0)",
+require(hot[20] == "Dn2CppMetadataHandle<Dn2CppTypeReflection>::from_raw(md_native_refl_" + symbol + " + 0)",
         "Gen2 type info does not reference its own native allocation metadata")
 cold_rows = re.findall(r"static const Dn2CppTypeReflection md_native_refl_" + symbol
                       + r"\[\] = \{\s*\{ ([^\n]+) \},\s*\};", text)

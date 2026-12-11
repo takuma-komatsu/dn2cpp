@@ -2948,9 +2948,6 @@ static int32_t dn2cpp_timespan_box_equals(Dn2CppObject* a, Dn2CppObject* b)
 }
 // $"{ts:c}" / string.Format("{0:g}", ts). The date formatters are culture-invariant,
 // so the NumberFormatInfo the numeric holes thread through is unused here.
-static Dn2CppString* dn2cpp_timespan_box_formatspec(Dn2CppObject* o, Dn2CppString* spec,
-                                                    const Dn2CppNumberFormatInfo*)
-{ return dn2cpp_timespan_format(*dn2cpp_boxed<Dn2CppTimeSpan>(o), spec); }
 
 // DateTime formats as the invariant "G" (current culture is not modeled), and
 // Equals compares ticks only — Kind is ignored, matching .NET.
@@ -2963,10 +2960,6 @@ static int32_t dn2cpp_datetime_box_equals(Dn2CppObject* a, Dn2CppObject* b)
     return (b != nullptr && b->type == &dn2cpp_datetime_type
             && dn2cpp_boxed<Dn2CppDateTime>(a)->ticks() == dn2cpp_boxed<Dn2CppDateTime>(b)->ticks()) ? 1 : 0;
 }
-// $"{dt:HH:mm}" / string.Format("{0:yyyy-MM-dd}", dt).
-static Dn2CppString* dn2cpp_datetime_box_formatspec(Dn2CppObject* o, Dn2CppString* spec,
-                                                    const Dn2CppNumberFormatInfo*)
-{ return dn2cpp_datetime_format(*dn2cpp_boxed<Dn2CppDateTime>(o), spec); }
 
 // DateTimeOffset hashes and compares by its UTC instant, not its offset:
 // 12:00+00:00 equals 13:00+01:00.
@@ -2980,10 +2973,6 @@ static int32_t dn2cpp_datetimeoffset_box_equals(Dn2CppObject* a, Dn2CppObject* b
             && dn2cpp_datetimeoffset_equals(*dn2cpp_boxed<Dn2CppDateTimeOffset>(a),
                                             *dn2cpp_boxed<Dn2CppDateTimeOffset>(b))) ? 1 : 0;
 }
-// $"{dto:O}" / string.Format("{0:O}", dto) / ((IFormattable)boxed).ToString("O", inv).
-static Dn2CppString* dn2cpp_datetimeoffset_box_formatspec(Dn2CppObject* o, Dn2CppString* spec,
-                                                          const Dn2CppNumberFormatInfo*)
-{ return dn2cpp_datetimeoffset_format(*dn2cpp_boxed<Dn2CppDateTimeOffset>(o), spec); }
 
 static Dn2CppString* dn2cpp_dateonly_box_tostring(Dn2CppObject* o)
 { return dn2cpp_dateonly_to_string(*dn2cpp_boxed<Dn2CppDateOnly>(o)); }
@@ -2995,9 +2984,6 @@ static int32_t dn2cpp_dateonly_box_equals(Dn2CppObject* a, Dn2CppObject* b)
             && dn2cpp_boxed<Dn2CppDateOnly>(a)->dayNumber
                    == dn2cpp_boxed<Dn2CppDateOnly>(b)->dayNumber) ? 1 : 0;
 }
-static Dn2CppString* dn2cpp_dateonly_box_formatspec(Dn2CppObject* o, Dn2CppString* spec,
-                                                    const Dn2CppNumberFormatInfo*)
-{ return dn2cpp_dateonly_format(*dn2cpp_boxed<Dn2CppDateOnly>(o), spec); }
 
 static Dn2CppString* dn2cpp_timeonly_box_tostring(Dn2CppObject* o)
 { return dn2cpp_timeonly_to_string(*dn2cpp_boxed<Dn2CppTimeOnly>(o)); }
@@ -3008,9 +2994,25 @@ static int32_t dn2cpp_timeonly_box_equals(Dn2CppObject* a, Dn2CppObject* b)
     return (b != nullptr && b->type == &dn2cpp_timeonly_type
             && dn2cpp_boxed<Dn2CppTimeOnly>(a)->ticks == dn2cpp_boxed<Dn2CppTimeOnly>(b)->ticks) ? 1 : 0;
 }
-static Dn2CppString* dn2cpp_timeonly_box_formatspec(Dn2CppObject* o, Dn2CppString* spec,
-                                                    const Dn2CppNumberFormatInfo*)
-{ return dn2cpp_timeonly_format(*dn2cpp_boxed<Dn2CppTimeOnly>(o), spec); }
+
+Dn2CppString* dn2cpp_format_boxed_datetime(Dn2CppObject* box, Dn2CppString* fmt, int32_t kind)
+{
+    switch (kind)
+    {
+        case DN2CPP_DATE_FORMAT_DATETIME:
+            return dn2cpp_datetime_format(*dn2cpp_boxed<Dn2CppDateTime>(box), fmt);
+        case DN2CPP_DATE_FORMAT_TIMESPAN:
+            return dn2cpp_timespan_format(*dn2cpp_boxed<Dn2CppTimeSpan>(box), fmt);
+        case DN2CPP_DATE_FORMAT_DATETIMEOFFSET:
+            return dn2cpp_datetimeoffset_format(*dn2cpp_boxed<Dn2CppDateTimeOffset>(box), fmt);
+        case DN2CPP_DATE_FORMAT_DATEONLY:
+            return dn2cpp_dateonly_format(*dn2cpp_boxed<Dn2CppDateOnly>(box), fmt);
+        case DN2CPP_DATE_FORMAT_TIMEONLY:
+            return dn2cpp_timeonly_format(*dn2cpp_boxed<Dn2CppTimeOnly>(box), fmt);
+        default:
+            return nullptr;
+    }
+}
 
 // Constant-initialized (dn2cpp_ti_with_typeobject is constexpr and a static
 // function's address is a constant expression), so the mutual type/type_obj
@@ -3138,29 +3140,19 @@ DN2CPP_NATIVE_TYPE_REFLECTION_ATTRS(dn2cpp_timespan_type_reflection, DN2CPP_TA_S
 static_assert(dn2cpp_timespan_type_reflection_rows[0].ilAttrs == DN2CPP_TA_SEQUENTIAL_SERIALIZABLE_VALUETYPE
     && dn2cpp_timespan_type_reflection_rows[0].eventCount == 0
     && dn2cpp_timespan_type_reflection_rows[0].activation == DN2CPP_TA_DECLARED_NONPUBLIC_CCTOR);
-const Dn2CppTypeInfo dn2cpp_timespan_type = dn2cpp_ti_with_formatspec(
-    dn2cpp_ti_with_typeobject({ "System.TimeSpan", nullptr, nullptr, nullptr, &dn2cpp_timespan_box_tostring, &dn2cpp_timespan_box_hash, &dn2cpp_timespan_box_equals, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppTimeSpan), 0, (DN2CPP_TF_VALUETYPE | DN2CPP_TF_SEALED), 0, 0, 0, dn2cpp_timespan_type_reflection }, &dn2cpp_timespan_type_obj),
-    &dn2cpp_timespan_box_formatspec);
+const Dn2CppTypeInfo dn2cpp_timespan_type = dn2cpp_ti_with_typeobject({ "System.TimeSpan", nullptr, nullptr, nullptr, &dn2cpp_timespan_box_tostring, &dn2cpp_timespan_box_hash, &dn2cpp_timespan_box_equals, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppTimeSpan), 0, (DN2CPP_TF_VALUETYPE | DN2CPP_TF_SEALED), 0, 0, DN2CPP_DATE_FORMAT_TIMESPAN, dn2cpp_timespan_type_reflection }, &dn2cpp_timespan_type_obj);
 const Dn2CppType dn2cpp_timespan_type_obj = { { &dn2cpp_type_type }, &dn2cpp_timespan_type };
 extern const Dn2CppType dn2cpp_datetime_type_obj;
 DN2CPP_NATIVE_TYPE_REFLECTION(dn2cpp_datetime_type_reflection, dn2cpp_ownflds_datetime, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, nullptr, nullptr, {}, 0, DN2CPP_TA_DECLARED_NONPUBLIC_CCTOR);
-const Dn2CppTypeInfo dn2cpp_datetime_type = dn2cpp_ti_with_formatspec(
-    dn2cpp_ti_with_typeobject({ "System.DateTime", nullptr, nullptr, nullptr, &dn2cpp_datetime_box_tostring, &dn2cpp_datetime_box_hash, &dn2cpp_datetime_box_equals, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppDateTime), 0, (DN2CPP_TF_VALUETYPE | DN2CPP_TF_SEALED | DN2CPP_TF_NOT_MARSHALABLE), 0, 0, 0, dn2cpp_datetime_type_reflection }, &dn2cpp_datetime_type_obj),
-    &dn2cpp_datetime_box_formatspec);
+const Dn2CppTypeInfo dn2cpp_datetime_type = dn2cpp_ti_with_typeobject({ "System.DateTime", nullptr, nullptr, nullptr, &dn2cpp_datetime_box_tostring, &dn2cpp_datetime_box_hash, &dn2cpp_datetime_box_equals, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppDateTime), 0, (DN2CPP_TF_VALUETYPE | DN2CPP_TF_SEALED | DN2CPP_TF_NOT_MARSHALABLE), 0, 0, DN2CPP_DATE_FORMAT_DATETIME, dn2cpp_datetime_type_reflection }, &dn2cpp_datetime_type_obj);
 const Dn2CppType dn2cpp_datetime_type_obj = { { &dn2cpp_type_type }, &dn2cpp_datetime_type };
 extern const Dn2CppType dn2cpp_datetimeoffset_type_obj;
 DN2CPP_NATIVE_TYPE_REFLECTION(dn2cpp_datetimeoffset_type_reflection, dn2cpp_ownflds_dto, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, nullptr, nullptr, {}, 0, DN2CPP_TA_DECLARED_NONPUBLIC_CCTOR);
-const Dn2CppTypeInfo dn2cpp_datetimeoffset_type = dn2cpp_ti_with_formatspec(
-    dn2cpp_ti_with_typeobject({ "System.DateTimeOffset", nullptr, nullptr, nullptr, &dn2cpp_datetimeoffset_box_tostring, &dn2cpp_datetimeoffset_box_hash, &dn2cpp_datetimeoffset_box_equals, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppDateTimeOffset), 0, (DN2CPP_TF_VALUETYPE | DN2CPP_TF_SEALED | DN2CPP_TF_NOT_MARSHALABLE), 0, 0, 0, dn2cpp_datetimeoffset_type_reflection }, &dn2cpp_datetimeoffset_type_obj),
-    &dn2cpp_datetimeoffset_box_formatspec);
+const Dn2CppTypeInfo dn2cpp_datetimeoffset_type = dn2cpp_ti_with_typeobject({ "System.DateTimeOffset", nullptr, nullptr, nullptr, &dn2cpp_datetimeoffset_box_tostring, &dn2cpp_datetimeoffset_box_hash, &dn2cpp_datetimeoffset_box_equals, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppDateTimeOffset), 0, (DN2CPP_TF_VALUETYPE | DN2CPP_TF_SEALED | DN2CPP_TF_NOT_MARSHALABLE), 0, 0, DN2CPP_DATE_FORMAT_DATETIMEOFFSET, dn2cpp_datetimeoffset_type_reflection }, &dn2cpp_datetimeoffset_type_obj);
 const Dn2CppType dn2cpp_datetimeoffset_type_obj = { { &dn2cpp_type_type }, &dn2cpp_datetimeoffset_type };
 extern const Dn2CppType dn2cpp_dateonly_type_obj;
-const Dn2CppTypeInfo dn2cpp_dateonly_type = dn2cpp_ti_with_formatspec(
-    dn2cpp_ti_with_typeobject({ "System.DateOnly", nullptr, nullptr, nullptr, &dn2cpp_dateonly_box_tostring, &dn2cpp_dateonly_box_hash, &dn2cpp_dateonly_box_equals, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppDateOnly), 0, (DN2CPP_TF_VALUETYPE | DN2CPP_TF_SEALED), 0, 0, 0, dn2cpp_sequential_valuetype_reflection }, &dn2cpp_dateonly_type_obj),
-    &dn2cpp_dateonly_box_formatspec);
+const Dn2CppTypeInfo dn2cpp_dateonly_type = dn2cpp_ti_with_typeobject({ "System.DateOnly", nullptr, nullptr, nullptr, &dn2cpp_dateonly_box_tostring, &dn2cpp_dateonly_box_hash, &dn2cpp_dateonly_box_equals, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppDateOnly), 0, (DN2CPP_TF_VALUETYPE | DN2CPP_TF_SEALED), 0, 0, DN2CPP_DATE_FORMAT_DATEONLY, dn2cpp_sequential_valuetype_reflection }, &dn2cpp_dateonly_type_obj);
 const Dn2CppType dn2cpp_dateonly_type_obj = { { &dn2cpp_type_type }, &dn2cpp_dateonly_type };
 extern const Dn2CppType dn2cpp_timeonly_type_obj;
-const Dn2CppTypeInfo dn2cpp_timeonly_type = dn2cpp_ti_with_formatspec(
-    dn2cpp_ti_with_typeobject({ "System.TimeOnly", nullptr, nullptr, nullptr, &dn2cpp_timeonly_box_tostring, &dn2cpp_timeonly_box_hash, &dn2cpp_timeonly_box_equals, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppTimeOnly), 0, (DN2CPP_TF_VALUETYPE | DN2CPP_TF_SEALED), 0, 0, 0, dn2cpp_sequential_valuetype_reflection }, &dn2cpp_timeonly_type_obj),
-    &dn2cpp_timeonly_box_formatspec);
+const Dn2CppTypeInfo dn2cpp_timeonly_type = dn2cpp_ti_with_typeobject({ "System.TimeOnly", nullptr, nullptr, nullptr, &dn2cpp_timeonly_box_tostring, &dn2cpp_timeonly_box_hash, &dn2cpp_timeonly_box_equals, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppTimeOnly), 0, (DN2CPP_TF_VALUETYPE | DN2CPP_TF_SEALED), 0, 0, DN2CPP_DATE_FORMAT_TIMEONLY, dn2cpp_sequential_valuetype_reflection }, &dn2cpp_timeonly_type_obj);
 const Dn2CppType dn2cpp_timeonly_type_obj = { { &dn2cpp_type_type }, &dn2cpp_timeonly_type };

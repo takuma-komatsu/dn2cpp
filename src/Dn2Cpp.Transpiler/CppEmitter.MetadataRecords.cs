@@ -11,7 +11,7 @@ internal sealed partial class CppEmitter
         internal string Base = "nullptr", Vtable = "nullptr", Interfaces = "nullptr";
         internal string ToStringFn = "nullptr", HashFn = "nullptr", EqualsFn = "nullptr";
         internal string GenericDef = "nullptr", GenericArgs = "nullptr", EnumUnderlying = "nullptr", ElementType = "nullptr";
-        internal string FinalizeFn = "nullptr", Rgctx = "nullptr", FormatSpec = "nullptr";
+        internal string FinalizeFn = "nullptr", Rgctx = "nullptr";
         internal string? TypeObjectOwner;
         internal string InstanceSize = "0", Flags = "0";
         internal int InterfaceCount, GenericArgCount, ArrayRank, VarianceMask;
@@ -76,7 +76,7 @@ internal sealed partial class CppEmitter
         }
         string[] hot = {
             data.Name is null ? "nullptr" : InternMetadataName(data.Name), data.Base, data.Vtable, data.Interfaces, data.ToStringFn, data.HashFn, data.EqualsFn,
-            data.GenericDef, data.GenericArgs, data.EnumUnderlying, data.ElementType, data.FinalizeFn, data.Rgctx, typeObject, data.FormatSpec,
+            data.GenericDef, data.GenericArgs, data.EnumUnderlying, data.ElementType, data.FinalizeFn, data.Rgctx, typeObject,
             data.InstanceSize, data.InterfaceCount.ToString(), data.Flags, data.GenericArgCount.ToString(), data.ArrayRank.ToString(), data.VarianceMask.ToString(),
             coldHandle,
         };

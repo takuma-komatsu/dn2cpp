@@ -1045,12 +1045,6 @@ static int32_t dn2cpp_decimal_box_equals(Dn2CppObject* a, Dn2CppObject* b)
             && dn2cpp_decimal_cmp(*dn2cpp_boxed<Dn2CppDecimal>(a),
                                   *dn2cpp_boxed<Dn2CppDecimal>(b)) == 0) ? 1 : 0;
 }
-// string.Format("{0:F2}", d) / $"{d:N0}" — the only spec-aware formatter that
-// reads the culture's NumberFormatInfo.
-static Dn2CppString* dn2cpp_decimal_box_formatspec(Dn2CppObject* o, Dn2CppString* spec,
-                                                   const Dn2CppNumberFormatInfo* nfi)
-{ return dn2cpp_decimal_format_c(*dn2cpp_boxed<Dn2CppDecimal>(o), spec, nfi); }
-
 // Decimal's five public fields — real .NET's whole surface for it. (The argument
 // for hand-writing an owned handle's field table is at dn2cpp_primflds_bool in
 // dn2cpp_typeinfo.cpp.) They are `static readonly`, not literals — the CLR has no
@@ -1080,7 +1074,5 @@ DN2CPP_NATIVE_TYPE_REFLECTION_ATTRS(dn2cpp_decimal_type_reflection, DN2CPP_TA_SE
 static_assert(dn2cpp_decimal_type_reflection_rows[0].ilAttrs == DN2CPP_TA_SEQUENTIAL_SERIALIZABLE_VALUETYPE
     && dn2cpp_decimal_type_reflection_rows[0].eventCount == 0
     && dn2cpp_decimal_type_reflection_rows[0].activation == DN2CPP_TA_DECLARED_NONPUBLIC_CCTOR);
-const Dn2CppTypeInfo dn2cpp_decimal_type = dn2cpp_ti_with_formatspec(
-    dn2cpp_ti_with_typeobject({ "System.Decimal", nullptr, nullptr, nullptr, &dn2cpp_decimal_box_tostring, &dn2cpp_decimal_box_hash, &dn2cpp_decimal_box_equals, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppDecimal), 0, (DN2CPP_TF_VALUETYPE | DN2CPP_TF_SEALED), 0, 0, 0, dn2cpp_decimal_type_reflection }, &dn2cpp_decimal_type_obj),
-    &dn2cpp_decimal_box_formatspec);
+const Dn2CppTypeInfo dn2cpp_decimal_type = dn2cpp_ti_with_typeobject({ "System.Decimal", nullptr, nullptr, nullptr, &dn2cpp_decimal_box_tostring, &dn2cpp_decimal_box_hash, &dn2cpp_decimal_box_equals, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppDecimal), 0, (DN2CPP_TF_VALUETYPE | DN2CPP_TF_SEALED), 0, 0, 0, dn2cpp_decimal_type_reflection }, &dn2cpp_decimal_type_obj);
 const Dn2CppType dn2cpp_decimal_type_obj = { { &dn2cpp_type_type }, &dn2cpp_decimal_type };

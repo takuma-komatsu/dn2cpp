@@ -1747,10 +1747,8 @@ static Dn2CppString* dn2cpp_format_hole_value(Dn2CppObject* obj, Dn2CppString* s
         return formatted;
     if (spec == nullptr || spec->length == 0)
         return dn2cpp_object_tostring(obj);
-    const Dn2CppTypeInfo* t = (obj != nullptr) ? obj->type : nullptr;
-    // Date/time value types retain their own formatter and ignore number providers.
-    if (t != nullptr && t->formatspec != nullptr)
-        return t->formatspec(obj, spec, nullptr);
+    if (Dn2CppString* formatted = dn2cpp_try_format_boxed_datetime(obj, spec))
+        return formatted;
     // Other boxed types with an explicit spec fall back to default text.
     return dn2cpp_object_tostring(obj);
 }
