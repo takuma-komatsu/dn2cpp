@@ -861,6 +861,7 @@ internal sealed partial class CppEmitter
         // monotonic across the emission so names are unique and deterministic.
         private readonly Dictionary<string, string> _slotStubs = new(System.StringComparer.Ordinal);
         private int _slotStubSeq;
+        private readonly Dictionary<string, string> _chunkVtables = new(StringComparer.Ordinal);
         private readonly List<string> _ambiguousBindings = new();
         private readonly List<string> _virtualMethodTargets = new();
         // Per-row invoker trap stubs (invmiss_), the reflection-invoker sibling of the
@@ -2249,16 +2250,17 @@ internal sealed partial class CppEmitter
                     _invokerThunks.Clear();
                     _slotStubs.Clear();
                     _invokerMissStubs.Clear();
+                    _chunkVtables.Clear();
                     _chunkConstraintRecipes.Clear();
                     _chunkNestedTypeTables.Clear();
                 }
                 _sb = block;
                 _e.BeginMetadataBlock(_c.UsesNativeReflectionMetadata(cls));
-                RenderVtable(cls);
+                string vtable = RenderVtable(cls);
                 RenderItfTables(cls);
                 RenderFieldTable(cls);
                 RenderMemberTables(cls);
-                RenderTypeInfo(cls);
+                RenderTypeInfo(cls, vtable);
                 _e.EndMetadataBlock(block);
                 _sb = _o.Data;
                 if (block.Length > 0)
@@ -3621,11 +3623,11 @@ internal sealed partial class CppEmitter
 
         // The virtual dispatch table and its diagnostic identities share a block;
         // other translation units refer only to the exported diagnostic rows.
-        private void RenderVtable(ClassInfo cls)
+        private string RenderVtable(ClassInfo cls)
         {
             if (cls.IsValueType || cls.IsEnum || cls.IsInterface || cls.IsDelegate || _e.IsOpaque(cls)
                 || _e.SkipsCanonicalMetadata(cls))
-                return;
+                return "nullptr";
             // A slot with no reached body is a slot nothing dispatches, but it holds a TRAP
             // rather than a null pointer: reaching one means the reachability model was
             // wrong about the slot and has to say which type and method it was wrong about,
@@ -3657,7 +3659,16 @@ internal sealed partial class CppEmitter
             }).ToList();
             if (entries.Count == 0)
                 entries.Add("(const void*)&dn2cpp_vcall_unimplemented");
-            _sb.AppendLine($"[[maybe_unused]] static const void* {cls.CppVtableName}[] = {{ {string.Join(", ", entries)} }};");
+            string initializer = string.Join(", ", entries);
+            // A stripped-target diagnostic keys on the table address; never pool its table.
+            // HotUpdate also retains the original table per type. Other readers index slots.
+            if (!_e.HotUpdateBase && targets.Count == 0)
+            {
+                if (_chunkVtables.TryGetValue(initializer, out string? shared))
+                    return shared;
+                _chunkVtables.Add(initializer, cls.CppVtableName);
+            }
+            _sb.AppendLine($"[[maybe_unused]] static const void* {cls.CppVtableName}[] = {{ {initializer} }};");
             if (targets.Count > 0)
             {
                 string symbol = $"virtualmethods_{cls.CppName}";
@@ -3674,6 +3685,7 @@ internal sealed partial class CppEmitter
                 }
                 _sb.AppendLine("};");
             }
+            return cls.CppVtableName;
         }
 
         // The selected filler remains identifiable without its body or reflection rows.
@@ -5174,7 +5186,7 @@ internal sealed partial class CppEmitter
                     _e._renamedSlotRows.Add((cls, null, i, filler));
         }
 
-        private void RenderTypeInfo(ClassInfo cls)
+        private void RenderTypeInfo(ClassInfo cls, string vt)
         {
             if (cls.IsEnum || _e.SkipsCanonicalMetadata(cls) || _e.SkipsCanonicalInterfaceTypeInfo(cls))
                 return;
@@ -5198,7 +5210,6 @@ internal sealed partial class CppEmitter
             if (!cls.IsValueType && cls.BaseClass is null && cls.ExternalBaseName is { } missingBase
                 && baseExpr == "nullptr" && _c.AllocatedLayoutDependsOn(cls))
                 throw new NotSupportedException($"{cls.FullName}: cannot resolve base type '{missingBase}'; load its assembly with -r");
-            string vt = cls.IsValueType || cls.IsInterface || cls.IsDelegate || _e.IsOpaque(cls) ? "nullptr" : cls.CppVtableName;
             bool hasInterfaces = _itfTables.ContainsKey(cls);
             string itfs = hasInterfaces ? _itfTabSyms[cls] : "nullptr";
             int interfaceCount = hasInterfaces ? _itfRowCounts[cls] : 0;
