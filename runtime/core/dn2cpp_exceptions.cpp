@@ -1387,9 +1387,10 @@ static std::vector<Dn2CppExcFrameEntry>& dn2cpp_exc_fn_index()
             for (int32_t i = 0; i < count; i++)
                 addMethod(table[i]);
         };
-        for (int32_t k = 0; k < dn2cpp_type_registry_info.count; k++)
+        const int32_t handleCount = dn2cpp_type_registry_handle_count();
+        for (int32_t k = 0; k < handleCount; k++)
         {
-            const Dn2CppTypeInfo* ti = dn2cpp_type_registry[k].type;
+            const Dn2CppTypeInfo* ti = dn2cpp_type_registry_handle(k);
             add(ti->reflection().methods, ti->reflection().methodCount);
             add(ti->reflection().ctors, ti->reflection().ctorCount);
             const auto initializer = ti->reflection().initializer;
@@ -1415,8 +1416,8 @@ static std::vector<Dn2CppExcFrameEntry>& dn2cpp_exc_fn_index()
                     const auto typeIndex = (typeRef & extraTag) != 0
                         ? (typeRef & ~extraTag) - image->ownerTypeStart
                         : UINT32_MAX;
-                    const auto* owner = typeIndex < static_cast<uint32_t>(dn2cpp_type_registry_info.count)
-                        ? dn2cpp_type_registry[typeIndex].type : nullptr;
+                    const auto* owner = typeIndex < static_cast<uint32_t>(handleCount)
+                        ? dn2cpp_type_registry_handle(static_cast<int32_t>(typeIndex)) : nullptr;
                     rows.push_back({ reinterpret_cast<uintptr_t>(row.entry), owner,
                         owner == nullptr ? nameAt(typeRef) : nullptr, nameAt(row.methodOffset),
                         (row.typeOffset & collapsedTag) != 0 });

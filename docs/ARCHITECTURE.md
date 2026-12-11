@@ -59,11 +59,12 @@ The type name registry stores byte offsets into the image's name pool, or indice
 into a private table for literal keys.
 In standalone console AOT images (without HotUpdate), named rows resolve
 ordinary types and generic definitions. A constructed type with retained shape
-has a registry row but needs no name string or string-index entry. The runtime
-resolves it using its definition and ordered type arguments, or its element type,
-rank and SZ/MD kind. Reflection, stack and failure displays can assemble a name
-from that shape when needed. The keys used for module/patch binding and generated
-C++ symbols are independent of this representation.
+needs no name string or string-index entry; its handle sits in a pointer-only
+identity index beside the named rows. The runtime resolves it using its
+definition and ordered type arguments, or its element type, rank and SZ/MD
+kind. Reflection, stack and failure displays can assemble a name from that
+shape when needed. The keys used for module/patch binding and generated C++
+symbols are independent of this representation.
 
 For C++ emission, including a hot-update base, `TranspileDriver` requires
 `AssemblyLoadSet.CoreLibPath` after reference resolution and before ILDiet or

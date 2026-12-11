@@ -1975,7 +1975,7 @@ const char* dn2cpp_type_assembly_name(Dn2CppType* a);
 // dn2cpp_type_fullname, which qualifies each generic argument with it.
 const char* dn2cpp_assembly_display_name_utf8(const char* name);
 int32_t dn2cpp_assembly_equals(const char* a, const char* b);
-// Assembly.GetTypes(): the type-registry entries defined in the named assembly
+// Assembly.GetTypes(): the static type handles defined in the named assembly
 // as a Type[] (the AOT-preserved subset, like IL2CPP metadata).
 Dn2CppArrayRef* dn2cpp_assembly_get_types(const char* asmName);
 // RuntimeHelpers.GetUninitializedObject(Type): a zeroed, finalizer-registered
@@ -2128,15 +2128,12 @@ Dn2CppType* dn2cpp_type_get_nested_type(Dn2CppType* t, Dn2CppString* name, int32
 // when a name is searched within an assembly or nested type.
 struct Dn2CppTypeRegEntry
 {
-    // Nonnegative: pool offset. Negative: complemented literal index,
-    // except nameless rows that only participate in structural lookup.
-    static constexpr int32_t nameless = (-2147483647 - 1);
+    // Nonnegative: pool offset. Negative: complemented literal index.
     int32_t nameRef;
     uint32_t fold;
     const Dn2CppTypeInfo* type;
 
-    bool has_name() const { return nameRef != nameless; }
-    const char* plain_name() const; // Only for named rows.
+    const char* plain_name() const;
     int32_t caseFoldRank() const { return static_cast<int32_t>(fold & 0x7fffffffu); }
     bool caseFoldPathWinner() const { return (fold & 0x80000000u) == 0; }
 };
@@ -2156,12 +2153,28 @@ struct Dn2CppTypeRegistryInfo
     const Dn2CppTypeForwarder* forwarders;
     const char* namePool;
     const char* const* literalNames;
+    // Handles no name lookup reaches (constructed generics, structurally named
+    // arrays); identity searches must still find them, or a lookup mints a duplicate.
+    const Dn2CppTypeInfo* const* identityTypes = nullptr;
+    int32_t identityCount = 0;
 };
 extern const Dn2CppTypeRegistryInfo dn2cpp_type_registry_info;
 inline const char* Dn2CppTypeRegEntry::plain_name() const
 {
     return nameRef < 0 ? dn2cpp_type_registry_info.literalNames[~nameRef]
                        : dn2cpp_type_registry_info.namePool + nameRef;
+}
+// Every static type handle: the named rows, then the identity index. Name
+// lookups read only the named rows; identity searches and enumeration walk both.
+inline int32_t dn2cpp_type_registry_handle_count()
+{
+    return dn2cpp_type_registry_info.count + dn2cpp_type_registry_info.identityCount;
+}
+inline const Dn2CppTypeInfo* dn2cpp_type_registry_handle(int32_t index)
+{
+    const int32_t named = dn2cpp_type_registry_info.count;
+    return index < named ? dn2cpp_type_registry[index].type
+                         : dn2cpp_type_registry_info.identityTypes[index - named];
 }
 Dn2CppType* dn2cpp_type_get_by_name(Dn2CppString* name, int32_t throwOnError,
     int32_t ignoreCase = 0, const char* callerAssembly = nullptr);
@@ -4654,8 +4667,9 @@ Dn2CppString* dn2cpp_exception_stacktrace(Dn2CppObject* ex);
 struct Dn2CppStackName
 {
     const void* entry;
-    // Bit 31 selects the native-only pool; subsequent offsets address registry rows
-    // (type names only). Other entries are offsets in the reflection name pool.
+    // Bit 31 selects the native-only pool; subsequent offsets address type handles in
+    // dn2cpp_type_registry_handle order (type names only). Other entries are offsets
+    // in the reflection name pool.
     // Bit 30 of typeOffset marks a distinct name folded into this entry.
     uint32_t typeOffset;
     uint32_t methodOffset;

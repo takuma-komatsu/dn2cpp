@@ -1188,9 +1188,7 @@ static const Dn2CppTypeRegIndex* dn2cpp_type_registry_index()
     idx = g_type_registry_index.load(std::memory_order_acquire);
     if (idx != nullptr)
         return idx; // another thread built it while we waited on the mutex
-    uint32_t named = 0;
-    for (int32_t i = 0; i < dn2cpp_type_registry_info.count; i++)
-        named += dn2cpp_type_registry[i].has_name();
+    const uint32_t named = static_cast<uint32_t>(dn2cpp_type_registry_info.count);
     uint32_t cap = 16;
     while (cap < named * 2u)
         cap <<= 1;
@@ -1201,10 +1199,7 @@ static const Dn2CppTypeRegIndex* dn2cpp_type_registry_index()
         built->slots[i] = -1;
     for (int32_t i = 0; i < dn2cpp_type_registry_info.count; i++)
     {
-        const auto& row = dn2cpp_type_registry[i];
-        if (!row.has_name())
-            continue;
-        const char* rn = row.plain_name();
+        const char* rn = dn2cpp_type_registry[i].plain_name();
         size_t len = std::strlen(rn);
         uint32_t s = dn2cpp_reg_name_hash(rn, len) & built->mask;
         for (;;)
