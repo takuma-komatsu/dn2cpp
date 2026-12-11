@@ -4673,6 +4673,17 @@ internal sealed partial class Compilation
             return false;
         if (to.IsObject)
             return true;
+        if (from.Kind is TypeKind.SZArray or TypeKind.MDArray && to.Kind is TypeKind.SZArray or TypeKind.MDArray)
+        {
+            // T[] converts to a rank-one T[*], but not the reverse.
+            int sourceRank = from.Kind == TypeKind.SZArray ? 1 : from.Rank;
+            int targetRank = to.Kind == TypeKind.SZArray ? 1 : to.Rank;
+            if (sourceRank != targetRank || (from.Kind == TypeKind.MDArray && to.Kind == TypeKind.SZArray))
+                return false;
+            var se = from.Element!;
+            var de = to.Element!;
+            return RefAssignable(se, de) || (ReducedArrayInteger(se) is { } code && code == ReducedArrayInteger(de));
+        }
         // String signatures use a primitive descriptor; its interfaces live on the
         // CoreLib class just like those of other reference types.
         var fc = from.IsString ? FindClassByFullName("System.String") : from.Class;
@@ -4697,6 +4708,25 @@ internal sealed partial class Compilation
                 return true;
         }
         return false;
+    }
+
+    // Mirrors dn2cpp_prim_elem_class: signed/unsigned pairs (including an enum's
+    // underlying type) are interchangeable only as array elements, not as generic arguments.
+    private static PrimitiveTypeCode? ReducedArrayInteger(TypeDesc t)
+    {
+        if (t.IsCanonPlaceholder)
+            return null;
+        var code = t.Kind == TypeKind.Primitive ? t.Primitive
+            : t.Class is { IsEnum: true } e ? e.EnumUnderlying : PrimitiveTypeCode.Void;
+        return code switch
+        {
+            PrimitiveTypeCode.SByte or PrimitiveTypeCode.Byte => PrimitiveTypeCode.SByte,
+            PrimitiveTypeCode.Int16 or PrimitiveTypeCode.UInt16 => PrimitiveTypeCode.Int16,
+            PrimitiveTypeCode.Int32 or PrimitiveTypeCode.UInt32 => PrimitiveTypeCode.Int32,
+            PrimitiveTypeCode.Int64 or PrimitiveTypeCode.UInt64 => PrimitiveTypeCode.Int64,
+            PrimitiveTypeCode.IntPtr or PrimitiveTypeCode.UIntPtr => PrimitiveTypeCode.IntPtr,
+            _ => null,
+        };
     }
 
     /// <summary>Exact type-argument identity, decided by the same mangle the

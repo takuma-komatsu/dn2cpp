@@ -142,8 +142,31 @@ namespace GenericVarianceDispatchSubset
         }
     }
 
+    internal sealed class CatArrays : ICovariant<Cat[]>
+    {
+        public Cat[] Get() => new Cat[1];
+    }
+
     internal static class Program
     {
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static object Hide(object value) => value;
+
+        internal static void RunArrayArgumentVariance()
+        {
+            object cats = Hide(new CatArrays());
+            Console.WriteLine("array argument is: " + (cats is ICovariant<Animal[]>));
+            Console.WriteLine("array argument assignable: " + typeof(ICovariant<Animal[]>).IsAssignableFrom(cats.GetType()));
+            Console.WriteLine("array argument interface: " + (Hide(new List<Box<Cat>[]>()) is IEnumerable<ICovariant<Cat>[]>));
+            // No direct call or exact interface dispatch roots CatArrays.Get.
+            Console.WriteLine("array argument call: " + ((ICovariant<Animal[]>)cats).Get().Length);
+
+            object ints = Hide(new Box<int[]>(new[] { 7 }));
+            Console.WriteLine("array argument unsigned: " + ((ICovariant<uint[]>)ints).Get()[0]);
+            Console.WriteLine("array argument value/rank mismatch: " + (ints is ICovariant<object[]>)
+                + "/" + (cats is ICovariant<Animal[,]>));
+        }
+
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         private static object GetStringObject()
         {
