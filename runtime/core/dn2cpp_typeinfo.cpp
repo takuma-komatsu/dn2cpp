@@ -1746,18 +1746,25 @@ int32_t dn2cpp_type_is_primitive(const Dn2CppTypeInfo* ti)
     return (ti->flags & DN2CPP_TF_PRIMITIVE) != 0 ? 1 : 0;
 }
 
-Dn2CppType* dn2cpp_type_base_type(Dn2CppType* a, const Dn2CppTypeInfo* arrayBase)
+// Enums have an explicit System.Enum base; generic parameters use their constraints.
+static bool dn2cpp_has_implicit_value_base(const Dn2CppTypeInfo* ti)
+{
+    return (ti->flags & (DN2CPP_TF_VALUETYPE | DN2CPP_TF_ENUM | DN2CPP_TF_GENERICPARAM)) == DN2CPP_TF_VALUETYPE;
+}
+
+Dn2CppType* dn2cpp_type_base_type(Dn2CppType* a, const Dn2CppTypeInfo* arrayBase, const Dn2CppTypeInfo* valueBase)
 {
     const Dn2CppTypeInfo* ti = dn2cpp_type_require(a);
     if (const auto* base = dn2cpp_type_reflection_base(ti))
         return dn2cpp_get_type_from_handle(base);
     if ((ti->reflection().activation & DN2CPP_TA_UNRESOLVED_BASE) != 0)
         dn2cpp_throw_platform_not_supported("Reflection: the declared base type is unavailable.");
-    // Chain ended. A reference type's chain stops here instead of pointing at the
-    // object handle, but .NET's base IS System.Object — synthesize it. Object
-    // itself, interfaces, and value types report null/their own base (the latter
-    // already had a non-null `base`, e.g. an enum -> System.Enum, so they don't
-    // reach here).
+    if (dn2cpp_has_implicit_value_base(ti))
+    {
+        if (valueBase == nullptr)
+            dn2cpp_throw_platform_not_supported("Reflection: the CoreLib System.ValueType base type is unavailable.");
+        return dn2cpp_get_type_from_handle(valueBase);
+    }
     if (ti == &dn2cpp_object_type || dn2cpp_signature_kind(ti) != 0)
         return nullptr;
     if ((ti->flags & (DN2CPP_TF_INTERFACE | DN2CPP_TF_VALUETYPE)) != 0)
@@ -1865,7 +1872,7 @@ int32_t dn2cpp_type_is_instance_of_type(Dn2CppType* a, Dn2CppObject* obj)
 
 // Type.IsSubclassOf(c): true when `a` strictly derives from `c` (walk a's base chain,
 // excluding a itself). Class inheritance only — interfaces don't count (matching .NET).
-int32_t dn2cpp_type_is_subclass_of(Dn2CppType* a, Dn2CppType* c)
+int32_t dn2cpp_type_is_subclass_of(Dn2CppType* a, Dn2CppType* c, const Dn2CppTypeInfo* valueBase)
 {
     const Dn2CppTypeInfo* ta = dn2cpp_type_require(a);
     // Unlike the assignability pair, .NET's IsSubclassOf REJECTS a null argument
@@ -1880,6 +1887,8 @@ int32_t dn2cpp_type_is_subclass_of(Dn2CppType* a, Dn2CppType* c)
     dn2cpp_type_ensure_metadata_relations(ta);
     if (dn2cpp_signature_kind(ta) != 0)
         return tc == &dn2cpp_object_type ? 1 : 0;
+    if (dn2cpp_has_implicit_value_base(ta))
+        return tc == valueBase || tc == &dn2cpp_object_type;
     // An array's real .NET base chain is System.Array -> System.Object, but array
     // type-infos carry base=nullptr — mirror dn2cpp_isinst's special cases (the
     // DN2CPP_TF_SYSTEM_ARRAY stamp / shared object handle). Strictness

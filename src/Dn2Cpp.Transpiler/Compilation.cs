@@ -3421,13 +3421,13 @@ internal sealed partial class Compilation
     /// <c>ti_arr_&lt;key&gt;</c> per entry and registers its <c>"Elem[]"</c> name.</summary>
     public Dictionary<string, TypeDesc> ArrayElementTypes { get; } = new(System.StringComparer.Ordinal);
 
-    internal ClassInfo? CoreLibArrayIdentity()
+    internal ClassInfo? CoreLibSystemType(string name)
     {
-        if (TypeIndex().TryGetValue(("System", "Array"), out var candidates))
+        if (TypeIndex().TryGetValue(("System", name), out var candidates))
             foreach (var (module, handle) in candidates)
                 if (module.AssemblyName is "System.Private.CoreLib" or "mscorlib"
-                    && module.ClassMap.TryGetValue(handle, out var array))
-                    return array;
+                    && module.ClassMap.TryGetValue(handle, out var type))
+                    return type;
         return null;
     }
 

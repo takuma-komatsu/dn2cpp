@@ -6,6 +6,16 @@ namespace Dn2Cpp;
 
 internal sealed partial class MethodCompiler
 {
+    // A runtime Type can need these bases even if the caller never names them.
+    private string ReflectionBaseTypeInfo(string name)
+    {
+        if (Comp.CoreLibSystemType(name) is not { } cls)
+            return "nullptr";
+        var type = TypeDesc.MakeClass(cls);
+        Comp.NoteTypeIdentityClosure(type, keepSeed: false);
+        return TypeInfoExpr(type) ?? throw UnresolvedRuntimeType("reflection base type", type);
+    }
+
     private static string AssemblyNameOf(StackEntry value) =>
         $"dn2cpp_asm_name({Cast(value, "Dn2CppObject*")})";
 
@@ -1772,17 +1782,10 @@ internal sealed partial class MethodCompiler
             }
             case ("System.Type", "get_BaseType"):
             {
-                // A Type receiver may be an array even if its caller never names System.Array.
-                string arrayBase = "nullptr";
-                if (Comp.CoreLibArrayIdentity() is { } array)
-                {
-                    var type = TypeDesc.MakeClass(array);
-                    Comp.NoteTypeIdentityClosure(type, keepSeed: false);
-                    arrayBase = TypeInfoExpr(type)
-                        ?? throw UnresolvedRuntimeType("array base type", type);
-                }
+                string arrayBase = ReflectionBaseTypeInfo("Array");
+                string valueBase = ReflectionBaseTypeInfo("ValueType");
                 var a = Pop();
-                Push(StackKind.Ref, "Dn2CppType*", $"dn2cpp_type_base_type({Cast(a, "Dn2CppType*")}, {arrayBase})");
+                Push(StackKind.Ref, "Dn2CppType*", $"dn2cpp_type_base_type({Cast(a, "Dn2CppType*")}, {arrayBase}, {valueBase})");
                 return true;
             }
             // Type.GetElementType/GetArrayRank: read the per-element array
@@ -1825,7 +1828,8 @@ internal sealed partial class MethodCompiler
             {
                 var c = Pop();
                 var a = Pop();
-                Push(StackKind.I4, "int32_t", $"dn2cpp_type_is_subclass_of({Cast(a, "Dn2CppType*")}, {Cast(c, "Dn2CppType*")})");
+                string valueBase = ReflectionBaseTypeInfo("ValueType");
+                Push(StackKind.I4, "int32_t", $"dn2cpp_type_is_subclass_of({Cast(a, "Dn2CppType*")}, {Cast(c, "Dn2CppType*")}, {valueBase})");
                 return true;
             }
             case ("System.Type", "IsInstanceOfType") when sig.ParameterTypes.Length == 1:
