@@ -30,7 +30,7 @@ internal sealed partial class CppEmitter
 
     private readonly Dictionary<(string GenericDef, bool Native, string Values), string> _sharedGenericTypeRows = new();
 
-    private void EmitTypeInfo(StringBuilder sb, string symbol, TypeMetadata data)
+    private void EmitTypeInfo(StringBuilder sb, string symbol, TypeMetadata data, bool writable = false)
     {
         if (data.Flags.Contains("DN2CPP_TF_GENERICDEF", StringComparison.Ordinal)
             && _strippedGenericMetadata.Contains(data.DefinitionKey ?? data.Name!))
@@ -66,7 +66,8 @@ internal sealed partial class CppEmitter
             data.InstanceSize, data.InterfaceCount.ToString(), data.Flags, data.GenericArgCount.ToString(), data.ArrayRank.ToString(), data.VarianceMask.ToString(),
             coldHandle,
         };
-        sb.AppendLine($"const Dn2CppTypeInfo {symbol} = {{ {string.Join(", ", hot)} }};");
+        string qualifier = writable ? "" : "const ";
+        sb.AppendLine($"{qualifier}Dn2CppTypeInfo {symbol} = {{ {string.Join(", ", hot)} }};");
     }
 
     private string EmitTypeReflectionRow(StringBuilder sb, string symbol, TypeMetadata data, MetadataValue[] cold)

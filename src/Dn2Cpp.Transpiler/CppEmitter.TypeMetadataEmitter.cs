@@ -1170,15 +1170,11 @@ internal sealed partial class CppEmitter
         /// (not a shared runtime handle like Decimal/Task/an exception) yet which nothing
         /// emits. Enums are excluded (emitted by their own loop).
         ///
-        /// <para>An interface whose definition the emit closure deferred joins here as a
-        /// whole, as the closure would have joined it: with its base interfaces and with
-        /// every instantiation of its definition the closure deferred. Each states its base
-        /// interfaces and every emitted implementer gets a relation row, so a cast or
-        /// variance check through its handle answers as if the definition had been used
-        /// before the closure. A deferred instantiation's arguments already carry their
-        /// base chains and rows: <see cref="CppEmitter.Emit"/> emits them as it emits an
-        /// emitted instantiation's.</para></summary>
-        private List<ClassInfo> ReferencedIntrinsicTypeInfos()
+        /// <para>An ordinary type first named by a reflection row joins with its base and
+        /// interfaces, but not a managed layout or callable members. If the emit closure
+        /// deferred implementers' interface instantiations, bring those in as well so
+        /// variance tests through their handles see the same relations.</para></summary>
+        private List<ClassInfo> ReferencedIntrinsicTypeInfos(bool includeSignatureRelations = false)
         {
             var topo = _e.TopoOrder().ToHashSet();
             bool Eligible(ClassInfo c) => !c.IsEnum
@@ -1198,15 +1194,25 @@ internal sealed partial class CppEmitter
             for (int i = 0; i < pending.Count; i++)
             {
                 var cls = pending[i];
+                // A late ordinary handle has no layout, but its ancestry is observable.
+                // Only the shape is needed; collecting members here would expand retention.
+                if (includeSignatureRelations && cls.IntrinsicCppName is null)
+                {
+                    _c.EnsureShape(cls);
+                    if (!cls.IsValueType && cls.BaseClass is { } parent)
+                        Join(parent);
+                    foreach (var inherited in cls.Interfaces)
+                        Join(inherited);
+                }
                 foreach (var arg in cls.Context.TypeArgs)
                 {
                     if (arg is { Kind: TypeKind.Class, Class: { } nested })
                         Join(nested);
                 }
-                if (_e.DeferredInstantiations(cls) is not { Count: > 0 } deferred)
-                    continue;
-                foreach (var inherited in cls.Interfaces)
-                    Join(inherited);
+                var deferred = _e.DeferredInstantiations(cls);
+                if (deferred.Count != 0)
+                    foreach (var inherited in cls.Interfaces)
+                        Join(inherited);
                 foreach (var instantiation in deferred)
                     if (!Compilation.ContainsCanonPlaceholder(instantiation))
                         Join(instantiation);
@@ -1214,12 +1220,12 @@ internal sealed partial class CppEmitter
             return result.OrderBy(c => c.CppName, System.StringComparer.Ordinal).ToList();
         }
 
-        // The array interner keys on the element handle. A missing signature
-        // leaf must never publish another type under System.Object's handle.
-        private bool TryNoteArrayElementIdentity(TypeDesc type)
+        // A constructed identity is valid only if every argument or element can
+        // name its own handle. Never intern a missing leaf under System.Object.
+        private bool TryNoteSignatureIdentity(TypeDesc type)
         {
             if (type.Kind is TypeKind.SZArray or TypeKind.MDArray)
-                return TryNoteArrayElementIdentity(type.Element!);
+                return TryNoteSignatureIdentity(type.Element!);
             if (type.Kind == TypeKind.External && _c.ResolveExternalClass(type) is { } resolved)
                 type = TypeDesc.MakeClass(resolved);
             type = _e.ReflectionIdentityType(type);
@@ -1228,7 +1234,7 @@ internal sealed partial class CppEmitter
             if (CoreIntrinsics.RuntimeTypeInfoSymbol(cls) is null
                 && MethodCompiler.TypeInfoExprOf(type) != "&" + cls.CppTypeInfoName)
                 return false;
-            if (!cls.Context.TypeArgs.All(TryNoteArrayElementIdentity))
+            if (!cls.Context.TypeArgs.All(TryNoteSignatureIdentity))
                 return false;
             _e.NoteQueryIdentity(type);
             return true;
@@ -1284,6 +1290,15 @@ internal sealed partial class CppEmitter
                 _e.NoteQueryIdentity(t);
                 return;
             }
+            if (t is { Kind: TypeKind.Class, Class: { Context.TypeArgs.Length: > 0 } closed }
+                && !_e._emit.Contains(closed) && !Compilation.ContainsGenericVar(closed)
+                && !Compilation.ContainsCanonPlaceholder(closed))
+            {
+                if (_pendingClosedSignatureIdentities is { } pending)
+                    pending.Add(t);
+                else
+                    TryNoteSignatureIdentity(t);
+            }
             if (t is { Kind: TypeKind.Class, Class: { IsEnum: true } en })
             {
                 if (!Compilation.ContainsCanonPlaceholder(t))
@@ -1293,7 +1308,7 @@ internal sealed partial class CppEmitter
             if (t is { Kind: TypeKind.MDArray, Element: { } mdElement }
                 && !HasSignatureShape(t) && !Compilation.ContainsGenericVar(t))
             {
-                if (TryNoteArrayElementIdentity(mdElement))
+                if (TryNoteSignatureIdentity(mdElement))
                     _c.NoteMdArrayType(t);
                 return;
             }
@@ -1303,7 +1318,7 @@ internal sealed partial class CppEmitter
                 _e.NoteTemplateCanonicalInterface(itf);
             if (t is not { Kind: TypeKind.SZArray, Element: { Kind: TypeKind.Primitive or TypeKind.Class or TypeKind.External or TypeKind.SZArray or TypeKind.MDArray } el })
                 return;
-            if (TryNoteArrayElementIdentity(el))
+            if (TryNoteSignatureIdentity(el))
                 _c.NoteArrayElementType(el);
             NoteReflectedType(el, definitionSignature);
         }
@@ -1454,7 +1469,7 @@ internal sealed partial class CppEmitter
         /// <see cref="EmitReferencedIntrinsicTypeInfos"/> defines until the set stops
         /// growing: an interface that joins there late brings instantiations nothing else
         /// names, so their argument vectors are the first to name those arguments.</summary>
-        private void NoteReferencedIntrinsicArguments()
+        private void NoteReferencedIntrinsicArguments(bool includeSignatureRelations = false)
         {
             while (true)
             {
@@ -1462,11 +1477,33 @@ internal sealed partial class CppEmitter
                     if (_e.GenericDefInfo(cls) is not null)
                         foreach (var a in cls.Context.TypeArgs)
                             NoteReflectedType(a);
-                var joined = ReferencedIntrinsicTypeInfos();
+                var joined = ReferencedIntrinsicTypeInfos(includeSignatureRelations);
                 if (joined.SequenceEqual(_e._referencedIntrinsicTis))
                     return;
                 _e._referencedIntrinsicTis = joined;
             }
+        }
+
+        private HashSet<TypeDesc>? _pendingClosedSignatureIdentities = new();
+        private readonly HashSet<ClassInfo> _signatureOnlyTypeInfos = new();
+
+        private void CompleteSignatureTypeInfos()
+        {
+            // Classify newly admitted handles by how they entered the emit set, not by
+            // the absence of helper rows. Existing handles can be bases of runtime-owned
+            // types that continue an ordinary GetFields/GetMethods walk through them.
+            var existing = _e._referencedIntrinsicTis.ToHashSet();
+            var pending = _pendingClosedSignatureIdentities!;
+            _pendingClosedSignatureIdentities = null;
+            foreach (var signature in pending)
+                TryNoteSignatureIdentity(signature);
+            _e._referencedIntrinsicTis = ReferencedIntrinsicTypeInfos(includeSignatureRelations: true);
+            NoteReferencedIntrinsicArguments(includeSignatureRelations: true);
+            if (_c.PlantUnmappedArrayGenericItfRows().Count > 0)
+                _e._referencedIntrinsicTis = ReferencedIntrinsicTypeInfos(includeSignatureRelations: true);
+            foreach (var type in _e._referencedIntrinsicTis)
+                if (!existing.Contains(type))
+                    _signatureOnlyTypeInfos.Add(type);
         }
 
         /// <summary>The pooled <c>genargpool_</c> symbol for <paramref name="cls"/>'s closed
@@ -1529,8 +1566,8 @@ internal sealed partial class CppEmitter
         }
 
         /// <summary>The minimal type-infos of the classes <see cref="ReferencedIntrinsicTypeInfos"/>
-        /// forward-declared: name, base chain (a reference type chains to System.Object; a
-        /// value type or interface roots at null), runtime-struct size where one exists, and
+        /// forward-declared: name, base chain (null for a value type or interface),
+        /// runtime-struct size where one exists, and
         /// the flag bits <c>dn2cpp_isinst</c>/
         /// <c>dn2cpp_type_is_*</c> read. Relation-only interface rows may be present; calls
         /// are intrinsic-dispatched without vtables or member/interface dispatch tables.
@@ -1624,25 +1661,24 @@ internal sealed partial class CppEmitter
                     (_, interfaces, interfaceCount) = GenericDefRelations(c.CppName,
                         ancestry.Base, ancestry.Interfaces, c.IsValueType, c.IsInterface);
                 }
-                // An interface of a deferred definition states its base interfaces as
-                // RenderItfTables states an emitted one's; ReferencedIntrinsicTypeInfos
-                // made them join with it.
-                if (_e.DeferredInstantiations(c).Count > 0)
+                bool managedShape = c.IntrinsicCppName is null;
+                if (managedShape)
                 {
-                    var relations = c.Interfaces.Distinct().Where(_e.RelationRowDefined)
+                    var relations = ClrInterfaceClosure(c).Where(_e.RelationRowDefined)
                         .Select(i => $"{{ {_e.TypeInfoRef(i, "interface relation-only table row")}, nullptr }}")
                         .ToList();
                     if (relations.Count > 0)
                     {
-                        interfaces = $"itfrel_{c.CppName}";
-                        interfaceCount = relations.Count;
-                        _sb.AppendLine($"static const Dn2CppInterfaceEntry {interfaces}[] = {{ {string.Join(", ", relations)} }};");
+                        interfaceCount = _itfRowCounts[c] = relations.Count;
+                        InternItfEntryTable(c, string.Join(", ", relations));
+                        interfaces = _itfTabSyms[c];
                     }
                 }
                 string baseExpr = c.IsValueType || c.IsInterface ? "nullptr"
-                    : isTask
-                        ? "&dn2cpp_task_type"
-                        : "&dn2cpp_object_type";
+                    : isTask ? "&dn2cpp_task_type"
+                    : !managedShape || Compilation.HasRuntimeObjectBase(c) ? "&dn2cpp_object_type"
+                    : c.BaseClass is { } parent ? _e.TypeInfoRef(parent, "reflection-only base")
+                    : ExternalBaseIdentity(c) ?? "nullptr";
                 string size = c.IntrinsicCppName is "Dn2CppThreadLocal*" or "Dn2CppBlockingCollection*" or "Dn2CppTaskFactory*" or "Dn2CppSearchValues*"
                     ? $"(int32_t)sizeof({c.IntrinsicCppName.Substring(0, c.IntrinsicCppName.Length - 1)})"
                     : c.IntrinsicCppName == "Dn2CppTask*"
@@ -1666,8 +1702,13 @@ internal sealed partial class CppEmitter
                     flagBits.Add("DN2CPP_TF_SEALED");
                 if (c.IsByRefLike)
                     flagBits.Add("DN2CPP_TF_BYREFLIKE");
-                if (c.FullName == "System.TypedReference" && !_c.KeepsReflectionMetadata(c))
+                bool permanentAllocationRefusal = CoreIntrinsics.IsGen2GcCallbackType(c);
+                bool identityOnly = managedShape && rows.Count == 0 && !permanentAllocationRefusal
+                    && _signatureOnlyTypeInfos.Contains(c);
+                if (identityOnly || c.FullName == "System.TypedReference" && !_c.KeepsReflectionMetadata(c))
                     flagBits.Add("DN2CPP_TF_METADATA_STRIPPED");
+                if (identityOnly && c.IsDelegate)
+                    flagBits.Add("DN2CPP_TF_DELEGATE");
                 if (IsNestedType(c))
                     flagBits.Add("DN2CPP_TF_NESTED");
                 string flags = flagBits.Count == 0 ? "0" : string.Join(" | ", flagBits);
@@ -1750,6 +1791,15 @@ internal sealed partial class CppEmitter
                         ? _e.ClosedNestedTypeDisplay(c)
                         : Compilation.ReflectionTypeName(c);
                 var (attrs, token) = TypeIlMeta(c);
+                int activation = DeclaredCctorBits(c);
+                if (identityOnly)
+                {
+                    activation |= Unallocated | DefinitionUnretainedCctor(c.Module, c.Handle);
+                    if (DeclaresConstructor(c, DeclarationBits(c.Module, c.Handle)))
+                        activation |= CtorRowsTrimmed;
+                    if (HasUnresolvedBaseOnChain(c))
+                        activation |= UnresolvedBase;
+                }
                 var metadata = new TypeMetadata {
                     Native = _c.UsesNativeReflectionMetadata(c),
                     Name = _e.UseStructuralTypeNames && genericCount > 0 ? null : displayName,
@@ -1762,10 +1812,10 @@ internal sealed partial class CppEmitter
                     Props = helperProperties?.Expr ?? "nullptr", PropCount = helperProperties?.Count ?? 0,
                     IlAttrs = unchecked((uint)attrs), MetadataToken = token,
                     AssemblyName = string.IsNullOrEmpty(c.Module.AssemblyName) ? null : c.Module.AssemblyName,
-                    Activation = (CoreIntrinsics.IsGen2GcCallbackType(c) ? AllocationUnsupported
+                    Activation = activation | (permanentAllocationRefusal ? AllocationUnsupported
                         : c.IntrinsicCppName is "Dn2CppThreadLocal*" or "Dn2CppBlockingCollection*"
                             ? (hasListedPublicDefault ? 0 : OmittedPublicDefaultCtor)
-                        : isTask ? (hasListedNonPublicDefault ? 0 : OmittedNonPublicDefaultCtor) : 0) | DeclaredCctorBits(c),
+                        : isTask ? (hasListedNonPublicDefault ? 0 : OmittedNonPublicDefaultCtor) : 0),
                 };
                 if (c.IntrinsicCppName == "Dn2CppYieldAwaiter")
                 {
@@ -1773,7 +1823,7 @@ internal sealed partial class CppEmitter
                     metadata.HashFn = "&dn2cpp_empty_valuetype_hash";
                     metadata.EqualsFn = "&dn2cpp_empty_valuetype_equals";
                 }
-                _e.EmitTypeInfo(_sb, c.CppTypeInfoName, metadata);
+                _e.EmitTypeInfo(_sb, c.CppTypeInfoName, metadata, writable: _e._signatureTemplateTargets.Contains(c));
             }
         }
 
@@ -1808,6 +1858,21 @@ internal sealed partial class CppEmitter
             // rather than appending to it.
             if (_c.PlantUnmappedArrayGenericItfRows().Count > 0)
                 _e._referencedIntrinsicTis = ReferencedIntrinsicTypeInfos();
+            CompleteSignatureTypeInfos();
+
+            // A signature-only handle may be pointed to by other static handles (array
+            // elements, generic arguments and base classes). When runtime synthesis already
+            // supports its family, initialize the template clone at that same address.
+            if (_c.EligibleRuntimeTemplateLevels.Count != 0)
+                foreach (var c in _e._referencedIntrinsicTis)
+                    if (c.IntrinsicCppName is null && c.Context.TypeArgs.Length > 0
+                        && !Compilation.ContainsCanonPlaceholder(c) && !Compilation.ContainsGenericVar(c))
+                        foreach (var level in _c.EligibleRuntimeTemplateLevels)
+                            if (level.Module == c.Module && level.Handle == c.Handle)
+                            {
+                                _e._signatureTemplateTargets.Add(c);
+                                break;
+                            }
 
             // Open definitions share one emitted handle per CLR name. Collect all
             // physical owners before selecting its format, including later chunks.
@@ -1875,7 +1940,8 @@ internal sealed partial class CppEmitter
             // here; defined by EmitReferencedIntrinsicTypeInfos, once the gendef handles exist.)
             foreach (var c in _e._referencedIntrinsicTis)
             {
-                _o.Header.AppendLine($"extern const Dn2CppTypeInfo {c.CppTypeInfoName};");
+                string qualifier = _e._signatureTemplateTargets.Contains(c) ? "" : "const ";
+                _o.Header.AppendLine($"extern {qualifier}Dn2CppTypeInfo {c.CppTypeInfoName};");
                 NoteDefinedTypeInfo(c.CppTypeInfoName);
             }
             _o.Header.AppendLine();

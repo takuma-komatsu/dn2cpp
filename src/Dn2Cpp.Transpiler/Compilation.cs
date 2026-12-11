@@ -976,7 +976,7 @@ internal sealed partial class Compilation
 
     /// <summary><paramref name="cls"/> with its shape tier final: a specialization
     /// learns its base, and so whether it is a value type, only with its shape.</summary>
-    private ClassInfo EnsureShape(ClassInfo cls)
+    internal ClassInfo EnsureShape(ClassInfo cls)
     {
         if (!cls.ShapeReady)
             CompleteShape(cls);

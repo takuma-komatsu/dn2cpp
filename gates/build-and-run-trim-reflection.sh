@@ -14,12 +14,13 @@
 # warns when metadata or unreached method rows can strip; a root keeps rows, not bodies.
 # A rooted interface that only a runtime name reaches keeps its implementers' rows.
 # An array of an interface only a reflected property type names keeps its relations,
-# a class argument's base chain included.
+# a class argument's base chain included, even when code uses another instantiation.
+# A closed generic only a rooted field names has its exact type and arguments.
 # A constant Type.GetType or Assembly.GetType name emits its type without bodies.
 source "$(dirname "$0")/_common.sh"
 source "$(dirname "$0")/_ildiet.sh"
 # Delegate name lookup refuses stripped receiver metadata even for a soft bind failure.
-DN2CPP_GATE_EXTRA_INPUTS="${DN2CPP_GATE_EXTRA_INPUTS:-} samples/dotnet/TrimReflect/StrippedMembersOnly.csproj samples/dotnet/TrimReflect/StrippedMembersOnlyProgram.cs samples/dotnet/TrimReflect/RecognizedLookupOnly.csproj samples/dotnet/TrimReflect/RecognizedLookupOnlyProgram.cs"
+DN2CPP_GATE_EXTRA_INPUTS="${DN2CPP_GATE_EXTRA_INPUTS:-} samples/dotnet/TrimReflect/StrippedMembersOnly.csproj samples/dotnet/TrimReflect/StrippedMembersOnlyProgram.cs samples/dotnet/TrimReflect/keep-signature-template.xml samples/dotnet/TrimReflect/RecognizedLookupOnly.csproj samples/dotnet/TrimReflect/RecognizedLookupOnlyProgram.cs"
 DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|delegate-method-prefix:${DN2CPP_BEFORE_DELEGATE_METHOD:-}|member-enum-prefix:${DN2CPP_BEFORE_MEMBER_ENUM:-}|object-virtual-prefix:${DN2CPP_BEFORE_OBJECT_VIRTUAL:-}|unrecorded-receiver-prefix:${DN2CPP_BEFORE_UNRECORDED_RECEIVER:-}|reflected-unrecorded-receiver-prefix:${DN2CPP_BEFORE_REFLECTED_UNRECORDED_RECEIVER:-}|runtime-template-prefix-argv:before-runtime-template-members|property-accessors-prefix-argv:before-property-accessors"
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|delegate-name-bindings-prefix-argv:before-delegate-name-bindings|isolated-stripped-members:plain,trimmed,rooted|recognized-lookup-owners:plain,trimmed,rooted|recognized-lookup-prefix:${DN2CPP_BEFORE_RECOGNIZED_LOOKUP:-}|unknown-method-prefix:${DN2CPP_BEFORE_UNKNOWN_METHOD_LOOKUP:-}"
 
@@ -389,16 +390,19 @@ strip_app="samples/dotnet/TrimReflect/bin/$CONFIG/$TFM/StrippedMembersOnly.dll"
 strip_clr="$OUT/check-strip_clr-16.stdout"
 gate_capture_ok "${strip_clr%.stdout}" run_bounded dotnet "$strip_app"
 strip_modes=rooted
-[ "$DN2CPP_TRIM_REFLECTION_FULL" != 1 ] || strip_modes="plain trimmed rooted"
+[ "$DN2CPP_TRIM_REFLECTION_FULL" != 1 ] || strip_modes="plain trimmed rooted conservative"
 for mode in $strip_modes; do
     OUT="artifacts/trimreflect-stripped-members-$mode"
     # The preset's explicit switch wins even when the level is specified after it.
     case "$mode" in
+        conservative) strip_flags=(--reflection-trim-level conservative) ;;
         plain) strip_flags=(--reflection-trim-level conservative --reflection-trim-level none --stripping-level high) ;;
         trimmed) strip_flags=(--reflection-metadata "$LIBNAME.LibWidget=native") ;;
         rooted) strip_flags=(--reflection-trim-level none --reflection-trim-level aggressive --stripping-level medium --reflection-root "$LIBNAME.LibWidget" --reflection-root "$LIBNAME.LibBox" --reflection-root "$LIBNAME.ILibKind") ;;
     esac
-    invoke_cli "$strip_app" --no-ildiet -r "$CORELIB" -r "$LIBDLL" ${strip_flags[@]+"${strip_flags[@]}"} -o "$OUT"
+    invoke_cli "$strip_app" --no-ildiet -r "$CORELIB" -r "$LIBDLL" \
+        --reflection-root "$LIBNAME.LibFeedHolder" --link-xml "samples/dotnet/$PROJECT/keep-signature-template.xml" \
+        ${strip_flags[@]+"${strip_flags[@]}"} -o "$OUT"
     if [ "$mode" = rooted ]; then
         # The console frontend's default High also trims; both explicit roots
         # must keep their tables without disabling trimming for other owners.
@@ -427,6 +431,10 @@ for mode in $strip_modes; do
         gate_output witness "$strip_native" "$line" --count 1 --policy crlf \
             || { echo "FAIL: isolated member metadata witness: $mode/$line" >&2; exit 1; }
     done
+    gate_output witness "$strip_native" --count 1 --policy crlf \
+        'used interface array -> 1/True/True/True' 'reflected closed field -> ILibFeed`1/Delegate/True' \
+        'field and runtime template -> String/True/True/True'
+    [ "$mode" != conservative ] || continue
     if [ "$mode" = plain ]; then
         gate_output compare "$strip_native" "$strip_clr"
         continue
