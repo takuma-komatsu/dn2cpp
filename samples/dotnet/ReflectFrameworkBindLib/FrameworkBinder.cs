@@ -16,6 +16,12 @@ public static class FrameworkBinder
         ((Action)Delegate.CreateDelegate(typeof(Action), target, method))();
 }
 
+public struct ArrayElement
+{
+    public int Number;
+    public ArrayElement() => Number = 42;
+}
+
 public class LibraryProvider : TypeDescriptionProvider
 {
     public string Registered = "unregistered";

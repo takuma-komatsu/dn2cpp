@@ -4987,6 +4987,7 @@ internal sealed partial class Compilation
     /// <summary>How much of <see cref="Classes"/>, which only grows,
     /// <see cref="ReachRuntimeArrayInitializeCtors"/> has visited.</summary>
     private int _runtimeArrayInitializeCursor;
+    private readonly List<(ClassInfo Owner, MethodDefinitionHandle Ctor)> _pendingArrayInitializeCtors = new();
 
     /// <summary>Arms <see cref="ReachRuntimeArrayInitializeCtors"/> from the lowering: an
     /// Array.Initialize receiver that states no element type can hold any value type at run
@@ -5001,14 +5002,13 @@ internal sealed partial class Compilation
 
     /// <summary>Once <see cref="NoteRuntimeArrayInitialize"/> armed it, keeps the constructor
     /// table of every value type that declares a parameterless constructor with a body, whose
-    /// row <c>dn2cpp_array_initialize</c> invokes, and reaches that constructor in a user
-    /// module. No framework value type a program can name declares one. Driven by discovery's
-    /// last fixpoint and again each round, like <see cref="ApplyPendingReflectionSelections"/>:
-    /// a compiled body can mint a closed generic value type.</summary>
-    public void ReachRuntimeArrayInitializeCtors()
+    /// row <c>dn2cpp_array_initialize</c> invokes. User value layouts retain their bodies
+    /// eagerly. Framework-named libraries can supply elements too; consult the runtime
+    /// array candidates rather than rooting every internal struct loaded from CoreLib.</summary>
+    public bool ReachRuntimeArrayInitializeCtors()
     {
         if (!_runtimeArrayInitialize)
-            return;
+            return false;
         bool reached = false;
         while (_runtimeArrayInitializeCursor < Classes.Count)
         {
@@ -5027,20 +5027,39 @@ internal sealed partial class Compilation
             if (ctor.IsNil || cls.Module.Reader.GetMethodDefinition(ctor).RelativeVirtualAddress == 0)
                 continue;
             _reflectionConstructedOwners.Add(cls);
-            if (!IsUserModule(cls.Module))
-                continue;
-            EnsureCompleted(cls);
-            foreach (var m in cls.Methods)
+            if (IsUserModule(cls.Module))
+                reached |= ReachArrayInitializeCtor(cls, ctor);
+            else
+                _pendingArrayInitializeCtors.Add((cls, ctor));
+        }
+        if (_pendingArrayInitializeCtors.Count != 0)
+        {
+            CollectConservativeArraySearchTypes();
+            for (int i = _pendingArrayInitializeCtors.Count - 1; i >= 0; i--)
             {
-                if (m.Handle != ctor || Reachable.Contains(m) || _backend?.ShouldSkipMethodBody(cls, m) == true)
+                var (cls, ctor) = _pendingArrayInitializeCtors[i];
+                if (!_arraySearchCandidateClasses.Contains(cls))
                     continue;
-                // The row runs the initializer the constructor triggers.
-                ReachEntered(m);
-                reached = true;
+                _pendingArrayInitializeCtors.RemoveAt(i);
+                reached |= ReachArrayInitializeCtor(cls, ctor);
             }
         }
         if (reached)
             DrainReachability();
+        return reached;
+    }
+
+    private bool ReachArrayInitializeCtor(ClassInfo cls, MethodDefinitionHandle ctor)
+    {
+        EnsureCompleted(cls);
+        foreach (var m in cls.Methods)
+            if (m.Handle == ctor && !Reachable.Contains(m) && _backend?.ShouldSkipMethodBody(cls, m) != true)
+            {
+                // The row runs the initializer the constructor triggers.
+                ReachEntered(m);
+                return true;
+            }
+        return false;
     }
 
     private TypeNameSnapshot? _preservationTypeNames;

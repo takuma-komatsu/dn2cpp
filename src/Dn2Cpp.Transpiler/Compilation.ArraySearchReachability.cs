@@ -17,8 +17,8 @@ internal sealed partial class Compilation
     private bool _runtimeHandleBoxUsed;
     private bool _unknownArraySearchReceiver;
     private readonly HashSet<TypeDesc> _finiteArraySearchElements = new();
-    internal bool NeedsConservativeArraySearchClosure =>
-        _unknownArraySearchReceiver || _runtimeHandleBoxUsed;
+    internal bool NeedsRuntimeArrayLayoutClosure =>
+        _unknownArraySearchReceiver || _runtimeHandleBoxUsed || (_runtimeArrayInitialize && _arraySearchRuntimeFactoryUsed);
 
     // A search without a call site (a replayed body) has no receiver to constrain.
     private void NoteNonGenericArraySearch(MethodInfo? method, int offset)
@@ -98,7 +98,7 @@ internal sealed partial class Compilation
 
     internal void AddConservativeArraySearchLayouts(IEnumerable<ClassInfo> layouts)
     {
-        if (!NeedsConservativeArraySearchClosure
+        if (!NeedsRuntimeArrayLayoutClosure
             || (!_arraySearchRuntimeFactoryUsed && !_runtimeHandleBoxUsed))
             return;
         // Runtime factories can select emitted metadata, not every held definition.

@@ -25,7 +25,7 @@ using ReflectReturnLib;
 // too when a descriptor (keep-library-override.xml) keeps it, and when a conditional
 // (required="false") rule keeps the override of a library receiver that only a body
 // the row's dispatcher reaches allocates.
-// Last, a function pointer type over a type of this assembly differs from one over
+// A function pointer type over a type of this assembly differs from one over
 // ReflectReturnLib's same-named type: Invoke refuses a Pointer box of either for a
 // parameter of the other, as .NET does.
 namespace ReflectFrameworkBind;
@@ -199,6 +199,8 @@ static class Program
         }
     }
 
+    private static void Initialize(Array values) => values.Initialize();
+
     private static void Main()
     {
         // Pin both cultures first: gate output must not depend on the host locale (see AGENTS.md).
@@ -310,5 +312,9 @@ static class Program
         if (Environment.GetEnvironmentVariable("DN2CPP_BEFORE_FUNCTION_POINTER_IDENTITY") == "1")
             return;
         FunctionPointerIdentity.Run();
+
+        var elements = new ArrayElement[2];
+        Initialize(elements);
+        Console.WriteLine("framework array element initialized: " + elements[1].Number);
     }
 }
