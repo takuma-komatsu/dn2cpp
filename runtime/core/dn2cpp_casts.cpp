@@ -1087,6 +1087,10 @@ static int32_t dn2cpp_array_elem_assignable(const Dn2CppTypeInfo* se, const Dn2C
         return 0;
     if (de == &dn2cpp_object_type)
         return 1; // every reference element is assignable to object
+    // An array is a reference argument: its shape and element compatibility are
+    // the same inside a variant interface as in a standalone array cast.
+    if ((se->flags & DN2CPP_TF_ARRAY) != 0 && (de->flags & DN2CPP_TF_ARRAY) != 0)
+        return dn2cpp_typeinfo_assignable(se, de);
     for (const Dn2CppTypeInfo* t = se; t != nullptr; t = t->base)
         if (t == de || dn2cpp_rows_carry(t, de))
             return 1;
@@ -1298,15 +1302,9 @@ static int32_t dn2cpp_isinst_walk(const Dn2CppTypeInfo* st, const Dn2CppTypeInfo
         // an object[], whose ldelem.ref reads raw payload bytes as managed pointers.
         if (st == &dn2cpp_array_n_type || ti == &dn2cpp_array_n_type)
             return st == ti;
-        const Dn2CppTypeInfo* se = st->elementType;
-        const Dn2CppTypeInfo* de = ti->elementType;
-        // Array recursion stays outside interface variance, whose reachable bodies
-        // follow the transpiler's narrower element-assignability predicate.
-        const bool nestedArrays = se != nullptr && de != nullptr
-            && (se->flags & DN2CPP_TF_ARRAY) != 0 && (de->flags & DN2CPP_TF_ARRAY) != 0;
         return (st->arrayRank > 1 ? st->arrayRank : 1) == (ti->arrayRank > 1 ? ti->arrayRank : 1)
             && (!dn2cpp_is_md_array(st) || !dn2cpp_is_sz_array(ti))
-            && (nestedArrays ? dn2cpp_typeinfo_assignable(se, de) : dn2cpp_array_elem_covariant(se, de));
+            && dn2cpp_array_elem_covariant(st->elementType, ti->elementType);
     }
     // An array to one of the six non-generic interfaces every array implements
     // (IEnumerable/ICollection/IList + ICloneable/IStructuralComparable/IStructural-

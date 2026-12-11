@@ -77,7 +77,13 @@ cat
 string direct: 0
 string pair: 0/0
 string contravariant: compare:0
-variantElementIsArr=True'
+variantElementIsArr=True
+array argument is: True
+array argument assignable: True
+array argument interface: True
+array argument call: 1
+array argument unsigned: 7
+array argument value/rank mismatch: False/False'
     printf '%s\n%s\n' "$closure_tail" "$string_variance_tail" > "$out/dispatch-tail.expected"
     gate_output suffix "$out/native.stdout" "$out/dispatch-tail.expected" --policy crlf
 
@@ -135,7 +141,7 @@ variantElementIsArr=True'
     gate_capture_ok "$variance_only/oracle" run_bounded dotnet "$variance_only/app/ArrayDispatch.dll"
     gate_output compare "$variance_only/native.stdout" "$variance_only/oracle.stdout"
     gate_output byte-witness "$variance_only/native.stdout" --policy crlf --count any \
-        'string pair: 0/0' 'string contravariant: compare:0'
+        'string pair: 0/0' 'string contravariant: compare:0' 'array argument call: 1' 'array argument unsigned: 7'
 
 }
 
