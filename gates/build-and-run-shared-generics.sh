@@ -147,7 +147,11 @@ for inst in Dictionary_Int32_String Dictionary_DictSharedSubset_Hue_Object; do
         echo "$bad" >&2
         exit 1
     fi
-    if ! grep -q "vt_System_Collections_Generic_${inst}\[\].*__CnInt32__CnRef" "$out"/generated*.cpp; then
+    # The instance may point at another type's identical table.
+    table=$(awk -v type="ti_System_Collections_Generic_${inst}" '
+        $1 == "const" && $2 == "Dn2CppTypeInfo" && $3 == type { sub(/,$/, "", $8); print $8 }
+    ' "$out"/generated*.cpp)
+    if [[ "$table" != vt_* ]] || ! grep -q " ${table}\[\].*__CnInt32__CnRef" "$out"/generated*.cpp; then
         echo "FAIL: vt_...${inst} does not bind the canonical CnInt32/CnRef bodies" >&2
         exit 1
     fi
