@@ -1936,12 +1936,8 @@ int32_t dn2cpp_type_is_primitive(const Dn2CppTypeInfo* ti);
 // underlying integer's code, like .NET). The static typeof(T) fold serves the real
 // path; this covers a runtime Type value.
 int32_t dn2cpp_type_get_type_code(const Dn2CppTypeInfo* ti);
-// Type.BaseType — the base in the inheritance chain wrapped as a Dn2CppType, or null
-// at the root. A reference type whose chain ends (base==nullptr) reports
-// System.Object, matching .NET (our user-type chains stop instead of pointing at the
-// object handle); object/interfaces report null. An array reports System.Array when
-// the program carries its type-info (registry lookup), else degrades to System.Object.
-Dn2CppType* dn2cpp_type_base_type(Dn2CppType* a, const Dn2CppTypeInfo* arrayBase);
+// Arrays and structs omit their managed bases from their physical type-info chain.
+Dn2CppType* dn2cpp_type_base_type(Dn2CppType* a, const Dn2CppTypeInfo* arrayBase, const Dn2CppTypeInfo* valueBase);
 const Dn2CppTypeInfo* dn2cpp_enum_storage_type(const Dn2CppTypeInfo* type);
 // Type.GetElementType() — the SZArray element's Type for a per-element array type-info,
 // or null for a non-array type (and for the shared array handles, whose element typing
@@ -1961,7 +1957,7 @@ int32_t dn2cpp_type_is_instance_of_type(Dn2CppType* a, Dn2CppObject* obj);
 // Type.IsSubclassOf(c): a strictly derives from c (class inheritance only).
 // An array answers true for System.Array and System.Object (its real .NET base
 // chain, which array type-infos do not carry).
-int32_t dn2cpp_type_is_subclass_of(Dn2CppType* a, Dn2CppType* c);
+int32_t dn2cpp_type_is_subclass_of(Dn2CppType* a, Dn2CppType* c, const Dn2CppTypeInfo* valueBase);
 // RuntimeHelpers.ObjectHasComponentSize(o): true for variable-length objects — arrays
 // and strings (the JIT's HasComponentSize MethodTable bit). ReadOnlyMemory<T>.Span uses
 // it to tell an array-backed memory from a MemoryManager-backed one.

@@ -1602,3 +1602,7 @@ subclass argument=PlatformNotSupportedException
 bound attribute method group=True
 bound attribute CreateDelegate=41
 bound event attribute=True
+struct ValueType base=True subclass=True
+primitive ValueType base=True subclass=True
+closed struct ValueType base=True subclass=True
+struct argument ValueType base=True subclass=True

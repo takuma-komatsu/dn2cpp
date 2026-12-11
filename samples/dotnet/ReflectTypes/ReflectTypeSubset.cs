@@ -13,8 +13,24 @@ namespace ReflectTypeSubset
 
     enum Color { Red, Green, Blue }
 
+    struct Sample { }
+
+    struct Container<T> { }
+
     static class Program
     {
+        static void WriteValueBase(string name, Type t) =>
+            Console.WriteLine(name + " ValueType base=" + (t.BaseType == typeof(ValueType))
+                + " subclass=" + t.IsSubclassOf(typeof(ValueType)));
+
+        internal static void RunValueTypeBases()
+        {
+            WriteValueBase("struct", typeof(Sample));
+            WriteValueBase("primitive", typeof(int));
+            WriteValueBase("closed struct", typeof(Container<Sample>));
+            WriteValueBase("struct argument", typeof(Container<Sample>).GetGenericArguments()[0]);
+        }
+
         static string BaseName(Type t)
         {
             Type? b = t.BaseType;

@@ -133,6 +133,7 @@ namespace ReflectTypes
             ReflectGenericSubset.Program.RunClosedConstraints();
             ReflectNullableSubset.Program.RunTypeQuery();
             BoundAttributeReadsSubset.Run();
+            ReflectTypeSubset.Program.RunValueTypeBases();
         }
     }
 }
