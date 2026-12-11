@@ -217,7 +217,7 @@ static int32_t dn2cpp_itf_variant_match(const Dn2CppTypeInfo* have, const Dn2Cpp
     int32_t n = want->genericArgCount;
     if (n <= 0 || n > DN2CPP_VARIANCE_MAX_PARAMS || have->genericArgCount != n)
         return 0;
-    int32_t mask = def->varianceMask;
+    int32_t mask = def->varianceOrDateFormat;
     if (mask == 0)
     {
         // A definition emitted against the older layout: no per-parameter mask, and
@@ -381,8 +381,8 @@ static Dn2CppString* dn2cpp_bbi_format(Dn2CppObject* box, Dn2CppString* fmt,
     const Dn2CppTypeInfo* t = box->type;
     if (Dn2CppString* formatted = dn2cpp_format_boxed_numeric(box, fmt, provider))
         return formatted;
-    if (t->formatspec != nullptr)
-        return t->formatspec(box, fmt, nullptr);
+    if (Dn2CppString* formatted = dn2cpp_try_format_boxed_datetime(box, fmt))
+        return formatted;
     // No spec asked for (IConvertible.ToString routes here that way), or Char, whose
     // real ToString(format, provider) ignores the spec: the default text.
     if (fmt == nullptr || fmt->length == 0 || t == &dn2cpp_char_type)
@@ -854,7 +854,7 @@ static const void** dn2cpp_resolve_interface_walk(const Dn2CppTypeInfo* t, const
 {
     if (const auto* row = dn2cpp_dispatch_interface_row_of(t, itf))
         return row->slots;
-    // Boxed built-in dispatch: the hand-written primitive and formatspec-slotted
+    // Boxed built-in dispatch: the hand-written primitive and date/time
     // type-infos take no map. The gate is the type TEST's own predicate pair, so the
     // set that answers `is IConvertible` and the set that can dispatch one are the
     // SAME set. Last arm: a real map always wins.

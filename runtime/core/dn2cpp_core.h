@@ -467,6 +467,17 @@ private:
     constexpr explicit Dn2CppTypeObjectSlot(Dn2CppType v) : value(v) {}
 };
 
+// ECMA variance uses 00, 01 or 10 per type parameter. The unused low pair
+// 11 distinguishes a built-in date/time formatter from every legal mask.
+enum Dn2CppBuiltinDateFormat : int32_t
+{
+    DN2CPP_DATE_FORMAT_DATETIME = 3,
+    DN2CPP_DATE_FORMAT_TIMESPAN = 7,
+    DN2CPP_DATE_FORMAT_DATETIMEOFFSET = 11,
+    DN2CPP_DATE_FORMAT_DATEONLY = 15,
+    DN2CPP_DATE_FORMAT_TIMEONLY = 19,
+};
+
 // Dispatch and allocation paths read this fixed metadata without decoding.
 struct Dn2CppTypeInfo
 {
@@ -489,7 +500,6 @@ struct Dn2CppTypeInfo
     const void* const* rgctx;
     // Interned companion: typeof/GetType load it without a lock or allocation.
     Dn2CppTypeObjectSlot typeObject;
-    Dn2CppString* (*formatspec)(Dn2CppObject*, Dn2CppString*, const Dn2CppNumberFormatInfo*);
     // Unboxed payload extent for values; whole-object extent for references.
     // Allocation readers floor zero-sized opaque reference shells at their header.
     int32_t instanceSize;
@@ -497,8 +507,9 @@ struct Dn2CppTypeInfo
     int32_t flags;
     int32_t genericArgCount;
     int32_t arrayRank;
-    // Two bits per generic parameter; used directly by interface variance checks.
-    int32_t varianceMask;
+    // Open generic definitions store their variance mask; boxed date/time
+    // intrinsics use a disjoint formatter ID. Other types leave this zero.
+    int32_t varianceOrDateFormat;
     Dn2CppMetadataHandle<Dn2CppTypeReflection> reflectionData;
 
     Dn2CppTypeReflection reflection() const
@@ -509,7 +520,7 @@ struct Dn2CppTypeInfo
 static_assert(sizeof(void*) != 8 || sizeof(Dn2CppTypeInfo) <= 160,
     "The direct type metadata must fit in 160 bytes on 64-bit targets.");
 
-// Dn2CppTypeInfo::varianceMask, 2 bits per type parameter.
+// Dn2CppTypeInfo::varianceOrDateFormat, 2 bits per type parameter.
 #define DN2CPP_VAR_NONE 0
 #define DN2CPP_VAR_OUT  1   // covariant   (`out T`)
 #define DN2CPP_VAR_IN   2   // contravariant (`in T`)
@@ -523,15 +534,6 @@ static_assert(sizeof(void*) != 8 || sizeof(Dn2CppTypeInfo) <= 160,
 constexpr Dn2CppTypeInfo dn2cpp_ti_with_typeobject(Dn2CppTypeInfo ti, const Dn2CppType* ty)
 {
     ti.typeObject = ty;
-    return ti;
-}
-
-// The same, for the formatspec slot. Composes with the above:
-//   dn2cpp_ti_with_formatspec(dn2cpp_ti_with_typeobject({…}, &obj), &wrapper)
-constexpr Dn2CppTypeInfo dn2cpp_ti_with_formatspec(
-    Dn2CppTypeInfo ti, Dn2CppString* (*fs)(Dn2CppObject*, Dn2CppString*, const Dn2CppNumberFormatInfo*))
-{
-    ti.formatspec = fs;
     return ti;
 }
 
@@ -557,7 +559,7 @@ constexpr Dn2CppTypeInfo dn2cpp_ti_with_formatspec(
 // Lets dn2cpp_isinst / dn2cpp_resolve_interface match a closed I<Derived> where
 // I<Base> is requested. The COMPATIBILITY bit — a type-info built against the
 // older layout (a hot-update base image) still matches covariantly through it;
-// DN2CPP_TF_VARIANT + varianceMask are what the general paths gate on.
+// DN2CPP_TF_VARIANT + the variance mask are what the general paths gate on.
 #define DN2CPP_TF_COVARIANT 0x80
 // System.Type.IsSealed: cannot be derived from. In .NET every value type, enum,
 // delegate, array, sealed class and static (abstract+sealed) class carries the
@@ -577,7 +579,7 @@ constexpr Dn2CppTypeInfo dn2cpp_ti_with_formatspec(
 #define DN2CPP_TF_DELEGATE 0x800
 // Generic variance, generalized: set on an open-definition type-info whose IL declares
 // ANY `in`/`out` type parameter, at any arity and in either direction — the pre-filter
-// for reading `varianceMask`. A covariant single-parameter def carries both this and
+// for reading the variance mask. A covariant single-parameter def carries both this and
 // DN2CPP_TF_COVARIANT.
 #define DN2CPP_TF_VARIANT 0x1000
 // reflection trimming removed this type's field, method and property tables. The bit
@@ -819,7 +821,7 @@ struct Dn2CppWaitHandle : Dn2CppObject
 };
 
 // A boxed value type's payload sits immediately after the object header. Used by
-// the tostring/gethashcode/equals/formatspec slot wrappers a value type wires on
+// the tostring/gethashcode/equals slot wrappers a value type wires on
 // its own type-info.
 template <typename T>
 inline const T* dn2cpp_boxed(const Dn2CppObject* o)
@@ -8881,6 +8883,14 @@ Dn2CppString* dn2cpp_format_decimal_standard_c(const char* digits, int32_t count
                                                int32_t negative, Dn2CppString* fmt,
                                                const Dn2CppNumberFormatInfo* n);
 int32_t dn2cpp_integral_format_uses_provider(Dn2CppString* fmt, int32_t negative);
+Dn2CppString* dn2cpp_format_boxed_datetime(Dn2CppObject* box, Dn2CppString* fmt, int32_t kind);
+
+inline Dn2CppString* dn2cpp_try_format_boxed_datetime(Dn2CppObject* box, Dn2CppString* fmt)
+{
+    const int32_t kind = box != nullptr && box->type != nullptr ? box->type->varianceOrDateFormat : 0;
+    return kind != 0 ? dn2cpp_format_boxed_datetime(box, fmt, kind) : nullptr;
+}
+
 // Returns nullptr for a nonnumeric box; numeric default and explicit formats
 // use the same provider consumption rules as direct numeric calls.
 Dn2CppString* dn2cpp_format_boxed_numeric(Dn2CppObject* box, Dn2CppString* fmt,

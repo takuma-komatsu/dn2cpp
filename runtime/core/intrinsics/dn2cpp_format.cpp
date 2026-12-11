@@ -1373,7 +1373,7 @@ Dn2CppString* dn2cpp_format_boxed_numeric(Dn2CppObject* box, Dn2CppString* fmt,
         return dn2cpp_format_r8_c(*reinterpret_cast<const double*>(payload), fmt, dn2cpp_format_provider_nfi(provider));
     if (type == &dn2cpp_single_type)
         return dn2cpp_format_r4_c(*reinterpret_cast<const float*>(payload), fmt, dn2cpp_format_provider_nfi(provider));
-    if (type == &dn2cpp_decimal_type && type->formatspec != nullptr)
-        return type->formatspec(box, fmt, dn2cpp_format_provider_nfi(provider));
+    if (type == &dn2cpp_decimal_type)
+        return dn2cpp_decimal_format_c(*dn2cpp_boxed<Dn2CppDecimal>(box), fmt, dn2cpp_format_provider_nfi(provider));
     return nullptr;
 }
