@@ -16,7 +16,7 @@ internal sealed partial class CppEmitter
         text.AppendLine("    return error;");
         text.AppendLine("}");
         string action = _c.TaskAwaitActionType is { } awaitAction ? $", {TypeInfoRef(awaitAction, "captured await action")}" : "";
-        text.AppendLine($"extern const Dn2CppTaskSchedulerQueue dn2cpp_image_task_scheduler_queue = {{ {queue.Queue.VtableSlot}, {queue.Dequeue.VtableSlot}, &dn2cpp_image_wrap_scheduler_exception, {queue.Inline?.VtableSlot ?? -1}{action} }};");
+        text.AppendLine($"extern const Dn2CppTaskSchedulerQueue dn2cpp_image_task_scheduler_queue = {{ {_c.EmittedClassSlot(queue.Queue)}, {_c.EmittedClassSlot(queue.Dequeue)}, &dn2cpp_image_wrap_scheduler_exception, {_c.EmittedClassSlot(queue.Inline)}{action} }};");
     }
 
     private void EmitTaskExceptionHolderHooks(CppOutput output)

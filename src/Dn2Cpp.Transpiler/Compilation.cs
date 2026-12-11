@@ -6403,6 +6403,12 @@ internal sealed partial class Compilation
     // in any order, so we keep both sets and take their cross-product to a fixpoint.
     private readonly HashSet<ClassInfo> _allocatedRefTypes = new();
     private readonly HashSet<MethodInfo> _usedVirtualDecls = new();
+    internal IEnumerable<MethodInfo> UsedVirtualDeclarations => _usedVirtualDecls;
+    internal ClassVtableLayout? EmittedClassVtableLayout { get; set; }
+    internal int EmittedClassSlot(MethodInfo? method) => method is null ? -1
+        : EmittedClassSlot(method.DeclaringClass, method.VtableSlot);
+    internal int EmittedClassSlot(ClassInfo owner, int logical) =>
+        EmittedClassVtableLayout?.Index(owner, logical) ?? logical;
     private long _virtualCandidatePairs;
     private long _boxedEqualityVisits;
 

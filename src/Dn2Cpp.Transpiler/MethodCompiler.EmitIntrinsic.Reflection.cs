@@ -116,7 +116,7 @@ internal sealed partial class MethodCompiler
         nativeArgs[0] = $"({ReceiverCppType(fallback.DeclaringClass)}){receiver}";
         string direct = DirectCall(fallback, nativeArgs);
         return $"(((Dn2CppObject*){receiver})->type->vtable == nullptr ? {direct} : "
-            + $"(({pointer})((Dn2CppObject*){receiver})->type->vtable[{method.VtableSlot}])({string.Join(", ", args)}))";
+            + $"(({pointer})((Dn2CppObject*){receiver})->type->vtable[{ClassSlotOperand(method)}])({string.Join(", ", args)}))";
     }
 
     private void EmitTypeAttributeFlags(MethodInfo method)
@@ -131,7 +131,7 @@ internal sealed partial class MethodCompiler
         string result = CppTypes.Of(method.Signature.ReturnType);
         Push(CppTypes.KindOf(method.Signature.ReturnType), result,
             $"({receiver}->type->vtable == nullptr ? ({result})dn2cpp_type_il_attrs(dn2cpp_type_require((Dn2CppType*){receiver})) : "
-            + $"(({result} (*)(Dn2CppObject*)){receiver}->type->vtable[{method.VtableSlot}])({receiver}))");
+            + $"(({result} (*)(Dn2CppObject*)){receiver}->type->vtable[{ClassSlotOperand(method)}])({receiver}))");
     }
 
     private bool TryEmitReflectionIntrinsic(string declType, string name, MethodSignature<TypeDesc> sig)
@@ -192,7 +192,7 @@ internal sealed partial class MethodCompiler
                     ? "Dn2CppType*" : CppTypes.Of(sig.ReturnType);
                 Push(CppTypes.KindOf(sig.ReturnType), result,
                     $"({receiver}->type->vtable == nullptr ? ({result}){native}({receiver}) : "
-                    + $"(({result} (*)(Dn2CppObject*)){receiver}->type->vtable[{method.VtableSlot}])({receiver}))");
+                    + $"(({result} (*)(Dn2CppObject*)){receiver}->type->vtable[{ClassSlotOperand(method)}])({receiver}))");
                 return true;
             }
         }

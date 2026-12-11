@@ -965,6 +965,8 @@ internal sealed partial class CppEmitter
         // and so it is the only one whose named symbols the linker will ever be handed,
         // which is why the audit is armed here and nowhere else.
         _c.BeginCallSymbolAudit();
+        if (!_hotUpdateBase)
+            _c.EmittedClassVtableLayout = new ClassVtableLayout();
         var forceInlineGraph = _c.ForceInlineGraph = new ForceInlineGraph();
         CompileReachableBodies(_literals, EmitBody, compiledMethods, diagnostics: null);
         // Bodies can retain further interface types through signatures and fields.
@@ -1361,6 +1363,8 @@ internal sealed partial class CppEmitter
         // A wrapper for every compiled initializer and every guarded one: guards, hooks and
         // the startup pass all run an initializer only through it.
         EmitCctorEnsures(o, allCctors, compiledMethods);
+        // Slot operands must precede any inline body that names them.
+        _c.EmittedClassVtableLayout?.EmitOperands(o.Header);
         // Inline-promoted bodies close the header —
         // after the cctor __ensure guards just above, the last header-declared
         // symbols a body can name.
@@ -6272,7 +6276,7 @@ internal sealed partial class CppEmitter
                 continue;
             int classSlot = filler.VtableSlot >= 0 && filler.VtableSlot < cls.Vtable.Count
                 && cls.Vtable[filler.VtableSlot] == filler
-                ? filler.VtableSlot
+                ? _c.EmittedClassSlot(cls, filler.VtableSlot)
                 : -1;
             string owner = itf is null ? "&dn2cpp_object_type" : TypeInfoRef(itf, "renamed slot owner");
             rows.Add($"{{ {TypeInfoRef(cls, "renamed slot receiver")}, {owner}, {key}, "

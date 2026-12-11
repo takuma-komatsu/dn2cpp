@@ -2199,6 +2199,7 @@ internal sealed partial class CppEmitter
             _emittedEnums = _c.ReferencedTypes.Where(c => c.IsEnum).ToHashSet();
 
             EmitReferencedIntrinsicTypeInfos();
+            FreezeClassVtableLayout();
 
             // Class-major metadata emission: each class's complete metadata — vtable,
             // interface slot tables + unboxing thunks, field table + accessor thunks,
@@ -3042,7 +3043,7 @@ internal sealed partial class CppEmitter
                 _o.Header.AppendLine($"extern const Dn2CppDelegateMethodIdentity {sym};");
                 _sb.AppendLine($"extern const Dn2CppDelegateMethodIdentity {sym} = "
                     + $"{{ {ownerExpr}, {token}, {margs.Length}, {argsExpr}, {(isVirtual ? "true" : "false")}, "
-                    + $"{targetCount}, {targetsExpr}, {selectedTargetCount}, {selectedTargetsExpr}, {m.VtableSlot} }};");
+                    + $"{targetCount}, {targetsExpr}, {selectedTargetCount}, {selectedTargetsExpr}, {_c.EmittedClassSlot(m)} }};");
             }
             _sb.AppendLine();
         }
@@ -3621,6 +3622,62 @@ internal sealed partial class CppEmitter
         private static string CppStringLiteral(string text)
             => "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 
+        private void FreezeClassVtableLayout()
+        {
+            if (_c.EmittedClassVtableLayout is not { } layout)
+                return;
+            var classes = _e.TopoOrder().Concat(_e._referencedIntrinsicTis).Distinct().ToList();
+            foreach (var cls in classes)
+            {
+                if (cls.IsInterface || cls.IsValueType || cls.IsDelegate || !cls.MembersReady)
+                    continue;
+                // These native entry points retain the original ABI, even for their
+                // generated subclasses. Their runtime bodies index with the old number.
+                if (cls.FullName is "System.Object" or "System.Exception"
+                    or "System.Reflection.MemberInfo" or "System.Reflection.CustomAttributeData")
+                    layout.KeepLayout(cls);
+                if (_c.KeepsReflectionMetadata(cls))
+                {
+                    if (_e.IsOpaque(cls) || CoreIntrinsics.RuntimeOwnsTypeInfo(cls))
+                    {
+                        foreach (var method in cls.Methods)
+                            layout.Keep(method);
+                    }
+                    else
+                    {
+                        var accessors = ReflectionAccessorHandles(cls);
+                        foreach (var method in cls.Methods)
+                            if (method.VtableSlot >= 0 && _e.KeepsReflectionMethodRow(cls, method, accessors))
+                                layout.Keep(method);
+                    }
+                }
+                else if (_c.NeedsReflectionDelegateBind && !cls.IsAbstract && !_e.IsOpaque(cls))
+                {
+                    // The class-slot values in delegate/interface bridge rows are
+                    // observable even when their class's ordinary member table is not.
+                    for (var b = cls; b is not null; b = b.BaseClass)
+                        if (b.Interfaces.Any(_c.KeepsReflectionMetadata))
+                        {
+                            layout.KeepLayout(cls);
+                            break;
+                        }
+                }
+            }
+            foreach (var method in _c.UsedVirtualDeclarations)
+                layout.Keep(method);
+            foreach (var method in _c.Reachable)
+                layout.Keep(method);
+            foreach (var method in _c.GetDelegateIdentityDeclarations())
+                layout.Keep(method);
+            if (_c.TaskSchedulerQueue is { } queue)
+            {
+                layout.Keep(queue.Queue);
+                layout.Keep(queue.Dequeue);
+                layout.Keep(queue.Inline);
+            }
+            layout.Freeze(_c, classes);
+        }
+
         // The virtual dispatch table and its diagnostic identities share a block;
         // other translation units refer only to the exported diagnostic rows.
         private string RenderVtable(ClassInfo cls)
@@ -3640,23 +3697,34 @@ internal sealed partial class CppEmitter
             // metadata-stripped image, where the thunk's scan finds no method rows.
             var owners = cls.SlotOwners;
             var targets = new List<(int Slot, MethodInfo Method)>();
-            var entries = cls.Vtable.Select((m, i) =>
+            var vtable = cls.Vtable;
+            var indices = vtable.Count == 0 ? null : _c.EmittedClassVtableLayout?.TableSlots(cls);
+            var entries = new List<string>();
+            for (int i = 0; i < vtable.Count; i++)
             {
+                int physical = indices is null ? i : indices[i];
+                if (physical < 0)
+                    continue;
+                var m = vtable[i];
                 if (m is not null && _c.Reachable.Contains(m))
-                    return $"(const void*)&{m.Emittable.CppName}";
+                {
+                    entries.Add($"(const void*)&{m.Emittable.CppName}");
+                    continue;
+                }
                 if (_c.ReflectionInvokeUsed && m is not null
                     && !_e.SkipsCanonicalMetadata(m.DeclaringClass)
                     && _e.TypeInfoSymbolDefined(m.DeclaringClass.CppTypeInfoName))
-                    targets.Add((i, m));
+                    targets.Add((physical, m));
                 // An abstract slot has a null impl but its OWNER still declares the
                 // signature — the trap must carry it either way.
                 var decl = m ?? (i < owners.Count ? owners[i] : null);
                 if (decl is not null && !ReceiverIsFirstArg(decl.Signature.ReturnType))
-                    return $"(const void*)&{SlotMissStub(cls, null, decl)}";
-                if (decl is not null && _e.SlotTrapThunk(decl, vcall: true) is { } trap)
-                    return $"(const void*)&{trap}";
-                return "(const void*)&dn2cpp_vcall_unimplemented";
-            }).ToList();
+                    entries.Add($"(const void*)&{SlotMissStub(cls, null, decl)}");
+                else if (decl is not null && _e.SlotTrapThunk(decl, vcall: true) is { } trap)
+                    entries.Add($"(const void*)&{trap}");
+                else
+                    entries.Add("(const void*)&dn2cpp_vcall_unimplemented");
+            }
             if (entries.Count == 0)
                 entries.Add("(const void*)&dn2cpp_vcall_unimplemented");
             string initializer = string.Join(", ", entries);
@@ -3822,7 +3890,7 @@ internal sealed partial class CppEmitter
                         _e._renamedSlotRows.Add((cls, itf, System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(im.Handle), impl));
                     if (implSlots is not null && !ambiguous && impl is { VtableSlot: >= 0 }
                         && impl.VtableSlot < cls.Vtable.Count && cls.Vtable[impl.VtableSlot] == impl)
-                        implSlots[i] = impl.VtableSlot;
+                        implSlots[i] = _c.EmittedClassSlot(cls, impl.VtableSlot);
                     if (ambiguous)
                     {
                         slots.Add($"(const void*)&{AmbiguousSlotStub(cls, itf, im)}");
@@ -4711,7 +4779,7 @@ internal sealed partial class CppEmitter
                     if (runtimeTarget is not null)
                     {
                         string thunk = invoker.Substring("(void*)&".Length);
-                        invoker = $"(void*)&dn2cpp_runtime_virtual_invoker<{m.VtableSlot}, {slot.RuntimeType}, {runtimeTarget}, {thunk}>";
+                        invoker = $"(void*)&dn2cpp_runtime_virtual_invoker<{_c.EmittedClassSlot(m)}, {slot.RuntimeType}, {runtimeTarget}, {thunk}>";
                     }
                 }
                 if (CoreIntrinsics.IsMemberMetadataDefinitionBase(m))
@@ -4786,7 +4854,7 @@ internal sealed partial class CppEmitter
                 rows.Add(new MetadataRow(new[] {
                     MetadataValue.Text(m.Name), MetadataValue.Ref(_e.TypeInfoRef(cls, "method/ctor row's declaring type")),
                     MetadataValue.Ref(retInfo), MetadataValue.Ref(paramsExpr), MetadataValue.Signed(ps.Length), MetadataValue.ExplicitSigned(attrs),
-                    MetadataValue.Signed(m.VtableSlot), MetadataValue.Ref(fnPtr), MetadataValue.Ref(invoker),
+                    MetadataValue.Signed(_c.EmittedClassSlot(cls, m.VtableSlot)), MetadataValue.Ref(fnPtr), MetadataValue.Ref(invoker),
                     MetadataValue.Ref(mca.Expr), MetadataValue.Signed(mca.Count), MetadataValue.Text(_e._hotUpdateBase && !definitionOnly ? AbiContract.ImportShape(m.Signature, m.Context.MethodArgs) : null),
                     MetadataValue.Signed((int)m.Attributes), MetadataValue.Signed((int)m.ImplAttributes), MetadataValue.Signed(mdToken),
                     MetadataValue.Signed(genericCount), MetadataValue.Ref(genArgsExpr),

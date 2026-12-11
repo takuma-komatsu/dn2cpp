@@ -21,7 +21,14 @@ namespace VirtualHiderSubset
 {
     internal class Animal
     {
+        public virtual long UnusedBeforeSpeak(long value) => value;
+
         public virtual string Speak() => "animal";
+    }
+
+    internal sealed class CutAnimal : Animal
+    {
+        public override string Speak() => "cut";
     }
 
     internal class Dog : Animal
@@ -218,6 +225,14 @@ namespace VirtualHiderSubset
     {
         private static string AsAnimal(Animal animal) => animal.Speak();
 
+        internal static void RunCutAnimal() => Console.WriteLine(AsAnimal(new CutAnimal()));
+
+        private static string AsAnimalDelegate(Animal animal)
+        {
+            Func<string> getName = animal.Speak;
+            return getName();
+        }
+
         private static string AsDog(Dog dog) => dog.Speak();
 
         private static string AsPuppy(Puppy puppy) => puppy.Speak();
@@ -230,6 +245,7 @@ namespace VirtualHiderSubset
         {
             var loud = new LoudPuppy();
             Console.WriteLine("virtual hider base=" + AsAnimal(loud));
+            Console.WriteLine("virtual hider delegate=" + AsAnimalDelegate(loud));
             Console.WriteLine("virtual hider mid=" + AsDog(loud));
             Console.WriteLine("virtual hider hider=" + AsPuppy(loud));
             Console.WriteLine("virtual hider plain=" + AsAnimal(new Puppy()) + "/" + AsPuppy(new Puppy()));
