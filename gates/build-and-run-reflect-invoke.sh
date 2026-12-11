@@ -288,6 +288,7 @@
 # Object-family enumeration includes inherited metadata answers under binding flags.
 # Pointer field accessors box and validate unmanaged/function addresses with
 # packed and native metadata, preserving static-readonly accessor refusal order.
+# Array.Initialize on an erased receiver runs explicit struct constructors in framework-named libraries.
 # Unused definition signatures may omit unloaded generic layout dependencies;
 # loaded dependencies retain their closed types, and body-required layouts still fail.
 # Open definition signatures retain their rows without requiring their base's field layout.
@@ -4370,7 +4371,7 @@ gate_extra_asserts() {
 
     reflection_assert_lines "$identity_file" any \
         '== direct library struct return ==' \
-        'direct library struct return end'
+        'direct library struct return end' 'framework array element initialized: 42'
     DN2CPP_BEFORE_LIBRARY_STRUCT_RETURN=1 gate_capture_ok "$out/before-library-struct-return" run_bounded "$out/ReflectFrameworkBind$EXE_EXT"
     gate_output select "$out/library-struct-return.stdout" "$out/library-struct-return-prefix.stdout" --before '== direct library struct return ==' --policy crlf
     gate_output compare "$out/before-library-struct-return.stdout" "$out/library-struct-return-prefix.stdout"

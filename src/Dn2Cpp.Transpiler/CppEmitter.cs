@@ -2713,7 +2713,7 @@ internal sealed partial class CppEmitter
                 // dispatch before freezing body symbols.
                 if (!planning
                     && (diagnostics is not null || !_c.SharedGenericsEnabled || _c.HasDelegateCloneBindings
-                        || _c.NeedsConservativeArraySearchClosure))
+                        || _c.NeedsRuntimeArrayLayoutClosure))
                 {
                     // Measure must inventory bodies selected by late metadata too.
                     // Preserve the attempted-body set while draining those new edges.
@@ -2731,6 +2731,7 @@ internal sealed partial class CppEmitter
                     {
                         dispatchGrew = _c.ReachRuntimeDelegateCloneReceivers();
                     }
+                    dispatchGrew |= _c.ReachRuntimeArrayInitializeCtors();
                     dispatchGrew |= _c.ReachRuntimeHandleBoxes();
                     dispatchGrew |= _c.ReachNonGenericArrayElementEquality();
                     if (dispatchGrew)
