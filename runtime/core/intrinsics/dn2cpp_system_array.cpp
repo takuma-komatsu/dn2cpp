@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <new>
 #include <algorithm>
 #include <mutex> // fabricated array type-info interning (Array.CreateInstance)
 #include <string>
@@ -757,8 +758,7 @@ const Dn2CppTypeInfo* dn2cpp_array_ti(const Dn2CppTypeInfo* elem, int32_t rank, 
     for (Dn2CppDynArrayTiNode* n = head; n != nullptr; n = n->next)
         if (n->elem == elem && n->rank == rank && n->nonSz == nonSz)
             return n->ti;
-    auto* ti = static_cast<Dn2CppTypeInfo*>(dn2cpp_alloc_pinned(sizeof(Dn2CppTypeInfo)));
-    *ti = Dn2CppTypeInfo{};
+    auto* ti = new (dn2cpp_alloc_pinned(sizeof(Dn2CppTypeInfo))) Dn2CppTypeInfo{};
     ti->flags = DN2CPP_TF_ARRAY | DN2CPP_TF_SEALED | (nonSz ? DN2CPP_TF_NON_SZ_ARRAY : 0);
     ti->elementType = elem;
     ti->arrayRank = rank;

@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -1593,7 +1594,7 @@ int32_t dn2cpp_enum_box_try_format(Dn2CppObject* box, Dn2CppItfCharSpan dest, in
     Dn2CppString* spec = fmt.length > 0 ? dn2cpp_string_from_chars(fmt.ptr, fmt.length)
                                         : dn2cpp_string_from_utf8("G", 1);
     return dn2cpp_string_try_copy_to_span(
-        dn2cpp_enum_format(const_cast<Dn2CppType*>(box->type->typeObject), box, spec),
+        dn2cpp_enum_format(const_cast<Dn2CppType*>(box->type->typeObject.get()), box, spec),
         dest.ptr, dest.length, written);
 }
 
@@ -5903,8 +5904,7 @@ static const Dn2CppTypeInfo* dn2cpp_pointer_ti(const Dn2CppTypeInfo* pointee, in
             std::memcpy(name, pointeeName.data(), length);
             name[length] = '*';
             name[length + 1] = '\0';
-            auto* ti = static_cast<Dn2CppTypeInfo*>(dn2cpp_alloc_pinned(sizeof(Dn2CppTypeInfo)));
-            *ti = Dn2CppTypeInfo{};
+            auto* ti = new (dn2cpp_alloc_pinned(sizeof(Dn2CppTypeInfo))) Dn2CppTypeInfo{};
             ti->name = name;
             ti->flags = DN2CPP_TF_SEALED;
             ti->elementType = pointee;
@@ -7625,7 +7625,7 @@ static bool dn2cpp_dgbind_binding_type_known(const Dn2CppTypeInfo* type)
 {
     // Closed public generic TIs retain their definition and actual arguments;
     // their lazy Type-object cache does not determine their signature identity.
-    return type != nullptr && (type->typeObject != nullptr
+    return type != nullptr && (type->typeObject.get() != nullptr
         || ((type->flags & (DN2CPP_TF_SHARED_CANON | DN2CPP_TF_GENERICDEF)) == 0
             && type->genericDef != nullptr && type->genericArgs != nullptr && type->genericArgCount > 0)
         || ((type->flags & (DN2CPP_TF_ARRAY | DN2CPP_TF_SHARED_CANON)) == DN2CPP_TF_ARRAY
@@ -7636,7 +7636,7 @@ static Dn2CppBindingSignature dn2cpp_dgbind_actual_type(const Dn2CppTypeInfo* ty
 {
     // A public nongeneric TI's CLR name proves inequality even while its lazy
     // Type-object cache is empty. Equal names do not prove type identity.
-    if (type != nullptr && type->typeObject == nullptr && type->name != nullptr
+    if (type != nullptr && type->typeObject.get() == nullptr && type->name != nullptr
         && (type->flags & (DN2CPP_TF_SHARED_CANON | DN2CPP_TF_GENERICDEF | DN2CPP_TF_ARRAY)) == 0
         && type->genericDef == nullptr && type->genericArgCount == 0
         && (type->base != nullptr
@@ -7656,9 +7656,9 @@ static bool dn2cpp_dgbind_binding_mismatch(Dn2CppBindingSignature a, Dn2CppBindi
             return false;
         a = dn2cpp_dgbind_actual_type(declaring.genericArgs[a.value]);
     }
-    if (a.kind == 0 && a.type != nullptr && a.type->typeObject == nullptr && a.name != nullptr)
+    if (a.kind == 0 && a.type != nullptr && a.type->typeObject.get() == nullptr && a.name != nullptr)
         a.kind = 8;
-    if (b.kind == 0 && b.type != nullptr && b.type->typeObject == nullptr && b.name != nullptr)
+    if (b.kind == 0 && b.type != nullptr && b.type->typeObject.get() == nullptr && b.name != nullptr)
         b.kind = 8;
     // Array shape is public even when its element's Type-object cache is empty.
     auto arrayShape = [](const Dn2CppBindingSignature& value) {
@@ -7794,7 +7794,7 @@ static bool dn2cpp_dgbind_named_argument_mismatch(const Dn2CppMethodInfo& row,
             depth++;
             structure = structure->children;
         }
-        if (structure != nullptr || (known != nullptr && known->typeObject != nullptr))
+        if (structure != nullptr || (known != nullptr && known->typeObject.get() != nullptr))
         {
             if (depth != binding.pointerDepth)
                 return true;
@@ -7839,7 +7839,7 @@ static bool dn2cpp_dgbind_named_argument_mismatch(const Dn2CppMethodInfo& row,
             known = structure->kind == 0 ? structure->type : nullptr;
         // An unrecorded stand-in cannot prove a CLR type inequality.
         int32_t step = 0;
-        for (; step < binding.pathCount && known != nullptr && known->typeObject != nullptr; step++)
+        for (; step < binding.pathCount && known != nullptr && known->typeObject.get() != nullptr; step++)
         {
             const auto& path = binding.path[step];
             if (known->genericDef != path.definition)
@@ -7848,7 +7848,7 @@ static bool dn2cpp_dgbind_named_argument_mismatch(const Dn2CppMethodInfo& row,
                 break;
             known = known->genericArgs[path.argument];
         }
-        if (step != binding.pathCount || known == nullptr || known->typeObject == nullptr)
+        if (step != binding.pathCount || known == nullptr || known->typeObject.get() == nullptr)
             continue;
         if (binding.typeArgument >= 0 ? declaring->genericArgs[binding.typeArgument] != known
             : binding.typeArgument == -2 ? known->genericDef != binding.type : known != binding.type)

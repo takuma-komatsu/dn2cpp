@@ -4488,9 +4488,8 @@ internal sealed partial class CppEmitter
                 Native = _c.UsesNativeReflectionMetadata(md),
                 Name = clr, Flags = "DN2CPP_TF_ARRAY | DN2CPP_TF_SEALED"
                     + (md.Rank == 1 ? " | DN2CPP_TF_NON_SZ_ARRAY" : ""),
-                ElementType = elemTi, ArrayRank = md.Rank, TypeObject = "&ty_md_" + key,
+                ElementType = elemTi, ArrayRank = md.Rank, TypeObjectOwner = "&ti_md_" + key,
             });
-            sb.AppendLine($"const Dn2CppType ty_md_{key} = {{ {{ &dn2cpp_type_type }}, &ti_md_{key} }};");
             if (clr is null)
                 _structuralArrayTypeRefs.Add("&ti_md_" + key);
             else
@@ -4546,9 +4545,8 @@ internal sealed partial class CppEmitter
             EmitTypeInfo(sb, sym, new TypeMetadata {
                 Native = _c.UsesNativeReflectionMetadata(TypeDesc.MakeSZArray(element)),
                 Name = clrName, Interfaces = itfsExpr, InterfaceCount = int.Parse(itfCount),
-                Flags = "DN2CPP_TF_ARRAY | DN2CPP_TF_SEALED", ElementType = elemTi, ArrayRank = 1, TypeObject = "&ty_arr_" + key,
+                Flags = "DN2CPP_TF_ARRAY | DN2CPP_TF_SEALED", ElementType = elemTi, ArrayRank = 1, TypeObjectOwner = "&" + sym,
             });
-            sb.AppendLine($"const Dn2CppType ty_arr_{key} = {{ {{ &dn2cpp_type_type }}, &{sym} }};");
             if (clrName is null)
                 _structuralArrayTypeRefs.Add("&" + sym);
             else
@@ -4563,7 +4561,6 @@ internal sealed partial class CppEmitter
         // The type-name registry still names late arrays. Don't broaden the earlier
         // declaration snapshot used to decide which reflected members may name them.
         output.Header.AppendLine($"extern const Dn2CppTypeInfo ti_{suffix};");
-        output.Header.AppendLine($"extern const Dn2CppType ty_{suffix};");
     }
 
     private static bool IsReferenceFallbackArray(Compilation.ArrayEnumerableInfo info) =>
