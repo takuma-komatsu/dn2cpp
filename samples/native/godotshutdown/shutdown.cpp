@@ -144,7 +144,7 @@ const Dn2CppTypeInfo g_probe_type = [] {
     Dn2CppTypeInfo type{};
     type.name = "ShutdownProbe.Object";
     type.instanceSize = static_cast<int32_t>(sizeof(ProbeObject));
-    type.finalize = Finalize;
+    type.set_finalizer(Finalize);
     return type;
 }();
 

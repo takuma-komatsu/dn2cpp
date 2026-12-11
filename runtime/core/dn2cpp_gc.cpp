@@ -1994,8 +1994,8 @@ DN2CPP_NOINLINE void dn2cpp_run_finalizer_body(Dn2CppObject* obj)
     }
     try
     {
-        if (obj->type->finalize != nullptr)
-            obj->type->finalize(obj);
+        if (const auto finalize = obj->type->finalizer())
+            finalize(obj);
     }
     catch (Dn2CppException& ex)
     {
@@ -2233,7 +2233,7 @@ void dn2cpp_gc_suppress_finalize(Dn2CppObject* obj)
     if (obj == nullptr)
         dn2cpp_throw_argument_null_param("obj");
 #ifdef DN2CPP_USE_BOEHM_GC
-    if (obj->type->finalize == nullptr)
+    if (obj->type->finalizer() == nullptr)
         return; // no Finalize override -> nothing was ever registered
     g_suppress_calls.fetch_add(1, std::memory_order_relaxed);
     // Initialised because the call below is a no-op that leaves both UNTOUCHED
@@ -2274,7 +2274,7 @@ void dn2cpp_gc_reregister_for_finalize(Dn2CppObject* obj)
     if (obj == nullptr)
         dn2cpp_throw_argument_null_param("obj");
 #ifdef DN2CPP_USE_BOEHM_GC
-    if (obj->type->finalize == nullptr)
+    if (obj->type->finalizer() == nullptr)
         return; // matches real GC.ReRegisterForFinalize: legal, but a no-op
                  // on a type that was never finalizable
     // Outside g_suppress_mtx, and it is the only one of the three paths that may

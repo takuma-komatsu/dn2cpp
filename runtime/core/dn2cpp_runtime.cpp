@@ -187,9 +187,10 @@ Dn2CppString* dn2cpp_object_tostring(Dn2CppObject* obj)
     // Enum.ToString (flag combinations stay a carve-out). A 64-bit-underlying
     // enum's box carries an 8-byte payload (CppTypes.Of), so it reads at full
     // width — an int32 read printed the truncated member's name.
-    if (t != nullptr && t->base == &dn2cpp_enum_type)
+    if (t != nullptr && (t->flags & DN2CPP_TF_ENUM) != 0)
     {
-        bool wide = t->enumUnderlying == &dn2cpp_int64_type || t->enumUnderlying == &dn2cpp_uint64_type;
+        const auto* underlying = t->enum_underlying();
+        bool wide = underlying == &dn2cpp_int64_type || underlying == &dn2cpp_uint64_type;
         int64_t ev = wide ? *reinterpret_cast<const int64_t*>(payload)
                           : *reinterpret_cast<const int32_t*>(payload);
         for (int32_t i = 0; i < t->reflection().enumMemberCount; i++)
@@ -203,9 +204,9 @@ Dn2CppString* dn2cpp_object_tostring(Dn2CppObject* obj)
                 return dn2cpp_string_from_utf8(t->reflection().enumMembers[i]->name,
                     static_cast<int32_t>(std::strlen(t->reflection().enumMembers[i]->name)));
         }
-        if (t->enumUnderlying == &dn2cpp_uint64_type)
+        if (underlying == &dn2cpp_uint64_type)
             return dn2cpp_format_uint(static_cast<uint64_t>(ev), 8, nullptr);
-        if (t->enumUnderlying == &dn2cpp_uint32_type)
+        if (underlying == &dn2cpp_uint32_type)
             return dn2cpp_format_uint(static_cast<uint32_t>(ev), 4, nullptr);
         return wide ? dn2cpp_long_to_string(ev) : dn2cpp_int_to_string(static_cast<int32_t>(ev));
     }
@@ -389,7 +390,7 @@ Dn2CppObject* dn2cpp_object_memberwise_clone(Dn2CppObject* obj)
     // and nothing says so. Value types never have finalizers, so this is the class arm
     // only — and the arms above (string, SZArray, MD array) allocate through helpers
     // whose types have no finalize slot.
-    if ((t->flags & DN2CPP_TF_VALUETYPE) == 0 && t->finalize != nullptr)
+    if ((t->flags & DN2CPP_TF_VALUETYPE) == 0 && t->finalizer() != nullptr)
         dn2cpp_register_finalizer(clone);
     return clone;
 }
@@ -498,9 +499,9 @@ int32_t dn2cpp_object_gethashcode(Dn2CppObject* obj)
     // a char folds v|(v<<16); a 64-bit underlying reads 8 bytes and folds low^high
     // (Int64/UInt64.GetHashCode). A fixed int32 read would drop the high half of a long/ulong
     // enum, so two 64-bit enums differing only above bit 31 would collide.
-    if (t->base == &dn2cpp_enum_type)
+    if ((t->flags & DN2CPP_TF_ENUM) != 0)
     {
-        const Dn2CppTypeInfo* u = t->enumUnderlying;
+        const Dn2CppTypeInfo* u = t->enum_underlying();
         if (u == &dn2cpp_int64_type || u == &dn2cpp_uint64_type)
         {
             uint64_t bits = *reinterpret_cast<const uint64_t*>(obj + 1);
@@ -601,11 +602,11 @@ int32_t dn2cpp_object_equals(Dn2CppObject* a, Dn2CppObject* b)
     // Two boxed enums are equal iff same enum type and same underlying value, compared at the
     // underlying's width — a 64-bit enum needs the full 8 bytes (an int32 read would ignore any
     // difference above bit 31); a 1/2/4-byte one rides the box widened to int32.
-    if (t->base == &dn2cpp_enum_type)
+    if ((t->flags & DN2CPP_TF_ENUM) != 0)
     {
         if (b->type != t)
             return 0;
-        const Dn2CppTypeInfo* u = t->enumUnderlying;
+        const Dn2CppTypeInfo* u = t->enum_underlying();
         if (u == &dn2cpp_int64_type || u == &dn2cpp_uint64_type)
             return *reinterpret_cast<const uint64_t*>(a + 1) == *reinterpret_cast<const uint64_t*>(b + 1) ? 1 : 0;
         return *reinterpret_cast<const int32_t*>(a + 1) == *reinterpret_cast<const int32_t*>(b + 1) ? 1 : 0;
@@ -779,16 +780,16 @@ int32_t dn2cpp_object_compare(Dn2CppObject* a, Dn2CppObject* b, const Dn2CppType
         return dn2cpp_cmp3<int32_t>(dn2cpp_str_compare(reinterpret_cast<Dn2CppString*>(a),
                                                        reinterpret_cast<Dn2CppString*>(b), 4), 0);
     // Boxed enum: Enum.CompareTo is the underlying type's CompareTo, read at the backing width +
-    // signedness (from enumUnderlying, exactly as dn2cpp_pinned_data_addr reads it). A 64-bit-backed
+    // signedness (as dn2cpp_pinned_data_addr reads them). A 64-bit-backed
     // enum orders on all 64 bits and a sub-word one answers the raw difference, matching
     // TryCompareLValue. Same enum type required (payload read is width-exact, so a cross-type read
     // would be unsound); an enum backed by anything but an integer, Boolean or Char (or an absent
-    // enumUnderlying) is refused rather than read at a guessed width.
-    if (t->base == &dn2cpp_enum_type && b->type == t)
+    // underlying handle) is refused rather than read at a guessed width.
+    if ((t->flags & DN2CPP_TF_ENUM) != 0 && b->type == t)
     {
         const void* pa = a + 1;
         const void* pb = b + 1;
-        const Dn2CppTypeInfo* u = t->enumUnderlying;
+        const Dn2CppTypeInfo* u = t->enum_underlying();
         if (u == &dn2cpp_int32_type)  return dn2cpp_cmp3<int32_t>(*static_cast<const int32_t*>(pa),  *static_cast<const int32_t*>(pb));
         if (u == &dn2cpp_uint32_type) return dn2cpp_cmp3<uint32_t>(*static_cast<const uint32_t*>(pa), *static_cast<const uint32_t*>(pb));
         if (u == &dn2cpp_int64_type)  return dn2cpp_cmp3<int64_t>(*static_cast<const int64_t*>(pa),  *static_cast<const int64_t*>(pb));

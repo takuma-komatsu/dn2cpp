@@ -2291,7 +2291,7 @@ Dn2CppInterpImage* dn2cpp_patch_load(const void* blobPtr, size_t len)
             ti->tostring = base->tostring;
             ti->gethashcode = base->gethashcode;
             ti->equals = base->equals;
-            ti->finalize = base->finalize;
+            ti->set_finalizer(base->finalizer());
             wire_patch_type_object(ti);
             if (bt.vtableDescOff != DN2CPP_BPI_REF_NONE)
             {
@@ -3845,7 +3845,7 @@ ExecResult interp_run(InterpFrame& f, uint32_t pc)
                                 obj = static_cast<Dn2CppObject*>(dn2cpp_alloc(sz));
                                 obj->type = ti;
                             }
-                            if (ti->finalize != nullptr) // inherited from the AOT base
+                            if (ti->finalizer() != nullptr) // inherited from the AOT base
                                 dn2cpp_register_finalizer(obj);
                             Slot ctorArgs[kMaxFrame];
                             ctorArgs[0].ref = obj;
@@ -3983,7 +3983,7 @@ ExecResult interp_run(InterpFrame& f, uint32_t pc)
                             : sizeof(Dn2CppObject);
                         auto* obj = static_cast<Dn2CppObject*>(dn2cpp_alloc(sz));
                         obj->type = ti;
-                        if (ti->finalize != nullptr)
+                        if (ti->finalizer() != nullptr)
                             dn2cpp_register_finalizer(obj);
                         reinterpret_cast<InvokerFn>(b.invoker)(b.fnPtr, obj, callArgs, nullptr);
                         Slot v{};
@@ -5094,7 +5094,7 @@ ExecResult interp_run_reg(InterpFrame& f, uint32_t pc)
                                 obj = static_cast<Dn2CppObject*>(dn2cpp_alloc(sz));
                                 obj->type = ti;
                             }
-                            if (ti->finalize != nullptr) // inherited from the AOT base
+                            if (ti->finalizer() != nullptr) // inherited from the AOT base
                                 dn2cpp_register_finalizer(obj);
                             Slot ctorArgs[kMaxFrame];
                             ctorArgs[0].ref = obj;
@@ -5210,7 +5210,7 @@ ExecResult interp_run_reg(InterpFrame& f, uint32_t pc)
                             : sizeof(Dn2CppObject);
                         auto* obj = static_cast<Dn2CppObject*>(dn2cpp_alloc(sz));
                         obj->type = ti;
-                        if (ti->finalize != nullptr)
+                        if (ti->finalizer() != nullptr)
                             dn2cpp_register_finalizer(obj);
                         reinterpret_cast<InvokerFn>(b.invoker)(b.fnPtr, obj, callArgs, nullptr);
                         regs[r0].ref = obj;

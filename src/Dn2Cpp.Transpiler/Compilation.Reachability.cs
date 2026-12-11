@@ -1077,7 +1077,7 @@ internal sealed partial class Compilation
     /// System.Object, whose real CoreLib declaration is an empty <c>~Object() {}</c>
     /// (Rva != 0): answering it would make EVERY reference type register a finalizer
     /// that does nothing, defeating the whole point of gating
-    /// dn2cpp_register_finalizer on "has one". Used to wire Dn2CppTypeInfo.finalize and
+    /// dn2cpp_register_finalizer on "has one". Used to wire the type-info finalizer and
     /// to decide whether newobj must call dn2cpp_register_finalizer.</summary>
     internal static MethodInfo? EffectiveFinalize(ClassInfo c) =>
         ObjectVirtualOverride(c, "Finalize",

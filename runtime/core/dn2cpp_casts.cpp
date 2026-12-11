@@ -1126,8 +1126,8 @@ static int32_t dn2cpp_prim_elem_class(const Dn2CppTypeInfo* t)
 {
     if (t == nullptr)
         return 0;
-    if ((t->flags & DN2CPP_TF_ENUM) != 0 && t->enumUnderlying != nullptr)
-        t = t->enumUnderlying;
+    if (const auto* underlying = t->enum_underlying())
+        t = underlying;
     const char* n = t->name;
     if (n == nullptr)
         return 0;
@@ -1560,12 +1560,14 @@ Dn2CppObject* dn2cpp_box(const Dn2CppTypeInfo* ti, const void* value, size_t siz
 // agree by construction — an enum and its underlying box into the same slot.
 static bool dn2cpp_unbox_compatible(const Dn2CppTypeInfo* st, const Dn2CppTypeInfo* ti)
 {
-    bool srcEnum = (st->flags & DN2CPP_TF_ENUM) != 0 && st->enumUnderlying != nullptr;
-    bool dstEnum = (ti->flags & DN2CPP_TF_ENUM) != 0 && ti->enumUnderlying != nullptr;
-    if (!srcEnum && !dstEnum)
+    const Dn2CppTypeInfo* su = st->enum_underlying();
+    const Dn2CppTypeInfo* du = ti->enum_underlying();
+    if (su == nullptr && du == nullptr)
         return false; // int ↔ uint and friends: real .NET rejects
-    const Dn2CppTypeInfo* su = srcEnum ? st->enumUnderlying : st;
-    const Dn2CppTypeInfo* du = dstEnum ? ti->enumUnderlying : ti;
+    if (su == nullptr)
+        su = st;
+    if (du == nullptr)
+        du = ti;
     if (su == du)
         return true;
     return su->name != nullptr && du->name != nullptr && std::strcmp(su->name, du->name) == 0;

@@ -1819,7 +1819,7 @@ namespace
         Dn2CppTypeInfo ti{};
         ti.name = "Godot.<VariantRefGuard>";
         ti.instanceSize = static_cast<int32_t>(sizeof(Dn2CppGodotVariantRefGuard));
-        ti.finalize = &VariantRefGuardFinalize;
+        ti.set_finalizer(&VariantRefGuardFinalize);
         // Interned Type companion (lock-free typeof/GetType); taking the
         // enclosing variable's address inside its own initializer is fine —
         // only the (constant) address is used, never the value.

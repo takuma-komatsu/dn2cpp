@@ -191,9 +191,9 @@ static int64_t dn2cpp_box_read_i64(Dn2CppObject* v)
     // signedness (as dn2cpp_object_gethashcode does). A 1/2/4-byte underlying rides
     // the box widened to int32, but a fixed int32 read would drop the high half of a
     // long/ulong enum and read a uint enum's high-bit values negative.
-    if (t != nullptr && t->base == &dn2cpp_enum_type)
+    if (t != nullptr && (t->flags & DN2CPP_TF_ENUM) != 0)
     {
-        const Dn2CppTypeInfo* u = t->enumUnderlying;
+        const Dn2CppTypeInfo* u = t->enum_underlying();
         if (u == &dn2cpp_int64_type) return *static_cast<const int64_t*>(p);
         if (u == &dn2cpp_uint64_type) return static_cast<int64_t>(*static_cast<const uint64_t*>(p));
         if (u == &dn2cpp_uint32_type) return *static_cast<const uint32_t*>(p);
@@ -221,9 +221,9 @@ static double dn2cpp_box_read_f64(Dn2CppObject* v)
     if (t == &dn2cpp_string_type) return dn2cpp_double_parse(reinterpret_cast<Dn2CppString*>(v));
     if (t == &dn2cpp_decimal_type) return dn2cpp_decimal_to_double(*static_cast<const Dn2CppDecimal*>(p));
     // Boxed enum: same width/signedness split as the i64 reader above.
-    if (t != nullptr && t->base == &dn2cpp_enum_type)
+    if (t != nullptr && (t->flags & DN2CPP_TF_ENUM) != 0)
     {
-        const Dn2CppTypeInfo* u = t->enumUnderlying;
+        const Dn2CppTypeInfo* u = t->enum_underlying();
         if (u == &dn2cpp_int64_type) return static_cast<double>(*static_cast<const int64_t*>(p));
         if (u == &dn2cpp_uint64_type) return static_cast<double>(*static_cast<const uint64_t*>(p));
         if (u == &dn2cpp_uint32_type) return static_cast<double>(*static_cast<const uint32_t*>(p));
@@ -255,11 +255,12 @@ static Dn2CppString* dn2cpp_box_to_string(Dn2CppObject* v)
     // A boxed enum stringifies to its member name (Convert.ToString(enum) == enum.ToString()),
     // recovered from the per-enum (name, value) table; an undefined value falls back to the
     // underlying number (flag combinations stay a carve-out).
-    if (t != nullptr && t->base == &dn2cpp_enum_type)
+    if (t != nullptr && (t->flags & DN2CPP_TF_ENUM) != 0)
     {
         // Model width, as dn2cpp_object_tostring's twin arm reads it: a 64-bit-underlying
         // enum's box carries 8 bytes, and an int32 read names the truncated member.
-        bool wide = t->enumUnderlying == &dn2cpp_int64_type || t->enumUnderlying == &dn2cpp_uint64_type;
+        const auto* underlying = t->enum_underlying();
+        bool wide = underlying == &dn2cpp_int64_type || underlying == &dn2cpp_uint64_type;
         const void* p = dn2cpp_box_payload(v);
         int64_t ev = wide ? *static_cast<const int64_t*>(p) : *static_cast<const int32_t*>(p);
         for (int32_t i = 0; i < t->reflection().enumMemberCount; i++)

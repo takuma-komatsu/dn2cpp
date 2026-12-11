@@ -1060,7 +1060,7 @@ Dn2CppObject* dn2cpp_get_uninitialized_object(Dn2CppType* t)
     size_t sz = want > floor ? want : floor;
     auto* o = static_cast<Dn2CppObject*>(dn2cpp_alloc(sz));
     o->type = ti;
-    if (ti->finalize != nullptr)
+    if (ti->finalizer() != nullptr)
         dn2cpp_register_finalizer(o);
     return o;
 }
@@ -1574,7 +1574,7 @@ Dn2CppString* dn2cpp_enum_format_raw_integer(Dn2CppType* type, const void* rawDa
             ti = dn2cpp_type_require(type);
             if ((ti->flags & DN2CPP_TF_ENUM) == 0)
                 dn2cpp_throw_argument_param(DN2CPP_SR_MUST_BE_ENUM, "enumType");
-            if (ti->enumUnderlying != underlying)
+            if (ti->enum_underlying() != underlying)
                 dn2cpp_throw_argument_param("Enum formatter underlying type does not match enumType.", "enumType");
             break;
         default:
@@ -3498,8 +3498,10 @@ static Dn2CppObject* dn2cpp_meta_object_finalize(const Dn2CppTypeInfo* const* ar
 {
     (void)args;
     (void)argv;
-    if (receiver != nullptr && receiver->type->finalize != nullptr)
-        receiver->type->finalize(receiver);
+    if (receiver == nullptr)
+        return nullptr;
+    if (const auto finalize = receiver->type->finalizer())
+        finalize(receiver);
     return nullptr;
 }
 
@@ -4888,7 +4890,7 @@ static const void* dn2cpp_object_slot_body(const Dn2CppTypeInfo* ti, const Dn2Cp
         return reinterpret_cast<const void*>(ti->equals);
     if (std::strcmp(root->methodName, "GetHashCode") == 0)
         return reinterpret_cast<const void*>(ti->gethashcode);
-    return reinterpret_cast<const void*>(ti->finalize);
+    return reinterpret_cast<const void*>(ti->finalizer());
 }
 
 // Whether class level `ti` overrides Object virtual `root`, read from the dispatch
@@ -7039,7 +7041,7 @@ Dn2CppObject* dn2cpp_methodref_invoke(Dn2CppMethodRef* m, Dn2CppObject* obj, Dn2
 // ---- reflection: CreateDelegate (the reflection -> delegate bridge) ----
 
 // The bind node's header tag (identity only — never surfaced as a managed Type).
-const Dn2CppTypeInfo dn2cpp_reflbind_type = { "<ReflectionDelegateBind>", nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppReflBind), 0, 0, 0, 0, 0, nullptr };
+const Dn2CppTypeInfo dn2cpp_reflbind_type = { "<ReflectionDelegateBind>", nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppReflBind), 0, 0, 0, 0, 0, nullptr };
 
 static thread_local const Dn2CppTypeInfo* t_null_receiver_context_type = nullptr;
 
@@ -9472,7 +9474,7 @@ static Dn2CppObject* dn2cpp_ctor_invoke_argv(Dn2CppMetadataHandle<Dn2CppMethodIn
     // it is registered before the ctor runs — an object is finalizable from
     // the moment it is allocated, so a throwing ctor still finalizes the
     // partially constructed instance. Value types never have finalizers.
-    if (!isValue && ti->finalize != nullptr)
+    if (!isValue && ti->finalizer() != nullptr)
         dn2cpp_register_finalizer(obj);
     // For a value type the ctor's `this` is the unboxed payload (obj+1).
     Dn2CppObject* self = isValue
@@ -11528,13 +11530,13 @@ static Dn2CppString* dn2cpp_mod_box_tostring(Dn2CppObject* o)
 // The abstract shells: instanceSize 0 is the "never an instance's header word"
 // claim (like MemberInfo/MethodBase in dn2cpp_core.h's Dn2CppTypeInfo note).
 Dn2CppTypeInfo dn2cpp_assembly_type =
-    { "System.Reflection.Assembly", &dn2cpp_object_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_ABSTRACT, 0, 0, 0, dn2cpp_nonpublic_default_ctor_with_cctor_reflection };
+    { "System.Reflection.Assembly", &dn2cpp_object_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_ABSTRACT, 0, 0, 0, dn2cpp_nonpublic_default_ctor_with_cctor_reflection };
 const Dn2CppTypeInfo dn2cpp_module_type =
-    { "System.Reflection.Module", &dn2cpp_object_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_ABSTRACT, 0, 0, 0, dn2cpp_nonpublic_default_ctor_with_cctor_reflection };
+    { "System.Reflection.Module", &dn2cpp_object_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_ABSTRACT, 0, 0, 0, dn2cpp_nonpublic_default_ctor_with_cctor_reflection };
 Dn2CppTypeInfo dn2cpp_runtime_assembly_type =
-    { "System.Reflection.RuntimeAssembly", &dn2cpp_assembly_type, nullptr, nullptr, dn2cpp_asm_box_tostring, 0, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppAsmBox), 0, 0, 0, 0, 0, nullptr };
+    { "System.Reflection.RuntimeAssembly", &dn2cpp_assembly_type, nullptr, nullptr, dn2cpp_asm_box_tostring, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppAsmBox), 0, 0, 0, 0, 0, nullptr };
 const Dn2CppTypeInfo dn2cpp_runtime_module_type =
-    { "System.Reflection.RuntimeModule", &dn2cpp_module_type, nullptr, nullptr, dn2cpp_mod_box_tostring, 0, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppAsmBox), 0, 0, 0, 0, 0, nullptr };
+    { "System.Reflection.RuntimeModule", &dn2cpp_module_type, nullptr, nullptr, dn2cpp_mod_box_tostring, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppAsmBox), 0, 0, 0, 0, 0, nullptr };
 
 // Registry rows, metadata blobs and native fallbacks can have different addresses
 // for the same name. Keep one GC-rooted object per (simple name, runtime kind).
@@ -13731,8 +13733,8 @@ static Dn2CppArrCopyView dn2cpp_array_copy_view(Dn2CppObject* a)
     }
     bool isI4 = el == &dn2cpp_int32_type || el == &dn2cpp_uint32_type
         || (el != nullptr && (el->flags & DN2CPP_TF_ENUM) != 0
-            && (el->enumUnderlying == &dn2cpp_int32_type
-                || el->enumUnderlying == &dn2cpp_uint32_type));
+            && (el->enum_underlying() == &dn2cpp_int32_type
+                || el->enum_underlying() == &dn2cpp_uint32_type));
     if (isI4)
     {
         auto* i = static_cast<Dn2CppArrayI4*>(a);
