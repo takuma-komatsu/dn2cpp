@@ -353,8 +353,8 @@ gate_string_clone_prefix_asserts() {
     gate_output select "$EXPFILE" "$out/string-clone-expected.stdout" --before '== safe string memberwise copies ==' --policy crlf
     gate_output compare "$out/string-clone-prefix.stdout" "$out/string-clone-expected.stdout" --policy crlf
 }
-# Check actual literal/pooled registry keys and nameless constructed rows.
-# Offset decoding is in bytes, not source characters.
+# Check actual literal/pooled registry keys and the identity index of nameless
+# constructed handles. Offset decoding is in bytes, not source characters.
 gate_type_registry_names() {
     gate_python - "$@" <<'PYREGISTRY'
 import ast
@@ -365,19 +365,25 @@ from pathlib import Path
 out = Path(sys.argv[1])
 pool = bytearray()
 registry = None
+identity = ""
 literals = []
 types = {}
 count = None
+identity_count = None
 for path in out.glob("generated*.cpp"):
     with path.open(encoding="utf-8") as cpp:
         for line in cpp:
             if line.startswith("const Dn2CppTypeRegEntry dn2cpp_type_registry[] ="):
                 registry = line
+            elif line.startswith("static const Dn2CppTypeInfo* const dn2cpp_type_identity_index[] ="):
+                identity = line
             elif line.startswith("static const char* const dn2cpp_type_name_literals[] ="):
                 literals = [ast.literal_eval("b" + expr).split(b"\0", 1)[0]
                             for expr in re.findall(r'"(?:[^"\\]|\\.)*"', line)]
             elif line.startswith("const Dn2CppTypeRegistryInfo dn2cpp_type_registry_info ="):
-                count = int(line.partition("{")[2].partition(",")[0])
+                fields = line.partition("{")[2].rpartition("}")[0].split(",")
+                count = int(fields[0])
+                identity_count = int(fields[-1])
             elif line.startswith("extern const char md_name_pool[] ="):
                 for root in cpp:
                     if root.strip() == ";":
@@ -392,31 +398,31 @@ if registry is None:
     raise SystemExit("FAIL: type name registry missing")
 aliases = dict(re.findall(r"(md_name_\d+) = md_name_pool \+ (\d+);",
                           (out / "generated.h").read_text(encoding="utf-8")))
-rows = re.findall(r'\{ (md_name_\d+ - md_name_pool|~\d+|Dn2CppTypeRegEntry::nameless), \d+u, &(\w+) \}', registry)
+rows = re.findall(r'\{ (md_name_\d+ - md_name_pool|~\d+), \d+u, &(\w+) \}', registry)
 if len(rows) != count:
     raise SystemExit("FAIL: could not read every type name registry key")
+handles = re.findall(r'&(\w+)', identity)
+if len(handles) != identity_count:
+    raise SystemExit("FAIL: could not read every type identity index entry")
 
 def pooled_name(alias):
     start = int(aliases[alias])
     return bytes(pool[start:pool.index(0, start)])
 
 keys = set()
-nameless = set()
 for expr, symbol in rows:
     if expr.startswith("~"):
         key = literals[int(expr[1:])]
-    elif expr == "Dn2CppTypeRegEntry::nameless":
-        if not types.get(symbol):
-            raise SystemExit(f"FAIL: nameless registry row has no structural type-info: {symbol}")
-        nameless.add(symbol)
-        continue
     else:
         key = pooled_name(expr.partition(" ")[0])
     keys.add(key)
+for symbol in handles:
+    if not types.get(symbol):
+        raise SystemExit(f"FAIL: identity index entry has no structural type-info: {symbol}")
 for wanted in sys.argv[2:]:
     if wanted.startswith("@"):
-        if not any(re.search(wanted[1:], symbol) for symbol in nameless):
-            raise SystemExit(f"FAIL: expected nameless structural registry row: {wanted}")
+        if not any(re.search(wanted[1:], symbol) for symbol in handles):
+            raise SystemExit(f"FAIL: expected structural identity index entry: {wanted}")
         continue
     missing = wanted.startswith("!")
     name = wanted[1:] if missing else wanted

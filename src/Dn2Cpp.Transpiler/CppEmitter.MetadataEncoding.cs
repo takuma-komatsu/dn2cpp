@@ -117,7 +117,7 @@ internal sealed partial class CppEmitter
         // The live image root makes the codec ABI check survive linker dead stripping.
         // Append after all indexed entries so their original ids do not move.
         if (block.Id == 0)
-            values.Add("&dn2cpp_metadata_row_layout_v5");
+            values.Add("&dn2cpp_metadata_row_layout_v6");
         if (values.Count == 0)
             values.Add("nullptr");
         sb.AppendLine($"extern const void* const {symbol}[] = {{ {string.Join(", ", values)} }};");

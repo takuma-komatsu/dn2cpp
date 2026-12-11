@@ -98,7 +98,7 @@ internal sealed partial class CppEmitter
             NoteExtraName(row.Method);
         }
         var extra = MetadataNameLayout(extraNames);
-        if (extra.Bytes + _typeRegistryIndices.Count > int.MaxValue)
+        if (extra.Bytes + _typeRegistryHandleCount > int.MaxValue)
             throw new InvalidOperationException("Native stack names exceed the 31-bit reference range.");
         uint NameRef(string name) => _metadataNameIds.TryGetValue(name, out int id)
             ? (uint)metadataNameOffsets[id]

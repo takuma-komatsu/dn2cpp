@@ -18,7 +18,7 @@ struct Dn2CppEnumMember;
 
 // Every image references its metadata schema so an older runtime fails to
 // link instead of decoding packed fields or type registry entries incorrectly.
-extern const uint8_t dn2cpp_metadata_row_layout_v5;
+extern const uint8_t dn2cpp_metadata_row_layout_v6;
 
 // No pointers: even equal-shaped methods keep their own declaring type and invoke target.
 struct Dn2CppPackedMethodShape

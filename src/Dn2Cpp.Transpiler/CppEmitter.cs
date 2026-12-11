@@ -6320,15 +6320,22 @@ internal sealed partial class CppEmitter
     private bool UseStructuralTypeNames => !_hotUpdateBase && _backend is ConsoleBackend;
 
     private readonly HashSet<string> _namelessTypeInfos = new(StringComparer.Ordinal);
+    // Positions in the runtime's dn2cpp_type_registry_handle order: named rows, then
+    // the identity index.
     private readonly Dictionary<string, int> _typeRegistryIndices = new(StringComparer.Ordinal);
+    private int _typeRegistryHandleCount;
 
     /// <summary>Assembly-scoped names resolve leaves and generic definitions.
-    /// Constructed types keep their original handles for structural lookup and enumeration.</summary>
+    /// Handles without a name (constructed types, structurally named arrays) live in a
+    /// pointer-only identity index for structural lookup and enumeration.</summary>
     private void EmitTypeRegistry(StringBuilder sb)
     {
         sb.AppendLine("// ---- type name registry (Type.GetType) ----");
         var seen = new HashSet<(string Name, string? Assembly)>();
-        var rows = new List<(string? Name, string Handle, int Rank, bool ParentWinner)>();
+        var rows = new List<(string Name, string Handle, int Rank, bool ParentWinner)>();
+        var identity = new List<string>();
+        // A handle's first row decides its position: >= 0 a named row, < 0 ~(identity entry).
+        var positions = new Dictionary<string, int>(StringComparer.Ordinal);
         var caseRanks = BuildTypeNameCaseRanks();
         // Nested folded lookup compares siblings only after its exact parent is chosen.
         var maxSiblingRanks = new Dictionary<(string Assembly, string Parent), Dictionary<string, int>>();
@@ -6367,12 +6374,17 @@ internal sealed partial class CppEmitter
         {
             if (name is not null && _namelessTypeInfos.Contains(handle.Substring(1)))
                 name = null;
-            if (name is null ? _typeRegistryIndices.ContainsKey(handle) : !seen.Add((name, assembly)))
+            if (name is null)
+            {
+                if (positions.TryAdd(handle, ~identity.Count))
+                    identity.Add(handle);
                 return;
-            int rank = name is not null && assembly is not null
-                && caseRanks.TryGetValue((assembly, name), out int known) ? known : 0;
-            _typeRegistryIndices.TryAdd(handle, rows.Count);
-            rows.Add((name, handle, rank, name is null || ParentWinner(name, assembly)));
+            }
+            if (!seen.Add((name, assembly)))
+                return;
+            int rank = assembly is not null && caseRanks.TryGetValue((assembly, name), out int known) ? known : 0;
+            positions.TryAdd(handle, rows.Count);
+            rows.Add((name, handle, rank, ParentWinner(name, assembly)));
         }
         // The seed is DERIVED from the three runtime type-info tables, never listed here:
         // typeof asks them through ClassInfo.CppTypeInfoName, so a second list is a second
@@ -6437,9 +6449,7 @@ internal sealed partial class CppEmitter
             // Every alias denotes a byte in the same array. Keep other names'
             // exact UTF-8 literals out of the metadata pool.
             string name;
-            if (row.Name is null)
-                name = "Dn2CppTypeRegEntry::nameless";
-            else if (_metadataNameIds.ContainsKey(row.Name) && IsCLiteralSafe(row.Name))
+            if (_metadataNameIds.ContainsKey(row.Name) && IsCLiteralSafe(row.Name))
                 name = InternMetadataName(row.Name) + " - md_name_pool";
             else
             {
@@ -6454,10 +6464,16 @@ internal sealed partial class CppEmitter
         sb.AppendLine(" };");
         if (literalNames.Count != 0)
             sb.AppendLine("static const char* const dn2cpp_type_name_literals[] = { " + string.Join(", ", literalNames) + " };");
+        if (identity.Count != 0)
+            sb.AppendLine("static const Dn2CppTypeInfo* const dn2cpp_type_identity_index[] = { " + string.Join(", ", identity) + " };");
         string forwarderTable = forwarders.Count == 0 ? "nullptr" : "dn2cpp_type_forwarders";
         string literalTable = literalNames.Count == 0 ? "nullptr" : "dn2cpp_type_name_literals";
-        sb.AppendLine($"const Dn2CppTypeRegistryInfo dn2cpp_type_registry_info = {{ {rows.Count}, {forwarders.Count}, {forwarderTable}, md_name_pool, {literalTable} }};");
+        string identityTable = identity.Count == 0 ? "nullptr" : "dn2cpp_type_identity_index";
+        sb.AppendLine($"const Dn2CppTypeRegistryInfo dn2cpp_type_registry_info = {{ {rows.Count}, {forwarders.Count}, {forwarderTable}, md_name_pool, {literalTable}, {identityTable}, {identity.Count} }};");
         sb.AppendLine();
+        foreach (var (handle, position) in positions)
+            _typeRegistryIndices.Add(handle, position >= 0 ? position : rows.Count + ~position);
+        _typeRegistryHandleCount = rows.Count + identity.Count;
     }
 
     /// <summary>Runtime-instantiation template rows: one per eligible template
