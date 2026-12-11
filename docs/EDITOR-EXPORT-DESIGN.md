@@ -1001,10 +1001,10 @@ Godot 4 does not support C# on the Web at all: a mono-enabled editor refuses
 every Web export outright. dn2cpp closes that hole with the same drop-in the
 other platforms use.
 
-### The load path — and why it needs no engine change
+### The Web load path
 
 1. The game is transpiled to C++ and compiled by Emscripten into a WebAssembly
-   **side module**, staged as **`<Assembly>.so`** (no `lib` prefix).
+   **side module**, staged as **`libdn2cpp.wasm`**, independent of the project name.
 2. The C# export plugin hands it to the platform exporter with
    `AddSharedObject`. The Web exporter copies every shared object **flat beside
    `index.html`** — it takes `.get_file()`, so the
@@ -1014,14 +1014,11 @@ other platforms use.
 3. `platform/web/js/engine/config.js` turns that list into Emscripten's
    `Module.dynamicLibraries`, which the loader preloads **before `main()` runs**.
 4. At startup `GDMono` finds no hostfxr and no coreclr and falls through to
-   `try_load_native_aot_library()`, which compiles for the Web unchanged because
-   the platform defines `UNIX_ENABLED`, asking for
-   `<api_assemblies_dir>/<Assembly>.so`. `OS_Web::open_dynamic_library()`
-   **strips the directory** and `dlopen`s the bare file name, already in the
-   loaded-library registry.
+   `try_load_native_aot_library()`, which opens `libdn2cpp.wasm` by its bare
+   name in Emscripten's preloaded library registry, without a filesystem lookup.
 
-So **the staged file name is the entire contract**, and the assemblies directory
-the other platforms need never has to exist.
+Give each exported C# game its own directory, even without compression:
+every page loads its game code from the adjacent `libdn2cpp.wasm`.
 
 ### What the fork must change (three engine files, none of them the ABI)
 
@@ -1029,7 +1026,7 @@ the other platforms need never has to exist.
 |---|---|---|
 | `platform/web/detect.py` | `get_flags()` gains `"supported": ["mono"]` | Without it `modules/mono/config.py` exits outright. The C# module had never been compiled for wasm32. |
 | `platform/web/export/export_plugin.cpp` | the `#ifdef MODULE_MONO_ENABLED` refusal in `has_valid_export_configuration` becomes a warning | It refused *every* Web export from a mono editor, a GDScript project included. Editor-only validation; not in the template binary. |
-| `modules/mono/mono_gd/gd_mono.cpp` | the assemblies-dir existence check carves out `WEB_ENABLED` | That directory cannot exist on the Web (above), and the check runs *before* the AOT fallback, so it fails a perfectly loadable game. |
+| `modules/mono/mono_gd/gd_mono.cpp` | the Web load uses `libdn2cpp.wasm` and skips the assemblies-directory check | The loader registers the game side module by filename; no such directory exists on the Web. |
 
 None of these touch the ABI no-touch list (§1), and the Web gate re-asserts the
 fingerprints — this being the only lane that changes engine C++ makes that

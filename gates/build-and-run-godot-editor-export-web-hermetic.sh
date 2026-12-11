@@ -340,7 +340,7 @@ awk '
 # editor setting a stale project file left behind among them.
 godot_fork_assert_bundled_buildtools "$OUT/export.log" "$EXPORTER_LOG" "$STAGED_DN2CPP" "$OUT" || exit 1
 
-DROPIN="$WEBDIR/$PROJECT_NAME.so"
+DROPIN="$WEBDIR/libdn2cpp.wasm"
 [ -f "$DROPIN" ] || {
     echo "FAIL: no drop-in beside index.html at $DROPIN" >&2; ls -la "$WEBDIR" >&2; exit 1; }
 # A release side module has no name section, so grepping the file for a symbol
