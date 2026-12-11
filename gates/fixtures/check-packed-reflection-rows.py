@@ -15,9 +15,9 @@ def unique(pattern, text, subject):
 out = pathlib.Path(sys.argv[1])
 source = "\n".join(path.read_text(encoding="utf-8") for path in sorted(out.glob("generated*.cpp")))
 schema_source = pathlib.Path("runtime/core/dn2cpp_metadata.cpp").read_text(encoding="utf-8")
-blocks = unique(r"const Dn2CppMetadataBlock dn2cpp_metadata_blocks\[\] = \{(.*?)\n\};",
+blocks = unique(r"const void\* const dn2cpp_metadata_blocks\[\] = \{(.*?)\n\};",
                 source, "metadata block registry")
-pools = re.findall(r"\{\s*(md_ptr_[0-9]+),", blocks)
+pools = re.findall(r"^\s*(md_ptr_[0-9]+),$", blocks, re.M)
 
 
 def decode(record, kind):

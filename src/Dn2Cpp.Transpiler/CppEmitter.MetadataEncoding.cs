@@ -117,7 +117,7 @@ internal sealed partial class CppEmitter
         // The live image root makes the codec ABI check survive linker dead stripping.
         // Append after all indexed entries so their original ids do not move.
         if (block.Id == 0)
-            values.Add("&dn2cpp_metadata_row_layout_v6");
+            values.Add("&dn2cpp_metadata_row_layout_v7");
         if (values.Count == 0)
             values.Add("nullptr");
         sb.AppendLine($"extern const void* const {symbol}[] = {{ {string.Join(", ", values)} }};");
@@ -132,12 +132,56 @@ internal sealed partial class CppEmitter
         foreach (var ctors in _metadataCtorRanges)
             if (ctors.Size != 0)
                 sb.AppendLine($"extern const uint8_t {ctors.Symbol}[{ctors.Size}];");
-        sb.AppendLine("const Dn2CppMetadataBlock dn2cpp_metadata_blocks[] = {");
+        sb.AppendLine("const void* const dn2cpp_metadata_blocks[] = {");
         for (int i = 0; i < _metadataBlockCount; i++)
-            sb.AppendLine($"    {{ md_ptr_{i}, {(i == 0 && _metadataHasPackedText ? "&md_image_text" : "nullptr")}, {_metadataMethodRanges[i].Symbol}, {_metadataMethodRanges[i].Size}, "
-                    + $"{_metadataCtorRanges[i].Symbol}, {_metadataCtorRanges[i].Size} }},");
+            sb.AppendLine($"    md_ptr_{i},");
         sb.AppendLine("};");
         sb.AppendLine($"const std::size_t dn2cpp_metadata_block_count = {_metadataBlockCount};");
+        EmitMetadataImage(sb);
+    }
+
+    // Each group indexes the actually present method/constructor extents of 16
+    // blocks. Taking a rank in its mask locates a block's ranges in O(1), without
+    // per-block range pointers or any dependence on linker symbol ordering.
+    private void EmitMetadataImage(StringBuilder sb)
+    {
+        var groups = new StringBuilder();
+        var extents = new StringBuilder();
+        uint count = 0, mask = 0, first = 0;
+        for (int i = 0; i < _metadataBlockCount; i++)
+        {
+            int shift = 2 * (i % 16);
+            var method = _metadataMethodRanges[i];
+            var ctor = _metadataCtorRanges[i];
+            if (method.Size != 0)
+            {
+                mask |= 1u << shift;
+                extents.AppendLine($"    {{ {method.Symbol}, {method.Size} }},");
+                count++;
+            }
+            if (ctor.Size != 0)
+            {
+                mask |= 2u << shift;
+                extents.AppendLine($"    {{ {ctor.Symbol}, {ctor.Size} }},");
+                count++;
+            }
+            if (i % 16 == 15 || i == _metadataBlockCount - 1)
+            {
+                groups.AppendLine($"    {{ {first}u, {mask}u }},");
+                first = count;
+                mask = 0;
+            }
+        }
+        if (count != 0)
+        {
+            sb.AppendLine("static const Dn2CppMetadataExtentGroup md_extent_groups[] = {");
+            sb.Append(groups).AppendLine("};");
+            sb.AppendLine("static const Dn2CppMetadataExtent md_extents[] = {");
+            sb.Append(extents).AppendLine("};");
+        }
+        sb.AppendLine("const Dn2CppMetadataImage dn2cpp_metadata_image = { "
+            + (_metadataHasPackedText ? "&md_image_text" : "nullptr") + ", "
+            + (count != 0 ? "md_extent_groups, md_extents" : "nullptr, nullptr") + " };");
     }
 
     private string MetadataPointer(string expression)
