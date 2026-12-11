@@ -2071,7 +2071,7 @@ Dn2CppString* dn2cpp_string_join_enum_n(Dn2CppString* sep, const void* data, int
                                         const Dn2CppTypeInfo* eti)
 {
     if (data == nullptr || n < 0) n = 0;
-    const Dn2CppTypeInfo* u = eti->enumUnderlying;
+    const Dn2CppTypeInfo* u = eti->enum_underlying();
     auto** e = static_cast<Dn2CppString**>(dn2cpp_alloc(sizeof(Dn2CppString*) * (n > 0 ? n : 1)));
     for (int32_t i = 0; i < n; i++)
     {
@@ -2374,8 +2374,8 @@ Dn2CppObject* dn2cpp_array_clone_dyn(Dn2CppObject* src)
         return reinterpret_cast<Dn2CppObject*>(dn2cpp_array_clone_ref(static_cast<Dn2CppArrayRef*>(src)));
     bool isI4 = el == &dn2cpp_int32_type || el == &dn2cpp_uint32_type
         || (el != nullptr && (el->flags & DN2CPP_TF_ENUM) != 0
-            && (el->enumUnderlying == &dn2cpp_int32_type
-                || el->enumUnderlying == &dn2cpp_uint32_type));
+            && (el->enum_underlying() == &dn2cpp_int32_type
+                || el->enum_underlying() == &dn2cpp_uint32_type));
     if (isI4)
         return reinterpret_cast<Dn2CppObject*>(dn2cpp_array_clone_i4(static_cast<Dn2CppArrayI4*>(src)));
     return reinterpret_cast<Dn2CppObject*>(dn2cpp_array_clone_n(static_cast<Dn2CppArrayN*>(src)));
@@ -2397,8 +2397,8 @@ static int dn2cpp_array_rep_dyn(Dn2CppObject* o, const char* who)
         return 0;
     bool isI4 = el == &dn2cpp_int32_type || el == &dn2cpp_uint32_type
         || (el != nullptr && (el->flags & DN2CPP_TF_ENUM) != 0
-            && (el->enumUnderlying == &dn2cpp_int32_type
-                || el->enumUnderlying == &dn2cpp_uint32_type));
+            && (el->enum_underlying() == &dn2cpp_int32_type
+                || el->enum_underlying() == &dn2cpp_uint32_type));
     return isI4 ? 1 : 2;
 }
 

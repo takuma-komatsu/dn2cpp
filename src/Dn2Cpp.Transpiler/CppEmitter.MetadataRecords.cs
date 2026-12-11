@@ -74,9 +74,16 @@ internal sealed partial class CppEmitter
                 typeObject = "&ty_" + symbol;
             }
         }
+        string enumOrFinalizer = data.FinalizeFn;
+        if (data.EnumUnderlying != "nullptr")
+        {
+            if (enumOrFinalizer != "nullptr")
+                throw new InvalidOperationException($"Enum {symbol} cannot have a finalizer.");
+            enumOrFinalizer = $"Dn2CppEnumOrFinalizer::for_enum({data.EnumUnderlying})";
+        }
         string[] hot = {
             data.Name is null ? "nullptr" : InternMetadataName(data.Name), data.Base, data.Vtable, data.Interfaces, data.ToStringFn, data.HashFn, data.EqualsFn,
-            data.GenericDef, data.GenericArgs, data.EnumUnderlying, data.ElementType, data.FinalizeFn, data.Rgctx, typeObject,
+            data.GenericDef, data.GenericArgs, enumOrFinalizer, data.ElementType, data.Rgctx, typeObject,
             data.InstanceSize, data.InterfaceCount.ToString(), data.Flags, data.GenericArgCount.ToString(), data.ArrayRank.ToString(), data.VarianceMask.ToString(),
             coldHandle,
         };

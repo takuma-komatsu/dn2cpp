@@ -478,6 +478,28 @@ enum Dn2CppBuiltinDateFormat : int32_t
     DN2CPP_DATE_FORMAT_TIMEONLY = 19,
 };
 
+// DN2CPP_TF_ENUM selects the active member. An enum has no finalizer.
+struct Dn2CppEnumOrFinalizer
+{
+    using Finalizer = void (*)(Dn2CppObject*);
+    constexpr Dn2CppEnumOrFinalizer(Finalizer fn = nullptr) : finalizer(fn) {}
+
+    static constexpr Dn2CppEnumOrFinalizer for_enum(const Dn2CppTypeInfo* underlying)
+    {
+        return Dn2CppEnumOrFinalizer(underlying);
+    }
+
+private:
+    constexpr explicit Dn2CppEnumOrFinalizer(const Dn2CppTypeInfo* underlying) : enumUnderlying(underlying) {}
+
+    union
+    {
+        const Dn2CppTypeInfo* enumUnderlying;
+        Finalizer finalizer;
+    };
+    friend struct Dn2CppTypeInfo;
+};
+
 // Dispatch and allocation paths read this fixed metadata without decoding.
 struct Dn2CppTypeInfo
 {
@@ -493,10 +515,8 @@ struct Dn2CppTypeInfo
     // Closed instantiations name their definition; open definitions point at self.
     const Dn2CppTypeInfo* genericDef;
     const Dn2CppTypeInfo* const* genericArgs;
-    // Enum unboxing and array assignability need these without reflection decoding.
-    const Dn2CppTypeInfo* enumUnderlying;
+    Dn2CppEnumOrFinalizer enumOrFinalizer;
     const Dn2CppTypeInfo* elementType;
-    void (*finalize)(Dn2CppObject*);
     const void* const* rgctx;
     // Interned companion: typeof/GetType load it without a lock or allocation.
     Dn2CppTypeObjectSlot typeObject;
@@ -516,9 +536,13 @@ struct Dn2CppTypeInfo
     {
         return reflectionData != nullptr ? *reflectionData : dn2cpp_empty_type_reflection;
     }
+
+    inline const Dn2CppTypeInfo* enum_underlying() const;
+    inline Dn2CppEnumOrFinalizer::Finalizer finalizer() const;
+    inline void set_finalizer(Dn2CppEnumOrFinalizer::Finalizer fn);
 };
-static_assert(sizeof(void*) != 8 || sizeof(Dn2CppTypeInfo) <= 160,
-    "The direct type metadata must fit in 160 bytes on 64-bit targets.");
+static_assert(sizeof(void*) != 8 || sizeof(Dn2CppTypeInfo) <= 144,
+    "The direct type metadata must fit in 144 bytes on 64-bit targets.");
 
 // Dn2CppTypeInfo::varianceOrDateFormat, 2 bits per type parameter.
 #define DN2CPP_VAR_NONE 0
@@ -734,6 +758,16 @@ constexpr Dn2CppTypeInfo dn2cpp_ti_with_typeobject(Dn2CppTypeInfo ti, const Dn2C
 #define DN2CPP_TF_GENERICPARAM 0x40000000
 // Rank-one non-SZ arrays use a different layout and identity than T[].
 #define DN2CPP_TF_NON_SZ_ARRAY (-2147483647 - 1)
+
+inline const Dn2CppTypeInfo* Dn2CppTypeInfo::enum_underlying() const
+{
+    return (flags & DN2CPP_TF_ENUM) != 0 ? enumOrFinalizer.enumUnderlying : nullptr;
+}
+
+inline Dn2CppEnumOrFinalizer::Finalizer Dn2CppTypeInfo::finalizer() const
+{
+    return (flags & DN2CPP_TF_ENUM) == 0 ? enumOrFinalizer.finalizer : nullptr;
+}
 
 inline bool dn2cpp_type_has_name(const Dn2CppTypeInfo* ti)
 {
@@ -3271,7 +3305,7 @@ int32_t dn2cpp_paramref_has_default_value(Dn2CppParamRef* p);
 int32_t dn2cpp_paramref_is_optional(Dn2CppParamRef* p);
 Dn2CppArrayRef* dn2cpp_paramref_custom_modifiers(Dn2CppParamRef* p, int32_t required);
 // Enum.InternalGetCorElementType: the CorElementType code of the boxed enum's
-// underlying primitive (read from the type-info's enumUnderlying handle).
+// underlying primitive (read from the type-info).
 int32_t dn2cpp_enum_cor_element_type(Dn2CppObject* e);
 int32_t dn2cpp_enum_type_cor_element_type(Dn2CppType* type);
 Dn2CppType* dn2cpp_enum_internal_get_underlying_type(Dn2CppType* type);
@@ -3615,7 +3649,7 @@ extern const Dn2CppTypeInfo dn2cpp_aggregate_exception_type;
 // The shared base of every per-enum type-info. A boxed enum's runtime type
 // is its own synthesized Dn2CppTypeInfo (so `o is DayOfWeek` discriminates between
 // enums and from int), with this as its `base` — the runtime recognizes an enum by
-// `t->base == &dn2cpp_enum_type` and formats/hashes the int32 payload accordingly.
+// DN2CPP_TF_ENUM and formats/hashes the int32 payload accordingly.
 // Non-const like dn2cpp_string_type: the boxed-enum interface-dispatch map is
 // installed onto it at startup (dn2cpp_enum_set_interfaces) — one map serves every
 // enum, because dn2cpp_resolve_interface_walk consults the base chain and the
@@ -3879,6 +3913,13 @@ int64_t dn2cpp_gc_allocated_bytes_current_thread();
 int64_t dn2cpp_gc_total_allocated_bytes();
 
 [[noreturn]] void dn2cpp_fail(const char* message);
+
+inline void Dn2CppTypeInfo::set_finalizer(Dn2CppEnumOrFinalizer::Finalizer fn)
+{
+    if ((flags & (DN2CPP_TF_ENUM | DN2CPP_TF_VALUETYPE)) != 0)
+        dn2cpp_fail("A value type cannot have a finalizer");
+    enumOrFinalizer = fn;
+}
 
 // What an EMPTY virtual slot holds. A null pointer there would jump to address 0 when
 // called, and the crash names nothing; an unreachable slot is a bug in the
@@ -7626,8 +7667,8 @@ inline bool dn2cpp_array_is_i4_elem(const Dn2CppTypeInfo* el)
 {
     return el == &dn2cpp_int32_type || el == &dn2cpp_uint32_type
         || (el != nullptr && (el->flags & DN2CPP_TF_ENUM) != 0
-            && (el->enumUnderlying == &dn2cpp_int32_type
-                || el->enumUnderlying == &dn2cpp_uint32_type));
+            && (el->enum_underlying() == &dn2cpp_int32_type
+                || el->enum_underlying() == &dn2cpp_uint32_type));
 }
 
 // The data address a pinned object exposes via GCHandle.AddrOfPinnedObject when the

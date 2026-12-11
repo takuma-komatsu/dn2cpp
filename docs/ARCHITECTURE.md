@@ -2419,7 +2419,9 @@ The reflection and generic virtual dispatch contracts are in
 [REFLECTION-DISPATCH-DESIGN.md](REFLECTION-DISPATCH-DESIGN.md).
 
 `Dn2CppTypeInfo` keeps type identity, layout, inheritance, dispatch, generic
-arguments and array classification directly addressable. Open generic definitions
+arguments and array classification directly addressable. The enum bit selects
+whether a shared slot holds the enum's underlying type or a class finalizer.
+The typed accessors never read the other member. Open generic definitions
 are keyed by their defining assembly and full name; their member, constraint and
 runtime-template metadata never shares an identity merely because names match.
 Name lookup retains that assembly through structural generic resolution.
