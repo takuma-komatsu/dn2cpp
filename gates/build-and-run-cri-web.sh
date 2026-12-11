@@ -510,7 +510,7 @@ cmp -s "$PUBLISHED_CRI" "$CRI_MANAGED_BROWSER" \
 echo "publish flavor OK: browser CriWare.CriAtomLE.dll"
 
 echo "== 5/6 Asserting the artifacts =="
-DROPIN="$WEBDIR/$PROJECT_NAME.so"
+DROPIN="$WEBDIR/libdn2cpp.wasm"
 godot_fork_web_export_template_assert "$FORK_ROOT/web_template_cri.zip" \
     "$FORK_ROOT/web_template_cri_debug.zip" "$WEBDIR" "CRI Release"
 # (a) the drop-in is beside the HTML, under the exact name the engine will
@@ -523,8 +523,8 @@ grep -qx "func godotsharp_game_main_init" "$OUT/dropin-exports.txt" || {
     head -20 "$OUT/dropin-exports.txt" >&2; exit 1; }
 # (b) the generated HTML tells the loader to preload it, and the template was a
 #     dlink build (only a dlink template has a dlopen that is not a NULL stub)
-grep -q "\"gdextensionLibs\":\[\"$PROJECT_NAME.so\"\]" "$WEBDIR/index.html" || {
-    echo "FAIL: index.html does not list $PROJECT_NAME.so in gdextensionLibs" >&2; exit 1; }
+grep -Fq '"gdextensionLibs":["libdn2cpp.wasm"]' "$WEBDIR/index.html" || {
+    echo "FAIL: index.html does not list libdn2cpp.wasm in gdextensionLibs" >&2; exit 1; }
 [ -f "$WEBDIR/index.side.wasm" ] || {
     echo "FAIL: no index.side.wasm — the export used a non-dlink template" >&2; exit 1; }
 # (c) no function exceeds V8's per-function ceiling (the stale-toolchain /
@@ -591,7 +591,7 @@ if ! godot_export_step 3600 "$OUT/export-debug.log" "$DEBUG_WEBDIR/index.html" \
 fi
 godot_fork_web_export_template_assert "$FORK_ROOT/web_template_cri_debug.zip" \
     "$FORK_ROOT/web_template_cri.zip" "$DEBUG_WEBDIR" "CRI Debug"
-DEBUG_DROPIN="$DEBUG_WEBDIR/$PROJECT_NAME.so"
+DEBUG_DROPIN="$DEBUG_WEBDIR/libdn2cpp.wasm"
 [ -f "$DEBUG_DROPIN" ] || { echo "FAIL: no Debug drop-in at $DEBUG_DROPIN" >&2; exit 1; }
 grep -qE '^func env\.cri' <<<"$(node gates/_wasm_symbols.js imports "$DEBUG_DROPIN")" || {
     echo "FAIL: the Debug drop-in imports no cri_* symbol" >&2

@@ -9,7 +9,7 @@
 #
 # The mechanism, and what each assertion below is really pinning:
 #
-#   * The drop-in is an Emscripten SIDE MODULE staged as `<Assembly>.so`. The C#
+#   * The drop-in is an Emscripten SIDE MODULE staged as `libdn2cpp.wasm`. The C#
 #     export plugin hands it to the platform exporter with AddSharedObject(), the
 #     Web exporter copies it FLAT next to index.html (it takes .get_file(), so the
 #     target sub-directory every other platform uses is ignored here) and lists it
@@ -18,10 +18,8 @@
 #     preloads before main() runs.
 #   * GDMono finds no hostfxr and no coreclr, falls through to
 #     try_load_native_aot_library(), and asks OS_Web::open_dynamic_library() for
-#     `<api_assemblies_dir>/<Assembly>.so`. That function STRIPS THE DIRECTORY and
-#     dlopen()s the bare file name -- which is already in the loaded-library
-#     registry. The load never touches a file system, which is why the assemblies
-#     directory the other platforms need does not exist here and does not have to.
+#     `libdn2cpp.wasm`, which dlopen() resolves by its preloaded registry name.
+#     The load does not need an assemblies directory or a filesystem lookup.
 #
 # So the staged file name is the entire contract, and section 6 asserts it three
 # ways: the file is beside index.html, the HTML names it, and it exports the
@@ -396,7 +394,7 @@ grep -qxF -- "$BASE_LINK_FLAGS" "$LINK_CACHE" || {
     grep '^DN2CPP_APP_LINK_FLAGS' "$LINK_CACHE" >&2 || true
     exit 1
 }
-DEFAULT_DROPIN="$WEBDIR/$PROJECT_NAME.so"
+DEFAULT_DROPIN="$WEBDIR/libdn2cpp.wasm"
 node gates/_wasm_symbols.js sections "$DEFAULT_DROPIN" > "$OUT/default-sections.txt"
 if grep -qx 'custom:name' "$OUT/default-sections.txt"; then
     echo "FAIL: keep_symbols defaults false, but the default Web drop-in has a name section" >&2
@@ -423,7 +421,7 @@ grep -qxF 'DN2CPP_APP_LINK_FLAGS:STRING=-sASSERTIONS=0 -g2' "$LINK_CACHE" || {
     exit 1
 }
 assert_wasm_optimization_level 1
-SYMBOL_DROPIN="$SYMBOL_WEBDIR/$PROJECT_NAME.so"
+SYMBOL_DROPIN="$SYMBOL_WEBDIR/libdn2cpp.wasm"
 node gates/_wasm_symbols.js sections "$SYMBOL_DROPIN" > "$OUT/symbol-sections.txt"
 grep -qx 'custom:name' "$OUT/symbol-sections.txt" || {
     echo "FAIL: keep_symbols=true produced no wasm name section" >&2
@@ -457,7 +455,7 @@ grep -qxF -- "$BASE_LINK_FLAGS" "$LINK_CACHE" || {
     exit 1
 }
 assert_wasm_optimization_level 2
-node gates/_wasm_symbols.js sections "$WEBDIR/$PROJECT_NAME.so" > "$OUT/final-sections.txt"
+node gates/_wasm_symbols.js sections "$WEBDIR/libdn2cpp.wasm" > "$OUT/final-sections.txt"
 if grep -qx 'custom:name' "$OUT/final-sections.txt"; then
     echo "FAIL: false after true left the wasm name section in the rebuilt drop-in" >&2
     exit 1
@@ -466,7 +464,7 @@ echo "Web diagnostic symbols OK: false -> true -> false reused one CMake slot; p
 echo "Web wasm optimization OK: default O2 -> O1 -> O2 reused one CMake slot and retained the GC passes"
 
 echo "== 6/9 Asserting the artifacts =="
-DROPIN="$WEBDIR/$PROJECT_NAME.so"
+DROPIN="$WEBDIR/libdn2cpp.wasm"
 godot_fork_web_export_template_assert "$FORK_ROOT/web_template.zip" \
     "$FORK_ROOT/web_template_debug.zip" "$WEBDIR" "stock Release"
 # (a) the drop-in is beside the HTML, under the exact name the engine will dlopen
@@ -479,8 +477,8 @@ grep -qx "godotsharp_game_main_init" "$OUT/dropin-exports.txt" || {
     head -20 "$OUT/dropin-exports.txt" >&2; exit 1; }
 # (c) the generated HTML tells the loader to preload it -- without this the
 #     dlopen finds nothing, and it is the exporter's job, not the engine's
-grep -q "\"gdextensionLibs\":\[\"$PROJECT_NAME.so\"\]" "$WEBDIR/index.html" || {
-    echo "FAIL: index.html does not list $PROJECT_NAME.so in gdextensionLibs" >&2
+grep -Fq '"gdextensionLibs":["libdn2cpp.wasm"]' "$WEBDIR/index.html" || {
+    echo "FAIL: index.html does not list libdn2cpp.wasm in gdextensionLibs" >&2
     head -c 600 >&2 <<<"$(grep -o 'GODOT_CONFIG = .*' "$WEBDIR/index.html")"; echo >&2; exit 1; }
 # (d) the engine itself is a side module: this is a dlink template, and only a
 #     dlink template has a dlopen that is not a stub returning NULL
@@ -491,7 +489,7 @@ grep -q "\"gdextensionLibs\":\[\"$PROJECT_NAME.so\"\]" "$WEBDIR/index.html" || {
 # This is the assert that makes the gate an oracle for the trim, and it must be on
 # the ARTIFACT, never on an exit code. A stale transpiler can accept the preset
 # yet emit untrimmed output because it does not know the current High default. Every exit code in this gate stays green, the export log keeps
-# all three dn2cpp markers, the .so is produced, it exports the entry point, and
+# all three dn2cpp markers, the game module is produced, it exports the entry point, and
 # index.html preloads it -- (a) through (d) above all pass -- and the module is
 # simply one no browser can instantiate. That is a stale toolchain, and the only
 # thing that can see it is the size of the function the trim exists to shrink:
@@ -1026,8 +1024,8 @@ if grep -qF "dn2cpp: compiling the drop-in library" "$FAIL_LOG"; then
     cat "$FAIL_LOG" >&2
     exit 1
 fi
-if [ -f "$FAILWEB/$PROJECT_NAME.so" ]; then
-    echo "FAIL: a failed transpile still shipped a drop-in at $FAILWEB/$PROJECT_NAME.so" >&2
+if [ -f "$FAILWEB/libdn2cpp.wasm" ]; then
+    echo "FAIL: a failed transpile still shipped a drop-in at $FAILWEB/libdn2cpp.wasm" >&2
     exit 1
 fi
 echo "a failed transpile fails the export (exit $fail_rc), and ships no drop-in"
@@ -1067,8 +1065,8 @@ if grep -qF "dn2cpp: transpiling" "$OUT/export-nodlink.log"; then
     cat "$OUT/export-nodlink.log" >&2
     exit 1
 fi
-if [ -f "$BADWEB/$PROJECT_NAME.so" ]; then
-    echo "FAIL: a non-dlink preset still shipped a drop-in at $BADWEB/$PROJECT_NAME.so" >&2
+if [ -f "$BADWEB/libdn2cpp.wasm" ]; then
+    echo "FAIL: a non-dlink preset still shipped a drop-in at $BADWEB/libdn2cpp.wasm" >&2
     exit 1
 fi
 echo "a non-dlink Web preset is refused before the transpile"

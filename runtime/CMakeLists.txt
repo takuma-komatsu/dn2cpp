@@ -1275,11 +1275,8 @@ if(DN2CPP_APP_DIR)
             target_link_options(${DN2CPP_APP_NAME} PRIVATE
                 -sSIDE_MODULE=2
                 "-sEXPORTED_FUNCTIONS=_godotsharp_game_main_init,_dn2cpp_dm_interop_size")
-            # Pin the artifact name. Under emcmake the suffix comes out ".so" only by
-            # an accident of module load order between two independently-versioned
-            # packages (cmake's and emscripten's), and the engine's UNIX branch
-            # dlopens <Assembly>.so — so being born with the name it will die with
-            # removes a whole class of confusion.
+            # Pin the link artifact independently of emcmake's suffix defaults.
+            # The editor stages this intermediate as libdn2cpp.wasm for export.
             set_target_properties(${DN2CPP_APP_NAME} PROPERTIES PREFIX "lib" SUFFIX ".so")
             _dn2cpp_split_side_module_relocs(${DN2CPP_APP_NAME})
         endif()
