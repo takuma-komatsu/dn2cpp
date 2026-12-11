@@ -1668,7 +1668,7 @@ ILDietConditionalNamedOnly.NamedApplication::.ctor stub=False"
 
 fi
 
-echo "== Lookups, unselected overloads, unrelated field types, preserved constructors, untouched types, joined names' unresolved alternatives, formed generic types and attribute metadata reads compile no bodies =="
+echo "== Lookups, unselected overloads, unrelated field types, preserved constructors, untouched types, private members excluded by runtime-name lookups, formed generic types and attribute metadata reads compile no bodies =="
 (
     DN2CPP_SAMPLE_PROJECT_DIR=samples/dotnet/ILDietControl/AbsenceOnly
     DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|sample-path:$DN2CPP_SAMPLE_PROJECT_DIR"
@@ -1686,13 +1686,17 @@ echo "== Lookups, unselected overloads, unrelated field types, preserved constru
         gate_output compare "$prefix" "$before" --policy crlf
         gate_output witness "$native" --count any --policy crlf \
             'lookup=LookedUp:String/LookedUpField:LookupFieldValue' 'overload=int:7' \
-            'unused-type=UnusedStatics' 'unrequested bodies stay absent end' 'joined=known' 'joined names end' \
+            'unused-type=UnusedStatics' 'unrequested bodies stay absent end' '== joined names keep eligible bodies ==' 'joined=known' 'joined names end' \
             'defined=True' 'data=[ILDietAbsenceOnly.DefinedOnlyAttribute]' \
             'data=[ILDietAbsenceOnly.DataOnlyAttribute]' 'filtered=requested' \
             'attribute metadata reads end' 'formed=FormedOnly`1' 'constructed=constructed:Int32' \
             'formed generic types end' 'framework-defined=True' \
             'framework-data=[System.Diagnostics.DebuggerDisplayAttribute]' \
             'framework-instance=Selected' 'framework attribute metadata reads end' || return 1
+        DN2CPP_JOINED_TARGET_NAME=Unnamed gate_capture_ok "$out/joined-runtime.native" run_bounded "$out/AbsenceOnly$EXE_EXT" || return $?
+        DN2CPP_JOINED_TARGET_NAME=Unnamed gate_capture_ok "$out/joined-runtime.oracle" gate_run_oracle "$_CG_APP" || return $?
+        gate_output compare "$out/joined-runtime.native.stdout" "$out/joined-runtime.oracle.stdout" --policy crlf || return $?
+        gate_output witness "$out/joined-runtime.native.stdout" --count 1 --policy crlf 'joined=unnamed'
     }
     # absence_definitions OUT TYPE MEMBER — "<body comments> <distinct mangled symbols>"
     # compiled for ILDietAbsenceOnly.TYPE::MEMBER; MEMBER '*' counts every member.
@@ -1773,13 +1777,14 @@ echo "== Lookups, unselected overloads, unrelated field types, preserved constru
                 || grep -Eq 'dn2cpp_cctor_run_startup\(&[A-Za-z0-9_]*UsedStatics' "$out"/generated*; then
             echo "FAIL: an untouched type initializer kept a guard, or one became a startup root" >&2; exit 1
         fi
-        # A name joined from a constant and an unresolved value admits the constant's
-        # target and still reports the site for the unresolved one.
-        assert_absence_case "$out" "a joined name with an unresolved alternative" \
-            'JoinedTarget::Unnamed' 'JoinedTarget::Known'
-        awk -F '\t' '$3 == "ILDietAbsenceOnly.Program::RunJoined()" { found = 1 } END { exit !found }' \
-                "$out/reflection-unrecognized.tsv" \
-            || { echo "FAIL: the joined name's unresolved alternative was not reported" >&2; exit 1; }
+        # Both arms target a known owner. The runtime name can select any public
+        # method, but it may not introduce bodies excluded by the binding flags.
+        assert_absence_case "$out" "a runtime name on a known owner" \
+            'JoinedTarget::Hidden' 'JoinedTarget::Known JoinedTarget::Unnamed'
+        if [ -f "$out/reflection-unrecognized.tsv" ] \
+                && grep -Fq 'ILDietAbsenceOnly.Program::RunJoined()' "$out/reflection-unrecognized.tsv"; then
+            echo 'FAIL: a runtime name lookup with a known owner warned' >&2; exit 1
+        fi
         # IsDefined and CustomAttributeData answer from rows alone; a typed instance read
         # constructs only the attribute type it names.
         assert_absence_case "$out" "an attribute metadata read" \

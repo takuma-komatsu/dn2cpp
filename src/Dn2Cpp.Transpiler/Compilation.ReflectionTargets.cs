@@ -62,7 +62,7 @@ internal sealed partial class Compilation
     /// delegate-binding rules.</summary>
     private sealed record TemplateLookup(LookupMemberKind? Kind, string? Name, int Flags, RResolved? Types, int Arity,
         bool AllowPrefix = false, RResolved? Returns = null, bool MostDerived = false, bool NamedBinding = false,
-        bool IncludeNestedTypes = true);
+        bool IncludeNestedTypes = true, bool RuntimeName = false);
 
     /// <summary>What a site asks of a template's clone: running the members a lookup
     /// selects, or constructing it with one of its constructors (<paramref name="Arguments"/>
@@ -658,8 +658,11 @@ internal sealed partial class Compilation
         if (kind is null && api.Op is not (ReflectionOp.GetMembers or ReflectionOp.GetMember))
             return;
         List<string>? names = null;
-        if (api.Name >= 0 && (names = KnownStrings(Operand(app, site, api.Name), out _)) is null)
-            return;
+        bool runtimeName = false;
+        if (api.Name >= 0)
+            names = LookupNames(Operand(app, site, api.Name), out runtimeName);
+        int? memberTypes = api.Op == ReflectionOp.GetMember && api.MemberTypes >= 0
+            ? MemberTypesMask(Operand(app, site, api.MemberTypes)) : null;
         var flagSet = api.Flags >= 0 ? FlagAlternatives(Operand(app, site, api.Flags), api.DefaultFlags, out _)
             : new List<int> { api.DefaultFlags };
         if (kind == LookupMemberKind.NestedType)
@@ -668,15 +671,17 @@ internal sealed partial class Compilation
                     foreach (int flags in flagSet)
                         foreach (string? name in (IEnumerable<string?>?)names ?? new string?[] { null })
                             SelectNestedTypes(module, e.Definition, name, flags, false, true);
-        bool namedProperty = api.Op == ReflectionOp.GetProperty && names is not null;
-        var indexTypes = namedProperty && api.Types >= 0 ? Operand(app, site, api.Types) : null;
+        bool namedProperty = api.Op == ReflectionOp.GetProperty;
+        var lookupTypes = (namedProperty || runtimeName && api.Op == ReflectionOp.GetMethod) && api.Types >= 0
+            ? Operand(app, site, api.Types) : null;
         var returns = namedProperty && api.ReturnType >= 0 ? Operand(app, site, api.ReturnType) : null;
+        int arity = runtimeName && api.Arity >= 0 && SingleInt(Operand(app, site, api.Arity)) is long count ? (int)count : -1;
+        var memberKinds = LookupKinds(kind, memberTypes);
         foreach (var cls in ClassesOf(owners))
         {
-            RResolved? types = indexTypes;
+            RResolved? types = lookupTypes;
             List<TypeDesc[]>? exactTuples = null;
-            if (names is not null && api.Op == ReflectionOp.GetMethod && api.Types >= 0
-                && IsRuntimePrimitiveMethodOwner(cls)
+            if (api.Op == ReflectionOp.GetMethod && api.Types >= 0 && IsRuntimePrimitiveMethodOwner(cls)
                 && (api.Arity < 0 || SingleInt(Operand(app, site, api.Arity)) == 0))
             {
                 types = Operand(app, site, api.Types);
@@ -685,13 +690,11 @@ internal sealed partial class Compilation
                     exactTuples = tuples;
             }
             foreach (int flags in flagSet)
-                if (names is null)
-                    NoteListedRows(SelectMembers(cls, kind, null, flags, null, -1));
-                else
-                    foreach (string name in names)
+                foreach (string? name in (IEnumerable<string?>?)names ?? new string?[] { null })
+                    foreach (var memberKind in memberKinds)
                     {
-                        var members = NoteListedRows(SelectMembers(cls, kind, name, flags, types, -1,
-                            api.Op == ReflectionOp.GetMember, returns), namedProperty);
+                        var members = NoteListedRows(SelectMembers(cls, memberKind, name, flags, types, arity,
+                            api.Op == ReflectionOp.GetMember, returns, runtimeName: runtimeName), namedProperty);
                         if (exactTuples is not null)
                             foreach (var member in members)
                                 if (member.Method is { } method && method.DeclaringClass == cls
@@ -2908,7 +2911,7 @@ internal sealed partial class Compilation
             return selected;
         }
         var members = SelectMembers(owner, lookup.Kind, lookup.Name, lookup.Flags, lookup.Types, lookup.Arity,
-            lookup.AllowPrefix, lookup.Returns, includeNestedTypes: lookup.IncludeNestedTypes);
+            lookup.AllowPrefix, lookup.Returns, includeNestedTypes: lookup.IncludeNestedTypes, runtimeName: lookup.RuntimeName);
         if (lookup.MostDerived)
         {
             if (lookup.Kind == LookupMemberKind.Method && lookup.Types is null)
@@ -3613,6 +3616,40 @@ internal sealed partial class Compilation
         return methods;
     }
 
+    // Unlike enumeration, a runtime-name lookup can request other shell declarations.
+    // Filter kind, binding flags and known parameter count before decoding signatures;
+    // materializing a shell does not reach its body.
+    private void MaterializeRuntimeNameShellMethods(ClassInfo owner, LookupMemberKind? kind, int flags,
+        bool declared, RResolved? types, int genericArity)
+    {
+        if (!IsMethodShell(owner) || kind is not (null or LookupMemberKind.Method or LookupMemberKind.Constructor)
+            || genericArity > 0)
+            return;
+        var reader = owner.Module.Reader;
+        bool typed = types is not null && BindsByArity(types);
+        foreach (var handle in reader.GetTypeDefinition(owner.Handle).GetMethods())
+        {
+            var definition = reader.GetMethodDefinition(handle);
+            if (owner.MethodByTemplate.ContainsKey(handle) || definition.GetGenericParameters().Count != 0)
+                continue;
+            string name = reader.GetString(definition.Name);
+            var row = MethodLookupRow(name, definition.Attributes);
+            if ((kind is not null && row.Kind != kind) || !ReflectionLookupRules.Admits(row, flags, declared))
+                continue;
+            if (typed)
+            {
+                var signature = reader.GetBlobReader(definition.Signature);
+                signature.ReadSignatureHeader(); // This is a non-generic method.
+                int count = signature.ReadCompressedInteger();
+                if (!types!.Items.Any(e => count == (e.Kind == REntityKind.Null ? 0 : e.Number)))
+                    continue;
+            }
+            var method = CreateShellMethod(owner, handle, definition, name);
+            if (!typed || MayBindParameters(method, types!))
+                AddShellMethod(method);
+        }
+    }
+
     /// <summary>A generic method definition as reflection returns it: open over its own
     /// parameters, so it is never reached; MakeGenericMethod instantiates it.</summary>
     private MethodInfo GenericMethodDefinition(ClassInfo cls, MethodDefinitionHandle handle)
@@ -3648,7 +3685,8 @@ internal sealed partial class Compilation
     /// <see cref="ReflectionLookupRules.LookupName"/> does.</summary>
     private List<REntity> SelectMembers(ClassInfo owner, LookupMemberKind? kind, string? name, int flags,
         RResolved? types, int arity, bool allowPrefix = false, RResolved? returns = null,
-        AccessedMembers accessedMembers = AccessedMembers.None, bool inheritedOwner = false, bool includeNestedTypes = true)
+        AccessedMembers accessedMembers = AccessedMembers.None, bool inheritedOwner = false, bool includeNestedTypes = true,
+        bool runtimeName = false)
     {
         var selected = new List<REntity>();
         CompleteReflectionDefinitionOwner(owner);
@@ -3666,22 +3704,19 @@ internal sealed partial class Compilation
             if (c.Handle.IsNil)
                 continue;
             EnsureCompleted(c);
-            // A runtime-owned generic shell holds only the members something has named;
-            // an exact-name lookup names its candidates.
-            if (name is not null && !prefix && (flags & 1) == 0)
+            if (runtimeName)
+                MaterializeRuntimeNameShellMethods(c, kind, flags, declared, types, arity);
+            else if (name is not null && !prefix && (flags & 1) == 0)
                 MaterializeShellMethods(c, name);
             if (kind is null or LookupMemberKind.Method or LookupMemberKind.Constructor)
                 foreach (var method in LookupMethods(c))
                 {
-                    bool ctor = (method.Attributes & MethodAttributes.RTSpecialName) != 0
-                        && (!method.IsStatic && method.Name == ".ctor" || method.IsStatic && method.Name == ".cctor");
-                    var memberKind = ctor ? LookupMemberKind.Constructor : LookupMemberKind.Method;
-                    if (kind is not null && kind != memberKind || method.IsSynthetic)
+                    var row = MethodLookupRow(method.Name, method.Attributes);
+                    if (kind is not null && kind != row.Kind || method.IsSynthetic)
                         continue;
                     if (name is not null && !ReflectionLookupRules.NameMatches(method.Name, name, flags, prefix))
                         continue;
-                    var row = new LookupRow(method.Name, memberKind, MethodVisibility(method.Attributes), method.IsStatic);
-                    bool publicDefault = ctor && declared && row.Visibility == LookupVisibility.Public
+                    bool publicDefault = row.Kind == LookupMemberKind.Constructor && declared && row.Visibility == LookupVisibility.Public
                         && (accessedMembers & AccessedMembers.PublicConstructors) == AccessedMembers.PublicParameterlessConstructor
                         && IsParameterlessSignature(c.Module.Reader.GetBlobReader(c.Module.Reader.GetMethodDefinition(method.Handle).Signature));
                     if (!ReflectionLookupRules.Admits(row, flags, declared, accessedMembers, publicDefault))
@@ -3700,7 +3735,7 @@ internal sealed partial class Compilation
                         if (!method.IsNewSlot)
                             overridden.Add(key);
                     }
-                    if (name is not null)
+                    if (name is not null || runtimeName)
                         _reflectionNamedSelections.Add(method);
                     selected.Add(new REntity { Kind = REntityKind.Method, Method = method, Owner = c });
                 }
@@ -3760,6 +3795,25 @@ internal sealed partial class Compilation
                 }
             if (includeNestedTypes && (kind is null or LookupMemberKind.NestedType))
                 selected.AddRange(SelectNestedTypes(c.Module, c.Handle, name, flags, prefix, declared, accessedMembers));
+        }
+        if (name is null && (kind == LookupMemberKind.Method && types is not null
+            || kind == LookupMemberKind.Property && (types is not null || returns is not null)))
+        {
+            // The runtime first matches a name, then chooses an overload. A better
+            // signature on a differently named member must not remove this candidate.
+            var groups = selected.GroupBy(e => e.Method?.Name ?? e.Text,
+                (flags & 1) != 0 ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+            var choices = new List<REntity>();
+            foreach (var group in groups)
+            {
+                var overloads = group.ToList();
+                if (kind == LookupMemberKind.Property)
+                    KeepPropertyChoices(overloads, types, returns);
+                else
+                    KeepBinderChoices(overloads, types!);
+                choices.AddRange(overloads);
+            }
+            return choices;
         }
         if (types is not null && kind is LookupMemberKind.Method or LookupMemberKind.Constructor && selected.Count > 1)
             KeepBinderChoices(selected, types);
@@ -4163,6 +4217,14 @@ internal sealed partial class Compilation
     {
         var signature = ReflectionSignature(method);
         return signature.GenericParameterCount + ":" + string.Join(",", signature.ParameterTypes.Select(MangleArg));
+    }
+
+    private static LookupRow MethodLookupRow(string name, MethodAttributes attributes)
+    {
+        bool isStatic = (attributes & MethodAttributes.Static) != 0;
+        bool constructor = (attributes & MethodAttributes.RTSpecialName) != 0 && name == (isStatic ? ".cctor" : ".ctor");
+        return new LookupRow(name, constructor ? LookupMemberKind.Constructor : LookupMemberKind.Method,
+            MethodVisibility(attributes), isStatic);
     }
 
     private static LookupVisibility MethodVisibility(MethodAttributes attributes) =>
@@ -5451,7 +5513,7 @@ internal sealed partial class Compilation
         return (mask & EveryMemberType) == EveryMemberType ? null : mask;
     }
 
-    /// <summary>The lookup kinds a GetMember over a template's clone asks for: the lookup's
+    /// <summary>The lookup kinds a GetMember asks for: the lookup's
     /// own kind when <paramref name="memberTypes"/> leaves every kind open, else one kind
     /// per kind the mask names.</summary>
     private static List<LookupMemberKind?> LookupKinds(LookupMemberKind? kind, int? memberTypes)
@@ -5477,57 +5539,33 @@ internal sealed partial class Compilation
         return kinds;
     }
 
-    /// <summary>The members of <paramref name="selected"/> whose kind a GetMember
-    /// MemberTypes mask names; all of them when the mask is null.</summary>
-    private static List<REntity> OfMemberTypes(List<REntity> selected, int? memberTypes)
-    {
-        if (memberTypes is not { } mask)
-            return selected;
-        var kept = new List<REntity>();
-        foreach (var e in selected)
-        {
-            var row = e.Metadata ?? e;
-            var memberType = row.Kind switch
-            {
-                REntityKind.Method => row.Method is { } m && (m.Attributes & MethodAttributes.RTSpecialName) != 0
-                    && (!m.IsStatic && m.Name == ".ctor" || m.IsStatic && m.Name == ".cctor")
-                    ? MemberTypes.Constructor : MemberTypes.Method,
-                REntityKind.Field => MemberTypes.Field,
-                REntityKind.Property => MemberTypes.Property,
-                REntityKind.Event => MemberTypes.Event,
-                _ => MemberTypes.NestedType | MemberTypes.TypeInfo,
-            };
-            if ((mask & (int)memberType) != 0)
-                kept.Add(e);
-        }
-        return kept;
-    }
-
     private void ResolveLookup(ReflectionApplication app, RTerm t, RResolved result)
     {
         var op = (ReflectionOp)t.Number;
         var owners = Child(app, t, ReflectionSummary.LookupOwner);
         var nameValue = t.Children.Length > ReflectionSummary.LookupName && t.Children[ReflectionSummary.LookupName] >= 0
             ? Child(app, t, ReflectionSummary.LookupName) : null;
-        bool namesComplete = true;
-        var names = nameValue is null ? null : KnownStrings(nameValue, out namesComplete);
         var flagSet = FlagAlternatives(Child(app, t, ReflectionSummary.LookupFlags), ReflectionApis.DefaultLookup,
             out bool flagsKnown);
         if (op == ReflectionOp.CreateDelegateNamed)
         {
             var delegates = t.Children.Length > ReflectionSummary.LookupDelegateType && t.Children[ReflectionSummary.LookupDelegateType] >= 0
                 ? Child(app, t, ReflectionSummary.LookupDelegateType) : RResolved.Empty;
-            var selected = NamedBindingMembers(owners, names, flagSet, delegates);
+            bool complete = true;
+            var delegateNames = nameValue is null ? null : KnownStrings(nameValue, out complete);
+            var selected = NamedBindingMembers(owners, delegateNames, flagSet, delegates);
             result.AddRange(NoteListedRows(selected.Items));
             result.Unknown ??= selected.Unknown;
             if (owners.Unknown is not null)
                 result.Unknown ??= "named delegate target comes from " + owners.Unknown;
-            else if (!namesComplete)
+            else if (!complete)
                 result.Unknown ??= "named delegate method name comes from " + (nameValue?.Unknown ?? "a value not known statically");
             else if (!flagsKnown)
                 result.Unknown ??= "named delegate binding flags are not known statically";
             return;
         }
+        bool runtimeName = false;
+        var names = nameValue is null ? null : LookupNames(nameValue, out runtimeName);
         var types = t.Children.Length > ReflectionSummary.LookupTypes && t.Children[ReflectionSummary.LookupTypes] >= 0
             ? Child(app, t, ReflectionSummary.LookupTypes) : null;
         int arity = -1;
@@ -5548,6 +5586,11 @@ internal sealed partial class Compilation
             ReflectionOp.GetNestedType => LookupMemberKind.NestedType,
             _ => null,
         };
+        var memberKinds = LookupKinds(kind, memberTypes);
+        var alternatives = (IEnumerable<string?>?)names ?? new string?[] { null };
+        TemplateLookup MemberLookup(LookupMemberKind? memberKind, string? name, int flags) =>
+            new(memberKind, name, flags, types, arity, op == ReflectionOp.GetMember, returns,
+                name is not null && op is (ReflectionOp.GetMethod or ReflectionOp.GetField), RuntimeName: runtimeName);
         string? nameRuleUnknown = null;
         foreach (var e in owners.Items)
             foreach (int flags in flagSet)
@@ -5559,10 +5602,8 @@ internal sealed partial class Compilation
                         interfaces = TemplateInterfaces(app, templateModule, e.Definition, result);
                     else
                     {
-                        if (names is null && nameValue is not null)
-                            continue;
-                        foreach (string? name in (IEnumerable<string?>?)names ?? new string?[] { null })
-                            foreach (var memberKind in LookupKinds(kind, memberTypes))
+                        foreach (string? name in alternatives)
+                            foreach (var memberKind in memberKinds)
                                 if (memberKind == LookupMemberKind.NestedType)
                                     result.AddRange(SelectNestedTypes(templateModule, e.Definition,
                                         name is null ? null : ReflectionLookupRules.LookupName(name, false, out _), flags, false, true));
@@ -5571,7 +5612,7 @@ internal sealed partial class Compilation
                                     {
                                         Kind = REntityKind.TemplateMember, Assembly = templateModule, Definition = e.Definition,
                                         Tuple = e.Tuple,
-                                        Lookup = new TemplateLookup(memberKind, name, flags, types, arity, op == ReflectionOp.GetMember, returns, op is ReflectionOp.GetMethod or ReflectionOp.GetField),
+                                        Lookup = MemberLookup(memberKind, name, flags),
                                     });
                         continue;
                     }
@@ -5591,12 +5632,10 @@ internal sealed partial class Compilation
                             SelectInterfaces(interfaces, names, flags, result, ref nameRuleUnknown);
                             continue;
                         }
-                        if (names is null && nameValue is not null)
-                            continue;
-                        foreach (string? name in (IEnumerable<string?>?)names ?? new string?[] { null })
-                            result.AddRange(NoteListedRows(OfMemberTypes(DefinitionMembers(definitionModule, e.Definition, null,
-                                new TemplateLookup(kind, name, flags, types, arity, op == ReflectionOp.GetMember,
-                                    returns, op is ReflectionOp.GetMethod or ReflectionOp.GetField)), memberTypes)));
+                        foreach (string? name in alternatives)
+                            foreach (var memberKind in memberKinds)
+                                result.AddRange(NoteListedRows(DefinitionMembers(definitionModule, e.Definition, null,
+                                    MemberLookup(memberKind, name, flags))));
                         continue;
                     }
                     var type = e.Kind == REntityKind.Type ? e.Type : null;
@@ -5605,18 +5644,10 @@ internal sealed partial class Compilation
                     NoteReflectionMetadataOwner(cls);
                     if (op != ReflectionOp.GetInterface)
                     {
-                        if (names is null && nameValue is not null)
-                            continue;
-                        if (names is null)
-                            result.AddRange(NoteListedRows(OfMemberTypes(
-                                LookupOwnerMembers(owners, e, cls, new TemplateLookup(kind, null, flags, types, arity, Returns: returns)), memberTypes)));
-                        else
-                            foreach (string name in names)
-                            {
-                                var members = LookupOwnerMembers(owners, e, cls, new TemplateLookup(kind, name, flags, types, arity,
-                                    op == ReflectionOp.GetMember, returns, op is ReflectionOp.GetMethod or ReflectionOp.GetField));
-                                result.AddRange(NoteListedRows(OfMemberTypes(members, memberTypes), op == ReflectionOp.GetProperty));
-                            }
+                        foreach (string? name in alternatives)
+                            foreach (var memberKind in memberKinds)
+                                result.AddRange(NoteListedRows(LookupOwnerMembers(owners, e, cls,
+                                    MemberLookup(memberKind, name, flags)), op == ReflectionOp.GetProperty));
                         continue;
                     }
                     interfaces = ReflectedInterfaces(cls);
@@ -5628,7 +5659,7 @@ internal sealed partial class Compilation
         {
             result.Unknown = lookup + " on a Type that comes from " + ownerUnknown;
             result.UnknownFromAnnotatedField = IsAnnotatedOwner(owners);
-            if (names is { Count: > 0 } && namesComplete && flagsKnown && !AnyIgnoreCase(flagSet))
+            if (names is { Count: > 0 } && flagsKnown && !AnyIgnoreCase(flagSet))
             {
                 result.UnknownMemberKind = kind switch
                 {
@@ -5642,8 +5673,6 @@ internal sealed partial class Compilation
                     result.UnknownMembers = names;
             }
         }
-        else if (nameValue is not null && !namesComplete)
-            result.Unknown = op + " with a name that comes from " + (nameValue.Unknown ?? "a value not known statically");
         else if (!flagsKnown)
             result.Unknown = lookup + " with binding flags not known statically";
         else if (nameRuleUnknown is not null)
@@ -6174,6 +6203,16 @@ internal sealed partial class Compilation
             return strings;
         complete = false;
         return null;
+    }
+
+    // Null names throw. An unknown string can select any name on the known receiver,
+    // even when a different control-flow arm supplies a constant.
+    private static List<string>? LookupNames(RResolved value, out bool runtimeName)
+    {
+        var names = KnownStrings(value, out bool complete);
+        runtimeName = !complete && (value.Unknown is not null
+            || value.Items.Any(e => e.Kind is not (REntityKind.Str or REntityKind.Null)));
+        return runtimeName ? null : names ?? new List<string>();
     }
 
     /// <summary>The binding flags a value can be, one entry per alternative. A lookup

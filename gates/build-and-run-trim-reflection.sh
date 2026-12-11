@@ -22,7 +22,7 @@ source "$(dirname "$0")/_ildiet.sh"
 # Delegate name lookup refuses stripped receiver metadata even for a soft bind failure.
 DN2CPP_GATE_EXTRA_INPUTS="${DN2CPP_GATE_EXTRA_INPUTS:-} samples/dotnet/TrimReflect/StrippedMembersOnly.csproj samples/dotnet/TrimReflect/StrippedMembersOnlyProgram.cs samples/dotnet/TrimReflect/keep-signature-template.xml samples/dotnet/TrimReflect/RecognizedLookupOnly.csproj samples/dotnet/TrimReflect/RecognizedLookupOnlyProgram.cs"
 DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|delegate-method-prefix:${DN2CPP_BEFORE_DELEGATE_METHOD:-}|member-enum-prefix:${DN2CPP_BEFORE_MEMBER_ENUM:-}|object-virtual-prefix:${DN2CPP_BEFORE_OBJECT_VIRTUAL:-}|unrecorded-receiver-prefix:${DN2CPP_BEFORE_UNRECORDED_RECEIVER:-}|reflected-unrecorded-receiver-prefix:${DN2CPP_BEFORE_REFLECTED_UNRECORDED_RECEIVER:-}|runtime-template-prefix-argv:before-runtime-template-members|property-accessors-prefix-argv:before-property-accessors"
-DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|delegate-name-bindings-prefix-argv:before-delegate-name-bindings|isolated-stripped-members:plain,trimmed,rooted|recognized-lookup-owners:plain,trimmed,rooted|recognized-lookup-prefix:${DN2CPP_BEFORE_RECOGNIZED_LOOKUP:-}|unknown-method-prefix:${DN2CPP_BEFORE_UNKNOWN_METHOD_LOOKUP:-}"
+DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|delegate-name-bindings-prefix-argv:before-delegate-name-bindings|isolated-stripped-members:plain,trimmed,rooted|recognized-lookup-owners:plain,trimmed,rooted|recognized-lookup-prefix:${DN2CPP_BEFORE_RECOGNIZED_LOOKUP:-}|unknown-method-prefix:${DN2CPP_BEFORE_UNKNOWN_METHOD_LOOKUP:-}|runtime-name-prefix:${DN2CPP_BEFORE_RUNTIME_LOOKUP_NAME:-}"
 
 case "${DN2CPP_TRIM_REFLECTION_FULL:-0}" in
     0|1) DN2CPP_TRIM_REFLECTION_FULL=${DN2CPP_TRIM_REFLECTION_FULL:-0} ;;
@@ -549,6 +549,14 @@ for mode in $lookup_modes; do
     gate_output prefix "$lookup_native" "$lookup_method_before.stdout" --before '== unknown method lookup ==' --policy crlf
     gate_output witness "$lookup_native" --count any --policy crlf 'known missing method=True' \
         'unknown method lookup end'
+    DN2CPP_BEFORE_RUNTIME_LOOKUP_NAME=1 gate_capture_ok "$OUT/before-runtime-name" run_bounded "$OUT/RecognizedLookupOnly$EXE_EXT"
+    gate_output prefix "$lookup_native" "$OUT/before-runtime-name.stdout" --before '== known owner with runtime member names ==' --policy crlf
+    gate_output witness "$lookup_native" --count 1 --policy crlf 'runtime property found=True' \
+        'runtime reads=17/19/23' 'runtime primitive=True' 'runtime private excluded=True' 'runtime shell methods=True/True'
+    if grep -Eq '^// TrimReflectLib\.(LibRuntimeNameFeedHolder::(get|set)_Feeds|LibLookupOperations::Hidden)( |$)|^// System\.Threading\.Tasks\.(Task|TaskCompletionSource)[^:]*::(get_Result|TrySetResult)( |$)' \
+            "$OUT"/generated*.cpp "$OUT"/generated.h; then
+        echo "FAIL: lookup alone or excluded binding flags retained a body: $mode" >&2; exit 1
+    fi
     profile_type=TrimReflectLookup.IdentityOnly
     gate_capture_ok "$OUT/lookup-profile" run_bounded "$OUT/RecognizedLookupOnly$EXE_EXT" \
         "$profile_type, RecognizedLookupOnly"
