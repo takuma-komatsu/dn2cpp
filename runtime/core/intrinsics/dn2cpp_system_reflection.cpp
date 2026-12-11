@@ -4882,11 +4882,11 @@ static bool dn2cpp_meta_same_member(const Dn2CppMetaMember* a, const Dn2CppMetaM
 static const void* dn2cpp_object_slot_body(const Dn2CppTypeInfo* ti, const Dn2CppMetaMember* root)
 {
     if (std::strcmp(root->methodName, "ToString") == 0)
-        return reinterpret_cast<const void*>(ti->tostring);
+        return reinterpret_cast<const void*>(ti->toStringOverride());
     if (std::strcmp(root->methodName, "Equals") == 0)
-        return reinterpret_cast<const void*>(ti->equals);
+        return reinterpret_cast<const void*>(ti->equalsOverride());
     if (std::strcmp(root->methodName, "GetHashCode") == 0)
-        return reinterpret_cast<const void*>(ti->gethashcode);
+        return reinterpret_cast<const void*>(ti->getHashCodeOverride());
     return reinterpret_cast<const void*>(ti->finalize);
 }
 
@@ -7039,7 +7039,7 @@ Dn2CppObject* dn2cpp_methodref_invoke(Dn2CppMethodRef* m, Dn2CppObject* obj, Dn2
 // ---- reflection: CreateDelegate (the reflection -> delegate bridge) ----
 
 // The bind node's header tag (identity only — never surfaced as a managed Type).
-const Dn2CppTypeInfo dn2cpp_reflbind_type = { "<ReflectionDelegateBind>", nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppReflBind), 0, 0, 0, 0, 0, nullptr };
+const Dn2CppTypeInfo dn2cpp_reflbind_type = { "<ReflectionDelegateBind>", nullptr, nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppReflBind), 0, 0, 0, 0, 0, nullptr };
 
 static thread_local const Dn2CppTypeInfo* t_null_receiver_context_type = nullptr;
 
@@ -11528,13 +11528,15 @@ static Dn2CppString* dn2cpp_mod_box_tostring(Dn2CppObject* o)
 // The abstract shells: instanceSize 0 is the "never an instance's header word"
 // claim (like MemberInfo/MethodBase in dn2cpp_core.h's Dn2CppTypeInfo note).
 Dn2CppTypeInfo dn2cpp_assembly_type =
-    { "System.Reflection.Assembly", &dn2cpp_object_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_ABSTRACT, 0, 0, 0, dn2cpp_nonpublic_default_ctor_with_cctor_reflection };
+    { "System.Reflection.Assembly", &dn2cpp_object_type, nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_ABSTRACT, 0, 0, 0, dn2cpp_nonpublic_default_ctor_with_cctor_reflection };
 const Dn2CppTypeInfo dn2cpp_module_type =
-    { "System.Reflection.Module", &dn2cpp_object_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_ABSTRACT, 0, 0, 0, dn2cpp_nonpublic_default_ctor_with_cctor_reflection };
+    { "System.Reflection.Module", &dn2cpp_object_type, nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_ABSTRACT, 0, 0, 0, dn2cpp_nonpublic_default_ctor_with_cctor_reflection };
+static constexpr Dn2CppObjectOverrides dn2cpp_runtime_assembly_type_object_overrides = { dn2cpp_asm_box_tostring, nullptr, nullptr };
 Dn2CppTypeInfo dn2cpp_runtime_assembly_type =
-    { "System.Reflection.RuntimeAssembly", &dn2cpp_assembly_type, nullptr, nullptr, dn2cpp_asm_box_tostring, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppAsmBox), 0, 0, 0, 0, 0, nullptr };
+    { "System.Reflection.RuntimeAssembly", &dn2cpp_assembly_type, nullptr, nullptr, &dn2cpp_runtime_assembly_type_object_overrides, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppAsmBox), 0, 0, 0, 0, 0, nullptr };
+static constexpr Dn2CppObjectOverrides dn2cpp_runtime_module_type_object_overrides = { dn2cpp_mod_box_tostring, nullptr, nullptr };
 const Dn2CppTypeInfo dn2cpp_runtime_module_type =
-    { "System.Reflection.RuntimeModule", &dn2cpp_module_type, nullptr, nullptr, dn2cpp_mod_box_tostring, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppAsmBox), 0, 0, 0, 0, 0, nullptr };
+    { "System.Reflection.RuntimeModule", &dn2cpp_module_type, nullptr, nullptr, &dn2cpp_runtime_module_type_object_overrides, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppAsmBox), 0, 0, 0, 0, 0, nullptr };
 
 // Registry rows, metadata blobs and native fallbacks can have different addresses
 // for the same name. Keep one GC-rooted object per (simple name, runtime kind).

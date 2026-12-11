@@ -2274,9 +2274,7 @@ Dn2CppInterpImage* dn2cpp_patch_load(const void* blobPtr, size_t len)
             ti->instanceSize = static_cast<int32_t>(size);
             ti->vtable = base->vtable;
             ti->interfaces = dn2cpp_type_interfaces(base, &ti->interfaceCount);
-            ti->tostring = base->tostring;
-            ti->gethashcode = base->gethashcode;
-            ti->equals = base->equals;
+            ti->objectOverrides = base->objectOverrides;
             ti->finalize = base->finalize;
             // Wire the interned Type so GetType()/typeof on patch types take the
             // same lock-free typeObject path as AOT types. The call interns `ti`

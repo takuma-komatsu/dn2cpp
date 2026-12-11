@@ -140,8 +140,8 @@ Dn2CppString* dn2cpp_object_tostring(Dn2CppObject* obj)
     if (obj == nullptr)
         return dn2cpp_string_from_utf8("", 0); // null formats as empty (Concat semantics)
     const Dn2CppTypeInfo* t = obj->type;
-    if (t != nullptr && t->tostring != nullptr)
-        return t->tostring(obj); // overridden ToString
+    if (auto overrideFn = t != nullptr ? t->toStringOverride() : nullptr)
+        return overrideFn(obj); // overridden ToString
     // The opaque Exception and AggregateException overrides have no emitted ToString slot.
     if (t != nullptr && dn2cpp_type_is_exception(t))
         return dn2cpp_exception_tostring(obj);
@@ -456,8 +456,8 @@ int32_t dn2cpp_object_gethashcode(Dn2CppObject* obj)
     if (obj == nullptr)
         return 0;
     const Dn2CppTypeInfo* t = obj->type;
-    if (t != nullptr && t->gethashcode != nullptr)
-        return t->gethashcode(obj); // overridden GetHashCode (record/class value hash)
+    if (auto overrideFn = t != nullptr ? t->getHashCodeOverride() : nullptr)
+        return overrideFn(obj); // overridden GetHashCode (record/class value hash)
     // A delegate hashes by its invocation chain (never wires the gethashcode
     // slot — the BCL override is not transpiled), so distinct delegate
     // instances over the same method/target agree, consistent with
@@ -481,7 +481,7 @@ int32_t dn2cpp_object_gethashcode(Dn2CppObject* obj)
         return static_cast<int32_t>((n ^ (n >> 32)) & 0x7fffffff);
     }
     // A string hashes by value (String overrides GetHashCode). Strings have no
-    // t->gethashcode slot, so handle them here — the symmetric counterpart of the
+    // t->getHashCodeOverride() slot, so handle them here — the symmetric counterpart of the
     // string branch in dn2cpp_object_equals below. Without it, a virtual
     // obj.GetHashCode() on a string (e.g. OrdinalCaseSensitiveComparer.GetHashCode,
     // i.e. StringComparer.Ordinal) falls through to the identity hash, breaking the
@@ -561,8 +561,8 @@ int32_t dn2cpp_object_equals(Dn2CppObject* a, Dn2CppObject* b)
     if (a == nullptr || b == nullptr)
         return 0; // exactly one null
     const Dn2CppTypeInfo* t = a->type;
-    if (t != nullptr && t->equals != nullptr)
-        return t->equals(a, b); // overridden Equals(object) (value equality)
+    if (auto overrideFn = t != nullptr ? t->equalsOverride() : nullptr)
+        return overrideFn(a, b); // overridden Equals(object) (value equality)
     // A delegate compares by type + invocation chain (never wires the equals
     // slot — the BCL override is not transpiled), matching Delegate.Equals.
     if (t != nullptr && (t->flags & DN2CPP_TF_DELEGATE) != 0)
@@ -589,7 +589,7 @@ int32_t dn2cpp_object_equals(Dn2CppObject* a, Dn2CppObject* b)
         // A raw payload's first word is compared as a type address only.
         return static_cast<const void*>(an) == static_cast<const void*>(b) ? 1 : 0;
     }
-    // A string compares by value (String overrides Equals). Strings have no t->equals
+    // A string compares by value (String overrides Equals). Strings have no t->equalsOverride()
     // slot, so handle them here — otherwise object.Equals / static Object.Equals would
     // fall through to reference equality, diverging from .NET for distinct equal strings.
     if (t == &dn2cpp_string_type)
@@ -658,8 +658,8 @@ int32_t dn2cpp_object_equals_nonvirtual(Dn2CppObject* self, Dn2CppObject* other)
 int32_t dn2cpp_object_equals_virtual(Dn2CppObject* self, Dn2CppObject* other)
 {
     const Dn2CppTypeInfo* t = dn2cpp_null_check(self)->type;
-    if (t != nullptr && t->equals != nullptr)
-        return t->equals(self, other);
+    if (auto overrideFn = t != nullptr ? t->equalsOverride() : nullptr)
+        return overrideFn(self, other);
     return dn2cpp_object_equals(self, other);
 }
 
@@ -672,7 +672,7 @@ int32_t dn2cpp_array_search_equals(Dn2CppObject* element, Dn2CppObject* value, i
     // an emitted Equals body.
     if (t != nullptr && (t->flags & DN2CPP_TF_VALUETYPE) != 0
         && (t->flags & (DN2CPP_TF_ENUM | DN2CPP_TF_PRIMITIVE)) == 0
-        && t->equals == nullptr
+        && t->equalsOverride() == nullptr
         && t != &dn2cpp_parallel_loop_result_type
         && t != &dn2cpp_yield_awaiter_type)
     {

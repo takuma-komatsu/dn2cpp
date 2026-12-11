@@ -415,6 +415,16 @@ struct Dn2CppTypeReflection
 
 inline constexpr Dn2CppTypeReflection dn2cpp_empty_type_reflection{};
 
+// Most types inherit Object's default behavior and need none of these slots.
+// Keep only a nullable pointer in the fixed type header. Dynamic patch types
+// inherit this immutable group as a unit; allocation and casts never read it.
+struct Dn2CppObjectOverrides
+{
+    Dn2CppString* (*tostring)(Dn2CppObject*);
+    int32_t (*gethashcode)(Dn2CppObject*);
+    int32_t (*equals)(Dn2CppObject*, Dn2CppObject*);
+};
+
 // Dispatch and allocation paths read this fixed metadata without decoding.
 struct Dn2CppTypeInfo
 {
@@ -424,9 +434,7 @@ struct Dn2CppTypeInfo
     const Dn2CppTypeInfo* base;
     const void** vtable;
     const Dn2CppInterfaceEntry* interfaces;
-    Dn2CppString* (*tostring)(Dn2CppObject*);
-    int32_t (*gethashcode)(Dn2CppObject*);
-    int32_t (*equals)(Dn2CppObject*, Dn2CppObject*);
+    const Dn2CppObjectOverrides* objectOverrides;
     // Closed instantiations name their definition; open definitions point at self.
     const Dn2CppTypeInfo* genericDef;
     const Dn2CppTypeInfo* const* genericArgs;
@@ -449,13 +457,17 @@ struct Dn2CppTypeInfo
     int32_t varianceMask;
     Dn2CppMetadataHandle<Dn2CppTypeReflection> reflectionData;
 
+    auto toStringOverride() const { return objectOverrides ? objectOverrides->tostring : nullptr; }
+    auto getHashCodeOverride() const { return objectOverrides ? objectOverrides->gethashcode : nullptr; }
+    auto equalsOverride() const { return objectOverrides ? objectOverrides->equals : nullptr; }
+
     Dn2CppTypeReflection reflection() const
     {
         return reflectionData != nullptr ? *reflectionData : dn2cpp_empty_type_reflection;
     }
 };
-static_assert(sizeof(void*) != 8 || sizeof(Dn2CppTypeInfo) <= 152,
-    "The direct type metadata must fit in 152 bytes on 64-bit targets.");
+static_assert(sizeof(Dn2CppTypeInfo) <= (sizeof(void*) == 8 ? 136 : 80),
+    "Keep optional Object overrides out of each type's fixed metadata.");
 
 // Dn2CppTypeInfo::varianceMask, 2 bits per type parameter.
 #define DN2CPP_VAR_NONE 0

@@ -1168,7 +1168,7 @@ void check_object_virtual_equality_guard()
         return reflection;
     }();
     described.base = &dn2cpp_object_type;
-    described.tostring = dn2cpp_object_type.tostring;
+    described.objectOverrides = dn2cpp_object_type.objectOverrides;
     described.flags = DN2CPP_TF_OBJECT_MEMBER_ROWS;
     described.reflectionData = &described_reflection;
     Dn2CppObject receiver{ &described };
@@ -1197,7 +1197,7 @@ void check_object_virtual_equality_guard()
         { &catalog_base, &base_row, 1 }
     };
     catalog_base.base = &dn2cpp_object_type;
-    catalog_base.tostring = dn2cpp_object_type.tostring;
+    catalog_base.objectOverrides = dn2cpp_object_type.objectOverrides;
     described.base = &catalog_base;
     dn2cpp_set_delegate_method_catalog(catalog, 1);
     require(dn2cpp_reflbind_selected_key(&binding, owner, token, argc, args)
@@ -1206,7 +1206,7 @@ void check_object_virtual_equality_guard()
     dn2cpp_set_delegate_method_catalog(nullptr, 0);
     static Dn2CppTypeInfo opaque{ "MetadataEquality.Opaque" };
     opaque.base = &dn2cpp_object_type;
-    opaque.tostring = dn2cpp_object_type.tostring;
+    opaque.objectOverrides = dn2cpp_object_type.objectOverrides;
     receiver.type = &opaque;
     require(!dn2cpp_reflbind_selected_key(&binding, owner, token, argc, args),
         "Object virtual equality declines an opaque unknown level without throwing");
@@ -1266,7 +1266,7 @@ void check_named_field_rows()
         return reflection;
     }();
     wrapper.base = &dn2cpp_object_type;
-    wrapper.tostring = dn2cpp_object_type.tostring;
+    wrapper.objectOverrides = dn2cpp_object_type.objectOverrides;
     wrapper.flags = DN2CPP_TF_METADATA_STRIPPED;
     wrapper.reflectionData = &wrapper_reflection;
     Dn2CppType* type = dn2cpp_get_type_from_handle(&wrapper);

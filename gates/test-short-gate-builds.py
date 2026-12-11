@@ -1287,9 +1287,9 @@ minimal_writer = root / "write-minimal.py"
 minimal_writer.write_text('''from pathlib import Path
 import sys
 output, failure = Path(sys.argv[1]), sys.argv[2]
-hot = ["nullptr"] * 22
-hot[15] = "0" if failure != "layout" else "24"
-hot[21] = "Dn2CppMetadataHandle<Dn2CppTypeReflection>::from_raw(md_native_refl_ti_System_Gen2GcCallback + 0)"
+hot = ["nullptr"] * 20
+hot[13] = "0" if failure != "layout" else "24"
+hot[19] = "Dn2CppMetadataHandle<Dn2CppTypeReflection>::from_raw(md_native_refl_ti_System_Gen2GcCallback + 0)"
 cold = ["0", "0LL"] * 13 + ["8LL" if failure != "bit" else "0LL"]
 if failure == "ctor": cold[4] = "ctors"
 text = "const Dn2CppTypeInfo ti_System_Gen2GcCallback = { " + ", ".join(hot) + " };\\n"

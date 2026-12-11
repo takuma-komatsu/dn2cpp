@@ -60,8 +60,14 @@ internal sealed partial class CppEmitter
             : "nullptr";
         if (data.Name is null)
             _namelessTypeInfos.Add(symbol);
+        string overrides = "nullptr";
+        if (data.ToStringFn != "nullptr" || data.HashFn != "nullptr" || data.EqualsFn != "nullptr")
+        {
+            sb.AppendLine($"static const Dn2CppObjectOverrides overrides_{symbol} = {{ {data.ToStringFn}, {data.HashFn}, {data.EqualsFn} }};");
+            overrides = "&overrides_" + symbol;
+        }
         string[] hot = {
-            data.Name is null ? "nullptr" : InternMetadataName(data.Name), data.Base, data.Vtable, data.Interfaces, data.ToStringFn, data.HashFn, data.EqualsFn,
+            data.Name is null ? "nullptr" : InternMetadataName(data.Name), data.Base, data.Vtable, data.Interfaces, overrides,
             data.GenericDef, data.GenericArgs, data.EnumUnderlying, data.ElementType, data.FinalizeFn, data.Rgctx, data.TypeObject, data.FormatSpec,
             data.InstanceSize, data.InterfaceCount.ToString(), data.Flags, data.GenericArgCount.ToString(), data.ArrayRank.ToString(), data.VarianceMask.ToString(),
             coldHandle,
