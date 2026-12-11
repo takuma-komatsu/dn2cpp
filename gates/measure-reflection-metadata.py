@@ -83,7 +83,7 @@ def category(name):
         return "type_info"
     if name.startswith("ty_") or name.endswith("_type_obj"):
         return "type_wrappers"
-    if name.startswith("dn2cpp_metadata_blocks"):
+    if name.startswith(("dn2cpp_metadata_blocks", "dn2cpp_metadata_image", "md_extent_groups", "md_extents")):
         return "block_tables"
     builtin_fields = name.startswith(("dn2cpp_ownflds_", "dn2cpp_primflds_"))
     if name.endswith("_storage") and (builtin_fields or "_reflection_storage" in name):

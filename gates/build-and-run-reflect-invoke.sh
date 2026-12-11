@@ -912,14 +912,14 @@ gate_extra_asserts() {
     gate_python gates/fixtures/check-reflection-layout.py "$out" "$reflection_layout_axis"
     # The runtime publishes a constructor's invoke plan only for a record inside a
     # registered extent, so a packed constructor table must appear in the registry.
-    registry=$(awk '/^const Dn2CppMetadataBlock dn2cpp_metadata_blocks\[\] = \{$/ { p = 1; next }
-        p && /^\};$/ { exit } p' "$out"/generated*.cpp)
+    registry=$(awk '/^static const Dn2CppMetadataExtent md_extents\[\] = \{$/ { p = 1; next }
+        p && /^\};$/ { p = 0 } p || /^const Dn2CppMetadataImage dn2cpp_metadata_image = /' "$out"/generated*.cpp)
     case "$reflection_layout_axis" in
         default)
             grep -Ewq 'md_record_ctortab_ReflectMetadataLayoutSubset_PackedDerived, [1-9][0-9]* \}' <<< "$registry" \
                 || { echo 'FAIL: packed PackedDerived registers no constructor table extent' >&2; return 1; } ;;
         uncompressed)
-            { grep -Fxq '    { md_ptr_0, nullptr, nullptr, 0, nullptr, 0 },' <<< "$registry" \
+            { grep -Fxq 'const Dn2CppMetadataImage dn2cpp_metadata_image = { nullptr, nullptr, nullptr };' <<< "$registry" \
                 && ! grep -Fq 'md_record_ctortab_' <<< "$registry"; } \
                 || { echo 'FAIL: uncompressed metadata registers a constructor table extent' >&2; return 1; } ;;
     esac

@@ -81,6 +81,10 @@ const void* const pointers[] = { &original_type, empty, unicode, &substituted_ty
 const Record image_method = record(0, 0, {});
 const Record image_ctor = record(0, 0, {});
 const Record overrun_ctor = record(1, 0, {});
+const Record last_slot_ctor = record(15, 0, {});
+const Record next_group_method = record(16, 0, {});
+const Record final_group_method = record(128, 0, {});
+const Record wrong_block_method = record(18, 0, {});
 
 const Dn2CppBindingSignature field_signature{ 6 };
 
@@ -1293,12 +1297,20 @@ void check_named_field_rows()
 }
 }
 
-const Dn2CppMetadataBlock dn2cpp_metadata_blocks[129] = {
-    { pointers, nullptr, image_method.bytes.data(), image_method.length,
-        image_ctor.bytes.data(), image_ctor.length },
-    { pointers, nullptr, nullptr, 0, overrun_ctor.bytes.data(), overrun_ctor.length - 2 },
-    { invocation_pointers, nullptr, nullptr, 0, nullptr, 0 }
+const void* const dn2cpp_metadata_blocks[129] = { pointers, pointers, invocation_pointers };
+static const Dn2CppMetadataExtent fixture_extents[] = {
+    { image_method.bytes.data(), image_method.length },
+    { image_ctor.bytes.data(), image_ctor.length },
+    { overrun_ctor.bytes.data(), overrun_ctor.length - 2 },
+    { last_slot_ctor.bytes.data(), last_slot_ctor.length },
+    { next_group_method.bytes.data(), next_group_method.length },
+    { wrong_block_method.bytes.data(), wrong_block_method.length }, // owner 17, header says 18
+    { final_group_method.bytes.data(), final_group_method.length }
 };
+static const Dn2CppMetadataExtentGroup fixture_groups[9] = {
+    { 0, 0x8000000bu }, { 4, 0x5u }, {}, {}, {}, {}, {}, {}, { 6, 1 }
+};
+const Dn2CppMetadataImage dn2cpp_metadata_image{ nullptr, fixture_groups, fixture_extents };
 const std::size_t dn2cpp_metadata_block_count = 129;
 // This native probe supplies the empty generated-image tables required by the runtime.
 const Dn2CppTypeRegEntry dn2cpp_type_registry[] = { {} };
@@ -1455,7 +1467,7 @@ int main()
     for (int attempt = 0; attempt < 2; attempt++)
     {
         bool refused = false;
-        try { (void)dn2cpp_type_base_type(owner_formal, nullptr); }
+        try { (void)dn2cpp_type_base_type(owner_formal, nullptr, nullptr); }
         catch (Dn2CppException& ex)
         {
             refused = ex.obj != nullptr && ex.obj->type == &dn2cpp_platform_not_supported_exception_type;
@@ -1687,6 +1699,13 @@ int main()
     require(!dn2cpp_metadata_is_image_method(
             Dn2CppMetadataHandle<Dn2CppMethodInfo>::from_static(overrun_ctor.bytes.data()).identity()),
         "a record overrunning its registered extent cannot enter the invocation cache");
+    for (const Record* entry : { &last_slot_ctor, &next_group_method, &final_group_method })
+        require(dn2cpp_metadata_is_image_method(
+                Dn2CppMetadataHandle<Dn2CppMethodInfo>::from_static(entry->bytes.data()).identity()),
+            "image method ownership crosses full, empty and partial index groups");
+    require(!dn2cpp_metadata_is_image_method(
+            Dn2CppMetadataHandle<Dn2CppMethodInfo>::from_static(wrong_block_method.bytes.data()).identity()),
+        "an extent from another block cannot enter the invocation cache");
     require(local_type.native() == local_type_rows && local_fields[0].native() == local_fields_rows,
         "runtime-owned metadata macros retain native rows");
     auto builtin = *packed_local_type;

@@ -8,7 +8,8 @@
 #include <thread>
 #endif
 
-const Dn2CppMetadataBlock dn2cpp_metadata_blocks[] = { {} };
+const void* const dn2cpp_metadata_blocks[] = { nullptr };
+const Dn2CppMetadataImage dn2cpp_metadata_image{};
 const std::size_t dn2cpp_metadata_block_count = 0;
 // This native probe supplies the empty generated-image tables required by the runtime.
 const Dn2CppTypeRegEntry dn2cpp_type_registry[] = { {} };

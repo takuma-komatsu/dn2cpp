@@ -44,7 +44,8 @@
 // zeroed row rather than none, the emitter's own spelling for an empty table:
 // the count is what the runtime reads, and MSVC rejects a zero-sized array.
 const Dn2CppTypeRegEntry dn2cpp_type_registry[] = { {} };
-const Dn2CppMetadataBlock dn2cpp_metadata_blocks[] = { {} };
+const void* const dn2cpp_metadata_blocks[] = { nullptr };
+const Dn2CppMetadataImage dn2cpp_metadata_image{};
 const std::size_t dn2cpp_metadata_block_count = 1;
 const Dn2CppTypeRegistryInfo dn2cpp_type_registry_info = {};
 const Dn2CppTypeBind dn2cpp_type_binds[] = { {} };

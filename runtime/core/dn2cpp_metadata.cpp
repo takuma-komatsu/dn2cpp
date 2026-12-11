@@ -2,7 +2,7 @@
 #include "dn2cpp_metadata_native.h"
 #include <iterator>
 
-const uint8_t dn2cpp_metadata_row_layout_v6 = 1;
+const uint8_t dn2cpp_metadata_row_layout_v7 = 1;
 
 namespace {
 enum class Encoding : unsigned char { Pointer, Name, Signed32, Unsigned32, Signed64 };
@@ -263,11 +263,17 @@ bool dn2cpp_metadata_is_image_method(const void* handle)
     const auto* record = metadata_subtract(handle, 1);
     auto* cursor = record;
     uint64_t block = read_unsigned(cursor);
-    if (block >= dn2cpp_metadata_block_count)
+    if (block >= dn2cpp_metadata_block_count || dn2cpp_metadata_image.groups == nullptr)
         return false;
-    const auto& image = dn2cpp_metadata_blocks[block];
-    return record_within(record, cursor, image.methodRecords, image.methodRecordsSize)
-        || record_within(record, cursor, image.ctorRecords, image.ctorRecordsSize);
+    const auto& group = dn2cpp_metadata_image.groups[block / 16];
+    const unsigned shift = 2 * (block % 16);
+    const unsigned present = (group.mask >> shift) & 3u;
+    if (present == 0)
+        return false;
+    const uint32_t preceding = group.mask & ((uint32_t{1} << shift) - 1);
+    const auto* ranges = dn2cpp_metadata_image.extents + group.firstExtent + __builtin_popcount(preceding);
+    return record_within(record, cursor, ranges[0].records, ranges[0].size)
+        || (present == 3 && record_within(record, cursor, ranges[1].records, ranges[1].size));
 }
 
 void dn2cpp_metadata_decode(void* destination, Dn2CppMetadataKind kind, const void* handle)
@@ -310,8 +316,8 @@ void dn2cpp_metadata_decode(void* destination, Dn2CppMetadataKind kind, const vo
     uint64_t presence = read_unsigned(cursor, end);
     if (schema.count < 64 && (presence >> schema.count) != 0)
         dn2cpp_throw_invalid_operation();
-    const auto& source = localBlock != nullptr ? *localBlock : dn2cpp_metadata_blocks[block];
-    const auto* text = localBlock == nullptr ? dn2cpp_metadata_blocks[0].text : nullptr;
+    const void* pointers = localBlock != nullptr ? localBlock->pointers : dn2cpp_metadata_blocks[block];
+    const auto* text = localBlock == nullptr ? dn2cpp_metadata_image.text : nullptr;
     for (std::size_t i = 0; i < schema.count; i++)
     {
         if ((presence & (uint64_t(1) << i)) == 0)
@@ -334,7 +340,7 @@ void dn2cpp_metadata_decode(void* destination, Dn2CppMetadataKind kind, const vo
                     }
                     else
                     {
-                        const auto* slot = metadata_index(source.pointers, sizeof(void*), value - 1);
+                        const auto* slot = metadata_index(pointers, sizeof(void*), value - 1);
                         std::memcpy(&pointer, slot, sizeof(pointer));
                     }
                 }

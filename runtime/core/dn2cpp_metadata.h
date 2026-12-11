@@ -18,7 +18,7 @@ struct Dn2CppEnumMember;
 
 // Every image references its metadata schema so an older runtime fails to
 // link instead of decoding packed fields or type registry entries incorrectly.
-extern const uint8_t dn2cpp_metadata_row_layout_v6;
+extern const uint8_t dn2cpp_metadata_row_layout_v7;
 
 // No pointers: even equal-shaped methods keep their own declaring type and invoke target.
 struct Dn2CppPackedMethodShape
@@ -50,7 +50,25 @@ struct Dn2CppMetadataBlock
     const uint8_t* ctorRecords = nullptr;
     std::size_t ctorRecordsSize = 0;
 };
-extern const Dn2CppMetadataBlock dn2cpp_metadata_blocks[];
+// Generated image blocks need just the pointer pool. Adjacent/local records
+// retain the full Dn2CppMetadataBlock layout above.
+struct Dn2CppMetadataExtent
+{
+    const uint8_t* records;
+    std::size_t size;
+};
+struct Dn2CppMetadataExtentGroup
+{
+    uint32_t firstExtent, mask; // two presence bits (method, ctor) per block
+};
+struct Dn2CppMetadataImage
+{
+    const Dn2CppMetadataText* text;
+    const Dn2CppMetadataExtentGroup* groups;
+    const Dn2CppMetadataExtent* extents;
+};
+extern const Dn2CppMetadataImage dn2cpp_metadata_image;
+extern const void* const dn2cpp_metadata_blocks[];
 extern const std::size_t dn2cpp_metadata_block_count;
 
 enum class Dn2CppMetadataKind : unsigned char
@@ -76,7 +94,7 @@ DN2CPP_METADATA_KIND(Dn2CppEnumMember, EnumMember);
 // addresses.
 // Records carry ULEB block id, padded byte length and presence bits, followed by
 // schema-ordered ULEBs: signed values use zigzag, references use one-based pool ids.
-// Image string ids resolve through block zero; adjacent blocks keep their local pointers.
+// Image string ids resolve through the image text table; adjacent blocks keep their local pointers.
 // Block id UINT64_MAX inserts a backward offset before the presence mask, naming
 // an adjacent block instead of the generated image's global block registry.
 // Packed views decode on the stack; native views borrow the row. Identity always
