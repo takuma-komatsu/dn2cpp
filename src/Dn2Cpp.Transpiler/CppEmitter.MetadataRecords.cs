@@ -11,7 +11,8 @@ internal sealed partial class CppEmitter
         internal string Base = "nullptr", Vtable = "nullptr", Interfaces = "nullptr";
         internal string ToStringFn = "nullptr", HashFn = "nullptr", EqualsFn = "nullptr";
         internal string GenericDef = "nullptr", GenericArgs = "nullptr", EnumUnderlying = "nullptr", ElementType = "nullptr";
-        internal string FinalizeFn = "nullptr", Rgctx = "nullptr", TypeObject = "nullptr", FormatSpec = "nullptr";
+        internal string FinalizeFn = "nullptr", Rgctx = "nullptr", FormatSpec = "nullptr";
+        internal string? TypeObjectOwner;
         internal string InstanceSize = "0", Flags = "0";
         internal int InterfaceCount, GenericArgCount, ArrayRank, VarianceMask;
         internal string Fields = "nullptr", Methods = "nullptr", Ctors = "nullptr", Props = "nullptr", Events = "nullptr", CustomAttrs = "nullptr";
@@ -60,9 +61,22 @@ internal sealed partial class CppEmitter
             : "nullptr";
         if (data.Name is null)
             _namelessTypeInfos.Add(symbol);
+        string typeObject = "nullptr";
+        if (data.TypeObjectOwner is { } owner)
+        {
+            if (owner == "&" + symbol)
+                typeObject = $"Dn2CppTypeObjectSlot::baked({owner})";
+            else
+            {
+                // Startup copies this record into a runtime-owned handle. Both records
+                // must name the same System.Type, not two embedded copies of it.
+                sb.AppendLine($"static const Dn2CppType ty_{symbol} = {{ {{ &dn2cpp_type_type }}, {owner} }};");
+                typeObject = "&ty_" + symbol;
+            }
+        }
         string[] hot = {
             data.Name is null ? "nullptr" : InternMetadataName(data.Name), data.Base, data.Vtable, data.Interfaces, data.ToStringFn, data.HashFn, data.EqualsFn,
-            data.GenericDef, data.GenericArgs, data.EnumUnderlying, data.ElementType, data.FinalizeFn, data.Rgctx, data.TypeObject, data.FormatSpec,
+            data.GenericDef, data.GenericArgs, data.EnumUnderlying, data.ElementType, data.FinalizeFn, data.Rgctx, typeObject, data.FormatSpec,
             data.InstanceSize, data.InterfaceCount.ToString(), data.Flags, data.GenericArgCount.ToString(), data.ArrayRank.ToString(), data.VarianceMask.ToString(),
             coldHandle,
         };

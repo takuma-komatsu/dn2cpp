@@ -1572,7 +1572,7 @@ internal sealed partial class CppEmitter
         /// the flag bits <c>dn2cpp_isinst</c>/
         /// <c>dn2cpp_type_is_*</c> read. Relation-only interface rows may be present; calls
         /// are intrinsic-dispatched without vtables or member/interface dispatch tables.
-        /// No ty_ companion, so typeof interns lazily. An
+        /// No baked Type companion, so typeof interns lazily. An
         /// intrinsic value that can be boxed wires the object virtuals its runtime payload
         /// can answer without a managed body.
         ///
@@ -1604,7 +1604,6 @@ internal sealed partial class CppEmitter
                 string defFlags = "(" + string.Join(" | ", defFlagBits) + ")";
                 _o.Header.AppendLine($"extern const Dn2CppTypeInfo {defSym};");
                 bool invalidDefCctor = _c.HasInvalidStaticCctor(c.Module, c.Handle);
-                _sb.AppendLine($"extern const Dn2CppType ty_{defSym};");
                 var defAnc = _c.OpenGenericDefAncestry(c.Module, c.Handle);
                 var (dfBase, dfItfs, dfItfCount) =
                     GenericDefRelations(defBase, defAnc.Base, defAnc.Interfaces, c.IsValueType, c.IsInterface);
@@ -1612,13 +1611,12 @@ internal sealed partial class CppEmitter
                 _e.EmitTypeInfo(_sb, defSym, GenericDefinitionMembers(new TypeMetadata {
                     Native = _c.UsesNativeReflectionMetadata(gi.DefName),
                     Name = Compilation.GenericDefinitionName(gi.DefName), DefinitionKey = gi.DefName, Base = dfBase, Interfaces = dfItfs, InterfaceCount = dfItfCount,
-                    Flags = defFlags, GenericDef = "&" + defSym, TypeObject = "&ty_" + defSym, VarianceMask = varMask,
+                    Flags = defFlags, GenericDef = "&" + defSym, TypeObjectOwner = "&" + defSym, VarianceMask = varMask,
                     GenericParamNames = Compilation.GenericParamNames(c.Module, c.Handle),
                     IlAttrs = unchecked((uint)defIlAttrs), MetadataToken = defToken,
                     AssemblyName = string.IsNullOrEmpty(c.Module.AssemblyName) ? null : c.Module.AssemblyName,
                     Activation = invalidDefCctor ? InvalidCctor : 0,
                 }));
-                _sb.AppendLine($"const Dn2CppType ty_{defSym} = {{ {{ &dn2cpp_type_type }}, &{defSym} }};");
             }
             foreach (var c in _e._referencedIntrinsicTis)
             {
@@ -1890,11 +1888,9 @@ internal sealed partial class CppEmitter
             // (see the class-major loop below); all the file-local tables/thunks a class's
             // type-info references are co-located inside its block.
             _o.Header.AppendLine("// ---- type metadata forward declarations ----");
-            // Each ti_ has a ty_ companion: the interned System.Type object baked into
-            // the type-info's typeObject member, making typeof/GetType a lock-free load.
             // Iterate TopoOrder(), not EmittedClasses: a tree-shaken abstract base (no
             // reachable body, so absent from the emit set) is still pulled into the
-            // topo order as an emitted subclass's base, and its ti_/ty_ definition is
+            // topo order as an emitted subclass's base, and its type-info definition is
             // emitted by the definition loop below — so it needs a matching forward
             // declaration here, or a field table naming &ti_base fails to compile.
             foreach (var cls in _e.TopoOrder().Where(c => !c.IsEnum && !_e.SkipsCanonicalMetadata(c)
@@ -1908,19 +1904,16 @@ internal sealed partial class CppEmitter
                 // outright: the runtime defines both its handle and its Type object, and a
                 // second definition here would be a second identity for one CLR type.
                 _o.Header.AppendLine($"extern const Dn2CppTypeInfo {cls.CppTypeInfoDefName};");
-                _o.Header.AppendLine($"extern const Dn2CppType ty_{cls.CppName};");
                 NoteDefinedTypeInfo(cls.CppTypeInfoDefName);
             }
             foreach (var en in _c.ReferencedTypes.Where(c => c.IsEnum).OrderBy(c => c.CppName, System.StringComparer.Ordinal))
             {
                 _o.Header.AppendLine($"extern const Dn2CppTypeInfo {en.CppTypeInfoName};");
-                _o.Header.AppendLine($"extern const Dn2CppType ty_{en.CppName};");
                 NoteDefinedTypeInfo(en.CppTypeInfoName);
             }
             foreach (var kv in _c.ArrayElementTypes.OrderBy(kv => kv.Key, System.StringComparer.Ordinal))
             {
                 _o.Header.AppendLine($"extern const Dn2CppTypeInfo ti_arr_{kv.Key};");
-                _o.Header.AppendLine($"extern const Dn2CppType ty_arr_{kv.Key};");
                 NoteDefinedTypeInfo("ti_arr_" + kv.Key);
             }
             // Static MD-array handles: named by constructed type identities, nested array
@@ -1928,7 +1921,6 @@ internal sealed partial class CppEmitter
             foreach (var kv in _c.MdArrayTypes.OrderBy(kv => kv.Key, System.StringComparer.Ordinal))
             {
                 _o.Header.AppendLine($"extern const Dn2CppTypeInfo ti_md_{kv.Key};");
-                _o.Header.AppendLine($"extern const Dn2CppType ty_md_{kv.Key};");
                 NoteDefinedTypeInfo("ti_md_" + kv.Key);
             }
             // ArrayTypeInfoDeclared uses this snapshot for reflected members.
@@ -2013,11 +2005,10 @@ internal sealed partial class CppEmitter
                     Name = Compilation.ReflectionTypeName(en), Base = "&dn2cpp_enum_type",
                     InstanceSize = enSize, ToStringFn = toStr, Flags = enFlags, Fields = fldExpr, FieldCount = fldCount,
                     EnumUnderlying = underlying, EnumMembers = membersExpr, EnumMemberCount = ordered.Count,
-                    AssemblyName = string.IsNullOrEmpty(en.Module.AssemblyName) ? null : en.Module.AssemblyName, TypeObject = "&ty_" + en.CppName, IlAttrs = unchecked((uint)enIlAttrs), MetadataToken = enToken,
+                    AssemblyName = string.IsNullOrEmpty(en.Module.AssemblyName) ? null : en.Module.AssemblyName, TypeObjectOwner = _e.TypeInfoRef(en, "enum Type companion"), IlAttrs = unchecked((uint)enIlAttrs), MetadataToken = enToken,
                     Activation = (DeclaredCctorBits(en) & (DeclaredPublicCctor | DeclaredNonPublicCctor | InvalidCctor)) != 0
                         ? InvalidCctor : 0,
                 });
-                _sb.AppendLine($"const Dn2CppType ty_{en.CppName} = {{ {{ &dn2cpp_type_type }}, {_e.TypeInfoRef(en, "enum ty_ companion")} }};");
             }
             _e._metadataNativeRows = false;
 
@@ -2071,9 +2062,6 @@ internal sealed partial class CppEmitter
                 // on, a shared body's rgctx walk anchors on it from any body TU).
                 _o.Header.AppendLine($"extern const Dn2CppTypeInfo {sym};");
                 bool invalidDefCctor = _c.HasInvalidStaticCctor(cls.Module, cls.Handle);
-                // The ty_ companion keeps its extern declaration next to the definition
-                // (only the def's own initializer needs the companion's address).
-                _sb.AppendLine($"extern const Dn2CppType ty_{sym};");
                 // The definition's TypeDef is this closed instantiation's own handle, so the
                 // argument-free ancestry reads off the same metadata a synthetic def's does.
                 var anc = _c.OpenGenericDefAncestry(cls.Module, cls.Handle);
@@ -2087,13 +2075,12 @@ internal sealed partial class CppEmitter
                 _e.EmitTypeInfo(_sb, sym, GenericDefinitionMembers(new TypeMetadata {
                     Native = _c.UsesNativeReflectionMetadata(gi.DefName),
                     Name = Compilation.GenericDefinitionName(gi.DefName), DefinitionKey = gi.DefName, Base = relBase, Interfaces = relItfs, InterfaceCount = relItfCount,
-                    Flags = defFlags, GenericDef = "&" + sym, TypeObject = "&ty_" + sym, VarianceMask = varMask,
+                    Flags = defFlags, GenericDef = "&" + sym, TypeObjectOwner = "&" + sym, VarianceMask = varMask,
                     GenericParamNames = Compilation.GenericParamNames(cls.Module, cls.Handle),
                     IlAttrs = unchecked((uint)defIlAttrs), MetadataToken = defToken,
                     AssemblyName = string.IsNullOrEmpty(cls.Module.AssemblyName) ? null : cls.Module.AssemblyName,
                     Activation = (invalidDefCctor ? InvalidCctor : 0) | DefinitionUnretainedCctor(cls.Module, cls.Handle),
                 }));
-                _sb.AppendLine($"const Dn2CppType ty_{sym} = {{ {{ &dn2cpp_type_type }}, &{sym} }};");
             }
 
             // Synthetic open-definition handles for a bare typeof(Def<>) no emitted closed
@@ -2145,18 +2132,16 @@ internal sealed partial class CppEmitter
                     flagBits.Add("DN2CPP_TF_HIDDEN_ENCLOSING");
                 string defFlags = flagBits.Count == 1 ? flagBits[0] : "(" + string.Join(" | ", flagBits) + ")";
                 _o.Header.AppendLine($"extern const Dn2CppTypeInfo {sym};");
-                _sb.AppendLine($"extern const Dn2CppType ty_{sym};");
                 var synthAnc = _c.OpenGenericDefAncestryByName(defName);
                 var (synthBase, synthItfs, synthItfCount) = GenericDefRelations(
                     symBase, synthAnc.Base, synthAnc.Interfaces, synthValueType, synthInterface);
                 _e.EmitTypeInfo(_sb, sym, GenericDefinitionMembers(new TypeMetadata {
                     Native = _c.UsesNativeReflectionMetadata(defName),
                     Name = Compilation.GenericDefinitionName(defName), DefinitionKey = defName, Base = synthBase, Interfaces = synthItfs, InterfaceCount = synthItfCount,
-                    Flags = defFlags, GenericDef = "&" + sym, TypeObject = "&ty_" + sym, GenericParamNames = def.ParamNames,
+                    Flags = defFlags, GenericDef = "&" + sym, TypeObjectOwner = "&" + sym, GenericParamNames = def.ParamNames,
                     IlAttrs = synthAttrs, MetadataToken = synthToken, AssemblyName = synthAssembly,
                     Activation = (invalidDefCctor ? InvalidCctor : 0) | unretainedDefCctor,
                 }));
-                _sb.AppendLine($"const Dn2CppType ty_{sym} = {{ {{ &dn2cpp_type_type }}, &{sym} }};");
             }
 
             // Rgctx tables (shared generics): one per grouped real instantiation
@@ -5586,13 +5571,12 @@ internal sealed partial class CppEmitter
                 Initializer = _initializerRows.GetValueOrDefault(cls, "nullptr"),
                 CustomAttrs = typeAttrs.Expr, CustomAttrCount = typeAttrs.Count, GenericDef = genDefExpr,
                 GenericArgs = genArgsExpr, GenericArgCount = genArgCount, NestedTypes = nestedExpr, NestedCount = nestedCount,
-                AssemblyName = string.IsNullOrEmpty(cls.Module.AssemblyName) ? null : cls.Module.AssemblyName, FinalizeFn = finalize, Rgctx = rgctxExpr, TypeObject = "&ty_" + cls.CppName,
+                AssemblyName = string.IsNullOrEmpty(cls.Module.AssemblyName) ? null : cls.Module.AssemblyName, FinalizeFn = finalize, Rgctx = rgctxExpr, TypeObjectOwner = _e.TypeInfoRef(cls, "class Type companion"),
                 IlAttrs = unchecked((uint)tIlAttrs), MetadataToken = tToken, DefaultMemberName = DefaultMemberName(cls), MarshalSize = _c.MarshalStampSize(cls),
                 EventSourceName = EventSourceIdentity(cls)?.Name, EventSourceGuid = EventSourceIdentity(cls)?.Guid,
                 Activation = activation,
                 EnsureInitializer = ensure is null ? "nullptr" : "&" + ensure,
             });
-            _sb.AppendLine($"const Dn2CppType ty_{cls.CppName} = {{ {{ &dn2cpp_type_type }}, {_e.TypeInfoRef(cls, "class ty_ companion")} }};");
             // A bind-kind type whose layout/vtable/metadata this emission knows: its handle
             // is the runtime's, so the metadata just rendered has to be copied INTO that
             // handle at startup. An OPAQUE one (System.Exception, System.AggregateException

@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <new>
 
 // POSIX directory enumeration for the deployment driver
 // (dn2cpp_hotupdate_load_dir). Deliberately not std::filesystem: the runtime
@@ -353,21 +354,15 @@ enum : uint8_t { kCctorUntouched = 0, kCctorStarted = 1, kCctorFailed = 2 };
         dn2cpp_string_from_utf8(msg, static_cast<int32_t>(std::strlen(msg))), nullptr));
 }
 
-// A loader-constructed patch type-info, extended with what an N2M trampoline
-// needs to route a vtable-slot call back into the interpreter. The
-// Dn2CppTypeInfo member comes FIRST, so the AOT side sees an ordinary type-info;
-// dn2cpp_interp_vcall downcasts the receiver's type pointer back to this. The
-// downcast is sound by construction (trampolines are installed only into the
-// vtable copies of loader-constructed patch types) and the magic stamp turns a
-// violated invariant into a diagnosable failure instead of a wild read.
+// Only this loader-created subclass carries DN2CPP_TF_PATCH. Trampolines
+// recover it from its real Dn2CppTypeInfo base, not a first-member layout cast.
 enum : uint32_t
 {
     kInterpTypeInfoMagic = 0x31495449u, // "ITI1"
 };
 
-struct InterpTypeInfo
+struct InterpTypeInfo : Dn2CppTypeInfo
 {
-    Dn2CppTypeInfo ti;
     const Dn2CppInterpImage* img;
     uint32_t typeIdx;
     uint32_t magic;
@@ -375,6 +370,21 @@ struct InterpTypeInfo
     // borrows the base's entries, and identity lookup finds the owning map.
     const Dn2CppInterfaceMethodTarget* const* interfaceMethodTargets;
 };
+
+constexpr bool patch_type_info_starts_at_allocation()
+{
+    constexpr InterpTypeInfo record{};
+    return static_cast<const void*>(static_cast<const Dn2CppTypeInfo*>(&record))
+        == static_cast<const void*>(&record);
+}
+static_assert(patch_type_info_starts_at_allocation(),
+    "A patch type handle keeps the GC allocation alive without interior pointers.");
+
+const InterpTypeInfo* try_interp_type_info(const Dn2CppTypeInfo* ti)
+{
+    return ti != nullptr && (ti->flags & DN2CPP_TF_PATCH) != 0
+        ? static_cast<const InterpTypeInfo*>(ti) : nullptr;
+}
 
 // A loader-built delegate closure — what a patch method bound into a base-image
 // delegate carries as the AOT delegate's `target`. `ldftn` builds it; the
@@ -1676,7 +1686,7 @@ const Dn2CppInterfaceMethodTarget* patch_interface_method_targets(
     for (const auto* level = receiver; level != nullptr && (level->flags & DN2CPP_TF_PATCH) != 0;
          level = level->base)
     {
-        const auto* interpreted = reinterpret_cast<const InterpTypeInfo*>(level);
+        const auto* interpreted = static_cast<const InterpTypeInfo*>(level);
         if (interpreted->interfaceMethodTargets == nullptr)
             continue;
         int32_t index = dn2cpp_interface_table_index(row, level->interfaces, level->interfaceCount);
@@ -1698,7 +1708,7 @@ const Dn2CppInterfaceMethodTarget* patch_interface_method_targets(
 // caller must establish both the way the single existing one does (`ti` is the
 // fresh loader allocation, `base` defaults to &dn2cpp_object_type and an
 // unresolved import is rejected earlier).
-void build_patch_itf_map(const Dn2CppInterpImage* img, Dn2CppTypeInfo* ti,
+void build_patch_itf_map(const Dn2CppInterpImage* img, InterpTypeInfo* ti,
     const Dn2CppTypeInfo* base, uint32_t itfDescOff)
 {
     uint32_t itfCount;
@@ -1712,7 +1722,6 @@ void build_patch_itf_map(const Dn2CppInterpImage* img, Dn2CppTypeInfo* ti,
         dn2cpp_alloc(maxCount * sizeof(Dn2CppInterfaceEntry)));
     auto** entryTargets = static_cast<const Dn2CppInterfaceMethodTarget**>(
         dn2cpp_alloc(maxCount * sizeof(const Dn2CppInterfaceMethodTarget*)));
-    auto* interpreted = reinterpret_cast<InterpTypeInfo*>(ti);
     const Dn2CppTypeInfo** rebuilt = itfCount > 0
         ? static_cast<const Dn2CppTypeInfo**>(dn2cpp_alloc(itfCount * sizeof(const Dn2CppTypeInfo*)))
         : nullptr;
@@ -1772,7 +1781,7 @@ void build_patch_itf_map(const Dn2CppInterpImage* img, Dn2CppTypeInfo* ti,
             if (methodIdx >= img->methodCount)
                 interp_fail("BPI: interface implementation method index out of bounds");
             uint32_t declaringIndex = img->methods[methodIdx].declTypeIdx;
-            const Dn2CppTypeInfo* declaring = declaringIndex == interpreted->typeIdx ? ti
+            const Dn2CppTypeInfo* declaring = declaringIndex == ti->typeIdx ? ti
                 : declaringIndex < img->typeCount ? img->patchTypes[declaringIndex] : nullptr;
             bool ownsReceiver = false;
             for (const Dn2CppTypeInfo* level = ti; level != nullptr; level = level->base)
@@ -1823,7 +1832,7 @@ void build_patch_itf_map(const Dn2CppInterpImage* img, Dn2CppTypeInfo* ti,
     // The loops above filled both GC-scanned arrays with plain stores.
     dn2cpp_gc_write_barrier(entries);
     dn2cpp_gc_write_barrier(entryTargets);
-    dn2cpp_gc_store_ref(&interpreted->interfaceMethodTargets,
+    dn2cpp_gc_store_ref(&ti->interfaceMethodTargets,
         static_cast<const Dn2CppInterfaceMethodTarget* const*>(entryTargets));
     dn2cpp_gc_store_ref(&ti->interfaces, static_cast<const Dn2CppInterfaceEntry*>(entries));
     ti->interfaceCount = static_cast<int32_t>(n);
@@ -1964,6 +1973,15 @@ void verify_reg_code(const Dn2CppInterpImage* img)
 }
 
 } // namespace
+
+// The interner can publish the type-info. Establish the external slot before that
+// call, then publish the managed reference through the collector's write barrier.
+static void wire_patch_type_object(Dn2CppTypeInfo* ti)
+{
+    const Dn2CppType** slot = ti->typeObject.reset_external();
+    const Dn2CppType* object = dn2cpp_get_type_from_handle_slow(ti);
+    dn2cpp_gc_store_ref(slot, object);
+}
 
 Dn2CppInterpImage* dn2cpp_patch_load(const void* blobPtr, size_t len)
 {
@@ -2260,14 +2278,10 @@ Dn2CppInterpImage* dn2cpp_patch_load(const void* blobPtr, size_t len)
             char* nameCopy = static_cast<char*>(dn2cpp_alloc_atomic(nameLen + 1));
             std::memcpy(nameCopy, name, nameLen);
             nameCopy[nameLen] = '\0';
-            // dn2cpp_alloc is zero-initialized: every member this slice does
-            // not wire (reflection tables, generic/enum metadata, …) reads as
-            // the trailing-member null convention of hand-written type-infos.
-            auto* iti = static_cast<InterpTypeInfo*>(dn2cpp_alloc(sizeof(InterpTypeInfo)));
-            iti->img = img;
-            iti->typeIdx = t;
-            iti->magic = kInterpTypeInfoMagic;
-            Dn2CppTypeInfo* ti = &iti->ti;
+            auto* ti = new (dn2cpp_alloc(sizeof(InterpTypeInfo))) InterpTypeInfo{};
+            ti->img = img;
+            ti->typeIdx = t;
+            ti->magic = kInterpTypeInfoMagic;
             ti->name = nameCopy;
             ti->flags = DN2CPP_TF_PATCH;
             ti->base = base;
@@ -2278,11 +2292,7 @@ Dn2CppInterpImage* dn2cpp_patch_load(const void* blobPtr, size_t len)
             ti->gethashcode = base->gethashcode;
             ti->equals = base->equals;
             ti->finalize = base->finalize;
-            // Wire the interned Type so GetType()/typeof on patch types take the
-            // same lock-free typeObject path as AOT types. The call interns `ti`
-            // itself, so this store lands on an already-published type-info.
-            dn2cpp_gc_store_ref(&ti->typeObject,
-                static_cast<const Dn2CppType*>(dn2cpp_get_type_from_handle_slow(ti)));
+            wire_patch_type_object(ti);
             if (bt.vtableDescOff != DN2CPP_BPI_REF_NONE)
             {
                 // Vtable overrides: copy the base vtable at the converter-baked
@@ -2404,14 +2414,12 @@ Dn2CppInterpImage* dn2cpp_patch_load(const void* blobPtr, size_t len)
         char* nameCopy = static_cast<char*>(dn2cpp_alloc_atomic(nameLen + 1));
         std::memcpy(nameCopy, name, nameLen);
         nameCopy[nameLen] = '\0';
-        auto* ti = static_cast<Dn2CppTypeInfo*>(dn2cpp_alloc(sizeof(Dn2CppTypeInfo)));
+        auto* ti = new (dn2cpp_alloc(sizeof(Dn2CppTypeInfo))) Dn2CppTypeInfo{};
         ti->name = nameCopy;
         ti->flags = DN2CPP_TF_ARRAY | DN2CPP_TF_SEALED;
         ti->elementType = el;
         ti->arrayRank = 1;
-        // The intern inside the call publishes `ti`; both stores land after it.
-        dn2cpp_gc_store_ref(&ti->typeObject,
-            static_cast<const Dn2CppType*>(dn2cpp_get_type_from_handle_slow(ti)));
+        wire_patch_type_object(ti);
         dn2cpp_gc_store_ref(&img->bindings[i].type, static_cast<const Dn2CppTypeInfo*>(ti));
     }
 
@@ -3533,8 +3541,8 @@ ExecResult interp_run(InterpFrame& f, uint32_t pc)
                                 // patch chain, landing on a re-override when the
                                 // receiver is a derived patch type.
                                 auto* self = static_cast<Dn2CppObject*>(stack[sp].ref);
-                                const auto* iti = reinterpret_cast<const InterpTypeInfo*>(self->type);
-                                if (self->type == nullptr || iti->magic != kInterpTypeInfoMagic
+                                const auto* iti = try_interp_type_info(self->type);
+                                if (iti == nullptr || iti->magic != kInterpTypeInfoMagic
                                     || iti->img != img)
                                     interp_fail("interp: virtual patch dispatch on a non-patch receiver");
                                 if (img->methods[idx].vtableSlot == 0xFFFF)
@@ -4849,8 +4857,8 @@ ExecResult interp_run_reg(InterpFrame& f, uint32_t pc)
                                 // loop, the baked method's frozen slot re-resolves
                                 // down the receiver's patch chain.
                                 auto* self = static_cast<Dn2CppObject*>(window[0].ref);
-                                const auto* iti = reinterpret_cast<const InterpTypeInfo*>(self->type);
-                                if (self->type == nullptr || iti->magic != kInterpTypeInfoMagic
+                                const auto* iti = try_interp_type_info(self->type);
+                                if (iti == nullptr || iti->magic != kInterpTypeInfoMagic
                                     || iti->img != img)
                                     interp_fail("interp: virtual patch dispatch on a non-patch receiver");
                                 if (img->methods[idx].vtableSlot == 0xFFFF)
@@ -5830,8 +5838,7 @@ Dn2CppObject* invoke_patch_method(void* function, Dn2CppObject* receiver,
     uint32_t selected = context->methodIdx;
     if (receiver != nullptr && img->methods[selected].vtableSlot != 0xFFFFu)
     {
-        const auto* type = reinterpret_cast<const InterpTypeInfo*>(receiver->type);
-        if ((receiver->type->flags & DN2CPP_TF_PATCH) != 0 && type->img == img)
+        if (const auto* type = try_interp_type_info(receiver->type); type != nullptr && type->img == img)
         {
             uint32_t replacement = resolve_override_method(img, type->typeIdx, img->methods[selected].vtableSlot);
             if (replacement != DN2CPP_BPI_REF_NONE)
@@ -5851,9 +5858,9 @@ Dn2CppObject* invoke_patch_method(void* function, Dn2CppObject* receiver,
 
 Dn2CppMetadataHandle<Dn2CppMethodInfo> patch_virtual_method(const Dn2CppTypeInfo* receiver, int32_t slot)
 {
-    if (receiver == nullptr || (receiver->flags & DN2CPP_TF_PATCH) == 0 || slot < 0)
+    const auto* type = try_interp_type_info(receiver);
+    if (type == nullptr || slot < 0)
         return {};
-    const auto* type = reinterpret_cast<const InterpTypeInfo*>(receiver);
     if (type->magic != kInterpTypeInfoMagic || type->img == nullptr)
         interp_fail("BPI: invalid patch virtual metadata receiver");
     const auto* image = type->img;
@@ -5962,8 +5969,8 @@ Dn2CppInterpSlot dn2cpp_interp_vcall(int32_t slot, const Dn2CppInterpSlot* args,
     auto* self = static_cast<Dn2CppObject*>(args[0].ref);
     if (self == nullptr || self->type == nullptr)
         interp_fail("interp: vtable dispatch on a null receiver");
-    const auto* iti = reinterpret_cast<const InterpTypeInfo*>(self->type);
-    if (iti->magic != kInterpTypeInfoMagic)
+    const auto* iti = try_interp_type_info(self->type);
+    if (iti == nullptr || iti->magic != kInterpTypeInfoMagic)
         interp_fail("interp: vtable dispatch receiver is not an interpreter-constructed type");
     const Dn2CppInterpImage* img = iti->img;
     // The magic stamp above makes this non-null by construction; tested anyway,
@@ -6002,8 +6009,8 @@ Dn2CppInterpSlot dn2cpp_interp_itfcall(const Dn2CppTypeInfo* itf, int32_t slot,
     auto* self = static_cast<Dn2CppObject*>(args[0].ref);
     if (self == nullptr || self->type == nullptr)
         interp_fail("interp: interface dispatch on a null receiver");
-    const auto* iti = reinterpret_cast<const InterpTypeInfo*>(self->type);
-    if (iti->magic != kInterpTypeInfoMagic)
+    const auto* iti = try_interp_type_info(self->type);
+    if (iti == nullptr || iti->magic != kInterpTypeInfoMagic)
         interp_fail("interp: interface dispatch receiver is not an interpreter-constructed type");
     const Dn2CppInterpImage* img = iti->img;
     // As the vtable entry point: checked for symmetry with dgcall's own check.

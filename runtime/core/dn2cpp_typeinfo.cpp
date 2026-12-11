@@ -1116,10 +1116,7 @@ Dn2CppType* dn2cpp_get_type_from_handle_slow(const Dn2CppTypeInfo* handle)
     {
         // The map's internal buffer is not GC-scanned, so the interned object
         // is allocated uncollectable — a Type lives for the process, as in .NET.
-        auto* t = static_cast<Dn2CppType*>(dn2cpp_alloc_pinned(sizeof(Dn2CppType)));
-        t->type = &dn2cpp_type_type;
-        t->typeInfo = handle;
-        slot = t;
+        slot = new (dn2cpp_alloc_pinned(sizeof(Dn2CppType))) Dn2CppType({&dn2cpp_type_type}, handle);
     }
     return slot;
 }

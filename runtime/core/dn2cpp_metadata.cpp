@@ -2,7 +2,7 @@
 #include "dn2cpp_metadata_native.h"
 #include <iterator>
 
-const uint8_t dn2cpp_metadata_row_layout_v7 = 1;
+const uint8_t dn2cpp_metadata_row_layout_v8 = 1;
 
 namespace {
 enum class Encoding : unsigned char { Pointer, Name, Signed32, Unsigned32, Signed64 };

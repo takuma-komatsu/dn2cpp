@@ -24,7 +24,7 @@ for level in ("high", "low"):
     text = "\n".join(file.read_text(encoding="utf-8") for file in generated.glob("generated*.cpp"))
     assert callable_default(text, r"System_Collections_Generic_Dictionary_String_UInt32") == (level == "low"), \
         f"{level}: wrong callable default constructor for the closed framework token"
-    assert "ty_System_Collections_Generic_Queue_UInt32" in text, f"{level}: signature-only control did not form"
+    assert re.search(r"(?m)^const Dn2CppTypeInfo ti_System_Collections_Generic_Queue_UInt32 = ", text), f"{level}: signature-only control did not form"
     assert not callable_default(text, r"System_Collections_Generic_Queue_UInt32"), \
         f"{level}: open token or signature-only reference kept a closed constructor"
 

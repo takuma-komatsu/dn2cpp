@@ -415,6 +415,58 @@ struct Dn2CppTypeReflection
 
 inline constexpr Dn2CppTypeReflection dn2cpp_empty_type_reflection{};
 
+// Every managed object starts with a type pointer (dispatch goes
+// header -> type -> vtable; no C++ virtual functions in managed layouts).
+struct Dn2CppObject
+{
+    const Dn2CppTypeInfo* type;
+};
+
+struct Dn2CppType : Dn2CppObject
+{
+    // Only an externally backed metadata slot can have externalCompanion active.
+    // Every managed Type returned to callers holds typeInfo at its ordinary offset.
+    union
+    {
+        const Dn2CppTypeInfo* typeInfo;
+        const Dn2CppType* externalCompanion;
+    };
+
+    constexpr Dn2CppType(Dn2CppObject header = {}, const Dn2CppTypeInfo* info = nullptr)
+        : Dn2CppObject(header), typeInfo(info) {}
+
+    struct ExternalSlot {};
+    constexpr Dn2CppType(ExternalSlot, const Dn2CppType* companion)
+        : Dn2CppObject{}, externalCompanion(companion) {}
+};
+
+extern const Dn2CppTypeInfo dn2cpp_type_type;
+
+struct Dn2CppTypeObjectSlot
+{
+    // A real Type has a non-null managed header. Runtime-owned companions retain
+    // their pre-existing address; the null-header alternative is never exposed.
+    Dn2CppType value;
+    constexpr Dn2CppTypeObjectSlot(const Dn2CppType* external = nullptr)
+        : value(Dn2CppType::ExternalSlot{}, external) {}
+    static constexpr Dn2CppTypeObjectSlot baked(const Dn2CppTypeInfo* owner)
+    {
+        return Dn2CppTypeObjectSlot(Dn2CppType({&dn2cpp_type_type}, owner));
+    }
+    const Dn2CppType** reset_external()
+    {
+        *this = nullptr;
+        return &value.externalCompanion;
+    }
+    const Dn2CppType* get() const
+    {
+        return value.type != nullptr ? &value : value.externalCompanion;
+    }
+
+private:
+    constexpr explicit Dn2CppTypeObjectSlot(Dn2CppType v) : value(v) {}
+};
+
 // Dispatch and allocation paths read this fixed metadata without decoding.
 struct Dn2CppTypeInfo
 {
@@ -436,7 +488,7 @@ struct Dn2CppTypeInfo
     void (*finalize)(Dn2CppObject*);
     const void* const* rgctx;
     // Interned companion: typeof/GetType load it without a lock or allocation.
-    const Dn2CppType* typeObject;
+    Dn2CppTypeObjectSlot typeObject;
     Dn2CppString* (*formatspec)(Dn2CppObject*, Dn2CppString*, const Dn2CppNumberFormatInfo*);
     // Unboxed payload extent for values; whole-object extent for references.
     // Allocation readers floor zero-sized opaque reference shells at their header.
@@ -454,8 +506,8 @@ struct Dn2CppTypeInfo
         return reflectionData != nullptr ? *reflectionData : dn2cpp_empty_type_reflection;
     }
 };
-static_assert(sizeof(void*) != 8 || sizeof(Dn2CppTypeInfo) <= 152,
-    "The direct type metadata must fit in 152 bytes on 64-bit targets.");
+static_assert(sizeof(void*) != 8 || sizeof(Dn2CppTypeInfo) <= 160,
+    "The direct type metadata must fit in 160 bytes on 64-bit targets.");
 
 // Dn2CppTypeInfo::varianceMask, 2 bits per type parameter.
 #define DN2CPP_VAR_NONE 0
@@ -755,13 +807,6 @@ static inline const void* const* dn2cpp_rgctx(const Dn2CppTypeInfo* t, const Dn2
 const void* const* dn2cpp_null_receiver_rgctx(const Dn2CppTypeInfo* genericDef,
     const Dn2CppTypeInfo* source = nullptr);
 
-// Every managed object starts with a type pointer (dispatch goes
-// header -> type -> vtable; no C++ virtual functions in managed layouts).
-struct Dn2CppObject
-{
-    const Dn2CppTypeInfo* type;
-};
-
 // A managed WaitHandle owns its SafeWaitHandle association in the object itself.
 // Every emitted subclass inherits this prefix, so collecting the owner also removes
 // the only lookup path to the association; no native pointer-keyed registry can alias
@@ -1008,11 +1053,6 @@ const char* dn2cpp_asm_castclass(Dn2CppObject* o, int32_t kind,
                                  const Dn2CppTypeInfo* fallbackTi);
 const char* dn2cpp_asm_isinst(Dn2CppObject* o, int32_t kind,
                               const Dn2CppTypeInfo* fallbackTi);
-
-struct Dn2CppType : Dn2CppObject
-{
-    const Dn2CppTypeInfo* typeInfo;
-};
 
 // Reflection field metadata. One entry per declared field in a type's
 // Dn2CppTypeInfo::fields table; a DN2CPP_TF_METADATA_STRIPPED type keeps only
@@ -1863,8 +1903,8 @@ inline Dn2CppType* dn2cpp_get_type_from_handle(const Dn2CppTypeInfo* handle)
 {
     if (handle == nullptr)
         return nullptr;
-    if (handle->typeObject != nullptr)
-        return const_cast<Dn2CppType*>(handle->typeObject);
+    if (const auto* object = handle->typeObject.get())
+        return const_cast<Dn2CppType*>(object);
     return dn2cpp_get_type_from_handle_slow(handle);
 }
 // A generic definition can inherit a base expressed in its formal parameters.
