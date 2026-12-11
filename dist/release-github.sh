@@ -490,11 +490,12 @@ echo "-- docs ref: $(git rev-parse --short "$DOCS_REF") ($GUIDE is committed and
 # The rows and the active lanes' assets are the SAME set, both ways: a row for an
 # asset no lane declares is another host's cut leaking in, and a missing row is
 # an asset the release's own checksum file cannot vouch for.
-sums_rows="$(awk '{ print substr($0, index($0, "  ") + 2) }' "$OUT/SHA256SUMS.txt" | sort)"
-lane_assets="$(for lane in $ACTIVE_LANES; do lane_asset "$lane"; done | sort)"
+# Use byte order for both sort and comm so asset comparisons agree across hosts.
+sums_rows="$(awk '{ print substr($0, index($0, "  ") + 2) }' "$OUT/SHA256SUMS.txt" | LC_ALL=C sort)"
+lane_assets="$(for lane in $ACTIVE_LANES; do lane_asset "$lane"; done | LC_ALL=C sort)"
 if [ "$sums_rows" != "$lane_assets" ]; then
-    extra="$(comm -23 <(printf '%s\n' "$sums_rows") <(printf '%s\n' "$lane_assets") | tr '\n' ' ')"
-    absent="$(comm -13 <(printf '%s\n' "$sums_rows") <(printf '%s\n' "$lane_assets") | tr '\n' ' ')"
+    extra="$(LC_ALL=C comm -23 <(printf '%s\n' "$sums_rows") <(printf '%s\n' "$lane_assets") | tr '\n' ' ')"
+    absent="$(LC_ALL=C comm -13 <(printf '%s\n' "$sums_rows") <(printf '%s\n' "$lane_assets") | tr '\n' ' ')"
     die "$OUT/SHA256SUMS.txt does not describe exactly the active lanes' assets:
        rows for no active lane: ${extra:-none}
        lanes with no row:       ${absent:-none}
@@ -621,9 +622,9 @@ if [ "$PUBLISH" -eq 1 ] && [ "$RELEASE_EXISTS" -eq 1 ] && [ -n "$rel_assets" ]; 
     # comm -23 and never -13: at --publish time this run's own uploads are still
     # pending (section 9 runs after this), so an expected asset not yet on the
     # release is normal. Section 6 covers that direction against SHA256SUMS.txt.
-    expected="$( { for lane in $ACTIVE_LANES; do lane_asset "$lane"; done; echo SHA256SUMS.txt; } | sort)"
-    on_release="$(awk -F'\t' '{ print $1 }' <<<"$rel_assets" | sort)"
-    unexpected="$(comm -23 <(printf '%s\n' "$on_release") <(printf '%s\n' "$expected"))"
+    expected="$( { for lane in $ACTIVE_LANES; do lane_asset "$lane"; done; echo SHA256SUMS.txt; } | LC_ALL=C sort)"
+    on_release="$(awk -F'\t' '{ print $1 }' <<<"$rel_assets" | LC_ALL=C sort)"
+    unexpected="$(LC_ALL=C comm -23 <(printf '%s\n' "$on_release") <(printf '%s\n' "$expected"))"
     [ -z "$unexpected" ] || die "release $TAG carries assets no active lane declares:
 $(printf '%s\n' "$unexpected" | sed 's/^/       /')
        Publishing would make them public. The handoff tarball is one of these:
