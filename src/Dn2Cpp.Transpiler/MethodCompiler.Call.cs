@@ -1554,7 +1554,7 @@ internal sealed partial class MethodCompiler
                 NoteReferencedType(callee.DeclaringClass);
             NoteDispatchSignatureTypes(callee);
             NfiWrapErasedCallArgs(callee, args);
-            fallbackCall = $"(({FnPtrType(callee)})({receiver}->type->vtable[{callee.VtableSlot}]))"
+            fallbackCall = $"(({FnPtrType(callee)})({receiver}->type->vtable[{ClassSlotOperand(callee)}]))"
                 + $"({string.Join(", ", args)})";
         }
         else
@@ -1836,8 +1836,8 @@ internal sealed partial class MethodCompiler
         return true;
     }
 
-    private static string TaskSchedulerDequeueAddress(string receiver, MethodInfo method) =>
-        $"dn2cpp_runtime_virtual_address((Dn2CppObject*)({receiver}), {method.VtableSlot}, &dn2cpp_threadpooltaskscheduler_type, (void*)&dn2cpp_taskscheduler_default_try_dequeue)";
+    private string TaskSchedulerDequeueAddress(string receiver, MethodInfo method) =>
+        $"dn2cpp_runtime_virtual_address((Dn2CppObject*)({receiver}), {ClassSlotOperand(method)}, &dn2cpp_threadpooltaskscheduler_type, (void*)&dn2cpp_taskscheduler_default_try_dequeue)";
 
     /// <summary>VectorMath.Min/Max&lt;...&gt;(vector, vector): the SIMD element-wise
     /// min/max. Its body dispatches ISimdVector&lt;...&gt;.LessThan — a hardware
@@ -1933,7 +1933,7 @@ internal sealed partial class MethodCompiler
         if (isCallvirt && CoreIntrinsics.IsNullableTypeQueryBase(callee))
         {
             string helper = CoreIntrinsics.NullableTypeQueryHelper(callee);
-            EmitCallResult(callee, $"({CppTypes.Of(callee.Signature.ReturnType)})dn2cpp_nullable_type_virtual<{callee.VtableSlot}, {helper}>({NullableTypeQueryReceiver(Pop())})");
+            EmitCallResult(callee, $"({CppTypes.Of(callee.Signature.ReturnType)})dn2cpp_nullable_type_virtual<{ClassSlotOperand(callee)}, {helper}>({NullableTypeQueryReceiver(Pop())})");
             return;
         }
 
@@ -2722,7 +2722,7 @@ internal sealed partial class MethodCompiler
             string fnPtrType = FnPtrType(callee);
             string receiver = args[0];
             string address = CoreIntrinsics.IsTaskSchedulerDequeue(callee) ? TaskSchedulerDequeueAddress(receiver, callee)
-                : $"((Dn2CppObject*){receiver})->type->vtable[{callee.VtableSlot}]";
+                : $"((Dn2CppObject*){receiver})->type->vtable[{ClassSlotOperand(callee)}]";
             call = $"(({fnPtrType})({address}))({string.Join(", ", args)})";
         }
         else
@@ -3799,7 +3799,7 @@ internal sealed partial class MethodCompiler
         }
         string dispatch = callee.DeclaringClass.IsInterface
             ? $"dn2cpp_resolve_interface({obj}->type, &{ItfDispatchTi(callee.DeclaringClass).CppTypeInfoName})[{callee.VtableSlot}]"
-            : $"{obj}->type->vtable[{callee.VtableSlot}]";
+            : $"{obj}->type->vtable[{ClassSlotOperand(callee)}]";
         EmitCallResult(callee, $"(({fnPtrType})({dispatch}))({string.Join(", ", args2)})");
     }
 

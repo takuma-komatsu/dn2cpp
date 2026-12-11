@@ -16,6 +16,12 @@ namespace SharedGenerics
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
             CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
 
+            if (args.Length > 0 && args[0] == "cut-class-slot")
+            {
+                VirtualHiderSubset.Program.RunCutAnimal();
+                return;
+            }
+
             EnumDictSubset.Program.__GateEntry();
             EnumHashSetSubset.Program.__GateEntry();
             EnumWidthSubset.Program.__GateEntry();

@@ -772,7 +772,7 @@ internal sealed partial class MethodCompiler
                         ?? throw new InvalidOperationException("SynchronizationContext has no runtime type info");
                     string callbackType = TypeInfoExpr(post.Signature.ParameterTypes[0])
                         ?? throw new InvalidOperationException("SendOrPostCallback has no runtime type info");
-                    Emit($"dn2cpp_sync_ctx_set({value}, {contextType}, {callbackType}, {post.VtableSlot});");
+                    Emit($"dn2cpp_sync_ctx_set({value}, {contextType}, {callbackType}, {ClassSlotOperand(post)});");
                 }
                 else
                     Emit($"dn2cpp_sync_ctx_set({value});");

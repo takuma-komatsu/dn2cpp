@@ -33,7 +33,7 @@ internal sealed partial class MethodCompiler
         string pointerType = $"void (*)({receiverType}"
             + (slot.Signature.ParameterTypes.Length == 0 ? ")" : $", {CppTypes.Of(slot.Signature.ParameterTypes[0])})");
         Emit($"if ({receiver}->type->vtable != nullptr)");
-        Emit($"    (({pointerType})({receiver}->type->vtable[{slot.VtableSlot}]))"
+        Emit($"    (({pointerType})({receiver}->type->vtable[{ClassSlotOperand(slot)}]))"
             + $"(({receiverType}){receiver}{arguments});");
         if (owner == "System.Threading.WaitHandle")
         {

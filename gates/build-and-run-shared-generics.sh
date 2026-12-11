@@ -119,7 +119,7 @@ if gate_cache_check "$out" "shared-generics|default-high:body,total-source,heade
     gate_cache_hit_msg
     exit 0
 fi
-refs=(-r "$corelib" -r "$bcl/System.Collections.dll")
+refs=(-r "$corelib" -r "$bcl/System.Collections.dll" --cut "VirtualHiderSubset.CutAnimal::Speak")
 # The packed-row check reads this abstract owner's table without a managed lookup.
 # Root precisely that owner under High's default Aggressive policy.
 shape_root=(--reflection-root GvmCanonicalSubset.ChainBase)
@@ -139,6 +139,17 @@ echo "== 4/7 Sharing evidence: Dictionary<int,string> == Dictionary<Hue,object> 
 # except the ctors (whose typeof(TKey)==typeof(string) comparer fast path is
 # type-identity-tainted by design), and both vtables must bind the canonical
 # symbols.
+table_of() {
+    awk -v type="ti_$1" '
+        $1 == "const" && $2 == "Dn2CppTypeInfo" && $3 == type { sub(/,$/, "", $8); print $8 }
+    ' "$out"/generated*.cpp
+}
+canonical_item=$(awk '
+    $0 == "// System.Collections.Generic.Dictionary_$CnInt32_$CnRef::get_Item" {
+        getline; sub(/\(.*/, "", $2); print $2
+    }
+' "$out"/generated*.cpp)
+test -n "$canonical_item" || { echo "FAIL: missing shared Dictionary get_Item body" >&2; exit 1; }
 for inst in Dictionary_Int32_String Dictionary_DictSharedSubset_Hue_Object; do
     bad=$(grep -h "^// System.Collections.Generic.${inst}::" \
         "$out"/generated*.cpp | grep -vE '::\.(c)?ctor$' || true)
@@ -148,10 +159,8 @@ for inst in Dictionary_Int32_String Dictionary_DictSharedSubset_Hue_Object; do
         exit 1
     fi
     # The instance may point at another type's identical table.
-    table=$(awk -v type="ti_System_Collections_Generic_${inst}" '
-        $1 == "const" && $2 == "Dn2CppTypeInfo" && $3 == type { sub(/,$/, "", $8); print $8 }
-    ' "$out"/generated*.cpp)
-    if [[ "$table" != vt_* ]] || ! grep -q " ${table}\[\].*__CnInt32__CnRef" "$out"/generated*.cpp; then
+    table=$(table_of "System_Collections_Generic_${inst}")
+    if [[ "$table" != vt_* ]] || ! grep -Eq " ${table}\[\].*&${canonical_item}[ ,]" "$out"/generated*.cpp; then
         echo "FAIL: vt_...${inst} does not bind the canonical CnInt32/CnRef bodies" >&2
         exit 1
     fi
@@ -161,6 +170,14 @@ if ! grep -q '^// System.Collections.Generic.Dictionary_\$CnInt32_\$CnRef::TryIn
     exit 1
 fi
 echo "one shared canonical Dictionary group: OK"
+
+# Object's four slots and Speak remain; the slot between them has no observer.
+cut_table=$(table_of VirtualHiderSubset_CutAnimal)
+cut_row=$(grep -hF " ${cut_table}[] = {" "$out"/generated*.cpp)
+if [[ "$cut_table" != vt_* ]] || [ "$(grep -o '(const void\*)' <<< "$cut_row" | wc -l)" -ne 5 ]; then
+    echo "FAIL: expected five retained class slots for CutAnimal" >&2
+    exit 1
+fi
 
 echo "== 4b/7 Method-dimension sharing: canonical generic-method bodies =="
 # The generic-method (NameSuffix) cascade is broken: the List<ref> group's
@@ -461,6 +478,15 @@ native="$out/shared-native.stdout"
 expected="$out/shared-oracle.stdout"
 gate_capture_ok "${native%.stdout}" run_bounded "./$out/$project$EXE_EXT"
 gate_capture_ok "${expected%.stdout}" run_bounded dotnet "$app"
+gate_output witness "$native" --count any --policy crlf "virtual hider delegate=dog" || exit 1
+gate_capture "$out/cut-class-slot" run_bounded "./$out/$project$EXE_EXT" cut-class-slot
+if [ "$(cat "$out/cut-class-slot.status")" -eq 0 ] ||
+    ! gate_output witness "$out/cut-class-slot.stderr" --count any --policy crlf \
+        'dn2cpp fatal: virtual call on VirtualHiderSubset.CutAnimal through a slot with no emitted implementation'; then
+    echo "FAIL: the compacted missing class slot did not retain its diagnostic" >&2
+    cat "$out/cut-class-slot.stderr" >&2
+    exit 1
+fi
 gate_output compare "$native" "$expected"
 gate_output view "$native" "$native.records" --policy crlf
 legacy="$out/shared-legacy-1.stdout"

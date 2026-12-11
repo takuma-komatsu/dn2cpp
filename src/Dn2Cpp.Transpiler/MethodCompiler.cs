@@ -1144,6 +1144,14 @@ internal sealed partial class MethodCompiler : IEvalStack
         _c.NoteCctorEnsure(cctor);
     }
 
+    private string ClassSlotOperand(MethodInfo method)
+    {
+        if (_c.EmittedClassVtableLayout is not { } layout)
+            return method.VtableSlot.ToString();
+        RequireCoordinator("class vtable slot operand");
+        return layout.BodyOperand(method);
+    }
+
     /// <summary>Throws when a parallel body worker reaches a write to shared compilation
     /// state: the scheduler admits a body to a worker only when compiling it reads the
     /// completed model and writes nothing outside its own result.</summary>
@@ -4295,7 +4303,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 }
                 else if (binding == CallableBinding.NullableTypeQuery)
                 {
-                    expr = $"dn2cpp_nullable_type_address({Cast(obj, "Dn2CppObject*")}, {m.VtableSlot}, (void*)&{CoreIntrinsics.NullableTypeQueryHelper(m)})";
+                    expr = $"dn2cpp_nullable_type_address({Cast(obj, "Dn2CppObject*")}, {ClassSlotOperand(m)}, (void*)&{CoreIntrinsics.NullableTypeQueryHelper(m)})";
                 }
                 else if (binding == CallableBinding.AttributeDataConstructor)
                 {
@@ -4382,7 +4390,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                         + (isFinal ? obj.Expr : $"dn2cpp_null_check({obj.Expr})") + ";");
                     // A final method leaves null for the delegate constructor to reject.
                     expr = $"({receiver} == nullptr || dn2cpp_isinst({receiver}, &dn2cpp_safewaithandle_type) != nullptr"
-                        + $" ? (void*)&{m.Emittable.CppName} : (void*){receiver}->type->vtable[{m.VtableSlot}])";
+                        + $" ? (void*)&{m.Emittable.CppName} : (void*){receiver}->type->vtable[{ClassSlotOperand(m)}])";
                 }
                 else if (m.IsVirtual && CoreIntrinsics.BrLifetimeDispose.Matches(m.DeclaringClass.FullName, m.Name))
                 {
@@ -4390,7 +4398,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                     _c.NoteNamedBodySymbol(_method, m.Emittable);
                     string receiver = NewTemp("Dn2CppObject*");
                     Emit($"{receiver} = (Dn2CppObject*)dn2cpp_null_check({obj.Expr});");
-                    expr = $"({receiver}->type->vtable != nullptr ? (void*){receiver}->type->vtable[{m.VtableSlot}]"
+                    expr = $"({receiver}->type->vtable != nullptr ? (void*){receiver}->type->vtable[{ClassSlotOperand(m)}]"
                         + $" : (void*)&{m.Emittable.CppName})";
                 }
                 else if (binding == CallableBinding.TaskSchedulerDequeue)
@@ -4405,7 +4413,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                     string receiver = NewTemp("Dn2CppObject*");
                     Emit($"{receiver} = (Dn2CppObject*)dn2cpp_null_check({obj.Expr});");
                     expr = $"({receiver}->type->vtable == nullptr ? (void*)&{fallback.CppName}"
-                        + $" : (void*){receiver}->type->vtable[{m.VtableSlot}])";
+                        + $" : (void*){receiver}->type->vtable[{ClassSlotOperand(m)}])";
                 }
                 else if (CoreIntrinsics.MdTypeAttributeFlags.Matches(m))
                 {
@@ -4420,7 +4428,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                     string receiver = NewTemp("Dn2CppObject*");
                     Emit($"{receiver} = (Dn2CppObject*)dn2cpp_null_check({obj.Expr});");
                     expr = $"({receiver}->type->vtable == nullptr ? (void*)&{fallback.CppName}"
-                        + $" : (void*){receiver}->type->vtable[{m.VtableSlot}])";
+                        + $" : (void*){receiver}->type->vtable[{ClassSlotOperand(m)}])";
                 }
                 else if (m.IsVirtual && _c.BindsOwnBody(m))
                 {
@@ -4485,7 +4493,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                     // names a symbol and reads nothing off the receiver, which is
                     // also why .NET does not check there.
                     expr = m.IsVirtual
-                        ? $"(void*)(((Dn2CppObject*)dn2cpp_null_check({obj.Expr}))->type->vtable[{m.VtableSlot}])"
+                        ? $"(void*)(((Dn2CppObject*)dn2cpp_null_check({obj.Expr}))->type->vtable[{ClassSlotOperand(m)}])"
                         : $"(void*)&{m.Emittable.CppName}";
                 }
                 Push(StackKind.Ptr, "void*", expr);
