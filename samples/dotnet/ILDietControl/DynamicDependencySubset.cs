@@ -74,13 +74,18 @@ internal static class DynamicDependencySubset
             return;
         int input = Activate() + source;
         var owner = typeof(DynamicDependencySubset).GetMethod(name, Flags, null, [typeof(int)], null)!;
-        Console.WriteLine("dynamic dependency=" + owner.Invoke(null, [input]) + "/"
-            + typeof(ByType).GetMethod(name, Flags)!.Invoke(null, null) + "/" + typeof(ByName).GetMethod(name, Flags)!.Invoke(null, null) + "/"
-            + typeof(ByField).GetMethod(name, Flags)!.Invoke(null, null) + "/" + typeof(MaskByType).GetMethod(name, Flags)!.Invoke(null, null) + "/"
-            + typeof(MaskByName).GetMethod(name, Flags)!.Invoke(null, null));
+        Console.WriteLine("dynamic dependency=" + InvokePreserved(owner, [input]) + "/"
+            + InvokePreserved(typeof(ByType).GetMethod(name, Flags)!) + "/" + InvokePreserved(typeof(ByName).GetMethod(name, Flags)!) + "/"
+            + InvokePreserved(typeof(ByField).GetMethod(name, Flags)!) + "/" + InvokePreserved(typeof(MaskByType).GetMethod(name, Flags)!) + "/"
+            + InvokePreserved(typeof(MaskByName).GetMethod(name, Flags)!));
         Console.WriteLine("dynamic dependency nested/closed="
-            + typeof(SelectedNested).GetMethod(name, Flags | BindingFlags.FlattenHierarchy)!.Invoke(null, null) + "/"
-            + typeof(FromNestedField).GetMethod(name, Flags)!.Invoke(null, null) + "/"
-            + typeof(Closed<ClosedArg>).GetMethod(name, Flags)!.Invoke(null, null));
+            + InvokePreserved(typeof(SelectedNested).GetMethod(name, Flags | BindingFlags.FlattenHierarchy)!) + "/"
+            + InvokePreserved(typeof(FromNestedField).GetMethod(name, Flags)!) + "/"
+            + InvokePreserved(typeof(Closed<ClosedArg>).GetMethod(name, Flags)!));
     }
+
+    // Keep lookup owners known without making the invoker itself preserve the bodies.
+    // DynamicDependency, not a lookup flowing into Invoke, must retain these bodies.
+    private static object? InvokePreserved(MethodInfo method, object?[]? args = null) =>
+        method.Invoke(null, args);
 }

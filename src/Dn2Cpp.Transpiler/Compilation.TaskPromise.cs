@@ -150,17 +150,23 @@ internal sealed partial class Compilation
         return added;
     }
 
-    private void AddShellMethod(ClassInfo owner, MethodDefinitionHandle handle, MethodDefinition definition, string name)
-    {
-        var method = new MethodInfo
+    private void AddShellMethod(ClassInfo owner, MethodDefinitionHandle handle, MethodDefinition definition, string name) =>
+        AddShellMethod(CreateShellMethod(owner, handle, definition, name));
+
+    private MethodInfo CreateShellMethod(ClassInfo owner, MethodDefinitionHandle handle, MethodDefinition definition, string name) =>
+        new()
         {
             DeclaringClass = owner, Name = name, Handle = handle, Module = owner.Module,
             Context = owner.Context, Attributes = definition.Attributes,
             ImplAttributes = definition.ImplAttributes, Rva = definition.RelativeVirtualAddress,
             PInvoke = ReadPInvoke(owner.Module, definition),
         };
+
+    private static void AddShellMethod(MethodInfo method)
+    {
+        var owner = method.DeclaringClass;
         owner.Methods.Add(method);
-        owner.MethodByTemplate.Add(handle, method);
+        owner.MethodByTemplate.Add(method.Handle, method);
     }
 
     internal MethodInfo? TryResolveTaskFactoryApm(Module module, EntityHandle token, GenericContext context)

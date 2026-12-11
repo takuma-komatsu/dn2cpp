@@ -94,6 +94,20 @@ namespace TrimReflectLib
         public int Echo(int x) => x;
     }
 
+    // These library members are found only by runtime strings, never by allocation.
+    public sealed class LibRuntimeNameFeedHolder
+    {
+        public ILibProducer<Attribute>[] Feeds { get; set; }
+    }
+
+    public static class LibLookupOperations
+    {
+        public static int Value => 17;
+        public static int Number = 19;
+        public static int Read(string value) => 23;
+        private static int Hidden() => 31;
+    }
+
     // Delegate.Method keeps selected declarations on library receivers met only
     // through their bases. Inheriting a declaration does not keep a receiver.
     public class LibShape

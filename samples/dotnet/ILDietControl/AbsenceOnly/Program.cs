@@ -29,7 +29,7 @@ internal static class Program
         Console.WriteLine("unused-type=" + typeof(UnusedStatics).Name);
         Console.WriteLine("used-static=" + UsedStatics.Value);
         Console.WriteLine("unrequested bodies stay absent end");
-        Console.WriteLine("== joined names admit only their known alternatives ==");
+        Console.WriteLine("== joined names keep eligible bodies ==");
         Console.WriteLine("joined=" + RunJoined());
         Console.WriteLine("joined names end");
         Console.WriteLine("== attribute metadata reads construct no attribute ==");
@@ -52,9 +52,8 @@ internal static class Program
         Console.WriteLine("framework attribute metadata reads end");
     }
 
-    // The name joins a constant with a value no summary resolves: the constant's
-    // target runs, the site still warns for the other alternative, and no sibling
-    // body is compiled on its behalf.
+    // The unknown arm can name any public method on this known owner; the
+    // constant arm also runs, and the default flags exclude private bodies.
     private static string RunJoined()
     {
         string name = Environment.GetEnvironmentVariable("DN2CPP_JOINED_TARGET_NAME") ?? "Known";
@@ -155,6 +154,7 @@ internal static class JoinedTarget
     public static string Known() => "known";
 
     public static string Unnamed() => "unnamed";
+    private static string Hidden() => "hidden";
 }
 
 internal sealed class LookupTarget

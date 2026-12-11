@@ -23,8 +23,7 @@ internal static class Program
         CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
         if (args.Length == 1)
         {
-            var method = typeof(global::EmbeddedDescriptorTarget).GetMethod(args[0]);
-            Console.WriteLine("embedded-descriptor=" + method?.Invoke(null, null));
+            ProbeEmbeddedDescriptor(typeof(global::EmbeddedDescriptorTarget).GetMethod(args[0]));
             var lookup = typeof(PreserveControlLib.EmbeddedDescriptorTarget).GetMethod("DescriptorOnly");
             Console.WriteLine("embedded-lookup=" + lookup?.Name);
             Console.WriteLine("embedded-indexers=" + typeof(PreserveControlLib.DescriptorIndexers).GetProperties().Length);
@@ -62,6 +61,13 @@ internal static class Program
         CheckBodiless("row", () => Activator.CreateInstance(typeof(PreserveControlLib.BodilessExternCtor)));
         CheckBodiless("generic", () => Activator.CreateInstance<PreserveControlLib.BodilessExternCtor>());
         Console.WriteLine("Activator constructor retention end");
+    }
+
+    private static void ProbeEmbeddedDescriptor(MethodInfo method)
+    {
+        // The lookup keeps candidate metadata on one known type; this separate
+        // invocation tests the body retained by the descriptor, not the lookup.
+        Console.WriteLine("embedded-descriptor=" + method?.Invoke(null, null));
     }
 
     private static void DependencyGeneric<T>() { }

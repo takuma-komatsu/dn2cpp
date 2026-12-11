@@ -376,8 +376,13 @@ eligibility, executable selection and static fallback. `GetMember`,
 prefix, as .NET does, and `GetMember` keeps only the member kinds its
 `MemberTypes` operand names. An accessor read without `nonPublic`, such as
 `GetSetMethod()` or `GetAccessors(false)`, selects only public accessors. Lookups
-and enumerations keep the rows they list, generic method definitions included,
-however their result is consumed. The keep-set always includes the owners of
+with a known receiver but a runtime member name consider every name of the
+requested kind and binding flags, narrowed by a supplied signature. A runtime-backed
+generic type can supply eligible method rows from its declarations even if no call
+has yet named the method. A lookup alone keeps descriptions, not executable bodies;
+a later invocation or access selects from those candidates. Lookups and enumerations
+keep the rows they list, generic method definitions included, however their result is
+consumed. The keep-set always includes the owners of
 recognized member lookups, enumerations and attribute reads. It also includes
 explicit roots, delegate binding requirements, runtime generic templates used
 by the program, and the kept owners' bases and interfaces. Conservative adds
