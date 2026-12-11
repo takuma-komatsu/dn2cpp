@@ -360,7 +360,7 @@ static std::vector<const Dn2CppTypeInfo*> dn2cpp_project_base_arguments(
 // Clones `row`'s template for the argument vector (caller holds g_synth_mtx;
 // argument count already checked against row->argCount), recursively for bases.
 static const Dn2CppTypeInfo* dn2cpp_synthesize_instantiation(
-    const Dn2CppRuntimeTemplate* row, const Dn2CppTypeInfo* const* args)
+    const Dn2CppRuntimeTemplate* row, const Dn2CppTypeInfo* const* args, Dn2CppTypeInfo* slot = nullptr)
 {
     // Recursive bases use the same preferred metadata source as direct creation.
     // Otherwise an intermediate source can discard a rooted constructor body.
@@ -376,15 +376,26 @@ static const Dn2CppTypeInfo* dn2cpp_synthesize_instantiation(
             return n->ti;
     }
     if (const Dn2CppTypeInfo* aot = dn2cpp_find_aot_instantiation(row->def, args, row->argCount))
-        return aot;
+        if (aot != slot)
+            return aot;
     struct SynthesizedType
     {
         Dn2CppTypeInfo type;
         Dn2CppTypeReflection reflection;
     };
-    auto* synthesized = new SynthesizedType{ *row->templateTi, row->templateTi->reflection() };
-    Dn2CppTypeInfo* ti = &synthesized->type;
-    ti->reflectionData = &synthesized->reflection;
+    Dn2CppTypeInfo* ti = slot;
+    Dn2CppTypeReflection* reflection;
+    if (ti != nullptr)
+        reflection = new Dn2CppTypeReflection;
+    else
+    {
+        auto* synthesized = new SynthesizedType;
+        ti = &synthesized->type;
+        reflection = &synthesized->reflection;
+    }
+    *ti = *row->templateTi;
+    *reflection = row->templateTi->reflection();
+    ti->reflectionData = reflection;
     ti->flags = (ti->flags & ~(DN2CPP_TF_SHARED_CANON | DN2CPP_TF_RUNTIME_TEMPLATE))
         | DN2CPP_TF_RUNTIME_SYNTH;
     auto** argv = new const Dn2CppTypeInfo*[row->argCount];
@@ -404,14 +415,14 @@ static const Dn2CppTypeInfo* dn2cpp_synthesize_instantiation(
             ctors[i].original = row->templateTi->reflection().ctors[i];
             ctors[i].declaringType = ti;
         }
-        synthesized->reflection.ctors = Dn2CppMetadataTable<Dn2CppMethodInfo>::from_raw(ctors);
+        reflection->ctors = Dn2CppMetadataTable<Dn2CppMethodInfo>::from_raw(ctors);
     }
     if (const auto initializer = row->templateTi->reflection().initializer)
     {
         auto* delta = new Dn2CppMethodDelta{};
         delta->original = initializer;
         delta->declaringType = ti;
-        synthesized->reflection.initializer = Dn2CppMetadataHandle<Dn2CppMethodInfo>::from_raw(delta);
+        reflection->initializer = Dn2CppMetadataHandle<Dn2CppMethodInfo>::from_raw(delta);
     }
     // Method rows name the clone as their declaring type, so every binding
     // resolved against the clone's rows reports the clone, as .NET does.
@@ -424,7 +435,7 @@ static const Dn2CppTypeInfo* dn2cpp_synthesize_instantiation(
             methods[i].original = row->templateTi->reflection().methods[i];
             methods[i].declaringType = ti;
         }
-        synthesized->reflection.methods = Dn2CppMetadataTable<Dn2CppMethodInfo>::from_raw(methods);
+        reflection->methods = Dn2CppMetadataTable<Dn2CppMethodInfo>::from_raw(methods);
     }
     // Field and property rows name the clone too, copied as native rows. A
     // property's accessors are the clone's method rows, so GetGetMethod() and
@@ -438,7 +449,7 @@ static const Dn2CppTypeInfo* dn2cpp_synthesize_instantiation(
             fields[i] = *tmpl.fields[i];
             fields[i].declaringType = ti;
         }
-        synthesized->reflection.fields = Dn2CppMetadataTable<Dn2CppFieldInfo>::from_raw(fields);
+        reflection->fields = Dn2CppMetadataTable<Dn2CppFieldInfo>::from_raw(fields);
     }
     auto clone_accessor = [&](Dn2CppMetadataHandle<Dn2CppMethodInfo> accessor) {
             for (int32_t j = 0; accessor && j < tmpl.methodCount; j++)
@@ -456,7 +467,7 @@ static const Dn2CppTypeInfo* dn2cpp_synthesize_instantiation(
             props[i].getter = clone_accessor(props[i].getter);
             props[i].setter = clone_accessor(props[i].setter);
         }
-        synthesized->reflection.props = Dn2CppMetadataTable<Dn2CppPropInfo>::from_raw(props);
+        reflection->props = Dn2CppMetadataTable<Dn2CppPropInfo>::from_raw(props);
     }
     if (tmpl.eventCount > 0)
     {
@@ -476,7 +487,7 @@ static const Dn2CppTypeInfo* dn2cpp_synthesize_instantiation(
                 events[i].others = others;
             }
         }
-        synthesized->reflection.events = events;
+        reflection->events = events;
     }
     if (ti->base != nullptr && (ti->base->flags & DN2CPP_TF_RUNTIME_TEMPLATE) != 0)
     {
@@ -545,6 +556,26 @@ static const Dn2CppTypeInfo* dn2cpp_synthesize_instantiation(
     auto* node = new Dn2CppSynthInst{ row->def, ti, row->templateTi, g_synth_insts.load(std::memory_order_relaxed) };
     g_synth_insts.store(node, std::memory_order_release);
     return ti;
+}
+
+// A reflection row can name an otherwise uninstantiated G<T>. Its image slot is
+// already the identity named by nested signatures, arrays and ancestry. It must
+// not hide a constructor/body the existing template could execute, nor create a
+// second pointer. All signature argument vectors are initialized first.
+void dn2cpp_init_signature_template(Dn2CppTypeInfo* slot)
+{
+    std::lock_guard<std::mutex> lock(g_synth_mtx);
+    if ((slot->flags & DN2CPP_TF_RUNTIME_SYNTH) != 0)
+        return;
+    const auto* row = dn2cpp_runtime_template_by_def(slot->genericDef);
+    if (row == nullptr || row->argCount != slot->genericArgCount)
+        dn2cpp_throw_invalid_operation();
+    for (int32_t i = 0; i < row->argCount; ++i)
+        if (slot->genericArgs[i] == nullptr || dn2cpp_type_contains_generic_parameters(slot->genericArgs[i])
+            || dn2cpp_type_metadata_only(slot->genericArgs[i]))
+            return;
+    if (dn2cpp_synthesize_instantiation(row, slot->genericArgs, slot) != slot)
+        dn2cpp_throw_invalid_operation();
 }
 
 // The synthesis fallback both resolvers (MakeGenericType and the composed-name

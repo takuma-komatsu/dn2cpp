@@ -3348,6 +3348,7 @@ internal sealed partial class CppEmitter
     }
 
     private readonly List<string> _signatureTypeArgumentInitializers = new();
+    private readonly HashSet<ClassInfo> _signatureTemplateTargets = new();
 
     /// <summary>Emits the runtime-init prologue shared by backend epilogues
     /// (runtime init, string literal table init, then the module initializers in
@@ -3539,6 +3540,10 @@ internal sealed partial class CppEmitter
                 + $"? (Dn2CppObject*){defaultComparer.CppStaticAccess} : nullptr; }});");
         foreach (string initializer in _signatureTypeArgumentInitializers)
             sb.AppendLine($"    {initializer}();");
+        if (_signatureTemplateTargets.Count != 0)
+            foreach (var target in _referencedIntrinsicTis) // deterministic declaration order
+                if (_signatureTemplateTargets.Contains(target))
+                    sb.AppendLine($"    dn2cpp_init_signature_template(&{target.CppTypeInfoName});");
         sb.AppendLine("    dn2cpp_init_strings();");
         EmitModuleInitializerCalls(sb, cctors);
     }

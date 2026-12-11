@@ -1,0 +1,10 @@
+<linker>
+  <!-- The closed type is named only by reflected fields; the open definition already
+       permits construction and virtual dispatch via MakeGenericType. -->
+  <assembly fullname="TrimReflectLib">
+    <type fullname="TrimReflectLib.LibSignaturePayload`1" preserve="nothing">
+      <method name=".ctor" />
+      <method name="Describe" />
+    </type>
+  </assembly>
+</linker>

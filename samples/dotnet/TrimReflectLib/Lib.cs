@@ -217,6 +217,32 @@ namespace TrimReflectLib
         public ILibProducer<LibAnimal>[] Producers => null;
     }
 
+    public interface ILibFeed<out T> : ILibSource
+    {
+        T Get();
+    }
+
+    public sealed class LibIntFeed : ILibFeed<int> { public int Get() => 1; }
+    public sealed class LibTextFeed : ILibFeed<string> { public string Get() => "text"; }
+
+    public sealed class LibFeedSchema
+    {
+        public ILibFeed<object>[] Values => null;
+    }
+
+    public sealed class LibFeedHolder
+    {
+        public ILibFeed<System.Delegate> Single { get; set; }
+        public LibSignaturePayload<string> Payload;
+        public LibSignaturePayload<string>[] Payloads;
+    }
+
+    public class LibSignatureBase { public virtual string Describe() => "base"; }
+    public sealed class LibSignaturePayload<T> : LibSignatureBase
+    {
+        public override string Describe() => typeof(T).Name;
+    }
+
     public static class Factory
     {
         // Each returns `object`, never the concrete type: the app's IL must not name what

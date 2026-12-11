@@ -46,6 +46,51 @@ Read("reflected interface argument", ReflectedInterfaceArgument);
 // shows that no constructor matches.
 Read("gadget activation", () => "made=" + Activator.CreateInstance(gadget.GetType(), 3));
 
+// The IL directly uses ILibFeed<int>, but never names either queried construction.
+Read("used interface array", () =>
+{
+    int value = ((ILibFeed<int>)Hide(new LibIntFeed())).Get();
+    GC.KeepAlive(new LibFeedSchema());
+    var type = typeof(LibFeedSchema).GetProperty(ValuesName()).PropertyType;
+    var element = type.GetElementType();
+    var array = (object[])Array.CreateInstanceFromArrayType(type, 1);
+    array[0] = new LibTextFeed();
+    return value + "/" + (array is ILibSource[]) + "/" + typeof(ILibSource).IsAssignableFrom(element)
+        + "/" + (element.GetInterfaces() is [var source] && source == typeof(ILibSource));
+});
+Read("reflected closed field", () =>
+{
+    var field = ((Type)Hide(typeof(LibFeedHolder))).GetField(FieldName(), BindingFlags.NonPublic | BindingFlags.Instance);
+    var type = field.FieldType;
+    bool reportsAvailability;
+    try
+    {
+        var methods = type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
+        reportsAvailability = RuntimeFeature.IsDynamicCodeCompiled && methods is [{ Name: "Get" }];
+    }
+    catch (PlatformNotSupportedException)
+    {
+        // This signature does not make a member callable or prove the list is empty.
+        reportsAvailability = !RuntimeFeature.IsDynamicCodeCompiled;
+    }
+    return type.GetGenericTypeDefinition().Name + "/" + type.GetGenericArguments()[0].Name + "/" + reportsAvailability;
+});
+
+Read("field and runtime template", () =>
+{
+    var holder = (Type)Hide(typeof(LibFeedHolder));
+    Type field = holder.GetField((string)Hide("Payload")).FieldType;
+    var made = (LibSignatureBase)field.GetConstructor(Type.EmptyTypes).Invoke(null);
+    Type element = holder.GetField((string)Hide("Payloads")).FieldType.GetElementType();
+    Type runtime = typeof(LibSignaturePayload<>).MakeGenericType(Type.GetType((string)Hide("System.String"), true));
+    return made.Describe() + "/" + (field == made.GetType()) + "/" + (field == runtime) + "/" + (element == runtime);
+});
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+static object Hide(object value) => value;
+static string ValuesName() => "Values";
+static string FieldName() => "<Single>k__BackingField";
+
 static void Read(string label, Func<string> read)
 {
     try
