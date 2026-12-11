@@ -1672,6 +1672,9 @@ echo "== Lookups, unselected overloads, unrelated field types, preserved constru
 (
     DN2CPP_SAMPLE_PROJECT_DIR=samples/dotnet/ILDietControl/AbsenceOnly
     DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|sample-path:$DN2CPP_SAMPLE_PROJECT_DIR"
+    gate_run_oracle() {
+        run_bounded dotnet "$@" | gate_python gates/reflection-gate-inputs.py display-oracle "$1" -
+    }
     gate_extra_asserts() {
         local out="$1" native before prefix
         native="${out:-${_CG_OUT:-artifacts/preserve-control-observations}}/check-native-56.stdout"
@@ -1684,10 +1687,11 @@ echo "== Lookups, unselected overloads, unrelated field types, preserved constru
         gate_output witness "$native" --count any --policy crlf \
             'lookup=LookedUp:String/LookedUpField:LookupFieldValue' 'overload=int:7' \
             'unused-type=UnusedStatics' 'unrequested bodies stay absent end' 'joined=known' 'joined names end' \
-            'defined=True' 'data=[ILDietAbsenceOnly.DataOnlyAttribute("data")]' 'filtered=requested' \
+            'defined=True' 'data=[ILDietAbsenceOnly.DefinedOnlyAttribute]' \
+            'data=[ILDietAbsenceOnly.DataOnlyAttribute]' 'filtered=requested' \
             'attribute metadata reads end' 'formed=FormedOnly`1' 'constructed=constructed:Int32' \
             'formed generic types end' 'framework-defined=True' \
-            'framework-data=[System.Diagnostics.DebuggerDisplayAttribute("metadata-only")]' \
+            'framework-data=[System.Diagnostics.DebuggerDisplayAttribute]' \
             'framework-instance=Selected' 'framework attribute metadata reads end' || return 1
     }
     # absence_definitions OUT TYPE MEMBER — "<body comments> <distinct mangled symbols>"
@@ -1901,7 +1905,8 @@ echo "== A reflection target from a parameter, a collection, a written-back argu
             && grep -Fq "dn2cpp: reflection: $rows unrecognized sites ($rows user, 0 framework, 0 backend-covered) -> " <<< "$warnings" \
             || { echo "FAIL: stderr reported other reflection sites than the TSV" >&2; exit 1; }
     }
-    corelib_freeze_gate UnknownTargetOnly "$unknown_expected" System.Linq -r "$unknown_library"
+    # Keep member metadata available so the refusals test missing bodies and their remedies.
+    corelib_freeze_gate UnknownTargetOnly "$unknown_expected" --reflection-trim-level conservative System.Linq -r "$unknown_library"
     assert_unknown_target_report "$_CG_OUT"
     # Each refusal's remedy is the preserve the second arm passes, verbatim.
     # Ordinary member fixes fill in their build-time placeholders; the cases below
@@ -1948,7 +1953,7 @@ echo "== A reflection target from a parameter, a collection, a written-back argu
         || { echo "FAIL: a build-time fix does not name the member its refusal names" >&2; exit 1; }
     DN2CPP_OUT_SUFFIX=-kept
     unknown_attribute_kept=true
-    DN2CPP_SKIP_BUILD=1 corelib_diff_gate UnknownTargetOnly --link-xml "$unknown_keep" System.Linq -r "$unknown_library"
+    DN2CPP_SKIP_BUILD=1 corelib_diff_gate UnknownTargetOnly --reflection-trim-level conservative --link-xml "$unknown_keep" System.Linq -r "$unknown_library"
     assert_unknown_target_report "$_CG_OUT"
     grep -Fxq '// ILDietUnknownTargetOnly.TemplateTarget_$CnAny0::Describe' "$_CG_OUT"/generated*.cpp \
         || { echo 'FAIL: the member rule did not compile the runtime-instantiation template body' >&2; exit 1; }
