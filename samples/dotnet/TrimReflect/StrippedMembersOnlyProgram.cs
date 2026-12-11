@@ -42,6 +42,9 @@ Read("rooted interface", () => "instance="
 Read("reflected interface array", ReflectedInterfaceArray);
 // A covariant store into such an array checks a class argument through its base chain.
 Read("reflected interface argument", ReflectedInterfaceArgument);
+// Argument binding refuses a trimmed constructor table: without its rows nothing
+// shows that no constructor matches.
+Read("gadget activation", () => "made=" + Activator.CreateInstance(gadget.GetType(), 3));
 
 static void Read(string label, Func<string> read)
 {

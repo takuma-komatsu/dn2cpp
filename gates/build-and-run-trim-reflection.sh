@@ -7,6 +7,7 @@
 # A stripped type without an initializer still answers RunClassConstructor, and
 # System.Enum's runtime handle refuses it when the image compiles no Enum initializer.
 # GetMember over a stripped type's nested types refuses, as GetNestedTypes does.
+# Activator argument binding refuses a trimmed constructor table, as GetConstructors does.
 # Keep original IL metadata while comparing the native reflection policies.
 # ILDiet with Conservative reflection trimming is covered by build-and-run-preserve-control.sh.
 # A recognized lookup keeps its owner's metadata without a root; an unrecognized lookup
@@ -445,11 +446,13 @@ for mode in $strip_modes; do
         || { echo "FAIL: GetMember answered a stripped type's nested types: $mode" >&2; exit 1; }
     grep -Fq "gadget constructors -> PNSE: Reflection over the constructors of 'TrimReflectLib.LibGadget'" "$strip_native.records" \
         || { echo "FAIL: a trimmed constructor table answered GetConstructors: $mode" >&2; exit 1; }
+    grep -Fq "gadget activation -> PNSE: TrimReflectLib.LibGadget::.ctor in TrimReflectLib: its constructors were not retained" "$strip_native.records" \
+        || { echo "FAIL: Activator argument binding answered a trimmed constructor table: $mode" >&2; exit 1; }
     if [ "$mode" = trimmed ]; then
-        test "$(grep -Fc -- ' -> PNSE:' "$strip_native.records")" = 11
+        test "$(grep -Fc -- ' -> PNSE:' "$strip_native.records")" = 12
         grep -qw 'md_native_refl_ti_TrimReflectLib_LibWidget' "$OUT"/generated*.cpp
     else
-        test "$(grep -Fc -- ' -> PNSE:' "$strip_native.records")" = 4
+        test "$(grep -Fc -- ' -> PNSE:' "$strip_native.records")" = 5
         for line in 'widget methods -> any=True' 'widget field -> found=True' \
             'widget property -> found=True' 'widget name bind -> 42' \
             'widget constructors -> any=True' \
