@@ -71,7 +71,7 @@ best_of() {
     local best="" t i tf
     local TIMEFORMAT='%R'
     for i in $(seq 1 "$REPS"); do
-        tf="$(mktemp)"
+        tf="$(gate_tmpfile)"
         if [ -n "$bpi" ]; then
             { time "./$OUT/InterpBench" "$section" "$iters" "$bpi" >"$outfile" 2>"$errfile"; } 2>"$tf"
         else
@@ -83,7 +83,7 @@ best_of() {
     printf '%s' "$best"
 }
 
-outfile="$(mktemp)"; errfile="$(mktemp)"
+outfile="$(gate_tmpfile)"; errfile="$(gate_tmpfile)"
 
 echo
 printf '%-8s %-8s' "section" "iters"

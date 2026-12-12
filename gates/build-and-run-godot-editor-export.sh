@@ -276,7 +276,7 @@ if [ "$DN2CPP_OS" = windows ]; then
     cp "$WINDOWS_DEPENDENCY_BUILD/$WINDOWS_DEPENDENCY_NAME.dll" "$PROJ/native/"
     cp "$WINDOWS_DEPENDENCY_BUILD/$WINDOWS_DEPENDENCY_NAME.lib" "$PROJ/native/"
 
-    project_tmp="$(mktemp)"
+    project_tmp="$(gate_tmpfile)"
     awk -v dependency="$WINDOWS_DEPENDENCY_NAME" '
         { print }
         $0 == "project/assembly_name=\"EditorExportSample\"" {
@@ -319,7 +319,7 @@ if [ "$DN2CPP_OS" = windows ]; then
     ' "$PROJ/export_presets.cfg" \
         || { echo "FAIL: the Windows preset does not use the official template pair unchanged" >&2; exit 1; }
 else
-    presets_tmp="$(mktemp)"
+    presets_tmp="$(gate_tmpfile)"
     sed "s|custom_template/release=\"\"|custom_template/release=\"$DESKTOP_TEMPLATE_NATIVE\"|" \
         "$PROJ/export_presets.cfg" > "$presets_tmp"
     mv "$presets_tmp" "$PROJ/export_presets.cfg"
@@ -331,7 +331,7 @@ fi
 # host. Patch only that preset; the macOS and Windows negative controls below
 # must retain their own architecture.
 if [ "$DN2CPP_OS" = linux ]; then
-    presets_tmp="$(mktemp)"
+    presets_tmp="$(gate_tmpfile)"
     awk -v arch="$ARCH" '
         /^name="/ { linux = ($0 == "name=\"dn2cpp-app-linux\"") }
         linux && /^binary_format\/architecture=/ {
@@ -366,7 +366,7 @@ done
 # Rewrite one option next to export_backend without duplicating an existing key.
 set_dn2cpp_bool_preset() {
     local option="$1" value="$2" tmp
-    tmp="$(mktemp)"
+    tmp="$(gate_tmpfile)"
     awk -v preset="$PRESET" -v key="dotnet/dn2cpp/$option" -v value="$value" '
         /^name=/ { selected = ($0 == "name=\"" preset "\"") }
         selected && index($0, key "=") == 1 { next }
@@ -1193,7 +1193,7 @@ STALE_HOME="$(godot_fork_native_path "$PWD/$OUT")/stale-toolchain/runtime"
 grep -q "^CMAKE_HOME_DIRECTORY:INTERNAL=" "$CMAKE_CACHE" \
     || { echo "FAIL: $CMAKE_CACHE holds no CMAKE_HOME_DIRECTORY:INTERNAL= line — the" >&2
          echo "      cache key this section rewrites is gone, so it would assert nothing" >&2; exit 1; }
-cache_tmp="$(mktemp)"
+cache_tmp="$(gate_tmpfile)"
 sed "s|^CMAKE_HOME_DIRECTORY:INTERNAL=.*|CMAKE_HOME_DIRECTORY:INTERNAL=$STALE_HOME|" \
     "$CMAKE_CACHE" > "$cache_tmp"
 mv "$cache_tmp" "$CMAKE_CACHE"
@@ -1210,7 +1210,7 @@ RESET_WITNESS="$BUILD_DIR/dn2cpp-gate-reset-witness"
 # ON must preserve an explicit CLI opt-out, including existing project arguments
 # such as the Windows dependency fixture's --direct-pinvoke pair.
 cp "$PROJ/project.godot" "$OUT/project-before-no-ildiet.godot"
-project_tmp="$(mktemp)"
+project_tmp="$(gate_tmpfile)"
 awk '
     NR == FNR {
         if (/^dn2cpp\/extra_transpile_args=PackedStringArray\(/) existing = 1
@@ -1429,7 +1429,7 @@ if [ "$DN2CPP_OS" = macos ]; then
     } > "$FOREIGN_STUB"
     # Only the Windows preset's line is rewritten — the macOS preset must keep
     # $DESKTOP_TEMPLATE_NATIVE, because 12/14 and 14/14 re-export it afterwards.
-    presets_tmp="$(mktemp)"
+    presets_tmp="$(gate_tmpfile)"
     awk -v stub="$FOREIGN_STUB" '
         /^name="/ { preset = $0 }
         preset == "name=\"dn2cpp-app-windows\"" && /^custom_template\/release=/ {
@@ -1444,7 +1444,7 @@ if [ "$DN2CPP_OS" = macos ]; then
     grep -qF "$DESKTOP_TEMPLATE_NATIVE" "$PROJ/export_presets.cfg" \
         || { echo "FAIL: the stub patch clobbered the host preset's template" >&2; exit 1; }
 elif [ "$DN2CPP_OS" = windows ]; then
-    presets_tmp="$(mktemp)"
+    presets_tmp="$(gate_tmpfile)"
     awk -v tmpl="$DESKTOP_TEMPLATE_NATIVE" '
         /^name="/ { preset = $0 }
         preset == "name=\"dn2cpp-app\"" && /^custom_template\/release=/ {
@@ -1622,7 +1622,7 @@ else
     # but Godot's preset validation still requires a path. Reuse the verified
     # official executable as an existence witness; the Windows preset itself
     # remains empty and continues to exercise normal template selection.
-    presets_tmp="$(mktemp)"
+    presets_tmp="$(gate_tmpfile)"
     awk -v tmpl="$DESKTOP_TEMPLATE_NATIVE" '
         /^name="/ { preset = $0 }
         preset == "name=\"dn2cpp-web\"" && /^custom_template\/release=/ {
@@ -1705,7 +1705,7 @@ BAD_ARCH_DATA_DIR="$(dirname "$BAD_APP")/data_${PROJECT_NAME}_${GODOT_PLATFORM}_
 [ "$DN2CPP_OS" = macos ] && BAD_ARCH_DATA_DIR="$BAD_APP/Contents/Resources/data_${PROJECT_NAME}_${GODOT_PLATFORM}_$FOREIGN_ARCH"
 rm -rf "$BAD_APP" "$BAD_ARCH_DATA_DIR"
 
-presets_tmp="$(mktemp)"
+presets_tmp="$(gate_tmpfile)"
 sed "s|custom_features=\"\"|custom_features=\"$FOREIGN_ARCH\"|" \
     "$PROJ/export_presets.cfg" > "$presets_tmp"
 mv "$presets_tmp" "$PROJ/export_presets.cfg"

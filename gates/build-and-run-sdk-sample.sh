@@ -10,7 +10,7 @@ GODOT=${GODOT:-godot}
 PROJECT=samples/godot/godot-project-sdk
 SAMPLE=samples/godot/SdkSample
 
-SDK_GODOT_USER_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/dn2cpp-sdk-sample.XXXXXX")
+SDK_GODOT_USER_ROOT=$(gate_tmpdir sdk-sample)
 sdk_sample_cleanup() {
     rm -rf "$SDK_GODOT_USER_ROOT"
 }

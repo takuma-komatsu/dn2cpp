@@ -171,7 +171,7 @@ TEMPLATE=dist/release-notes-template.md
 GUIDE=docs/EDITOR-GUIDE.ja.md
 [ -f "$GUIDE" ] || die "the guide the notes link is missing: $GUIDE"
 
-WORK="$(mktemp -d)"
+WORK="$(gate_tmpdir)"
 trap 'rm -rf "$WORK"' EXIT
 
 # meta_get FILE KEY — the value of a key=value line, empty when absent. awk reads

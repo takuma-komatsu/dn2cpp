@@ -177,9 +177,9 @@ fi
 echo "== 4/7 Compiling C++ and running (exact diff vs real .NET) =="
 compile_console "$out" "$project"
 
-native_dir=$(mktemp -d "${TMPDIR:-/tmp}/dn2cpp_filereal_native.XXXXXX")
-dotnet_dir=$(mktemp -d "${TMPDIR:-/tmp}/dn2cpp_filereal_dotnet.XXXXXX")
-inc_dir=$(mktemp -d "${TMPDIR:-/tmp}/dn2cpp_filereal_inc.XXXXXX")
+native_dir=$(gate_tmpdir filereal_native)
+dotnet_dir=$(gate_tmpdir filereal_dotnet)
+inc_dir=$(gate_tmpdir filereal_inc)
 trap 'rm -rf "$native_dir" "$dotnet_dir" "$inc_dir"' EXIT
 if [ "$DN2CPP_OS" != windows ]; then
     ln -s missing-target/child "$native_dir/dangling-io-error"
@@ -203,7 +203,7 @@ if [ "$DN2CPP_OS" != windows ]; then
     [ -L "$native_dir/dangling-io-error" ] && [ -L "$dotnet_dir/dangling-io-error" ]
     grep -qF 'write dangling link: FileNotFoundException |' "$validation_output"
 fi
-before_dir=$(mktemp -d "${TMPDIR:-/tmp}/dn2cpp_filereal_before.XXXXXX")
+before_dir=$(gate_tmpdir filereal_before)
 DN2CPP_BEFORE_IO_VALIDATION=1 gate_capture_ok "$out/before-io" run_bounded dotnet "$app" "$before_dir"
 rm -rf "$before_dir"
 gate_output select "$out/native.stdout" "$out/io-prefix.stdout" --before '== io missing paths ==' --policy crlf \

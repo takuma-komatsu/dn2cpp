@@ -3,9 +3,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source gates/_python.sh
+source gates/_scratch.sh
 export DN2CPP_PYTHON="${1:-${DN2CPP_PYTHON:-}}"
 eval "$(sed -n '/^pal_remove_sink_tags() {/,/^}/p' gates/build-and-run-pal-reference.sh)"
-fixture=$(mktemp -d)
+fixture=$(gate_tmpdir)
 trap 'rm -rf "$fixture"' EXIT
 gate_python - "$fixture" <<'PY'
 from pathlib import Path

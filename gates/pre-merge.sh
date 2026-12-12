@@ -381,7 +381,7 @@ CONFIGS="$CONFIG"
 # One log root per repository directory, so two worktrees pre-merging at once do
 # not destroy each other's logs (run-all-gates.sh wipes its LOGDIR at start and
 # refuses a second runner sharing one).
-LOGROOT=${DN2CPP_PREMERGE_LOGROOT:-/tmp/dn2cpp-premerge-$(basename "$REPO")}
+LOGROOT=${DN2CPP_PREMERGE_LOGROOT:-$REPO/artifacts/logs/pre-merge}
 RECEIPT="$LOGROOT/_receipt.txt"
 TRANSCRIPT="$LOGROOT/_premerge.log"
 
@@ -980,7 +980,8 @@ if [ "${DN2CPP_PREMERGE_SELFTEST:-0}" = "1" ]; then
     st_ok()  { printf '  \033[32mPASS\033[0m %s\n' "$*"; ST_PASS=$((ST_PASS + 1)); }
     st_bad() { printf '  \033[31mFAIL\033[0m %s\n' "$*" >&2; ST_FAIL=$((ST_FAIL + 1)); }
 
-    ST_TMP=$(mktemp -d "${TMPDIR:-/tmp}/dn2cpp-premerge-selftest.XXXXXX")
+    source "$REPO/gates/_scratch.sh" || exit 1
+    ST_TMP=$(gate_tmpdir premerge) || exit 1
     trap 'rm -rf "$ST_TMP"' EXIT
 
     # fixture DIR N_GATES VERDICT... — build a LOGDIR whose _timings.txt has one
@@ -1085,7 +1086,8 @@ if [ "${DN2CPP_PREMERGE_SELFTEST:-0}" = "1" ]; then
     say "CRI SDK preflight (real gates and skip helpers)"
     ST_CRI="$ST_TMP/cri-preflight"
     mkdir -p "$ST_CRI/gates" "$ST_CRI/sdk"
-    cp "$REPO/gates/_common.sh" "$REPO/gates/_python.sh" "$REPO/gates/_android-toolchain.sh" "$ST_CRI/gates/"
+    cp "$REPO/gates/_common.sh" "$REPO/gates/_python.sh" "$REPO/gates/_android-toolchain.sh" \
+        "$REPO/gates/_scratch.sh" "$ST_CRI/gates/"
     cp "$REPO/gates/build-and-run-cri-android.sh" "$REPO/gates/build-and-run-cri-web.sh" \
         "$REPO/gates/build-and-run-cri-wasm-smoke.sh" "$ST_CRI/gates/"
     cat > "$ST_CRI/gates/_godot_fork.sh" <<'CRISTUB'

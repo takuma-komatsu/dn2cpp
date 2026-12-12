@@ -167,7 +167,7 @@ compile_console "$out" grpcunary
 echo "OK: the real Grpc.Net.Client transpiles gap-free and links"
 
 echo "== 5/6 Live unary round trips against a real Grpc.AspNetCore server =="
-srvdir="$(mktemp -d)"
+srvdir="$(gate_tmpdir)"
 dotnet "$srv" > "$srvdir/ready.out" 2>"$srvdir/server.err" &
 srvpid=$!
 disown "$srvpid" 2>/dev/null || true

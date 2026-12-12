@@ -16,7 +16,9 @@ ENV = {key: value for key, value in os.environ.items()
        if not key.startswith(("DN2CPP_", "GIT_"))}
 source = (GATES / "_platform_isa.sh").read_text(encoding="utf-8")
 project = ET.parse(REPO / "samples/dotnet/PlatformIsaProbe/PlatformIsaProbe.csproj").getroot()
-root = Path(tempfile.mkdtemp(prefix="dn2cpp-isa-profile-"))
+logs = GATES.parent / "artifacts" / "logs"
+logs.mkdir(parents=True, exist_ok=True)
+root = Path(tempfile.mkdtemp(prefix="dn2cpp-isa-profile-", dir=logs))
 checks = 0
 
 

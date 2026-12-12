@@ -1542,7 +1542,7 @@ probe v2 describing
 counter:22
 True
 False"
-dir_err_file=$(mktemp)
+dir_err_file=$(gate_tmpfile)
 set +e
 hotupdate_capture dir_out dir_rc stdout run_bounded "./$OUT/HotUpdateBase" --load-dir "$OUT/patches"
 cp "${dir_out%.stdout}.stderr" "$dir_err_file"

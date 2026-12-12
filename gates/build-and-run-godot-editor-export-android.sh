@@ -152,7 +152,7 @@ EOF
 # reads the game's IL against the bundle's own pinned CoreLib and does not care
 # what the game targeted. Patching the staged copy keeps the macOS and iOS gates
 # on the net8.0 they assert today.
-csproj_tmp="$(mktemp)"
+csproj_tmp="$(gate_tmpfile)"
 sed 's|<TargetFramework>net8.0</TargetFramework>|<TargetFramework>net9.0</TargetFramework>|' \
     "$PROJ/$PROJECT_NAME.csproj" > "$csproj_tmp"
 mv "$csproj_tmp" "$PROJ/$PROJECT_NAME.csproj"
@@ -277,7 +277,7 @@ BAD_APK="$PWD/$OUT/export-foreign-arch.apk"
 BAD_LOG="$OUT/export-foreign-arch.log"
 rm -f "$BAD_APK"
 
-presets_tmp="$(mktemp)"
+presets_tmp="$(gate_tmpfile)"
 sed "/^\[preset\.2\]/,\$ s|custom_features=\"\"|custom_features=\"x86_64\"|" \
     "$PROJ/export_presets.cfg" > "$presets_tmp"
 mv "$presets_tmp" "$PROJ/export_presets.cfg"

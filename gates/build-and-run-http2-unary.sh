@@ -153,7 +153,7 @@ cleanup_http2_unary() {
 }
 
 echo "== 4/5 Live h2c: version negotiation, trailers, the exact-policy miss, the OrLower downgrade =="
-h2cdir="$(mktemp -d)"
+h2cdir="$(gate_tmpdir)"
 dotnet "$srv" > "$h2cdir/ready.out" 2>"$h2cdir/server.err" &
 h2cpid=$!
 disown "$h2cpid" 2>/dev/null || true

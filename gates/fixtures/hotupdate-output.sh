@@ -4,10 +4,11 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 _DN2CPP_GATE_ROOT="$PWD"
 source gates/_python.sh
+source gates/_scratch.sh
 export DN2CPP_PYTHON="${1:-${DN2CPP_PYTHON:-}}"
 eval "$(sed -n '/^gate_capture() {/,/^}/p; /^gate_output() {/,/^}/p' gates/_common.sh)"
 eval "$(sed -n '/^hotupdate_capture() {/,/^}/p; /^hotupdate_merged()/p; /^hotupdate_fixture() {/,/^}/p; /^hotupdate_before() {/,/^}/p' gates/build-and-run-hotupdate-subset.sh)"
-OUT=$(mktemp -d)
+OUT=$(gate_tmpdir)
 trap 'rm -rf "$OUT"' EXIT
 _hotupdate_capture_index=0
 fixture_output() { printf 'payload\r\n\n'; printf 'diagnostic\r\n' >&2; return 7; }

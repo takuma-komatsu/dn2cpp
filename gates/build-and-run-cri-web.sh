@@ -157,7 +157,7 @@ rm -rf "$PROJ/.godot" "$PROJ/bin" "$PROJ/obj" \
 # the string that was written, which is exactly the wrong one.
 SDK_VERSION="$(godot_nuget_sdk_version "$FORK_ROOT/nuget")"
 CRI_MANAGED_BROWSER_NATIVE="$(godot_fork_native_path "$CRI_MANAGED_BROWSER")"
-csproj_tmp="$(mktemp)"
+csproj_tmp="$(gate_tmpfile)"
 sed -e "s|Sdk=\"Godot.NET.Sdk/[^\"]*\"|Sdk=\"Godot.NET.Sdk/$SDK_VERSION\"|" \
     -e 's|<TargetFramework>net[0-9][0-9.]*</TargetFramework>|<TargetFramework>net8.0</TargetFramework>|' \
     -e "s|<PackageReference Include=\"CriWare.CriAtomLE\" Version=\"[^\"]*\" */>|<Reference Include=\"CriWare.CriAtomLE\"><HintPath>$CRI_MANAGED_BROWSER_NATIVE</HintPath></Reference>|" \
@@ -176,7 +176,7 @@ grep -qF "$CRI_MANAGED_BROWSER_NATIVE" "$PROJ/$PROJECT_NAME.csproj" \
 # desktop compile surface) on the app's transitive closure beside the direct
 # one — so it retargets to a single net8.0 (matching the app) and takes the
 # same reference swap.
-ext_tmp="$(mktemp)"
+ext_tmp="$(gate_tmpfile)"
 sed -e 's|<TargetFrameworks>netstandard2.1;net6.0</TargetFrameworks>|<TargetFramework>net8.0</TargetFramework>|' \
     -e "s|<PackageReference Include=\"CriWare.CriAtomLE\" Version=\"[^\"]*\" */>|<Reference Include=\"CriWare.CriAtomLE\"><HintPath>$CRI_MANAGED_BROWSER_NATIVE</HintPath></Reference>|" \
     "$STAGE/SampleExtensions/SampleExtensions.csproj" > "$ext_tmp"
@@ -191,7 +191,7 @@ grep -qF "$CRI_MANAGED_BROWSER_NATIVE" "$STAGE/SampleExtensions/SampleExtensions
 # IoInterface is consulted, and CRI's own wasm samples ship exactly this
 # shape). The awbPath parameter stays in the signature so the call sites are
 # untouched.
-acbload_tmp="$(mktemp)"
+acbload_tmp="$(gate_tmpfile)"
 sed 's|currentAcb = CriAtomExAcb.LoadAcbFile(null, path, null, awbPath);|currentAcb = CriAtomExAcb.LoadAcbFile(null, path, null, null);|' \
     "$PROJ/script/CriAtomPreviewPlayer.cs" > "$acbload_tmp"
 mv "$acbload_tmp" "$PROJ/script/CriAtomPreviewPlayer.cs"

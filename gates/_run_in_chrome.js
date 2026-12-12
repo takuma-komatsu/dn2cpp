@@ -104,7 +104,9 @@ if (probeOnly) {
     process.exit(0);
 }
 
-const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dn2cpp-chrome-'));
+const scratch = path.resolve(__dirname, '..', 'tmp');
+fs.mkdirSync(scratch, { recursive: true });
+const userDir = fs.mkdtempSync(path.join(scratch, 'chrome-'));
 const proc = spawn(browser, [
     // No --headless and no --disable-gpu, on purpose: either one denies the page a
     // WebGL2 context, and without one DisplayServerWeb -- the display server the

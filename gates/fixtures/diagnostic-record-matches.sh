@@ -3,11 +3,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source gates/_python.sh
+source gates/_scratch.sh
 export DN2CPP_PYTHON="${1:-${DN2CPP_PYTHON:-}}"
 gate_output() { gate_python gates/gate-output.py "$@"; }
 eval "$(sed -n '/^array_rank_diagnostic() {/,/^}/p' gates/build-and-run-array-core.sh)"
 eval "$(sed -n '/^signature_abstract_refusal() {/,/^}/p' gates/build-and-run-reflect-types.sh)"
-fixture=$(mktemp -d)
+fixture=$(gate_tmpdir)
 trap 'rm -rf "$fixture"' EXIT
 gate_python - "$fixture" <<'PY'
 from pathlib import Path

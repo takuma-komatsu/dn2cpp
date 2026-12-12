@@ -119,7 +119,7 @@ else
 fi
 
 echo "== 4/4 Inspecting the simulator slice (godot#118161 check) =="
-tmp="$(mktemp -d)"
+tmp="$(gate_tmpdir)"
 trap 'rm -rf "$tmp"' EXIT
 sim_lib="libgodot.ios.debug.xcframework/ios-arm64_x86_64-simulator/libgodot.a"
 unzip -q -o "$templates_dir/ios.zip" "$sim_lib" -d "$tmp"

@@ -106,12 +106,13 @@ Run these commands in order, using each setup script's default output path:
 ./gates/setup-buildtools.sh
 ./gates/setup-emsdk.sh
 ./gates/selfhost-emit.sh
-./gates/setup-godot-fork.sh 2>&1 | tee /tmp/setup-godot-fork.log
-./gates/setup-godot-fork-web.sh 2>&1 | tee /tmp/setup-godot-fork-web.log
+mkdir -p artifacts/logs
+./gates/setup-godot-fork.sh 2>&1 | tee artifacts/logs/setup-godot-fork.log
+./gates/setup-godot-fork-web.sh 2>&1 | tee artifacts/logs/setup-godot-fork-web.log
 
 ./dist/package-web-template.sh --version "$V"
 ./dist/package-macos-template.sh --version "$V"
-./dist/package-editor-macos.sh --version "$V" --dn2cpp-commit "$(git rev-parse HEAD)" 2>&1 | tee /tmp/pkg-editor-macos.log
+./dist/package-editor-macos.sh --version "$V" --dn2cpp-commit "$(git rev-parse HEAD)" 2>&1 | tee artifacts/logs/pkg-editor-macos.log
 ~~~
 
 Do not pass --out to either setup script, use CRI=1, disable the editor
@@ -177,7 +178,7 @@ the dry run. Do not edit rendered notes to bypass a check.
 Create the draft without --publish:
 
 ~~~
-./dist/release-github.sh --repo "$REPO" --version "$V" --prev-version "$PREV" 2>&1 | tee /tmp/release-macos.log
+./dist/release-github.sh --repo "$REPO" --version "$V" --prev-version "$PREV" 2>&1 | tee artifacts/logs/release-macos.log
 ~~~
 
 Verify the release before handoff:
@@ -197,7 +198,7 @@ run. Do not publish from Mac and do not add a Windows or Linux checksum row.
 Run this immediately after creating the draft:
 
 ~~~
-./dist/release-handoff.sh put --repo "$REPO" --version "$V" 2>&1 | tee /tmp/release-handoff-put.log
+./dist/release-handoff.sh put --repo "$REPO" --version "$V" 2>&1 | tee artifacts/logs/release-handoff-put.log
 ~~~
 
 Require the uploaded asset
@@ -210,7 +211,7 @@ release lane.
 Compare the digest printed by put with the digest GitHub serves:
 
 ~~~
-LOCAL_HANDOFF_SHA="$(sed -n 's/.*sha256 \([0-9a-f]\{64\}\)$/\1/p' /tmp/release-handoff-put.log | tail -1)"
+LOCAL_HANDOFF_SHA="$(sed -n 's/.*sha256 \([0-9a-f]\{64\}\)$/\1/p' artifacts/logs/release-handoff-put.log | tail -1)"
 REMOTE_HANDOFF_SHA="$(gh release view "$V" --repo "$REPO" --json assets --jq '.assets[] | select(.name | startswith("internal-handoff-")) | .digest' | sed 's/^sha256://')"
 test -n "$LOCAL_HANDOFF_SHA"
 test "$LOCAL_HANDOFF_SHA" = "$REMOTE_HANDOFF_SHA"

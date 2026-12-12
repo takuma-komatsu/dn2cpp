@@ -4,8 +4,9 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 _DN2CPP_GATE_ROOT="$PWD"
 source gates/_python.sh
+source gates/_scratch.sh
 export DN2CPP_PYTHON="${1:-${DN2CPP_PYTHON:-}}"
-fixture_root=$(mktemp -d)
+fixture_root=$(gate_tmpdir)
 fixture="$fixture_root/run"
 mkdir -p "$fixture"
 trap 'rm -rf "$fixture_root"' EXIT

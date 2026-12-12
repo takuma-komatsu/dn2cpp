@@ -302,7 +302,8 @@ cat artifacts/selfhost-fullcli/dn2cpp.src-hash
 ### A-3. フォークのキャッシュとツールチェーンバンドル
 
 ```bash
-./gates/setup-godot-fork.sh 2>&1 | tee /tmp/setup-godot-fork.log
+mkdir -p artifacts/logs
+./gates/setup-godot-fork.sh 2>&1 | tee artifacts/logs/setup-godot-fork.log
 ```
 
 エンジンのソースがベースコミットと同一なら、pristine clone のビルド済み
@@ -318,7 +319,7 @@ cat artifacts/selfhost-fullcli/dn2cpp.src-hash
 ### A-4. Web テンプレートのペアをビルドする
 
 ```bash
-./gates/setup-godot-fork-web.sh 2>&1 | tee /tmp/setup-godot-fork-web.log
+./gates/setup-godot-fork-web.sh 2>&1 | tee artifacts/logs/setup-godot-fork-web.log
 ```
 
 - engine hash が動いていなければ、ここは実質スキップになる。フォークの差分が
@@ -338,7 +339,7 @@ cat artifacts/selfhost-fullcli/dn2cpp.src-hash
 ./dist/package-web-template.sh   --version "$V"
 ./dist/package-macos-template.sh --version "$V"
 ./dist/package-editor-macos.sh   --version "$V" --dn2cpp-commit "$(git rev-parse HEAD)" \
-    2>&1 | tee /tmp/pkg-editor-macos.log
+    2>&1 | tee artifacts/logs/pkg-editor-macos.log
 ```
 
 - **`--dn2cpp-commit` は、全エディタを切る元のコミットをこのホストが名指す
@@ -405,7 +406,7 @@ Web の outer zip に入るのは `godot_web_release.zip` と
 ### A-7. draft を作る
 
 ```bash
-./dist/release-github.sh --version "$V" --prev-version "$PREV" 2>&1 | tee /tmp/release-macos.log
+./dist/release-github.sh --version "$V" --prev-version "$PREV" 2>&1 | tee artifacts/logs/release-macos.log
 ```
 
 - **`--publish` を付けない。** draft のまま Windows に渡す。draft は
@@ -528,10 +529,11 @@ git -C <FORK> rev-parse HEAD    # → fork_commit
 ./gates/setup-buildtools.sh
 ./gates/setup-emsdk.sh
 ./gates/selfhost-emit.sh
-./gates/setup-godot-fork.sh 2>&1 | tee /tmp/setup-godot-fork.log
+mkdir -p artifacts/logs
+./gates/setup-godot-fork.sh 2>&1 | tee artifacts/logs/setup-godot-fork.log
 ./dist/package-editor-linux.sh --version "$V" --dn2cpp-commit \
     "$(sed -n 's/^dn2cpp_commit=//p' artifacts/release/editor-macos.metadata)" \
-    2>&1 | tee /tmp/pkg-editor-linux.log
+    2>&1 | tee artifacts/logs/pkg-editor-linux.log
 ```
 
 - `engine hash:` が macOS 側で控えた値と一致すること（C-1 と同じ）。
@@ -599,7 +601,8 @@ export CMAKE_CXX_COMPILER=cl
 ./gates/setup-buildtools.sh
 ./gates/setup-emsdk.sh
 ./gates/selfhost-emit.sh
-./gates/setup-godot-fork.sh 2>&1 | tee /tmp/setup-godot-fork.log
+mkdir -p artifacts/logs
+./gates/setup-godot-fork.sh 2>&1 | tee artifacts/logs/setup-godot-fork.log
 ```
 
 `engine hash:` が macOS 側で控えた値と一致すること。**違ったらここで止める。**
@@ -623,7 +626,7 @@ sed -n 's/^emcc=//p' artifacts/release/web.metadata
 ```bash
 ./dist/package-editor-windows.sh --version "$V" --dn2cpp-commit \
     "$(sed -n 's/^dn2cpp_commit=//p' artifacts/release/editor-macos.metadata)" \
-    2>&1 | tee /tmp/pkg-editor-windows.log
+    2>&1 | tee artifacts/logs/pkg-editor-windows.log
 ```
 
 確認:
@@ -696,7 +699,7 @@ wc -l < artifacts/release/SHA256SUMS.txt    # → 5
 ./dist/release-github.sh --version "$V" --prev-version "$PREV" \
   --lane editor-windows --lane editor-linux \
   --uploaded-lane editor-macos --uploaded-lane web --uploaded-lane macos \
-  --publish 2>&1 | tee /tmp/release-windows.log
+  --publish 2>&1 | tee artifacts/logs/release-windows.log
 ```
 
 draft のうちは `SHA256SUMS.txt` が先、アセットは小さい順。公開済みリリースへ

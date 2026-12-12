@@ -9,7 +9,7 @@ unset DN2CPP_CPU_FEATURES DN2CPP_ENABLE_AVX10V2
 
 project=gates/fixtures/platform-isa-header/PlatformIsaHeaderProbe.csproj
 corelib=$(locate_corelib)
-scratch=$(mktemp -d "${TMPDIR:-/tmp}/dn2cpp_isa_headers.XXXXXX")
+scratch=$(gate_tmpdir isa_headers)
 trap 'rm -rf "$scratch"' EXIT
 
 extract_platform_isa_includes() {

@@ -180,7 +180,7 @@ EOF
 # inherit a Web template zip.
 WEB_TEMPLATE_NATIVE="$(godot_fork_native_path "$FORK_ROOT/web_template.zip")"
 WEB_TEMPLATE_DEBUG_NATIVE="$(godot_fork_native_path "$FORK_ROOT/web_template_debug.zip")"
-presets_tmp="$(mktemp)"
+presets_tmp="$(gate_tmpfile)"
 awk -v tmpl="$WEB_TEMPLATE_NATIVE" -v debug_tmpl="$WEB_TEMPLATE_DEBUG_NATIVE" '
     /^\[preset\./ { inweb = ($0 ~ /^\[preset\.3[.\]]/) }
     inweb && /^custom_template\/release=""/ { print "custom_template/release=\"" tmpl "\""; next }

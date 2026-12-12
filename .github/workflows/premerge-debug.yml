@@ -137,6 +137,7 @@ jobs:
           name: ${{ inputs.host }}-premerge-debug-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/${{ env.DN2CPP_PREMERGE_DIRNAME }}
+            artifacts/logs/
             artifacts/**/*.stdout
             artifacts/**/*.stderr
             artifacts/**/*.status

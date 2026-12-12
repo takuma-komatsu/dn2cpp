@@ -36,8 +36,8 @@ fi
 echo "== 4/4 Compiling C++ and running (exact diff vs real .NET) =="
 compile_console "$out" "$project"
 
-native_dir=$(mktemp -d "${TMPDIR:-/tmp}/dn2cpp_env_native.XXXXXX")
-dotnet_dir=$(mktemp -d "${TMPDIR:-/tmp}/dn2cpp_env_dotnet.XXXXXX")
+native_dir=$(gate_tmpdir env_native)
+dotnet_dir=$(gate_tmpdir env_dotnet)
 trap 'rm -rf "$native_dir" "$dotnet_dir"' EXIT
 
 # DN2CPP_PROBE: a set value; DN2CPP_EMPTY: explicitly empty (defined, "" not null);

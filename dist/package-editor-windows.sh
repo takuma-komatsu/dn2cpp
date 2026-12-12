@@ -496,8 +496,8 @@ PY
 # nothing about what survives the archiver. There is no executable bit to check —
 # Windows takes that from the file extension, not from a mode.
 echo "== 10/12 round-trip =="
-RT="$(mktemp -d)"
-gate_add_exit_hook "rm -rf '$RT'"
+RT="$(gate_tmpdir)"
+gate_add_exit_hook 'rm -rf "$RT"'
 # shellcheck disable=SC2086
 $PY - "$ASSET" "$RT" "$STAGE" "$APP_NAME" <<'PY'
 import hashlib, os, sys, zipfile

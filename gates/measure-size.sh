@@ -117,7 +117,7 @@ symtab_cost() {
 # signature, so a real strip in the build would have to re-sign (codesign -f -s -).
 strip_saving() {
     local bin="$1" tmp before after
-    tmp="$(mktemp -d)"
+    tmp="$(gate_tmpdir)"
     cp "$bin" "$tmp/stripped"
     if [ -n "$IS_MACHO" ]; then strip "$tmp/stripped" >/dev/null 2>&1 || true
     else strip --strip-all "$tmp/stripped" >/dev/null 2>&1 || true
@@ -200,7 +200,7 @@ tu_attribution() {
     # Every defined symbol, local ones included: a static function is what makes a
     # translation unit big, and it is exactly what `nm`'s uppercase-only types miss.
     # U/w/v are undefined or weak-undefined — they define nothing.
-    local owners; owners="$(mktemp)"
+    local owners; owners="$(gate_tmpfile)"
     nm "${libs[@]}" 2>/dev/null | awk '
         /\.o\)?:$/ { cur = $0; sub(/.*\(/, "", cur); sub(/\)?:$/, "", cur); next }
         /^[0-9a-f]+ [A-Za-z] / && $2 != "U" && $2 != "w" && $2 != "v" {
@@ -390,7 +390,7 @@ echo "== 5/5 Summary =="
 dn_raw=$(wc -c < "$DN2CPP_BIN/MinimalHello" | tr -d ' ')
 dn_ship=$(wc -c < "$DN2CPP_SHIPPED/MinimalHello" | tr -d ' ')
 aot_raw=$(wc -c < "$AOT_BIN/MinimalHello" | tr -d ' ')
-tmp="$(mktemp -d)"
+tmp="$(gate_tmpdir)"
 cp "$AOT_BIN/MinimalHello" "$tmp/aot"
 if [ -n "$IS_MACHO" ]; then strip "$tmp/aot" >/dev/null 2>&1 || true
 else strip --strip-all "$tmp/aot" >/dev/null 2>&1 || true

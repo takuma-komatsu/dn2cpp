@@ -507,7 +507,7 @@ bundle_trim() {
     local root="$1" spec="$2" label="$3" tmp keep all hits pat p pkg tag
     local node_closure=0 node_drops=() trim_py os_tag=posix
     [ "$DN2CPP_OS" = windows ] && os_tag=windows
-    tmp="$(mktemp -d)"
+    tmp="$(gate_tmpdir)"
     keep="$tmp/keep"; all="$tmp/all"
     : > "$keep"
 

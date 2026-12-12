@@ -46,6 +46,7 @@ first_line() { local _l="${1%%$'\n'*}"; printf '%s' "${_l%$'\r'}"; }
 DN2CPP_GATE_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[1]}")" && pwd -P)/$(basename "${BASH_SOURCE[1]}")"
 # This dependency belongs to the helper even when its caller is outside gates/.
 source "$(dirname "${BASH_SOURCE[0]}")/_python.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/_scratch.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/_android-toolchain.sh"
 # Physical paths (`pwd -P` / `cd -P`) throughout: a stale logical $PWD would
 # propagate a since-moved repo path into every build directory.
@@ -255,8 +256,9 @@ locate_corelib_cross_posix() {
         echo "       which the NDK sysroot or Emscripten can link against. Fetch a linux-x64" >&2
         echo "       runtime pack once (populates it under" >&2
         echo "       ~/.nuget/packages/microsoft.netcore.app.runtime.linux-x64/):" >&2
-        echo "         dotnet new console -o /tmp/linux-corelib-probe" >&2
-        echo "         dotnet publish /tmp/linux-corelib-probe -r linux-x64 --self-contained true" >&2
+        echo '         mkdir -p tmp && probe=$(mktemp -d "$PWD/tmp/corelib.XXXXXX")' >&2
+        echo '         dotnet new console -o "$probe"' >&2
+        echo '         dotnet publish "$probe" -r linux-x64 --self-contained true' >&2
         echo "       or set DN2CPP_CORELIB_CROSS to an explicit CoreLib path." >&2
         return 1
     fi
@@ -939,8 +941,8 @@ ensure_msvc_env() {
     # A generated .bat, not an inline cmd /c: nested quoting does not survive
     # bash relaying. The trailing `set` dumps the env for re-export.
     local tmp_bat tmp_env
-    tmp_bat=$(mktemp --suffix=.bat)
-    tmp_env=$(mktemp)
+    tmp_bat=$(gate_tmpfile --suffix=.bat) || return 1
+    tmp_env=$(gate_tmpfile) || return 1
     {
         printf '@echo off\r\n'
         printf 'call "%s" x64 || exit /b 1\r\n' "$(cygpath -w "$vcvarsall")"
@@ -2882,7 +2884,7 @@ _gate_run_argv() {
     fi
     for a in ${parsed[@]+"${parsed[@]}"}; do
         if [ "$a" = "@SCRATCH@" ]; then
-            d=$(mktemp -d "${TMPDIR:-/tmp}/dn2cpp_gate_scratch.XXXXXX")
+            d=$(gate_tmpdir scratch) || exit 1
             _GATE_SCRATCH_DIRS+=("$d")
             a="$d"
         fi
@@ -2892,7 +2894,7 @@ _gate_run_argv() {
 
 # _gate_scratch_cleanup — remove every scratch dir minted since the last call.
 # Called right after the runs, not via an EXIT trap (which would clobber the
-# sourcing gate's own trap); a death mid-assert leaks one $TMPDIR dir.
+# sourcing gate's own trap); a death mid-assert leaves scratch under tmp/.
 _gate_scratch_cleanup() {
     rm -rf ${_GATE_SCRATCH_DIRS[@]+"${_GATE_SCRATCH_DIRS[@]}"}
     _GATE_SCRATCH_DIRS=()
@@ -3579,7 +3581,7 @@ run_bounded() {
         run_with_watchdog "$secs" "$@"
         return $?
     fi
-    local evidence_root="${_CG_OUT:-${_GATE_RUN_LOG_DIR:-${TMPDIR:-/tmp}}}" label="$*" evidence code
+    local evidence_root="${_CG_OUT:-${_GATE_RUN_LOG_DIR:-$_DN2CPP_GATE_ROOT/artifacts/logs}}" label="$*" evidence code
     local diagnostics=
     if [ -n "${_GATE_CAPTURE_PREFIX:-}" ]; then
         evidence_root=$(dirname "$_GATE_CAPTURE_PREFIX") || return 125
@@ -3709,7 +3711,7 @@ gate_run_diag_once() {
 # gate_run_logs_init SLUG LABEL — mint the run-stderr dir as _GATE_RUN_LOG_DIR
 # and arm its cleanup. A hook, not a bare trap: the gate may hold a lock.
 gate_run_logs_init() {
-    _GATE_RUN_LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/dn2cpp_$1.XXXXXX")
+    _GATE_RUN_LOG_DIR=$(gate_evidence_dir "$1") || return 1
     _GATE_RUN_LOG_LABEL="$2"
     gate_add_exit_hook gate_run_logs_cleanup
 }

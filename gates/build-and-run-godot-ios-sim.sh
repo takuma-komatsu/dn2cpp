@@ -44,7 +44,7 @@ _sim_devices="$(xcrun simctl list devices available 2>/dev/null || true)"
 if ! grep -q iPhone <<<"$_sim_devices"; then
     gate_skip "no available iPhone simulator device"
 fi
-_tmp="$(mktemp -d)"
+_tmp="$(gate_tmpdir)"
 # First match taken off a captured string, not `| head -1`: head quits after
 # its line and the grep behind it dies of SIGPIPE, which `pipefail` reports as
 # the pipeline's status (see _common.sh, beside `set -o pipefail`).

@@ -184,10 +184,10 @@ JOBS=${JOBS:-$(sysctl -n hw.logicalcpu 2>/dev/null || nproc 2>/dev/null || echo 
 
 # Per-run log dir. Wiped at start so a stale failure from a previous run can't
 # leak into this run's summary. Override LOGDIR to run several copies at once.
-LOGDIR=${LOGDIR:-/tmp/dn2cpp-gates}
+LOGDIR=${LOGDIR:-$PWD/artifacts/logs/gates}
 
-# One runner per log dir. Two suites sharing it (two worktrees, two sessions —
-# they all default to the same /tmp path) destroy each other: the second one's
+# One runner per log dir. Two suites sharing it (two sessions in the same
+# worktree or the same explicit override) destroy each other: the second one's
 # `rm -rf` pulls the first one's logs, timings and chain sentinels out from under
 # it, and what comes out is not a noisy result but a FICTIONAL one — gates
 # reported failed that in fact ran green, gates reported green that never ran.
@@ -201,7 +201,7 @@ if [ -f "$LOGDIR/_runner.pid" ]; then
         echo "error: another gate suite (pid $_other) is already using $LOGDIR." >&2
         echo "       Two runners sharing one log dir overwrite each other's results and the" >&2
         echo "       summary becomes fiction. Wait for it to finish, or give this run its own:" >&2
-        echo "           LOGDIR=/tmp/dn2cpp-gates-\$\$ ./gates/run-all-gates.sh" >&2
+        echo "           LOGDIR=$PWD/artifacts/logs/gates-\$\$ ./gates/run-all-gates.sh" >&2
         echo "       (Two runners still share the CPU, but their Godot/simulator phases are" >&2
         echo "        serialized by a machine-wide lock — suite_machine_lock in _common.sh —" >&2
         echo "        so this run's engine gates would wait their turn, not go flaky red.)" >&2

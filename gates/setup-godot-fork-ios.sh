@@ -62,6 +62,7 @@
 #   FORCE=1                  rebuild the simulator slice and reassemble the zip
 #                            even when their products already exist
 set -euo pipefail
+source "$(dirname "$0")/_scratch.sh"
 source "$(dirname "$0")/_godot_fork.sh"
 
 CACHE="${DN2CPP_IOS_EXPORT_CACHE:-$HOME/.cache/dn2cpp-ios-export}"
@@ -186,7 +187,7 @@ fi
 lipo -info "$sim_lib"
 
 echo "== 4/5 Assembling $OUT =="
-tmp="$(mktemp -d)"
+tmp="$(gate_tmpdir)"
 trap 'rm -rf "$tmp"' EXIT
 out_engine="$(head -1 "$ENGINE_STAMP" 2>/dev/null || echo '<no stamp>')"
 [ -n "$out_engine" ] || out_engine='<no stamp>'

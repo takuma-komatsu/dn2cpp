@@ -122,7 +122,8 @@ export CMAKE_CXX_COMPILER=cl
 ./gates/setup-buildtools.sh
 ./gates/setup-emsdk.sh
 ./gates/selfhost-emit.sh
-./gates/setup-godot-fork.sh 2>&1 | tee /tmp/setup-godot-fork-windows.log
+mkdir -p artifacts/logs
+./gates/setup-godot-fork.sh 2>&1 | tee artifacts/logs/setup-godot-fork-windows.log
 ```
 
 Require the fork commit, engine provenance, and base pin to agree with the Mac
@@ -174,7 +175,7 @@ Package the editor from the pinned commit with the default smoke tests enabled:
 ./dist/package-editor-windows.sh \
     --version "$V" \
     --dn2cpp-commit "$DN2CPP_PIN" \
-    2>&1 | tee /tmp/pkg-editor-windows.log
+    2>&1 | tee artifacts/logs/pkg-editor-windows.log
 ```
 
 Require the log to show:
@@ -244,7 +245,7 @@ Repeat the exact dry-run lane set without `--dry-run`:
     --uploaded-lane editor-macos \
     --uploaded-lane web \
     --uploaded-lane macos \
-    --publish 2>&1 | tee /tmp/release-windows.log
+    --publish 2>&1 | tee artifacts/logs/release-windows.log
 ```
 
 Verify the published release:

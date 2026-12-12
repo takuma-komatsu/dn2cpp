@@ -43,7 +43,7 @@ best_of() {
     local best="" t i
     local TIMEFORMAT='%R'
     for i in $(seq 1 "$REPS"); do
-        local tf; tf="$(mktemp)"
+        local tf; tf="$(gate_tmpfile)"
         { time "$@" >/dev/null 2>&1; } 2>"$tf"
         t="$(cat "$tf")"; rm -f "$tf"
         if [ -z "$best" ] || awk "BEGIN{exit !($t < $best)}"; then best="$t"; fi

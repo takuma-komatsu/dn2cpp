@@ -130,7 +130,7 @@ EOF
 
 # The iOS preset is preset.1 (the macOS gate owns preset.0); scope the patch to
 # its options so preset.0's identical empty custom_template/debug stays empty.
-presets_tmp="$(mktemp)"
+presets_tmp="$(gate_tmpfile)"
 sed "/^\[preset\.1\.options\]/,\$ s|custom_template/debug=\"\"|custom_template/debug=\"$IOS_TEMPLATE\"|" \
     "$PROJ/export_presets.cfg" > "$presets_tmp"
 mv "$presets_tmp" "$PROJ/export_presets.cfg"
@@ -355,7 +355,7 @@ BAD_LOG="$OUT/export-foreign-arch.log"
 rm -rf "$BAD_DIR"
 mkdir -p "$BAD_DIR"
 
-presets_tmp="$(mktemp)"
+presets_tmp="$(gate_tmpfile)"
 sed "/^\[preset\.1\]/,\$ s|custom_features=\"\"|custom_features=\"x86_64\"|" \
     "$PROJ/export_presets.cfg" > "$presets_tmp"
 mv "$presets_tmp" "$PROJ/export_presets.cfg"

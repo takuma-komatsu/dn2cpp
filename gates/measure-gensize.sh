@@ -80,7 +80,7 @@ section_breakdown() {
 run_timed() {
     local log="$1"; shift
     local timefile rc=0
-    timefile="$(mktemp)"
+    timefile="$(gate_tmpfile)"
     local TIMEFORMAT='%R'
     { time "$@" > "$log" 2>&1; } 2> "$timefile" || rc=$?
     if [ "$rc" -ne 0 ]; then

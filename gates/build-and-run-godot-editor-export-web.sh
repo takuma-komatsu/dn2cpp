@@ -120,7 +120,7 @@ PY
 # these keys so the first export also proves the declared defaults.
 set_web_dn2cpp_option() {
     local key="dotnet/dn2cpp/$1" value="$2" tmp
-    tmp="$(mktemp)"
+    tmp="$(gate_tmpfile)"
     awk -v key="$key" -v value="$value" '
         /^\[preset\./ { inweb = ($0 ~ /^\[preset\.3[.\]]/) }
         inweb && index($0, key "=") == 1 {
@@ -238,7 +238,7 @@ EOF
 
 # A harmless project link flag makes the symbol arm prove composition as well as
 # toggling: keep_symbols must append -g2, then remove only -g2 when switched off.
-project_tmp="$(mktemp)"
+project_tmp="$(gate_tmpfile)"
 awk '
     { print }
     /^project\/assembly_name=/ {
@@ -275,7 +275,7 @@ EOF
 # would then write a Web template zip into a desktop preset's custom_template.
 WEB_TEMPLATE_NATIVE="$(godot_fork_native_path "$FORK_ROOT/web_template.zip")"
 WEB_TEMPLATE_DEBUG_NATIVE="$(godot_fork_native_path "$FORK_ROOT/web_template_debug.zip")"
-presets_tmp="$(mktemp)"
+presets_tmp="$(gate_tmpfile)"
 awk -v tmpl="$WEB_TEMPLATE_NATIVE" -v debug_tmpl="$WEB_TEMPLATE_DEBUG_NATIVE" '
     /^\[preset\./ { inweb = ($0 ~ /^\[preset\.3[.\]]/) }
     inweb && /^custom_template\/release=""/ { print "custom_template/release=\"" tmpl "\""; next }
@@ -1039,7 +1039,7 @@ BADPROJ="$OUT/project-nodlink"
 rm -rf "$BADPROJ"
 mkdir -p "$BADPROJ"
 cp -R "$PROJ/." "$BADPROJ/"
-bad_tmp="$(mktemp)"
+bad_tmp="$(gate_tmpfile)"
 sed 's|^variant/extensions_support=true|variant/extensions_support=false|' \
     "$BADPROJ/export_presets.cfg" > "$bad_tmp"
 mv "$bad_tmp" "$BADPROJ/export_presets.cfg"

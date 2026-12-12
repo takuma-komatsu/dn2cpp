@@ -38,8 +38,8 @@ CHECKS=0
 ok()  { CHECKS=$((CHECKS + 1)); printf '  ok    %s\n' "$1"; }
 bad() { CHECKS=$((CHECKS + 1)); FAILS=$((FAILS + 1)); printf '  FAIL  %s\n' "$1" >&2; }
 
-WORK="$(mktemp -d)"
-gate_add_exit_hook "rm -rf '$WORK'"
+WORK="$(gate_tmpdir)"
+gate_add_exit_hook 'rm -rf "$WORK"'
 
 # refused LABEL RC OUTPUT NEEDLE... — the run must have failed AND said each
 # needle. Both halves matter: a refusal is a status and a sentence, and the

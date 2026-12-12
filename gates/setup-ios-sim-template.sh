@@ -95,7 +95,7 @@ fi
 lipo -info "$sim_lib"
 
 echo "== 3/4 Rebuilding the template's debug xcframework =="
-tmp="$(mktemp -d)"
+tmp="$(gate_tmpdir)"
 trap 'rm -rf "$tmp"' EXIT
 # Keep the template's own device slice; only the simulator slice is replaced.
 # -create-xcframework keeps each input's file name, and the template names
