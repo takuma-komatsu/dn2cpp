@@ -234,7 +234,8 @@ internal sealed partial class MethodCompiler
             case ("System.Type", "GetTypeFromHandle") when sig.ParameterTypes.Length == 1:
             {
                 var arg = Pop();
-                Push(StackKind.Ref, "Dn2CppType*", $"dn2cpp_get_type_from_handle({arg.Expr})", arg.TypeToken);
+                string type = EmbeddedTypeObjectExpr(arg) ?? $"dn2cpp_get_type_from_handle({arg.Expr})";
+                Push(StackKind.Ref, "Dn2CppType*", type, arg.TypeToken);
                 _c.AddConservativeArraySearchType(arg.TypeToken);
                 return true;
             }

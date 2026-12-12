@@ -3817,7 +3817,8 @@ internal sealed partial class MethodCompiler : IEvalStack
                     && target.Element is { Kind: TypeKind.Primitive or TypeKind.Class or TypeKind.External or TypeKind.SZArray or TypeKind.MDArray })
                 {
                     _c.NoteArrayElementType(target.Element!);
-                    Push(StackKind.Ptr, "const Dn2CppTypeInfo*", PreciseArrayTypeInfoExpr(target.Element!), target);
+                    string szTi = PreciseArrayTypeInfoExpr(target.Element!);
+                    PushTypeHandle(szTi, target, embedded: szTi.StartsWith("&ti_arr_", StringComparison.Ordinal));
                     break;
                 }
                 // typeof(T[,]): the interned (element, rank) identity, the SAME handle a
@@ -3849,7 +3850,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 // IsGenericTypeDefinition/FullName answer.
                 if (OpenGenericDefTypeInfoExpr(target) is { } gdExpr)
                 {
-                    Push(StackKind.Ptr, "const Dn2CppTypeInfo*", gdExpr, target);
+                    PushTypeHandle(gdExpr, target, embedded: true);
                     break;
                 }
                 string? ti = TypeInfoExpr(target);
@@ -3871,7 +3872,12 @@ internal sealed partial class MethodCompiler : IEvalStack
                         $"typeof({target.ExternalName}) names a type whose assembly is not loaded"
                         + $"{ExternalTokenAssemblyNote(insn.Token)} — pass it with -r, or the "
                         + "typeof would answer a null Type at run time");
-                Push(StackKind.Ptr, "const Dn2CppTypeInfo*", ti ?? "nullptr", target);
+                // Ordinary generated class and enum handles own their immutable Type.
+                // Intrinsic shells and runtime-owned handles may have an external or lazy companion.
+                PushTypeHandle(ti ?? "nullptr", target, embedded:
+                    ti is not null && ti.StartsWith("&ti_", StringComparison.Ordinal)
+                    && target.Class is { IntrinsicCppName: null }
+                    && !Compilation.ContainsCanonPlaceholder(target));
                 break;
             }
 

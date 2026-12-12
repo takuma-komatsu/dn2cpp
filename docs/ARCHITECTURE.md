@@ -2425,6 +2425,10 @@ The typed accessors never read the other member. Open generic definitions
 are keyed by their defining assembly and full name; their member, constraint and
 runtime-template metadata never shares an identity merely because names match.
 Name lookup retains that assembly through structural generic resolution.
+A direct `ldtoken`/GetTypeFromHandle can take the address of its immutable
+embedded `System.Type`; the metadata emitter verifies that the handle owns
+that object. Runtime-owned, lazy and dynamically resolved handles keep the
+runtime conversion and its existing identity rules.
 Reflection-only fields
 are read through `reflection()`. Member handles and tables use the common
 `Dn2CppMetadataHandle` / `Dn2CppMetadataTable` API in

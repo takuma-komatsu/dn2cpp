@@ -461,6 +461,9 @@ internal sealed partial class Compilation
     /// against).</summary>
     internal Dictionary<string, MethodInfo>? NamedTypeInfoSymbols;
 
+    // Direct typeof results must be backed by the very slot emitted for their handle.
+    internal HashSet<string>? PendingEmbeddedTypeObjects;
+
     /// <summary>The C++ struct-type half of the named-symbol backstop, the sibling of
     /// <see cref="NamedTypeInfoSymbols"/>: every <c>t_&lt;T&gt;</c> struct-type symbol an
     /// emitted body SPELLS OUT as a C++ type — a field-access receiver cast
@@ -487,6 +490,7 @@ internal sealed partial class Compilation
         EnterPhase(EmitPhase.Emission);
         NamedBodySymbols = new Dictionary<MethodInfo, MethodInfo>();
         NamedTypeInfoSymbols = new Dictionary<string, MethodInfo>(StringComparer.Ordinal);
+        PendingEmbeddedTypeObjects = new HashSet<string>(StringComparer.Ordinal);
         NamedStructSymbols = new Dictionary<string, MethodInfo>(StringComparer.Ordinal);
         // The [HotPath(NoAlloc)] closure recorders arm together with the named-symbol
         // audit — same emission-pass boundary, same write-only "cannot change output"

@@ -1205,6 +1205,9 @@ internal sealed partial class CppEmitter
         // which is one of the seeds. A no-op when trimming is disabled.
         _c.ComputeReflectionKeepSet();
         EmitTypeInfos(o);
+        if (_c.PendingEmbeddedTypeObjects is { Count: > 0 } pendingTypeObjects)
+            throw new InvalidOperationException(
+                $"Direct typeof requires an embedded Type object: {pendingTypeObjects.OrderBy(s => s, StringComparer.Ordinal).First()}");
         EmitNamedSlotMissReporters(o.Header);
         EmitReflectionTypeTokens(o);
         _c.ValidateInvariantCompareInfoDispatch();
