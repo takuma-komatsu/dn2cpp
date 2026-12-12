@@ -56,9 +56,19 @@ def support_constant(item, seen=()):
         # A retained enum getter may keep its final typeof(T) equality. These
         # interned type handles have exact identity, even when storage matches.
         def type_handle(temporary):
-            handle = re.fullmatch(r"dn2cpp_get_type_from_handle\((t\d+)\)", assignment(temporary))
-            assert handle, ("unexpected support type lookup", item["name"], temporary)
-            symbol = assignment(handle[1])
+            lookup = assignment(temporary)
+            baked = re.fullmatch(
+                r"const_cast<Dn2CppType\*>\((&ti_Fixture_UnsupportedVectorEnum)\.typeObject\.value\)", lookup)
+            if baked:
+                symbol = baked[1]
+                owners = re.findall(
+                    r"^const Dn2CppTypeInfo ti_Fixture_UnsupportedVectorEnum = \{ ([^\n]+) \};$", source, re.M)
+                assert len(owners) == 1 and f"Dn2CppTypeObjectSlot::baked({symbol})" in owners[0], (
+                    "support Type is not embedded in its handle", symbol)
+            else:
+                handle = re.fullmatch(r"dn2cpp_get_type_from_handle\((t\d+)\)", lookup)
+                assert handle, ("unexpected support type lookup", item["name"], temporary)
+                symbol = assignment(handle[1])
             assert re.fullmatch(r"&(?:ti_Fixture_UnsupportedVectorEnum|dn2cpp_(?:u?int(?:8|16|32|64|ptr)|float|double)_type)", symbol), ("unexpected support type", symbol)
             return symbol
         return "1" if type_handle(comparison[1]) == type_handle(comparison[2]) else "0"

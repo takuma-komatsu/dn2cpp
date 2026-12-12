@@ -206,6 +206,26 @@ internal sealed partial class MethodCompiler
         return t;
     }
 
+    private (StackEntry Entry, string Address)? _embeddedTypeHandle;
+
+    private void PushTypeHandle(string address, TypeDesc target, bool embedded)
+    {
+        Push(StackKind.Ptr, "const Dn2CppTypeInfo*", address, target);
+        if (embedded)
+            _embeddedTypeHandle = (Top, address);
+    }
+
+    private string? EmbeddedTypeObjectExpr(StackEntry handle)
+    {
+        // Only reuse the exact value loaded by ldtoken, never a TypeToken that
+        // survived conversion or a value reloaded after a branch or store.
+        if (_embeddedTypeHandle is not { } literal || !ReferenceEquals(literal.Entry, handle))
+            return null;
+        string symbol = literal.Address[1..];
+        _c.PendingEmbeddedTypeObjects?.Add(symbol);
+        return $"const_cast<Dn2CppType*>(&{symbol}.typeObject.value)";
+    }
+
     /// <summary>The handle of an open generic definition, retaining the token's
     /// defining assembly even when another assembly declares the same name.</summary>
     private string? OpenGenericDefTypeInfoExpr(TypeDesc target)

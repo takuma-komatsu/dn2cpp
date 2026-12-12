@@ -65,7 +65,11 @@ internal sealed partial class CppEmitter
         if (data.TypeObjectOwner is { } owner)
         {
             if (owner == "&" + symbol)
+            {
                 typeObject = $"Dn2CppTypeObjectSlot::baked({owner})";
+                if (!writable)
+                    _c.PendingEmbeddedTypeObjects?.Remove(symbol);
+            }
             else
             {
                 // Startup copies this record into a runtime-owned handle. Both records
