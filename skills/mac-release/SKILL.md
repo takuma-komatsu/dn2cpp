@@ -107,7 +107,7 @@ Run these commands in order, using each setup script's default output path:
 ./gates/setup-emsdk.sh
 ./gates/selfhost-emit.sh
 mkdir -p artifacts/logs
-./gates/setup-godot-fork.sh 2>&1 | tee artifacts/logs/setup-godot-fork.log
+./gates/setup-godot-fork.sh --macos-template-debug 2>&1 | tee artifacts/logs/setup-godot-fork.log
 ./gates/setup-godot-fork-web.sh 2>&1 | tee artifacts/logs/setup-godot-fork-web.log
 
 ./dist/package-web-template.sh --version "$V"

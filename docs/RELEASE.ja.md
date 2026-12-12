@@ -303,12 +303,13 @@ cat artifacts/selfhost-fullcli/dn2cpp.src-hash
 
 ```bash
 mkdir -p artifacts/logs
-./gates/setup-godot-fork.sh 2>&1 | tee artifacts/logs/setup-godot-fork.log
+./gates/setup-godot-fork.sh --macos-template-debug 2>&1 | tee artifacts/logs/setup-godot-fork.log
 ```
 
-エンジンのソースがベースコミットと同一なら、pristine clone のビルド済み
-バイナリを再利用する。エンジン C++ に差分があると scons ビルドに入る
-（長い。バックグラウンドで走らせる）。
+リリースホストの `--macos-template-debug` は、Release と同じエンジン
+キャッシュを使ってフォークの arm64 Debug 実行ファイルも準備する。通常の
+pre-merge で使うのは Release のみ。エンジン C++ に差分があり、キャッシュが
+なければ SCons でビルドする。
 
 ログの `engine hash:` を控える。**ホスト間でこの値が一致しないと、
 `engine_provenance` の照合で必ず die する**（1 リリース = 1 エンジンのソース）。
@@ -354,11 +355,13 @@ mkdir -p artifacts/logs
   テンプレートを切れ」というメッセージを出して die する。同梱 SDK の `emcc_version` が
   `web.metadata` と一致することも要求する。食い違ったら順に:
   `FORCE=1 ./gates/setup-godot-fork-web.sh` → `./dist/package-web-template.sh --version "$V"`。
-- **macOS テンプレートも毎バージョンビルドし直す。** 入力は **upstream 公式の
-  `macos.zip`**（エディタの「エクスポートテンプレートの管理」で入れたもの）で
-  あり、その sha は動かないが、出力 zip は非決定的で毎回別の sha になる。
-  流用できない理由は sha ではなく、アセット名のバージョンと
-  `macos.metadata` の `release_version` の一致検査。
+- **macOS テンプレートも毎リリース作成する。** フォークのエンジンの由来を
+  照合した arm64 の Release／Debug 実行ファイルを、フォークの
+  `macos_template.app` のリソースと一緒に 1 つの ZIP に入れる。アーキテクチャ、
+  ビルド構成、署名を両方検証し、エディタの smoke にはこの ZIP の Release を使う。
+  このアセットに upstream の `macos.zip` は使わない。以前の upstream 由来の
+  macOS アーカイブを配布したリリースのノートを再生成する場合は、そのリリースの
+  dn2cpp コミットとメタデータを使用する。
 - `dist/package-editor-macos.sh` は既定で `--smoke` が付く
   （`gates/build-and-run-godot-editor-export.sh` と
   `gates/build-and-run-godot-editor-export-web.sh` を、組み立てた `.app` 自身に

@@ -116,8 +116,8 @@ lane_row() {
                    "release_version asset asset_sha256 flavor engine_provenance emcc emsdk_version release_template release_template_sha256 debug_template debug_template_sha256" \
                    "EMCC:emcc EMSDK_VERSION:emsdk_version" ;;
         macos) printf 'template|%s|%s\n' \
-                   "release_version asset asset_sha256 base_pin upstream_template" \
-                   "UPSTREAM_MACOS_SHA256:upstream_template" ;;
+                   "release_version asset asset_sha256 base_pin engine_provenance fork_commit" \
+                   "MACOS_FORK_COMMIT:fork_commit" ;;
     esac
 }
 
@@ -347,10 +347,8 @@ lane_agree() {
 }
 
 # One release names ONE engine tree, and the notes publish a single provenance
-# line for all of it — a template baked from another tree would ship under a line
-# saying it was not. base_pin is the same statement one level down: the macOS
-# export template is upstream's own binary, so its pin IS its whole identity,
-# even though the public body now leaves that internal pin to the metadata.
+# line for all of it. The fork-built macOS template pair must agree with the
+# editors and Web templates on the engine sources and upstream base.
 ENGINE_PROVENANCE="$(lane_agree engine_provenance \
     "Re-package the odd one out from the same fork tree, e.g.: dist/package-web-template.sh --version $VERSION")"
 BASE_PIN="$(lane_agree base_pin \
@@ -375,7 +373,7 @@ DN2CPP_COMMIT="$(lane_agree dn2cpp_commit \
     "Re-package the second host's editor pinned to the first's, e.g.:
          dist/package-editor-windows.sh --version $VERSION --dn2cpp-commit <sha>")"
 
-# ── 4. The fork worktree, and the commit the editors were built from ──────────
+# ── 4. The fork worktree and build commit ───────────────────────────────────
 godot_fork_resolve || die "cannot resolve the fork worktree (see above)"
 [ -n "$COMMIT" ] || COMMIT="$(git -C "$FORK" rev-parse HEAD)"
 COMMIT="$(git -C "$FORK" rev-parse --verify --quiet "$COMMIT^{commit}")" \
@@ -383,21 +381,20 @@ COMMIT="$(git -C "$FORK" rev-parse --verify --quiet "$COMMIT^{commit}")" \
 
 FIRST_EDITOR_LANE=
 for lane in $ACTIVE_LANES; do
-    [ "$(lane_kind "$lane")" = editor ] || continue
-    [ -n "$FIRST_EDITOR_LANE" ] || FIRST_EDITOR_LANE="$lane"
+    if [ "$(lane_kind "$lane")" = editor ] && [ -z "$FIRST_EDITOR_LANE" ]; then
+        FIRST_EDITOR_LANE="$lane"
+    fi
+    lane_has fork_commit "$lane" || continue
     fc="$(lane_val "$lane" fork_commit)"
     fc_full="$(git -C "$FORK" rev-parse --verify --quiet "$fc^{commit}")" \
         || die "$(lane_meta "$lane")'s fork_commit ($fc) is not a commit in $FORK"
-    # The check the tag exists for: the binaries were built from ONE tree, and
-    # the tag names another commit only by accident — a released editor whose
-    # sources are not the tagged ones, with nothing to detect it afterwards.
     [ "$fc_full" = "$COMMIT" ] || die \
-        "the packaged $lane editor was built from $fc_full, but the tag would name $COMMIT
+        "the packaged $lane was built from $fc_full, but the tag would name $COMMIT
        $(lane_meta "$lane"): fork_commit=$fc
        Re-package from the commit you mean to tag, or pass --commit $fc_full."
 done
 [ -n "$FIRST_EDITOR_LANE" ] || die "no editor lane is active — a release with no editor names a commit nothing was built from"
-echo "-- fork: $FORK @ $(git -C "$FORK" rev-parse --short "$COMMIT") (every editor lane's metadata agrees)"
+echo "-- fork: $FORK @ $(git -C "$FORK" rev-parse --short "$COMMIT") (every recorded fork commit agrees)"
 
 # Tracked files only: the fork's bin/ and its export artifacts are untracked by
 # design, and they are not what a tag describes.

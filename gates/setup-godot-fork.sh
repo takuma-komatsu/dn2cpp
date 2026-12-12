@@ -71,7 +71,8 @@
 # not the fork's.
 #
 # Usage:
-#   ./gates/setup-godot-fork.sh [ROOT]
+#   ./gates/setup-godot-fork.sh [--macos-template-debug] [ROOT]
+#   --macos-template-debug   also provide the arm64 Debug executable for releases
 #
 #   ROOT                     artifact/cache root (default: $DN2CPP_GODOT_FORK_ROOT,
 #                            then $HOME/.cache/dn2cpp-godot-fork)
@@ -89,6 +90,11 @@ cd "$(dirname "$0")/.."
 # descends from this 4.7.2-stable commit, whose interop ABI we fingerprinted".
 BASE_COMMIT=ed1daf0bf001b61586d9930840f2f1394092c079
 
+MACOS_TEMPLATE_DEBUG=0
+if [ "${1:-}" = --macos-template-debug ]; then
+    MACOS_TEMPLATE_DEBUG=1
+    shift
+fi
 ROOT="${1:-${DN2CPP_GODOT_FORK_ROOT:-$HOME/.cache/dn2cpp-godot-fork}}"
 FORK="${DN2CPP_GODOT_FORK_CLONE:-$(dirname "$(pwd)")/godot-dn2cpp}"
 PRISTINE="${DN2CPP_GODOT_CLONE:-$(dirname "$(pwd)")/godot}"
@@ -138,6 +144,10 @@ case "$DN2CPP_OS" in
         exit 1
         ;;
 esac
+if [ "$MACOS_TEMPLATE_DEBUG" -eq 1 ] && { [ "$DN2CPP_OS" != macos ] || [ "$ARCH" != arm64 ]; }; then
+    echo "error: --macos-template-debug requires a macOS arm64 host" >&2
+    exit 1
+fi
 source gates/_python.sh
 
 PY="$(resolve_python)"
@@ -146,7 +156,7 @@ PY="$(resolve_python)"
 SCONS="$(godot_fork_scons "$PY")"
 
 EDITOR_REL="bin/godot.$SCONS_PLATFORM.editor.$ARCH.mono$FORK_EXE"
-TEMPLATE_REL="bin/godot.$SCONS_PLATFORM.template_release.$ARCH.mono$FORK_EXE"
+TEMPLATE_REL="$(godot_fork_template_executable "$SCONS_PLATFORM" "$ARCH" release)"
 # The three stamped products are FORK_GLUE_MARKER / FORK_API_RELEASE_REL /
 # FORK_TOOLCHAIN_MARKER (gates/_godot_fork.sh), not local names: this script
 # WRITES the stamps and godot_fork_cache_fresh READS them, and a second spelling
@@ -411,6 +421,9 @@ if [ "$DN2CPP_OS" = windows ]; then
     TEMPLATE_ARTIFACT="<official Godot .NET templates>"
 else
     provide_binary "$TEMPLATE_REL" "mono release template" template_release
+    if [ "$MACOS_TEMPLATE_DEBUG" -eq 1 ]; then
+        provide_binary "$(godot_fork_template_executable macos arm64 debug)" "mono debug template" template_debug
+    fi
     TEMPLATE_ARTIFACT="$(godot_fork_desktop_template "$ROOT")"
     TEMPLATE_STAMP="$TEMPLATE_ARTIFACT.provenance"
     ENGINE_PROVENANCE="$(godot_fork_engine_provenance)"

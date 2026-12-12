@@ -283,7 +283,7 @@ PY
                 printf 'release_template=%s\nrelease_template_sha256=%s\n' "$WEB_RELEASE_NAME" "$WEB_RELEASE_SHA"
                 printf 'debug_template=%s\ndebug_template_sha256=%s\n' "$WEB_DEBUG_NAME" "$WEB_DEBUG_SHA" ;;
             macos)
-                printf 'base_pin=%s\nupstream_template=stubsha\n' "$BASE_SHA" ;;
+                printf 'fork_commit=%s\nbase_pin=%s\nengine_provenance=stub engine\n' "$FORK_SHA" "$BASE_SHA" ;;
         esac
     } > "$PRISTINE/$lane.metadata"
 done
@@ -454,6 +454,12 @@ if [ "$1" = -C ]; then
 fi
 case "$1" in
     rev-parse)
+        if [ "$repo" = "$TEST_FORK_DIR" ] && [ "$#" = 4 ] \
+            && [ "$2" = --verify ] && [ "$3" = --quiet ] \
+            && [ "${4#refs/tags/}" = "$4" ]; then
+            printf '%s\n' "${4%^{commit\}}"
+            exit 0
+        fi
         case "$*" in
             *refs/tags/*) exit 1 ;;
             *--short*)
@@ -522,7 +528,7 @@ public_body_write() {
         printf 'dn2cpp commit: %s\n' "$DN2_SHA"
         printf 'Web emcc: stub emcc 6.0.5-git (abcdef)\n'
         printf 'Web Emscripten: 6.0.5\n'
-        printf 'macOS upstream template sha256: stubsha\n'
+        printf 'macOS template fork: %s\n' "$FORK_SHA"
     } > "$FULL_BODY"
 }
 
@@ -588,6 +594,11 @@ else
 fi
 
 rendered="$REL/RELEASE-NOTES.md"
+if grep -qF "Godot フォーク \`$FORK_SHA\`" "$rendered"; then
+    ok "the macOS template provenance names its fork commit"
+else
+    bad "the rendered notes do not name the macOS template's fork commit"
+fi
 render_faults=
 [ -f "$rendered" ] || render_faults="$render_faults missing output"
 if [ -f "$rendered" ]; then
@@ -677,7 +688,7 @@ for spec in \
     "engine provenance:stub engine:engine_provenance=stub engine" \
     "dn2cpp commit:$DN2_SHA:dn2cpp_commit=$DN2_SHA" \
     "Web emcc:stub emcc 6.0.5-git (abcdef):emcc=stub emcc 6.0.5-git (abcdef)" \
-    "macOS template:stubsha:upstream_template=stubsha"; do
+    "macOS template:$FORK_SHA:fork_commit=$FORK_SHA"; do
     label="${spec%%:*}"
     rest="${spec#*:}"
     value="${rest%%:*}"
@@ -687,6 +698,13 @@ for spec in \
     full_try
     refused "$label missing from an uploaded release body" "$FULL_RC" "$FULL_OUT" "$needle"
 done
+
+full_reset
+other_fork=dddddddddddddddddddddddddddddddddddddddd
+meta_set "$REL/macos.metadata" fork_commit "$other_fork"
+full_try
+refused "a macOS template pair from a different fork commit" "$FULL_RC" "$FULL_OUT" \
+    "the packaged macos was built from $other_fork" "the tag would name $FORK_SHA"
 
 full_reset
 meta_set "$REL/web.metadata" emsdk_version 9.9.9

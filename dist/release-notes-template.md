@@ -21,7 +21,7 @@
 
 ### 主な修正
 
-- **Web での読み込み**: 圧縮したエクスポートで、`godot.` から始まる名前の GDExtension をエンジン本体と取り違えて読み込めない問題を修正しました。エディタの Web プレビューで、小文字の16進数で URL エンコードされたファイル名を扱えない問題も修正しました。
+- **Web での読み込み**: 圧縮したエクスポートで、`godot.` から始まる名前の GDExtension をエンジン本体と取り違えて読み込めない問題を修正しました。エディタの Web プレビューとフォーク製ランタイムの glTF 読み込みで、小文字の16進数で URL エンコードされたファイル名を扱えない問題も修正しました。公式 Windows ゲームテンプレートのランタイムは変わりません。
 - **Godot の型付きコレクション**: リフレクションを Aggressive にすると、エンジン型を要素に持つ `Godot.Collections.Array<T>` や `Dictionary<TKey, TValue>` の作成時に例外が出る問題を修正しました。必要な `NativeName` だけを保持します。
 - **.NET の実行とリフレクション**: 配列を含むジェネリック型の変性判定、フレームワーク名のアセンブリにある値型の `Array.Initialize()`、構造体の `BaseType`、閉じた型を含むシグネチャの型同一性、実行時に決まるメンバー名での検索を修正しました。入れ子の `finally` を再実行したとき、以前の例外が誤って再送出される問題も修正しました。
 - **ツールチェーンの更新**: ソースのみのバンドルを既存のものに上書きした際、古い事前ビルド済みランタイムを誤って再利用しないようにしました。
@@ -42,6 +42,8 @@
 
 <!--lane:web-->Web ゲームのエクスポートには、Assets の `godot-<リリース名>-web-templates.zip` を展開し、内側の `godot_web_release.zip` と `godot_web_debug.zip` を Web プリセットの「カスタムテンプレート → リリース / デバッグ」にそれぞれ指定してください。
 
+<!--lane:macos-->macOS ゲームのエクスポートには、Assets の `godot-<リリース名>-macos-arm64-template.zip` を展開せずに、カスタムテンプレートのリリース／デバッグ両方に指定してください。
+
 ## Provenance
 
 | | |
@@ -49,4 +51,4 @@
 | エンジンの provenance | `@@ENGINE_PROVENANCE@@` |
 | dn2cpp のコミット | `@@DN2CPP_COMMIT@@` |
 <!--lane:web-->| Web テンプレートのビルドに使用 | emcc `@@EMCC@@`（Emscripten `@@EMSDK_VERSION@@`） |
-<!--lane:macos-->| macOS テンプレートの抽出元 | upstream `macos.zip`、sha256 `@@UPSTREAM_MACOS_SHA256@@` |
+<!--lane:macos-->| macOS テンプレートのビルド元 | Godot フォーク `@@MACOS_FORK_COMMIT@@`（arm64 リリース／デバッグ） |

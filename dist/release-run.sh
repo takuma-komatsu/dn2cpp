@@ -93,7 +93,7 @@ case "$HOST" in
         run "setup buildtools" ./gates/setup-buildtools.sh
         run "setup emsdk" ./gates/setup-emsdk.sh
         run "selfhost emit" ./gates/selfhost-emit.sh
-        run "setup godot fork" ./gates/setup-godot-fork.sh
+        run "setup godot fork" ./gates/setup-godot-fork.sh --macos-template-debug
         run "setup web fork" ./gates/setup-godot-fork-web.sh
         run "package web template" ./dist/package-web-template.sh --version "$VERSION" --out "$OUT"
         run "package macOS template" ./dist/package-macos-template.sh --version "$VERSION" --out "$OUT"

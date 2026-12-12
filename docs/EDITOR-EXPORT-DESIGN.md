@@ -916,8 +916,8 @@ exporter.
 - **macOS universal / cross-arch** presets are refused, and a macOS preset that
   selects `arm64` finds no template binary in upstream's archive — it carries
   only `godot_macos_<cfg>.universal`, and the exporter picks by exact name. The
-  release therefore ships upstream's own template thinned to arm64
-  (`dist/package-macos-template.sh`). Worse, `binary_format/architecture` is
+  release therefore ships a fork-built arm64 template pair
+  (`dist/package-macos-template.sh`). `binary_format/architecture` is
   `PROPERTY_USAGE_STORAGE` on macOS alone, so it is settable only by editing
   `export_presets.cfg`. lipo of two dn2cpp builds into a universal game remains
   future work.
@@ -1236,7 +1236,7 @@ a `*.metadata` file beside it:
 | the Windows editor (x86_64), zipped | `dist/package-editor-windows.sh` |
 | the Linux editor (x86_64), as a `tar.gz` | `dist/package-editor-linux.sh` |
 | the Web release/debug export templates, bundled | `dist/package-web-template.sh` |
-| the macOS arm64 export template, zipped | `dist/package-macos-template.sh` |
+| the macOS arm64 Release/Debug export templates in one ZIP | `dist/package-macos-template.sh` |
 
 `dist/release-github.sh` turns a finished asset directory into an annotated tag
 and a draft GitHub release, rendering `dist/release-notes-template.md` from that
@@ -1259,14 +1259,12 @@ in the public notes are checked against the body already on the draft; schema
 records such as an editor `--version` string or toolchain content hash remain in
 metadata without requiring a public-body witness.
 
-- **The macOS export template is upstream's binary, not a fork build.** Export
-  templates do not compile `editor/`, and with `WEB_ENABLED` undefined the
-  remaining fork engine sources reduce to the pinned base, so a macOS template
-  compiled from either is the same program — and the packaging script *checks*
-  that reduction, plus the template's own
-  `<base>.stable.mono.official.<commit>` self-report, rather than resting on it.
-  The gates keep baking their own, because a fork-baked template is what
-  `godot_fork_template_check`'s provenance stamp can speak for.
+- **The macOS pair uses the fork's engine.** A runtime fix outside `editor/`
+  and `platform/web/` also has to reach macOS games. Both arm64 modes carry the
+  existing engine build stamps; the packaged binaries must report a build
+  from the same engine sources. The release validator compares the pair's
+  metadata against the other lanes and the fork tag. The normal gate keeps
+  its Release-only ZIP; packaging smoke uses the distributed pair instead.
 - **The GodotSharp payload lives in `Contents/Resources/GodotSharp`, and
   `Contents/MacOS/GodotSharp` is a relative symlink to it.** `codesign` treats
   everything under `Contents/MacOS/` as nested code and refuses to seal a bundle

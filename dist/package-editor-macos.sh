@@ -334,11 +334,25 @@ if [ "$SMOKE" -eq 1 ]; then
     rm -rf "$SMOKE_ROOT"
     mkdir -p "$SMOKE_ROOT"
     cp -R "$FORK_ROOT/nuget" "$SMOKE_ROOT/nuget"
-    for f in pin.txt fork_head.txt clone.txt template.txt \
-             macos_template.zip macos_template.zip.provenance; do
+    for f in pin.txt fork_head.txt clone.txt template.txt; do
         [ -f "$FORK_ROOT/$f" ] || die "the fork root has no $f — run gates/setup-godot-fork.sh (and -web)"
         cp "$FORK_ROOT/$f" "$SMOKE_ROOT/$f"
     done
+    # Exercise the macOS release binary from the exact asset users download.
+    MACOS_ASSET="$OUT/godot-$VERSION-macos-arm64-template.zip"
+    MACOS_META="$OUT/macos.metadata"
+    [ -f "$MACOS_ASSET" ] && [ -f "$MACOS_META" ] \
+        || die "the macOS template ZIP or metadata is missing — cut it first:
+       dist/package-macos-template.sh --version $VERSION"
+    MACOS_SHA="$(shasum -a 256 "$MACOS_ASSET")"
+    [ "${MACOS_SHA%% *}" = "$(sed -n 's/^asset_sha256=//p' "$MACOS_META")" ] \
+        || die "$MACOS_ASSET does not match the SHA-256 in $MACOS_META"
+    [ "$ENGINE_PROVENANCE" = "$(sed -n 's/^engine_provenance=//p' "$MACOS_META")" ] \
+        && [ "$FORK_HEAD" = "$(sed -n 's/^fork_commit=//p' "$MACOS_META")" ] \
+        || die "$MACOS_META does not describe the current fork"
+    cp "$MACOS_ASSET" "$SMOKE_ROOT/macos_template.zip"
+    printf '%s\n' "$ENGINE_PROVENANCE" > "$SMOKE_ROOT/macos_template.zip.provenance"
+
     # Smoke the two inner templates from the public bundle, not fork-root
     # stand-ins. Metadata binds both entry names and hashes to the outer bytes.
     WEB_ASSET="$OUT/godot-$VERSION-web-templates.zip"
