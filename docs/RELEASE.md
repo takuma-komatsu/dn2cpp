@@ -312,12 +312,13 @@ and watch it succeed.
 
 ```bash
 mkdir -p artifacts/logs
-./gates/setup-godot-fork.sh 2>&1 | tee artifacts/logs/setup-godot-fork.log
+./gates/setup-godot-fork.sh --macos-template-debug 2>&1 | tee artifacts/logs/setup-godot-fork.log
 ```
 
-If the engine sources are identical to the base commit it reuses the pristine
-clone's prebuilt binaries. A difference in the engine C++ drops into a scons
-build — long; run it in the background.
+On the release host, `--macos-template-debug` also provisions the fork's
+arm64 Debug executable using the same engine cache as Release. Ordinary
+pre-merge still needs only the Release executable. A cold cache for changed
+engine C++ requires a SCons build.
 
 Note the `engine hash:` from the log. **If the hosts disagree on it, the
 `engine_provenance` check kills the release** — one release, one engine tree.
@@ -365,12 +366,13 @@ English if you parse it mechanically.**
   templates first. It also requires the bundled SDK's `emcc_version` to match
   `web.metadata`. On a mismatch, in order:
   `FORCE=1 ./gates/setup-godot-fork-web.sh` → `./dist/package-web-template.sh --version "$V"`.
-- **Re-bake the macOS template every version too.** Its input is the **official
-  upstream `macos.zip`** (the one the editor's "Manage Export Templates"
-  installs), whose sha does not move, but the output zip is non-deterministic
-  and gets a fresh sha each time. What blocks reuse is not the sha: it is the
-  version in the asset name and the `release_version` agreement check in
-  `macos.metadata`.
+- **Package the macOS pair every release.** The fork's engine-stamped arm64
+  Release and Debug executables go in one ZIP along with the fork's
+  `macos_template.app` resources. The packager checks both architectures, build
+  modes and signatures; the editor smoke uses the Release executable from
+  this exact ZIP. The upstream `macos.zip` is not a source for this asset.
+  To re-render an older release which shipped an upstream-derived macOS
+  archive, use that release's recorded dn2cpp commit and metadata.
 - `dist/package-editor-macos.sh` has `--smoke` on by default — it runs
   `gates/build-and-run-godot-editor-export.sh` and
   `gates/build-and-run-godot-editor-export-web.sh` against the assembled `.app`

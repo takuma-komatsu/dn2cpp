@@ -141,6 +141,11 @@ godot_fork_native_path() {
     fi
 }
 
+# Relative SCons output name, shared by fork setup and release packaging.
+godot_fork_template_executable() { # PLATFORM ARCH CONFIG
+    printf 'bin/godot.%s.template_%s.%s.mono%s\n' "$1" "$3" "$2" "$FORK_EXE"
+}
+
 # godot_fork_desktop_template ROOT [release|debug] — echo the DESKTOP export template artifact
 # gates/setup-godot-fork.sh assembles into ROOT for this host. macOS reads a zip
 # laid out like misc/dist/macos_template.app, while Linux takes the release
