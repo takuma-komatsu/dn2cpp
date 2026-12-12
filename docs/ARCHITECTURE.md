@@ -2486,6 +2486,8 @@ Generic parameter constraints use immutable cold recipes on method descriptors
 and type reflection rows. Within a generated translation unit, identical
 signature nodes and ordered vectors share storage within their use. Recipes carry
 no resolved generic context; each consumer still supplies its own arguments.
+Identical method-definition signature records share storage in the same
+translation unit. They do not identify their containing MethodDefs.
 Formal method parameters are interned by the typical MethodDef, and formal type
 parameters by the generic definition. `DeclaringMethod` returns that typical
 definition through the shared method-handle interner,

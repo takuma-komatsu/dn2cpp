@@ -183,7 +183,7 @@ internal sealed partial class CppEmitter
         }
 
         private enum ConstraintRecipeUse { TypeParameter, MethodParameter, Ancestry, MethodSignature, FieldType, EventHandler }
-        private enum ConstraintRecipeForm { Node, Children, Vector }
+        private enum ConstraintRecipeForm { Node, Children, Vector, MethodDefinition }
 
         private readonly Dictionary<(ConstraintRecipeUse, ConstraintRecipeForm, string), string> _primaryConstraintRecipes = new();
         private readonly Dictionary<(ConstraintRecipeUse, ConstraintRecipeForm, string), string> _chunkConstraintRecipes = new();
@@ -196,9 +196,11 @@ internal sealed partial class CppEmitter
             if (pool.TryGetValue(key, out var reference))
                 return reference;
 
-            bool array = form != ConstraintRecipeForm.Node;
-            string symbol = (array ? "constraint_vec_" : "constraint_sig_") + _constraintSequence++;
-            _sb.AppendLine($"static const Dn2CppBindingSignature {symbol}{(array ? "[]" : "")} = {initializer};");
+            bool array = form is ConstraintRecipeForm.Children or ConstraintRecipeForm.Vector;
+            bool method = form == ConstraintRecipeForm.MethodDefinition;
+            string symbol = (method ? "method_signature_" : array ? "constraint_vec_" : "constraint_sig_") + _constraintSequence++;
+            string type = method ? "Dn2CppMethodDefinitionSignature" : "Dn2CppBindingSignature";
+            _sb.AppendLine($"static const {type} {symbol}{(array ? "[]" : "")} = {initializer};");
             reference = array ? symbol : "&" + symbol;
             pool.Add(key, reference);
             return reference;
@@ -281,12 +283,15 @@ internal sealed partial class CppEmitter
             var definition = method.Module.Reader.GetMethodDefinition(method.Handle);
             if (definition.GetGenericParameters().Count == 0)
                 return "nullptr";
-            var signature = definition.DecodeSignature(new ConstraintProvider(_c), null);
+            return RenderMethodDefinitionSignature(definition.DecodeSignature(new ConstraintProvider(_c), null));
+        }
+
+        private string RenderMethodDefinitionSignature(MethodSignature<ConstraintSignature> signature)
+        {
             string returnType = RenderConstraintSignature(signature.ReturnType, ConstraintRecipeUse.MethodSignature);
             string parameters = RenderConstraintVector(signature.ParameterTypes.ToArray(), ConstraintRecipeUse.MethodSignature);
-            string symbol = "method_signature_" + _constraintSequence++;
-            _sb.AppendLine($"static const Dn2CppMethodDefinitionSignature {symbol} = {{ {returnType}, {parameters}, {signature.ParameterTypes.Length} }};");
-            return "&" + symbol;
+            return InternConstraintRecipe(ConstraintRecipeUse.MethodSignature, ConstraintRecipeForm.MethodDefinition,
+                $"{{ {returnType}, {parameters}, {signature.ParameterTypes.Length} }}");
         }
 
         private void EmitConstraintMetadata()
