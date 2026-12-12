@@ -62,6 +62,9 @@ internal static class ILDietPreprocessor
         foreach (var members in policy.ConditionalMembers)
             text.Append("  <conditionalMembers assembly=\"").Append(Escape(members.Assembly))
                 .Append("\" baseType=\"").Append(Escape(members.BaseType)).Append("\" />\n");
+        foreach (var method in policy.ConditionalNestedMethods)
+            text.Append("  <conditionalNestedMethod type=\"").Append(Escape(method.NestedType))
+                .Append("\" method=\"").Append(Escape(method.Method)).Append("\" />\n");
         foreach (var type in policy.SuppressedSeedTypes)
             PolicyElement(text, "suppressDefaultSeeds", type.Assembly, type.Type);
         foreach (var attribute in policy.RegistrationAttributes)
