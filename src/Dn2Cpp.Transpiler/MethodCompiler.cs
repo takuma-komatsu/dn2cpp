@@ -918,6 +918,9 @@ internal sealed partial class MethodCompiler : IEvalStack
                         or CallableBinding.SealedRuntimeTypeIdentity), virtFtn));
             }
 
+        if (TryEmitStaticDelegateRegistry(bodyBlock, insns))
+            return FinishBody();
+
         int insnBodyEnd = _body.Length;
         foreach (var insn in insns)
         {
@@ -2767,6 +2770,11 @@ internal sealed partial class MethodCompiler : IEvalStack
                 break;
             case ILOpCode.Ldstr:
             {
+                if (_emitDelegateRegistryRow)
+                {
+                    Push(StackKind.Ref, "Dn2CppString*", LiteralPool.StringTableSymbol + "[registryKeys[registryRow]]");
+                    break;
+                }
                 string value = _reader.GetUserString(SRME.UserStringHandle(insn.Token));
                 Push(StackKind.Ref, "Dn2CppString*", _literals.GetOrAdd(value));
                 // Carry the literal value so an intrinsic taking a compile-time string
@@ -4083,112 +4091,8 @@ internal sealed partial class MethodCompiler : IEvalStack
 
             case ILOpCode.Ldftn:
             {
-                // A generic-instantiated method (MethodSpecification) or a method on a
-                // generic / cross-module type (MemberReference) is resolved the same way
-                // a call site resolves its target, then fed through the same delegate-
-                // adapter path below — so `ldftn` of a closed predicate-combiner or
-                // comparison helper is supported, not just a plain MethodDefinition.
-                TaintCanonicalVectorOperation(SRME.EntityHandle(insn.Token));
-                TaintCanonicalFixedVectorValueOperation(SRME.EntityHandle(insn.Token));
-                var m = ResolveLdftnTarget(insn, _constrained);
-                _constrained = null;
-                _constrainedHandle = default;
-                // --trim-godot-classes, the emit-side ROUTE: a deferred registry
-                // lambda's body is never emitted, so its symbol must never be named
-                // — its address is the nearest released ancestor's lambda instead
-                // (Compilation.TrimLdftnRedirect; table frozen before emission).
-                if (_c.TrimLdftnRedirect(m) is { } trimRedirect)
-                    m = trimRedirect;
-                if (CoreIntrinsics.MdTypeAttributeFlags.Matches(m))
-                    throw new NotSupportedException(
-                        $"{_method.DeclaringClass.FullName}.{_method.Name}: taking a nonvirtual address of abstract System.Type::GetAttributeFlagsImpl() is not supported");
-                if (Compilation.RuntimeNumericProviderConsumer(m))
-                    _c.ReachFormatProviderGetFormat();
-                NoteFtnTarget(m, virtFtn: false);
-                bool ftnBounded = BindsBoundedStub(m, virtualBinding: false);
-                string expr;
-                if (ftnBounded)
-                {
-                    // A bounded method's body is cut at reachability, so its symbol
-                    // never exists — taking its address (a C# function pointer planted
-                    // in a backend's native callback table) gets a stub with the shape
-                    // its consumer will call through instead (FtnStubShape).
-                    // Mirrors the call-site neutralization: default result, args ignored.
-                    // Including its report: the second mouth of the bound, so a
-                    // bounded import reached ONLY as a delegate method group is named too.
-                    expr = BoundedFtnStub(m, insn.Offset, receiverSlot: false);
-                }
-                else if (_c.IsDynamicCodegenMember(m.DeclaringClass, m.Name))
-                {
-                    // The dynamic-code-generation surface: same shape-preserving
-                    // stub as a bounded method, but invoking it throws the
-                    // catchable PlatformNotSupportedException (mirroring the
-                    // call-site lowering). The [[noreturn]] throw satisfies the
-                    // non-void return path.
-                    expr = DynamicCodegenFtnStub(m, insn.Offset, receiverSlot: false);
-                }
-                else if (_c.IsAbsentNetworkPalMember(m.DeclaringClass, m.Name))
-                {
-                    // The absent socket / name-resolution PAL: the same shape-preserving
-                    // stub, throwing the same sentence the call site does.
-                    expr = AbsentNetworkPalFtnStub(m, insn.Offset, receiverSlot: false);
-                }
-                else if (IsDelegateInvoke(m))
-                {
-                    expr = DelegateInvokeAddress(m);
-                }
-                else if (ObjectDispatchHelper(m, virtualBinding: false) is { } objectHelper)
-                {
-                    expr = $"(void*)&{objectHelper}";
-                }
-                else if (m.IsStatic && _ftnDelegateUse.TryGetValue(insn.Offset, out var dgClass))
-                {
-                    // Delegates invoke with a target slot; static targets get an
-                    // adapter that either ignores it (open) or takes the static's
-                    // bound first argument out of it (closed). The adapter wraps the
-                    // symbol that carries the body (the canonical shared impl when one
-                    // is assigned). A method whose real body reachability never
-                    // transpiles has none to wrap — NoteFtnTargetBody makes the
-                    // emitter synthesize one so the adapter's callee exists.
-                    var impl = m.Emittable;
-                    NoteFtnTargetBody(impl);
-                    var adapter = new DelegateAdapter(impl, IsClosedStaticDelegate(dgClass, impl),
-                        NeedsNfiErasedAdapter(impl));
-                    if (!_c.DelegateAdapters.Contains(adapter))
-                        _c.DelegateAdapters.Add(adapter);
-                    // The adapter names impl's symbol in its own one-line body, so
-                    // impl needs a body just as a direct call to it would.
-                    _c.NoteNamedBodySymbol(_method, impl);
-                    expr = $"(void*)&{adapter.CppName}";
-                }
-                else if (!m.IsStatic && _ftnDelegateUse.ContainsKey(insn.Offset)
-                         && (m.DeclaringClass.IsValueType || NeedsNfiErasedAdapter(m.Emittable)))
-                {
-                    // An INSTANCE target normally goes into f_method as its own
-                    // symbol — the invoker's cast passes the receiver through the
-                    // target slot and every other position renders alike. A
-                    // headerless intrinsic position needs the NFI-erasing adapter;
-                    // a boxed value receiver needs it to reach the payload too, and
-                    // its initializer guard.
-                    NoteFtnTargetBody(m.Emittable);
-                    var adapter = new DelegateAdapter(m.Emittable, false, NfiErased: true,
-                        AdapterEnteredTrigger(m));
-                    if (!_c.DelegateAdapters.Contains(adapter))
-                        _c.DelegateAdapters.Add(adapter);
-                    _c.NoteNamedBodySymbol(_method, m.Emittable);
-                    expr = $"(void*)&{adapter.CppName}";
-                }
-                else
-                {
-                    // Instance method, or a C# function pointer (delegate*<...> via
-                    // &Method): the raw method address. A function pointer is invoked
-                    // by calli with no target slot, so it must point at the method
-                    // itself, not the delegate adapter. Same synthesized-body rule.
-                    NoteFtnTargetBody(m.Emittable);
-                    _c.NoteNamedBodySymbol(_method, m.Emittable);
-                    expr = $"(void*)&{m.Emittable.CppName}";
-                }
-                Push(StackKind.Ptr, "void*", expr);
+                string address = LowerLdftn(insn, out var m);
+                Push(StackKind.Ptr, "void*", _emitDelegateRegistryRow ? RegistryTarget + ".address" : address);
                 _stack[^1] = _stack[^1] with { DelegateMethod = m,
                     DelegateTag = (insn.Offset + 1).ToString(),
                     DelegateAddressReady = _ftnDelegateUse.ContainsKey(insn.Offset) };
@@ -4550,6 +4454,119 @@ internal sealed partial class MethodCompiler : IEvalStack
                 throw new NotSupportedException(
                     $"{_method.DeclaringClass.FullName}.{_method.Name}: opcode {op} is not supported yet");
         }
+    }
+
+
+    // ILDiet has already rewritten the reference; apply the final backend route
+    // here so both an address load and a registry table name the same method.
+    private MethodInfo EffectiveLdftnTarget(Instruction insn, TypeDesc? constraint)
+    {
+        var target = ResolveLdftnTarget(insn, constraint);
+        return _c.TrimLdftnRedirect(target) ?? target;
+    }
+
+    private string LowerLdftn(Instruction insn, out MethodInfo m)
+    {
+    // A generic-instantiated method (MethodSpecification) or a method on a
+    // generic / cross-module type (MemberReference) is resolved the same way
+    // a call site resolves its target, then fed through the same delegate-
+    // adapter path below — so `ldftn` of a closed predicate-combiner or
+    // comparison helper is supported, not just a plain MethodDefinition.
+    TaintCanonicalVectorOperation(SRME.EntityHandle(insn.Token));
+    TaintCanonicalFixedVectorValueOperation(SRME.EntityHandle(insn.Token));
+    m = EffectiveLdftnTarget(insn, _constrained);
+    _constrained = null;
+    _constrainedHandle = default;
+    if (CoreIntrinsics.MdTypeAttributeFlags.Matches(m))
+        throw new NotSupportedException(
+            $"{_method.DeclaringClass.FullName}.{_method.Name}: taking a nonvirtual address of abstract System.Type::GetAttributeFlagsImpl() is not supported");
+    if (Compilation.RuntimeNumericProviderConsumer(m))
+        _c.ReachFormatProviderGetFormat();
+    NoteFtnTarget(m, virtFtn: false);
+    bool ftnBounded = BindsBoundedStub(m, virtualBinding: false);
+    string expr;
+    if (ftnBounded)
+    {
+        // A bounded method's body is cut at reachability, so its symbol
+        // never exists — taking its address (a C# function pointer planted
+        // in a backend's native callback table) gets a stub with the shape
+        // its consumer will call through instead (FtnStubShape).
+        // Mirrors the call-site neutralization: default result, args ignored.
+        // Including its report: the second mouth of the bound, so a
+        // bounded import reached ONLY as a delegate method group is named too.
+        expr = BoundedFtnStub(m, insn.Offset, receiverSlot: false);
+    }
+    else if (_c.IsDynamicCodegenMember(m.DeclaringClass, m.Name))
+    {
+        // The dynamic-code-generation surface: same shape-preserving
+        // stub as a bounded method, but invoking it throws the
+        // catchable PlatformNotSupportedException (mirroring the
+        // call-site lowering). The [[noreturn]] throw satisfies the
+        // non-void return path.
+        expr = DynamicCodegenFtnStub(m, insn.Offset, receiverSlot: false);
+    }
+    else if (_c.IsAbsentNetworkPalMember(m.DeclaringClass, m.Name))
+    {
+        // The absent socket / name-resolution PAL: the same shape-preserving
+        // stub, throwing the same sentence the call site does.
+        expr = AbsentNetworkPalFtnStub(m, insn.Offset, receiverSlot: false);
+    }
+    else if (IsDelegateInvoke(m))
+    {
+        expr = DelegateInvokeAddress(m);
+    }
+    else if (ObjectDispatchHelper(m, virtualBinding: false) is { } objectHelper)
+    {
+        expr = $"(void*)&{objectHelper}";
+    }
+    else if (m.IsStatic && _ftnDelegateUse.TryGetValue(insn.Offset, out var dgClass))
+    {
+        // Delegates invoke with a target slot; static targets get an
+        // adapter that either ignores it (open) or takes the static's
+        // bound first argument out of it (closed). The adapter wraps the
+        // symbol that carries the body (the canonical shared impl when one
+        // is assigned). A method whose real body reachability never
+        // transpiles has none to wrap — NoteFtnTargetBody makes the
+        // emitter synthesize one so the adapter's callee exists.
+        var impl = m.Emittable;
+        NoteFtnTargetBody(impl);
+        var adapter = new DelegateAdapter(impl, IsClosedStaticDelegate(dgClass, impl),
+            NeedsNfiErasedAdapter(impl));
+        if (!_c.DelegateAdapters.Contains(adapter))
+            _c.DelegateAdapters.Add(adapter);
+        // The adapter names impl's symbol in its own one-line body, so
+        // impl needs a body just as a direct call to it would.
+        _c.NoteNamedBodySymbol(_method, impl);
+        expr = $"(void*)&{adapter.CppName}";
+    }
+    else if (!m.IsStatic && _ftnDelegateUse.ContainsKey(insn.Offset)
+             && (m.DeclaringClass.IsValueType || NeedsNfiErasedAdapter(m.Emittable)))
+    {
+        // An INSTANCE target normally goes into f_method as its own
+        // symbol — the invoker's cast passes the receiver through the
+        // target slot and every other position renders alike. A
+        // headerless intrinsic position needs the NFI-erasing adapter;
+        // a boxed value receiver needs it to reach the payload too, and
+        // its initializer guard.
+        NoteFtnTargetBody(m.Emittable);
+        var adapter = new DelegateAdapter(m.Emittable, false, NfiErased: true,
+            AdapterEnteredTrigger(m));
+        if (!_c.DelegateAdapters.Contains(adapter))
+            _c.DelegateAdapters.Add(adapter);
+        _c.NoteNamedBodySymbol(_method, m.Emittable);
+        expr = $"(void*)&{adapter.CppName}";
+    }
+    else
+    {
+        // Instance method, or a C# function pointer (delegate*<...> via
+        // &Method): the raw method address. A function pointer is invoked
+        // by calli with no target slot, so it must point at the method
+        // itself, not the delegate adapter. Same synthesized-body rule.
+        NoteFtnTargetBody(m.Emittable);
+        _c.NoteNamedBodySymbol(_method, m.Emittable);
+        expr = $"(void*)&{m.Emittable.CppName}";
+    }
+        return expr;
     }
 
     /// <summary>Translates an instruction that may reach the collector, then keeps

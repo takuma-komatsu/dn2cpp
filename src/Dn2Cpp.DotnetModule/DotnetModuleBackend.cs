@@ -68,6 +68,10 @@ internal sealed class DotnetModuleBackend : IEmitBackend
         GodotProjectScripts.Configure(policy, metadata, options);
     }
 
+    public bool CompactStaticDelegateRegistry(MethodInfo method) =>
+        method is { Name: ".cctor", IsStatic: true, Module.AssemblyName: "GodotSharp",
+            DeclaringClass.FullName: "Godot.Constructors" };
+
     public string RuntimeHeader => "dn2cpp_dotnetmodule.h";
 
     public ICallIntrinsics? CallIntrinsics { get; } = new DotnetModuleCallIntrinsics();

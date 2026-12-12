@@ -166,6 +166,10 @@ internal interface IEmitBackend
     /// Default: null (disabled; ConsoleBackend and GodotBackend are unaffected — the
     /// shim lane has no registry cctor and no equivalent problem).</summary>
     GodotClassTrimSpec? GodotClassTrim(Compilation c) => null;
+
+    /// <summary>Nominates a generated registry for straight-line delegate-row
+    /// compaction after reachability. Other initializers keep ordinary lowering.</summary>
+    bool CompactStaticDelegateRegistry(MethodInfo method) => false;
 }
 
 /// <summary>The <see cref="IEmitBackend.GodotClassTrim"/> nomination: the registry
