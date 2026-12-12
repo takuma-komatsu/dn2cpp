@@ -1618,19 +1618,29 @@ else
         printf '@echo off\r\nexit /b 1\r\n' > "$NOPOSIX_DIR/stub-emsdk/$stub.bat"
     done
 
-    # This section stops in the export plugin before a Web template is opened,
-    # but Godot's preset validation still requires a path. Reuse the verified
-    # official executable as an existence witness; the Windows preset itself
-    # remains empty and continues to exercise normal template selection.
+    # The Web exporter scans the template ZIP before calling the .NET export
+    # hook. One HTML member is sufficient to reach the refusal without building
+    # or installing a Web engine template for this desktop gate.
+    NOPOSIX_TEMPLATE="$(godot_fork_native_path "$NOPOSIX_DIR/web-template.zip")"
+    gate_python - "$NOPOSIX_TEMPLATE" <<'PYTHON'
+from sys import argv
+from zipfile import ZipFile
+
+with ZipFile(argv[1], "w") as archive:
+    archive.writestr("godot.html", "<!doctype html>\n")
+PYTHON
     presets_tmp="$(gate_tmpfile)"
-    awk -v tmpl="$DESKTOP_TEMPLATE_NATIVE" '
+    awk -v tmpl="$NOPOSIX_TEMPLATE" '
         /^name="/ { preset = $0 }
         preset == "name=\"dn2cpp-web\"" && /^custom_template\/release=/ {
             print "custom_template/release=\"" tmpl "\""
+            patched++
             next
         }
         { print }
-    ' "$PROJ/export_presets.cfg" > "$presets_tmp"
+        END { exit patched != 1 }
+    ' "$PROJ/export_presets.cfg" > "$presets_tmp" \
+        || { echo "FAIL: could not set the Web refusal fixture's template" >&2; exit 1; }
     mv "$presets_tmp" "$PROJ/export_presets.cfg"
 
     # Hidden rather than deleted, and restored through a trap: the staged
