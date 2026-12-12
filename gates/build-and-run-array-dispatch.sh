@@ -100,7 +100,7 @@ array argument value/rank mismatch: False/False'
     # `dotnet exec` (and the executable's directory for a native build), so copying the
     # CLI out and deleting the shim defeats the auto-reference exactly as a bad bundle
     # would. The host resolves assemblies lazily, so the stale deps.json entry is inert.
-    shimless=$(mktemp -d)
+    shimless=$(gate_tmpdir shimless) || return 1
     cp -R "src/Dn2Cpp.Cli/bin/$CONFIG/$TFM/." "$shimless/"
     rm -f "$shimless/Dn2Cpp.Runtime.dll"
 

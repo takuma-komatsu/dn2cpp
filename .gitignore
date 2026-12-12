@@ -1,3 +1,6 @@
+# Worktree-local scratch (not a cache)
+/tmp/
+
 # Build outputs
 artifacts/
 bin/

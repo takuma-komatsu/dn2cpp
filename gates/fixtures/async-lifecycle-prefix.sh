@@ -3,10 +3,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source gates/_python.sh
+source gates/_scratch.sh
 export DN2CPP_PYTHON="${1:-${DN2CPP_PYTHON:-}}"
 gate_output() { gate_python gates/gate-output.py "$@"; }
 eval "$(sed -n '/^async_lifecycle_prefix() {/,/^}/p' gates/build-and-run-async-combinators.sh)"
-fixture=$(mktemp -d "${TMPDIR:-/tmp}/dn2cpp_async_prefix.XXXXXX")
+fixture=$(gate_tmpdir async_prefix)
 trap 'rm -rf "$fixture"' EXIT
 
 must_fail() {

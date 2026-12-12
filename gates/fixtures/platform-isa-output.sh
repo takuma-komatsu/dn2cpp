@@ -4,10 +4,11 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 _DN2CPP_GATE_ROOT=$PWD
 source gates/_python.sh
+source gates/_scratch.sh
 export DN2CPP_PYTHON="${1:-${DN2CPP_PYTHON:-}}"
 gate_output() { gate_python gates/gate-output.py "$@"; }
 source gates/_platform_isa.sh
-fixture=$(mktemp -d)
+fixture=$(gate_tmpdir)
 trap 'rm -rf "$fixture"' EXIT
 gate_python - "$fixture" <<'PY'
 from pathlib import Path

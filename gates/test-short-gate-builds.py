@@ -15,7 +15,9 @@ GATES = Path(__file__).resolve().parent
 BASH = os.environ.get("DN2CPP_TEST_BASH", "bash")
 ENV = {key: value for key, value in os.environ.items()
        if not key.startswith(("DN2CPP_", "GIT_")) and key not in ("HIGHWAY", "SCALAR", "IOS_SIM", "IOS_DEV")}
-root = Path(tempfile.mkdtemp(prefix="dn2cpp-short-gates-"))
+logs = GATES.parent / "artifacts" / "logs"
+logs.mkdir(parents=True, exist_ok=True)
+root = Path(tempfile.mkdtemp(prefix="dn2cpp-short-gates-", dir=logs))
 checks = 0
 results = []
 

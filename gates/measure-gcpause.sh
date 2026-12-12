@@ -29,7 +29,7 @@ echo "== 3/3 Measuring stop-the-world pauses (baseline vs incremental) =="
 run_one() {
     local label="$1"; shift
     local errfile timefile
-    errfile="$(mktemp)"; timefile="$(mktemp)"
+    errfile="$(gate_tmpfile)"; timefile="$(gate_tmpfile)"
     local TIMEFORMAT='%R'
     { time env "$@" "./$OUT/GcPauseBench" >/dev/null 2>"$errfile"; } 2>"$timefile"
     echo

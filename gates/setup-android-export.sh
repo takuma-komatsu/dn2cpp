@@ -175,7 +175,7 @@ else
                                  echo "       once so it writes its settings, then re-run this." >&2; exit 1; }
     cp "$settings_file" "$settings_file.dn2cpp-bak"
     if grep -q '^export/android/java_sdk_path[[:space:]]*=' "$settings_file"; then
-        tmp="$(mktemp)"
+        tmp="$(gate_tmpfile)"
         sed "s|^export/android/java_sdk_path[[:space:]]*=.*|export/android/java_sdk_path = \"$jdk_native\"|" \
             "$settings_file" > "$tmp"
         mv "$tmp" "$settings_file"

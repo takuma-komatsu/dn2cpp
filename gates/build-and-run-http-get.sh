@@ -266,7 +266,7 @@ echo "== 9/16 Live GET: native libcurl vs real .NET SocketsHttpHandler, byte for
 # actual SocketsHttpHandler; the native binary runs the intercepted libcurl transport. The two
 # outputs must be identical. HTTP-only on purpose — the scheme is the one variable this
 # section does not change; https:// over this same transport is sections 13-15.
-webroot="$(mktemp -d)"
+webroot="$(gate_evidence_dir http-web)"
 printf 'Hello from dn2cpp HttpClient!\nsecond line\n' > "$webroot/hello.txt"
 # Ephemeral port: bind :0, read the kernel's pick, release, hand it to http.server. A fixed
 # port would flake when two gates (or a stray process) collide.
@@ -372,7 +372,7 @@ echo "== 12/16 Beyond GET: POST/PUT/DELETE, headers, multi-status — native vs 
 # client never prints the base URL, and the one header carrying the ephemeral port
 # (Host) is masked — masked, not dropped, so a transport that stops sending Host
 # still fails the diff.
-echodir="$(mktemp -d)"
+echodir="$(gate_evidence_dir http-echo)"
 cat > "$echodir/echo_server.py" <<'PYEOF'
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -581,7 +581,7 @@ echo "== 14/16 Live HTTPS with the server's CA trusted: a real handshake, and th
 command -v openssl >/dev/null 2>&1 || {
     echo "FAIL: openssl not on PATH — sections 14-15 mint the TLS server's throwaway certificate with it" >&2
     exit 1; }
-tlsdir="$(mktemp -d)"
+tlsdir="$(gate_evidence_dir http-tls)"
 tlspid=""
 # Certificate generation can fail before the TLS server starts. Keep its
 # diagnostics and stop the two HTTP servers on that path as well.
@@ -635,7 +635,7 @@ for cert in "$tlsdir/ca.pem" "$tlsdir/srv.pem"; do
 done
 cat "$tlsdir/srv.pem" "$tlsdir/srv.key" > "$tlsdir/srv-chain.pem"
 # The CA as its two NATIVE readers need it. MSYS rewrites a path that is a whole
-# argument and nothing else, so mktemp's /tmp/... reaches a `python -c` string and
+# argument and nothing else, so a /c/... path reaches a `python -c` string and
 # an environment variable unconverted — and both are read by a native program.
 tlsca="$(native_path "$tlsdir/ca.pem")"
 

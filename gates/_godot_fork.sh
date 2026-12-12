@@ -540,7 +540,7 @@ godot_fork_web_template_pair_fresh() {
             "$debug_stamp" "$emcc" "$engine"; then
         return 1
     fi
-    tmp="$(mktemp -d)"
+    tmp="$(gate_tmpdir godot)" || return 1
     unzip -qp "$release_zip" godot.wasm > "$tmp/release.wasm"
     unzip -qp "$release_zip" godot.side.wasm > "$tmp/release.side.wasm"
     unzip -qp "$debug_zip" godot.wasm > "$tmp/debug.wasm"
@@ -572,7 +572,7 @@ godot_fork_web_template_pair_fresh() {
 godot_fork_web_template_structural_fresh() {
     local zip="$1" tmp
     FORK_WEB_TEMPLATE_STRUCTURAL_WHY=""
-    tmp="$(mktemp -d)"
+    tmp="$(gate_tmpdir godot)" || return 1
     if ! unzip -q "$zip" -d "$tmp"; then
         FORK_WEB_TEMPLATE_STRUCTURAL_WHY="$zip is not a readable template zip"
         rm -rf "$tmp"
@@ -655,7 +655,7 @@ JS
 # must then match TEMPLATE except for a memory minimum of PAGES.
 godot_fork_web_export_template_assert() {
     local template="$1" other="$2" out_dir="$3" label="$4" memory_pages="${5:-}" tmp base
-    tmp="$(mktemp -d)"
+    tmp="$(gate_tmpdir godot)" || return 1
     base="$(basename "$(first_line "$(find "$out_dir" -maxdepth 1 -name '*.html' -type f -print)")" .html)"
     if [ -z "$base" ] || [ ! -f "$out_dir/$base.wasm" ] || [ ! -f "$out_dir/$base.side.wasm" ]; then
         echo "FAIL: $label export carries no matching main/side wasm pair in $out_dir" >&2
@@ -738,7 +738,7 @@ godot_fork_ios_ready() {
         FORK_IOS_READY_WHY="$zip has no debug simulator slice — re-run gates/setup-godot-fork-ios.sh"
         return 1
     fi
-    tmp="$(mktemp -d)"
+    tmp="$(gate_tmpdir godot)" || return 1
     if ! unzip -q "$zip" "$entry" -d "$tmp" 2>/dev/null; then
         FORK_IOS_READY_WHY="$zip's debug simulator slice is unreadable — re-run gates/setup-godot-fork-ios.sh"
         rm -rf "$tmp"

@@ -5,6 +5,7 @@ cd "$(dirname "$0")/../.."
 _DN2CPP_GATE_ROOT="$PWD"
 script="$PWD/gates/fixtures/capture-setup-failure.sh"
 source gates/_python.sh
+source gates/_scratch.sh
 export DN2CPP_PYTHON="${1:-${DN2CPP_PYTHON:-}}"
 eval "$(sed -n '/^gate_capture() {/,/^}/p; /^gate_output() {/,/^}/p' gates/_common.sh)"
 
@@ -32,7 +33,7 @@ if [ "${2:-}" = --case ]; then
     exit $?
 fi
 
-fixture=$(mktemp -d)
+fixture=$(gate_tmpdir)
 trap 'rm -rf "$fixture"' EXIT
 for kind in limits trim; do
     for failure in none native oracle; do

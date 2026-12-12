@@ -157,7 +157,7 @@ fmt_mb() { [ -n "${1:-}" ] && echo $(( $1 / 1048576 )) || echo '?'; }
 run_row() {
     local name="$1" log="$2"; shift 2
     local timefile rc=0 rss wall peak heapmb phase counters status
-    timefile="$(mktemp)"
+    timefile="$(gate_tmpfile)"
     local TIMEFORMAT='%R'
     echo
     echo "-- $name"

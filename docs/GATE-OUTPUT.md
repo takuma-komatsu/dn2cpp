@@ -168,7 +168,7 @@ stdout, stderr and status, the command and its label. The second result must
 satisfy the ordinary output and status checks. Repeated status `4` becomes
 runner status `125`, so matching failures cannot pass a parity check; the raw
 second status remains `4` in the evidence. Retry evidence is kept beside
-captured output, or under the current output directory or temporary directory
+captured output, or under the current output directory or `artifacts/logs/`
 for direct calls. Shared run-log cleanup retains retry evidence on success,
 including captures nested under architecture subdirectories. Direct calls save
 retry diagnostics in `retry4.*/retry.log`, preserving the program's stdout and

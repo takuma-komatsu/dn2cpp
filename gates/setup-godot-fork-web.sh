@@ -179,7 +179,7 @@ else
     STAMP_DEBUG="$FORK_ROOT/web_emcc_debug.txt"
     WANT=stock
 fi
-PUBLISH_DIR="$(mktemp -d)"
+PUBLISH_DIR="$(gate_tmpdir)"
 trap 'rm -rf "$PUBLISH_DIR"' EXIT
 
 # The custom `linkflags` reach BOTH links -- the MAIN_MODULE=1 runtime and the
@@ -366,7 +366,7 @@ if [ "$flavor_now" != "$WANT" ]; then
     exit 1
 fi
 if [ "$CRI" = 1 ]; then
-    tmp="$(mktemp -d)"
+    tmp="$(gate_tmpdir)"
     unzip -q "$BUILT" -d "$tmp"
     # The CRI JS surface lives in the glue (see header), one probe per .jslib.
     for sym in "${CRI_PROBE_SYMS[@]}"; do
@@ -441,7 +441,7 @@ if cmp -s "$PUBLISH_DIR/$(basename "$OUT_RELEASE")" "$PUBLISH_DIR/$(basename "$O
     echo "error: the $WANT Release and Debug Web templates are byte-identical" >&2
     exit 1
 fi
-PAIR_COMPARE_DIR="$(mktemp -d)"
+PAIR_COMPARE_DIR="$(gate_tmpdir)"
 unzip -qp "$PUBLISH_DIR/$(basename "$OUT_RELEASE")" godot.wasm > "$PAIR_COMPARE_DIR/release.wasm"
 unzip -qp "$PUBLISH_DIR/$(basename "$OUT_RELEASE")" godot.side.wasm > "$PAIR_COMPARE_DIR/release.side.wasm"
 unzip -qp "$PUBLISH_DIR/$(basename "$OUT_DEBUG")" godot.wasm > "$PAIR_COMPARE_DIR/debug.wasm"

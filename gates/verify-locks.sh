@@ -21,7 +21,7 @@
 # locks the suite is using. So it lives beside gates/measure-*.sh, outside the
 # build-and-run-*.sh glob the runner globs, and is named in AGENTS.md with the
 # other manual aids. Every case below runs against a PRIVATE lock root under
-# $TMPDIR (DN2CPP_SUITE_MACHINE_LOCK_DIR is overridden before _common.sh is
+# tmp/ (DN2CPP_SUITE_MACHINE_LOCK_DIR is overridden before _common.sh is
 # sourced); nothing here touches /tmp/dn2cpp-suite-machine-lock.d, so it is safe
 # to run while a suite is running. Every process it kills is one it forked
 # itself, by recorded pid — never by name, never by pattern.
@@ -32,7 +32,8 @@
 # that never reaches this code. Each interesting case below had been verified by
 # hand once and then thrown away.
 
-DN2CPP_VERIFY_LOCKS_TMP=$(mktemp -d "${TMPDIR:-/tmp}/dn2cpp-verify-locks.XXXXXX")
+source "$(dirname "$0")/_scratch.sh" || exit 1
+DN2CPP_VERIFY_LOCKS_TMP=$(gate_tmpdir locks) || exit 1
 export DN2CPP_SUITE_MACHINE_LOCK_DIR="$DN2CPP_VERIFY_LOCKS_TMP/machine.d"
 
 source "$(dirname "$0")/_common.sh"

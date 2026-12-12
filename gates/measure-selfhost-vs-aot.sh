@@ -124,7 +124,7 @@ time_runs() {
     local TIMEFORMAT='%R'
     for ((i = 1; i <= n; i++)); do
         rm -rf "$outdir"; mkdir -p "$outdir"
-        tf="$(mktemp)"
+        tf="$(gate_tmpfile)"
         # CMD's stderr leaves through fd 3, so $tf holds only `time`'s report.
         { time "$@" >/dev/null 2>&3; } 3>&2 2>"$tf"
         t="$(cat "$tf")"; rm -f "$tf"

@@ -311,7 +311,8 @@ and watch it succeed.
 ### A-3. The fork cache and the toolchain bundle
 
 ```bash
-./gates/setup-godot-fork.sh 2>&1 | tee /tmp/setup-godot-fork.log
+mkdir -p artifacts/logs
+./gates/setup-godot-fork.sh 2>&1 | tee artifacts/logs/setup-godot-fork.log
 ```
 
 If the engine sources are identical to the base commit it reuses the pristine
@@ -327,7 +328,7 @@ English if you parse it mechanically.**
 ### A-4. Bake the Web template pair
 
 ```bash
-./gates/setup-godot-fork-web.sh 2>&1 | tee /tmp/setup-godot-fork-web.log
+./gates/setup-godot-fork-web.sh 2>&1 | tee artifacts/logs/setup-godot-fork-web.log
 ```
 
 - With an unchanged engine hash this is effectively a no-op. If the fork's
@@ -349,7 +350,7 @@ English if you parse it mechanically.**
 ./dist/package-web-template.sh   --version "$V"
 ./dist/package-macos-template.sh --version "$V"
 ./dist/package-editor-macos.sh   --version "$V" --dn2cpp-commit "$(git rev-parse HEAD)" \
-    2>&1 | tee /tmp/pkg-editor-macos.log
+    2>&1 | tee artifacts/logs/pkg-editor-macos.log
 ```
 
 - **`--dn2cpp-commit` is this host naming the commit every editor is cut from.**
@@ -418,7 +419,7 @@ line that fails is the cause.
 ### A-7. Create the draft
 
 ```bash
-./dist/release-github.sh --version "$V" --prev-version "$PREV" 2>&1 | tee /tmp/release-macos.log
+./dist/release-github.sh --version "$V" --prev-version "$PREV" 2>&1 | tee artifacts/logs/release-macos.log
 ```
 
 - **Do not pass `--publish`.** Hand it to Windows as a draft — a draft is the
@@ -546,10 +547,11 @@ build.
 ./gates/setup-buildtools.sh
 ./gates/setup-emsdk.sh
 ./gates/selfhost-emit.sh
-./gates/setup-godot-fork.sh 2>&1 | tee /tmp/setup-godot-fork.log
+mkdir -p artifacts/logs
+./gates/setup-godot-fork.sh 2>&1 | tee artifacts/logs/setup-godot-fork.log
 ./dist/package-editor-linux.sh --version "$V" --dn2cpp-commit \
     "$(sed -n 's/^dn2cpp_commit=//p' artifacts/release/editor-macos.metadata)" \
-    2>&1 | tee /tmp/pkg-editor-linux.log
+    2>&1 | tee artifacts/logs/pkg-editor-linux.log
 ```
 
 - `engine hash:` must equal the value noted on macOS, as in C-1.
@@ -619,7 +621,8 @@ export CMAKE_CXX_COMPILER=cl
 ./gates/setup-buildtools.sh
 ./gates/setup-emsdk.sh
 ./gates/selfhost-emit.sh
-./gates/setup-godot-fork.sh 2>&1 | tee /tmp/setup-godot-fork.log
+mkdir -p artifacts/logs
+./gates/setup-godot-fork.sh 2>&1 | tee artifacts/logs/setup-godot-fork.log
 ```
 
 `engine hash:` must equal the value noted on macOS. **If it differs, stop
@@ -643,7 +646,7 @@ only macOS can re-bake the Web template pair.
 ```bash
 ./dist/package-editor-windows.sh --version "$V" --dn2cpp-commit \
     "$(sed -n 's/^dn2cpp_commit=//p' artifacts/release/editor-macos.metadata)" \
-    2>&1 | tee /tmp/pkg-editor-windows.log
+    2>&1 | tee artifacts/logs/pkg-editor-windows.log
 ```
 
 Check:
@@ -719,7 +722,7 @@ Idempotent — it prints a line and exits 0 when the asset is not there.
 ./dist/release-github.sh --version "$V" --prev-version "$PREV" \
   --lane editor-windows --lane editor-linux \
   --uploaded-lane editor-macos --uploaded-lane web --uploaded-lane macos \
-  --publish 2>&1 | tee /tmp/release-windows.log
+  --publish 2>&1 | tee artifacts/logs/release-windows.log
 ```
 
 While the release is a draft, `SHA256SUMS.txt` goes up first and the assets

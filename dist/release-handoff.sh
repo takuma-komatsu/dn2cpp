@@ -77,7 +77,7 @@ release_version_split "$VERSION" || exit 1
 TAG="$VERSION"
 ASSET="internal-handoff-$VERSION-macos-to-windows.tgz"
 
-WORK="$(mktemp -d)"
+WORK="$(gate_tmpdir)"
 trap 'rm -rf "$WORK"' EXIT
 
 # ── The handoff's member set ──────────────────────────────────────────────────

@@ -79,7 +79,8 @@ LOCALES="${DN2CPP_CULTURE_LOCALES:-en_US.UTF-8 de_DE.UTF-8 fr_FR.UTF-8 ja_JP.UTF
 # subject that legitimately sleeps.
 RUN_SECS="${DN2CPP_CULTURE_RUN_SECS:-60}"
 JOBS="${JOBS:-$(sysctl -n hw.logicalcpu 2>/dev/null || nproc 2>/dev/null || echo 4)}"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/dn2cpp-culture.XXXXXX")"
+source "$REPO/gates/_scratch.sh" || exit 2
+WORK="$(gate_tmpdir culture)" || exit 2
 trap 'rm -rf "$WORK"' EXIT
 
 n_pass=0; n_fail=0; n_skip=0

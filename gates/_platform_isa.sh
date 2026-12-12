@@ -176,7 +176,7 @@ _platform_isa_witness_normalization_self_check() {
     lf=$'prefix\n== contract ==\nX86.X86Base=True\nX86.Avx=False\n== X86.Avx10v2.V512 ==\nprobe=PlatformNotSupportedException\n'
     crlf=${lf//$'\n'/$'\r\n'}
     local directory
-    directory=$(mktemp -d "${TMPDIR:-/tmp}/dn2cpp-isa-witness.XXXXXX") || return 1
+    directory=$(gate_tmpdir isa-witness) || return 1
     printf '%s' "$lf" > "$directory/lf.raw"
     printf '%s' "$crlf" > "$directory/crlf.raw"
     gate_output view "$directory/lf.raw" "$directory/lf.view" --policy crlf || { rm -rf "$directory"; return 1; }
@@ -414,7 +414,7 @@ _platform_isa_run_native_shard() {
 
 _platform_isa_native_retry_self_check() (
     local test_dir case_dir actual expected next_attempt attempt retry_notes
-    test_dir=$(mktemp -d "${TMPDIR:-/tmp}/dn2cpp-platform-isa-retry.XXXXXX") \
+    test_dir=$(gate_tmpdir platform-isa-retry) \
         || { echo "FAIL: could not create the platform-ISA retry self-check directory" >&2; return 1; }
     trap 'rm -rf "$test_dir"' EXIT
 

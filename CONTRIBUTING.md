@@ -10,6 +10,34 @@ including documentation and configuration changes. It defines task scope,
 review requirements and fixes before PR delivery, commit preparation, and
 concise PR descriptions. Requests do not need to name the workflow to activate it.
 
+## Local outputs
+
+Use the current worktree, not a machine-wide temp directory. From the
+repository root, allocate a separate workspace for each throwaway run:
+
+```bash
+mkdir -p tmp
+work=$(mktemp -d "$PWD/tmp/probe.XXXXXX") || exit 1
+```
+
+Keep scratch builds and intermediate output there. Scripts sourcing
+`gates/_common.sh` can use `work=$(gate_tmpdir probe)`. Save useful logs,
+measurements, failure evidence, reusable caches and packages in `artifacts/`
+before removing a finished run. Check that no process still uses the run
+and never clean the entire `tmp/` tree while other sessions may be active.
+Existing `gates/out-*` build trees are not session scratch.
+
+Pre-merge writes its transcript and receipt to `artifacts/logs/pre-merge/`
+(override: `DN2CPP_PREMERGE_LOGROOT`). CI smoke uses `artifacts/logs/ci-smoke/`
+for the primitives profile and `artifacts/logs/gates/` for the suite
+(override: `LOGDIR`). Use distinct directories for concurrent runs and
+copy out any logs needed beyond the next run.
+
+This convention covers files we control. Keep host-wide locks shared
+across worktrees, publish atomically beside the destination, and respect
+explicit caller and CI output paths. Do not globally redirect `TMPDIR`,
+`TEMP` or `TMP` for the OS, toolchains or tests of temp-path behavior.
+
 ## What CI can and cannot say
 
 The hosted smoke workflows (`.github/workflows/linux-smoke.yml`,

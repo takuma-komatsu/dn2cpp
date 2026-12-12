@@ -440,8 +440,8 @@ ditto -c -k --sequesterRsrc --keepParent "$APP" "$ASSET"
 # The archive is the artifact users get; verifying the .app we still hold proves
 # nothing about what survives ditto.
 echo "== 11/13 round-trip =="
-RT="$(mktemp -d)"
-gate_add_exit_hook "rm -rf '$RT'"
+RT="$(gate_tmpdir)"
+gate_add_exit_hook 'rm -rf "$RT"'
 ditto -x -k "$ASSET" "$RT"
 RT_APP="$RT/$APP_NAME.app"
 [ -d "$RT_APP" ] || die "the archive does not unpack to $APP_NAME.app"

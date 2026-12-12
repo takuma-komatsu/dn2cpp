@@ -148,8 +148,8 @@ echo "src:   $SRC ($SRC_SHA)"
 # In place in the unpacked tree, so everything else the bundle carries — the
 # Info.plist the exporter rewrites, PkgInfo, the icon and the privacy manifest —
 # ships byte-identical to upstream's.
-STAGE="$(mktemp -d)"
-gate_add_exit_hook "rm -rf '$STAGE'"
+STAGE="$(gate_tmpdir)"
+gate_add_exit_hook 'rm -rf "$STAGE"'
 unzip -q "$SRC" -d "$STAGE"
 APP="$STAGE/macos_template.app"
 MACOS_DIR="$APP/Contents/MacOS"
@@ -201,8 +201,8 @@ entries="$(unzip -Z1 "$OUT_DIR/$ASSET" | grep 'Contents/MacOS/godot_' | sort)"
 want="$(printf 'macos_template.app/Contents/MacOS/godot_macos_debug.arm64\nmacos_template.app/Contents/MacOS/godot_macos_release.arm64\n')"
 [ "$entries" = "$want" ] || die "the archive's template binaries are not the two arm64 ones:
 $entries"
-RT="$(mktemp -d)"
-gate_add_exit_hook "rm -rf '$RT'"
+RT="$(gate_tmpdir)"
+gate_add_exit_hook 'rm -rf "$RT"'
 unzip -q "$OUT_DIR/$ASSET" -d "$RT"
 for cfg in release debug; do
     bin="$RT/macos_template.app/Contents/MacOS/godot_macos_$cfg.arm64"

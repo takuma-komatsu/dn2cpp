@@ -52,7 +52,7 @@ OUT=artifacts/hotupdate-godot
 GODOT=${GODOT:-godot}
 PROJECT=samples/godot/godot-project-hotupdate
 
-HOTUPDATE_GODOT_USER_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/dn2cpp-hotupdate-godot.XXXXXX")
+HOTUPDATE_GODOT_USER_ROOT=$(gate_tmpdir hotupdate-godot)
 hotupdate_godot_cleanup() {
     rm -rf "$HOTUPDATE_GODOT_USER_ROOT"
 }

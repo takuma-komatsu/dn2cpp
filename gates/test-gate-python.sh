@@ -4,11 +4,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export PYTHONUTF8=0
 source gates/_python.sh
+source gates/_scratch.sh
 # Resolve the executable before the fake commands shadow its name.
 DN2CPP_TEST_PYTHON=$(gate_python -c 'import sys; sys.stdout.write(sys.executable.replace(chr(92), "/"))')
 export DN2CPP_TEST_PYTHON
 unset DN2CPP_PYTHON
-fixture=$(mktemp -d "${TMPDIR:-/tmp}/dn2cpp-gate-python.XXXXXX")
+fixture=$(gate_tmpdir gate-python)
 trap 'rm -rf "$fixture"' EXIT
 printf '\343\201\202' > "$fixture/utf8.txt"
 cat > "$fixture/python3" <<'STUB'

@@ -60,7 +60,8 @@ self_test() (
     local fixture name case_name rc expected test_os success_case partition label failure_gate after_failure
     local full core arrays limits combined logdir expected_budgets
     local runner_args
-    fixture=$(mktemp -d "${TMPDIR:-/tmp}/dn2cpp-ci-smoke-test.XXXXXX")
+    source "$SCRIPT_DIR/_scratch.sh"
+    fixture=$(gate_evidence_dir ci-smoke-test)
     trap 'rc=$?
         if [ "$rc" -eq 0 ]; then
             rm -rf "$fixture"
@@ -70,7 +71,7 @@ self_test() (
         exit "$rc"' EXIT
     mkdir -p "$fixture/gates" "$fixture/bin" "$fixture/runtime/11.0.0"
     cp "$SCRIPT_DIR/ci-smoke.sh" "$SCRIPT_DIR/gate-output.py" \
-        "$SCRIPT_DIR/_python.sh" "$SCRIPT_DIR/_android-toolchain.sh" "$fixture/gates/"
+        "$SCRIPT_DIR/_python.sh" "$SCRIPT_DIR/_android-toolchain.sh" "$SCRIPT_DIR/_scratch.sh" "$fixture/gates/"
     sed 's/^run_with_watchdog() {/ci_test_run_with_watchdog() {/' \
         "$SCRIPT_DIR/_common.sh" > "$fixture/gates/_common.sh"
     # The short fixture budget targets the selected gate after slow setup.
@@ -361,7 +362,7 @@ source "$SCRIPT_DIR/_common.sh"
 export CONFIG TFM EXE_EXT DN2CPP_GATE_CACHE=0 DN2CPP_REQUIRE_ALL=1
 unset DN2CPP_SKIP_BUILD
 export DN2CPP_CLI_DLL="$PWD/src/Dn2Cpp.Cli/bin/$CONFIG/$TFM/dn2cpp.dll"
-LOGDIR=${LOGDIR:-/tmp/dn2cpp-ci-smoke}
+LOGDIR=${LOGDIR:-$_DN2CPP_GATE_ROOT/artifacts/logs/ci-smoke}
 mkdir -p "$LOGDIR"
 LOGDIR="$(cd "$LOGDIR" && pwd -P)"
 : > "$LOGDIR/_timings.txt"

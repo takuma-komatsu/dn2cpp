@@ -75,7 +75,7 @@ rm -rf "$PROJ/.godot" "$PROJ/bin" "$PROJ/obj" \
 # `<TargetFramework Condition="...ios...">` line alone, which is the point of not
 # using a global version substitution here.
 SDK_VERSION="$(godot_nuget_sdk_version "$FORK_ROOT/nuget")"
-csproj_tmp="$(mktemp)"
+csproj_tmp="$(gate_tmpfile)"
 sed -e "s|Sdk=\"Godot.NET.Sdk/[^\"]*\"|Sdk=\"Godot.NET.Sdk/$SDK_VERSION\"|" \
     -e 's|<TargetFramework>net[0-9][0-9.]*</TargetFramework>|<TargetFramework>net9.0</TargetFramework>|' \
     "$PROJ/$PROJECT_NAME.csproj" > "$csproj_tmp"

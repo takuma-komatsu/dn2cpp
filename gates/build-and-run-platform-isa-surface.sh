@@ -60,7 +60,7 @@ echo "== 2/7 The CLI's account of the surface =="
 build_proj "samples/dotnet/$PLATFORM_ISA_PROJECT/$PLATFORM_ISA_PROJECT.csproj"
 app="samples/dotnet/$PLATFORM_ISA_PROJECT/bin/$CONFIG/$TFM/$PLATFORM_ISA_PROJECT.dll"
 [ -f "$app" ] || { echo "error: not built: $app" >&2; exit 1; }
-scratch=$(mktemp -d "${TMPDIR:-/tmp}/dn2cpp_isa_surface.XXXXXX")
+scratch=$(gate_tmpdir isa_surface)
 surface="$scratch/surface.tsv"
 invoke_cli "$app" -r "$corelib" --dump-isa-surface "$surface" -o "$scratch/out"
 [ -s "$surface" ] || { echo "FAIL: --dump-isa-surface wrote nothing to $surface" >&2; exit 1; }

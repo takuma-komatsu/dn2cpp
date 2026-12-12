@@ -140,7 +140,7 @@ APP="$GODOT_DOTNET_SAMPLE_DIR/.godot/mono/temp/bin/ExportRelease/DotnetSample.dl
 #    auto-references — this is the same command line Dn2CppExporter builds. Passing
 #    it explicitly is belt and braces: the auto-reference already resolves it from
 #    bin/, but an explicit path survives a relocated or symlinked binary.
-WORK="$(mktemp -d)"
+WORK="$(gate_tmpdir)"
 trap 'rm -rf "$WORK"' EXIT
 GEN="$WORK/gen"; mkdir -p "$GEN"
 # Moving both executables and clearing PATH proves that ILDiet resolves beside

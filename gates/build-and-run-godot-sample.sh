@@ -8,7 +8,7 @@ PROJECT=samples/godot/godot-project
 
 # This gate writes through user:// and may run where the real user profile is
 # read-only. Keep all engine-owned state process-private on every host.
-GODOT_USER_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/dn2cpp-godot-sample.XXXXXX")
+GODOT_USER_ROOT=$(gate_tmpdir godot-sample)
 godot_sample_cleanup() {
     rm -rf "$GODOT_USER_ROOT"
 }

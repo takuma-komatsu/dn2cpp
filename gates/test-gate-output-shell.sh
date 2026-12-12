@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 script="$PWD/gates/test-gate-output-shell.sh"
 _DN2CPP_GATE_ROOT="$PWD"
 source gates/_python.sh
+source gates/_scratch.sh
 eval "$(sed -n '/^gate_capture() {/,/^}/p; /^gate_capture_ok() {/,/^}/p; /^gate_assert_text() {/,/^}/p; /^_gate_helpers_hash() {/,/^}/p; /^gate_output() {/,/^}/p; /^corelib_diff_gate() {/,/^}/p; /^corelib_diff_abort_gate() {/,/^}/p; /^_corelib_diff_gate() {/,/^}/p; /^corelib_diff_split_gate() {/,/^}/p; /^corelib_subset_gate() {/,/^}/p; /^corelib_freeze_gate() {/,/^}/p; /^wasm_corelib_diff_gate() {/,/^}/p' gates/_common.sh)"
 
 if [ "${1:-}" = --case ]; then
@@ -619,7 +620,7 @@ PY
 fi
 
 py="${1:-${DN2CPP_PYTHON:-}}"
-fixture="$(mktemp -d)"
+fixture="$(gate_tmpdir)"
 trap 'rm -rf "$fixture"' EXIT
 run_case() {
     local expected="$1" scenario="$2" status

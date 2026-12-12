@@ -51,6 +51,19 @@ Comments and docs state an invariant, a non-obvious reason, or a prevented
 failure. Omit code restatements, history, rejected alternatives, dated
 measurements, and unverified counts. Keep comments short.
 
+## Local output lifetime
+
+- Put disposable dn2cpp work, including agent experiments, intermediate files
+  and one-off builds, in this worktree's ignored `tmp/<run-id>/`, not `/tmp`
+  or the system temp directory. Allocate a fresh directory for each run;
+  see [CONTRIBUTING.md](CONTRIBUTING.md#local-outputs).
+- Keep logs, measurements, failure evidence, reusable caches and packages
+  under `artifacts/`. Existing `gates/out-*` build trees keep their own
+  lifecycle. Neither is session scratch.
+- Before cleanup, save anything needed later in `artifacts/`. Remove only
+  your own finished run after checking nothing still uses it. Never sweep
+  another run or point a retained result at disposable files.
+
 ## Build and verification
 
 ```bash
