@@ -51,6 +51,24 @@ jobs:
           set -euo pipefail
           [[ "$DN2CPP_COMMIT" =~ ^[0-9a-f]{40}$ ]]
           [ "$(git rev-parse HEAD)" = "$DN2CPP_COMMIT" ]
+      - name: Select the pinned Android NDK
+        run: |
+          set -euo pipefail
+          source gates/_android-toolchain.sh
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?runner Android SDK is missing}}"
+          ndk="$sdk/ndk/$DN2CPP_ANDROID_NDK_VERSION"
+          if ! android_ndk_matches "$ndk"; then
+            "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" \
+              --install "ndk;$DN2CPP_ANDROID_NDK_VERSION" </dev/null
+          fi
+          android_ndk_matches "$ndk" || {
+            echo "::error::Missing or invalid Android NDK $DN2CPP_ANDROID_NDK_VERSION at $ndk"
+            exit 1
+          }
+          # The image's default overrides can point to another installed NDK.
+          printf '%s\n' "ANDROID_NDK=$ndk" "ANDROID_NDK_HOME=$ndk" \
+            "ANDROID_NDK_ROOT=$ndk" >>"$GITHUB_ENV"
+          printf 'Android NDK %s: %s\n' "$DN2CPP_ANDROID_NDK_VERSION" "$ndk"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
