@@ -114,6 +114,13 @@ internal sealed partial class AssemblyDiet
         foreach (var method in type.Methods) MarkMethod(method);
         foreach (var property in type.Properties) MarkProperty(property, true, true);
         foreach (var item in type.Events) MarkEvent(item);
+        // A backend may enter a helper by reflection only when the declaring owner runs.
+        foreach (var root in _request.ConditionalNestedMethods)
+            foreach (var nested in type.NestedTypes)
+                if (nested.Name == root.NestedType)
+                    foreach (var method in nested.Methods)
+                        if (method.IsStatic && method.HasBody && method.Name == root.Method)
+                            MarkMethod(method);
     }
 
     private RegistryFactory? RecognizeFactory(MethodDefinition registry, MethodReference reference)

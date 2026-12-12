@@ -26,7 +26,15 @@ internal sealed class DotnetModuleBackend : IEmitBackend
     private const string NativeStringType = "Godot.NativeInterop.godot_string";
     private const string NativeStringNameType = "Godot.NativeInterop.godot_string_name";
     private const string NativePackedStringArrayType = "Godot.NativeInterop.godot_packed_string_array";
+    private const string MarshalingLayoutCallback = "godotsharp_initialize_marshaling_information";
+    private const string StringSizeCallback = "godotsharp_string_size";
+    private const string PackedStringSizeCallback = "godotsharp_packed_string_array_size";
+    private const string ScriptTrampolineType = "GodotInternal";
+    private const string CollectScriptTrampolines = "GetGodotClassTrampolines";
+    private const string ScriptTrampolineTypeGetter = "GetGodotClassGodotInternalType";
     private static readonly (string Type, string Method, int Parameters) s_initialize = (NativeFuncsType, "Initialize", 2);
+    private static readonly (string Type, string Method, int Parameters) s_initializeMarshaling =
+        ("Godot.NativeInterop.Marshaling", "Initialize", 0);
     private static readonly (string Type, string Method, int Parameters) s_createCallbacks = ("Godot.Bridge.ManagedCallbacks", "Create", 1);
     private static readonly (string Type, string Method, int Parameters) s_lookupScripts = ("Godot.Bridge.ScriptManagerBridge", "LookupScriptsInAssembly", 1);
     private static readonly (string Type, string Method, int Parameters) s_syncCtor = (SyncContextType, ".ctor", 0);
@@ -36,6 +44,14 @@ internal sealed class DotnetModuleBackend : IEmitBackend
     private static readonly (string Type, string Method, int Parameters) s_logException = ("Godot.NativeInterop.ExceptionUtils", "LogException", 1);
     private static readonly (string Type, string Method, int Parameters) s_pushError = ("Godot.NativeInterop.ExceptionUtils", "PushError", 1);
     private static readonly (string Parent, string Name) s_unmanagedCallbacks = (NativeFuncsType, "UnmanagedCallbacks");
+
+    private static bool UsesMarshalingOffsets(Version version) => version switch
+    {
+        { Major: 4, Minor: 7, Build: 2, Revision: 0 } => false,
+        { Major: 4, Minor: 8, Build: 0, Revision: 0 } => true,
+        _ => throw new NotSupportedException("--dotnet-module: unsupported GodotSharp version "
+            + version + "; use matching Godot 4.7.2-stable or 4.8-stable assemblies and templates."),
+    };
 
     public void ConfigureILDiet(ILDietRootPolicy policy, IReadOnlyList<string> paths, TranspileOptions options)
     {
@@ -62,6 +78,11 @@ internal sealed class DotnetModuleBackend : IEmitBackend
         foreach (var root in new[] { s_initialize, s_createCallbacks, s_lookupScripts,
             s_syncCtor, s_syncExecute, s_syncPost, s_syncSend, s_logException, s_pushError })
             policy.MethodRoots.Add(("GodotSharp", root.Type, root.Method));
+        if (metadata.GodotSharpVersion is { } version && UsesMarshalingOffsets(version))
+        {
+            policy.MethodRoots.Add(("GodotSharp", s_initializeMarshaling.Type, s_initializeMarshaling.Method));
+            policy.ConditionalNestedMethods.Add((ScriptTrampolineType, CollectScriptTrampolines));
+        }
         foreach (string type in new[] { NativeStringType, NativeStringNameType, NativePackedStringArrayType,
             s_unmanagedCallbacks.Parent + "+" + s_unmanagedCallbacks.Name })
             policy.TypeRoots.Add(("GodotSharp", type));
@@ -165,6 +186,7 @@ internal sealed class DotnetModuleBackend : IEmitBackend
     // reachability drain, so well before EmitEpilogue) so the epilogue can name
     // the transpiled bootstrap functions directly.
     private MethodInfo? _nativeFuncsInitialize;
+    private MethodInfo? _marshalingInitialize;
     private MethodInfo? _managedCallbacksCreate;
     private MethodInfo? _lookupScriptsInAssembly;
     private MethodInfo? _syncCtxCtor;
@@ -194,18 +216,42 @@ internal sealed class DotnetModuleBackend : IEmitBackend
         => caller.Module.AssemblyName == "GodotSharp"
             && caller.DeclaringClass.FullName is "Godot.Bridge.ScriptManagerBridge" or "Godot.DelegateUtils";
 
-    /// <summary>An interop slot returning a core enum returns <c>int32_t</c>: Godot's
-    /// C++ enums are int-width and the glue spells the return so, while the bindings
-    /// generator widens every core enum to <c>: long</c> on the C# side. A predicate
-    /// and not a list of names, so a re-pin that adds such a slot is covered.</summary>
+    /// <summary>4.7 declares core enum results as long in GodotSharp but
+    /// returns int32_t from native glue. 4.8 widens the native Error results
+    /// too, so the managed signature is already correct.</summary>
     public string? CalliAbiType(MethodInfo enclosing, TypeDesc declared)
     {
-        if (enclosing.Module.AssemblyName != "GodotSharp"
+        if (_marshalingInitialize is not null || enclosing.Module.AssemblyName != "GodotSharp"
             || enclosing.DeclaringClass.FullName != NativeFuncsType)
             return null;
         return declared.Kind == TypeKind.Class && declared.Class is { IsEnum: true }
             ? "int32_t" : null;
     }
+
+    public string? DirectStaticDelegatePointerHelper(MethodInfo enclosing)
+    {
+        if (_marshalingInitialize is null || !enclosing.IsStatic
+            || TrampolineCollectorType(enclosing.Name) is not { } collectorType)
+            return null;
+        var cls = enclosing.DeclaringClass;
+        var reader = cls.Module.Reader;
+        if (cls.Handle.IsNil)
+            return null;
+        var def = reader.GetTypeDefinition(cls.Handle);
+        return !def.GetDeclaringType().IsNil && reader.StringComparer.Equals(def.Name, ScriptTrampolineType)
+            && enclosing.Signature.ParameterTypes is [{ Class: { } collector }]
+            && collector.Module.AssemblyName == "GodotSharp"
+            && collector.FullName == "Godot.Bridge." + collectorType
+            ? "dn2cpp_dm_static_trampoline" : null;
+    }
+
+    private static string? TrampolineCollectorType(string method) => method switch
+    {
+        "GetGodotMethodTrampolines" => "MethodTrampolineCollector",
+        "GetGodotPropertyTrampolines" => "PropertyTrampolineCollector",
+        "GetGodotRaiseSignalTrampolines" => "RaiseSignalTrampolineCollector",
+        _ => null,
+    };
 
     /// <summary>The transpiled bootstrap chain the emitted export calls: engine
     /// interop-table install, managed-callback table fill, script registration.
@@ -215,6 +261,10 @@ internal sealed class DotnetModuleBackend : IEmitBackend
     {
         _appAssemblyName = c.AppModule.AssemblyName;
         _nativeFuncsInitialize = ResolveRoot(c, s_initialize);
+        Version version = _nativeFuncsInitialize.Module.Reader.GetAssemblyDefinition().Version;
+        bool usesOffsets = UsesMarshalingOffsets(version);
+        if (usesOffsets)
+            _marshalingInitialize = ResolveRoot(c, s_initializeMarshaling);
         _managedCallbacksCreate = ResolveRoot(c, s_createCallbacks);
         _lookupScriptsInAssembly = ResolveRoot(c, s_lookupScripts);
         // The main-thread SynchronizationContext singleton: the epilogue's
@@ -232,6 +282,13 @@ internal sealed class DotnetModuleBackend : IEmitBackend
         // EmitEpilogue). Resolved here, with the other roots, so a missing/renamed
         // one fails at the same loud place they do rather than inside the emit.
         _unmanagedCallbacks = ResolveNestedStruct(c, s_unmanagedCallbacks.Parent, s_unmanagedCallbacks.Name);
+        CheckCallbackLayout(_unmanagedCallbacks, usesOffsets ? 226 : 237);
+        CheckCallbackLayout(_managedCallbacksCreate.DeclaringClass, usesOffsets ? 43 : 37);
+        if (HasInstanceField(_unmanagedCallbacks, MarshalingLayoutCallback) != usesOffsets
+            || HasInstanceField(_unmanagedCallbacks, StringSizeCallback) == usesOffsets
+            || HasInstanceField(_unmanagedCallbacks, PackedStringSizeCallback) == usesOffsets)
+            throw new NotSupportedException("--dotnet-module: GodotSharp "
+                + version + " does not declare its expected marshaling callbacks.");
         _nativeString = ResolveType(c, NativeStringType);
         _nativeStringName = ResolveType(c, NativeStringNameType);
         _nativePackedStringArray = ResolveType(c, NativePackedStringArrayType);
@@ -260,18 +317,15 @@ internal sealed class DotnetModuleBackend : IEmitBackend
             _syncCtxCtor, _syncCtxExecute, syncCtxPost, syncCtxSend,
             _logException, _pushError,
         };
+        if (_marshalingInitialize is not null)
+            roots.Add(_marshalingInitialize);
         foreach (var script in ScriptClasses(c))
             if (!script.IsAbstract)
                 foreach (var m in script.Methods)
                     if (m.Name == ".ctor" && !m.IsStatic && m.Rva != 0)
                         roots.Add(m);
         foreach (var cls in ScriptChains(c))
-        {
-            _scriptBridgeClasses.Add(cls);
-            foreach (var m in cls.Methods)
-                if (IsScriptBridgeMethod(m))
-                    roots.Add(m);
-        }
+            AddScriptBridgeRoots(c, cls, roots);
         return roots;
     }
 
@@ -281,6 +335,51 @@ internal sealed class DotnetModuleBackend : IEmitBackend
         && method.Name is "GetGodotMethodList" or "GetGodotSignalList"
             or "GetGodotPropertyList" or "GetGodotPropertyDefaultValues"
             or "InvokeGodotClassStaticMethod";
+
+    private bool AddScriptBridgeRoots(Compilation c, ClassInfo cls, List<MethodInfo> methods)
+    {
+        if (!_scriptBridgeClasses.Add(cls))
+            return false;
+        foreach (var method in cls.EnsureMembers().Methods)
+            if (IsScriptBridgeMethod(method))
+                methods.Add(method);
+        if (_marshalingInitialize is not null)
+            AddScriptTrampolineRoots(c, cls, methods);
+        return true;
+    }
+
+    // Godot 4.8 reflects into a generated nested helper for a script that runs.
+    // On a closed generic script it first invokes the generated type getter: a
+    // GetNestedType call would return the open helper, not this specialization.
+    private void AddScriptTrampolineRoots(Compilation c, ClassInfo cls, List<MethodInfo> methods)
+    {
+        if (cls.Handle.IsNil || Compilation.ContainsGenericVar(cls) || Compilation.ContainsCanonPlaceholder(cls))
+            return;
+        var module = cls.Module;
+        var reader = module.Reader;
+        foreach (var handle in reader.GetTypeDefinition(cls.Handle).GetNestedTypes())
+        {
+            var definition = reader.GetTypeDefinition(handle);
+            if (!reader.StringComparer.Equals(definition.Name, ScriptTrampolineType))
+                continue;
+            int arity = definition.GetGenericParameters().Count;
+            var helper = arity == 0 ? module.ClassMap[handle]
+                : arity == cls.Context.TypeArgs.Length ? c.Instantiate(module, handle, cls.Context.TypeArgs)
+                : null;
+            var collector = helper?.EnsureMembers().Methods.FirstOrDefault(m =>
+                m.Name == CollectScriptTrampolines && m.IsStatic && m.Rva != 0
+                && m.Signature.ParameterTypes.Length == 2);
+            if (collector is null)
+                continue;
+            _scriptBridgeClasses.Add(helper!);
+            methods.Add(collector);
+            if (arity != 0)
+                foreach (var getter in cls.Methods)
+                    if (getter.Name == ScriptTrampolineTypeGetter && getter.IsStatic && getter.Rva != 0
+                        && getter.Signature.ParameterTypes.Length == 0)
+                        methods.Add(getter);
+        }
+    }
 
     public BackendAllocationRoots? AllocatedTypeRoots(Compilation c, ClassInfo allocated)
     {
@@ -299,13 +398,8 @@ internal sealed class DotnetModuleBackend : IEmitBackend
         var attributes = new List<ClassInfo>();
         for (var cls = allocated; cls is not null && cls.Module.AssemblyName != "GodotSharp"; cls = cls.BaseClass)
         {
-            if (!_scriptBridgeClasses.Add(cls))
-                continue;
-            cls.EnsureMembers();
-            attributes.Add(cls);
-            foreach (var method in cls.Methods)
-                if (IsScriptBridgeMethod(method))
-                    methods.Add(method);
+            if (AddScriptBridgeRoots(c, cls, methods))
+                attributes.Add(cls);
         }
         return new BackendAllocationRoots(methods, attributes, Array.Empty<FieldInfo>());
     }
@@ -511,6 +605,18 @@ internal sealed class DotnetModuleBackend : IEmitBackend
             ?? throw new NotSupportedException(
                 $"--dotnet-module: type {fullName} not found — is the real GodotSharp.dll passed with -r?");
 
+    private static bool HasInstanceField(ClassInfo cls, string fieldName)
+        => cls.Fields.Any(f => !f.IsStatic && !f.IsLiteral && f.Name == fieldName);
+
+    private static void CheckCallbackLayout(ClassInfo cls, int expectedCount)
+    {
+        var fields = cls.Fields.Where(f => !f.IsStatic && !f.IsLiteral).ToArray();
+        if (!cls.IsValueType || cls.IsAutoLayout || cls.IsExplicitLayout
+            || fields.Length != expectedCount || fields.Any(f => !f.Type.IsFunctionPointer))
+            throw new NotSupportedException("--dotnet-module: " + cls.FullName
+                + " is not the expected sequential table of " + expectedCount + " function pointers.");
+    }
+
     private static FieldInfo ResolveInstanceField(ClassInfo cls, string fieldName)
         => cls.Fields.FirstOrDefault(f => !f.IsStatic && !f.IsLiteral && f.Name == fieldName)
             ?? throw new NotSupportedException(
@@ -669,8 +775,7 @@ internal sealed class DotnetModuleBackend : IEmitBackend
         string stringNewField = ResolveInstanceField(unmanagedCallbacks, "godotsharp_string_new_with_utf16_chars").CppName;
         string stringNameNewField = ResolveInstanceField(unmanagedCallbacks, "godotsharp_string_name_new_from_string").CppName;
         string ptrcallField = ResolveInstanceField(unmanagedCallbacks, "godotsharp_method_bind_ptrcall").CppName;
-        string stringSizeField = ResolveInstanceField(unmanagedCallbacks, "godotsharp_string_size").CppName;
-        string packedSizeField = ResolveInstanceField(unmanagedCallbacks, "godotsharp_packed_string_array_size").CppName;
+        bool usesOffsets = _marshalingInitialize is not null;
         string packedDestroyField = ResolveInstanceField(unmanagedCallbacks, "godotsharp_packed_string_array_destroy").CppName;
         string stringDestroyField = ResolveInstanceField(unmanagedCallbacks, "godotsharp_string_destroy").CppName;
         string stringNameDestroyField = ResolveInstanceField(unmanagedCallbacks, "godotsharp_string_name_destroy").CppName;
@@ -701,23 +806,45 @@ internal sealed class DotnetModuleBackend : IEmitBackend
         sb.AppendLine($"    using __String = {nativeString.CppStructName};");
         sb.AppendLine($"    using __StringName = {nativeStringName.CppStructName};");
         sb.AppendLine($"    using __PackedStrings = {nativePackedStringArray.CppStructName};");
-        sb.AppendLine($"    if (__raw == nullptr || __raw_size < (int32_t)(offsetof(__Callbacks, {packedSizeField}) + sizeof(void*)))");
-        sb.AppendLine("        return;");
+        sb.AppendLine("    // Leave the size diagnostic to NativeFuncs.Initialize, without touching a mismatched table.");
+        sb.AppendLine("    if (__raw == nullptr || __raw_size != (int32_t)sizeof(__Callbacks)) return;");
         sb.AppendLine("    const __Callbacks* __f = reinterpret_cast<const __Callbacks*>(__raw);");
         sb.AppendLine($"    auto __string_new = reinterpret_cast<void (*)(__String*, const char16_t*)>(__f->{stringNewField});");
         sb.AppendLine($"    auto __string_name_new = reinterpret_cast<void (*)(__StringName*, const __String*)>(__f->{stringNameNewField});");
         sb.AppendLine($"    auto __method_bind_get = reinterpret_cast<void* (*)(const __StringName*, const __StringName*)>(__f->{methodBindGetField});");
         sb.AppendLine($"    auto __singleton_get = reinterpret_cast<void* (*)(const __String*)>(__f->{singletonField});");
         sb.AppendLine($"    auto __ptrcall = reinterpret_cast<void (*)(void*, void*, const void**, void*)>(__f->{ptrcallField});");
-        sb.AppendLine($"    auto __string_size = reinterpret_cast<int64_t (*)(const __String*)>(__f->{stringSizeField});");
-        sb.AppendLine($"    auto __packed_size = reinterpret_cast<int64_t (*)(const __PackedStrings*)>(__f->{packedSizeField});");
         sb.AppendLine($"    auto __packed_destroy = reinterpret_cast<void (*)(__PackedStrings*)>(__f->{packedDestroyField});");
         sb.AppendLine($"    auto __string_destroy = reinterpret_cast<void (*)(__String*)>(__f->{stringDestroyField});");
         sb.AppendLine($"    auto __string_name_destroy = reinterpret_cast<void (*)(__StringName*)>(__f->{stringNameDestroyField});");
         sb.AppendLine("    if (__string_new == nullptr || __string_name_new == nullptr || __method_bind_get == nullptr");
-        sb.AppendLine("        || __singleton_get == nullptr || __ptrcall == nullptr || __string_size == nullptr || __packed_size == nullptr");
+        sb.AppendLine("        || __singleton_get == nullptr || __ptrcall == nullptr");
         sb.AppendLine("        || __packed_destroy == nullptr || __string_destroy == nullptr || __string_name_destroy == nullptr)");
         sb.AppendLine("        return;");
+        if (usesOffsets)
+        {
+            string layoutField = ResolveInstanceField(unmanagedCallbacks, MarshalingLayoutCallback).CppName;
+            sb.AppendLine($"    auto __layout = reinterpret_cast<void (*)(size_t*, size_t*, size_t*, size_t*)>(__f->{layoutField});");
+            sb.AppendLine("    if (__layout == nullptr) return;");
+            sb.AppendLine("    size_t __refcount_offset{}, __capacity_offset{}, __size_offset{}, __data_offset{};");
+            sb.AppendLine("    __layout(&__refcount_offset, &__capacity_offset, &__size_offset, &__data_offset);");
+            sb.AppendLine("    if (__data_offset < __size_offset || __data_offset - __size_offset < sizeof(uint64_t)) return;");
+            sb.AppendLine("    // CowData stores a uint64_t count, even when its layout offsets are wasm32 size_t.");
+            sb.AppendLine("    auto __cowdata_size = [&](const void* __data) {");
+            sb.AppendLine("        uint64_t __size{};");
+            sb.AppendLine("        if (__data != nullptr)");
+            sb.AppendLine("            std::memcpy(&__size, static_cast<const char*>(__data) - (__data_offset - __size_offset), sizeof(__size));");
+            sb.AppendLine("        return __size;");
+            sb.AppendLine("    };");
+        }
+        else
+        {
+            string stringSizeField = ResolveInstanceField(unmanagedCallbacks, StringSizeCallback).CppName;
+            string packedSizeField = ResolveInstanceField(unmanagedCallbacks, PackedStringSizeCallback).CppName;
+            sb.AppendLine($"    auto __string_size = reinterpret_cast<int64_t (*)(const __String*)>(__f->{stringSizeField});");
+            sb.AppendLine($"    auto __packed_size = reinterpret_cast<int64_t (*)(const __PackedStrings*)>(__f->{packedSizeField});");
+            sb.AppendLine("    if (__string_size == nullptr || __packed_size == nullptr) return;");
+        }
         sb.AppendLine("    auto __lookup = [&](const char16_t* __class, const char16_t* __method, void*& __instance) {");
         sb.AppendLine("        __String __class_text{}, __method_text{};");
         sb.AppendLine("        __StringName __class_name{}, __method_name{};");
@@ -751,15 +878,17 @@ internal sealed class DotnetModuleBackend : IEmitBackend
         sb.AppendLine("    if (__bind != nullptr && __os != nullptr) {");
         sb.AppendLine("        __PackedStrings __args{};");
         sb.AppendLine("        __ptrcall(__bind, __os, nullptr, &__args);");
-        sb.AppendLine("        int64_t __count = __packed_size(&__args);");
         sb.AppendLine($"        const __String* __items = static_cast<const __String*>(__args.{packedBufferField});");
+        sb.AppendLine(usesOffsets ? "        uint64_t __count = __cowdata_size(__items);"
+            : "        int64_t __count = __packed_size(&__args);");
         sb.AppendLine("        if (__items == nullptr) __count = 0;");
         sb.AppendLine("        static constexpr char32_t __prefix[] = U\"--dn2cpp-gc-incremental=\";");
         sb.AppendLine("        constexpr size_t __prefix_len = sizeof(__prefix) / sizeof(__prefix[0]) - 1;");
-        sb.AppendLine("        for (int64_t __i = 0; __i < __count; ++__i) {");
+        sb.AppendLine("        for (decltype(__count) __i = 0; __i < __count; ++__i) {");
         sb.AppendLine($"            const char32_t* __p = reinterpret_cast<const char32_t*>(__items[__i].{stringPtrField});");
         sb.AppendLine("            if (__p == nullptr) continue;");
-        sb.AppendLine("            int64_t __size = __string_size(&__items[__i]);");
+        sb.AppendLine(usesOffsets ? "            uint64_t __size = __cowdata_size(__p);"
+            : "            int64_t __size = __string_size(&__items[__i]);");
         sb.AppendLine("            size_t __len = __size > 0 ? (size_t)(__size - 1) : 0;");
         sb.AppendLine("            if (__len < __prefix_len) continue;");
         sb.AppendLine("            size_t __j = 0;");
@@ -794,6 +923,7 @@ internal sealed class DotnetModuleBackend : IEmitBackend
         sb.AppendLine("                                 const void** interop_funcs, int32_t interop_funcs_size_bytes)");
         sb.AppendLine("{");
         sb.AppendLine("    (void)godot_dll_handle; // symbol resolution is static — no DllImportResolver needed");
+        sb.AppendLine("    if (interop_funcs == nullptr || out_managed_callbacks == nullptr) return 0;");
         sb.AppendLine("    // Real-time host defaults, set before dn2cpp_runtime_init reads them (the");
         sb.AppendLine("    // same set the GDExtension init applies): bounded GC pauses via Boehm's");
         sb.AppendLine("    // incremental mode, finalizers drained manually on the engine's main");
@@ -825,6 +955,11 @@ internal sealed class DotnetModuleBackend : IEmitBackend
         sb.AppendLine("        // constructors (StringName caches, method binds) already call");
         sb.AppendLine("        // through it, so it must be live before any cctor can trigger.");
         sb.AppendLine($"        {Entered(initialize, $"{initializeSym}((intptr_t)interop_funcs, interop_funcs_size_bytes);")}");
+        if (_marshalingInitialize is { } marshaling)
+        {
+            string symbol = emitter.RequireDefinedBodySymbol(marshaling, "--dotnet-module marshaling initialization");
+            sb.AppendLine($"        {Entered(marshaling, $"{symbol}();")}");
+        }
         sb.AppendLine($"        {Entered(create, $"{createSym}((intptr_t)out_managed_callbacks);")}");
         // The slot index is resolved by name in AdditionalRootMethods; the emitted
         // comment's slot-layout note describes the current GodotSharp pin, but the

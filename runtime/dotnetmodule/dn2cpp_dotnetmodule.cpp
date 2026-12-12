@@ -53,6 +53,21 @@ void dn2cpp_dotnetmodule_thread_guard()
     dn2cpp_gc_ensure_thread_registered();
 }
 
+// Godot's generated collectors ask for a raw managed entry, not the
+// delegate invoker with its extra target slot.
+intptr_t dn2cpp_dm_static_trampoline(Dn2CppObject* delegate)
+{
+    auto* d = static_cast<Dn2CppDelegate*>(dn2cpp_null_check(delegate));
+    if (d->target != nullptr || d->prev != nullptr || d->identity == nullptr)
+        dn2cpp_throw_platform_not_supported("Godot script trampoline requires an open static delegate");
+    auto* method = static_cast<Dn2CppMethodRef*>(dn2cpp_delegate_get_method(d));
+    if (method == nullptr || !method->method
+        || (method->method->attrs & (DN2CPP_MTHA_STATIC | DN2CPP_MTHA_CONTEXTARG)) != DN2CPP_MTHA_STATIC
+        || method->method->initializer != nullptr || method->method->fnPtr == nullptr)
+        dn2cpp_throw_platform_not_supported("Godot script trampoline has no direct compiled static entry");
+    return reinterpret_cast<intptr_t>(method->method->fnPtr);
+}
+
 // The original managed ScriptManagerBridge_FrameCallback, read out of the
 // ManagedCallbacks table before its slot is overwritten with the wrapper below.
 // Written once during godotsharp_game_main_init (before the engine's main loop

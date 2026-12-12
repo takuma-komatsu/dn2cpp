@@ -807,8 +807,12 @@ Optional, with the invariant each exists for:
   subsequent additions use the same delegate allocation, checks, GC work,
   and call lowering in source order.
 - `CalliAbiType` — overrides a `calli` return's C++ ABI type when a target's
-  native declaration is narrower than its managed signature. The default keeps
-  the declared type; DotnetModule uses it for GodotSharp's core-enum returns.
+  native declaration is narrower than its managed signature. DotnetModule uses it
+  for 4.7 GodotSharp core-enum returns; 4.8 uses the declared width.
+- `DirectStaticDelegatePointerHelper` — permits a known SDK's generated
+  collector to get the raw managed address of a static callback. Only a complete
+  `Delegate.Method.MethodHandle.GetFunctionPointer()` chain with an unaliased
+  temporary is folded. No general CoreCLR method handle is manufactured.
 
 ### `ICallIntrinsics` (`src/Dn2Cpp.Transpiler/ICallIntrinsics.cs`)
 

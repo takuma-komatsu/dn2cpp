@@ -16,6 +16,7 @@ internal sealed class ILDietRootPolicy
     internal readonly List<(string Assembly, string Type)> FullTypeRoots = new();
     internal readonly List<(string Assembly, string Type, string Method)> MethodRoots = new();
     internal readonly List<(string Assembly, string BaseType)> ConditionalMembers = new();
+    internal readonly List<(string NestedType, string Method)> ConditionalNestedMethods = new();
     internal readonly List<(string Assembly, string Type)> SuppressedSeedTypes = new();
     internal readonly List<(string Assembly, string Type)> RegistrationAttributes = new();
     internal readonly List<(string Assembly, string Type, string Method)> ConstructorRegistries = new();

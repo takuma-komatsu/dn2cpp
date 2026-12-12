@@ -26,7 +26,8 @@ directory.
 
 ### ABI no-touch list (fork invariant)
 
-The drop-in lane's ABI is pinned by a fingerprint over three engine surfaces
+The default verification fixture pins the drop-in ABI by a
+fingerprint over three engine surfaces
 (`gates/expected/godot-dotnet-abi.sha256`):
 
 - `modules/mono/glue/runtime_interop.cpp` — the `unmanaged_callbacks[]` block
@@ -55,6 +56,15 @@ same fingerprint.
 - **Two pins, one fingerprint**: the drop-in gates pin the pristine clone, the
   fork gates pin the fork (`gates/expected/godot-fork-pin.txt`) and re-check the
   *same* `godot-dotnet-abi.sha256` against the fork tree.
+
+The drop-in compiler also supports matching `4.8-stable` assemblies and
+runtime templates. This does not change the default fixture or packages.
+Select the ABI from the loaded GodotSharp assembly, not the host/editor
+version. On 4.8, initialize GodotSharp's marshaling offsets before creating
+the managed callback table, return the engine's widened Error values, and
+retain the SDK-generated trampoline collectors only for reachable scripts.
+The collectors need the direct managed body address; a delegate invoker
+would consume an extra receiver slot.
 
 ## 3. Export UX in the fork
 
