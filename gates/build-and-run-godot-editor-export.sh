@@ -627,7 +627,7 @@ GEN_DIR="$(sed -n 's/^DN2CPP_APP_DIR:PATH=//p' "$CMAKE_CACHE")"
 # The first export inherits Aggressive from High: each engine element class of the
 # probe's typed collections stays stripped, and NativeName is its only field row.
 # The wrapper's CachedType typeof selects native rows, one line per row.
-for element in RDUniform RDTextureFormat RDSamplerState; do
+for element in Curve2D Curve Gradient; do
     element_ti="$(grep -h "^const Dn2CppTypeInfo ti_Godot_$element = " "$GEN_DIR"/generated*.cpp || true)"
     [ -n "$element_ti" ] \
         || { echo "FAIL: the first export emitted no type info for Godot.$element" >&2; exit 1; }

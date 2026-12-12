@@ -150,6 +150,12 @@ internal interface IEmitBackend
     /// the declaration is the ABI.</summary>
     string? CalliAbiType(MethodInfo enclosing, TypeDesc declared) => null;
 
+    /// <summary>For an external SDK's known static callback collector, nominate
+    /// a helper taking the delegate and returning its raw managed entry address.
+    /// The emitter substitutes it only for a complete, unaliased IL chain
+    /// Delegate.Method.MethodHandle.GetFunctionPointer().</summary>
+    string? DirectStaticDelegatePointerHelper(MethodInfo enclosing) => null;
+
     /// <summary>Engine-wrapper allowlist trim (<c>--trim-godot-classes</c>): a backend
     /// whose engine layer registers one "native class name → allocate managed wrapper"
     /// lambda per engine class in a single registry cctor (GodotSharp's

@@ -20,6 +20,7 @@ internal sealed class GodotILDietMetadata
 
     internal readonly Dictionary<(string Assembly, string Type), TypeRow> Types = new();
     internal readonly List<string> Assemblies = new();
+    internal Version? GodotSharpVersion;
     private readonly HashSet<string> _scriptLookupAssemblies = new(StringComparer.Ordinal);
 
     internal GodotILDietMetadata(IReadOnlyList<string> paths)
@@ -28,7 +29,10 @@ internal sealed class GodotILDietMetadata
         {
             using var pe = new PEReader(ImmutableCollectionsMarshal.AsImmutableArray(File.ReadAllBytes(path)));
             var reader = pe.GetMetadataReader();
-            string assembly = reader.GetString(reader.GetAssemblyDefinition().Name);
+            var definition = reader.GetAssemblyDefinition();
+            string assembly = reader.GetString(definition.Name);
+            if (assembly == "GodotSharp")
+                GodotSharpVersion = definition.Version;
             Assemblies.Add(assembly);
             if (GodotScriptRegistration.RequiresLookup(reader)) _scriptLookupAssemblies.Add(assembly);
             foreach (var handle in reader.TypeDefinitions)

@@ -17,6 +17,7 @@
 // unregistered thread's stack is never scanned and a collection triggered from
 // it aborts. Call at the top of every entry point the engine can invoke.
 void dn2cpp_dotnetmodule_thread_guard();
+intptr_t dn2cpp_dm_static_trampoline(Dn2CppObject* delegate);
 
 // The per-frame callback pair. godotsharp_game_main_init lets the transpiled
 // ManagedCallbacks.Create fill the callback table, then reads the managed

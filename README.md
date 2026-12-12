@@ -39,7 +39,8 @@ One pure-.NET core, multiple ways to ship it:
   stock `Godot.NET.Sdk` games. The built library lands where a NativeAOT export would,
   leaving C# source, scenes, and native desktop/mobile engine runtimes unmodified (Web uses
   fork-built templates); the [forked editor][fork] drives this in one click (no
-  GDExtension). Positional interop indexing pins it strictly to **4.7.2-stable**.
+  GDExtension). Use matching **4.7.2-stable** or **4.8-stable** GodotSharp and
+  engine builds.
 - **GDExtension** — a separate lane (`--gdextension`) emitting a shared library for a stock
   Godot build with no .NET support. C# targets dn2cpp's generated `GodotSharpShim` and
   registers classes in ClassDB.
@@ -149,12 +150,14 @@ load it).
   ```
 
   Runtime backend: `runtime/dotnetmodule/`, CMake `DN2CPP_DOTNET_MODULE`.
-- **ABI pin (read before shipping).** Pinned to `godotengine/godot ed1daf0bf0`
-  (`4.7.2-stable`). Interop table indexing is positional: `NativeFuncs.Initialize` rejects
-  a table-size mismatch with `ArgumentException`, but a same-size reordering silently
-  mis-dispatches because there is no per-entry handshake. Guarded by
-  `gates/expected/godot-fork-pin.txt` and `gates/expected/godot-dotnet-abi.sha256`;
-  re-pinning runs `gates/setup-godot-dotnet.sh` and re-freezes the fingerprint.
+- **ABI matching (read before shipping).** The backend selects the supported ABI from
+  the referenced GodotSharp assembly. Use export templates built from the same ABI,
+  never a mix of versions. The engine passes a positional callback table:
+  `NativeFuncs.Initialize` rejects a size mismatch, but there is no per-entry
+  handshake for same-size reordering. Repository setup, pre-merge and release
+  packaging still verify the `4.7.2-stable` fixture pinned by
+  `gates/expected/godot-fork-pin.txt` and `gates/expected/godot-dotnet-abi.sha256`.
+  See the [re-pin procedure](docs/EDITOR-EXPORT-DESIGN.md#7-re-pin-procedure-when-moving-the-drop-infork-base).
 - **Editor integration.** The [forked Godot editor][fork] adds
   `dotnet/export_backend = dn2cpp` in `GodotTools` and `build_assemblies.py`
   ([`docs/EDITOR-EXPORT-DESIGN.md`](docs/EDITOR-EXPORT-DESIGN.md)). Releases ship
