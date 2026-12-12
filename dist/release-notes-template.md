@@ -8,20 +8,25 @@
 
 ### 機能追加・対応範囲の拡大
 
-- **Inline C++**: `[InlineCpp]` と `[InlineCppPreamble]` を追加。ネイティブ版では C++ 本体を直接呼び、CoreCLR では元の C# 本体を実行できます。直接呼び出しに加え、デリゲート、関数ポインター、リフレクションにも対応します。
-- **メソッドごとの最適化**: `[ForceInlining]` を追加し、小さな `AggressiveInlining` メソッドもネイティブで強制インライン化します。単独の `[HotPath]` はジェネリックの特殊化のみを行い、速度優先のビルド指定は `[HotPath(OptimizationLevel = HotPathOptimizationLevel.Speed)]` に分かれました。
-- **純 C# の Zstandard**: `DnZstd` を同梱し、圧縮・展開と辞書学習に対応しました。既存のネイティブ版にも切り替えられます。Brotli は入力検証を維持したままデコードを高速化しました。
-- **AOT リフレクション**: 組み込みに置き換わるメソッドを、デリゲート・関数ポインター・リフレクション経由でも呼べる範囲を拡大しました。選択されたプロパティやプリミティブの型付きメソッド検索、静的に確定する `Task.FromResult<T>`、`TypeInfo` API などに対応します。
-- **.NET API**: `GC.AllocateArray<T>` と `GCSettings`（固定の互換値）、`RuntimeHelpers.RunClassConstructor` の実行時型ハンドルと `PrepareMethod`、JIT 統計 API（AOT では 0）、型が既知の場合の実行時フィールド名による `Marshal.OffsetOf`、`TaskCompletionSource` の例外コレクション指定、`Int32.IsEvenInteger` / `IsOddInteger` をサポートしました。
-- **ライブラリ互換性の検証**: MessagePack-CSharp と MasterMemory の既存検証を v4 に更新しました。
+- **Web エクスポートの圧縮**: プリセットで無圧縮（既定）、Gzip、Brotli を選べます。圧縮を選ぶと既定では PCK と Wasm（C# や GDExtension のサイドモジュールを含む）の非圧縮版を出力せず、ページが `.gz`／`.br` を直接取得します。配信サーバーで対応する `Content-Encoding` を設定してください。`Keep Uncompressed Files` を有効にすると元ファイルも残せます。エディタからの実行では元ファイルを残します。
+- **C# の Web ビルド**: C# ゲームのサイドモジュール名を `libdn2cpp.wasm` に統一し、Wasm SIMD を既定で有効にしました。この版のエディタには同じ配布版の Web テンプレートを使用してください。ネイティブ向けのライブラリ名と単体 Wasm ビルドの SIMD 既定値は変わりません。
+- **Web のセーブ**: `OS.GetUserDataDir()` などで取得した `user://` の実パス配下への `System.IO` の変更を、Godot が IndexedDB に自動で同期します。ブラウザのストレージが利用できる場合に限り、同期前にページを閉じると直近の変更が失われることがあります。
+- **エクスポートの進捗**: Godot エディタのプログレスバーが、C# から C++ への変換、CMake の構成、コンパイル・リンク、成果物の配置に合わせて進むようになりました。
+- **リフレクションのトリミング**: CLI の `--reflection-trim-level` と Godot のエクスポートプリセットに `None`／`Conservative`／`Aggressive` を追加しました。既定は Low→None、Medium→Conservative、High→Aggressive です。High と Medium は到達するメソッド本体の判定が共通で、主な差は残すリフレクション情報です。実行時にしか対象が分からない場合は、型を明示的に保持するか、トリミングを弱めてください。
+- **LINQ**: 既定を NativeAOT と同じサイズ優先の経路にしました。処理速度、または従来のコールバックの実行回数やカスタム比較子での `Contains` の挙動が必要なら、`--fast-linq` を選べます（Godot では追加の変換引数に指定）。
+- **C++ での定数判定**: `Dn2Cpp.Runtime.CppIntrinsics.IsKnownConstant(int)` を追加しました。直接呼び出した値を Clang／GCC 系コンパイラが定数と判断できるかを調べられ、`[ForceInlining]` と組み合わせて定数向けの処理を選べます。MSVC、CoreCLR、デリゲート経由では `false` です。
+- **生成バイナリのサイズ削減**: 型情報・リフレクション情報・名前・シグネチャ・仮想呼び出し表の圧縮と共有、型や文字列の初期化、Godot のコンストラクタ登録などを見直しました。対応する ELF リンカーでは同一コードをまとめます。Android は対応 API に合わせて再配置情報を既定で圧縮し、その他の ELF ターゲットでは `DN2CPP_PACK_RELOCS` で明示的に有効化できます。
+- **Android ツールチェーン**: Godot 4.7.2 に合わせて NDK r29（`29.0.14206865`）に固定しました。DeClang を使う場合も同じ NDK を使います。エクスポートの SDK／Build Tools／JDK の設定は利用ガイドを参照してください。
+- **開発用の出力整理**: リポジトリの検証ツールは使い捨ての出力を各 worktree の `tmp/` に置き、ログや再試行の証跡は `artifacts/logs/` に残します。
 
 ### 主な修正
 
-- **Godot のエクスポート**: プロジェクトが ReadyToRun を要求していると ILDiet が変換用アセンブリを処理できなかった問題を修正しました。また、`_EnterTree` の時点でメインスレッドの `SynchronizationContext` を取得できるようにしました。
-- **Web（wasm32）の誤動作**: ネイティブ整数が分岐の合流で誤った幅になる問題と、長い数値の解析・丸めで誤った値を返す問題を修正しました。Brotli の既定デコーダーが wasm32 で展開に失敗する問題や、GCC の最適化で圧縮・展開の状態が壊れる問題も修正しました。
-- **ネイティブ変換と実行時の互換性**: Windows で一部の型付き GCHandle が生成 C++ のコンパイルエラーを引き起こす問題を修正しました。このほか、`Task.CompletedTask` のキャッシュ、例外の表示、数値整形、カルチャ、ボックス化とリフレクションを修正し、解決できない型は別の型で代用せず診断します。
+- **Web での読み込み**: 圧縮したエクスポートで、`godot.` から始まる名前の GDExtension をエンジン本体と取り違えて読み込めない問題を修正しました。エディタの Web プレビューで、小文字の16進数で URL エンコードされたファイル名を扱えない問題も修正しました。
+- **Godot の型付きコレクション**: リフレクションを Aggressive にすると、エンジン型を要素に持つ `Godot.Collections.Array<T>` や `Dictionary<TKey, TValue>` の作成時に例外が出る問題を修正しました。必要な `NativeName` だけを保持します。
+- **.NET の実行とリフレクション**: 配列を含むジェネリック型の変性判定、フレームワーク名のアセンブリにある値型の `Array.Initialize()`、構造体の `BaseType`、閉じた型を含むシグネチャの型同一性、実行時に決まるメンバー名での検索を修正しました。入れ子の `finally` を再実行したとき、以前の例外が誤って再送出される問題も修正しました。
+- **ツールチェーンの更新**: ソースのみのバンドルを既存のものに上書きした際、古い事前ビルド済みランタイムを誤って再利用しないようにしました。
 
-全コミットは <https://github.com/takuma-komatsu/dn2cpp/compare/4d3b449b4460f7700b73b7fd02f2795f92d7e46a...@@DOCS_REF@@> を参照してください。
+変更の全体は [dn2cpp のコミット差分](https://github.com/takuma-komatsu/dn2cpp/compare/d5f90352aad38d2bde42c80fff7989874e1f3188...@@DOCS_REF@@) と [Godot フォークのコミット差分](https://github.com/takuma-komatsu/godot-dn2cpp/compare/359ffc3855766658b6bc0e7b0ec6117baa61bc7b...0300379db39b4f52419cf9aa6ddb2fd1a64187dc) を参照してください。
 
 ## ダウンロード
 
