@@ -333,10 +333,8 @@ public partial class ExportProbe : Node
     }
 #endif
 
-    // Both calls below return the engine's `Error` — int-width in C++, `: long`
-    // in C# because the bindings generator widens every core enum. wasm32 checks
-    // the indirect call's signature, so the width has to be the engine's. Only
-    // bools are printed: an enum name lookup throws under reflection trimming.
+    // Array.Resize exercises the engine's Error ABI (int32 in 4.7, int64 in 4.8).
+    // wasm32 checks the exact indirect-call signature.
     private void ProbeInterop()
     {
         var arr = new Godot.Collections.Array();
@@ -350,11 +348,12 @@ public partial class ExportProbe : Node
     // throw still lets the run finish, which then prints this record last.
     private void ProbeTypedCollections()
     {
-        var uniforms = new Godot.Collections.Array<RDUniform>();
-        _typedArray = GD.VarToStr((Godot.Collections.Array)uniforms) == "Array[RDUniform]([])";
-        var samplers = new Godot.Collections.Dictionary<RDTextureFormat, RDSamplerState>();
-        _typedDictionary = GD.VarToStr((Godot.Collections.Dictionary)samplers)
-            == "Dictionary[RDTextureFormat, RDSamplerState]({})";
+        // Common resources remain available without RenderingDevice, as on Web.
+        var curves = new Godot.Collections.Array<Curve2D>();
+        _typedArray = GD.VarToStr((Godot.Collections.Array)curves) == "Array[Curve2D]([])";
+        var resources = new Godot.Collections.Dictionary<Curve, Gradient>();
+        _typedDictionary = GD.VarToStr((Godot.Collections.Dictionary)resources)
+            == "Dictionary[Curve, Gradient]({})";
     }
 
     private void PrintTypedCollections() =>

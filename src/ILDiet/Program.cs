@@ -103,6 +103,7 @@ internal sealed class DietRequest
     internal readonly List<(string Assembly, string Type)> TypeRoots = new();
     internal readonly List<(string Assembly, string Type, string Method)> MethodRoots = new();
     internal readonly List<(string Assembly, string BaseType)> ConditionalMembers = new();
+    internal readonly List<(string NestedType, string Method)> ConditionalNestedMethods = new();
     internal readonly List<(string Assembly, string Type)> SuppressedSeedTypes = new();
     internal readonly List<(string Assembly, string Type)> RegistrationAttributes = new();
     internal readonly List<(string Assembly, string Type, string Method)> ConstructorRegistries = new();
@@ -176,6 +177,10 @@ internal sealed class DietRequest
                 case "conditionalMembers":
                     Check(child, "conditionalMembers", "assembly", "baseType");
                     request.ConditionalMembers.Add((Required(child, "assembly"), Required(child, "baseType")));
+                    break;
+                case "conditionalNestedMethod":
+                    Check(child, "conditionalNestedMethod", "type", "method");
+                    request.ConditionalNestedMethods.Add((Required(child, "type"), Required(child, "method")));
                     break;
                 case "cut": Check(child, "cut", "method"); request.Cuts.Add(Required(child, "method")); break;
                 default: throw new NotSupportedException("unknown request element: " + child.Name);

@@ -921,9 +921,12 @@ internal sealed partial class MethodCompiler : IEvalStack
         if (TryEmitStaticDelegateRegistry(bodyBlock, insns))
             return FinishBody();
 
+        PrepareStaticDelegatePointerChains(insns, bodyBlock);
         int insnBodyEnd = _body.Length;
         foreach (var insn in insns)
         {
+            if (_staticDelegatePointerTail?.Contains(insn.Offset) == true)
+                continue;
             // 1. Close catch blocks ending here (innermost first).
             if (_catchGroupEndsAt.TryGetValue(insn.Offset, out var closingGroups))
                 foreach (var g in closingGroups)
@@ -2732,6 +2735,13 @@ internal sealed partial class MethodCompiler : IEvalStack
 
     private void Translate(Instruction insn)
     {
+        if (_staticDelegatePointerStarts?.Contains(insn.Offset) == true)
+        {
+            var target = Pop();
+            Push(StackKind.Ptr, "intptr_t",
+                $"{_staticDelegatePointerHelper}({Cast(target, "Dn2CppObject*")})");
+            return;
+        }
         var op = insn.OpCode;
         switch (op)
         {
