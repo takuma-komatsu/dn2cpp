@@ -162,9 +162,7 @@ internal sealed partial class CppEmitter
                 string parameterTable = parameterRows.Count == 0 ? "nullptr" : symbol + "_params";
                 if (parameterRows.Count > 0)
                     _e.EmitMetadataTable(_sb, "Dn2CppParamInfo", parameterTable, parameterRows);
-                string returnType = RenderConstraintSignature(signature.ReturnType, ConstraintRecipeUse.MethodSignature);
-                string parameterTypes = RenderConstraintVector(signature.ParameterTypes.ToArray(), ConstraintRecipeUse.MethodSignature);
-                _sb.AppendLine($"static const Dn2CppMethodDefinitionSignature {symbol}_signature = {{ {returnType}, {parameterTypes}, {signature.ParameterTypes.Length} }};");
+                string definitionSignature = RenderMethodDefinitionSignature(signature);
                 var rows = constructor ? constructors : methods;
                 if (!constructor)
                     addresses[handle] = rows.Count.ToString();
@@ -180,7 +178,7 @@ internal sealed partial class CppEmitter
                     MetadataValue.Signed(System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(handle)), MetadataValue.Signed(genericArity), MetadataValue.Ref("nullptr"), MetadataValue.Ref("nullptr"), MetadataValue.Signed(0),
                     MetadataValue.Signed(0), MetadataValue.Ref("nullptr"), MetadataValue.Signed(0), MetadataValue.Signed(0),
                     MetadataValue.Text("symbolic"), MetadataValue.Signed(0), MetadataValue.Signed(0), MetadataValue.Ref("nullptr"),
-                    MetadataValue.Ref(RenderFormalParameters(owner.Module, method.GetGenericParameters(), ConstraintRecipeUse.MethodParameter)), MetadataValue.Ref("nullptr"), MetadataValue.Ref("nullptr"), MetadataValue.Ref("nullptr"), MetadataValue.Ref("&" + symbol + "_signature"),
+                    MetadataValue.Ref(RenderFormalParameters(owner.Module, method.GetGenericParameters(), ConstraintRecipeUse.MethodParameter)), MetadataValue.Ref("nullptr"), MetadataValue.Ref("nullptr"), MetadataValue.Ref("nullptr"), MetadataValue.Ref(definitionSignature),
                     MetadataValue.Ref("nullptr"), MetadataValue.Ref(returnAttributes.Expr), MetadataValue.Signed(returnAttributes.Count),
                     MetadataValue.Signed(ConstructorBindingFlags(name, signature.Header,
                         signature.ParameterTypes.Length != 0 && signature.ParameterTypes[signature.ParameterTypes.Length - 1].Kind == 6,
