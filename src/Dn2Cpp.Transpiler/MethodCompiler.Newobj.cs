@@ -2298,7 +2298,9 @@ internal sealed partial class MethodCompiler
             {
                 foreach (var arg in delegateMethod.Context.MethodArgs)
                     _c.NoteTypeIdentityClosure(arg, keepSeed: false);
-                Emit($"{dg}->f_identity = &{_c.NoteDelegateIdentity(delegateMethod, fnPtr.DelegateVirtual)};");
+                string identity = _emitDelegateRegistryRow ? RegistryTarget + ".identity"
+                    : "&" + _c.NoteDelegateIdentity(delegateMethod, fnPtr.DelegateVirtual);
+                Emit($"{dg}->f_identity = {identity};");
             }
             Emit($"dn2cpp_gc_write_barrier((void*)({dg}));");
             _stack.Add(new StackEntry(dg, StackKind.Ref, cls.CppStructName + "*"));

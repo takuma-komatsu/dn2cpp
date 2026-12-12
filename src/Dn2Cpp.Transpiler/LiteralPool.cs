@@ -24,7 +24,9 @@ internal sealed class LiteralPool
     /// into one array.</summary>
     private readonly Dictionary<int, List<int>> _blobsByHash = new();
 
-    public string GetOrAdd(string value)
+    public string GetOrAdd(string value) => $"{StringTableSymbol}[{GetOrAddIndex(value)}]";
+
+    internal int GetOrAddIndex(string value)
     {
         if (!_map.TryGetValue(value, out int idx))
         {
@@ -32,7 +34,7 @@ internal sealed class LiteralPool
             Literals.Add(value);
             _map.Add(value, idx);
         }
-        return $"{StringTableSymbol}[{idx}]";
+        return idx;
     }
 
     /// <summary>Interns one RVA blob by content. Two <c>ldtoken</c>s of the same

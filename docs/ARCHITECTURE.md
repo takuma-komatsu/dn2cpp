@@ -799,6 +799,13 @@ Optional, with the invariant each exists for:
   vtable/interface slot `(receiver, <params>)`. Wrong is invisible on a flat
   native ABI and traps on wasm, where `call_indirect` carries a type immediate.
   See `MethodCompiler.FtnStubShape`.
+- `CompactStaticDelegateRegistry` — nominates a generated constructor for
+  straight-line registry compaction. The .NET-module backend nominates the
+  GodotSharp wrapper registry. Only the exact dictionary-and-delegate shape
+  is compacted, after ILDiet and wrapper redirection have selected each
+  effective factory. The first addition keeps its initializer trigger;
+  subsequent additions use the same delegate allocation, checks, GC work,
+  and call lowering in source order.
 - `CalliAbiType` — overrides a `calli` return's C++ ABI type when a target's
   native declaration is narrower than its managed signature. The default keeps
   the declared type; DotnetModule uses it for GodotSharp's core-enum returns.
