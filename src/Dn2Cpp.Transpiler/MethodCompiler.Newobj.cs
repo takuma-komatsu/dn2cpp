@@ -91,7 +91,8 @@ internal sealed partial class MethodCompiler
             && !ReferenceEquals(implementation, _method)
             && (CoreIntrinsics.PiAbsentGlobalizationNative.Matches(callee)
                 || CoreIntrinsics.PiAbsentCoreClrQCall.Matches(callee)
-                || Compilation.IsNetworkFrameworkObjectImport(callee)))
+                || Compilation.IsNetworkFrameworkObjectImport(callee)
+                || _c.UsesLazyFrameworkPInvoke(callee)))
         {
             EmitNativeImplCall(callee, implementation);
             return;

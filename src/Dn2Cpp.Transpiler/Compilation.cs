@@ -7013,14 +7013,14 @@ internal sealed partial class Compilation
     /// same import.</summary>
     public bool LowersToPInvoke(MethodInfo m)
     {
-        if (m.Rva != 0 || m.PInvoke is null || m.FeatureGuardValue is not null)
+        if (m.Rva != 0 || m.PInvoke is not { } import || m.FeatureGuardValue is not null)
             return false;
 
-        // User/library imports are the dynamic-loading surface. Framework imports
-        // remain behind their intrinsic/refusal boundary; absent runtime modules
-        // use a callable refusal through this same route.
-        if (!IsFrameworkAssemblyName(m.DeclaringClass.Module.AssemblyName)
-            || IsDirectPInvoke(m) || IsAbsentGlobalizationImport(m) || IsNetworkFrameworkObjectImport(m))
+        // Ordinary external imports use the same marshaller and loader as app imports.
+        // CoreCLR's runtime/hosting ABI and the absent ICU PAL are not OS libraries.
+        if (!RequiresFrameworkNativeRuntime(import.ModuleName)
+            || !IsFrameworkAssemblyName(m.DeclaringClass.Module.AssemblyName)
+            || IsDirectPInvoke(m) || IsAbsentGlobalizationImport(m))
             return true;
 
         // A concrete cut lowering owns both calls and addresses. The intrinsic-type
@@ -7030,8 +7030,15 @@ internal sealed partial class Compilation
                 || row.EmitArm == InterceptEmitArm.IntrinsicDispatch);
     }
 
-    // dyld supplies these ownership operations only on Apple platforms. Binding the
-    // original absolute path on first use also honors the declaring assembly's resolver.
+    private static bool RequiresFrameworkNativeRuntime(string module) =>
+        module is "QCall" or "hostpolicy" or "libhostpolicy"
+            or "System.Globalization.Native" or "libSystem.Globalization.Native";
+
+    internal bool UsesLazyFrameworkPInvoke(MethodInfo method) =>
+        method.PInvoke is { } import && !RequiresFrameworkNativeRuntime(import.ModuleName)
+        && IsFrameworkAssemblyName(method.DeclaringClass.Module.AssemblyName) && !IsDirectPInvoke(method);
+
+    // Reflection can bind these exact Network.framework ownership operations.
     internal static bool IsNetworkFrameworkObjectImport(MethodInfo method)
     {
         if (method.PInvoke is not { ModuleName: "/System/Library/Frameworks/Network.framework/Network" } import
@@ -7108,9 +7115,9 @@ internal sealed partial class Compilation
     /// (<c>libSystem.Native</c> — the <c>SystemNative_*</c> POSIX wrappers implemented in
     /// <c>runtime/core/platform/posix/</c>), plain <c>libc</c> (always-linked platform
     /// symbols, e.g. macOS <c>clonefile</c>), and <c>libSystem.IO.Compression.Native</c>
-    /// (the runtime's zlib wrappers and the vendored Brotli and Zstandard exports). Everything else in a
-    /// referenced module stays on the intrinsic/throw boundary (runtime-internal QCalls,
-    /// Windows-only libraries). <c>libSystem.Security.Cryptography.Native.Apple</c> is
+    /// (the runtime's zlib wrappers and the vendored Brotli and Zstandard exports). This
+    /// list selects a direct binding, not which external imports may be called.
+    /// <c>libSystem.Security.Cryptography.Native.Apple</c> is
     /// the <c>AppleCryptoNative_*</c> digest/HMAC/random surface implemented portably in
     /// <c>runtime/core/intrinsics/dn2cpp_apple_crypto_digest.cpp</c> plus the
     /// SystemNative-ABI-only random adapter in
@@ -7173,13 +7180,8 @@ internal sealed partial class Compilation
     /// entry-point names, one spelling apart — verified against the real win-x64 and
     /// osx-arm64/linux-x64 metadata — so it resolves against the identical
     /// <c>dn2cpp_zlib_native.cpp</c> shim and vendored codec exports, no separate
-    /// Windows implementation needed. Everything else in a
-    /// referenced module — <c>System.Globalization.Native</c> (ICU),
-    /// runtime-internal QCalls — stays on the intrinsic/throw boundary, same posture
-    /// as POSIX. This fixed set names only modules the runtime/platform itself
-    /// provides; the per-run opt-in path coexists with it —
-    /// User declarations do not use this fixed set to decide admission: all reachable
-    /// imports are accepted and bind lazily unless <c>--direct-pinvoke</c> selects them.
+    /// Windows implementation needed. Ordinary imports outside these direct
+    /// bindings use the platform loader unless <c>--direct-pinvoke</c> selects them.
     /// </para></summary>
     public static bool IsRuntimeProvidedPInvokeModule(string module) =>
         module is "libSystem.Native" or "libc" or "libSystem.IO.Compression.Native"
@@ -7220,28 +7222,14 @@ internal sealed partial class Compilation
             // to those dn2cpp_http2_call_* entry points, the same posture as the zlib shim.
             or "dn2cpp_http";
 
-    /// <summary>Framework imports admitted one entry point at a time, from Windows
-    /// modules <see cref="IsRuntimeProvidedPInvokeModule"/> does not admit whole. Both
-    /// sets are what the win-x64 CoreLib's <c>LowLevelLock</c> stands on
-    /// (<c>LowLevelThreadBlocker</c> allocates its state cache-line aligned and blocks
-    /// in <c>LowLevelFutex</c>), reached through <c>RegisteredWaitHandle</c>'s static
-    /// lock.
-    /// <para><c>ucrtbase.dll</c>: the aligned heap behind the real
-    /// <c>NativeMemory.AlignedAlloc</c>/<c>AlignedFree</c> bodies in-CoreLib callers
-    /// run. A direct call binds the C runtime the binary itself links, which is the one
-    /// <c>dn2cpp_native_aligned_alloc</c>/<c>_free</c> (the intercepted cross-assembly
-    /// route) call, so a block from either route may be released by the other. That
-    /// is why these are direct and never lazily bound: a loaded <c>ucrtbase.dll</c> is
-    /// a second allocator beside a statically linked CRT. The module's plain
-    /// <c>malloc</c> family stays refused; nothing reached needs it.</para>
-    /// <para><c>api-ms-win-core-synch-l1-2-0.dll</c>: the address-wait pair. An API
-    /// set has no import library of its own name; <c>synchronization.lib</c> exports
-    /// it, and <c>runtime/CMakeLists.txt</c> links that on the WIN32 arm.</para>
-    /// Neither module yields a link token (<see cref="LinkLibToken"/>).</summary>
+    /// <summary>Bind framework allocators to the same CRT heap the runtime frees
+    /// from, and the Windows address-wait pair to the already-linked synchronization.lib.
+    /// Other imports from these modules can still bind lazily.</summary>
     public static bool IsRuntimeProvidedPInvokeEntry(string module, string entryPoint) =>
         module switch
         {
-            "ucrtbase.dll" => entryPoint is "_aligned_malloc" or "_aligned_free",
+            "ucrtbase.dll" => entryPoint is "malloc" or "calloc" or "realloc" or "free"
+                or "_aligned_malloc" or "_aligned_realloc" or "_aligned_free",
             "api-ms-win-core-synch-l1-2-0.dll" =>
                 entryPoint is "WaitOnAddress" or "WakeByAddressSingle",
             _ => false,

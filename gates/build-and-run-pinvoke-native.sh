@@ -112,21 +112,46 @@ invoke_cli "$app" -r "$corelib" -r "$reflib" \
 [ "$(tr -d '\r' < "$DIRECT_SELECTOR_OUT/pinvoke-symbols.txt")" = $'dn2cpptest\tdn2cpptest_add' ] \
     || { echo "FAIL: entry-point selector emitted symbols beyond its exact match" >&2; exit 1; }
 
-if [ "$DN2CPP_OS" = macos ]; then
-    echo "== direct framework imports use the runtime's framework link =="
+if [ "$DN2CPP_OS" = macos ] || [ "$DN2CPP_OS" = windows ]; then
+    echo "== platform framework import bindings =="
     build_gate_proj gates/fixtures/pinvoke-framework/FrameworkProbe.csproj
-    framework_app="gates/fixtures/pinvoke-framework/bin/$CONFIG/$TFM/FrameworkProbe.dll"
+    framework_dir="gates/fixtures/pinvoke-framework/bin/$CONFIG/$TFM"
+    framework_app="$framework_dir/FrameworkProbe.dll"
     framework_out="artifacts/pinvokenative-framework-$CONFIG"
-    invoke_cli "$framework_app" -r "$corelib" -r "$(dirname "$corelib")/System.Net.Security.dll" --auto-ref \
-        --direct-pinvoke '/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation' \
-        -o "$framework_out"
-    [ ! -e "$framework_out/pinvoke-libs.txt" ] && [ ! -e "$framework_out/pinvoke-symbols.txt" ] \
-        || { echo "FAIL: the always-linked framework emitted a library token" >&2; exit 1; }
+    framework_args=()
+    if [ "$DN2CPP_OS" = macos ]; then
+        framework_args=(-r "$(dirname "$corelib")/System.Net.Security.dll"
+            --direct-pinvoke '/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
+    else
+        # Exercise binding policy on an import declared by a framework-named fixture,
+        # alongside actual CoreLib imports reached through SecureString.
+        framework_app="$framework_dir/System.FrameworkProbe.dll"
+    fi
+    invoke_cli "$framework_app" -r "$corelib" --auto-ref "${framework_args[@]}" -o "$framework_out"
+    if [ "$DN2CPP_OS" = macos ]; then
+        [ ! -e "$framework_out/pinvoke-libs.txt" ] && [ ! -e "$framework_out/pinvoke-symbols.txt" ] \
+            || { echo "FAIL: the always-linked framework emitted a library token" >&2; exit 1; }
+        framework_expected=$'core-foundation=True\nnetwork-ownership=True'
+    else
+        for symbol in CryptProtectMemory CryptUnprotectMemory; do
+            grep -Fq "dn2cpp_pinvoke_resolve(\"crypt32.dll\", \"$symbol\", \"System.Private.CoreLib\"" \
+                "$framework_out"/generated*.cpp \
+                || { echo "FAIL: the framework import $symbol did not bind lazily" >&2; exit 1; }
+        done
+        if [ -e "$framework_out/pinvoke-libs.txt" ] && grep -Eiq '^crypt32[[:space:]]*$' "$framework_out/pinvoke-libs.txt"; then
+            echo "FAIL: the lazy framework import added a static crypt32 dependency" >&2
+            exit 1
+        fi
+        grep -Fq 'dn2cpp_pinvoke_resolve("ucrtbase.dll", "abs", "System.FrameworkProbe"' \
+            "$framework_out"/generated*.cpp \
+            || { echo "FAIL: a non-allocator CRT import did not bind lazily" >&2; exit 1; }
+        framework_expected=$'secure-string-roundtrip=True\ncrt-nonallocator=True'
+    fi
     compile_console "$framework_out" FrameworkProbe
     gate_capture_ok "$framework_out/native" run_bounded "$framework_out/FrameworkProbe$EXE_EXT"
     gate_capture_ok "$framework_out/oracle" run_bounded dotnet exec "$framework_app"
     gate_output compare "$framework_out/native.stdout" "$framework_out/oracle.stdout"
-    gate_assert_text "$framework_out/native.stdout" $'core-foundation=True\nnetwork-ownership=True'
+    gate_assert_text "$framework_out/native.stdout" "$framework_expected"
 fi
 
 echo "== 6/11 Asserting the ByValTStr struct-field crossing refuses at transpile =="

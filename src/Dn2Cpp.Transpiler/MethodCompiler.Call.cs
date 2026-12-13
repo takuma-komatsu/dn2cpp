@@ -2538,9 +2538,9 @@ internal sealed partial class MethodCompiler
         }
 
         // A P/Invoke (`[DllImport]`) method has no IL body; lower a call through the
-        // shared marshaller to lazy resolution or a selected direct native bind. Framework
-        // imports stay on the intrinsic/throw boundary unless explicitly selected or backed
-        // by a runtime-provided module. The latter includes the .NET PAL
+        // shared marshaller to lazy resolution or a selected direct native bind. Ordinary
+        // imports use this route even when declared by the framework. Private runtime
+        // imports keep their dedicated lowering or refusal. Direct bindings include the .NET PAL
         // (`libSystem.Native`, the SystemNative_* POSIX wrappers, which the dn2cpp
         // runtime implements itself in runtime/core/platform/posix/) and plain `libc`
         // imports (always-linked platform symbols, e.g. macOS `clonefile`). Those two

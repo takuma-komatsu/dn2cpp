@@ -151,14 +151,14 @@ user identity, and the low-level monitor.
 
 **This surface is a POSIX-family obligation, not a universal one.**
 
-- **Windows has no `system_native` file at all.** The win-x64 CoreLib's Interop
-  layer P/Invokes `kernel32`, `ntdll`, `ole32`, `ws2_32`, `iphlpapi`, `advapi32`
-  directly in already-blittable shapes, so those calls direct-link once the
-  modules are admitted to `Compilation.IsRuntimeProvidedPInvokeModule`. The port
-  is a line in the transpiler and a `target_link_libraries` row. A module that
-  must not be bound whole — the C runtime, whose aligned heap has to be the one
-  the runtime frees with, or an API set with no import library of its own name —
-  is admitted per entry point in `Compilation.IsRuntimeProvidedPInvokeEntry`.
+- **Windows has no `system_native` file at all.** CoreLib calls Win32 directly.
+  Ordinary framework imports use the existing marshaller and platform loader
+  without registration. `Compilation.IsRuntimeProvidedPInvokeModule` selects
+  direct bindings for symbols already supplied by the runtime or linked platform
+  libraries. Framework allocator imports from `ucrtbase.dll` bind to the image's
+  linked CRT so allocation and deallocation share a heap. The address-wait pair
+  binds directly to `synchronization.lib`. Other imports from those modules use
+  the loader unless explicitly selected for direct binding.
 - **wasm defines 65.** They live in
   `runtime/core/platform/wasm/dn2cpp_system_native_wasm.cpp`, in groups,
   alongside Darwin `libc` fallback entry points (`clonefile`,

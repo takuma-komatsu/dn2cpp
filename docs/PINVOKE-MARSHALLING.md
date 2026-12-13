@@ -6,7 +6,8 @@ shapes below. Each row is a feature of the low-level interop surface, and the
 native side of every one of them is exercised by
 `samples/native/dn2cpptest/dn2cpptest.c`.
 
-User imports bind lazily on their first call. The declaring assembly's registered
+Ordinary imports, including imports declared by the framework, bind lazily on
+their first call. The declaring assembly's registered
 `DllImportResolver` runs first; a zero handle falls through to the platform loader,
 then the requested export is looked up. Concurrent unresolved callers may each run the
 resolver; the ABI-typed call site atomically publishes and caches a result for later
@@ -15,14 +16,20 @@ that cache, so a delegate or function pointer over an import already called does
 run the resolver again.
 `--direct-pinvoke <module[!entrypoint]>` keeps a
 selected import on the static-link path, and `--direct-pinvoke '*'` selects all
-imports for static-only targets. Framework imports retain their intrinsic/refusal
-boundary unless the runtime supplies the import or a direct selector admits it.
-The macOS `System.Net.Security` imports for `nw_retain` and `nw_release` bind
-lazily to the absolute Network.framework path declared in the assembly.
-The wildcard never admits CoreLib's private `QCall` module, which no target can
-link; only a selector naming the module or its entry point does.
-Matching is ordinal and exact. Only direct imports are written to `pinvoke-libs.txt`
-and `pinvoke-symbols.txt`.
+imports for static-only targets. Framework imports supplied by the dn2cpp runtime
+or already linked platform libraries keep their direct bindings. Private runtime
+imports such as `QCall` and the absent ICU PAL keep their existing lowering or
+refusal; they do not fall through to ordinary lazy loading. The wildcard never
+admits CoreLib's private `QCall` module: only a selector naming the module or its
+entry point does.
+Selector matching is ordinal and exact. Only direct imports are written to
+`pinvoke-libs.txt` and `pinvoke-symbols.txt`.
+
+On Windows the lazy resolver looks up the emitted entry point verbatim; it does
+not probe the `A` or `W` suffixes for declarations without `ExactSpelling`.
+Unsuffixed declarations such as Visual Basic's `MoveFile`, `MoveFileEx`, or
+`GetVolumeInformation` can still throw `EntryPointNotFoundException`. When declaring
+an import, specify the actual export and its matching character set.
 
 **The last column attributes each row to a bucket and a section, never to a gate
 script**: a gate name is what a fold retires, while the section name is what a fold
