@@ -16,8 +16,8 @@ internal sealed partial class MethodCompiler
             return;
 
         // The address operand must be a compiler spill, not an observable handle.
-        // Reject a spill that has any use outside one of these five-instruction windows.
-        var matches = new List<(int Start, int Local)>();
+        // Reject a spill that has any use outside one of these folded chains.
+        var matches = new List<(int Start, int End, int Local)>();
         var uses = new Dictionary<int, int>();
         for (int i = 0; i < insns.Count; i++)
         {
@@ -29,14 +29,21 @@ internal sealed partial class MethodCompiler
                 || !ILDecoder.IsStoreLocal(insns[i + 2].OpCode)
                 || ILDecoder.LocalIndex(insns[i + 2]) is not int slot
                 || (uint)slot >= (uint)_locals.Count
-                || _locals[slot].Type?.Class?.FullName != "System.RuntimeMethodHandle"
-                || insns[i + 3].OpCode is not (ILOpCode.Ldloca or ILOpCode.Ldloca_s)
-                || ILDecoder.LocalIndex(insns[i + 3]) != slot
-                || insns[i + 4].OpCode != ILOpCode.Call)
+                || _locals[slot].Type?.Class?.FullName != "System.RuntimeMethodHandle")
+                continue;
+
+            // Roslyn can pad the long local encodings with NOPs.
+            int address = SkipNops(insns, i + 3);
+            if (address == insns.Count
+                || insns[address].OpCode is not (ILOpCode.Ldloca or ILOpCode.Ldloca_s)
+                || ILDecoder.LocalIndex(insns[address]) != slot)
+                continue;
+            int end = SkipNops(insns, address + 1);
+            if (end == insns.Count || insns[end].OpCode != ILOpCode.Call)
                 continue;
 
             bool separateEntry = false;
-            for (int j = i + 1; j <= i + 4; j++)
+            for (int j = i + 1; j <= end; j++)
                 if (_labels.Contains(insns[j].Offset)
                     || _liveness?.LiveAt(insns[j].Offset) == false || _liveness?.ElidedAt(insns[j].Offset) == true)
                     separateEntry = true;
@@ -44,10 +51,10 @@ internal sealed partial class MethodCompiler
                 || _liveness?.ElidedAt(insns[i].Offset) == true
                 || !IsCoreCall(insns[i], "System.Delegate", "get_Method")
                 || !IsCoreCall(insns[i + 1], "System.Reflection.MethodBase", "get_MethodHandle")
-                || !IsCoreCall(insns[i + 4], "System.RuntimeMethodHandle", "GetFunctionPointer"))
+                || !IsCoreCall(insns[end], "System.RuntimeMethodHandle", "GetFunctionPointer"))
                 continue;
 
-            matches.Add((i, slot));
+            matches.Add((i, end, slot));
         }
 
         foreach (var group in matches.GroupBy(match => match.Local))
@@ -56,13 +63,20 @@ internal sealed partial class MethodCompiler
                 continue;
             _staticDelegatePointerStarts ??= new();
             _staticDelegatePointerTail ??= new();
-            foreach (var (start, _) in group)
+            foreach (var (start, end, _) in group)
             {
                 _staticDelegatePointerStarts.Add(insns[start].Offset);
-                for (int j = start + 1; j <= start + 4; j++)
+                for (int j = start + 1; j <= end; j++)
                     _staticDelegatePointerTail.Add(insns[j].Offset);
             }
         }
+    }
+
+    private static int SkipNops(List<Instruction> insns, int index)
+    {
+        while (index < insns.Count && insns[index].OpCode == ILOpCode.Nop)
+            index++;
+        return index;
     }
 
     private bool IsCoreCall(Instruction instruction, string owner, string name)
