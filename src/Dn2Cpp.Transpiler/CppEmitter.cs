@@ -9114,9 +9114,8 @@ internal sealed partial class CppEmitter
         // field. Boehm scans the object conservatively, so a non-overlapping
         // reference is found and kept alive wherever it lands (the common interop /
         // tagged-union-with-a-reference shape); but a reference sharing bytes with
-        // another arm has byte-exact overlap semantics this union emission does not
-        // model — and the CLR type loader itself rejects overlapping object
-        // references, so any type that loaded has none. Reject the overlap loudly.
+        // another arm has overlap semantics this union emission does not model.
+        // That includes compatible reference slots that CLR permits to alias.
         foreach (var (f, off, size, gc) in placed)
         {
             if (!gc) continue;

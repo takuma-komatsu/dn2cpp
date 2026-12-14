@@ -5346,16 +5346,10 @@ internal sealed partial class CppEmitter
                 else
                 {
                     string thunk = $"eqthunk_{cls.CppName}";
-                    // The minted walk is TYPED (its callers all hold two T's; boxing them to
-                    // re-enter an object-taking signature would allocate on every probe), so
-                    // the boxed entry is where the type check and the unbox live — the two
-                    // lines a record's Equals(object) is. `b->type == a->type` rather than a
-                    // baked &ti_: identical here (the receiver IS this class), and it keeps
-                    // the thunk independent of which type-info symbol it sits next to.
-                    _sb.AppendLine(ReferenceEquals(eq, synEq) && _c.ContainsVectorStorage(TypeDesc.MakeClass(cls))
-                        ? $"static int32_t {thunk}(Dn2CppObject* a, Dn2CppObject* b) {{ if (!b || b->type != a->type) return 0; {cls.CppStructName} value; std::memcpy(&value, b + 1, sizeof(value)); return {eq.Emittable.CppName}(({cls.CppStructName}*)(a + 1), value); }}"
-                        : ReferenceEquals(eq, synEq)
-                        ? $"static int32_t {thunk}(Dn2CppObject* a, Dn2CppObject* b) {{ return (b && b->type == a->type) ? {eq.Emittable.CppName}(({cls.CppStructName}*)(a + 1), *({cls.CppStructName}*)(b + 1)) : 0; }}"
+                    // Keep both boxes alive while the typed walk reads live
+                    // fields across user callbacks. The Object entry checks identity.
+                    _sb.AppendLine(ReferenceEquals(eq, synEq)
+                        ? $"static int32_t {thunk}(Dn2CppObject* a, Dn2CppObject* b) {{ if (!b || b->type != a->type) return 0; int32_t equal = {eq.Emittable.CppName}(({cls.CppStructName}*)(a + 1), ({cls.CppStructName}*)(b + 1)); DN2CPP_WEB_GC_LIVENESS(a); DN2CPP_WEB_GC_LIVENESS(b); return equal; }}"
                         : $"static int32_t {thunk}(Dn2CppObject* a, Dn2CppObject* b) {{ {BoxedEntryGuard(eq)}return {eq.Emittable.CppName}(({cls.CppStructName}*)(a + 1), b); }}");
                     equals = $"&{thunk}";
                 }

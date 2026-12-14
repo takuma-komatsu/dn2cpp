@@ -1511,45 +1511,45 @@ internal sealed partial class Compilation
     internal static IEnumerable<FieldInfo> StructuralFields(ClassInfo c) =>
         c.Fields.Where(f => !f.IsStatic && !f.IsLiteral);
 
-    /// <summary>Whether a value type is shaped so that a field walk is even meaningful.
-    /// The carve-outs, and why each one is one:
-    /// <list type="bullet">
-    /// <item>explicit layout — only fixed-width integral fields have a supported
-    /// field walk; overlapping aliases contribute redundant but consistent values;</item>
-    /// <item>ref struct — never boxed, and never a key;</item>
-    /// <item>intrinsic-mapped (BOTH tests: the name table misses a closed generic
-    /// intrinsic like Vector128&lt;T&gt;, which only <see cref="ClassInfo.IntrinsicCppName"/>
-    /// catches) — its members are emitted inline and never transpiled;</item>
-    /// <item>canonical-world — a placeholder's fields are the placeholder's, so a verdict
-    /// taken here would be baked for every real T that shares the owner. The taint at the
-    /// emit site (MethodCompiler) is what routes those to per-instantiation bodies.</item>
-    /// </list></summary>
+    // Layout is owned by the C++ emitter, not the comparer. A field walk is
+    // valid whenever the value has managed storage and each field has a lowering.
     private static bool SynthesizableShape(ClassInfo c) =>
         c.IsValueType && !c.IsEnum && !c.IsByRefLike
         && !CoreIntrinsics.IsIntrinsicType(c.FullName) && c.IntrinsicCppName is null
-        && !ContainsCanonPlaceholder(c)
-        && (!c.IsExplicitLayout || HasIntegralExplicitFields(c));
+        && !ContainsCanonPlaceholder(c);
 
-    private static bool HasIntegralExplicitFields(ClassInfo c)
+    // Primitive-only folds have no user code or runtime reference dispatch to
+    // observe. Keep their distribution without hashing the rest of a complex
+    // struct after .NET's selected field (which could throw or run user code).
+    internal static bool FoldAllStructuralHashes(ClassInfo c) =>
+        StructuralFields(c).All(f => f.Type switch
+        {
+            { Kind: TypeKind.Pointer } or { Kind: TypeKind.Class, Class.IsEnum: true } => true,
+            { Kind: TypeKind.Primitive } t => !t.IsObject && !t.IsString,
+            _ => false,
+        });
+
+    // Only a null reference is skipped. A Nullable<T> field is a selected
+    // value even when boxing it produces null, contributing zero in that case.
+    internal static bool CanSkipStructuralHashField(TypeDesc t) =>
+        t.IsString || MethodCompiler.IsReferenceKeyType(t);
+
+    internal IEnumerable<FieldInfo> StructuralHashFields(ClassInfo c)
     {
-        bool any = false;
+        bool fold = FoldAllStructuralHashes(c);
         foreach (var field in StructuralFields(c))
         {
-            if (field.ExplicitOffset < 0 || field.ByValArraySize >= 0)
-                return false;
-            var t = field.Type;
-            var code = t.Kind == TypeKind.Primitive ? t.Primitive
-                : t is { Kind: TypeKind.Class, Class: { IsEnum: true } e }
-                    ? e.EnumUnderlying : PrimitiveTypeCode.Void;
-            if (code is not (PrimitiveTypeCode.SByte or PrimitiveTypeCode.Byte
-                or PrimitiveTypeCode.Int16 or PrimitiveTypeCode.UInt16
-                or PrimitiveTypeCode.Int32 or PrimitiveTypeCode.UInt32
-                or PrimitiveTypeCode.Int64 or PrimitiveTypeCode.UInt64))
-                return false;
-            any = true;
+            yield return field;
+            if (!fold && !CanSkipStructuralHashField(field.Type))
+                yield break;
         }
-        return any;
     }
+
+    internal static bool UsesStructuralValueIntrinsic(TypeDesc t) =>
+        MethodCompiler.IntrinsicValueTypeFn(t) is not null
+        || MethodCompiler.IsCancellationTokenValue(t) || MethodCompiler.IsGCHandleValue(t)
+        || CoreIntrinsics.IsVectorValueType(t)
+        || MethodCompiler.IntrinsicPointerValueType(t) is not null;
 
     // The two abstract roots System.Enum / System.ValueType need no carve-out here, and
     // the invariant that keeps it that way lives one level up: BOTH are modeled as
@@ -1580,19 +1580,18 @@ internal sealed partial class Compilation
     {
         if (!SynthesizableShape(c))
             return false;
-        // Its built-in Equals throws when called, even when its element has no
-        // structural comparison. A containing field walk can short-circuit first.
+        // Both public defaults throw after their entry checks, without reading elements.
         if (c.InlineArrayLength > 0)
-            return !hash;
+            return true;
         if (!visiting.Add(c))
             return true;
         try
         {
-            foreach (var f in StructuralFields(c))
+            foreach (var f in hash ? StructuralHashFields(c) : StructuralFields(c))
             {
-                // [MarshalAs(ByValArray, SizeConst = N)]: the field IS N elements laid out
-                // inline, not one value — comparing it as a single field would read the first.
-                if (f.ByValArraySize >= 0)
+                // ByValArray is inline in the emitted layout, not a managed array
+                // reference; there is no CLR field identity to compare or hash.
+                if (f.ByValArraySize >= 0 || (c.IsExplicitLayout && f.ExplicitOffset < 0))
                     return false;
                 if (!CanCompareStructuralField(f.Type, hash, visiting))
                     return false;
@@ -1620,8 +1619,8 @@ internal sealed partial class Compilation
         // Nullable<U> — so the walk compares/hashes U, and it is U that has to be walkable.
         if (NullableUnderlying(t) is { } nu)
             return CanCompareStructuralField(nu, hash, visiting);
-        // Raw data-pointer fields have address identity, not pointee value semantics.
-        if (t is { Kind: TypeKind.Pointer, IsFunctionPointer: false })
+        // Data and function pointer fields compare addresses, never pointees.
+        if (t.Kind == TypeKind.Pointer)
             return true;
         if (t.IsString)
             return true;
@@ -1634,34 +1633,25 @@ internal sealed partial class Compilation
         // what a boxed field reaches in .NET.
         if (MethodCompiler.IsReferenceKeyType(t))
             return true;
-        // Decimal/TimeSpan/DateTime/…: intrinsic-mapped, no emitted Equals, runtime payload
-        // helpers instead.
-        if (MethodCompiler.IntrinsicValueTypeFn(t) is not null)
+        if (UsesStructuralValueIntrinsic(t))
             return true;
-        // These opaque cell identities do not use their loaded managed field layout
-        // or equality bodies.
-        if (MethodCompiler.IsCancellationTokenValue(t) || MethodCompiler.IsGCHandleValue(t))
-            return true;
-        // Opaque pointer-backed handles compare and hash their entire representation;
-        // their loaded managed fields do not describe the emitted runtime payload.
-        if (MethodCompiler.IntrinsicPointerValueType(t) is not null)
-            return true;
-        // A real struct. System.Enum/System.ValueType cannot arrive here — both are
-        // modeled as reference types and were answered by the IsReferenceKeyType arm
-        // above; see the note at SynthesizableShape.
         if (t is { Kind: TypeKind.Class, Class: { IsValueType: true, IsEnum: false } fc })
-            return (hash ? EffectiveGetHashCode(fc) : EffectiveEquals(fc)) is not null
-                || CanSynthesizeValueEquality(fc, hash, visiting);
-        // A function pointer, a byref, a TypedReference, an unresolved placeholder:
-        // no structural field semantics to build one from.
+        {
+            if ((hash ? EffectiveGetHashCode(fc) : EffectiveEquals(fc)) is not null)
+                return true;
+            // CoreCLR recurses into a nested value's fields for its default hash
+            // instead of calling the public InlineArray.GetHashCode entry.
+            if (hash && fc.InlineArrayLength > 0)
+                return StructuralFields(fc).All(f => CanCompareStructuralField(f.Type, hash, visiting));
+            return CanSynthesizeValueEquality(fc, hash, visiting);
+        }
+        // No field value can be read for a byref, TypedReference or unresolved placeholder.
         return false;
     }
 
-    /// <summary>The minted <c>Equals(T)</c> of a value type with no <c>Equals(object)</c>
-    /// override — the typed shape, because every consumer already holds two typed operands
-    /// (the key path, the field walk, the boxed thunk after it unboxes), and boxing them to
-    /// re-enter an object-taking signature would allocate on every probe. Null when the
-    /// shape or a field carves it out. Reach-phase only: minting reads field types, and a
+    /// <summary>The typed default equality body, taking two addresses so a boxed
+    /// entry can read both operands a field at a time even across user calls.
+    /// Null when the shape or a field carves it out. Reach-phase only: minting reads field types, and a
     /// field-type read is a decode that appends to <see cref="Classes"/> (AGENTS.md).
     ///
     /// <para><b>Not</b> gated on the typed <c>Equals(T)</c> existing: a struct that
@@ -1676,7 +1666,7 @@ internal sealed partial class Compilation
             && CanSynthesizeValueEquality(c, hash: false, new HashSet<ClassInfo>())
                 ? MintValueBody(c, "Equals", "__vteq",
                     TypeDesc.MakePrimitive(PrimitiveTypeCode.Boolean),
-                    ImmutableArray.Create(TypeDesc.MakeClass(c)))
+                    ImmutableArray.Create(TypeDesc.MakeByRef(TypeDesc.MakeClass(c))))
                 : null;
         _synthValueEquals[c] = m;
         return m;
@@ -1738,7 +1728,7 @@ internal sealed partial class Compilation
                 TypeDesc.MakePrimitive(PrimitiveTypeCode.Int32), ImmutableArray<TypeDesc>.Empty);
         else
             m = MintValueBody(c, "Equals", "__vtbaseeq",
-                TypeDesc.MakePrimitive(PrimitiveTypeCode.Boolean), ImmutableArray.Create(TypeDesc.MakeClass(c)));
+                TypeDesc.MakePrimitive(PrimitiveTypeCode.Boolean), ImmutableArray.Create(TypeDesc.MakeByRef(TypeDesc.MakeClass(c))));
         cache[c] = m;
         return m;
     }
@@ -1801,36 +1791,40 @@ internal sealed partial class Compilation
     private void ReachStructuralFields(ClassInfo owner, bool hash)
     {
         if (owner.InlineArrayLength > 0) return;
-        foreach (var field in StructuralFields(owner))
+        foreach (var field in hash ? StructuralHashFields(owner) : StructuralFields(owner))
             ReachStructuralField(field.Type, hash);
     }
 
-    /// <summary>Reaches what one field of a structural walk calls. Only a struct field is
-    /// an edge — a primitive/enum compares inline, a string and a reference go through the
-    /// runtime helpers, an intrinsic value type through its payload helper. The recursion
-    /// terminates on the <c>AddReachable</c> above (and the CLR forbids a cyclic struct
-    /// graph anyway).</summary>
     private void ReachStructuralField(TypeDesc t, bool hash)
     {
-        // Spelled against the same tests CanCompareStructuralField uses, and it has to stay
-        // that way: this reaches what that one promised the emit could build.
         if (NullableUnderlying(t) is { } nu)
         {
             ReachStructuralField(nu, hash);   // the box a Nullable<U> makes is a box of U
             return;
         }
-        // (System.Enum/System.ValueType are reference-typed in the model, so the
-        // IsValueType test excludes them here as it does in the twin above.)
-        if (t is not { Kind: TypeKind.Class, Class: { IsValueType: true, IsEnum: false } fc }
-            || MethodCompiler.IntrinsicValueTypeFn(t) is not null
-            || MethodCompiler.IsCancellationTokenValue(t)
-            || MethodCompiler.IsGCHandleValue(t)
-            || MethodCompiler.IntrinsicPointerValueType(t) is not null)
+        if (MethodCompiler.IsReferenceKeyType(t))
+        {
+            // Object/interface fields can contain boxes even when the only call
+            // to their Object virtual comes from this synthesized walk.
+            if (t.IsObject || t is { Kind: TypeKind.Class, Class: { IsInterface: true } }
+                || t.Class?.FullName is "System.ValueType" or "System.Enum")
+                NoteObjectEqualityDispatch();
             return;
-        // The Object-virtual override ValueType.Equals/GetHashCode would dispatch through
-        // the box — never the typed IEquatable<T>.Equals (see CanCompareStructuralField).
+        }
+        if (t is not { Kind: TypeKind.Class, Class: { IsValueType: true, IsEnum: false } fc }
+            || UsesStructuralValueIntrinsic(t))
+            return;
         if ((hash ? EffectiveGetHashCode(fc) : EffectiveEquals(fc)) is { } impl)
+        {
+            if (!hash)
+                ReachValueBox(fc);   // the Object.Equals parameter takes a real box
             ReachEntered(impl);
+        }
+        else if (hash && fc.InlineArrayLength > 0)
+        {
+            foreach (var field in StructuralFields(fc))
+                ReachStructuralField(field.Type, hash);
+        }
         else
             ReachSynthesizedValueEquality(fc, includeHash: hash, includeEquals: !hash);
     }
@@ -1973,7 +1967,7 @@ internal sealed partial class Compilation
             if (ContainsCanonPlaceholder(c) || ContainsGenericVar(c))
                 continue;
             var eq = EffectiveEquals(c);
-            if (!IsUserModule(c.Module) && HoldsUncomparableIntrinsic(c, skipInlineArrayElements: eq is null))
+            if (!IsUserModule(c.Module) && HoldsUncomparableIntrinsic(c, defaultWalk: eq is null))
                 continue;
             if (eq is not null)
                 ReachEntered(eq);
@@ -1985,33 +1979,26 @@ internal sealed partial class Compilation
         return Reachable.Count != before;
     }
 
-    /// <summary>Whether a type argument of <paramref name="c"/>, or of a value-type argument
-    /// at any depth, is an intrinsic value type the default equality and hash cannot be
-    /// built over (the SIMD vectors): not an <see cref="MethodCompiler.IntrinsicValueTypeFn"/>
-    /// type, CancellationToken or a pointer-modeled handle. A reference-type argument
-    /// compares by its own Equals whatever its type arguments are, so the walk stops there.
-    /// A synthesized Equals also stops at an inline array without comparing its elements.
-    /// </summary>
-    private bool HoldsUncomparableIntrinsic(ClassInfo c, bool skipInlineArrayElements = false)
+    // A generated field operation can handle more intrinsic representations than
+    // the real managed override on a wrapper (e.g. Nullable<GCHandle>.Equals).
+    private bool HoldsUncomparableIntrinsic(ClassInfo c, bool defaultWalk = false)
     {
-        if (skipInlineArrayElements && c.InlineArrayLength > 0)
+        if (defaultWalk && c.InlineArrayLength > 0)
             return false;
         foreach (var t in c.Context.TypeArgs)
         {
             if (t is not { Kind: TypeKind.Class, Class: { IsValueType: true } arg })
                 continue;
             if ((CoreIntrinsics.IsIntrinsicType(arg.FullName) || arg.IntrinsicCppName is not null)
-                && MethodCompiler.IntrinsicValueTypeFn(t) is null
-                && !MethodCompiler.IsCancellationTokenValue(t)
-                && MethodCompiler.IntrinsicPointerValueType(t) is null)
+                && !(defaultWalk ? UsesStructuralValueIntrinsic(t)
+                    : MethodCompiler.IntrinsicValueTypeFn(t) is not null
+                    || MethodCompiler.IsCancellationTokenValue(t)
+                    || MethodCompiler.IntrinsicPointerValueType(t) is not null))
                 return true;
             if (arg.Context.TypeArgs.Length == 0)
                 continue;
-            // A structural field boxes Nullable<U> as U. A real Equals(object)
-            // override can inspect its storage, including an inline array's elements.
-            bool structural = skipInlineArrayElements
-                && (NullableUnderlying(t) is not null || EffectiveEquals(arg) is null);
-            if (HoldsUncomparableIntrinsic(arg, structural))
+            bool nestedDefault = defaultWalk && (NullableUnderlying(t) is not null || EffectiveEquals(arg) is null);
+            if (HoldsUncomparableIntrinsic(arg, nestedDefault))
                 return true;
         }
         return false;

@@ -53,6 +53,9 @@ namespace DictCollections
             JoinEnumerableSubset.Program.RunUnsignedJoins();
             JoinEnumerableSubset.Program.RunSingleJoins();
             JoinEnumerableSubset.Program.RunStructJoins();
+            if (args.Length > 0 && args[0] == "before-explicit-payload")
+                return;
+            ExplicitPayloadEqualitySubset.Program.__GateEntry();
         }
     }
 }

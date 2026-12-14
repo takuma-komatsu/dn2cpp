@@ -1799,9 +1799,15 @@ internal sealed partial class MethodCompiler
                 Emit($"{self} = dn2cpp_null_check({Cast(o, "Dn2CppObject*")});");
                 string that = NewTemp("Dn2CppObject*");
                 Emit($"{that} = {Cast(other, "Dn2CppObject*")};");
-                string walkCall = $"{DirectCallSym(walk)}({ArgsWithRgctx($"({ct}*)({self} + 1), *({ct}*)({that} + 1)", walk)})";
-                Push(StackKind.I4, "int32_t",
-                    $"(({that}) != nullptr && ({that})->type == ({self})->type && {walkCall} ? 1 : 0)");
+                string result = NewTemp("int32_t");
+                string walkCall = $"{DirectCallSym(walk)}({ArgsWithRgctx($"({ct}*)({self} + 1), ({ct}*)({that} + 1)", walk)})";
+                Emit($"{result} = 0;");
+                Emit($"if ({that} != nullptr && {that}->type == {self}->type) {{");
+                Emit($"    {result} = {walkCall};");
+                Emit($"    DN2CPP_WEB_GC_LIVENESS({self});");
+                Emit($"    DN2CPP_WEB_GC_LIVENESS({that});");
+                Emit("}");
+                Push(StackKind.I4, "int32_t", result);
                 return true;
             }
             // Static equality checks null and identity before consulting the left
