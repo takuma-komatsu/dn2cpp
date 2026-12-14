@@ -678,19 +678,19 @@ Core invariants:
   This can retain bodies for types a search never selects. An unsupported value
   equality keeps its slot empty, and the runtime array-search guard reports
   `NotSupportedException` if that equality is actually needed.
-- **Structural value equality compares unmanaged data-pointer fields by address**,
-  including nested ordinary structs. It never reads pointees or compares the
-  struct's raw bytes. The matching hash folds a pointer-sized unsigned address
-  after widening to 64 bits; equal values hash equally, without promising CLR
-  numeric hash parity or stability between processes. Function-pointer and byref
-  fields and unsupported structural layouts remain excluded. This field rule does not admit general pointer keys or ordering.
-- **Explicit-layout structural equality is limited to fixed-width integer and
-  integer-backed enum fields.** Each field is copied from its declared offset into
-  scalar storage before comparison or hashing, avoiding inactive C++ union reads.
-  Overlapping aliases may contribute repeatedly; padding never contributes.
-  Existing layout size, alignment and overlap validation remains authoritative.
-  Boolean, character, native-sized integer, floating, reference, pointer, nested
-  value and inline-array fields are outside this explicit-layout subset.
+- **Default value equality walks the declared instance fields** without
+  retaining reflection metadata. It checks boxed type identity before unboxing,
+  then checks the fields in order. A field's Object equality is used, not its
+  typed `IEquatable<T>` implementation. Value fields are copied before invoking
+  overrides; reference fields keep their reference, and nullable fields use
+  null-or-value boxing semantics. Pointer fields compare addresses.
+- **Explicit layouts use the same field walk.** Reads copy each field from its
+  declared offset into typed storage, so unaligned reads and inactive C++ union
+  members are not accessed as typed lvalues. Aliases count as distinct fields;
+  padding does not count. Existing layout constraints, including the refusal
+  of overlapping GC-reference storage, still apply. Equality does not require
+  a hash body, and synthesized hashes use the corresponding member semantics
+  without promising the CLR's numeric hash.
 - **GC policy stays in CoreLib IL.** Collection overload validation, logical
   generation queries, memory-query stabilization, pause-duration wrappers and
   full-GC notification validation retain their managed bodies. Their native

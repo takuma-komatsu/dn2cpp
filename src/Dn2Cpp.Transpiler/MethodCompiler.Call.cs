@@ -4232,14 +4232,10 @@ internal sealed partial class MethodCompiler
             }
             // Neither: this key is what ValueType.Equals answers for, and that is a QCall
             // extern over the runtime's MethodTable — nothing to transpile, so the field
-            // walk is synthesized (Compilation.SynthesizedValueEquals) and called here at
-            // its typed shape. Real .NET reaches the same walk through
-            // ObjectEqualityComparer<T>, which boxes the second operand to re-enter
-            // Equals(object); devirtualizing to the typed body skips the allocation and
-            // computes the identical answer (both operands are statically T, so the type
-            // check the boxed entry makes can only succeed).
+            // walk is synthesized. Both operands here are already values of T;
+            // pass their addresses without allocating boxes.
             if (SynthesizedValueEquals(sc) is { } syn)
-                return $"({DirectCallSym(syn)}({ArgsWithRgctx($"&{a.Expr}, {Cast(b, ct)}", syn)}) ? 1 : 0)";
+                return $"({DirectCallSym(syn)}({ArgsWithRgctx($"&({a.Expr}), &({b.Expr})", syn)}) ? 1 : 0)";
         }
         return null;
     }

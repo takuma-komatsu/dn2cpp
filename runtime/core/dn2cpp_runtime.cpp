@@ -420,12 +420,13 @@ int32_t dn2cpp_single_equals(float a, float b)
 // NaN and both zeros normalized to a single value — the contract "equal values
 // hash equal" then holds for the two pairs `==` and Equals disagree about.
 // Truncating the number instead (`(int32_t)v`) would not merely collide: for a
-// NaN or an infinity the conversion is undefined behavior.
+// NaN or an infinity the conversion is undefined behavior. Subtract in unsigned
+// arithmetic: the signed bit pattern of -0.0 is the minimum representable value.
 int32_t dn2cpp_double_hash(double v)
 {
     int64_t bits;
     std::memcpy(&bits, &v, sizeof(bits));
-    if (((bits - 1) & 0x7FFFFFFFFFFFFFFFLL) >= 0x7FF0000000000000LL) // NaN or zero
+    if (((static_cast<uint64_t>(bits) - 1u) & 0x7FFFFFFFFFFFFFFFULL) >= 0x7FF0000000000000ULL) // NaN or zero
         bits &= 0x7FF0000000000000LL;
     return static_cast<int32_t>(bits) ^ static_cast<int32_t>(bits >> 32);
 }
@@ -434,7 +435,7 @@ int32_t dn2cpp_single_hash(float v)
 {
     int32_t bits;
     std::memcpy(&bits, &v, sizeof(bits));
-    if (((bits - 1) & 0x7FFFFFFF) >= 0x7F800000) // NaN or zero
+    if (((static_cast<uint32_t>(bits) - 1u) & 0x7FFFFFFFu) >= 0x7F800000u) // NaN or zero
         bits &= 0x7F800000;
     return bits;
 }
@@ -643,11 +644,10 @@ int32_t dn2cpp_object_equals(Dn2CppObject* a, Dn2CppObject* b)
         std::memcpy(&db, b + 1, sizeof(db));
         return dn2cpp_double_equals(da, db);
     }
-    // Two boxed IntPtr/UIntPtr are equal iff same type and same 8-byte payload — a
-    // boxed IntPtr never equals a boxed UIntPtr even at the same value.
+    // The box contains one pointer-sized value, including on wasm32.
     if (t == &dn2cpp_intptr_type || t == &dn2cpp_uintptr_type)
         return (b->type == t
-                && *reinterpret_cast<const uint64_t*>(a + 1) == *reinterpret_cast<const uint64_t*>(b + 1)) ? 1 : 0;
+                && *reinterpret_cast<const uintptr_t*>(a + 1) == *reinterpret_cast<const uintptr_t*>(b + 1)) ? 1 : 0;
     return 0; // default Object.Equals: reference equality (already !=, so false)
 }
 

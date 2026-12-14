@@ -775,15 +775,13 @@ Settled boundaries shared with the IL2CPP family or imposed by AOT compilation. 
 - **`decimal` formatting fallback for unhandled specifiers (such as `E`/`e`).** Default,
   custom, `F`/`N`/`C`/`P`, and `G` formats use the exact 96-bit mantissa; remaining
   standard specifiers fall back through `double` (15–17 digits).
-- **Synthesized struct `Equals`/`GetHashCode` corner cases.** Because `ValueType.Equals` is
-  a QCall, dn2cpp synthesizes field walks for structs overriding neither (supporting
-  explicit layouts with at least one instance field when all instance fields are
-  fixed-width integers `sbyte`..`ulong` — excluding `char`/`nint`/`nuint` — or enums, plus
-  raw data pointers and `System.Enum` fields) and excludes empty explicit layouts, explicit
-  layouts with other field types, built-in `Equals` on `[InlineArray(N)]` (throws
-  `NotSupportedException`), hashing `[InlineArray(N)]`, `[MarshalAs(ByValArray)]`,
-  function-pointer, and `TypedReference` fields, and hot-update patches demanding newly
-  synthesized equality on a base struct (unmatched import fails at load).
+- **Struct equality for unrepresentable fields.** Default `ValueType.Equals`
+  uses the translated instance fields, including loaded explicit layouts.
+  `[MarshalAs(ByValArray)]` loses managed-array identity in the inline native
+  representation, so default structural equality cannot use that field. A
+  hot-update patch cannot add newly synthesized bodies to a previously built
+  base image. As in .NET, the built-in equality and hash of an inline array
+  throw `NotSupportedException`.
 - **Canonical-shared static-virtual dispatch (generic math).** Without RGCTX static-virtual
   slots, bodies resolving `TSelf` static virtuals monomorphize per instantiation;
   unresolvable cases fail at transpile time.

@@ -4,7 +4,8 @@
 # (SortedDictionary/SortedList/SortedSet), the non-generic System.Collections.SortedList,
 # and FrozenDictionary (FrozenDictSubset).
 # Diffed exactly vs real .NET.
-# Structural data-pointer fields preserve address equality and matching hashes.
+# Structural pointer fields preserve address equality and matching hashes.
+# Explicit-layout, packed and ordinary field walks share default CLR equality.
 # Also covers string.Join/Concat over a concrete IEnumerable<T> that is neither an
 # array nor a List<T> backing — a SortedSet<T>, a SortedDictionary Keys/Values view,
 # a Queue<T> — where the intrinsic emits an interface-enumeration loop instead of
@@ -71,6 +72,11 @@ gate_extra_asserts() {
     gate_output select "$native" "$out/assert-integral-union-prefix.stdout" --before 'integral-union-mirror-equal:True' --policy crlf \
         --compare-exact "$out/assert-before-integral-union.stdout"
     gate_output witness "$native" 'integral-union-checks:38' --count 1 --policy crlf
+    gate_capture_ok "$out/assert-before-explicit-payload" run_bounded dotnet "$_CG_APP" before-explicit-payload
+    gate_output select "$native" "$out/assert-explicit-payload-prefix.stdout" --before 'explicit-payload-equality:True' --policy crlf \
+        --compare-exact "$out/assert-before-explicit-payload.stdout"
+    gate_output witness "$native" 'explicit-payload-equality:True' --count 1 --policy crlf
+    gate_output witness "$native" 'default-structural-equality:True' --count 1 --policy crlf
     gate_output witness "$native" --count any --policy crlf '== default comparison validation ==' \
         '== default equality mouths ==' 'default equality mouths end' \
         'reference IEquatable nongeneric message: Type of argument is not compatible with the generic comparer.' \
@@ -80,16 +86,3 @@ gate_extra_asserts() {
 }
 
 corelib_diff_gate DictCollections System.Collections System.Collections.NonGeneric System.Collections.Immutable System.Linq System.Reflection.Metadata
-
-# A float overlapping an integer is not an integral union; its element equality
-# is refused at transpile time rather than compared bitwise.
-build_gate_proj gates/fixtures/integral-union-negative/IntegralUnionNegative.csproj
-union_negative="artifacts/integral-union-negative-$CONFIG"
-rm -rf "$union_negative"
-mkdir -p "$union_negative"
-gate_capture "$union_negative/emit" invoke_cli \
-    "gates/fixtures/integral-union-negative/bin/$CONFIG/$TFM/IntegralUnionNegative.dll" --auto-ref -o "$union_negative/generated"
-gate_output status "$(cat "$union_negative/emit.status")" 2
-gate_output match-record "$union_negative/emit.stderr" \
-    '.*Array[.]IndexOf<Bad> element equality is not supported yet [(]the element type has neither a typed Equals[(]T[)] nor an Equals[(]object[)] override[)].*' \
-    --count 1 --policy crlf
