@@ -109,6 +109,11 @@ jobs:
           echo "DN2CPP_GODOT_FORK_VERSION=$RELEASE_BASE_VER" >>"$GITHUB_ENV"
           echo "VERSION=$VERSION" >>"$GITHUB_ENV"
           echo "DN2CPP_GODOT_FORK_CLONE=$fork" >>"$GITHUB_ENV"
+      # Godot 4.8's source generation needs zstandard on Python before 3.14.
+      - name: Install Python zstandard for Godot 4.8
+        if: env.DN2CPP_GODOT_FORK_VERSION == '4.8.0'
+        run: python -m pip install "zstandard; python_version < '3.14'"
+
       - name: Build and verify the Ubuntu editor package
         run: |
           set -euo pipefail
