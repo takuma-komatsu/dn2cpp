@@ -409,7 +409,9 @@ English if you parse it mechanically.**
 - `dist/package-editor-macos.sh` has `--smoke` on by default — it runs
   `gates/build-and-run-godot-editor-export.sh` and
   `gates/build-and-run-godot-editor-export-web.sh` against the assembled `.app`
-  itself. Do not turn it off.
+  itself. The signed ZIP is also unpacked and its bundled SDK links and runs
+  a WebAssembly probe without changing the SDK or the app's signature. Do not
+  turn the smoke off.
 - A single missing prebuilt axis dies. The required macOS set is `host` + the 3
   iOS axes + `android-arm64-v8a` + `web-wasm32`. `--allow-partial-prebuilt`
   accepts the downgrade, but **it degrades the notes' `prebuilt_axes` line** —
