@@ -454,15 +454,21 @@ emsdk_probe_link() {
         > "$work/probe-$shape.log" 2>&1
 }
 
-# emsdk_bake_encodings ROOT — byte-compile the staged python's own encodings.
-# WHICH of them the interpreter imports at startup follows the HOST's code page,
-# so the probe link's bake reaches only the ones its own run needed. No staged
-# python is no work: only the Windows SDK carries one.
-emsdk_bake_encodings() {
-    local py="$1/python/python.exe" enc="$1/python/Lib/encodings"
+# emsdk_bake_python_startup ROOT — imports before sitecustomize stops writes.
+# Hash-based bytecode survives ZIP timestamp normalization and relocation.
+emsdk_bake_python_startup() {
+    local py="$1/python/python.exe" lib="$1/python/Lib" winlib bootstrap
     [ -x "$py" ] || return 0
-    # -B so compileall's own imports do not write the bytecode it is here to place.
-    "$py" -B -E -X utf8 -m compileall -q "$(native_path "$(cd "$enc" && pwd)")"
+    # compileall -s splits the prefix and paths on the native separator.
+    winlib="$(cygpath -aw "$lib")" || return 1
+    local startup=("$winlib\\encodings" "$winlib\\sitecustomize.py")
+    bootstrap="$lib/site-packages/win32/lib/pywin32_bootstrap.py"
+    if [ -f "$bootstrap" ]; then
+        bootstrap="$(cygpath -aw "$bootstrap")" || return 1
+        startup+=("$bootstrap")
+    fi
+    "$py" -B -E -X utf8 -m compileall -q -f --invalidation-mode checked-hash \
+        -s "$winlib" "${startup[@]}"
 }
 
 # emsdk_bake_recipe — a short hash of the bake's own code, comments and blank
@@ -470,7 +476,7 @@ emsdk_bake_encodings() {
 # recipe name is one a human has to remember, and stripped of comments so
 # re-wording one does not re-copy 1.4 GB.
 emsdk_bake_recipe() {
-    declare -f emsdk_probe_link emsdk_bake_encodings \
+    declare -f emsdk_probe_link emsdk_bake_python_startup \
         | LC_ALL=C sed -e 's/[[:space:]]*#.*$//' -e '/^[[:space:]]*$/d' \
         | shasum -a 256 | awk '{print substr($1, 1, 12)}'
 }
@@ -710,9 +716,8 @@ EOF
         # cache. The freeze below makes check_sanity return before either branch,
         # so this stays as the second lock on the same door.
         rm -f "$LAYOUT/.emsdk.part/emscripten/cache/sanity.txt"
-        # Copied bytecode records the SOURCE tree's .py mtimes, which the copy
-        # does not keep: stale from birth, so a probe would rewrite it mid-proof.
-        # The bake regenerates what it needs against this tree's own mtimes.
+        # Do not ship the source SDK's bytecode. Bake only the Python imports
+        # needed before bytecode writes are disabled on a consumer's machine.
         find "$LAYOUT/.emsdk.part" -name __pycache__ -type d -prune -exec rm -rf {} +
         # The Windows front-ends run the staged python with -E, so no environment
         # variable can stop bytecode caching; sitecustomize is the one hook -E
@@ -724,12 +729,8 @@ EOF
 import sys
 sys.dont_write_bytecode = True
 EOF
-        # site — and so sitecustomize — runs only after the startup encodings are
-        # imported, so the one the consumer's code page names must be baked here.
-        emsdk_bake_encodings "$LAYOUT/.emsdk.part" || {
-            echo "error: the staged python could not byte-compile Lib/encodings; a bundle" >&2
-            echo "       short one writes into the shipped SDK on any host whose code page" >&2
-            echo "       needs it" >&2
+        emsdk_bake_python_startup "$LAYOUT/.emsdk.part" || {
+            echo "error: the staged Python could not bake its startup bytecode" >&2
             exit 1; }
         mv "$LAYOUT/.emsdk.part" "$emsdk_dest"
 
@@ -1377,8 +1378,7 @@ fi
 # below are what identifies the SDK instead. buildtools/ is IN for the converse
 # reasons — ~20 MiB, deterministic, and nothing writes into it — so moving the
 # cmake/ninja pin moves this hash, which is a free cache invalidation.
-content_hash="$(cd "$LAYOUT" && find . -type f ! -name manifest.json ! -path './emsdk/*' \
-    -exec shasum -a 256 {} + | LC_ALL=C sort | shasum -a 256 | awk '{print $1}')"
+content_hash="$(editor_toolchain_content_hash "$LAYOUT")"
 
 cat > "$LAYOUT/manifest.json" <<EOF
 {

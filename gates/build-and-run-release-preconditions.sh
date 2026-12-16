@@ -874,6 +874,86 @@ else
     bad "a staged editor must contain the selected fork's exact managed packages"
 fi
 
+# Model the release handoff of a staged toolchain. The package path must not
+# repair a bad archive from a working tree or use a developer CLI.
+test_package_smoke() (
+    export DN2CPP_GODOT_FORK_VERSION=4.8.0 DN2CPP_GODOT_FORK_ROOT="$WORK/package-cache"
+    source gates/_godot_fork.sh
+    FORK_GODOTSHARP="$WORK/package/GodotSharp"
+    bundle="$FORK_GODOTSHARP/Dn2Cpp"
+    receipt="$WORK/receipt"
+    node="$(bundled_node "$bundle")" || return 1
+    mkdir -p "$bundle/bin/ildiet" "$bundle/emsdk/emscripten" "$bundle/prebuilt/host" \
+        "$(dirname "$node")" "$receipt" || return 1
+    for rel in "bin/dn2cpp$FORK_EXE" "bin/ildiet/ILDiet$EXE_EXT" emsdk/emscripten/emcc; do
+        printf '#!/usr/bin/env bash\nexit 0\n' > "$bundle/$rel" && chmod +x "$bundle/$rel" || return 1
+    done
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$node" && chmod +x "$node" || return 1
+    for rel in bin/ildiet/{LICENSE.txt,Mono.Cecil.LICENSE.txt,runtime-LICENSE.TXT,runtime-THIRD-PARTY-NOTICES.TXT} \
+            bin/{Dn2Cpp.Runtime,DnZlib,DnBrotli,DnZstd,DnHttp}.dll \
+            prebuilt/host/runtime.lib emsdk/{.emsdk-stamp,emsdk.json,emscripten/.emscripten}; do
+        printf '%s\n' "$rel" > "$bundle/$rel" || return 1
+    done
+    godot_release_contract || return 1
+    digest="$(editor_toolchain_content_hash "$bundle")" || return 1
+    cat > "$bundle/manifest.json" <<EOF
+{"schema":1,"dn2cpp_commit":"$(git rev-parse HEAD)","host_os":"$DN2CPP_OS","host_arch":"$(uname -m)",
+ "godot_pin":"$GODOT_PIN","godot_sdk_version":"$GODOT_FORK_SDK",
+ "abi_fingerprint":{"unmanaged_callbacks":"$GODOT_ABI_UC","ManagedCallbacks.cs":"$GODOT_ABI_MC","NativeFuncs.cs":"$GODOT_ABI_NF"},
+ "content_hash":"$digest"}
+EOF
+    touch "$bundle/.dn2cpp-staged-atomic" || return 1
+    cp "$bundle/manifest.json" "$receipt/" || return 1
+    link="$bundle/emsdk/emscripten/em++"
+    if [ "$DN2CPP_OS" != windows ]; then ln -s emcc "$link" || return 1; fi
+    editor_toolchain_sdk_hash "$bundle/emsdk" > "$receipt/emsdk.sha256" || return 1
+
+    # Only provisioned editor/engine freshness is outside this fixture.
+    godot_fork_cache_complete() { return 0; }
+    godot_fork_cache_fresh() { return 0; }
+    selfhost_bin_fresh() { [ -z "$GODOT_PACKAGE_RECEIPT" ]; }
+    stage_editor_toolchain() { [ -z "$GODOT_PACKAGE_RECEIPT" ] && echo source-staged; }
+    developer_cli="$SELFHOST_BIN"
+
+    godot_fork_export_preflight --packaged-toolchain "$receipt" || return 1
+    [ "$SELFHOST_BIN" = "$bundle/bin/dn2cpp$FORK_EXE" ] &&
+        [ "$DN2CPP_GATE_CACHE/$DN2CPP_REQUIRE_ALL" = 0/1 ] || return 1
+    godot_fork_export_toolchain_prepare unused || return 1
+    godot_fork_export_toolchain_finish || return 1
+
+    printf 'runtime generated a file\n' > "$bundle/emsdk/stray.pyc" || return 1
+    if out="$(godot_fork_export_toolchain_finish 2>&1)"; then return 1; fi
+    [[ "$out" == *"Emscripten SDK bytes differ from the staged input"* ]] || return 1
+    rm "$bundle/emsdk/stray.pyc" || return 1
+
+    if [ "$DN2CPP_OS" != windows ]; then
+        rm "$link" || return 1
+        if out="$(godot_fork_export_toolchain_finish 2>&1)"; then return 1; fi
+        [[ "$out" == *"Emscripten SDK bytes differ from the staged input"* ]] || return 1
+        ln -s .emscripten "$link" || return 1
+        if out="$(godot_fork_export_toolchain_finish 2>&1)"; then return 1; fi
+        [[ "$out" == *"Emscripten SDK bytes differ from the staged input"* ]] || return 1
+        rm "$link" && ln -s emcc "$link" || return 1
+    fi
+
+    printf 'corrupted archive\n' >> "$bundle/prebuilt/host/runtime.lib" || return 1
+    if out="$(godot_fork_export_toolchain_finish 2>&1)"; then return 1; fi
+    [[ "$out" == *"payload does not match manifest content_hash"* ]] || return 1
+    rm "$bundle/prebuilt/host/runtime.lib" || return 1
+    if out="$(godot_fork_export_preflight --packaged-toolchain "$receipt" 2>&1)"; then return 1; fi
+    [[ "$out" == *"payload does not match manifest content_hash"* ]] || return 1
+
+    SELFHOST_BIN="$developer_cli"
+    godot_fork_export_preflight || return 1
+    [ "$SELFHOST_BIN" = "$developer_cli" ] &&
+        [ "$(godot_fork_export_toolchain_prepare unused)" = source-staged ]
+)
+if test_package_smoke; then
+    ok "packaged exports use and verify the staged toolchain; developer exports still stage"
+else
+    bad "packaged exports must refuse missing or changed bytes without staging"
+fi
+
 echo
 if [ "$FAILS" -ne 0 ]; then
     printf 'error: %d of %d release preconditions did not refuse what they exist to refuse.\n' \

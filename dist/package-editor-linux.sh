@@ -145,10 +145,10 @@ printf '%s\n' "$PKG/$NAME" >"$SMOKE_ROOT/editor.txt"
 printf '%s\n' "$ENGINE_PROVENANCE" >"$SMOKE_ROOT/linux_template.x86_64.provenance"
 ln -s "$PKG/templates/linux_template.x86_64" "$SMOKE_ROOT/linux_template.x86_64"
 cp "$FORK_EDITOR.engine-hash" "$PKG/$NAME.engine-hash"
-godot_fork_package_smoke "$SMOKE_ROOT" gates/build-and-run-godot-editor-export.sh >"$OUT/editor-linux-smoke.log" 2>&1 \
+godot_fork_package_smoke "$SMOKE_ROOT" gates/build-and-run-godot-editor-export.sh "$FORK_GODOTSHARP/Dn2Cpp" >"$OUT/editor-linux-smoke.log" 2>&1 \
     || { tail -35 "$OUT/editor-linux-smoke.log" >&2; die "unpacked editor export failed"; }
 
-# The gate restages the bundle; ensure it exercised the same staged content.
+# Keep the archive manifest as an independent witness for the smoke.
 tar -xOzf "$WORK/$ASSET" "$NAME/GodotSharp/Dn2Cpp/manifest.json" >"$WORK/archived.manifest"
 cmp -s "$WORK/archived.manifest" "$PKG/GodotSharp/Dn2Cpp/manifest.json" \
     || die "export smoke changed the archived toolchain manifest"

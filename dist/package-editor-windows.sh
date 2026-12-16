@@ -434,8 +434,8 @@ PY
     printf '%s\n' "$(cd "$PKG" && pwd)/$APP_NAME$EXE_EXT" > "$SMOKE_ROOT/editor.txt"
     cp "$FORK_EDITOR.engine-hash" "$PKG/$APP_NAME$EXE_EXT.engine-hash"
 
-    godot_fork_package_smoke "$SMOKE_ROOT" gates/build-and-run-godot-editor-export.sh
-    godot_fork_package_smoke "$SMOKE_ROOT" gates/build-and-run-godot-editor-export-web.sh
+    godot_fork_package_smoke "$SMOKE_ROOT" gates/build-and-run-godot-editor-export.sh "$FORK_GODOTSHARP/Dn2Cpp"
+    godot_fork_package_smoke "$SMOKE_ROOT" gates/build-and-run-godot-editor-export-web.sh "$FORK_GODOTSHARP/Dn2Cpp"
     rm -f "$PKG/$APP_NAME$EXE_EXT.engine-hash"
     cmp -s "$MANIFEST" "$PKG/GodotSharp/Dn2Cpp/manifest.json" \
         || die "export smoke changed the staged toolchain manifest"

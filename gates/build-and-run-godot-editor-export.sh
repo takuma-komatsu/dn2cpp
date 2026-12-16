@@ -84,7 +84,7 @@ WINDOWS_DEPENDENCY_NAME=dn2cpp_editor_export_dependency
 PROJECT_NAME=EditorExportSample
 ARCH="$(godot_fork_host_arch)"
 
-godot_fork_preflight
+godot_fork_export_preflight "$@"
 
 # ── Desktop-target seam ───────────────────────────────────────────────────────
 # The host-compiled desktop targets differ in five shapes, and every one is the
@@ -235,12 +235,8 @@ gate_python -c 'pass' >/dev/null || gate_skip "export option validation requires
 # host export checks the actual publish, transpiler and native runtime path.
 gate_python gates/fixtures/godot-editor-export-options.py "$FORK" "$OUT/options"
 
-echo "== 2/14 Installing the working tree's toolchain into the fork editor =="
-# Packaging still runs every run — that is what keeps a dn2cpp-side regression
-# visible here rather than only in the next setup-godot-fork.sh. The install is
-# skipped when the content already matches, and otherwise lands as an atomic
-# swap under a stage lock; see stage_editor_toolchain in gates/_common.sh.
-stage_editor_toolchain "$FORK_GODOTSHARP" "$SELFHOST_BIN" "$OUT/package.log"
+echo "== 2/14 Preparing the export toolchain =="
+godot_fork_export_toolchain_prepare "$OUT/package.log"
 
 echo "== 3/14 Staging the sample project =="
 # Copied rather than exported in place because the project accumulates .godot/,
@@ -1728,6 +1724,6 @@ fi
 # Tripwire: a concurrent suite re-staging the shared toolchain mid-run must
 # surface as this self-explaining FAIL, not as a cryptic include error inside
 # the export above.
-assert_editor_toolchain_current "$FORK_GODOTSHARP"
+godot_fork_export_toolchain_finish
 gate_cache_commit
 echo "OK"

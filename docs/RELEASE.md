@@ -196,8 +196,9 @@ git -C <DEV> merge-base --is-ancestor HEAD origin/main && echo pushed
 ### 0-B. Are the gates green
 
 A release runs no gates. The smoke in `dist/package-editor-*.sh` runs the
-editor-export gates (the desktop one alone on Linux) and nothing else is
-verified. **Before packaging, confirm that `gates/pre-merge.sh` passed for
+editor-export gates (the desktop one alone on Linux). It verifies the staged
+toolchain before and after each export without rebuilding or reinstalling it.
+**Before packaging, confirm that `gates/pre-merge.sh` passed for
 the exact dn2cpp commit containing the release notes.**
 
 The release scripts' own refusals are the exception, and they are exercised by

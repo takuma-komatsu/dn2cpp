@@ -17,8 +17,9 @@
 # the two tree hashes and the two cache predicates, which read $FORK_ROOT and
 # the fork worktree and nothing else.
 #
-# CACHE-KEY CONSTRAINT: no function here may affect gate behavior past
-# gate_cache_check. This file's own CONTENT is in every key (_gate_helpers_hash
+# CACHE-KEY CONSTRAINT: the provenance and freshness checks here run before
+# gate_cache_check; packaging smokes never replay the cache.
+# This file's own CONTENT is in every key (_gate_helpers_hash
 # in gates/_common.sh folds the whole gates/_*.sh set in), but what these
 # functions INSPECT is not: the ARTIFACTS under $FORK_ROOT and in the fork's own
 # bin/ (the engine binaries, the GodotSharp tree, the export template zips, and
@@ -448,12 +449,30 @@ EOF
 # Export via the package's own feed, with no previous NuGet resolution. Check
 # what was restored, not just what was offered. GodotSharpEditor isn't needed
 # by an ExportRelease project.
-godot_fork_package_smoke() {  # ROOT GATE
-    local cache native id lower
+godot_fork_package_smoke() {  # ROOT GATE REFERENCE_TOOLCHAIN
+    local cache native receipt id lower host_python host_python_dir smoke_path="$PATH"
     cache="$(mktemp -d "$1/restore.XXXXXX")" || return 1
     native="$(godot_fork_native_path "$cache")" || return 1
-    DN2CPP_GODOT_FORK_ROOT="$1" DN2CPP_GATE_CACHE=0 DN2CPP_REQUIRE_ALL=1 \
-        DN2CPP_SMOKE_NUGET_PACKAGES="$native" bash "$2" || return 1
+    receipt="$(mktemp -d "$1/toolchain.XXXXXX")" || return 1
+    # The manifest hash excludes the SDK. Check its actual files separately
+    # rather than trusting a stamp that runtime writes need not update.
+    cp "$3/manifest.json" "$receipt/manifest.json" || return 1
+    editor_toolchain_sdk_hash "$3/emsdk" > "$receipt/emsdk.sha256" || return 1
+    if [ "$DN2CPP_OS" != windows ] && [ "${2##*/}" = build-and-run-godot-editor-export-web.sh ]; then
+        # emcc's -E ignores PYTHONDONTWRITEBYTECODE. Use the same host Python
+        # it would resolve on PATH, suppressing writes only during this smoke.
+        host_python="$(type -P python3 || type -P python)" || return 1
+        host_python_dir="$(cd -P "$(dirname "$host_python")" && pwd -P)" || return 1
+        host_python="$host_python_dir/$(basename "$host_python")"
+        [ -x "$host_python" ] || return 1
+        mkdir "$receipt/host-bin" || return 1
+        printf '#!/usr/bin/env bash\nexec %q -B "$@"\n' "$host_python" \
+            > "$receipt/host-bin/python3" || return 1
+        chmod +x "$receipt/host-bin/python3" || return 1
+        smoke_path="$receipt/host-bin:$PATH"
+    fi
+    PATH="$smoke_path" DN2CPP_GODOT_FORK_ROOT="$1" DN2CPP_SMOKE_NUGET_PACKAGES="$native" \
+        PYTHONDONTWRITEBYTECODE=1 bash "$2" --packaged-toolchain "$receipt" || return 1
     for id in Godot.NET.Sdk Godot.SourceGenerators GodotSharp; do
         lower="$(printf '%s' "$id" | LC_ALL=C tr A-Z a-z)"
         cmp -s "$1/nuget/$id.$GODOT_FORK_SDK.nupkg" \
@@ -1033,7 +1052,7 @@ godot_fork_cache_fresh() {
 #
 # FAIL rather than gate_skip: a skip is for what the box cannot carry, which is
 # certainly the wrong reading for inputs the tree and the fork build themselves.
-godot_fork_preflight() {
+godot_fork_preflight() {  # [PACKAGE_RECEIPT]
     if ! godot_fork_cache_complete; then
         # Name the remedy only on the host where the remedy exists. This list
         # must track gates/setup-godot-fork.sh's per-OS arms exactly: anywhere
@@ -1056,7 +1075,10 @@ godot_fork_preflight() {
     # SELFHOST_BIN_PATH is $SELFHOST_BIN, since EXE_EXT is where FORK_EXE came from.
     # The absent binary and the stale one are told apart here because they are
     # different answers: nothing to judge versus a judgement.
-    if ! selfhost_bin_fresh; then
+    if [ -n "${1:-}" ]; then
+        godot_fork_assert_packaged_toolchain "$1" || exit 1
+        SELFHOST_BIN="$FORK_GODOTSHARP/Dn2Cpp/bin/dn2cpp$FORK_EXE"
+    elif ! selfhost_bin_fresh; then
         if [ ! -x "$SELFHOST_BIN" ]; then
             gate_skip "no $SELFHOST_BIN — run gates/selfhost-emit.sh or gates/setup-godot-fork.sh"
         fi
@@ -1075,6 +1097,65 @@ godot_fork_preflight() {
         echo "      $FORK_CACHE_WHY" >&2
         echo "      Rebuild it: gates/setup-godot-fork.sh" >&2
         exit 1
+    fi
+}
+
+# A release gate verifies what it would ship; the developer gate tests staging
+# the working tree. Package mode is explicit and cannot skip or replay a test.
+godot_fork_export_preflight() {
+    GODOT_PACKAGE_RECEIPT=
+    if [ "$#" -ne 0 ]; then
+        [ "$#" -eq 2 ] && [ "$1" = --packaged-toolchain ] && [ -n "$2" ] \
+            || { echo "FAIL: expected --packaged-toolchain RECEIPT" >&2; return 1; }
+        GODOT_PACKAGE_RECEIPT="$2"
+        DN2CPP_GATE_CACHE=0
+        DN2CPP_REQUIRE_ALL=1
+    fi
+    godot_fork_preflight "$GODOT_PACKAGE_RECEIPT"
+}
+
+godot_fork_assert_packaged_toolchain() {
+    local receipt="$1" bundle="$FORK_GODOTSHARP/Dn2Cpp" head expected actual
+    cmp -s "$receipt/manifest.json" "$bundle/manifest.json" \
+        || { echo "FAIL: packaged toolchain manifest differs from the staged input" >&2; return 1; }
+    godot_release_manifest_check "$bundle/manifest.json" || return 1
+    head="$(git rev-parse HEAD)" || return 1
+    expected="$(gate_python - "$bundle/manifest.json" "$head" "$DN2CPP_OS" "$(uname -m)" <<'PYCODE'
+import json, sys
+path, head, host, arch = sys.argv[1:]
+with open(path, encoding="utf-8") as source:
+    manifest = json.load(source)
+if (manifest.get("schema") != 1 or manifest.get("dn2cpp_commit") != head
+        or manifest.get("host_os") != host or manifest.get("host_arch") != arch):
+    raise SystemExit(f"FAIL: packaged toolchain {path} is not for {head} on {host}/{arch}")
+print(manifest["content_hash"])
+PYCODE
+    )" || return 1
+    actual="$(editor_toolchain_content_hash "$bundle")" || return 1
+    [ "$actual" = "$expected" ] \
+        || { echo "FAIL: packaged toolchain payload does not match manifest content_hash at $bundle" >&2; return 1; }
+    [ -x "$bundle/bin/dn2cpp$FORK_EXE" ] && [ -x "$bundle/emsdk/emscripten/emcc" ] \
+        && [ -x "$(bundled_node "$bundle")" ] \
+        || { echo "FAIL: packaged toolchain is missing an executable CLI, emcc or Node at $bundle" >&2; return 1; }
+    actual="$(editor_toolchain_sdk_hash "$bundle/emsdk")" || return 1
+    [ "$actual" = "$(cat "$receipt/emsdk.sha256")" ] \
+        || { echo "FAIL: packaged Emscripten SDK bytes differ from the staged input at $bundle/emsdk" >&2; return 1; }
+    assert_editor_toolchain_companions "$bundle"
+}
+
+godot_fork_export_toolchain_prepare() {  # PACKAGE_LOG
+    if [ -n "$GODOT_PACKAGE_RECEIPT" ]; then
+        echo "using packaged toolchain: $FORK_GODOTSHARP/Dn2Cpp"
+    else
+        stage_editor_toolchain "$FORK_GODOTSHARP" "$SELFHOST_BIN" "$1"
+    fi
+}
+
+godot_fork_export_toolchain_finish() {
+    if [ -n "$GODOT_PACKAGE_RECEIPT" ]; then
+        godot_fork_assert_packaged_toolchain "$GODOT_PACKAGE_RECEIPT"
+    else
+        assert_editor_toolchain_current "$FORK_GODOTSHARP"
     fi
 }
 
