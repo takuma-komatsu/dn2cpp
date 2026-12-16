@@ -6,10 +6,10 @@
 #   dist/release-run.sh linux --version <V> --prev-version <P> [options]
 #   dist/release-run.sh windows --version <V> --prev-version <P> --linux-out DIR [options]
 #     --version V           release version, and the tag name
-#                           (e.g. 4.7.1-dn2cpp.3.1)
+#                           (e.g. 4.7.2-dn2cpp.18.0)
 #     --prev-version P      release name this one follows
 #     --repo R              GitHub repo (default: takuma-komatsu/godot-dn2cpp)
-#     --out DIR             output parent (default: artifacts/release)
+#     --out DIR             output parent (default: artifacts/release; 4.8: artifacts/release-4.8)
 #     --linux-out DIR       Windows: directory holding the Linux archive and metadata
 #     --dry-run-only        run validation to release-github --dry-run only; skip
 #                           draft/handoff/publish mutations
@@ -43,7 +43,7 @@ HOST=
 VERSION=
 PREV_VERSION=
 REPO=takuma-komatsu/godot-dn2cpp
-OUT=artifacts/release
+OUT=
 DRY_RUN_ONLY=0
 LINUX_OUT=
 
@@ -76,8 +76,11 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-[ -n "$VERSION" ] || die "--version is required (e.g. --version 4.7.1-dn2cpp.3.1)"
+[ -n "$VERSION" ] || die "--version is required (e.g. --version 4.7.2-dn2cpp.18.0)"
+source gates/_godot_release.sh
 release_version_split "$VERSION" || exit 1
+OUT="${OUT:-$RELEASE_OUT_DEFAULT}"
+godot_release_output_check "$OUT" "$VERSION" || exit 1
 [ -n "$PREV_VERSION" ] || die "--prev-version is required (e.g. --prev-version 4.7.1-dn2cpp.3)"
 
 log "godot-dn2cpp release run ($HOST)"

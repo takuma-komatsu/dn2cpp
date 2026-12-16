@@ -154,9 +154,10 @@ load it).
   the referenced GodotSharp assembly. Use export templates built from the same ABI,
   never a mix of versions. The engine passes a positional callback table:
   `NativeFuncs.Initialize` rejects a size mismatch, but there is no per-entry
-  handshake for same-size reordering. Repository setup, pre-merge and release
-  packaging still verify the `4.7.2-stable` fixture pinned by
-  `gates/expected/godot-fork-pin.txt` and `gates/expected/godot-dotnet-abi.sha256`.
+  handshake for same-size reordering. Repository setup and pre-merge default to
+  `4.7.2-stable`. Fork packaging checks the upstream commit and all three ABI
+  fingerprints for the selected line: 4.7.2 (stable) or 4.8.0 (Experimental).
+  See the [release profiles](docs/RELEASE.md#decide-before-you-start).
   See the [re-pin procedure](docs/EDITOR-EXPORT-DESIGN.md#7-re-pin-procedure-when-moving-the-drop-infork-base).
 - **Editor integration.** The [forked Godot editor][fork] adds
   `dotnet/export_backend = dn2cpp` in `GodotTools` and `build_assemblies.py`

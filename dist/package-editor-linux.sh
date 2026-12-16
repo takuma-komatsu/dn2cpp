@@ -2,11 +2,10 @@
 # Build a release archive from the freshly built fork and self-hosted CLI.
 # Run on Ubuntu 24.04 x86_64. See docs/RELEASE.md.
 source "$(dirname "$0")/../gates/_common.sh"
-source "$(dirname "$0")/../gates/_godot_fork.sh"
 
 die() { echo "error: $*" >&2; exit 1; }
 
-VERSION= DN2CPP_PIN= OUT=artifacts/release
+VERSION= DN2CPP_PIN= OUT=
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --version|--dn2cpp-commit|--out)
@@ -24,7 +23,11 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 [ -n "$VERSION" ] && [ -n "$DN2CPP_PIN" ] || die "--version and --dn2cpp-commit are required"
+source gates/_godot_release.sh
 release_version_split "$VERSION" || exit 1
+OUT="${OUT:-$RELEASE_OUT_DEFAULT}"
+godot_release_output_check "$OUT" "$VERSION" || exit 1
+source gates/_godot_fork.sh
 [ "$DN2CPP_OS" = linux ] && [ "$(uname -m)" = x86_64 ] \
     || die "the Linux release is built on Ubuntu 24.04 x86_64"
 (
@@ -62,7 +65,7 @@ PKG="$WORK/stage/$NAME"
 mkdir -p "$PKG/templates"
 cp -p "$FORK_EDITOR" "$PKG/$NAME"
 cp -p "$TEMPLATE" "$PKG/templates/linux_template.x86_64"
-cp -R "$FORK_GODOTSHARP" "$PKG/GodotSharp"
+godot_fork_stage_managed_tree "$PKG/GodotSharp"
 PY="$(resolve_python)"
 $PY - "$PKG" <<'PY'
 from pathlib import Path
@@ -81,13 +84,9 @@ for f in GodotSharp/Api/Release/GodotSharp.dll GodotSharp/Tools/GodotTools.dll \
     GodotSharp/Dn2Cpp/bin/dn2cpp GodotSharp/Dn2Cpp/manifest.json; do
     [ -f "$PKG/$f" ] || die "missing $f in the assembled editor"
 done
-compgen -G "$PKG/GodotSharp/Tools/nupkgs/Godot.NET.Sdk.*.nupkg" >/dev/null \
-    || die "the assembled editor is missing its SDK NuGet package"
+godot_release_manifest_check "$PKG/GodotSharp/Dn2Cpp/manifest.json"
 EDITOR_VERSION="$(first_line "$(run_with_watchdog 60 "$PKG/$NAME" --headless --version)")"
-case "$EDITOR_VERSION" in
-    "$RELEASE_BASE_VER".stable.mono*) ;;
-    *) die "the editor reported '$EDITOR_VERSION', not $RELEASE_BASE_VER.stable.mono" ;;
-esac
+godot_release_editor_check "$EDITOR_VERSION" || exit 1
 cat >"$PKG/RELEASE.txt" <<EOF
 Godot-dn2cpp $VERSION
 Linux x86_64; Ubuntu 24.04 LTS baseline
@@ -141,13 +140,12 @@ mkdir "$SMOKE_ROOT"
 for name in pin.txt fork_head.txt clone.txt template.txt; do
     cp "$FORK_ROOT/$name" "$SMOKE_ROOT/$name"
 done
-ln -s "$(cd "$FORK_ROOT" && pwd)/nuget" "$SMOKE_ROOT/nuget"
+ln -s "$PKG/GodotSharp/Tools/nupkgs" "$SMOKE_ROOT/nuget"
 printf '%s\n' "$PKG/$NAME" >"$SMOKE_ROOT/editor.txt"
 printf '%s\n' "$ENGINE_PROVENANCE" >"$SMOKE_ROOT/linux_template.x86_64.provenance"
 ln -s "$PKG/templates/linux_template.x86_64" "$SMOKE_ROOT/linux_template.x86_64"
 cp "$FORK_EDITOR.engine-hash" "$PKG/$NAME.engine-hash"
-DN2CPP_GODOT_FORK_ROOT="$SMOKE_ROOT" DN2CPP_GATE_CACHE=0 DN2CPP_REQUIRE_ALL=1 \
-    bash gates/build-and-run-godot-editor-export.sh >"$OUT/editor-linux-smoke.log" 2>&1 \
+godot_fork_package_smoke "$SMOKE_ROOT" gates/build-and-run-godot-editor-export.sh >"$OUT/editor-linux-smoke.log" 2>&1 \
     || { tail -35 "$OUT/editor-linux-smoke.log" >&2; die "unpacked editor export failed"; }
 
 # The gate restages the bundle; ensure it exercised the same staged content.

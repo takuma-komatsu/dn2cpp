@@ -31,9 +31,9 @@
 # freshness predicates assert on the spot, and godot_fork_ctx's output lands
 # verbatim in the CONTEXT string.
 
-FORK_ROOT="${DN2CPP_GODOT_FORK_ROOT:-$HOME/.cache/dn2cpp-godot-fork}"
-FORK_PIN_EXPECTED=gates/expected/godot-fork-pin.txt
-ABI_EXPECTED=gates/expected/godot-dotnet-abi.sha256
+source "$(dirname "${BASH_SOURCE[0]}")/_godot_release.sh"
+godot_release_profile "${DN2CPP_GODOT_FORK_VERSION:-4.7.2}" || exit 1
+FORK_ROOT="${DN2CPP_GODOT_FORK_ROOT:-$FORK_CACHE_DEFAULT}"
 
 # The executable suffix. Derived here rather than taken from _common.sh's EXE_EXT
 # because this file is also sourced WITHOUT it (the setup aids — see the header),
@@ -207,7 +207,7 @@ FORK_OWNED=(
 godot_fork_base_commit() {
     local here
     here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    head -1 "$here/expected/godot-fork-pin.txt"
+    cat "$here/expected/${FORK_PIN_EXPECTED##*/}"
 }
 
 # godot_fork_engine_hash — a fingerprint of the engine sources this fork would
@@ -230,7 +230,9 @@ godot_fork_engine_hash() {
         cd "$FORK"
         printf 'base %s\n' "$BASE_COMMIT"
         git diff --no-ext-diff --no-textconv --no-color --no-renames --binary \
-            "$BASE_COMMIT" -- "${FORK_OWNED[@]}"
+            "$BASE_COMMIT" ${1:+"$1"} -- "${FORK_OWNED[@]}" || exit 1
+        # A specified commit, unlike a working tree, has no untracked files.
+        [ -z "${1:-}" ] || exit 0
         # Not `xargs`: with no untracked file GNU xargs still runs shasum, which
         # then hashes its own stdin — the same tree would fingerprint differently
         # on a GNU host than on a BSD one, and provenance must name an engine
@@ -356,14 +358,14 @@ godot_fork_managed_package_version() {
 # Sets FORK_MANAGED_FEED_WHY for the two callers' diagnostics.
 godot_fork_managed_feed_fresh() {
     FORK_MANAGED_FEED_WHY=""
-    local version id expected files
+    local version id expected files feed="${1:-$FORK_ROOT/nuget}"
     version="$(godot_fork_managed_package_version)" || {
         FORK_MANAGED_FEED_WHY="the fork's managed package version could not be read from version.py"
         return 1
     }
     for id in Godot.NET.Sdk Godot.SourceGenerators GodotSharp GodotSharpEditor; do
-        expected="$FORK_ROOT/nuget/$id.$version.nupkg"
-        files=("$FORK_ROOT"/nuget/"$id".*.nupkg)
+        expected="$feed/$id.$version.nupkg"
+        files=("$feed"/"$id".*.nupkg)
         if [ ! -f "${files[0]}" ]; then
             FORK_MANAGED_FEED_WHY="the managed feed has no $id package (wanted $(basename "$expected"))"
             return 1
@@ -378,6 +380,86 @@ godot_fork_managed_feed_fresh() {
         fi
     done
     return 0
+}
+
+# Godot copies each build's packages into Tools/nupkgs without removing
+# older versions. Keep only this profile in the disposable distribution
+# copy, never in the developer's live editor. A missing or stale current
+# package is an error, not a reason to substitute the builder's feed.
+godot_fork_stage_managed_tree() {  # NEW_DEST
+    local dest="$1" feed="$1/Tools/nupkgs" id package file
+    [ ! -e "$dest" ] && [ ! -L "$dest" ] \
+        || { echo "error: expected a fresh GodotSharp stage: $dest" >&2; return 1; }
+    godot_fork_managed_feed_fresh || { echo "error: $FORK_MANAGED_FEED_WHY" >&2; return 1; }
+    cp -R "$FORK_GODOTSHARP" "$dest" || return 1
+    for file in "$dest" "$dest/Tools" "$feed"; do
+        [ -d "$file" ] && [ ! -L "$file" ] \
+            || { echo "error: missing or linked editor package directory: $file" >&2; return 1; }
+    done
+    for id in Godot.NET.Sdk Godot.SourceGenerators GodotSharp GodotSharpEditor; do
+        package="$id.$GODOT_FORK_SDK"
+        [ ! -L "$feed/$package.nupkg" ] && cmp -s "$feed/$package.nupkg" "$FORK_ROOT/nuget/$package.nupkg" \
+            || { echo "error: bundled $package.nupkg missing or differs from the fork feed" >&2; return 1; }
+        for file in "$feed/$id."*.nupkg "$feed/$id."*.snupkg; do
+            case "$file" in "$feed/$package.nupkg"|"$feed/$package.snupkg") continue ;; esac
+            [ ! -f "$file" ] || rm -f "$file" || return 1
+        done
+    done
+    godot_fork_managed_feed_fresh "$feed" || { echo "error: $FORK_MANAGED_FEED_WHY" >&2; return 1; }
+}
+
+# Only change the staged example. NuGet source mapping keeps a missing fork
+# package from silently switching the smoke to nuget.org's stock build.
+godot_fork_stage_sample() {  # SAMPLE PROJECT [TFM]
+    local project="$2/EditorExportSample.csproj" feed tfm="${3:-$GODOT_SAMPLE_TFM}"
+    if [ -n "${DN2CPP_SMOKE_NUGET_PACKAGES:-}" ]; then
+        export NUGET_PACKAGES="$DN2CPP_SMOKE_NUGET_PACKAGES"
+    fi
+    cp -R "$1/." "$2/"
+    sed -E -e "s|Sdk=\"Godot[.]NET[.]Sdk/[0-9.]+\"|Sdk=\"Godot.NET.Sdk/$GODOT_FORK_SDK\"|" \
+        -e "s|<TargetFramework>net[0-9.]+</TargetFramework>|<TargetFramework>$tfm</TargetFramework>|" \
+        "$project" > "$project.new"
+    grep -qF "Sdk=\"Godot.NET.Sdk/$GODOT_FORK_SDK\"" "$project.new" \
+        && grep -qF "<TargetFramework>$tfm</TargetFramework>" "$project.new" \
+        || { echo "FAIL: cannot pin Godot $GODOT_FORK_SDK / $tfm in $project" >&2; exit 1; }
+    mv "$project.new" "$project"
+    feed="$(cd "$FORK_ROOT/nuget" && pwd)"
+    feed="$(godot_fork_native_path "$feed")"
+    cat > "$2/nuget.config" <<EOF
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="dn2cpp-godot-fork-local" value="$feed" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+  <packageSourceMapping>
+    <clear />
+    <packageSource key="dn2cpp-godot-fork-local">
+      <package pattern="Godot.*" />
+      <package pattern="GodotSharp*" />
+    </packageSource>
+    <packageSource key="nuget.org"><package pattern="*" /></packageSource>
+  </packageSourceMapping>
+</configuration>
+EOF
+}
+
+# Export via the package's own feed, with no previous NuGet resolution. Check
+# what was restored, not just what was offered. GodotSharpEditor isn't needed
+# by an ExportRelease project.
+godot_fork_package_smoke() {  # ROOT GATE
+    local cache native id lower
+    cache="$(mktemp -d "$1/restore.XXXXXX")" || return 1
+    native="$(godot_fork_native_path "$cache")" || return 1
+    DN2CPP_GODOT_FORK_ROOT="$1" DN2CPP_GATE_CACHE=0 DN2CPP_REQUIRE_ALL=1 \
+        DN2CPP_SMOKE_NUGET_PACKAGES="$native" bash "$2" || return 1
+    for id in Godot.NET.Sdk Godot.SourceGenerators GodotSharp; do
+        lower="$(printf '%s' "$id" | LC_ALL=C tr A-Z a-z)"
+        cmp -s "$1/nuget/$id.$GODOT_FORK_SDK.nupkg" \
+            "$cache/$lower/$GODOT_FORK_SDK/$lower.$GODOT_FORK_SDK.nupkg" \
+            || { echo "FAIL: $2 did not restore bundled $id $GODOT_FORK_SDK" >&2; return 1; }
+    done
 }
 
 # godot_fork_template_check PATH WHAT REMEDY — refuse an export template that
@@ -1134,7 +1216,7 @@ godot_fork_emcc_python_check() {
 # interop declarations — or it is not a drop-in host. Sets FORK and BASE_COMMIT
 # for the caller; exits 1 on any mismatch (this runs inside a gate, where the
 # mismatch IS the failure). The twin in _godot_dotnet.sh must compute the same
-# text: they share $ABI_EXPECTED.
+# text: they share the default profile’s ABI file.
 godot_fork_pin_abi_check() {
     godot_fork_resolve || exit 1
 
@@ -1144,11 +1226,24 @@ godot_fork_pin_abi_check() {
         echo "      Rebuild the fork cache (gates/setup-godot-fork.sh)." >&2
         exit 1
     fi
+    godot_fork_source_check
+}
+
+# Setup has no cache stamp yet. Hold its source tree to exactly the same
+# version, ancestry and ABI requirements as an already-built cache.
+godot_fork_source_check() {
+    local version
+    version="$(godot_fork_managed_package_version)" || exit 1
+    if [ "$version" != "$GODOT_FORK_SDK" ]; then
+        echo "FAIL: the fork reports $version in version.py; expected $GODOT_FORK_SDK ($FORK_BRANCH)" >&2
+        exit 1
+    fi
     if ! git -C "$FORK" merge-base --is-ancestor "$BASE_COMMIT" HEAD; then
         echo "FAIL: the fork at $FORK no longer descends from the pinned base $BASE_COMMIT" >&2
         exit 1
     fi
-    local abi_actual
+    local abi_actual expected
+    expected="$(dirname "${BASH_SOURCE[0]}")/expected/${ABI_EXPECTED##*/}"
     abi_actual="$(
         awk '/^static const void \*unmanaged_callbacks\[\]\{/{f=1} f{print} f&&/^\};/{exit}' \
             "$FORK/modules/mono/glue/runtime_interop.cpp" \
@@ -1158,9 +1253,9 @@ godot_fork_pin_abi_check() {
         shasum -a 256 "$FORK/modules/mono/glue/GodotSharp/GodotSharp/Core/NativeInterop/NativeFuncs.cs" \
             | awk '{print $1"  NativeFuncs.cs"}'
     )"
-    if [ "$abi_actual" != "$(cat "$ABI_EXPECTED")" ]; then
+    if [ "$abi_actual" != "$(cat "$expected")" ]; then
         echo "FAIL: the fork's interop ABI fingerprints differ from $ABI_EXPECTED" >&2
-        echo "expected:" >&2; cat "$ABI_EXPECTED" >&2
+        echo "expected:" >&2; cat "$expected" >&2
         echo "actual:" >&2; printf '%s\n' "$abi_actual" >&2
         exit 1
     fi

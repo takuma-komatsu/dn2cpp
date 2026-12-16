@@ -1,5 +1,6 @@
 ## 概要
 
+@@CHANNEL@@
 本リリースは、Godot @@BASE_VER@@ に [dn2cpp](https://github.com/takuma-komatsu/dn2cpp)（Unity の IL2CPP 相当の機能を提供する独立したオープンソースプロジェクト）による C# ゲームのネイティブビルド機能を追加したカスタムビルドです。本家（upstream）の Godot では非対応となっている **C# ゲームの Web エクスポートにも対応しています。**
 
 ※ 詳細とバグ報告は [dn2cpp リポジトリ](https://github.com/takuma-komatsu/dn2cpp) を参照してください。
@@ -16,7 +17,7 @@
 - **LINQ**: 既定を NativeAOT と同じサイズ優先の経路にしました。処理速度、または従来のコールバックの実行回数やカスタム比較子での `Contains` の挙動が必要なら、`--fast-linq` を選べます（Godot では追加の変換引数に指定）。
 - **C++ での定数判定**: `Dn2Cpp.Runtime.CppIntrinsics.IsKnownConstant(int)` を追加しました。直接呼び出した値を Clang／GCC 系コンパイラが定数と判断できるかを調べられ、`[ForceInlining]` と組み合わせて定数向けの処理を選べます。MSVC、CoreCLR、デリゲート経由では `false` です。
 - **生成バイナリのサイズ削減**: 型情報・リフレクション情報・名前・シグネチャ・仮想呼び出し表の圧縮と共有、型や文字列の初期化、Godot のコンストラクタ登録などを見直しました。対応する ELF リンカーでは同一コードをまとめます。Android は対応 API に合わせて再配置情報を既定で圧縮し、その他の ELF ターゲットでは `DN2CPP_PACK_RELOCS` で明示的に有効化できます。
-- **Android ツールチェーン**: Godot 4.7.2 に合わせて NDK r29（`29.0.14206865`）に固定しました。DeClang を使う場合も同じ NDK を使います。エクスポートの SDK／Build Tools／JDK の設定は利用ガイドを参照してください。
+- **Android ツールチェーン**: Godot @@BASE_VER@@ に合わせて NDK r29（`29.0.14206865`）に固定しました。DeClang を使う場合も同じ NDK を使います。エクスポートの SDK／Build Tools／JDK の設定は利用ガイドを参照してください。
 - **開発用の出力整理**: リポジトリの検証ツールは使い捨ての出力を各 worktree の `tmp/` に置き、ログや再試行の証跡は `artifacts/logs/` に残します。
 
 ### 主な修正

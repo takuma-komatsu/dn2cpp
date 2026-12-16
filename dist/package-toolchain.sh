@@ -140,6 +140,10 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+source gates/_godot_release.sh
+godot_release_profile "${DN2CPP_GODOT_FORK_VERSION:-4.7.2}" || exit 1
+godot_release_contract || exit 1
+
 HOST_OS="$DN2CPP_OS"
 HOST_ARCH="$(uname -m)"
 NAME="dn2cpp-toolchain-${PKG_VERSION}-${HOST_OS}-${HOST_ARCH}"
@@ -1355,13 +1359,6 @@ rm -f "$LAYOUT/emsdk/emscripten/cache/sanity.txt"
 
 # 4. Manifest — the fork<->dn2cpp version contract half (design §4).
 dn2cpp_commit="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
-godot_pin="$(sed -n 's/^PINNED_COMMIT=//p' gates/setup-godot-dotnet.sh)"
-godot_pin="${godot_pin%%$'\n'*}"
-abi_uc=""; abi_mc=""
-if [ -f gates/expected/godot-dotnet-abi.sha256 ]; then
-    abi_uc="$(awk '/unmanaged_callbacks/{print $1}' gates/expected/godot-dotnet-abi.sha256)"
-    abi_mc="$(awk '/ManagedCallbacks.cs/{print $1}' gates/expected/godot-dotnet-abi.sha256)"
-fi
 # Membership comes from the selected runtime pack, not the *.dll copies above:
 # a Windows shared framework also ships native DLLs. Bind the declaration to
 # the final staged bytes before hashing the bundle.
@@ -1388,7 +1385,8 @@ cat > "$LAYOUT/manifest.json" <<EOF
   "schema": 1,
   "package_version": "$PKG_VERSION",
   "dn2cpp_commit": "$dn2cpp_commit",
-  "godot_pin": "$godot_pin",
+  "godot_pin": "$GODOT_PIN",
+  "godot_sdk_version": "$GODOT_FORK_SDK",
   "host_os": "$HOST_OS",
   "host_arch": "$HOST_ARCH",
   "corelib_framework": "$fwver",
@@ -1398,8 +1396,9 @@ cat > "$LAYOUT/manifest.json" <<EOF
   "emsdk_release_hash": "$EMSDK_RELEASE_HASH",
   "emcc_version": "$EMCC_VERSION",
   "abi_fingerprint": {
-    "unmanaged_callbacks": "$abi_uc",
-    "ManagedCallbacks.cs": "$abi_mc"
+    "unmanaged_callbacks": "$GODOT_ABI_UC",
+    "ManagedCallbacks.cs": "$GODOT_ABI_MC",
+    "NativeFuncs.cs": "$GODOT_ABI_NF"
   },
   "content_hash": "$content_hash"
 }

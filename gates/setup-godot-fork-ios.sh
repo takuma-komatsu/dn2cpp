@@ -116,6 +116,7 @@ echo "fork:    $FORK"
 # the checked-in pin file rather than hardcoded, so this aid and
 # gates/setup-godot-fork.sh cannot name two different bases.
 BASE_COMMIT="$(godot_fork_base_commit)"
+godot_fork_source_check
 ENGINE_PROVENANCE="$(godot_fork_engine_provenance)"
 ENGINE_STAMP="$OUT.provenance"
 echo "engine:  $ENGINE_PROVENANCE"
