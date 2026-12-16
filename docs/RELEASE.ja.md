@@ -400,6 +400,8 @@ pre-merge で使うのは Release のみ。エンジン C++ に差分があり�
   （`gates/build-and-run-godot-editor-export.sh` と
   `gates/build-and-run-godot-editor-export-web.sh` を、組み立てた `.app` 自身に
   対して実走させる）。切らないこと。
+  署名済み ZIP の展開先でも、同梱 SDK で WebAssembly をリンク・実行し、
+  SDK の内容とアプリの署名が変わらないことを確認する。
 - prebuilt 軸が 1 つでも欠けると die する。macOS の必須集合は
   `host` + iOS 3 軸 + `android-arm64-v8a` + `web-wasm32`。
   `--allow-partial-prebuilt` で降格を受け入れられるが、**ノートの

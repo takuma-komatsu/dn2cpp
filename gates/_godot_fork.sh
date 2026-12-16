@@ -450,7 +450,7 @@ EOF
 # what was restored, not just what was offered. GodotSharpEditor isn't needed
 # by an ExportRelease project.
 godot_fork_package_smoke() {  # ROOT GATE REFERENCE_TOOLCHAIN
-    local cache native receipt id lower host_python host_python_dir smoke_path="$PATH"
+    local cache native receipt id lower
     cache="$(mktemp -d "$1/restore.XXXXXX")" || return 1
     native="$(godot_fork_native_path "$cache")" || return 1
     receipt="$(mktemp -d "$1/toolchain.XXXXXX")" || return 1
@@ -458,21 +458,8 @@ godot_fork_package_smoke() {  # ROOT GATE REFERENCE_TOOLCHAIN
     # rather than trusting a stamp that runtime writes need not update.
     cp "$3/manifest.json" "$receipt/manifest.json" || return 1
     editor_toolchain_sdk_hash "$3/emsdk" > "$receipt/emsdk.sha256" || return 1
-    if [ "$DN2CPP_OS" != windows ] && [ "${2##*/}" = build-and-run-godot-editor-export-web.sh ]; then
-        # emcc's -E ignores PYTHONDONTWRITEBYTECODE. Use the same host Python
-        # it would resolve on PATH, suppressing writes only during this smoke.
-        host_python="$(type -P python3 || type -P python)" || return 1
-        host_python_dir="$(cd -P "$(dirname "$host_python")" && pwd -P)" || return 1
-        host_python="$host_python_dir/$(basename "$host_python")"
-        [ -x "$host_python" ] || return 1
-        mkdir "$receipt/host-bin" || return 1
-        printf '#!/usr/bin/env bash\nexec %q -B "$@"\n' "$host_python" \
-            > "$receipt/host-bin/python3" || return 1
-        chmod +x "$receipt/host-bin/python3" || return 1
-        smoke_path="$receipt/host-bin:$PATH"
-    fi
-    PATH="$smoke_path" DN2CPP_GODOT_FORK_ROOT="$1" DN2CPP_SMOKE_NUGET_PACKAGES="$native" \
-        PYTHONDONTWRITEBYTECODE=1 bash "$2" --packaged-toolchain "$receipt" || return 1
+    DN2CPP_GODOT_FORK_ROOT="$1" DN2CPP_SMOKE_NUGET_PACKAGES="$native" \
+        bash "$2" --packaged-toolchain "$receipt" || return 1
     for id in Godot.NET.Sdk Godot.SourceGenerators GodotSharp; do
         lower="$(printf '%s' "$id" | LC_ALL=C tr A-Z a-z)"
         cmp -s "$1/nuget/$id.$GODOT_FORK_SDK.nupkg" \

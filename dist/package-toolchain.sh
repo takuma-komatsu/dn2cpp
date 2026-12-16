@@ -471,14 +471,15 @@ emsdk_bake_python_startup() {
         -s "$winlib" "${startup[@]}"
 }
 
-# emsdk_bake_recipe — a short hash of the bake's own code, comments and blank
-# lines removed, for the staging stamp. Derived rather than hand-bumped because a
-# recipe name is one a human has to remember, and stripped of comments so
-# re-wording one does not re-copy 1.4 GB.
+# The staging stamp includes the bake and any host-specific launcher changes.
 emsdk_bake_recipe() {
-    declare -f emsdk_probe_link emsdk_bake_python_startup \
-        | LC_ALL=C sed -e 's/[[:space:]]*#.*$//' -e '/^[[:space:]]*$/d' \
-        | shasum -a 256 | awk '{print substr($1, 1, 12)}'
+    {
+        declare -f emsdk_probe_link emsdk_bake_python_startup \
+            | LC_ALL=C sed -e 's/[[:space:]]*#.*$//' -e '/^[[:space:]]*$/d' || return 1
+        if [ "$DN2CPP_OS" != windows ]; then
+            shasum -a 256 dist/_emsdk_posix_launchers.py || return 1
+        fi
+    } | shasum -a 256 | awk '{print substr($1, 1, 12)}'
 }
 
 # stage_vendored_licences DEST FILE... — install the texts a tree's own archive
@@ -682,8 +683,9 @@ else
     # bundle's only copy of their terms.
     EMSDK_VENDORED_LICENCES=(dist/licenses/llvm-LICENSE.txt dist/licenses/binaryen-LICENSE.txt)
     emsdk_lic_digest="$(vendored_lic_digest "${EMSDK_VENDORED_LICENCES[@]}")" || exit 1
+    emsdk_recipe="$(emsdk_bake_recipe)" || exit 1
     emsdk_stamp="$EMSDK_VERSION $emsdk_sha trim-v1-$(shasum -a 256 "$EMSDK_TRIM_SPEC" \
-        | awk '{print substr($1, 1, 12)}') bake-$(emsdk_bake_recipe) lic-$emsdk_lic_digest"
+        | awk '{print substr($1, 1, 12)}') bake-$emsdk_recipe lic-$emsdk_lic_digest"
     emsdk_dest="$LAYOUT/emsdk"
 
     if [ "$emsdk_sha" != unpinned ] \
@@ -716,9 +718,12 @@ EOF
         # cache. The freeze below makes check_sanity return before either branch,
         # so this stays as the second lock on the same door.
         rm -f "$LAYOUT/.emsdk.part/emscripten/cache/sanity.txt"
-        # Do not ship the source SDK's bytecode. Bake only the Python imports
-        # needed before bytecode writes are disabled on a consumer's machine.
+        # A relocated, signed bundle must not rewrite timestamp bytecode.
+        # The POSIX launchers' -E ignores PYTHONDONTWRITEBYTECODE.
         find "$LAYOUT/.emsdk.part" -name __pycache__ -type d -prune -exec rm -rf {} +
+        if [ "$DN2CPP_OS" != windows ]; then
+            gate_python dist/_emsdk_posix_launchers.py "$LAYOUT/.emsdk.part/emscripten" || exit 1
+        fi
         # The Windows front-ends run the staged python with -E, so no environment
         # variable can stop bytecode caching; sitecustomize is the one hook -E
         # leaves open, and without it every link WRITES INTO THE SHIPPED SDK.

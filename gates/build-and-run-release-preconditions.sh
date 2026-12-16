@@ -948,6 +948,65 @@ EOF
     [ "$SELFHOST_BIN" = "$developer_cli" ] &&
         [ "$(godot_fork_export_toolchain_prepare unused)" = source-staged ]
 )
+# The POSIX driver ignores Python environment flags. Drive real imports
+# through both historical and staged launchers, including a tools/ frontend.
+if [ "$DN2CPP_OS" != windows ]; then
+    if gate_python - "$WORK/posix-sdk" "$PWD/dist/_emsdk_posix_launchers.py" <<'PY'
+import os
+import shutil
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+root, patch = map(Path, sys.argv[1:])
+tools = root / "tools"
+tools.mkdir(parents=True)
+direct = b'#!/bin/sh\n_EM_PY=$EMSDK_PYTHON\n  exec "$_EM_PY" -E "$0.py" "$@"\n  exec ccache "$0" "$@"\n'
+tools_exec = b'#!/bin/sh\n_EM_PY=$EMSDK_PYTHON\nexec "$_EM_PY" -E "$(dirname "$0")/tools/emnm.py" "$@"\n'
+launchers = {"emcc": direct, "em++": direct, "emnm": tools_exec}
+for name, wrapper in launchers.items():
+    launcher = root / name
+    launcher.write_bytes(wrapper)
+    launcher.chmod(0o751)
+    program = (tools if name == "emnm" else root) / (name + ".py")
+    (program.parent / "dependency.py").write_text("VALUE = 17\n")
+    program.write_text("import dependency, sys\nprint(dependency.VALUE, repr(sys.argv[1:]))\n")
+
+env = dict(os.environ, EMSDK_PYTHON=sys.executable, PYTHONDONTWRITEBYTECODE="1")
+env.pop("PYTHONPYCACHEPREFIX", None)
+expected = "17 ['arg with space', '--flag']\n"
+
+
+def run(name):
+    return subprocess.check_output([root / name, "arg with space", "--flag"], text=True, env=env)
+
+
+assert run("emcc") == expected
+assert list(root.glob("__pycache__/*.pyc")), "unpatched -E should ignore the environment"
+shutil.rmtree(root / "__pycache__")
+env.pop("PYTHONDONTWRITEBYTECODE")
+subprocess.run([sys.executable, patch, root], check=True)
+for name, original in launchers.items():
+    launcher = root / name
+    assert launcher.read_bytes() == original.replace(b'"$_EM_PY" -E ', b'"$_EM_PY" -B -E ')
+    assert stat.S_IMODE(launcher.stat().st_mode) == 0o751
+    assert run(name) == expected
+assert not list(root.rglob("*.pyc")), "the staged launchers must not create bytecode"
+subprocess.run([sys.executable, patch, root], check=True)
+(root / "emcc").write_bytes(direct)
+(root / "em++").write_bytes(direct.replace(b' -E ', b' -I '))
+bad = subprocess.run([sys.executable, patch, root], capture_output=True, text=True)
+assert bad.returncode != 0 and "em++: expected one Emscripten POSIX Python exec line" in bad.stderr
+assert (root / "emcc").read_bytes() == direct, "reject changed upstream layout before staging any launcher"
+PY
+    then
+        ok "bundled POSIX Emscripten launchers preserve argv and do not write Python bytecode"
+    else
+        bad "the staged POSIX Emscripten launchers did not prevent bytecode writes"
+    fi
+fi
+
 if test_package_smoke; then
     ok "packaged exports use and verify the staged toolchain; developer exports still stage"
 else

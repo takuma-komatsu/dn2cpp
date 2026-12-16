@@ -457,6 +457,29 @@ codesign --verify --deep --strict --verbose=2 "$RT_APP"
 RT_VERSION="$(first_line "$(run_with_watchdog 60 "$RT_APP/Contents/MacOS/Godot" --headless --version)")"
 [ "$RT_VERSION" = "$EDITOR_VERSION" ] \
     || die "the unpacked editor reports '$RT_VERSION', not '$EDITOR_VERSION'"
+if [ "$SMOKE" -eq 1 ]; then
+    # Exercise the installed, signed SDK without the build host's SDK/cache
+    # or a smoke-only Python shim. A relocated import must not alter the seal.
+    RT_SDK="$RT_APP/Contents/MacOS/GodotSharp/Dn2Cpp/emsdk"
+    RT_SDK_HASH="$(editor_toolchain_sdk_hash "$RT_SDK")" || die "cannot hash the unpacked SDK"
+    mkdir "$RT/sdk-probe"
+    printf 'int main() { return 0; }\n' > "$RT/sdk-probe/probe.cpp"
+    (
+        cd "$RT/sdk-probe" || exit 1
+        # Host Python is selected normally via PATH; Emscripten config
+        # overrides must not route this probe outside the archived SDK.
+        env_args=(env -i "PATH=$PATH" "HOME=$HOME" "TMPDIR=$RT/sdk-probe")
+        run_with_watchdog 120 "${env_args[@]}" "EM_CONFIG=$RT_SDK/emscripten/.emscripten" \
+            "$RT_SDK/emscripten/em++" -std=c++17 -O2 -fvisibility=hidden -fwasm-exceptions \
+            -g2 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1048576 \
+            -sBINARYEN_EXTRA_PASSES=--spill-pointers probe.cpp -o probe.js \
+            && run_with_watchdog 120 "${env_args[@]}" "$RT_SDK/node/bin/node" probe.js
+    ) || die "the unpacked SDK cannot compile and run WebAssembly"
+    RT_SDK_AFTER="$(editor_toolchain_sdk_hash "$RT_SDK")" || die "cannot rehash the unpacked SDK"
+    [ "$RT_SDK_HASH" = "$RT_SDK_AFTER" ] || die "Web compilation changed the unpacked SDK"
+    codesign --verify --deep --strict --verbose=2 "$RT_APP"
+    echo "round-trip:    bundled WebAssembly link/run left the SDK and signature unchanged"
+fi
 rm -rf "$RT"
 echo "round-trip:    verified, editor reports $RT_VERSION"
 
