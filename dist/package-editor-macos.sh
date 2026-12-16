@@ -309,9 +309,7 @@ BUNDLED_HASH="$($PY -c 'import json,sys; print(json.load(open(sys.argv[1]))["con
     || die "the bundled toolchain manifest ($BUNDLED_HASH) is not the one staged ($TOOLCHAIN_HASH) — a concurrent re-stage?"
 
 # Finder droppings break codesign --strict (an unsealed resource); they arrive
-# through the source trees, so delete rather than assert. `.tools-hash` and
-# `Dn2Cpp/.dn2cpp-staged-atomic` stay: the latter is what lets a --smoke run's
-# stage_editor_toolchain take the content-match arm and write nothing.
+# through the source trees, so delete rather than assert. Keep `.tools-hash`.
 find "$APP" -name '.DS_Store' -delete
 find "$APP" -name '._*' -delete
 
@@ -320,8 +318,8 @@ godot_release_editor_check "$EDITOR_VERSION" || exit 1
 echo "editor says:   $EDITOR_VERSION"
 
 # ── 8. Smoke: the real export gates, against this .app ───────────────────────
-# Before signing, not after: stage_editor_toolchain may write into the bundle,
-# and a write past codesign breaks the seal.
+# Negative export cases can temporarily move bundle files; check the original
+# toolchain bytes before applying signatures to the final bundle.
 if [ "$SMOKE" -eq 1 ]; then
     echo "== 8/13 smoke (editor-export gates against the bundle) =="
     SMOKE_ROOT="$OUT/smoke-root"
@@ -395,8 +393,8 @@ PY
     printf '%s\n' "$(cd "$APP/Contents/MacOS" && pwd)/Godot" > "$SMOKE_ROOT/editor.txt"
     cp "$FORK_EDITOR.engine-hash" "$APP/Contents/MacOS/Godot.engine-hash"
 
-    godot_fork_package_smoke "$SMOKE_ROOT" gates/build-and-run-godot-editor-export.sh
-    godot_fork_package_smoke "$SMOKE_ROOT" gates/build-and-run-godot-editor-export-web.sh
+    godot_fork_package_smoke "$SMOKE_ROOT" gates/build-and-run-godot-editor-export.sh "$FORK_GODOTSHARP/Dn2Cpp"
+    godot_fork_package_smoke "$SMOKE_ROOT" gates/build-and-run-godot-editor-export-web.sh "$FORK_GODOTSHARP/Dn2Cpp"
     rm -f "$APP/Contents/MacOS/Godot.engine-hash"
     cmp -s "$MANIFEST" "$APP/Contents/MacOS/GodotSharp/Dn2Cpp/manifest.json" \
         || die "export smoke changed the staged toolchain manifest"

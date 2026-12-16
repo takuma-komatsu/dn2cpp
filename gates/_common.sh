@@ -4179,6 +4179,30 @@ ensure_booted_sim() {
 }
 
 # ── Editor-export toolchain staging ───────────────────────────────────────────
+editor_toolchain_tree_hash() (  # ROOT [FIND_FILTERS...]
+    cd "$1" || exit 1
+    shift
+    find . -type f "$@" -exec shasum -a 256 {} + | LC_ALL=C sort | shasum -a 256 | awk '{print $1}'
+)
+
+# SDK executables include relative symlinks. Hash the link itself, not the
+# file it resolves to (the ordinary file hash already covers that file).
+editor_toolchain_sdk_hash() (
+    cd "$1" || exit 1
+    {
+        editor_toolchain_tree_hash . || exit 1
+        find . -type l -print0 | while IFS= read -r -d '' path; do
+            { printf '%s\0' "$path"; readlink "$path"; } | shasum -a 256 || exit 1
+        done | LC_ALL=C sort || exit 1
+    } | shasum -a 256 | awk '{print $1}'
+)
+
+# The SDK has its own provenance stamp and frozen cache. The atomic marker is
+# added when installing the layout, not part of the manifest it describes.
+editor_toolchain_content_hash() {
+    editor_toolchain_tree_hash "$1" ! -name manifest.json ! -path './emsdk/*' ! -path './.dn2cpp-staged-atomic'
+}
+
 # The editor-export gates install the toolchain into the SHARED fork editor's
 # GodotSharp tree ($FORK_GODOTSHARP/Dn2Cpp), which another suite's export
 # compile reads as an include root — an unlocked rm -rf + cp -R re-stage showed
@@ -4313,7 +4337,11 @@ stage_editor_toolchain() {
         fi
     fi
     _toolchain_stage_unlock "$lock_parent"
+    assert_editor_toolchain_companions "$dest"
+}
 
+assert_editor_toolchain_companions() {
+    local dest="$1"
     # GodotSharp triggers the compression shims. A missing sibling silently
     # changes the assembly registry emitted by the staged CLI.
     source "$_DN2CPP_GATE_ROOT/gates/_ildiet.sh"

@@ -58,20 +58,23 @@ PROJECT_NAME=EditorExportSample
 # V8's hard per-function ceiling, a compiled-in constant (Chrome enforces it too).
 V8_MAX_FUNCTION_SIZE=7654321
 
-godot_fork_preflight
+godot_fork_export_preflight "$@"
 if [ ! -f "$FORK_ROOT/web_template.zip" ] || [ ! -f "$FORK_ROOT/web_template_debug.zip" ]; then
     gate_skip "no Release/Debug Web template pair under $FORK_ROOT — run gates/setup-godot-fork-web.sh"
 fi
-# Bundled SDK: the subject is the export shape its frozen cache is baked to.
-dn2cpp_emsdk_resolve
+# Package smoke probes the exact SDK beside the editor, not the build host's.
+if [ -n "$GODOT_PACKAGE_RECEIPT" ]; then
+    DN2CPP_EMSDK="$FORK_GODOTSHARP/Dn2Cpp/emsdk" DN2CPP_NODE= dn2cpp_emsdk_resolve
+else
+    dn2cpp_emsdk_resolve
+fi
 for tool in emcc em++ emcmake node; do
     command -v "$tool" >/dev/null 2>&1 || gate_skip "$tool not on PATH (needed to build and run a Web export)"
 done
 # Python is two questions, and the loop above answers neither. The first is which
 # interpreter EMCC starts, since every Emscripten front-end is a launcher over one
 # and the export refuses a stale one — $EMSDK_PYTHON stands in for the export's,
-# because the SDK dn2cpp_emsdk_resolve just chose is the one stage_editor_toolchain
-# installs below and the export section asserts was compiled through.
+# because the export section asserts the build used the bundled SDK.
 godot_fork_emcc_python_check "$PATH" "${EMSDK_PYTHON:-}"
 # The second is the interpreter THIS SCRIPT runs, for the wasm export reader and
 # the http.server below — a different interpreter, and no floor. resolve_python
@@ -208,11 +211,8 @@ if gate_cache_check "$OUT" \
     { gate_cache_hit_msg; exit 0; }
 fi
 
-echo "== 2/9 Installing the working tree's toolchain into the fork editor =="
-# Packaging runs every run (keeps a dn2cpp-side regression visible here); the
-# install is content-idempotent and atomic — see stage_editor_toolchain in
-# gates/_common.sh.
-stage_editor_toolchain "$FORK_GODOTSHARP" "$SELFHOST_BIN" "$OUT/package.log"
+echo "== 2/9 Preparing the export toolchain =="
+godot_fork_export_toolchain_prepare "$OUT/package.log"
 
 echo "== 3/9 Staging the sample project =="
 # Staged fresh every run. The exporter deliberately persists its CMake build dir
@@ -1060,6 +1060,6 @@ echo "a non-dlink Web preset is refused before the transpile"
 # Tripwire: a concurrent suite re-staging the shared toolchain mid-run must
 # surface as this self-explaining FAIL, not as a cryptic include error inside
 # the export above.
-assert_editor_toolchain_current "$FORK_GODOTSHARP"
+godot_fork_export_toolchain_finish
 gate_cache_commit
 echo "OK"
