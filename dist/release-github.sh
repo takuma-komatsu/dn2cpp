@@ -23,12 +23,12 @@
 #
 # Usage:
 #   dist/release-github.sh --version <V> --prev-version <P> [options]
-#     --version V           release version, and the tag name (e.g. 4.7.1-dn2cpp.3.1)
+#     --version V           release version, and the tag name (e.g. 4.7.2-dn2cpp.18.0)
 #     --prev-version P      the release this one follows, named in the notes'
 #                           "changes since the previous release" heading
 #     --repo R              GitHub repo (default: takuma-komatsu/godot-dn2cpp)
 #     --commit SHA          fork commit to tag (default: the fork worktree's HEAD)
-#     --out DIR             directory holding the assets (default: artifacts/release)
+#     --out DIR             directory holding the assets (default: artifacts/release; 4.8: artifacts/release-4.8)
 #     --lane NAME           a lane whose metadata AND asset are in --out; repeatable
 #     --uploaded-lane NAME  a lane whose metadata is in --out and whose asset is
 #                           already on the release; repeatable
@@ -46,11 +46,7 @@
 # Sourcing _common.sh cd's to the repo root; _godot_fork.sh resolves the fork
 # worktree the same way the editor-export gates do (godot_fork_resolve).
 source "$(dirname "$0")/../gates/_common.sh"
-source "$(dirname "$0")/../gates/_godot_fork.sh"
 
-# The fork's release branch. A commit reachable from nothing on the remote would
-# be tagged into a release whose source nobody can fetch.
-FORK_BRANCH=dn2cpp/main
 # The dn2cpp branch the notes' dn2cpp_commit values must be on, for that reason.
 DN2CPP_BRANCH=main
 
@@ -58,7 +54,7 @@ VERSION=
 PREV_VERSION=
 REPO=takuma-komatsu/godot-dn2cpp
 COMMIT=
-OUT=artifacts/release
+OUT=
 ACTIVE_LANES=
 UPLOADED_LANES=
 PUBLISH=0
@@ -113,7 +109,7 @@ lane_row() {
             row="$(editor_row _LINUX)"
             printf '%s emcc|%s\n' "${row%|*}" "${row##*|}" ;;
         web)   printf 'template|%s|%s\n' \
-                   "release_version asset asset_sha256 flavor engine_provenance emcc emsdk_version release_template release_template_sha256 debug_template debug_template_sha256" \
+                   "release_version asset asset_sha256 flavor base_pin fork_commit engine_provenance emcc emsdk_version release_template release_template_sha256 debug_template debug_template_sha256" \
                    "EMCC:emcc EMSDK_VERSION:emsdk_version" ;;
         macos) printf 'template|%s|%s\n' \
                    "release_version asset asset_sha256 base_pin engine_provenance fork_commit" \
@@ -138,13 +134,25 @@ lane_uploaded() {
     return 1
 }
 
-[ -n "$VERSION" ] || die "--version is required (e.g. --version 4.7.1-dn2cpp.3.1)"
+[ -n "$VERSION" ] || die "--version is required (e.g. --version 4.7.2-dn2cpp.18.0)"
 TAG="$VERSION"
 # The upstream release the fork is based on, for the notes. Derived rather than
 # passed: the version IS "<godot version>-dn2cpp.<X>.<Y>", and a second
 # spelling of it is the one that drifts.
+source gates/_godot_release.sh
 release_version_split "$VERSION" || exit 1
+OUT="${OUT:-$RELEASE_OUT_DEFAULT}"
+source gates/_godot_fork.sh
 BASE_VER="$RELEASE_BASE_VER"
+TITLE="godot-dn2cpp $TAG"
+CHANNEL=
+if [ "$RELEASE_PRERELEASE" = true ]; then
+    TITLE="$TITLE (Experimental)"
+    CHANNEL="**Experimental**: 安定版とは別のフォルダーに展開し、同じ版の SDK とテンプレートを使ってください。"
+    PUBLISH_FLAGS=(--prerelease --latest=false)
+else
+    PUBLISH_FLAGS=(--prerelease=false --latest)
+fi
 
 # The notes name the release this one follows. Deliberately not format-checked:
 # the previous release's name is a historical fact, and the ones cut before the
@@ -264,6 +272,9 @@ for lane in $ACTIVE_LANES; do
     v="$(lane_val "$lane" release_version)"
     [ "$v" = "$VERSION" ] \
         || die "$(lane_meta "$lane") says release_version=$v, but --version is $VERSION"
+    if [ "$(lane_kind "$lane")" = editor ]; then
+        godot_release_editor_check "$(lane_val "$lane" editor_version_string)" || exit 1
+    fi
 done
 echo "-- release_version: $VERSION (every lane's metadata agrees)"
 
@@ -355,6 +366,8 @@ BASE_PIN="$(lane_agree base_pin \
     "Re-cut the odd one out, e.g.: dist/package-macos-template.sh --version $VERSION")"
 [ -n "$ENGINE_PROVENANCE" ] || die "no active lane carries engine_provenance, which the notes publish unconditionally"
 [ -n "$BASE_PIN" ] || die "no active lane carries base_pin, which the release integrity checks require"
+[ "$BASE_PIN" = "$(godot_fork_base_commit)" ] \
+    || die "base_pin=$BASE_PIN is not the approved pin for $RELEASE_BASE_VER"
 echo "-- engine_provenance: $ENGINE_PROVENANCE (every lane that has one agrees)"
 # Linux's bundled SDK must link against the already cut Web templates.
 lane_agree emcc "Rebuild the Linux editor using the same emcc as the Web templates" >/dev/null
@@ -405,6 +418,12 @@ $dirty"
 git -C "$FORK" merge-base --is-ancestor "$BASE_PIN" "$COMMIT" \
     || die "$COMMIT does not descend from the pinned upstream base $BASE_PIN"
 echo "-- base pin: $BASE_PIN (an ancestor of the tagged commit)"
+# Even unanimous metadata can be stale. Check the tag target, not necessarily
+# the working tree's HEAD (--commit is allowed to name an earlier revision).
+BASE_COMMIT="$BASE_PIN"
+engine_hash="$(godot_fork_engine_hash "$COMMIT")" || die "cannot fingerprint $COMMIT"
+[ "$ENGINE_PROVENANCE" = "engine=$engine_hash base=$BASE_PIN" ] \
+    || die "engine_provenance does not describe the tagged fork commit $COMMIT"
 
 # ── 5. The tag on origin names THIS commit, and the commits are pushed ────────
 # A tag already on origin at the tagged commit is this script's own earlier run:
@@ -545,7 +564,14 @@ REL_IS_DRAFT=true
 rel_assets=
 if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
     RELEASE_EXISTS=1
+    pre="$(gh release view "$TAG" --repo "$REPO" --json isPrerelease --jq '.isPrerelease')"
+    [ "$pre" = "$RELEASE_PRERELEASE" ] \
+        || die "release $TAG has isPrerelease=$pre; expected $RELEASE_PRERELEASE for $FORK_BRANCH"
     REL_IS_DRAFT="$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq '.isDraft')"
+    if [ "$REL_IS_DRAFT" = true ]; then
+        target="$(gh release view "$TAG" --repo "$REPO" --json targetCommitish --jq '.targetCommitish')"
+        [ "$target" = "$COMMIT" ] || die "draft $TAG targets $target, not the packaged fork $COMMIT"
+    fi
     rel_assets="$(gh release view "$TAG" --repo "$REPO" --json assets \
         --jq '.assets[] | "\(.name)\t\(.digest)"')"
 fi
@@ -639,6 +665,7 @@ map_put() { printf '%s\t%s\n' "$1" "$2" >> "$MAP"; }
 
 map_put PREV_VERSION      "$PREV_VERSION"
 map_put BASE_VER          "$BASE_VER"
+map_put CHANNEL           "$CHANNEL"
 map_put ENGINE_PROVENANCE "$ENGINE_PROVENANCE"
 map_put DOCS_REF          "$DOCS_REF"
 
@@ -753,7 +780,7 @@ if [ "$RELEASE_EXISTS" -eq 1 ]; then
     NOTES_UPDATE=1
 else
     run_step gh release create "$TAG" --repo "$REPO" --target "$COMMIT" \
-        --title "godot-dn2cpp $TAG" --notes-file "$NOTES" --draft
+        --title "$TITLE" --notes-file "$NOTES" --draft --prerelease="$RELEASE_PRERELEASE"
 fi
 
 # One upload per asset, never `gh release create <files...>`: gh has no resume,
@@ -793,8 +820,9 @@ if [ "$NOTES_UPDATE" -eq 1 ]; then
     run_step gh release edit "$TAG" --repo "$REPO" --notes-file "$NOTES"
 fi
 
-if [ "$PUBLISH" -eq 1 ]; then
-    run_step gh release edit "$TAG" --repo "$REPO" --draft=false
+# A repair of an already published release must not move Latest backwards.
+if [ "$PUBLISH" -eq 1 ] && [ "$REL_IS_DRAFT" = true ]; then
+    run_step gh release edit "$TAG" --repo "$REPO" --draft=false "${PUBLISH_FLAGS[@]}"
 fi
 
 if [ "$DRY_RUN" -eq 1 ]; then

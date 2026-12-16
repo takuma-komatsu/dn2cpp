@@ -516,7 +516,7 @@ eq "$TPL placeholders no lane row in $RG binds" "none" "${unbound:-none}" \
 # and applicable artifact, checksum, and cross-lane validation still runs
 # without every recorded value becoming release prose.
 public_placeholders=$(printf '%s\n' \
-    BASE_VER DOCS_REF DN2CPP_COMMIT EMCC EMSDK_VERSION ENGINE_PROVENANCE PREV_VERSION \
+    BASE_VER CHANNEL DOCS_REF DN2CPP_COMMIT EMCC EMSDK_VERSION ENGINE_PROVENANCE PREV_VERSION \
     MACOS_FORK_COMMIT | sort -u)
 set_eq "$TPL public placeholder contract" "the template" "$used" \
        "the simplified notes" "$public_placeholders"

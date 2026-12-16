@@ -66,7 +66,7 @@ way is `docs/EDITOR-EXPORT-DESIGN.md` §11 and is not repeated here.
 ### Decide before you start
 
 **The version number.** No form but `<godot version>-dn2cpp.<X>.<Y>` is
-accepted: `release_version_split` in `gates/_common.sh` is the one judgement,
+accepted: `release_version_split` in `gates/_godot_release.sh` is the one judgement,
 and `dist/release-github.sh`, `dist/package-editor-macos.sh`,
 `dist/package-editor-windows.sh`, `dist/package-macos-template.sh` and
 `dist/package-web-template.sh` all pass
@@ -84,10 +84,40 @@ they are; the scripts accept the new form only.
 Every command below assumes these variables, set on every host:
 
 ```bash
-V=<godot version>-dn2cpp.<X>.<Y>      # e.g. 4.7.1-dn2cpp.3.1
+V=<godot version>-dn2cpp.<X>.<Y>      # e.g. 4.7.2-dn2cpp.18.0
 PREV=<the release this one follows>   # the notes' heading; may be the old form
 REPO=takuma-komatsu/godot-dn2cpp      # the --repo default; if you change it, change it on every host
 ```
+
+**Cut each line independently.** `--version` selects one allowed pair.
+Experimental is a GitHub channel; the upstream engine is still stable.
+
+| Tag prefix / SDK | Engine | Published fork branch | GitHub | Default output |
+|---|---|---|---|---|
+| 4.7.2 | 4.7.2 | `dn2cpp/main` | Latest | `artifacts/release` |
+| 4.8.0 | 4.8 | `dn2cpp/4.8-experimental` | Pre-release (never Latest) | `artifacts/release-4.8` |
+
+Create the approved branch before cutting 4.8; do not ship from a PR head.
+For manual steps, read `artifacts/release` below as the selected output and
+set the following before setup. The default 4.8 fork cache also has a
+`-4.8` suffix; keep overrides separate. Use the same two commits recorded by
+macOS on every host. Dispatch Ubuntu with `version` and the full `fork_commit`
+and `dn2cpp_commit`. Do not reuse old verification binaries.
+
+```bash
+export DN2CPP_GODOT_FORK_VERSION="${V%%-dn2cpp.*}"
+case "$DN2CPP_GODOT_FORK_VERSION" in
+  4.7.2) FORK_BRANCH=dn2cpp/main ;;
+  4.8.0) FORK_BRANCH=dn2cpp/4.8-experimental ;;
+esac
+```
+
+Before publication unpack the two packages under separate `<install>/<V>/`
+parents. The app names and IDs are shared; launch by absolute executable path
+(e.g. `<install>/<V>/Godot-dn2cpp.app/Contents/MacOS/Godot`), not by name.
+Switch 4.7.2 → 4.8.0 → 4.7.2 under one OS user. Each time select the matching
+SDK (net8.0 / net10.0 sample) and same-release templates, export C# to separate
+destinations, and confirm `DN2CPP_EXPORT_DONE` on desktop and in a browser.
 
 The `<n>` in an `artifacts/toolchain/dn2cpp-toolchain-<n>-…` path is the
 toolchain bundle's layout version, unrelated to the release version.
@@ -110,8 +140,8 @@ alone is 1–2 hours**.
 | `dist/smoke-test.sh` | ~1 min |
 | `dist/release-github.sh --dry-run` | ~10s |
 
-**The hosts need not run on the same day, but neither repository's `main` /
-`dn2cpp/main` may move in between** (§0-C).
+**The hosts need not run on the same day, but neither dn2cpp `main` nor
+the selected fork branch may move in between** (§0-C).
 
 ---
 
@@ -121,7 +151,9 @@ alone is 1–2 hours**.
 
 When choosing `V` and `PREV` for a new release on macOS, start from a clean
 dn2cpp `main` at the tip of `origin/main`. Update the change bullets and compare
-URL for that version in `dist/release-notes-template.md`. Commit just those
+URL for that version in `dist/release-notes-template.md`. Choose `PREV` and
+the fork compare URL for each line separately; name the comparison baseline
+explicitly for the first Experimental cut. Commit just those
 edits on `main` and run `git push origin main` using an account authorized to
 push directly. This push needs no PR, PR CI wait or pre-merge run. Other
 changes, including guide edits and template format changes, follow the usual PR
@@ -134,10 +166,10 @@ you.**
 ```bash
 # the fork (godot-dn2cpp)
 git -C <FORK> fetch --tags --prune --prune-tags --force origin
-git -C <FORK> checkout dn2cpp/main
+git -C <FORK> checkout "$FORK_BRANCH"
 git -C <FORK> status --porcelain --untracked-files=no    # → must be empty
 git -C <FORK> rev-parse HEAD                             # ← note it; every host must match
-git -C <FORK> merge-base --is-ancestor HEAD origin/dn2cpp/main && echo pushed
+git -C <FORK> merge-base --is-ancestor HEAD "origin/$FORK_BRANCH" && echo pushed
 
 # dn2cpp — main on macOS; on the other hosts, the commit macOS used (below)
 git -C <DEV> fetch origin
@@ -737,11 +769,13 @@ asset that is not there yet. The script picks either one.
 ## Phase D: after publishing
 
 ```bash
-gh release view "$V" --repo "$REPO" --json isDraft,targetCommitish,assets \
-  --jq '{isDraft, targetCommitish, assets:[.assets[]|{name,digest}]}'
+gh release view "$V" --repo "$REPO" --json isDraft,isPrerelease,targetCommitish,assets \
+  --jq '{isDraft, isPrerelease, targetCommitish, assets:[.assets[]|{name,digest}]}'
+gh api "repos/$REPO/releases/latest" --jq .tag_name
 ```
 
 - `isDraft: false`
+- `isPrerelease` is true only for 4.8.0. Latest stays on the 4.7.2 tag after both cuts.
 - six assets (3 editors + 2 templates + `SHA256SUMS.txt`) — now what `--publish`
   enforced, not only what you are checking
 - `targetCommitish` is the fork commit the tag landed on

@@ -24,7 +24,7 @@
 #                                run refuses unless this tree IS it. macOS is the
 #                                host that names it, and the value travels to the
 #                                Windows host in this lane's own metadata
-#     --out DIR                  output parent (default: artifacts/release)
+#     --out DIR                  output parent (default: artifacts/release; 4.8: artifacts/release-4.8)
 #     --app-name NAME            bundle name (default: Godot-dn2cpp); names the
 #                                .app inside, never the asset file
 #     --smoke | --no-smoke       run the two editor-export gates against the
@@ -32,13 +32,12 @@
 #     --allow-partial-prebuilt   accept a toolchain missing cross-compile axes
 #     -h | --help
 source "$(dirname "$0")/../gates/_common.sh"       # repo-root cd, DN2CPP_OS, stage_editor_toolchain
-source "$(dirname "$0")/../gates/_godot_fork.sh"   # FORK_ROOT/FORK_EDITOR/FORK_GODOTSHARP, SELFHOST_BIN
 
 die() { echo "error: $*" >&2; exit 1; }
 
 VERSION=
 DN2CPP_PIN=
-OUT=artifacts/release
+OUT=
 APP_NAME=Godot-dn2cpp
 SMOKE=1
 ALLOW_PARTIAL_PREBUILT=0
@@ -58,13 +57,19 @@ while [ $# -gt 0 ]; do
         *) echo "error: unknown argument: $1" >&2; exit 2 ;;
     esac
 done
-[ -n "$VERSION" ] || die "--version is required (e.g. --version 4.7.1-dn2cpp.3.1)"
+[ -n "$VERSION" ] || die "--version is required (e.g. --version 4.7.2-dn2cpp.18.0)"
 # Required, not defaulted to HEAD: a value read off the tree could not be refused,
 # and refusing is the whole of it — the Windows host is pinned to whatever this
 # metadata says, months of drift later.
 [ -n "$DN2CPP_PIN" ] || die "--dn2cpp-commit is required — both editors are cut from one dn2cpp commit
        This is the host that names it:
          dist/package-editor-macos.sh --version $VERSION --dn2cpp-commit \"\$(git rev-parse HEAD)\""
+
+source gates/_godot_release.sh
+release_version_split "$VERSION" || exit 1
+OUT="${OUT:-$RELEASE_OUT_DEFAULT}"
+godot_release_output_check "$OUT" "$VERSION" || exit 1
+source gates/_godot_fork.sh
 
 # ── 0. Prerequisites ─────────────────────────────────────────────────────────
 # Every one is a hard FAIL, never gate_skip: this is a release cut asked for by
@@ -103,15 +108,7 @@ echo "dn2cpp pin:    $DN2CPP_PIN_COMMIT (this tree is that commit, clean)"
 
 # ── 1. Version ───────────────────────────────────────────────────────────────
 echo "== 1/13 version =="
-release_version_split "$VERSION" || exit 1
-VERSION_BASE="$RELEASE_BASE_VER"
-# version.py is the engine's own declaration of what this editor reports; a
-# release named for another base would ship an editor that contradicts its name.
-FORK_VERSION="$(awk -F' *= *' '/^major/{ma=$2} /^minor/{mi=$2} /^patch/{pa=$2} \
-    END{ printf "%s.%s.%s\n", ma, mi, (pa == "" ? 0 : pa) }' "$FORK/version.py")"
-[ "$VERSION_BASE" = "$FORK_VERSION" ] \
-    || die "--version base $VERSION_BASE != the fork's version.py ($FORK_VERSION)"
-echo "release:       $VERSION (base $VERSION_BASE, fork $FORK_HEAD)"
+echo "release:       $VERSION (base $RELEASE_BASE_VER, fork $FORK_HEAD)"
 
 # ── 2. The editor describes the fork's engine sources now ────────────────────
 echo "== 2/13 editor currency =="
@@ -138,6 +135,7 @@ stage_editor_toolchain "$FORK_GODOTSHARP" "$SELFHOST_BIN" "$OUT/package.log" "$D
 
 MANIFEST="$FORK_GODOTSHARP/Dn2Cpp/manifest.json"
 [ -f "$MANIFEST" ] || die "no staged manifest at $MANIFEST"
+godot_release_manifest_check "$MANIFEST"
 PY="$(resolve_python)"
 manifest_get() {   # manifest_get KEY
     # shellcheck disable=SC2086
@@ -265,12 +263,12 @@ cp "$FORK_EDITOR" "$APP/Contents/MacOS/Godot"
 chmod +x "$APP/Contents/MacOS/Godot"
 # The tree under Resources, the name the engine and the gates look up beside the
 # executable as a symlink onto it — see the header for why it cannot be the tree.
-cp -R "$FORK_GODOTSHARP" "$APP/Contents/Resources/GodotSharp"
+godot_fork_stage_managed_tree "$APP/Contents/Resources/GodotSharp"
 ln -s ../Resources/GodotSharp "$APP/Contents/MacOS/GodotSharp"
 
 # ── 6. Info.plist ────────────────────────────────────────────────────────────
 # CFBundleShortVersionString / CFBundleVersion stay as the engine wrote them:
-# macOS constrains both to dotted digits, so `4.7.1-dn2cpp.3.1` cannot go there.
+# macOS constrains both to dotted digits, so `4.7.2-dn2cpp.18.0` cannot go there.
 # The release identity lives in the three DN2CPP* keys instead.
 echo "== 6/13 Info.plist =="
 PLIST="$APP/Contents/Info.plist"
@@ -304,8 +302,7 @@ for f in \
     ; do
     [ -f "$APP/$f" ] || die "the assembled bundle is missing $f"
 done
-compgen -G "$APP/Contents/MacOS/GodotSharp/Tools/nupkgs/Godot.NET.Sdk.*.nupkg" >/dev/null \
-    || die "the assembled bundle carries no Godot.NET.Sdk nupkg in GodotSharp/Tools/nupkgs"
+BUNDLED_FEED="$APP/Contents/MacOS/GodotSharp/Tools/nupkgs"
 BUNDLED_HASH="$($PY -c 'import json,sys; print(json.load(open(sys.argv[1]))["content_hash"])' \
     "$APP/Contents/MacOS/GodotSharp/Dn2Cpp/manifest.json")"
 [ "$BUNDLED_HASH" = "$TOOLCHAIN_HASH" ] \
@@ -319,10 +316,7 @@ find "$APP" -name '.DS_Store' -delete
 find "$APP" -name '._*' -delete
 
 EDITOR_VERSION="$(first_line "$(run_with_watchdog 60 "$APP/Contents/MacOS/Godot" --headless --version)")"
-case "$EDITOR_VERSION" in
-    "$VERSION_BASE".stable.mono*) ;;
-    *) die "the bundled editor reports '$EDITOR_VERSION', which is no $VERSION_BASE.stable.mono build" ;;
-esac
+godot_release_editor_check "$EDITOR_VERSION" || exit 1
 echo "editor says:   $EDITOR_VERSION"
 
 # ── 8. Smoke: the real export gates, against this .app ───────────────────────
@@ -333,7 +327,7 @@ if [ "$SMOKE" -eq 1 ]; then
     SMOKE_ROOT="$OUT/smoke-root"
     rm -rf "$SMOKE_ROOT"
     mkdir -p "$SMOKE_ROOT"
-    cp -R "$FORK_ROOT/nuget" "$SMOKE_ROOT/nuget"
+    cp -R "$BUNDLED_FEED" "$SMOKE_ROOT/nuget"
     for f in pin.txt fork_head.txt clone.txt template.txt; do
         [ -f "$FORK_ROOT/$f" ] || die "the fork root has no $f — run gates/setup-godot-fork.sh (and -web)"
         cp "$FORK_ROOT/$f" "$SMOKE_ROOT/$f"
@@ -401,11 +395,11 @@ PY
     printf '%s\n' "$(cd "$APP/Contents/MacOS" && pwd)/Godot" > "$SMOKE_ROOT/editor.txt"
     cp "$FORK_EDITOR.engine-hash" "$APP/Contents/MacOS/Godot.engine-hash"
 
-    DN2CPP_GODOT_FORK_ROOT="$SMOKE_ROOT" DN2CPP_GATE_CACHE=0 \
-        ./gates/build-and-run-godot-editor-export.sh
-    DN2CPP_GODOT_FORK_ROOT="$SMOKE_ROOT" DN2CPP_GATE_CACHE=0 \
-        ./gates/build-and-run-godot-editor-export-web.sh
+    godot_fork_package_smoke "$SMOKE_ROOT" gates/build-and-run-godot-editor-export.sh
+    godot_fork_package_smoke "$SMOKE_ROOT" gates/build-and-run-godot-editor-export-web.sh
     rm -f "$APP/Contents/MacOS/Godot.engine-hash"
+    cmp -s "$MANIFEST" "$APP/Contents/MacOS/GodotSharp/Dn2Cpp/manifest.json" \
+        || die "export smoke changed the staged toolchain manifest"
     rm -rf "$SMOKE_ROOT"
 else
     echo "== 8/13 smoke skipped (--no-smoke) =="

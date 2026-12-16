@@ -2,7 +2,7 @@
 # SETUP AID (NOT a regression gate — the name is outside the `build-and-run-*.sh`
 # glob, so run-all-gates.sh ignores it; the sibling of setup-godot-dotnet.sh).
 # Prepares everything gates/build-and-run-godot-editor-export.sh needs from the
-# dn2cpp *fork* of godot (branch dn2cpp/main):
+# dn2cpp *fork* of godot (selected release profile):
 #
 #   1. an editor binary in the fork's bin/          (reused from the pristine
 #                                                    clone, or scons-built)
@@ -75,7 +75,8 @@
 #   --macos-template-debug   also provide the arm64 Debug executable for releases
 #
 #   ROOT                     artifact/cache root (default: $DN2CPP_GODOT_FORK_ROOT,
-#                            then $HOME/.cache/dn2cpp-godot-fork)
+#                            then $HOME/.cache/dn2cpp-godot-fork[-4.8])
+#   DN2CPP_GODOT_FORK_VERSION  4.7.2 (default) or 4.8.0 (Experimental)
 #   DN2CPP_GODOT_FORK_CLONE  fork clone — its own checkout with its own .git,
 #                            not a worktree of the pristine one (default:
 #                            sibling directory of this dn2cpp checkout, i.e.
@@ -85,17 +86,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# The upstream commit the fork is based on. Not the fork's HEAD: that moves with
-# every fork commit, while the contract dn2cpp depends on is "dn2cpp/main
-# descends from this 4.7.2-stable commit, whose interop ABI we fingerprinted".
-BASE_COMMIT=ed1daf0bf001b61586d9930840f2f1394092c079
-
 MACOS_TEMPLATE_DEBUG=0
 if [ "${1:-}" = --macos-template-debug ]; then
     MACOS_TEMPLATE_DEBUG=1
     shift
 fi
-ROOT="${1:-${DN2CPP_GODOT_FORK_ROOT:-$HOME/.cache/dn2cpp-godot-fork}}"
+[ -z "${1:-}" ] || export DN2CPP_GODOT_FORK_ROOT="$1"
 FORK="${DN2CPP_GODOT_FORK_CLONE:-$(dirname "$(pwd)")/godot-dn2cpp}"
 PRISTINE="${DN2CPP_GODOT_CLONE:-$(dirname "$(pwd)")/godot}"
 JOBS="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 8)"
@@ -118,12 +114,10 @@ detect_os() {
     esac
 }
 DN2CPP_OS=${DN2CPP_OS:-$(detect_os)}
-# _godot_fork.sh reads the recorded editor/template paths out of
-# DN2CPP_GODOT_FORK_ROOT, which this script's ROOT can override from $1. Pin the
-# two together before sourcing, or a run with an explicit root would resolve
-# against the default one.
+source gates/_godot_fork.sh
+ROOT="$FORK_ROOT"
 export DN2CPP_GODOT_FORK_ROOT="$ROOT"
-source "$(dirname "$0")/_godot_fork.sh"
+BASE_COMMIT="$(godot_fork_base_commit)"
 ARCH="$(godot_fork_host_arch "$HOST_MACHINE")"
 
 # One arm per OS a fork engine can be built on. There is no fallback arm: an
@@ -166,50 +160,15 @@ echo "== 0/6 Verifying the fork =="
 if [ ! -e "$FORK/.git" ]; then
     echo "error: fork clone not found at $FORK" >&2
     echo "       git clone https://github.com/takuma-komatsu/godot-dn2cpp.git $FORK" >&2
-    echo "       git -C $FORK checkout dn2cpp/main" >&2
+    echo "       git -C $FORK checkout $FORK_BRANCH" >&2
     exit 1
 fi
-if ! git -C "$FORK" merge-base --is-ancestor "$BASE_COMMIT" HEAD; then
-    echo "error: the fork at $FORK does not descend from the pinned base commit" >&2
-    echo "       base: $BASE_COMMIT" >&2
-    echo "       head: $(git -C "$FORK" rev-parse HEAD)" >&2
-    echo "       Rebase dn2cpp/main onto the base (or re-pin deliberately: see" >&2
-    echo "       docs/EDITOR-EXPORT-DESIGN.md §7)." >&2
-    exit 1
-fi
+godot_fork_source_check
 FORK_HEAD="$(git -C "$FORK" rev-parse HEAD)"
-echo "fork: $FORK @ $FORK_HEAD (descends from $BASE_COMMIT)"
-
-if [ ! -f "$FORK_PIN_EXPECTED" ]; then
-    printf '%s\n' "$BASE_COMMIT" > "$FORK_PIN_EXPECTED"
-    echo "generated $FORK_PIN_EXPECTED (first run) — commit it"
-elif [ "$(cat "$FORK_PIN_EXPECTED")" != "$BASE_COMMIT" ]; then
-    echo "error: $FORK_PIN_EXPECTED disagrees with this script's BASE_COMMIT" >&2
-    echo "       file:   $(cat "$FORK_PIN_EXPECTED")" >&2
-    echo "       script: $BASE_COMMIT" >&2
+if [ -f "$ROOT/pin.txt" ] && [ "$(cat "$ROOT/pin.txt")" != "$BASE_COMMIT" ]; then
+    echo "error: $ROOT contains another Godot pin; use a separate DN2CPP_GODOT_FORK_ROOT" >&2
     exit 1
 fi
-
-# The interop-ABI surfaces the mono-module drop-in hard-codes assumptions about,
-# fingerprinted over the *fork* tree against the same expectation the DM gates
-# hold the pristine clone to. Same shape as _godot_dotnet.sh's tripwire.
-abi_actual="$(
-    awk '/^static const void \*unmanaged_callbacks\[\]\{/{f=1} f{print} f&&/^\};/{exit}' \
-        "$FORK/modules/mono/glue/runtime_interop.cpp" \
-        | shasum -a 256 | awk '{print $1"  unmanaged_callbacks"}'
-    shasum -a 256 "$FORK/modules/mono/glue/GodotSharp/GodotSharp/Core/Bridge/ManagedCallbacks.cs" \
-        | awk '{print $1"  ManagedCallbacks.cs"}'
-    shasum -a 256 "$FORK/modules/mono/glue/GodotSharp/GodotSharp/Core/NativeInterop/NativeFuncs.cs" \
-        | awk '{print $1"  NativeFuncs.cs"}'
-)"
-if [ "$abi_actual" != "$(cat "$ABI_EXPECTED")" ]; then
-    echo "error: the fork's interop ABI fingerprints differ from $ABI_EXPECTED" >&2
-    echo "expected:" >&2; cat "$ABI_EXPECTED" >&2
-    echo "actual:" >&2; printf '%s\n' "$abi_actual" >&2
-    echo "       The fork must never touch unmanaged_callbacks[], ManagedCallbacks or NativeFuncs." >&2
-    exit 1
-fi
-echo "interop ABI fingerprints OK (fork is drop-in compatible)"
 
 # FORK_OWNED (the definition of "the engine sources") and godot_fork_engine_hash
 # (the fingerprint of them) were written here and now live in

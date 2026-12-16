@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - dist/package-editor-linux.sh
+      - gates/_godot_release.sh
       - .github/workflows/package-editor-ubuntu.yml
   workflow_dispatch:
     inputs:
@@ -87,39 +88,40 @@ jobs:
       - name: Check out the pinned fork
         env:
           FORK_COMMIT: ${{ inputs.fork_commit }}
+          VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             [[ "$FORK_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          else
+            VERSION=4.7.2-dn2cpp.0.0
           fi
+          source gates/_godot_release.sh
+          release_version_split "$VERSION"
+          godot_release_contract
           fork="$RUNNER_TEMP/godot-dn2cpp"
-          git clone --single-branch --branch dn2cpp/main \
+          git clone --single-branch --branch "$FORK_BRANCH" \
             https://github.com/takuma-komatsu/godot-dn2cpp.git "$fork"
           FORK_COMMIT="${FORK_COMMIT:-$(git -C "$fork" rev-parse HEAD)}"
           git -C "$fork" merge-base --is-ancestor "$FORK_COMMIT" HEAD
+          git -C "$fork" merge-base --is-ancestor "$GODOT_PIN" "$FORK_COMMIT"
           git -C "$fork" checkout --detach "$FORK_COMMIT"
+          echo "DN2CPP_GODOT_FORK_VERSION=$RELEASE_BASE_VER" >>"$GITHUB_ENV"
+          echo "VERSION=$VERSION" >>"$GITHUB_ENV"
           echo "DN2CPP_GODOT_FORK_CLONE=$fork" >>"$GITHUB_ENV"
       - name: Build and verify the Ubuntu editor package
-        env:
-          VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            VERSION="$(awk -F' *= *' '/^major/{a=$2} /^minor/{b=$2} /^patch/{c=$2} END{printf "%d.%d.%d-dn2cpp.0.0",a,b,c}' "$DN2CPP_GODOT_FORK_CLONE/version.py")"
-          fi
-          # _common.sh chdirs relative to its caller, which is a temporary
-          # script here. Keep that cd out of the build steps.
-          (source gates/_common.sh; release_version_split "$VERSION")
           bash gates/setup-buildtools.sh
           bash gates/setup-emsdk.sh
           bash gates/selfhost-emit.sh
           bash gates/setup-godot-fork.sh
-          bash dist/package-editor-linux.sh --version "$VERSION" --dn2cpp-commit "$(git rev-parse HEAD)"
+          bash dist/package-editor-linux.sh --version "$VERSION" --dn2cpp-commit "$(git rev-parse HEAD)" --out artifacts/release
       - name: Store release inputs without publishing
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
-          name: editor-linux-${{ github.sha }}
+          name: editor-linux-${{ inputs.version }}-${{ inputs.dn2cpp_commit }}
           path: |
             artifacts/release/editor-linux.metadata
             artifacts/release/Godot-*-linux-x86_64.tar.gz

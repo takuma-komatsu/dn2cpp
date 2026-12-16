@@ -7,16 +7,15 @@
 # Usage:
 #   dist/package-macos-template.sh --version V [options]
 #     --version V   release version, e.g. 4.7.2-dn2cpp.18.0 (required)
-#     --out DIR     asset directory (default: artifacts/release)
+#     --out DIR     asset directory (default: artifacts/release; 4.8: artifacts/release-4.8)
 #     -h | --help
 #
 # Build the inputs with gates/setup-godot-fork.sh --macos-template-debug.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "$SCRIPT_DIR/../gates/_common.sh"
-source "$SCRIPT_DIR/../gates/_godot_fork.sh"
 
 VERSION=
-OUT_DIR=artifacts/release
+OUT_DIR=
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -30,8 +29,12 @@ done
 die() { echo "error: $*" >&2; exit 1; }
 
 [ -n "$VERSION" ] || die "--version is required (e.g. --version 4.7.2-dn2cpp.18.0)"
+source gates/_godot_release.sh
 release_version_split "$VERSION" || exit 1
-BASE_VER="$RELEASE_BASE_VER"
+OUT_DIR="${OUT_DIR:-$RELEASE_OUT_DEFAULT}"
+godot_release_output_check "$OUT_DIR" "$VERSION" || exit 1
+source gates/_godot_fork.sh
+BASE_VER="$GODOT_ENGINE_VERSION"
 [ "$DN2CPP_OS" = macos ] && [ "$(uname -m)" = arm64 ] \
     || die "macOS arm64 is required to package and verify the templates"
 
@@ -39,8 +42,7 @@ echo "== packaging the macOS arm64 export templates: $VERSION =="
 godot_fork_resolve || exit 1
 FORK_HEAD="$(git -C "$FORK" rev-parse HEAD)"
 BASE_COMMIT="$(godot_fork_base_commit)"
-git -C "$FORK" merge-base --is-ancestor "$BASE_COMMIT" "$FORK_HEAD" \
-    || die "the fork must descend from the pinned base $BASE_COMMIT"
+godot_fork_source_check
 dirty="$(git -C "$FORK" status --porcelain --untracked-files=all)"
 [ -z "$dirty" ] || die "the fork worktree must be clean to package its templates:
 $dirty"

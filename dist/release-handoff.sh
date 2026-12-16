@@ -18,9 +18,9 @@
 #                   pack them, upload
 #     get           Windows: download, verify, and place them
 #     drop          Windows, before publishing: take the asset off the release
-#     --version V   release version, and the tag name (e.g. 4.7.1-dn2cpp.3.1)
+#     --version V   release version, and the tag name (e.g. 4.7.2-dn2cpp.18.0)
 #     --repo R      GitHub repo (default: takuma-komatsu/godot-dn2cpp)
-#     --out DIR     directory holding the assets (default: artifacts/release)
+#     --out DIR     directory holding the assets (default: artifacts/release; 4.8: artifacts/release-4.8)
 #     --dry-run     run every precondition, then print the gh commands instead
 #                   of running them
 #     -h | --help
@@ -49,7 +49,7 @@ esac
 
 VERSION=
 REPO=takuma-komatsu/godot-dn2cpp
-OUT=artifacts/release
+OUT=
 DRY_RUN=0
 
 while [ $# -gt 0 ]; do
@@ -68,12 +68,14 @@ done
 [ -n "$MODE" ] || { echo "error: a subcommand is required: put | get | drop" >&2; exit 2; }
 
 source "$(dirname "$0")/../gates/_common.sh"
-source "$(dirname "$0")/../gates/_godot_fork.sh"
 
 die() { echo "error: $*" >&2; exit 1; }
 
-[ -n "$VERSION" ] || die "--version is required (e.g. --version 4.7.1-dn2cpp.3.1)"
+[ -n "$VERSION" ] || die "--version is required (e.g. --version 4.7.2-dn2cpp.18.0)"
+source gates/_godot_release.sh
 release_version_split "$VERSION" || exit 1
+OUT="${OUT:-$RELEASE_OUT_DEFAULT}"
+source gates/_godot_fork.sh
 TAG="$VERSION"
 ASSET="internal-handoff-$VERSION-macos-to-windows.tgz"
 
@@ -112,6 +114,22 @@ meta_get() {
 # is uploaded or placed.
 web_bundle_assert() {
     local dir="$1" stamps_dir="$2" meta="$1/web.metadata"
+    local lane base provenance fork target
+    base="$(godot_fork_base_commit)"
+    fork="$(meta_get "$dir/editor-macos.metadata" fork_commit)"
+    provenance="$(meta_get "$dir/editor-macos.metadata" engine_provenance)"
+    [[ "$fork" =~ ^[0-9a-f]{40}$ ]] && [[ "$provenance" = "engine="*" base=$base" ]] \
+        || die "invalid macOS handoff provenance for $VERSION"
+    target="$(gh release view "$TAG" --repo "$REPO" --json targetCommitish --jq '.targetCommitish')"
+    [ "$target" = "$fork" ] || die "draft $TAG targets $target, not the handoff fork $fork"
+    godot_release_editor_check "$(meta_get "$dir/editor-macos.metadata" editor_version_string)" || exit 1
+    for lane in editor-macos macos web; do
+        [ "$(meta_get "$dir/$lane.metadata" release_version)" = "$VERSION" ] \
+            && [ "$(meta_get "$dir/$lane.metadata" base_pin)" = "$base" ] \
+            && [ "$(meta_get "$dir/$lane.metadata" fork_commit)" = "$fork" ] \
+            && [ "$(meta_get "$dir/$lane.metadata" engine_provenance)" = "$provenance" ] \
+            || die "$lane.metadata does not match the $VERSION macOS handoff"
+    done
     local archive="$1/godot-$VERSION-web-templates.zip" py check
     py="$(resolve_python)" || die "Python 3 is required to inspect the Web template bundle"
     # shellcheck disable=SC2086 -- resolve_python may answer `py -3`.
@@ -214,6 +232,9 @@ release_asset_digest() {
         --jq '.assets[] | "\(.name)\t\(.digest)"' 2>/dev/null || true)"
     awk -F'\t' -v n="$1" '$1 == n { print $2 }' <<<"$assets"
 }
+
+pre="$(gh release view "$TAG" --repo "$REPO" --json isPrerelease --jq '.isPrerelease')"
+[ "$pre" = "$RELEASE_PRERELEASE" ] || die "wrong release channel for $TAG: isPrerelease=$pre"
 
 case "$MODE" in
 

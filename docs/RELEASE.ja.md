@@ -66,7 +66,7 @@ handoff を残すため、Windows の dry-only 版は `release-github` に `--pu
 ### 事前に決めること
 
 **バージョン番号。** 形式は `<godot のバージョン>-dn2cpp.<X>.<Y>` 以外を
-受け付けない。判定は `gates/_common.sh` の `release_version_split` 1 つで、
+受け付けない。判定は `gates/_godot_release.sh` の `release_version_split` 1 つで、
 `dist/release-github.sh`、`dist/package-editor-macos.sh`、
 `dist/package-editor-windows.sh`、`dist/package-macos-template.sh`、
 `dist/package-web-template.sh` がそこを通る。
@@ -84,10 +84,41 @@ handoff を残すため、Windows の dry-only 版は `release-github` に `--pu
 以降のコマンドは、各ホストでこの変数を置いてから実行する:
 
 ```bash
-V=<godot のバージョン>-dn2cpp.<X>.<Y>      # 例: 4.7.1-dn2cpp.3.1 の形
+V=<godot のバージョン>-dn2cpp.<X>.<Y>      # 例: 4.7.2-dn2cpp.18.0 の形
 PREV=<1 つ前のリリース>                # ノートの見出しに出る。旧形式でもよい
 REPO=takuma-komatsu/godot-dn2cpp      # --repo の既定値。変えるなら全ホストで揃える
 ```
+
+**各系列は独立してリリースする。** `--version` で次の組み合わせを選ぶ。
+Experimental は GitHub 上の区分で、エンジン自体は stable。
+
+| タグ先頭・SDK | エンジン | フォークの公開ブランチ | GitHub | 既定の出力先 |
+|---|---|---|---|---|
+| 4.7.2 | 4.7.2 | `dn2cpp/main` | Latest | `artifacts/release` |
+| 4.8.0 | 4.8 | `dn2cpp/4.8-experimental` | Pre-release（Latest を更新しない） | `artifacts/release-4.8` |
+
+4.8 系は公開ブランチを先に用意する。PR の HEAD は配布元にしない。
+以降の手動手順では `artifacts/release` を選んだ系列の出力先に読み替え、
+セットアップ前に下記を設定する。既定のフォークキャッシュも 4.8 系は `-4.8`
+付きで別になる。上書きする場合も系列間で共有しない。
+全ホストで macOS が記録した同じ両リポジトリの SHA を使う。
+Ubuntu の手動ディスパッチには `version` と完全な `fork_commit`、
+`dn2cpp_commit` を渡す。旧検証用のバイナリは流用しない。
+
+```bash
+export DN2CPP_GODOT_FORK_VERSION="${V%%-dn2cpp.*}"
+case "$DN2CPP_GODOT_FORK_VERSION" in
+  4.7.2) FORK_BRANCH=dn2cpp/main ;;
+  4.8.0) FORK_BRANCH=dn2cpp/4.8-experimental ;;
+esac
+```
+
+公開前に両版を `<インストール先>/<V>/` 以下に分けて展開する。同じアプリ名・ID
+なので名前で起動せず、実行ファイルの絶対パス（macOS は
+`<インストール先>/<V>/Godot-dn2cpp.app/Contents/MacOS/Godot`）を使う。
+同一ユーザーで 4.7.2 → 4.8.0 → 4.7.2 と切り替え、それぞれ対応する SDK
+（サンプルは net8.0 / net10.0）と同一リリースのテンプレートを選び、出力先を
+分けてデスクトップと Web の C# エクスポートを起動し `DN2CPP_EXPORT_DONE` を確認する。
 
 `artifacts/toolchain/dn2cpp-toolchain-<n>-…` の `<n>` はツールチェーンバンドルの
 レイアウト版であって、リリースバージョンではない。
@@ -111,7 +142,7 @@ macOS（Apple Silicon）で、**セットアップ済み・ビルドキャッシ
 | `dist/release-github.sh --dry-run` | 約 10 秒 |
 
 **各ホストを同じ日に走らせる必要はないが、その間に両リポジトリの `main` /
-`dn2cpp/main` を進めてはいけない**（§0-C）。
+選択したフォークブランチを進めてはいけない**（§0-C）。
 
 ---
 
@@ -121,7 +152,9 @@ macOS（Apple Silicon）で、**セットアップ済み・ビルドキャッシ
 
 macOS で新しいリリースの `V` と `PREV` を決めたら、`origin/main` の先端と一致する
 クリーンな dn2cpp の `main` で、`dist/release-notes-template.md` の今回の変更点の
-箇条書きと比較 URL を更新する。直接 push の権限を持つリリース担当者が、その差分だけを
+箇条書きと比較 URL を更新する。`PREV` とフォークの比較 URL は系列ごとに選び、
+初回の Experimental では比較の基準にした版を明記する。
+直接 push の権限を持つリリース担当者が、その差分だけを
 `main` にコミットし、`git push origin main` を実行する。この push に PR 作成・PR の CI 待ち・
 pre-merge の実行は不要。ガイドの編集やテンプレートの形式変更などは通常の PR 手順で取り込む。
 
@@ -131,10 +164,10 @@ pre-merge の実行は不要。ガイドの編集やテンプレートの形式�
 ```bash
 # フォーク（godot-dn2cpp）
 git -C <FORK> fetch --tags --prune --prune-tags --force origin
-git -C <FORK> checkout dn2cpp/main
+git -C <FORK> checkout "$FORK_BRANCH"
 git -C <FORK> status --porcelain --untracked-files=no    # → 空であること
 git -C <FORK> rev-parse HEAD                             # ← 控える（全ホストで一致必須）
-git -C <FORK> merge-base --is-ancestor HEAD origin/dn2cpp/main && echo pushed
+git -C <FORK> merge-base --is-ancestor HEAD "origin/$FORK_BRANCH" && echo pushed
 
 # dn2cpp — macOS は main、他のホストは macOS が使ったコミット（下記）
 git -C <DEV> fetch origin
@@ -714,11 +747,13 @@ draft のうちは `SHA256SUMS.txt` が先、アセットは小さい順。公�
 ## フェーズ D: 公開後の確認
 
 ```bash
-gh release view "$V" --repo "$REPO" --json isDraft,targetCommitish,assets \
-  --jq '{isDraft, targetCommitish, assets:[.assets[]|{name,digest}]}'
+gh release view "$V" --repo "$REPO" --json isDraft,isPrerelease,targetCommitish,assets \
+  --jq '{isDraft, isPrerelease, targetCommitish, assets:[.assets[]|{name,digest}]}'
+gh api "repos/$REPO/releases/latest" --jq .tag_name
 ```
 
 - `isDraft: false`
+- `isPrerelease` は 4.8.0 のみ true。両版を公開した後も Latest は 4.7.2 のタグ。
 - アセットは 6 点（エディタ 3 + テンプレート 2 + `SHA256SUMS.txt`）。今はこれが
   `--publish` の強制した内容でもあり、単にこちらが確認するだけのものではない
 - `targetCommitish` がタグを張ったフォークのコミット

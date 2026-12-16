@@ -5,16 +5,15 @@
 # Usage:
 #   dist/package-web-template.sh --version V [options]
 #     --version V       release version string (required)
-#     --out DIR         asset directory (default: artifacts/release)
+#     --out DIR         asset directory (default: artifacts/release; 4.8: artifacts/release-4.8)
 #     --release-src P   Release template (default: <fork>/web_template.zip)
 #     --debug-src P     Debug template (default: <fork>/web_template_debug.zip)
 #     -h | --help
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "$SCRIPT_DIR/../gates/_common.sh"
-source "$SCRIPT_DIR/../gates/_godot_fork.sh"
 
 VERSION=
-OUT_DIR=artifacts/release
+OUT_DIR=
 RELEASE_SRC=
 DEBUG_SRC=
 while [ $# -gt 0 ]; do
@@ -28,10 +27,16 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ -n "$VERSION" ] || { echo "error: --version is required" >&2; exit 2; }
+source gates/_godot_release.sh
 release_version_split "$VERSION" || exit 1
+OUT_DIR="${OUT_DIR:-$RELEASE_OUT_DEFAULT}"
+godot_release_output_check "$OUT_DIR" "$VERSION" || exit 1
+source gates/_godot_fork.sh
 
 godot_fork_resolve || exit 1
 BASE_COMMIT="$(godot_fork_base_commit)"
+godot_fork_source_check
+FORK_HEAD="$(git -C "$FORK" rev-parse HEAD)"
 [ -n "$RELEASE_SRC" ] || RELEASE_SRC="$FORK_ROOT/web_template.zip"
 [ -n "$DEBUG_SRC" ] || DEBUG_SRC="$FORK_ROOT/web_template_debug.zip"
 for src in "$RELEASE_SRC" "$DEBUG_SRC"; do
@@ -145,6 +150,8 @@ asset_sha256=$ASSET_SHA
 flavor=stock
 emcc=$RELEASE_EMCC
 emsdk_version=$EMSDK_VERSION
+base_pin=$BASE_COMMIT
+fork_commit=$FORK_HEAD
 engine_provenance=$RELEASE_PROVENANCE
 release_template=$RELEASE_NAME
 release_template_sha256=$RELEASE_SHA

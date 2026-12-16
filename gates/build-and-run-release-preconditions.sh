@@ -201,7 +201,13 @@ fi
 # on it before touching a fork, a host check or a file, so this costs nothing
 # and runs on either host.
 echo "== 3/5 the editor packagers' required --dn2cpp-commit =="
-V=4.7.1-dn2cpp.3.1
+# This fixture exercises both channels regardless of the caller's fork.
+unset DN2CPP_GODOT_FORK_VERSION
+source gates/_godot_release.sh
+V=4.7.2-dn2cpp.18.1
+EDITOR=4.7.2
+CHANNEL=false
+BRANCH=dn2cpp/main
 for lane in macos windows; do
     out="$(bash "dist/package-editor-$lane.sh" --version "$V" 2>&1)" && rc=0 || rc=$?
     case "$lane" in
@@ -228,7 +234,7 @@ PRISTINE="$WORK/release-pristine"
 REL="$WORK/release"
 mkdir -p "$PRISTINE"
 FORK_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-BASE_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+BASE_SHA="$(cat gates/expected/godot-fork-pin.txt)"
 DN2_SHA=cccccccccccccccccccccccccccccccccccccccc
 WEB_RELEASE_NAME=godot_web_release.zip
 WEB_DEBUG_NAME=godot_web_debug.zip
@@ -246,6 +252,10 @@ lane_asset_name() {
         macos)          printf 'Godot-%s-macos-template.zip\n' "$V" ;;
     esac
 }
+# git diff in the fixture returns no changes. Calculate the fingerprint
+# independently, using the pin the release is expected to enforce.
+write_lanes() {
+PROVENANCE="engine=$(printf 'base %s\n' "$BASE_SHA" | shasum -a 256 | cut -c1-16) base=$BASE_SHA"
 # The keys are the lane table's own demand (dist/release-github.sh, lane_row):
 # section 2 requires every one of them non-empty before an agreement is asked.
 for lane in editor-macos editor-windows editor-linux web macos; do
@@ -269,21 +279,19 @@ PY
     sha="$(shasum -a 256 "$PRISTINE/$asset" | awk '{print $1}')"
     {
         printf 'release_version=%s\nasset=%s\nasset_sha256=%s\n' "$V" "$asset" "$sha"
+        printf 'fork_commit=%s\nbase_pin=%s\nengine_provenance=%s\n' "$FORK_SHA" "$BASE_SHA" "$PROVENANCE"
         case "$lane" in
             editor-*)
-                printf 'fork_commit=%s\nbase_pin=%s\nengine_provenance=stub engine\n' "$FORK_SHA" "$BASE_SHA"
-                printf 'editor_version_string=4.7.1.stable.mono\ndn2cpp_commit=%s\n' "$DN2_SHA"
+                printf 'editor_version_string=%s.stable.mono\ndn2cpp_commit=%s\n' "$EDITOR" "$DN2_SHA"
                 printf 'toolchain_content_hash=stubhash\ncorelib_framework=10.0.0\n'
                 printf 'prebuilt_axes=host\ncmake_version=0.0.0\nninja_version=0.0.0\nnode_version=0.0.0\n'
                 if [ "$lane" = editor-linux ]; then
                     printf 'emcc=stub emcc 6.0.5-git (abcdef)\n'
                 fi ;;
             web)
-                printf 'flavor=stock\nengine_provenance=stub engine\nemcc=stub emcc 6.0.5-git (abcdef)\nemsdk_version=6.0.5\n'
+                printf 'flavor=stock\nemcc=stub emcc 6.0.5-git (abcdef)\nemsdk_version=6.0.5\n'
                 printf 'release_template=%s\nrelease_template_sha256=%s\n' "$WEB_RELEASE_NAME" "$WEB_RELEASE_SHA"
                 printf 'debug_template=%s\ndebug_template_sha256=%s\n' "$WEB_DEBUG_NAME" "$WEB_DEBUG_SHA" ;;
-            macos)
-                printf 'fork_commit=%s\nbase_pin=%s\nengine_provenance=stub engine\n' "$FORK_SHA" "$BASE_SHA" ;;
         esac
     } > "$PRISTINE/$lane.metadata"
 done
@@ -292,6 +300,8 @@ done
     sha="$(shasum -a 256 "$asset")"
     printf '%s  %s\n' "${sha%% *}" "$asset"
 done > SHA256SUMS.txt )
+}
+write_lanes
 
 # meta_set FILE KEY VALUE — rewrite one key in place, the whole file through awk
 # so no other line can be reformatted by the edit.
@@ -475,13 +485,13 @@ case "$1" in
                     printf '%s\n' "$TEST_DN2_SHA"
                 fi ;;
         esac ;;
-    status) exit 0 ;;
+    status|diff) exit 0 ;;
     merge-base) exit 0 ;;
     ls-remote)
         case " $* " in
             *' --tags '*) exit 0 ;;
-            *' refs/heads/dn2cpp/main '*)
-                printf '%s\trefs/heads/dn2cpp/main\n' "$TEST_FORK_SHA" ;;
+            *" refs/heads/$TEST_FORK_BRANCH "*)
+                printf '%s\trefs/heads/%s\n' "$TEST_FORK_SHA" "$TEST_FORK_BRANCH" ;;
             *' refs/heads/main '*)
                 printf '%s\trefs/heads/main\n' "$TEST_DN2_SHA" ;;
             *)
@@ -504,7 +514,10 @@ if [ "$1 $2" != "release view" ]; then
     echo "stub gh: this dry-run must only view the release; got: gh $*" >&2
     exit 1
 fi
+[ "$TEST_RELEASE_EXISTS" = true ] || exit 1
 case " $* " in
+    *' --json targetCommitish '*) printf '%s\n' "$TEST_RELEASE_TARGET" ;;
+    *' --json isPrerelease '*) printf '%s\n' "$TEST_PRERELEASE" ;;
     *' --json isDraft '*) printf '%s\n' "$TEST_RELEASE_DRAFT" ;;
     *' --json assets '*)
         while IFS= read -r row; do
@@ -524,7 +537,7 @@ chmod +x "$FULL_STUB/git" "$FULL_STUB/gh"
 
 public_body_write() {
     {
-        printf 'engine provenance: stub engine\n'
+        printf 'engine provenance: %s\n' "$PROVENANCE"
         printf 'dn2cpp commit: %s\n' "$DN2_SHA"
         printf 'Web emcc: stub emcc 6.0.5-git (abcdef)\n'
         printf 'Web Emscripten: 6.0.5\n'
@@ -546,6 +559,9 @@ full_reset() {
     public_body_write
     FULL_BAD_DIGEST=
     FULL_DRAFT=true
+    FULL_EXISTS=true
+    FULL_PRE="$CHANNEL"
+    FULL_TARGET="$FORK_SHA"
     FULL_LANES=(--uploaded-lane editor-macos --uploaded-lane editor-windows
                 --lane editor-linux --uploaded-lane web --uploaded-lane macos)
 }
@@ -564,9 +580,10 @@ full_without_linux() {
 
 full_try() {
     FULL_OUT="$(TEST_FORK_DIR="$FULL_FORK" TEST_FORK_SHA="$FORK_SHA" \
+        TEST_FORK_BRANCH="$BRANCH" TEST_PRERELEASE="$FULL_PRE" TEST_RELEASE_EXISTS="$FULL_EXISTS" \
         TEST_DN2_SHA="$DN2_SHA" TEST_RELEASE_DIR="$REL" \
         TEST_RELEASE_BODY="$FULL_BODY" TEST_BAD_DIGEST_ASSET="$FULL_BAD_DIGEST" \
-        TEST_RELEASE_DRAFT="$FULL_DRAFT" \
+        TEST_RELEASE_DRAFT="$FULL_DRAFT" TEST_RELEASE_TARGET="$FULL_TARGET" \
         DN2CPP_GODOT_FORK_ROOT="$FULL_FORK_ROOT" \
         DN2CPP_GODOT_FORK_CLONE="$FULL_FORK" PATH="$FULL_STUB:$PATH" \
         bash dist/release-github.sh --dry-run --version "$V" \
@@ -578,8 +595,8 @@ full_try() {
 # absent from the public body. Make the host-local ones differ as well: if the
 # uploaded check regresses to all required keys, this positive control fails.
 full_reset
-meta_set "$REL/editor-macos.metadata" editor_version_string macos-editor-version
-meta_set "$REL/editor-windows.metadata" editor_version_string windows-editor-version
+meta_set "$REL/editor-macos.metadata" editor_version_string 4.7.2.stable.mono.macos
+meta_set "$REL/editor-windows.metadata" editor_version_string 4.7.2.stable.mono.windows
 meta_set "$REL/editor-macos.metadata" toolchain_content_hash macos-toolchain-hash
 meta_set "$REL/editor-windows.metadata" toolchain_content_hash windows-toolchain-hash
 meta_set "$REL/editor-macos.metadata" prebuilt_axes macos-axes
@@ -619,6 +636,8 @@ refused "a Linux editor with a different Web compiler" "$FULL_RC" "$FULL_OUT" "d
 full_reset
 full_try --publish
 if [ "$FULL_RC" -eq 0 ] && [[ "$FULL_OUT" == *"every precondition passed"* ]] \
+        && [[ "$FULL_OUT" == *"--draft=false --prerelease=false --latest"* ]] \
+        && ! grep -qF 'Experimental' "$REL/RELEASE-NOTES.md" \
         && grep -qF 'Ubuntu 24.04 LTS' "$REL/RELEASE-NOTES.md"; then
     ok "the five-lane release includes the Linux asset and its download instructions"
 else
@@ -685,7 +704,7 @@ refused "uploaded-only Web metadata with a noncanonical debug name" \
 # witness. Web provenance is one public item backed by two scalar metadata
 # values, and both must remain visible.
 for spec in \
-    "engine provenance:stub engine:engine_provenance=stub engine" \
+    "engine provenance:$PROVENANCE:engine_provenance=$PROVENANCE" \
     "dn2cpp commit:$DN2_SHA:dn2cpp_commit=$DN2_SHA" \
     "Web emcc:stub emcc 6.0.5-git (abcdef):emcc=stub emcc 6.0.5-git (abcdef)" \
     "macOS template:$FORK_SHA:fork_commit=$FORK_SHA"; do
@@ -748,6 +767,112 @@ meta_set "$REL/web.metadata" asset_sha256 "$wrong_sha"
 full_try
 refused "metadata whose SHA-256 differs from its asset" "$FULL_RC" "$FULL_OUT" \
     "web.metadata says asset_sha256=$wrong_sha" "hashes to"
+
+full_reset
+FULL_PRE=true
+full_try --publish
+refused "an Experimental draft under a stable tag" "$FULL_RC" "$FULL_OUT" "isPrerelease=true" "expected false"
+
+full_reset
+meta_set "$REL/editor-linux.metadata" editor_version_string 4.8.stable.mono
+full_try
+refused "a 4.8 editor in a stable 4.7.2 release" "$FULL_RC" "$FULL_OUT" "expected 4.7.2.stable.mono"
+
+# All lanes agreeing on the wrong base is still a mix-up.
+full_reset
+for lane in editor-macos editor-windows editor-linux web macos; do
+    meta_set "$REL/$lane.metadata" base_pin "$(cat gates/expected/godot-fork-pin-4.8.txt)"
+done
+full_try
+refused "wrong unanimous upstream pin" "$FULL_RC" "$FULL_OUT" "not the approved pin for 4.7.2"
+
+full_reset
+for lane in editor-macos editor-windows editor-linux web macos; do
+    meta_set "$REL/$lane.metadata" engine_provenance "engine=ffffffffffffffff base=$BASE_SHA"
+done
+full_try
+refused "stale but unanimous engine hash" "$FULL_RC" "$FULL_OUT" "does not describe the tagged fork commit"
+
+out="$(bash dist/package-web-template.sh --version 4.8.1-dn2cpp.1.0 2>&1)" && rc=0 || rc=$?
+refused "a release with no assigned profile" "$rc" "$out" "unsupported Godot fork version"
+V=4.8.0-dn2cpp.19.0
+out="$(DN2CPP_GODOT_FORK_VERSION=4.7.2 bash dist/package-web-template.sh --version "$V" 2>&1)" && rc=0 || rc=$?
+refused "a conflicting fork selection" "$rc" "$out" "conflicts with DN2CPP_GODOT_FORK_VERSION"
+out="$(bash dist/package-web-template.sh --version "$V" --out "$REL" 2>&1)" && rc=0 || rc=$?
+refused "an Experimental cut reusing a stable output directory" "$rc" "$out" "another release"
+
+EDITOR=4.8
+CHANNEL=true
+BRANCH=dn2cpp/4.8-experimental
+BASE_SHA="$(cat gates/expected/godot-fork-pin-4.8.txt)"
+PRISTINE="$WORK/pristine-4.8"
+mkdir "$PRISTINE"
+write_lanes
+full_reset
+full_try --publish
+if [ "$FULL_RC" -eq 0 ] && [[ "$FULL_OUT" == *"origin/$BRANCH: contains"* ]] \
+        && [[ "$FULL_OUT" == *"--draft=false --prerelease --latest=false"* ]] \
+        && grep -qF "Experimental" "$REL/RELEASE-NOTES.md" \
+        && grep -qF "Godot 4.8.0" "$REL/RELEASE-NOTES.md"; then
+    ok "4.8 engine / 4.8.0 SDK publishes as Experimental without moving Latest"
+else
+    bad "the Experimental five-lane dry-run failed: $FULL_OUT"
+fi
+full_reset
+FULL_TARGET="$BASE_SHA"
+full_try --publish
+refused "an Experimental draft targeting another fork commit" "$FULL_RC" "$FULL_OUT" "targets $BASE_SHA" "not the packaged fork"
+
+full_reset
+FULL_PRE=false
+full_try --publish
+refused "a stable draft under the Experimental tag" "$FULL_RC" "$FULL_OUT" "isPrerelease=false" "expected true"
+
+full_reset
+meta_set "$REL/editor-macos.metadata" editor_version_string 4.8.0.stable.mono
+full_try
+refused "SDK version used as 4.8's engine version" "$FULL_RC" "$FULL_OUT" "expected 4.8.stable.mono"
+
+full_reset
+FULL_EXISTS=false
+FULL_LANES=(--lane editor-macos --lane editor-windows --lane editor-linux --lane web --lane macos)
+cp "$PRISTINE/$(lane_asset_name macos)" "$REL/"
+full_try
+if [ "$FULL_RC" -eq 0 ] && [[ "$FULL_OUT" == *"gh release create"* ]] \
+        && [[ "$FULL_OUT" == *"--draft --prerelease=true"* ]] && [[ "$FULL_OUT" == *Experimental* ]]; then
+    ok "the Experimental draft starts in the correct channel"
+else
+    bad "the Experimental draft creation dry-run failed: $FULL_OUT"
+fi
+
+# Simulate a fork bin directory that has seen two different Godot versions.
+# Do not let the staged copy contaminate either a cold restore or a later cut.
+test_stage() (
+    export DN2CPP_GODOT_FORK_VERSION=4.8.0 DN2CPP_GODOT_FORK_ROOT="$WORK/cache"
+    source gates/_godot_fork.sh
+    FORK="$WORK/feed-fork"
+    FORK_GODOTSHARP="$FORK/bin/GodotSharp"
+    packages="$FORK_GODOTSHARP/Tools/nupkgs"
+    mkdir -p "$packages" "$FORK_ROOT/nuget"
+    printf 'major = 4\nminor = 8\npatch = 0\nstatus = "stable"\n' > "$FORK/version.py"
+    for id in Godot.NET.Sdk Godot.SourceGenerators GodotSharp GodotSharpEditor; do
+        echo "$id" > "$FORK_ROOT/nuget/$id.4.8.0.nupkg"
+        cp "$FORK_ROOT/nuget/$id.4.8.0.nupkg" "$packages/"
+        echo stale > "$packages/$id.4.7.2.nupkg"
+    done
+    godot_fork_stage_managed_tree "$WORK/staged" || return 1
+    [ -f "$packages/GodotSharp.4.7.2.nupkg" ] || return 1
+    [ ! -e "$WORK/staged/Tools/nupkgs/GodotSharp.4.7.2.nupkg" ] || return 1
+    echo wrong > "$packages/GodotSharp.4.8.0.nupkg"
+    if godot_fork_stage_managed_tree "$WORK/stale" 2>/dev/null; then return 1; fi
+    rm -f "$packages/GodotSharp.4.8.0.nupkg"
+    ! godot_fork_stage_managed_tree "$WORK/missing" 2>/dev/null
+)
+if test_stage; then
+    ok "only the staged editor drops old packages; wrong or missing current bytes are refused"
+else
+    bad "a staged editor must contain the selected fork's exact managed packages"
+fi
 
 echo
 if [ "$FAILS" -ne 0 ]; then

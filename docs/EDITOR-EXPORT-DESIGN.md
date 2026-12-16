@@ -47,7 +47,7 @@ same fingerprint.
 
 ## 2. Fork strategy
 
-- **Base: `4.7.2-stable` (`ed1daf0bf0`)**, aligned with the 4.7 GDExtension lane
+- **Default base: `4.7.2-stable` (`ed1daf0bf0`)**, aligned with the 4.7 GDExtension lane
   and the shipped `extension_api.json`.
 - **Local clone**: an independent clone with its own `.git`, defaulting to a
   sibling of the dn2cpp checkout (`DN2CPP_GODOT_FORK_CLONE` overrides), branch
@@ -57,8 +57,11 @@ same fingerprint.
   fork gates pin the fork (`gates/expected/godot-fork-pin.txt`) and re-check the
   *same* `godot-dotnet-abi.sha256` against the fork tree.
 
-The drop-in compiler also supports matching `4.8-stable` assemblies and
-runtime templates. This does not change the default fixture or packages.
+The Experimental fork line (`dn2cpp/4.8-experimental`) uses `4.8-stable`
+(`6b1d9928da`) with the separate `godot-fork-pin-4.8.txt` and
+`godot-dotnet-abi-4.8.sha256`. Select it for fork setup with
+`DN2CPP_GODOT_FORK_VERSION=4.8.0`. The pristine drop-in fixture stays on 4.7.2.
+Both lines require matching assemblies and runtime templates.
 Select the ABI from the loaded GodotSharp assembly, not the host/editor
 version. On 4.8, initialize GodotSharp's marshaling offsets before creating
 the managed callback table, return the engine's widened Error values, and
@@ -762,8 +765,8 @@ checkout.
   godot as an external pinned resource via env plus committed pin files.
   Submodules would couple clone lifecycles and break the pristine/fork split.
 - **Bidirectional pin contract**: dn2cpp to fork via
-  `gates/expected/godot-fork-pin.txt`, recording the **base** commit
-  (`dn2cpp/main` must descend from it) and not the fork's moving HEAD; fork to
+  the selected fork pin, recording the **base** commit
+  (the approved release branch must descend from it) and not the fork's moving HEAD; fork to
   dn2cpp via the bundled `manifest.json`.
 - **Engine rebuilds are content-keyed.** GodotTools is a *managed* assembly the
   editor loads from `GodotSharp/Tools/` at run time, while the Web load-path
@@ -885,11 +888,11 @@ from outside the `.app` and cmake, ninja and Emscripten's clang from inside it.
    and `bin-cache/` cannot go stale, being keyed on the engine tree hash.
 2. Diff all three fingerprinted ABI surfaces (`runtime_interop.cpp` callback
    block, `ManagedCallbacks.cs`, and `NativeFuncs.cs`) against the old pin. If
-   unchanged, the fingerprint in `gates/expected/godot-dotnet-abi.sha256`
+   unchanged, the fingerprint in the selected ABI file
    stays; if changed, re-audit the emitted `godotsharp_game_main_init` and
    re-freeze.
-3. Bump the pin constant in the gates, rebase `dn2cpp/main`, rebuild the fork
-   cache, update `gates/expected/godot-fork-pin.txt`, re-run all Godot gates.
+3. Update the selected pin and profile in `gates/_godot_release.sh`, rebase
+   the corresponding fork branch, rebuild its cache, and re-run all Godot gates.
 
 ### Ordinary fork updates are not a procedure
 
