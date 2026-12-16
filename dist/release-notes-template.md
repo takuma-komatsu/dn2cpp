@@ -7,11 +7,11 @@
 
 ## 前回リリース（@@PREV_VERSION@@）からの変更
 
-安定版の前回リリースは `4.7.2-dn2cpp.18.0` です。4.8.0 Experimental は初回のため、同じ安定版を比較の基準にしています。
+安定版の前回リリースは `4.7.2-dn2cpp.18.0` です。4.8.0 試験版 は初回のため、同じ安定版を比較の基準にしています。
 
 ### 機能追加・対応範囲の拡大
 
-- **Godot 4.8.0 Experimental（4.8.0 版のみ）**: 上流の Godot 4.8 stable に対応しました。4.7.2 版は従来のエンジンを使います。両方を使う場合は別フォルダーに展開し、エディタ・Godot.NET.Sdk・エクスポートテンプレートを同じ版にそろえてください。4.8.0 へ移す C# プロジェクトは Godot.NET.Sdk 4.8.0 と .NET 10 を使います。
+- **Godot 4.8.0 試験版（4.8.0 版のみ）**: 上流の Godot 4.8 stable に対応しました。4.7.2 版は従来のエンジンを使います。両方を使う場合は別フォルダーに展開し、エディタ・Godot.NET.Sdk・エクスポートテンプレートを同じ版にそろえてください。4.8.0 へ移す C# プロジェクトは Godot.NET.Sdk 4.8.0 と .NET 10 を使います。
 - **.NET ライブラリからのネイティブ呼び出し**: 通常の P/Invoke は、個別に登録せず、アプリ側と同じ仕組みで解決・マーシャリングします。Windows の `CryptProtectMemory` などを利用できます。CoreCLR 専用の内部呼び出しは対象外です。
 - **生成バイナリのサイズ削減**: Godot のコールバック用に重複して出力していた関数ポインターをまとめ、生成データを減らしました。
 
@@ -20,7 +20,7 @@
 - **構造体の等価比較**: 独自の `Equals` を持たない構造体を、フィールドの値に基づいて比較・ハッシュ化します。`Godot.Collections.Array` に対する LINQ で、アプリが直接使っていない `IndexOf` の比較処理が原因で Web へ書き出せなくなる問題も解消しました。
 - **Apple プラットフォームでの TCP 接続**: 接続の再試行が実際には失敗していても、成功と報告される場合があった問題を修正しました。
 
-変更の全体は [dn2cpp のコミット差分](https://github.com/takuma-komatsu/dn2cpp/compare/6f61a2f5f0e28e7909a65f302755714f6d8f76b5...@@DOCS_REF@@) を参照してください。Godot フォークの差分: [4.7.2 安定版](https://github.com/takuma-komatsu/godot-dn2cpp/compare/0300379db39b4f52419cf9aa6ddb2fd1a64187dc...ab9f92f22ebadad15d539189de53e1e35c7a5e66) / [4.8.0 Experimental](https://github.com/takuma-komatsu/godot-dn2cpp/compare/0300379db39b4f52419cf9aa6ddb2fd1a64187dc...6578f11fe376cbf5bb9418070bfe2eda39f371dd)。
+変更の全体は [dn2cpp のコミット差分](https://github.com/takuma-komatsu/dn2cpp/compare/6f61a2f5f0e28e7909a65f302755714f6d8f76b5...@@DOCS_REF@@) を参照してください。Godot フォークの差分: [4.7.2 安定版](https://github.com/takuma-komatsu/godot-dn2cpp/compare/0300379db39b4f52419cf9aa6ddb2fd1a64187dc...ab9f92f22ebadad15d539189de53e1e35c7a5e66) / [4.8.0 試験版](https://github.com/takuma-komatsu/godot-dn2cpp/compare/0300379db39b4f52419cf9aa6ddb2fd1a64187dc...6578f11fe376cbf5bb9418070bfe2eda39f371dd)。
 
 ## ダウンロード
 
