@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Default CultureInfo numeric formatting and identity match real .NET under
-# the same locale environment. The driver must remain unpinned because its
-# initial CurrentCulture is the subject; per-culture date formatting is excluded.
+# the same locale environment. Also checks set/reset of thread defaults and
+# precedence against explicit current cultures. The driver stays unpinned so
+# it can check the host fallback; per-culture date formatting is excluded.
 # The default profile covers aggregate behavior, environment precedence and
 # frozen unknown-region ZZ currency with one shared binary.
 # DN2CPP_DEFAULT_CULTURE_FULL=1 adds exhaustive locale/identifier combinations,
@@ -402,7 +403,7 @@ if [ "$DN2CPP_OS" = windows ]; then
     zz_symbol=XAG
     zz_snapshot="$(dirname "$0")/expected/default-culture-zz-windows.txt"
 fi
-if _corelib_gate_check "$out" "default_culture|full:$DN2CPP_DEFAULT_CULTURE_FULL|$PROJECT|$LOCALES|${ENV_VARIANTS[*]}|${POSIX_FALLBACK_VARIANTS[*]-}|culture-fallback foo-US|${FALLBACK_CASES[*]-}|culture-variant-order ${VARIANT_LOCALES[*]-}|culture-extension-identities ${EXTENSION_LOCALES[*]-}|user-number-digits|user-numeric-settings|zz-frozen:$zz_symbol|shared-binary:culture-zz-currency|$platform_default|query-and-initialize|$_CG_CORELIB" \
+if _corelib_gate_check "$out" "default_culture|full:$DN2CPP_DEFAULT_CULTURE_FULL|$PROJECT|$LOCALES|${ENV_VARIANTS[*]}|${POSIX_FALLBACK_VARIANTS[*]-}|culture-fallback foo-US|${FALLBACK_CASES[*]-}|culture-variant-order ${VARIANT_LOCALES[*]-}|culture-extension-identities ${EXTENSION_LOCALES[*]-}|user-number-digits|user-numeric-settings|zz-frozen:$zz_symbol|shared-binary:culture-zz-currency,culture-thread-defaults|$platform_default|query-and-initialize|$_CG_CORELIB" \
         "$fixture/CMakeLists.txt" "$fixture/locale.c" "$zz_snapshot"; then
     gate_cache_hit_msg
     exit 0
@@ -563,6 +564,14 @@ if [ "$DN2CPP_OS" != windows ] && [ "$DN2CPP_DEFAULT_CULTURE_FULL" = 1 ]; then
         gate_output prefix "$oracle" "$oracle.name.expected" --policy crlf
     fi
 fi
+
+echo "-- default thread culture overrides"
+run_locale_env native native "" "./$out/$PROJECT$EXE_EXT" culture-thread-defaults
+run_locale_env oracle oracle "" dotnet "$_CG_APP" culture-thread-defaults
+gate_output compare "$native" "$oracle"
+gate_output witness "$native" 'defaults unset=True/True' \
+    'worker default cultures=fr-FR/ja-JP' 'explicit stays=True/True/True/True' \
+    --count 1 --policy crlf
 
 echo "-- frozen unknown-region currency: foo-ZZ and zz-ZZ"
 gate_capture_ok "$out/zz-frozen" run_bounded env LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 \

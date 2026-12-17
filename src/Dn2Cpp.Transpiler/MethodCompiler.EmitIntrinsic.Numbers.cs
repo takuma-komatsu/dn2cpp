@@ -881,6 +881,20 @@ internal sealed partial class MethodCompiler
             case ("System.Globalization.CultureInfo", "set_CurrentUICulture"):
                 Emit($"dn2cpp_culture_set_current_ui({Cast(Pop(), "const Dn2CppNumberFormatInfo*")});");
                 return true;
+            case ("System.Globalization.CultureInfo", "get_DefaultThreadCurrentCulture"):
+                Push(StackKind.Ref, "const Dn2CppNumberFormatInfo*", "dn2cpp_culture_default_thread()");
+                Top = Top with { StaticType = sig.ReturnType };
+                return true;
+            case ("System.Globalization.CultureInfo", "set_DefaultThreadCurrentCulture"):
+                Emit($"dn2cpp_culture_set_default_thread({Cast(Pop(), "const Dn2CppNumberFormatInfo*")});");
+                return true;
+            case ("System.Globalization.CultureInfo", "get_DefaultThreadCurrentUICulture"):
+                Push(StackKind.Ref, "const Dn2CppNumberFormatInfo*", "dn2cpp_culture_default_thread_ui()");
+                Top = Top with { StaticType = sig.ReturnType };
+                return true;
+            case ("System.Globalization.CultureInfo", "set_DefaultThreadCurrentUICulture"):
+                Emit($"dn2cpp_culture_set_default_thread_ui({Cast(Pop(), "const Dn2CppNumberFormatInfo*")});");
+                return true;
             case ("System.Globalization.CultureInfo", "GetCultureInfo")
                     when sig.ParameterTypes is [{ IsString: true }]:
             {
