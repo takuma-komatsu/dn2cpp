@@ -36,8 +36,11 @@ void dn2cpp_array_reverse_ref(Dn2CppArrayRef* a, int32_t start, int32_t count)
         std::swap(a->data[i], a->data[j]);
 }
 
-void dn2cpp_array_reverse_n(Dn2CppArrayN* a, int32_t start, int32_t count)
+template <bool ScanScratch>
+static void dn2cpp_array_reverse_n_impl(Dn2CppArrayN* a, int32_t start, int32_t count)
 {
+    if (count < 2)
+        return;
     int32_t es = a->elemSize;
     char* base = a->data + static_cast<size_t>(start) * static_cast<size_t>(es);
     // Reverse whole elements at a time. The typed views are sound because the data
@@ -50,20 +53,56 @@ void dn2cpp_array_reverse_n(Dn2CppArrayN* a, int32_t start, int32_t count)
         case 8: std::reverse(reinterpret_cast<uint64_t*>(base), reinterpret_cast<uint64_t*>(base) + count); return;
         default: break;
     }
+    const size_t bytes = static_cast<size_t>(es);
     char stackTmp[64];
-    char* tmp = es <= static_cast<int32_t>(sizeof(stackTmp))
-        ? stackTmp
-        : static_cast<char*>(dn2cpp_native_alloc(static_cast<size_t>(es)));
+    const bool heapScratch = bytes > sizeof(stackTmp);
+    char* tmp = stackTmp;
+    if (heapScratch)
+    {
+        // Scratch that can hold references must stay visible until they are published.
+        if constexpr (ScanScratch)
+            tmp = static_cast<char*>(dn2cpp_alloc_pinned(bytes));
+        else
+            tmp = static_cast<char*>(dn2cpp_native_alloc(bytes));
+    }
     for (int32_t i = 0, j = count - 1; i < j; i++, j--)
     {
-        char* pi = base + static_cast<size_t>(i) * static_cast<size_t>(es);
-        char* pj = base + static_cast<size_t>(j) * static_cast<size_t>(es);
-        std::memcpy(tmp, pi, static_cast<size_t>(es));
-        std::memcpy(pi, pj, static_cast<size_t>(es));
-        std::memcpy(pj, tmp, static_cast<size_t>(es));
+        char* pi = base + static_cast<size_t>(i) * bytes;
+        char* pj = base + static_cast<size_t>(j) * bytes;
+        if (ScanScratch && heapScratch)
+        {
+            dn2cpp_gc_memmove_refs(tmp, pi, bytes);
+            dn2cpp_gc_memmove_refs(pi, pj, bytes);
+            dn2cpp_gc_memmove_refs(pj, tmp, bytes);
+        }
+        else
+        {
+            std::memcpy(tmp, pi, bytes);
+            std::memcpy(pi, pj, bytes);
+            std::memcpy(pj, tmp, bytes);
+        }
     }
-    if (tmp != stackTmp)
-        dn2cpp_native_free(tmp);
+    if (heapScratch)
+    {
+        if constexpr (ScanScratch)
+            dn2cpp_free_pinned(tmp);
+        else
+            dn2cpp_native_free(tmp);
+    }
+}
+
+void dn2cpp_array_reverse_n(Dn2CppArrayN* a, int32_t start, int32_t count)
+{
+#ifdef DN2CPP_USE_BOEHM_GC
+    dn2cpp_array_reverse_n_impl<true>(a, start, count);
+#else
+    dn2cpp_array_reverse_n_impl<false>(a, start, count);
+#endif
+}
+
+void dn2cpp_array_reverse_n_no_refs(Dn2CppArrayN* a, int32_t start, int32_t count)
+{
+    dn2cpp_array_reverse_n_impl<false>(a, start, count);
 }
 
 void dn2cpp_array_sort_i4(Dn2CppArrayI4* a, int32_t start, int32_t count)

@@ -1188,10 +1188,17 @@ internal sealed partial class MethodCompiler
 
         if (name == "Reverse")
         {
+            // Canonical width and reference placeholders preserve GC layout.
+            // ANY templates and unresolved layouts cannot opt into native scratch.
             string rev = RepOf(t) switch
             {
                 ArrRep.I4 => "dn2cpp_array_reverse_i4",
                 ArrRep.Ref => "dn2cpp_array_reverse_ref",
+                _ when (t.Kind is TypeKind.Primitive or TypeKind.Pointer or TypeKind.Class)
+                    && t.Class is not { ShapeReady: false }
+                    && !Compilation.ContainsCanonAny(t)
+                    && !Compilation.ContainsGenericVar(t)
+                    && !t.ContainsGcReferences() => "dn2cpp_array_reverse_n_no_refs",
                 _ => "dn2cpp_array_reverse_n",
             };
             Emit($"{rev}({arrT}, {startT}, {countT});");
