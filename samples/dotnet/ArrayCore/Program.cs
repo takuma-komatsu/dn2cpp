@@ -140,6 +140,9 @@ namespace ArrayCore
             if (args.Length > 0 && args[0] == "before-ranked-constructors")
                 return;
             ArrayReflectionSubset.Program.RunRankedConstructors();
+            if (args.Length > 0 && args[0] == "before-nullable-string-sorts")
+                return;
+            ArraySortSubset.Program.RunNullStringSorts();
 #endif
         }
     }
