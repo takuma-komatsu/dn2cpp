@@ -6805,6 +6805,8 @@ void dn2cpp_blockingcoll_dispose(Dn2CppObject* coll);
 void dn2cpp_array_reverse_i4(Dn2CppArrayI4* a, int32_t start, int32_t count);
 void dn2cpp_array_reverse_ref(Dn2CppArrayRef* a, int32_t start, int32_t count);
 void dn2cpp_array_reverse_n(Dn2CppArrayN* a, int32_t start, int32_t count);
+// Only for element layouts proven not to carry managed references.
+void dn2cpp_array_reverse_n_no_refs(Dn2CppArrayN* a, int32_t start, int32_t count);
 void dn2cpp_array_sort_i4(Dn2CppArrayI4* a, int32_t start, int32_t count);   // signed int32
 void dn2cpp_array_sort_i8(Dn2CppArrayN* a, int32_t start, int32_t count);    // int64 (long[])
 void dn2cpp_array_sort_r8(Dn2CppArrayN* a, int32_t start, int32_t count);    // double[]
