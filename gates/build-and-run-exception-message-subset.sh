@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# A catch that ends at the IL boundary still emits a complete C++ handler.
 # System.Exception.get_Message + GetType, including TypeLoadException's public
 # constructor messages without entering its VM-only lazy formatter.
 # Runtime-created fault HResults match their types while constructor and explicit codes survive.
@@ -94,6 +95,10 @@ gate_extra_asserts() {
     local out="$1" native before prefix line app name fixture expected actual
     gate_capture_ok "$out/assert-native-1" run_bounded "./$out/ExceptionMessageSubset"
     native="$out/assert-native-1.stdout"
+
+    gate_capture_ok "$out/before-terminal-catch" run_bounded dotnet "$_CG_APP" before-terminal-catch
+    gate_output prefix "$native" "$out/before-terminal-catch.stdout" --before 'terminal catch entered' --policy crlf || return $?
+    gate_output witness "$native" 'terminal catch entered' 'terminal catch preserved exception=True' --count 1 --policy crlf || return $?
 
     gate_capture_ok "$out/before-aggregate-details" run_bounded dotnet "$_CG_APP" before-aggregate-details
     gate_output select "$native" "$out/aggregate-details-prefix.stdout" --before-prefix 'aggregate details=' \
