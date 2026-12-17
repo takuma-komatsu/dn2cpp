@@ -630,22 +630,19 @@ internal sealed partial class MethodCompiler : IEvalStack
             _c.NoteForceEmit(cls);
     }
 
-    /// <summary>A <c>newarr</c> / <c>Array.Empty&lt;T&gt;</c> lowering emits
-    /// <c>sizeof(t_&lt;T&gt;)</c> over a value element's storage struct, so force that struct's
-    /// full layout (same seam as <see cref="NoteBuiltStructLayout"/>) and record the naming for
-    /// <see cref="CppEmitter.AssertNamedStructsDefined"/>. <c>Array.Empty&lt;T&gt;</c> is the
-    /// mouth that matters: it never instantiates T, so a value struct reached through no other
-    /// edge (a BCL type appearing only behind <c>Array.Empty</c>, e.g.
-    /// <c>System.Reflection.ParameterModifier</c>) would otherwise leave its <c>t_</c>
-    /// undeclared at the C++ compile.</summary>
-    private void NoteArraySizeofStruct(TypeDesc element)
+    /// <summary>A value struct needs a complete layout even when its only use is
+    /// as a <c>sizeof</c> operand. Audit the actual storage spelling, not the class's
+    /// struct name: runtime-provided spellings such as <c>Dn2CppDecimal</c> are
+    /// not emitted symbols.</summary>
+    private string SizeofStorageType(TypeDesc type)
     {
-        NoteBuiltStructLayout(element);
-        // Record the SPELLING the sizeof actually emits (CppTypes.StorageOf), never the bare
-        // CppStructName: an intrinsic value type (Decimal/DateTime/TimeSpan) sizes as its
-        // runtime struct (Dn2CppDecimal), which NoteNamedStructSymbol's t_ filter drops — so
-        // recording CppStructName here would witness a t_ the body never names, a false hole.
-        _c.NoteNamedStructSymbol(_method, CppTypes.StorageOf(element));
+        string storage = CppTypes.StorageOf(type);
+        if (type is { Kind: TypeKind.Class, Class: { IsValueType: true, IsEnum: false } cls })
+        {
+            _c.NoteForceEmit(cls);
+            _c.NoteNamedStructSymbol(_method, storage);
+        }
+        return storage;
     }
 
     // All translation units must see the definition for cross-unit inlining without LTO.
@@ -3719,7 +3716,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 // non-sub-word type, so other sizes are unchanged.
                 var szt = ResolveTypeToken(insn.Token);
                 TaintIfCanonAnyValue(szt, "sizeof");
-                string ct = CppTypes.StorageOf(szt);
+                string ct = SizeofStorageType(szt);
                 Push(StackKind.I4, "int32_t", $"(int32_t)sizeof({ct})");
                 break;
             }
