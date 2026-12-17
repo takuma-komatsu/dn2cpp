@@ -6,6 +6,20 @@ namespace Dn2Cpp;
 
 internal sealed partial class MethodCompiler
 {
+    private string ReadCharReceiver(StackEntry receiver)
+    {
+        if (!receiver.IsNativeWidth)
+            return Cast(receiver, "char16_t");
+        if (receiver is { Kind: StackKind.Ptr, SlotAddr: true, CppType: "int32_t*" })
+            return $"((char16_t)(*({receiver.Expr})))";
+
+        // A byref can name packed storage or a promoted slot whose provenance
+        // was lost. Read only the code unit without assuming type or alignment.
+        string value = NewTemp("char16_t");
+        Emit($"std::memcpy(&{value}, (const void*)({receiver.Expr}), sizeof({value}));");
+        return value;
+    }
+
     private bool TryEmitCharIntrinsic(string declType, string name, MethodSignature<TypeDesc> sig)
     {
         switch (declType, name)

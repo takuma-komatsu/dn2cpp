@@ -8,6 +8,7 @@
 # Indexed Char APIs preserve named null/index faults, UTF-16 messages, and fields
 # across collection; classification and ConvertToUtf32 use their own index text.
 # String.GetHashCode(StringComparison) matches each comparer and rejects invalid values.
+# Char value equality and hashes agree across direct, boxed and generic calls.
 source "$(dirname "$0")/_common.sh"
 DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|before-comparison-hashes"
 
@@ -28,6 +29,12 @@ gate_extra_asserts() {
         'hash en-US:0=True:True:True:True' 'hash tr-TR:5=True:True:True:True' \
         'unicode ordinal ignore case=True' 'hash fault=text:-2147483648:ArgumentException:comparisonType' \
         'hash null=4' 'hash null=6' 'String comparison hashes end' || exit 1
+    gate_output witness "$native" --policy crlf '== Char value methods ==' \
+        'char 65: equals=True/False, hashes=4259905/4259905/4259905/4259905' \
+        'char 65535: equals=True/False, hashes=-1/-1/-1/-1' \
+        'packed chars: True/False, -2147450880' \
+        'local ref: True/True, -2147450880/-2147450880' \
+        'packed ref: True/True, -2147450880/-2147450880' 'Char value methods end' || exit 1
     gate_capture_ok "$out/assert-before-4" run_bounded dotnet "$_CG_APP" before-encoding-receivers
     before="$out/assert-before-4.stdout"
     prefix="$out/assert-prefix-7.stdout"

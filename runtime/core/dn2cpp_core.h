@@ -6987,6 +6987,16 @@ int32_t dn2cpp_double_equals(double a, double b);
 int32_t dn2cpp_single_equals(float a, float b);
 int32_t dn2cpp_double_hash(double v);
 int32_t dn2cpp_single_hash(float v);
+
+// Char.GetHashCode repeats the UTF-16 code unit in both halves of the Int32.
+inline int32_t dn2cpp_char_hash(char16_t value)
+{
+    const uint32_t code_unit = static_cast<uint32_t>(value);
+    const uint32_t bits = code_unit | (code_unit << 16);
+    int32_t hash;
+    std::memcpy(&hash, &bits, sizeof(hash));
+    return hash;
+}
 // Concat over a non-null ref array, each element via Object.ToString.
 Dn2CppString* dn2cpp_string_concat_objects(Dn2CppArrayRef* objs);
 

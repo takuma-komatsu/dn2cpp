@@ -1929,6 +1929,14 @@ internal sealed partial class MethodCompiler
                 Push(StackKind.I4, "int32_t", $"(({DerefReceiver("int64_t")}) == ({other}) ? 1 : 0)");
                 return true;
             }
+            case ("System.Char", "Equals")
+                    when sig.ParameterTypes is [{ Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Char }]:
+            {
+                string other = NewTemp("char16_t");
+                Emit($"{other} = {Cast(Pop(), "char16_t")};");
+                Push(StackKind.I4, "int32_t", $"(({ReadCharReceiver(Pop())}) == ({other}) ? 1 : 0)");
+                return true;
+            }
             // bool.Equals(bool): both sides normalized to 0/1 (the CompareTo posture
             // above), then compared. Deref the receiver at the real 1-byte width.
             case ("System.Boolean", "Equals")
@@ -1940,6 +1948,9 @@ internal sealed partial class MethodCompiler
                     $"((({DerefReceiver(SubWordCppType(declType))}) != 0 ? 1 : 0) == ({other}) ? 1 : 0)");
                 return true;
             }
+            case ("System.Char", "GetHashCode") when sig.ParameterTypes.Length == 0:
+                Push(StackKind.I4, "int32_t", $"dn2cpp_char_hash({ReadCharReceiver(Pop())})");
+                return true;
             // int.GetHashCode: real .NET returns `this` (the value itself).
             case ("System.Int32", "GetHashCode") when sig.ParameterTypes.Length == 0:
                 Push(StackKind.I4, "int32_t", $"({DerefReceiver("int32_t")})");

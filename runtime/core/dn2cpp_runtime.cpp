@@ -509,18 +509,15 @@ int32_t dn2cpp_object_gethashcode(Dn2CppObject* obj)
             return static_cast<int32_t>(bits) ^ static_cast<int32_t>(bits >> 32);
         }
         int32_t v = *reinterpret_cast<const int32_t*>(obj + 1);
-        return u == &dn2cpp_char_type ? (v | (v << 16)) : v;
+        return u == &dn2cpp_char_type ? dn2cpp_char_hash(static_cast<char16_t>(v)) : v;
     }
     // Boxed numeric/char/bool primitives hash by value (matching Int32.GetHashCode
     // etc. — sub-word primitives box widened to int32, see dn2cpp_object_tostring),
     // keeping "equal values -> equal hashes" for a Hashtable/ArrayList keyed by
     // boxed numbers (Regex's parser capture map is a Hashtable with boxed int keys;
     // two boxes of the same value must land in the same bucket).
-    if (t == &dn2cpp_char_type) // Char.GetHashCode: value | (value << 16)
-    {
-        int32_t v = *reinterpret_cast<const int32_t*>(obj + 1);
-        return v | (v << 16);
-    }
+    if (t == &dn2cpp_char_type)
+        return dn2cpp_char_hash(static_cast<char16_t>(*reinterpret_cast<const int32_t*>(obj + 1)));
     if (t == &dn2cpp_int32_type || t == &dn2cpp_uint32_type
         || t == &dn2cpp_bool_type || t == &dn2cpp_byte_type
         || t == &dn2cpp_sbyte_type || t == &dn2cpp_int16_type
