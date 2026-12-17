@@ -5,6 +5,7 @@
 # Member metadata-definition identity ignores generic instantiation and reflected views without conflating definitions.
 # Method attribute inheritance honors override chains and AttributeUsage without constructing IsDefined results.
 # Type.GetType(name, throwOnError, ignoreCase) keeps caller/CoreLib lookup and case-collision order.
+# Type and assembly lookup resolve retained Unicode names, including structural spellings.
 # Forwarded names resolve in the target assembly again after the source finds a match.
 # Nonempty string MemberwiseClone copies preserve UTF-16 contents and collection safety natively.
 # Runtime generic template invocation, member rows, hidden contexts and boxed-value copies.
@@ -830,7 +831,9 @@ gate_extra_asserts() {
         'chained attribute Type roots end' 'constructor arguments=True/True/3/True/y' \
         'argument arrays=True/0/True/True/True' 'constructor arguments read-only' 'throwing attribute data=0' \
         'custom constructor arguments=0/True' 'field nullability=Nullable/NotNull/Nullable/Nullable' \
-        'collectibility-assembly:True' || return 1
+        'collectibility-assembly:True' '== Unicode type names ==' 'latin: True/True' 'cjk: True/True' \
+        'nested array: True/True' 'qualified: True' 'ASCII fold: True/True' \
+        'long miss: True/True' 'Unicode type names end' || return 1
     before="${out:-${_CG_OUT:-artifacts/reflect-types-observations}}/check-before-9.stdout"
     gate_capture_ok "${before%.stdout}" gate_run_oracle "$_CG_APP" before-nested-generic-names || return $?
     prefix="$native.before"

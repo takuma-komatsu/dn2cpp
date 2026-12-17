@@ -18,6 +18,7 @@
 #include <new>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -2076,32 +2077,53 @@ static const Dn2CppTypeInfo* dn2cpp_resolve_type_name(const char* s, size_t len,
     return dn2cpp_validate_type_load(dn2cpp_try_synthesize_generic(def, args, argc));
 }
 
-// Narrows a managed name to ASCII bytes and resolves it. Candidate names are ASCII
-// (CLR identifiers/namespaces), so byte equality against the narrowed unit is
-// equivalent for units <= 0xFF, and any unit above 0xFF is a definite miss.
-static const Dn2CppTypeInfo* dn2cpp_resolve_managed_type_name(const Dn2CppString* name,
-    int32_t ignoreCase = 0, const char* callerAssembly = nullptr,
-    const char* forcedAssembly = nullptr, const char* argumentAssembly = nullptr)
+// Registry keys and CLR name delimiters are byte-addressed UTF-8.
+class Dn2CppTypeLookupNameBuffer
 {
-    int32_t len = name->length;
     char stackBuf[256];
     std::vector<char> overflow;
-    char* buf = stackBuf;
-    if (len > static_cast<int32_t>(sizeof stackBuf))
+
+    char* buffer_for(int32_t len)
     {
-        overflow.resize(len);
-        buf = overflow.data();
+        if (len <= static_cast<int32_t>(sizeof stackBuf))
+            return stackBuf;
+        overflow.resize(static_cast<size_t>(len));
+        return overflow.data();
     }
-    for (int32_t i = 0; i < len; i++)
+
+public:
+    std::string_view encode(const Dn2CppString* name)
     {
-        char16_t c = name->chars[i];
-        if (c > 0xFF)
-            return nullptr;
-        buf[i] = static_cast<char>(static_cast<unsigned char>(c));
+        if (name == nullptr)
+            return {};
+        int32_t len = name->length;
+        char* buf = buffer_for(len);
+        int32_t ascii = 0;
+        for (; ascii < len; ascii++)
+        {
+            char16_t c = name->chars[ascii];
+            if (c == u'\0' || c > 0x7F)
+                break;
+            buf[ascii] = static_cast<char>(c);
+        }
+        if (ascii == len)
+            return {buf, static_cast<size_t>(len)};
+        if (name->chars[ascii] == u'\0')
+            return {};
+
+        // Size the UTF-8 buffer first, but reject malformed UTF-16 rather than
+        // looking up a different name containing replacement characters.
+        len = dn2cpp_utf16_to_utf8(name->chars, name->length, nullptr, 0);
+        buf = buffer_for(len);
+        if (dn2cpp_utf8_transcode_to_utf8(name->chars, name->length,
+            reinterpret_cast<uint8_t*>(buf), len, nullptr, nullptr) != 0)
+            return {};
+        // Assembly qualifiers may be passed along as NUL-terminated names.
+        if (std::memchr(buf, '\0', static_cast<size_t>(len)) != nullptr)
+            return {};
+        return {buf, static_cast<size_t>(len)};
     }
-    return dn2cpp_resolve_type_name(buf, static_cast<size_t>(len), 0,
-        ignoreCase, callerAssembly, forcedAssembly, argumentAssembly, forcedAssembly);
-}
+};
 
 // Type.GetType(string): resolve a CLR FullName against the embedded registry
 // (whose static half is hash-indexed), preserving caller and requested assembly.
@@ -2111,8 +2133,11 @@ static const Dn2CppTypeInfo* dn2cpp_resolve_managed_type_name(const Dn2CppString
 Dn2CppType* dn2cpp_type_get_by_name(Dn2CppString* name, int32_t throwOnError,
     int32_t ignoreCase, const char* callerAssembly)
 {
-    if (name != nullptr)
-        if (const Dn2CppTypeInfo* ti = dn2cpp_resolve_managed_type_name(name, ignoreCase, callerAssembly))
+    Dn2CppTypeLookupNameBuffer buffer;
+    const auto key = buffer.encode(name);
+    if (key.data() != nullptr)
+        if (const Dn2CppTypeInfo* ti =
+                dn2cpp_resolve_type_name(key.data(), key.size(), 0, ignoreCase, callerAssembly))
             return dn2cpp_get_type_from_handle(ti);
     if (throwOnError)
         dn2cpp_throw_type_load();
@@ -11816,33 +11841,13 @@ Dn2CppType* dn2cpp_assembly_get_type(const char* asmName, Dn2CppString* name,
 {
     if (asmName == nullptr)
         asmName = "System.Private.CoreLib";
-    if (name != nullptr)
+    Dn2CppTypeLookupNameBuffer buffer;
+    const auto key = buffer.encode(name);
+    if (key.data() != nullptr)
     {
-        int32_t len = name->length;
-        int32_t depth = 0;
-        for (int32_t i = 0; i < name->length; i++)
-        {
-            if (name->chars[i] == u'[')
-                depth++;
-            else if (name->chars[i] == u']')
-                depth--;
-            else if (name->chars[i] == u',' && depth == 0)
-            {
-                len = i;
-                break;
-            }
-        }
-        auto fold = [ignoreCase](char16_t c) {
-            return (ignoreCase && c >= u'A' && c <= u'Z') ? (char16_t)(c + 32) : c;
-        };
-        auto matches = [name, len, fold](const char* cand) {
-            int32_t j = 0;
-            for (; j < len; j++)
-                if (cand[j] == '\0'
-                    || fold(static_cast<char16_t>(static_cast<unsigned char>(cand[j])))
-                        != fold(name->chars[j]))
-                    break;
-            return j == len && cand[len] == '\0';
+        size_t len = dn2cpp_name_top_comma(key.data(), key.size());
+        auto matches = [key, len, ignoreCase](const char* cand) {
+            return dn2cpp_type_name_eq(cand, key.data(), len, ignoreCase != 0);
         };
         auto owned = [asmName](const Dn2CppTypeInfo* ti) {
             return std::strcmp(dn2cpp_ti_assembly_name(ti), asmName) == 0;
@@ -11859,7 +11864,8 @@ Dn2CppType* dn2cpp_assembly_get_type(const char* asmName, Dn2CppString* name,
         // A closed generic spelled the way FullName spells it matches no registry
         // name; unqualified definitions and arguments stay in the receiver assembly.
         // An argument's explicit assembly qualification overrides that scope.
-        if (const Dn2CppTypeInfo* ti = dn2cpp_resolve_managed_type_name(name, ignoreCase, asmName, asmName, asmName))
+        if (const Dn2CppTypeInfo* ti = dn2cpp_resolve_type_name(
+                key.data(), key.size(), 0, ignoreCase, asmName, asmName, asmName, asmName))
             if (owned(ti))
                 return dn2cpp_get_type_from_handle(ti);
     }

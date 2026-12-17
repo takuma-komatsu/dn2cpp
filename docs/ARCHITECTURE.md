@@ -2634,7 +2634,8 @@ plan lifetime contract.
 
 Names remain directly comparable UTF-8 strings with exact and suffix sharing.
 Static type registry keys reuse already pooled plain ASCII names; other keys
-retain explicit UTF-8 literals.
+retain explicit UTF-8 literals. Type lookup encodes managed names as UTF-8
+before comparing them, folding only ASCII case when requested.
 In generated packed rows the schema distinguishes name fields from
 executable and object pointers. A one-based image-wide name ID indexes a
 32-bit UTF-8 pool offset, not a relocated pointer per type. These names are
