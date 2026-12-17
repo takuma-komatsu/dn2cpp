@@ -76,12 +76,32 @@ internal static class Tracker
     }
 }
 
+internal interface ICutWork
+{
+    int Run();
+}
+
+internal struct CutConstant : ICutWork
+{
+    public int Run() => 42;
+}
+
+internal struct CutField : ICutWork
+{
+    internal int Value;
+    public int Run() => Value;
+}
+
 internal static class Program
 {
+    private static int Invoke<T>(T work) where T : struct, ICutWork => work.Run();
+
     private static void Main()
     {
         var b = new Box<int> { Value = 1 };
         Console.WriteLine(b.Value);
         Console.WriteLine(Tracker.Tracked() ?? "cut");
+        Console.WriteLine(Invoke(new CutConstant()));
+        Console.WriteLine(Invoke(new CutField { Value = 17 }));
     }
 }

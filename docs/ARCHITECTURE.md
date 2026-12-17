@@ -1529,6 +1529,11 @@ whose named type's initializer nothing else retains. Reflection APIs are not
 intercepts: `ReflectionApis.Classify` names their operand slots, and the
 per-method summary decides what each site selects.
 
+When a `constrained.` interface call binds a concrete managed implementation,
+call-site lowering checks that resolved target against the bounded set before
+folding or calling its body. It preserves the initializer guard and uses the
+call-site signature for the default result.
+
 **The backstop.** `CppEmitter.AssertCalledBodiesEmitted` diffs, after the emit
 fixpoint, the symbols emitted bodies **name** against those they **define**
 (`{m.CppName : m ∈ compiledMethods}`), failing with callee, caller and reach
