@@ -6786,7 +6786,6 @@ int32_t dn2cpp_blockingcoll_bounded_capacity(Dn2CppObject* coll);
 void dn2cpp_blockingcoll_dispose(Dn2CppObject* coll);
 
 // ---- Array.Sort / Array.Reverse (in place) ----
-int32_t dn2cpp_str_compare_ordinal(Dn2CppString* a, Dn2CppString* b);
 // In-place over the sub-range [start, start+count). The whole-array overloads pass
 // (0, length); the index/length overloads pass the slice.
 void dn2cpp_array_reverse_i4(Dn2CppArrayI4* a, int32_t start, int32_t count);

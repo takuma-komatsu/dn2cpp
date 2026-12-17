@@ -17,6 +17,18 @@ namespace ArraySortSubset
             }
         }
 
+        internal static void RunNullStringSorts()
+        {
+            Console.WriteLine("== nullable string sorts ==");
+            string[] values = { "a", null };
+            Array.Sort(values);
+            Console.WriteLine($"array sort nulls={values[0] is null}/{values[1]}");
+
+            string[] names = { "b", null, "a", null };
+            names.AsSpan().Sort();
+            Console.WriteLine($"span sort nulls={names[0] is null}/{names[1] is null}/{names[2]}/{names[3]}");
+        }
+
         internal static void Run()
         {
             int[] a = { 5, 3, 8, 1, 9, 2 };

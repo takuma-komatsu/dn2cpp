@@ -17,13 +17,11 @@
 
 // ---- Array.Sort / Array.Reverse ----
 
-int32_t dn2cpp_str_compare_ordinal(Dn2CppString* a, Dn2CppString* b)
+// Match the default string comparer: null sorts first, including before "".
+static inline bool dn2cpp_string_less(Dn2CppObject* x, Dn2CppObject* y)
 {
-    int32_t n = a->length < b->length ? a->length : b->length;
-    for (int32_t i = 0; i < n; i++)
-        if (a->chars[i] != b->chars[i])
-            return static_cast<int32_t>(a->chars[i]) - static_cast<int32_t>(b->chars[i]);
-    return a->length - b->length;
+    return dn2cpp_str_compare(reinterpret_cast<Dn2CppString*>(x),
+                              reinterpret_cast<Dn2CppString*>(y), 4 /* Ordinal */) < 0;
 }
 
 void dn2cpp_array_reverse_i4(Dn2CppArrayI4* a, int32_t start, int32_t count)
@@ -101,9 +99,7 @@ void dn2cpp_array_sort_r8(Dn2CppArrayN* a, int32_t start, int32_t count)
 
 void dn2cpp_array_sort_str(Dn2CppArrayRef* a, int32_t start, int32_t count)
 {
-    std::sort(a->data + start, a->data + start + count, [](Dn2CppObject* x, Dn2CppObject* y) {
-        return dn2cpp_str_compare_ordinal(reinterpret_cast<Dn2CppString*>(x), reinterpret_cast<Dn2CppString*>(y)) < 0;
-    });
+    std::sort(a->data + start, a->data + start + count, dn2cpp_string_less);
 }
 
 // Comparer-driven sort: order `count` elements from `start` by a managed
@@ -387,9 +383,7 @@ void dn2cpp_span_sort_r8(double* p, int32_t n) { std::sort(p, p + n, dn2cpp_floa
 
 void dn2cpp_span_sort_str(Dn2CppObject** p, int32_t n)
 {
-    std::sort(p, p + n, [](Dn2CppObject* x, Dn2CppObject* y) {
-        return dn2cpp_str_compare_ordinal(reinterpret_cast<Dn2CppString*>(x), reinterpret_cast<Dn2CppString*>(y)) < 0;
-    });
+    std::sort(p, p + n, dn2cpp_string_less);
 }
 
 void dn2cpp_span_sort_cmp_i4(int32_t* p, int32_t n, void* ctx, int32_t (*cmp)(void*, int32_t, int32_t))
