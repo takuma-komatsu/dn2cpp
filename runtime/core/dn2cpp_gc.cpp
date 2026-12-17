@@ -1150,6 +1150,28 @@ void dn2cpp_gc_write_barrier(void* heapAddress)
 #endif
 }
 
+#if !defined(DN2CPP_GC_REF_STORE_IS_LEAF)
+void dn2cpp_gc_write_ref_barrier(void* heapAddress, const void* referent)
+{
+#ifdef DN2CPP_USE_BOEHM_GC
+    // Keep the referent live through dirtying without a shared GC root.
+#if defined(__GNUC__) && !defined(__EMSCRIPTEN__)
+    dn2cpp_gc_write_barrier(heapAddress);
+    __asm__ __volatile__("" : : "r"(referent) : "memory");
+#else
+    const void* volatile live = referent;
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+    dn2cpp_gc_write_barrier(heapAddress);
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+    live = nullptr;
+#endif
+#else
+    (void)heapAddress;
+    (void)referent;
+#endif
+}
+#endif
+
 void dn2cpp_gc_write_barrier_if_heap(void* address)
 {
 #ifdef DN2CPP_USE_BOEHM_GC

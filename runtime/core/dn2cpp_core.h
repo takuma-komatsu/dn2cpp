@@ -5051,22 +5051,36 @@ void dn2cpp_free_pinned(void* p);
 void dn2cpp_gc_write_barrier(void* heapAddress);
 void dn2cpp_gc_write_barrier_if_heap(void* address);
 
+// A threadless Web build with no incremental collector cannot collect or
+// reenter during the dirty notification. This is not true of native STW GC.
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__) && !defined(GC_THREADS) \
+    && (defined(GC_DISABLE_INCREMENTAL) || !defined(DN2CPP_USE_BOEHM_GC))
+#define DN2CPP_GC_REF_STORE_IS_LEAF 1
+#else
+void dn2cpp_gc_write_ref_barrier(void* heapAddress, const void* referent);
+#endif
+
 template <typename T>
 inline void dn2cpp_gc_store_ref(T** slot, T* value)
 {
     *slot = value;
+#if defined(DN2CPP_GC_REF_STORE_IS_LEAF)
     dn2cpp_gc_write_barrier(slot);
+#else
+    dn2cpp_gc_write_ref_barrier(slot, value);
+#endif
 }
 
-// The same store into a slot readers may load without holding the lock the writer
-// holds: release, so acquiring the pointer acquires the referent's fields. The
-// barrier still FOLLOWS the store and is unaffected by it — it takes the slot's
-// address only, and dirties a page in the collector's own bitmap.
+// Release publishes the referent's fields to readers that acquire the pointer.
 template <typename T>
 inline void dn2cpp_gc_store_ref(std::atomic<T*>* slot, T* value)
 {
     slot->store(value, std::memory_order_release);
+#if defined(DN2CPP_GC_REF_STORE_IS_LEAF)
     dn2cpp_gc_write_barrier(slot);
+#else
+    dn2cpp_gc_write_ref_barrier(slot, value);
+#endif
 }
 
 // Reference-bearing bulk moves must use this rather than raw memmove.
