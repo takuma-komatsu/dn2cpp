@@ -402,11 +402,7 @@ internal sealed partial class MethodCompiler
                 {
                     // Element storage is the packed natural width (byte/sbyte -> 1), not
                     // the int32 stack-promoted type, so byte[] is a packed buffer.
-                    string st = CppTypes.StorageOf(element);
-                    // The sizeof names the value element's t_ struct; force its full layout and
-                    // record the naming (a no-op when the element is otherwise reached, as it
-                    // almost always is once its elements are written — see NoteArraySizeofStruct).
-                    NoteArraySizeofStruct(element);
+                    string st = SizeofStorageType(element);
                     // Reference-free element storage (primitives, enums, ref-free structs)
                     // holds no managed pointers, so allocate it unscanned; a struct that
                     // embeds a string/object still needs the scanned allocator.
@@ -448,12 +444,8 @@ internal sealed partial class MethodCompiler
                 break;
             default:
             {
-                string st = CppTypes.StorageOf(element);
-                // The sizeof names the value element's t_ struct, but Array.Empty<T> never
-                // instantiates T, so a value struct reached through no other edge (a
-                // parameter-list-only BCL type behind Array.Empty<ParameterModifier>()) would
-                // be undeclared here. Force its full layout and record the naming.
-                NoteArraySizeofStruct(element);
+                // An empty array may be the only consumer of the element's layout.
+                string st = SizeofStorageType(element);
                 bool refFree = !element.ContainsGcReferences();
                 string helper = refFree ? "dn2cpp_array_empty_n_atomic" : "dn2cpp_array_empty_n";
                 Push(StackKind.Ref, "Dn2CppArrayN*", $"{helper}({ti}, (int32_t)sizeof({st}))");

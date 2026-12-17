@@ -27,6 +27,9 @@ namespace UnsafeGeneral
             if (args.Length > 0 && args[0] == "before-typed-references")
                 return;
             TypedReferenceSubset.Program.__GateEntry();
+            if (args.Length > 0 && args[0] == "before-sizeof-only")
+                return;
+            UnreachedStructSubset.Program.RunSizeofOnly();
         }
     }
 }

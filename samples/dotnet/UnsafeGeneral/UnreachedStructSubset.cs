@@ -2,8 +2,8 @@ using System;
 using System.Runtime.CompilerServices;
 using System.Text;
 
-// An Unsafe intrinsic is the ONLY mouth these structs have into the program, so
-// the C++ struct is declared only if the intrinsic asks for the layout; get that
+// An unsafe operation is the ONLY way these structs enter the program, so
+// the C++ struct is declared only if lowering asks for the layout; get that
 // wrong and the transpile succeeds while the C++ compile fails on an undeclared
 // t_<Name>. Two rules keep that visible: the struct must come from the
 // referenced BCL (an app-module class is an unconditional emit seed), and each
@@ -14,6 +14,11 @@ namespace UnreachedStructSubset;
 
 class Program
 {
+    internal static unsafe void RunSizeofOnly()
+    {
+        Console.WriteLine("sizeof-only FILETIME=" + sizeof(System.Runtime.InteropServices.ComTypes.FILETIME));
+    }
+
     internal static unsafe void __GateEntry()
     {
         // The result is an int, so the sizeof is the only thing naming the struct.
