@@ -4048,7 +4048,7 @@ internal sealed partial class MethodCompiler
 
     /// <summary>The C++ hash expression for a primitive value, matching each
     /// type's <c>GetHashCode</c> (int-family return the value; 64-bit fold the
-    /// halves; float/double hash their bits, via the runtime).</summary>
+    /// halves; Char repeats its UTF-16 bits; float/double hash their bits via the runtime).</summary>
     private string PrimitiveHashExpr(TypeDesc t, StackEntry val)
     {
         string v = Cast(val, CppTypes.Of(t));
@@ -4062,6 +4062,7 @@ internal sealed partial class MethodCompiler
             // hashed through a box agree on the bucket.
             PrimitiveTypeCode.Double => $"dn2cpp_double_hash({v})",
             PrimitiveTypeCode.Single => $"dn2cpp_single_hash({v})",
+            PrimitiveTypeCode.Char => $"dn2cpp_char_hash((char16_t)({v}))",
             PrimitiveTypeCode.Int64 or PrimitiveTypeCode.UInt64
                 or PrimitiveTypeCode.IntPtr or PrimitiveTypeCode.UIntPtr
                 => $"(int32_t)((uint64_t)({v}) ^ ((uint64_t)({v}) >> 32))",
@@ -4519,8 +4520,12 @@ internal sealed partial class MethodCompiler
     /// dual pattern. The pointer can target packed storage (a value-type struct's
     /// narrowed sub-word field, an array element via ldelema, a span's backing
     /// ref), where an Of-width deref would read the neighboring bytes.</summary>
-    private static string ConstrainedReceiverValue(TypeDesc c, string ptrExpr)
+    private string ConstrainedReceiverValue(TypeDesc c, StackEntry receiver)
     {
+        if (c is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Char })
+            return $"((int32_t)({ReadCharReceiver(receiver)}))";
+
+        string ptrExpr = receiver.Expr;
         string ct = CppTypes.Of(c);
         string st = CppTypes.StorageOf(c);
         return st == ct
@@ -4531,10 +4536,10 @@ internal sealed partial class MethodCompiler
     /// <summary><see cref="ConstrainedReceiverValue"/> as the callee reads it: a
     /// reference receiver (String, Object) is dereferenced and called as by callvirt,
     /// so a null one raises NullReferenceException at the call.</summary>
-    private static string ConstrainedReceiverRead(TypeDesc c, string ptrExpr) =>
+    private string ConstrainedReceiverRead(TypeDesc c, StackEntry receiver) =>
         CppTypes.KindOf(c) == StackKind.Ref
-            ? $"dn2cpp_null_check({ConstrainedReceiverValue(c, ptrExpr)})"
-            : ConstrainedReceiverValue(c, ptrExpr);
+            ? $"dn2cpp_null_check({ConstrainedReceiverValue(c, receiver)})"
+            : ConstrainedReceiverValue(c, receiver);
 
     /// <summary>A <c>constrained.</c> callvirt on a primitive, string or enum to an
     /// Object/IEquatable/IComparable-rooted virtual. The JIT devirtualizes these;
@@ -4578,7 +4583,7 @@ internal sealed partial class MethodCompiler
                 string nullable = NewTemp(CppTypes.Of(c));
                 if (_c.ContainsVectorStorage(c))
                     Emit($"std::memcpy(&{nullable}, (const void*)({receiver.Expr}), sizeof({nullable}));");
-                else Emit($"{nullable} = {ConstrainedReceiverValue(c, receiver.Expr)};");
+                else Emit($"{nullable} = {ConstrainedReceiverValue(c, receiver)};");
                 Emit($"if (!{nullable}.{hasValue}) dn2cpp_throw_null_reference();");
             }
             Push(StackKind.Ref, "Dn2CppType*", $"((void)({receiver.Expr}), dn2cpp_get_type_from_handle({ti}))");
@@ -4746,7 +4751,7 @@ internal sealed partial class MethodCompiler
                 var eRecv = Pop();                                // managed pointer to the unboxed enum value
                 string ect = CppTypes.Of(c);
                 string etmp = NewTemp(ect);
-                Emit($"{etmp} = {ConstrainedReceiverValue(c, eRecv.Expr)};");
+                Emit($"{etmp} = {ConstrainedReceiverValue(c, eRecv)};");
                 string efmt = NewTemp("Dn2CppString*");
                 Emit($"{efmt} = {efSpan}.f__length == 0 ? dn2cpp_string_from_utf8(\"G\", 1) "
                     + $": dn2cpp_string_from_chars((const char16_t*){efSpan}.f__reference, {efSpan}.f__length);");
@@ -4776,7 +4781,7 @@ internal sealed partial class MethodCompiler
             {
                 var receiver = Pop(); // managed pointer to the constrained primitive
                 string ct = CppTypes.Of(c);
-                var val = new StackEntry(ConstrainedReceiverRead(c, receiver.Expr), CppTypes.KindOf(c), ct);
+                var val = new StackEntry(ConstrainedReceiverRead(c, receiver), CppTypes.KindOf(c), ct);
                 Push(StackKind.I4, "int32_t", EqualityHashExpr(c, val));
                 return true;
             }
@@ -4831,7 +4836,7 @@ internal sealed partial class MethodCompiler
                 var arg = Pop();      // the other value (y)
                 var receiver = Pop(); // managed pointer to the constrained value (x)
                 string ct = CppTypes.Of(c);
-                var x = new StackEntry(ConstrainedReceiverValue(c, receiver.Expr), CppTypes.KindOf(c), ct);
+                var x = new StackEntry(ConstrainedReceiverValue(c, receiver), CppTypes.KindOf(c), ct);
                 Push(StackKind.I4, "int32_t", EqualityEqualsExpr(c, x, arg));
                 return true;
             }
@@ -4863,7 +4868,7 @@ internal sealed partial class MethodCompiler
                 var other = Pop();
                 var receiver = Pop(); // managed pointer to the constrained value
                 Push(StackKind.I4, "int32_t", c.Kind == TypeKind.Primitive
-                    ? EmitPrimitiveCompareToObject(c, ConstrainedReceiverRead(c, receiver.Expr), other)
+                    ? EmitPrimitiveCompareToObject(c, ConstrainedReceiverRead(c, receiver), other)
                     : $"dn2cpp_enum_compareto({BoxedConstrainedReceiver(c, receiver)}, {Cast(other, "Dn2CppObject*")})");
                 return true;
             }
@@ -4876,7 +4881,7 @@ internal sealed partial class MethodCompiler
                 var receiver = Pop(); // managed pointer to the constrained value (x)
                 string ct = CppTypes.Of(c);
                 string self = NewTemp(ct);
-                Emit($"{self} = {ConstrainedReceiverRead(c, receiver.Expr)};");
+                Emit($"{self} = {ConstrainedReceiverRead(c, receiver)};");
                 var x = new StackEntry(self, CppTypes.KindOf(c), ct);
                 Push(StackKind.I4, "int32_t", CompareExpr(c, x, arg));
                 return true;
@@ -4894,7 +4899,7 @@ internal sealed partial class MethodCompiler
                 // formatter would silently print the value instead.
                 TaintIfCanonical(c, "enum-tostring");
                 var receiver = Pop(); // managed pointer to the constrained primitive
-                Push(StackKind.Ref, "Dn2CppString*", PrimitiveToStringExpr(c, ConstrainedReceiverValue(c, receiver.Expr)));
+                Push(StackKind.Ref, "Dn2CppString*", PrimitiveToStringExpr(c, ConstrainedReceiverValue(c, receiver)));
                 return true;
             }
             // Formatting interfaces bind the primitive overload's declared signature.
@@ -4945,7 +4950,7 @@ internal sealed partial class MethodCompiler
                 // exactly what the box opcode writes.
                 string ect = CppTypes.Of(c);
                 string etmp = NewTemp(ect);
-                Emit($"{etmp} = {ConstrainedReceiverValue(c, receiver.Expr)};");
+                Emit($"{etmp} = {ConstrainedReceiverValue(c, receiver)};");
                 // The virtual entry point, like every other ToString() lowering: a
                 // fresh box is never null, so the null arm cannot fire here, but the
                 // rule that an explicit ToString() names _virtual is what keeps the
@@ -4961,7 +4966,7 @@ internal sealed partial class MethodCompiler
                 && IsObjectShapedConstrained(handle, name):
             {
                 var receiver = Pop(); // managed pointer to the constrained string
-                Push(StackKind.Ref, "Dn2CppString*", ConstrainedReceiverRead(c, receiver.Expr));
+                Push(StackKind.Ref, "Dn2CppString*", ConstrainedReceiverRead(c, receiver));
                 return true;
             }
             // object::ToString on a value-type struct that overrides it — e.g.
@@ -5070,7 +5075,7 @@ internal sealed partial class MethodCompiler
         string tmp = NewTemp(ct);
         if (_c.ContainsVectorStorage(c))
             Emit($"std::memcpy(&{tmp}, (const void*)({receiver.Expr}), sizeof({tmp}));");
-        else Emit($"{tmp} = {ConstrainedReceiverValue(c, receiver.Expr)};");
+        else Emit($"{tmp} = {ConstrainedReceiverValue(c, receiver)};");
         return $"dn2cpp_box({ti}, &{tmp}, sizeof({ct}))";
     }
 

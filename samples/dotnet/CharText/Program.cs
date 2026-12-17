@@ -34,6 +34,7 @@ namespace CharText
             if (args.Length > 0 && args[0] == "before-comparison-hashes")
                 return;
             StringHashComparisonSubset.Run();
+            CharSubset.Program.RunValueMethods();
         }
     }
 }
