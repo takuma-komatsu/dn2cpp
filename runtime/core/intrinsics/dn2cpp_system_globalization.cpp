@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include <atomic>
 #include <mutex>   // std::call_once for thread-safe culture-table init
 
 // ===== Culture / NumberFormatInfo ============================================
@@ -1851,25 +1852,29 @@ int32_t dn2cpp_culture_is_neutral(const Dn2CppNumberFormatInfo* c)
 // formats anything never asks. `std::call_once` because two threads may reach
 // the first read together.
 static DN2CPP_GC_STATIC_ROOT const Dn2CppNumberFormatInfo* g_currentCulture = nullptr;
-static DN2CPP_GC_STATIC_ROOT const Dn2CppNumberFormatInfo* g_hostCulture = nullptr;
+// This is a conservative GC root, including in the explicitly registered Wasm section.
+static DN2CPP_GC_STATIC_ROOT std::atomic<const Dn2CppNumberFormatInfo*> g_hostCulture{nullptr};
+static_assert(decltype(g_hostCulture)::is_always_lock_free
+    && sizeof(g_hostCulture) == sizeof(const Dn2CppNumberFormatInfo*),
+    "host culture root must be a lock-free, pointer-sized slot");
 static std::once_flag& g_hostCultureOnce = dn2cpp_never_destroyed<std::once_flag>();
 
 static const Dn2CppNumberFormatInfo* dn2cpp_culture_host_default()
 {
-    // Fast path: every provider-less numeric format lands here. Once
-    // g_hostCulture is non-null it is never written again, so a plain read is
-    // enough and std::call_once's guard stays off the hot path.
-    if (const Dn2CppNumberFormatInfo* c = g_hostCulture)
+    // Acquire the initialized fields without entering call_once on the hot path.
+    if (const Dn2CppNumberFormatInfo* c = g_hostCulture.load(std::memory_order_acquire))
         return c;
     std::call_once(g_hostCultureOnce, [] {
         char name[128];
         int32_t n = dn2cpp_pal_default_locale_name(name, sizeof(name));
         Dn2CppString* requested = n > 0 ? dn2cpp_string_from_utf8(name, n) : nullptr;
         Dn2CppString* canonical = requested != nullptr ? dn2cpp_culture_normalize_name(requested) : nullptr;
-        g_hostCulture = canonical != nullptr && canonical->length > 0
+        const auto* culture = canonical != nullptr && canonical->length > 0
             ? dn2cpp_culture_by_name(requested) : dn2cpp_nfi_invariant();
+        g_hostCulture.store(culture, std::memory_order_release);
     });
-    return g_hostCulture;
+    // Returning from call_once already synchronizes with initialization.
+    return g_hostCulture.load(std::memory_order_relaxed);
 }
 
 const Dn2CppNumberFormatInfo* dn2cpp_culture_current()
