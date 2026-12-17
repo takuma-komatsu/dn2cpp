@@ -67,5 +67,40 @@ static class Program
         if (args.Length > 0 && args[0] == "before-type-layout")
             return;
         TypeLayoutSubset.Program.Run();
+        UnicodeTypeNames();
+    }
+
+    private static void UnicodeTypeNames()
+    {
+        Console.WriteLine("== Unicode type names ==");
+        CheckName("latin", typeof(Caf\u00e9));
+        CheckName("cjk", typeof(\u6771\u4eac));
+        CheckName("nested array", typeof(Caf\u00e9.\u6771\u4eac[]));
+
+        Type latin = typeof(Caf\u00e9);
+        Console.WriteLine("qualified: " + (Type.GetType(latin.AssemblyQualifiedName!) == latin));
+        const string folded = "ordinaryreflectiontypeleaves.CAF\u00e9";
+        Console.WriteLine("ASCII fold: " + (Type.GetType(folded, false, true) == latin)
+            + "/" + (latin.Assembly.GetType(folded, false, true) == latin));
+
+        // Its byte length exceeds the inline buffer even though its UTF-16 length does not.
+        string missing = new string('\u6771', 100);
+        Console.WriteLine("long miss: " + (Type.GetType(missing) is null)
+            + "/" + (latin.Assembly.GetType(missing) is null));
+        Console.WriteLine("Unicode type names end");
+    }
+
+    private static void CheckName(string label, Type expected)
+    {
+        string name = expected.FullName!;
+        Console.WriteLine(label + ": " + (Type.GetType(name) == expected)
+            + "/" + (expected.Assembly.GetType(name) == expected));
     }
 }
+
+sealed class Caf\u00e9
+{
+    public sealed class \u6771\u4eac { }
+}
+
+sealed class \u6771\u4eac { }
