@@ -1830,12 +1830,9 @@ int32_t dn2cpp_culture_is_neutral(const Dn2CppNumberFormatInfo* c)
     return (c == nullptr || c->isNeutralCulture == 0) ? 0 : 1;
 }
 
-// CultureInfo.CurrentCulture — a single process-global slot defaulting to the
-// culture the host says the user is in, as real .NET does; only an explicit
-// assignment changes it. Process-wide rather than per-thread: dn2cpp does not
-// flow ExecutionContext, so .NET's per-thread/async-local culture semantics are
-// out of model. The static slot is a GC root, so a heap-allocated culture from
-// the unknown-name path stays alive while current.
+// Explicit CurrentCulture and CurrentUICulture overrides are process-wide:
+// dn2cpp does not flow ExecutionContext. Each takes precedence over its
+// nullable DefaultThreadCurrent* slot, then the lazily resolved host culture.
 //
 // The host is asked for a NAME only, and the answer runs through the same
 // dn2cpp_culture_by_name as `new CultureInfo(x)`, so a modeled locale gets its
@@ -1851,12 +1848,19 @@ int32_t dn2cpp_culture_is_neutral(const Dn2CppNumberFormatInfo* c)
 // allocates, which must not happen before the GC is up, and a program that never
 // formats anything never asks. `std::call_once` because two threads may reach
 // the first read together.
-static DN2CPP_GC_STATIC_ROOT const Dn2CppNumberFormatInfo* g_currentCulture = nullptr;
-// This is a conservative GC root, including in the explicitly registered Wasm section.
-static DN2CPP_GC_STATIC_ROOT std::atomic<const Dn2CppNumberFormatInfo*> g_hostCulture{nullptr};
-static_assert(decltype(g_hostCulture)::is_always_lock_free
-    && sizeof(g_hostCulture) == sizeof(const Dn2CppNumberFormatInfo*),
-    "host culture root must be a lock-free, pointer-sized slot");
+using Dn2CppCultureSlot = std::atomic<const Dn2CppNumberFormatInfo*>;
+static_assert(Dn2CppCultureSlot::is_always_lock_free
+    && sizeof(Dn2CppCultureSlot) == sizeof(const Dn2CppNumberFormatInfo*)
+    && alignof(Dn2CppCultureSlot) == alignof(const Dn2CppNumberFormatInfo*),
+    "culture roots must be lock-free, pointer-sized slots");
+
+// The GC rescans these static roots (including the Wasm root section), so a
+// release store publishes a fully initialized culture without a heap barrier.
+static DN2CPP_GC_STATIC_ROOT Dn2CppCultureSlot g_currentCulture{nullptr};
+static DN2CPP_GC_STATIC_ROOT Dn2CppCultureSlot g_currentUICulture{nullptr};
+static DN2CPP_GC_STATIC_ROOT Dn2CppCultureSlot g_defaultThreadCulture{nullptr};
+static DN2CPP_GC_STATIC_ROOT Dn2CppCultureSlot g_defaultThreadUICulture{nullptr};
+static DN2CPP_GC_STATIC_ROOT Dn2CppCultureSlot g_hostCulture{nullptr};
 static std::once_flag& g_hostCultureOnce = dn2cpp_never_destroyed<std::once_flag>();
 
 static const Dn2CppNumberFormatInfo* dn2cpp_culture_host_default()
@@ -1877,15 +1881,34 @@ static const Dn2CppNumberFormatInfo* dn2cpp_culture_host_default()
     return g_hostCulture.load(std::memory_order_relaxed);
 }
 
+static const Dn2CppNumberFormatInfo* dn2cpp_culture_effective(
+    const Dn2CppCultureSlot& current, const Dn2CppCultureSlot& threadDefault)
+{
+    if (const auto* c = current.load(std::memory_order_acquire))
+        return c;
+    if (const auto* c = threadDefault.load(std::memory_order_acquire))
+        return c;
+    return dn2cpp_culture_host_default();
+}
+
 const Dn2CppNumberFormatInfo* dn2cpp_culture_current()
 {
-    const Dn2CppNumberFormatInfo* c = g_currentCulture;
-    return c != nullptr ? c : dn2cpp_culture_host_default();
+    return dn2cpp_culture_effective(g_currentCulture, g_defaultThreadCulture);
 }
 
 void dn2cpp_culture_set_current(const Dn2CppNumberFormatInfo* c)
 {
-    g_currentCulture = c != nullptr ? c : dn2cpp_nfi_invariant();
+    g_currentCulture.store(c != nullptr ? c : dn2cpp_nfi_invariant(), std::memory_order_release);
+}
+
+const Dn2CppNumberFormatInfo* dn2cpp_culture_default_thread()
+{
+    return g_defaultThreadCulture.load(std::memory_order_acquire);
+}
+
+void dn2cpp_culture_set_default_thread(const Dn2CppNumberFormatInfo* c)
+{
+    g_defaultThreadCulture.store(c, std::memory_order_release);
 }
 
 // CultureInfo.CurrentUICulture — a SECOND slot over the same host default.
@@ -1905,17 +1928,24 @@ void dn2cpp_culture_set_current(const Dn2CppNumberFormatInfo* c)
 // DisplayName (ICU's localized zone names; dn2cpp const-folds the English ones)
 // — a permanent carve-out, since it needs a (cultures × UI languages) display-
 // name table for a question a program can usually ask of the culture's NAME.
-static DN2CPP_GC_STATIC_ROOT const Dn2CppNumberFormatInfo* g_currentUICulture = nullptr;
-
 const Dn2CppNumberFormatInfo* dn2cpp_culture_current_ui()
 {
-    const Dn2CppNumberFormatInfo* c = g_currentUICulture;
-    return c != nullptr ? c : dn2cpp_culture_host_default();
+    return dn2cpp_culture_effective(g_currentUICulture, g_defaultThreadUICulture);
 }
 
 void dn2cpp_culture_set_current_ui(const Dn2CppNumberFormatInfo* c)
 {
-    g_currentUICulture = c != nullptr ? c : dn2cpp_nfi_invariant();
+    g_currentUICulture.store(c != nullptr ? c : dn2cpp_nfi_invariant(), std::memory_order_release);
+}
+
+const Dn2CppNumberFormatInfo* dn2cpp_culture_default_thread_ui()
+{
+    return g_defaultThreadUICulture.load(std::memory_order_acquire);
+}
+
+void dn2cpp_culture_set_default_thread_ui(const Dn2CppNumberFormatInfo* c)
+{
+    g_defaultThreadUICulture.store(c, std::memory_order_release);
 }
 
 // CultureInfo.InstalledUICulture — the OS's own language, which no setter moves.

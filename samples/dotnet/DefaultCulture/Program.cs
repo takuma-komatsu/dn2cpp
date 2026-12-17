@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Threading;
 
 namespace DefaultCulture
 {
@@ -18,6 +19,11 @@ namespace DefaultCulture
     {
         private static void Main(string[] args)
         {
+            if (args.Length > 0 && args[0] == "culture-thread-defaults")
+            {
+                RunThreadDefaults();
+                return;
+            }
             if (args.Length > 0 && args[0] == "culture-user-numbers")
             {
                 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
@@ -92,6 +98,55 @@ namespace DefaultCulture
                 return;
             if (OperatingSystem.IsWindows())
                 WriteUserNumbers(c.Name, c.LCID, "name-true");
+        }
+
+        private static void RunThreadDefaults()
+        {
+            var host = CultureInfo.CurrentCulture.Name;
+            var hostUI = CultureInfo.CurrentUICulture.Name;
+            var installed = CultureInfo.InstalledUICulture.Name;
+            var format = new CultureInfo("fr-FR", false);
+            var ui = new CultureInfo("ja-JP", false);
+            Console.WriteLine("defaults unset=" + (CultureInfo.DefaultThreadCurrentCulture is null)
+                + "/" + (CultureInfo.DefaultThreadCurrentUICulture is null));
+
+            CultureInfo.DefaultThreadCurrentCulture = format;
+            Console.WriteLine("format default=" + ReferenceEquals(CultureInfo.DefaultThreadCurrentCulture, format)
+                + "/" + ReferenceEquals(CultureInfo.CurrentCulture, format)
+                + "/" + (CultureInfo.DefaultThreadCurrentUICulture is null)
+                + "/" + (CultureInfo.CurrentUICulture.Name == hostUI)
+                + "/" + (1234.5.ToString("F1") == 1234.5.ToString("F1", format)));
+
+            CultureInfo.DefaultThreadCurrentUICulture = ui;
+            Console.WriteLine("UI default=" + ReferenceEquals(CultureInfo.DefaultThreadCurrentUICulture, ui)
+                + "/" + ReferenceEquals(CultureInfo.CurrentUICulture, ui)
+                + "/" + ReferenceEquals(CultureInfo.CurrentCulture, format)
+                + "/" + (CultureInfo.InstalledUICulture.Name == installed));
+            var worker = new Thread(PrintWorkerDefaults);
+            worker.Start();
+            worker.Join();
+
+            CultureInfo.DefaultThreadCurrentCulture = null;
+            CultureInfo.DefaultThreadCurrentUICulture = null;
+            Console.WriteLine("defaults cleared=" + (CultureInfo.DefaultThreadCurrentCulture is null)
+                + "/" + (CultureInfo.DefaultThreadCurrentUICulture is null)
+                + "/" + (CultureInfo.CurrentCulture.Name == host)
+                + "/" + (CultureInfo.CurrentUICulture.Name == hostUI));
+
+            CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+            CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
+            CultureInfo.DefaultThreadCurrentCulture = format;
+            CultureInfo.DefaultThreadCurrentUICulture = ui;
+            Console.WriteLine("explicit stays=" + ReferenceEquals(CultureInfo.CurrentCulture, CultureInfo.InvariantCulture)
+                + "/" + ReferenceEquals(CultureInfo.CurrentUICulture, CultureInfo.InvariantCulture)
+                + "/" + ReferenceEquals(CultureInfo.DefaultThreadCurrentCulture, format)
+                + "/" + ReferenceEquals(CultureInfo.DefaultThreadCurrentUICulture, ui));
+        }
+
+        private static void PrintWorkerDefaults()
+        {
+            Console.WriteLine("worker default cultures=" + CultureInfo.CurrentCulture.Name
+                + "/" + CultureInfo.CurrentUICulture.Name);
         }
 
         private static void WriteUserNumbers(string name, int lcid, string first)

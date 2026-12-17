@@ -8874,20 +8874,18 @@ const Dn2CppNumberFormatInfo* dn2cpp_nfi_invariant_info();
 const Dn2CppNumberFormatInfo* dn2cpp_culture_by_name(Dn2CppString* name, bool cached = false, bool useUserOverride = true);
 const Dn2CppNumberFormatInfo* dn2cpp_culture_create_specific(Dn2CppString* name);
 Dn2CppNumberFormatInfo* dn2cpp_nfi_new();
-// The process-wide CultureInfo.CurrentCulture: defaults to the culture the HOST
-// says the user is in (resolved through dn2cpp_pal_default_locale_name)
-// until user code assigns it. The getter never returns null; the setter
-// normalizes null back to invariant. CultureInfo.Name / ToString read the
-// culture's name through dn2cpp_culture_name ("" when unset).
+// CurrentCulture and CurrentUICulture each resolve explicit process-wide
+// override, nullable thread default, then the host locale. Their setters
+// normalize null to invariant; the thread-default setters clear on null.
 const Dn2CppNumberFormatInfo* dn2cpp_culture_current();
 void dn2cpp_culture_set_current(const Dn2CppNumberFormatInfo* c);
-// CultureInfo.CurrentUICulture — a SECOND process-wide slot over the same host
-// default, deliberately not an alias of the CurrentCulture slot: .NET lets the two
-// differ, and a program that pins one must not thereby move the other.
-// CultureInfo.InstalledUICulture is the host default itself, unaffected by either
-// setter, as .NET's OS-installed-language answer is.
 const Dn2CppNumberFormatInfo* dn2cpp_culture_current_ui();
 void dn2cpp_culture_set_current_ui(const Dn2CppNumberFormatInfo* c);
+const Dn2CppNumberFormatInfo* dn2cpp_culture_default_thread();
+void dn2cpp_culture_set_default_thread(const Dn2CppNumberFormatInfo* c);
+const Dn2CppNumberFormatInfo* dn2cpp_culture_default_thread_ui();
+void dn2cpp_culture_set_default_thread_ui(const Dn2CppNumberFormatInfo* c);
+// InstalledUICulture always reports the host locale, not a managed override.
 const Dn2CppNumberFormatInfo* dn2cpp_culture_installed_ui();
 Dn2CppString* dn2cpp_culture_name(const Dn2CppNumberFormatInfo* c);
 Dn2CppString* dn2cpp_culture_sort_name(const Dn2CppNumberFormatInfo* c);
