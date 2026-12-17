@@ -496,8 +496,10 @@ else()
             # force-off of incremental mode. _GNU_SOURCE — emscripten's unistd.h
             # hides the sbrk() declaration behind it, and os_dep.c's EMSCRIPTEN arm
             # calls sbrk() unconditionally, so without it the gc lib fails to build.
-            target_compile_definitions(dn2cpp_gc PRIVATE
-                GC_BUILTIN_ATOMIC NO_EXECUTE_PERMISSION GC_DISABLE_INCREMENTAL _GNU_SOURCE)
+            # Propagate the collector's exact incremental setting to the store helpers.
+            target_compile_definitions(dn2cpp_gc
+                PUBLIC GC_DISABLE_INCREMENTAL
+                PRIVATE GC_BUILTIN_ATOMIC NO_EXECUTE_PERMISSION _GNU_SOURCE)
         else()
             target_compile_definitions(dn2cpp_gc PRIVATE GC_THREADS GC_BUILTIN_ATOMIC NO_EXECUTE_PERMISSION)
         endif()
