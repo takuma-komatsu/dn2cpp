@@ -313,6 +313,35 @@ namespace ExceptionMessageSubset
             if (args.Length > 0 && args[0] == "before-aggregate-details")
                 return;
             ExceptionVirtualMembers.RunAggregateDetails();
+            if (args.Length > 0 && args[0] == "before-terminal-catch")
+                return;
+            RunTerminalCatch();
+        }
+
+        private static void RethrowFromTerminalCatch(InvalidOperationException error)
+        {
+            try
+            {
+                throw error;
+            }
+            catch (InvalidOperationException)
+            {
+                Console.WriteLine("terminal catch entered");
+                throw;
+            }
+        }
+
+        private static void RunTerminalCatch()
+        {
+            var error = new InvalidOperationException();
+            try
+            {
+                RethrowFromTerminalCatch(error);
+            }
+            catch (InvalidOperationException rethrown)
+            {
+                Console.WriteLine("terminal catch preserved exception=" + ReferenceEquals(error, rethrown));
+            }
         }
     }
 }

@@ -928,9 +928,7 @@ internal sealed partial class MethodCompiler : IEvalStack
             if (_staticDelegatePointerTail?.Contains(insn.Offset) == true)
                 continue;
             // 1. Close catch blocks ending here (innermost first).
-            if (_catchGroupEndsAt.TryGetValue(insn.Offset, out var closingGroups))
-                foreach (var g in closingGroups)
-                    _body.AppendLine("    }");
+            EmitCatchGroupClosuresAt(insn.Offset);
 
             // 2. Finally transition: close try, capture exception, fall into body.
             if (_finallyHandlerStarts.TryGetValue(insn.Offset, out var finRegion))
@@ -1066,9 +1064,19 @@ internal sealed partial class MethodCompiler : IEvalStack
             insnBodyEnd = _body.Length;
         }
 
+        // A handler can end at the IL length, with no instruction at that boundary.
+        EmitCatchGroupClosuresAt(bodyBlock.GetILReader().Length);
+
         if (_async is not null)
             EndRuntimeAsyncBody();
         return FinishBody();
+    }
+
+    private void EmitCatchGroupClosuresAt(int offset)
+    {
+        if (_catchGroupEndsAt.TryGetValue(offset, out var closingGroups))
+            foreach (var group in closingGroups)
+                _body.AppendLine("    }");
     }
 
     private string FinishBody()
