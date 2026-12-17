@@ -2046,53 +2046,8 @@ internal sealed partial class MethodCompiler
         if (TryEmitStreamSyncOverAsyncFunnel(callee))
             return;
 
-        // A bounded method's body is cut at reachability and neutralized at the
-        // call site: drop the args and yield the default result. The result (null /
-        // zero / nothing-for-void) is semantically correct for our model — e.g. the
-        // string-comparer factories' null means "use the default comparer", and
-        // JsonSerializerOptions.TrackOptionsInstance's registration into an unread
-        // ConditionalWeakTable is unobservable.
-        if (_c.IsBoundedMethod(callee.DeclaringClass.FullName, callee.Name))
-        {
-            // If the callee is a bodyless [DllImport], the bound is not neutralizing a
-            // modelled BCL path — it is standing in for a native module this build does
-            // not provide, with a zero the caller cannot tell from a real answer. Nothing
-            // downstream names it (reachability's Rva == 0 early-out precedes its bounded
-            // arm, so no gap row; the cut keeps it out of pinvoke-libs.txt, so no link
-            // error), so record it here for the driver's report — see
-            // Compilation.NoteBoundedImport for why this is the only site that knows.
-            _c.NoteBoundedImport(callee);
-            // The receiver/args/result are cast to these classes' C++ types at the
-            // call site, so their layouts must at least be declared opaquely.
-            if (!callee.DeclaringClass.IsValueType)
-                _c.NoteReferencedType(callee.DeclaringClass);
-            NoteReferenceClass(callee.Signature.ReturnType);
-            NoteLocalValueLayout(callee.Signature.ReturnType);
-            PopArgs(callee, hasThis: !callee.IsStatic);
-            // The loudness half, mouth 1 of 2 (the other is the ldftn stub in
-            // MethodCompiler.cs). A bounded import whose row says Loud does not answer at
-            // all: the zero it would push is indistinguishable from a real result, so the
-            // site throws a catchable PlatformNotSupportedException naming the module. The
-            // value pushed after the [[noreturn]] throw is unreachable and only keeps the
-            // eval stack typed — the same shape as the dynamic-codegen arm below.
-            //
-            // NOT gated on Phase: the recording above is, this is not. See
-            // Compilation.TryBoundedImport — the planning pass has to emit the same text the
-            // real pass will, or a shared-body verdict is decided about a program that never
-            // ships.
-            if (_c.TryBoundedImport(callee, out var bimp) && bimp.Verdict == BoundedVerdict.Loud)
-            {
-                Emit("dn2cpp_throw_platform_not_supported(\""
-                    + Compilation.BoundedImportThrowMessage(bimp) + "\");");
-            }
-            if (!callee.Signature.ReturnType.IsVoid)
-            {
-                string ct = CppTypes.Of(callee.Signature.ReturnType);
-                string zero = CppTypes.ZeroInitExpr(ct);
-                Push(CppTypes.KindOf(callee.Signature.ReturnType), ct, zero);
-            }
+        if (TryEmitBoundedCall(callee))
             return;
-        }
 
         // The dynamic-code-generation surface: the body is cut at reachability
         // (see the Reach twin) and the call site throws a catchable
@@ -2366,6 +2321,8 @@ internal sealed partial class MethodCompiler
                 else
                 {
                     EnsureTriggeredCctorBefore(simpl.DeclaringClass);
+                    if (TryEmitBoundedCall(simpl, callee))
+                        return;
                     var sargs = PopArgs(callee, hasThis: false);
                     EmitCallResult(simpl, DirectCall(simpl, sargs));
                     EmitByRefSlotFixups();
@@ -2758,6 +2715,41 @@ internal sealed partial class MethodCompiler
 
         EmitCallResult(callee, call);
         EmitByRefSlotFixups();
+    }
+
+    /// <summary>A bounded target has no emitted body. Drop the already evaluated
+    /// operands and supply the call site's default result (or the import's loud
+    /// unsupported verdict). A constrained call may name an interface slot and
+    /// bind a different implementation; the default uses the call site's result
+    /// type, while the bound and its verdict apply to the resolved target.</summary>
+    private bool TryEmitBoundedCall(MethodInfo target, MethodInfo? callSite = null,
+        bool operandsAlreadyPopped = false)
+    {
+        if (!_c.IsBoundedMethod(target.DeclaringClass.FullName, target.Name))
+            return false;
+
+        // A cut bodyless import is otherwise invisible to the gap and link reports.
+        _c.NoteBoundedImport(target);
+        var callee = callSite ?? target;
+        var result = callee.Signature.ReturnType;
+        if (!target.DeclaringClass.IsValueType)
+            _c.NoteReferencedType(target.DeclaringClass);
+        NoteReferenceClass(result);
+        NoteLocalValueLayout(result);
+        if (!operandsAlreadyPopped)
+            PopArgs(callee, hasThis: !callee.IsStatic);
+
+        // Emit the same result in both the planning and real passes. After a loud
+        // import's noreturn throw, the default is only for typing the eval stack.
+        if (_c.TryBoundedImport(target, out var bimp) && bimp.Verdict == BoundedVerdict.Loud)
+            Emit("dn2cpp_throw_platform_not_supported(\""
+                + Compilation.BoundedImportThrowMessage(bimp) + "\");");
+        if (!result.IsVoid)
+        {
+            string ct = CppTypes.Of(result);
+            Push(CppTypes.KindOf(result), ct, CppTypes.ZeroInitExpr(ct));
+        }
+        return true;
     }
 
     /// <summary>Maps the few body-less (InternalCall) BCL methods to their
@@ -3727,6 +3719,8 @@ internal sealed partial class MethodCompiler
             // folded literal below must not skip.
             if (impl.DeclaringClass == c.Class)
                 EnsureTriggeredCctorBefore(c.Class);
+            if (TryEmitBoundedCall(impl, callee, operandsAlreadyPopped: true))
+                return;
             // A trivially-constant impl (`ldc; ret`) folds to its literal; the
             // receiver/args were popped above (discarding them is side-effect-free).
             if (TryFoldTrivialConstBody(impl, out string constLit))

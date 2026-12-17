@@ -174,6 +174,22 @@ check_loaded_type_identity() {
     echo "OK (required type identities reject missing references and retain loaded types)"
 }
 
+signature_fixture_cuts=(
+    --cut GenericSignatureRecursionBad.Tracker::Tracked
+    --cut GenericSignatureRecursionBad.CutConstant::Run
+    --cut GenericSignatureRecursionBad.CutField::Run
+)
+
+assert_signature_fixture_cut_bodies_absent() {
+    local out="$1" symbol
+    for symbol in Tracker::Tracked Tracker::Helper CutConstant::Run CutField::Run; do
+        if grep -Fqx "// GenericSignatureRecursionBad.$symbol" "$out"/generated*.cpp; then
+            echo "FAIL: --cut retained $symbol in the generated C++" >&2
+            return 1
+        fi
+    done
+}
+
 transpiler_limits_representative_gate() (
     local root corelib sig_app rec_app big_app rc sym
     mkdir -p artifacts
@@ -225,23 +241,18 @@ transpiler_limits_representative_gate() (
             echo 'FAIL: an unused signature rooted Deeper executable code' >&2
             return 1
         fi
-        gate_assert_text "$out/native.stdout" $'1\ntracker-helper\ntracked'
+        gate_assert_text "$out/native.stdout" $'1\ntracker-helper\ntracked\n42\n17'
     }
     corelib_diff_gate GenericSignatureRecursionBad
     sig_app="$_CG_APP"
     unset -f gate_extra_asserts
 
     echo '== Cut removes its subtree and returns the default at the call site =='
-    invoke_cli "$sig_app" -r "$corelib" --cut 'GenericSignatureRecursionBad.Tracker::Tracked' -o "$root/cut"
-    for sym in Tracked Helper; do
-        if grep -q "^// GenericSignatureRecursionBad.Tracker::${sym}$" "$root/cut"/generated*; then
-            echo "FAIL: --cut retained Tracker.$sym" >&2
-            return 1
-        fi
-    done
+    invoke_cli "$sig_app" -r "$corelib" "${signature_fixture_cuts[@]}" -o "$root/cut"
+    assert_signature_fixture_cut_bodies_absent "$root/cut" || return 1
     compile_console "$root/cut" GenericSignatureRecursionBad
     gate_capture_ok "$root/cut/native" run_bounded "./$root/cut/GenericSignatureRecursionBad$EXE_EXT"
-    gate_assert_text "$root/cut/native.stdout" $'1\ncut'
+    gate_assert_text "$root/cut/native.stdout" $'1\ncut\n0\n0'
 
     echo '== Reflection depth aggregate retains its second field context; live CLR parity =='
     build_gate_proj gates/fixtures/transpiler-limits/ReflectionDepthSummary/ReflectionDepthSummary.csproj
@@ -1088,23 +1099,19 @@ echo "== 6/9 --cut: a named method's subtree falls out; call sites yield the def
 # The generic carve-out lever (the TaskTracker-shaped cut, without baking library names
 # into dn2cpp — same semantics as the backend bounded sets, per run). The step-3 program
 # transpiles again with Tracker.Tracked cut: its body AND the Helper subtree only it
-# reaches must be gone from the C++, the neutralized call site yields the default (null,
-# printed "cut"), and the rest of the program is untouched. A spec resolving to nothing is
+# reaches must be gone from the C++, and the neutralized call site prints the default
+# (null, printed "cut"). The constrained calls must also default (zero), whether the
+# struct's implementation returns a literal or reads its receiver. A spec resolving to nothing is
 # a hard error — asserted for a missing method, a missing type, and a malformed spec (a
 # typo silently becoming a no-op cut is a footgun).
-invoke_cli "$sig_app" -r "$corelib" --cut "GenericSignatureRecursionBad.Tracker::Tracked" -o "$cut_out" >/dev/null
-for sym in Tracked Helper; do
-    if grep -q "^// GenericSignatureRecursionBad.Tracker::${sym}$" "$cut_out"/generated*; then
-        echo "FAIL: --cut left Tracker.$sym in the generated C++" >&2
-        exit 1
-    fi
-done
+invoke_cli "$sig_app" -r "$corelib" "${signature_fixture_cuts[@]}" -o "$cut_out" >/dev/null
+assert_signature_fixture_cut_bodies_absent "$cut_out" || exit 1
 compile_console "$cut_out" GenericSignatureRecursionBad
 # The cut has an intentional literal result, independent of host newlines.
 cut_native="${out:-artifacts/transpiler-limits-observations}/check-cut_native-11.stdout"
 gate_capture "${cut_native%.stdout}" run_bounded "./$cut_out/GenericSignatureRecursionBad" || exit 1
 cut_code=$(cat "${cut_native%.stdout}.status")
-gate_assert_text "$cut_native" "$(printf '1\ncut')"
+gate_assert_text "$cut_native" $'1\ncut\n0\n0'
 gate_output status "$cut_code" 0
 
 # A finite CLR body still has an unbounded generic call graph. Cutting its
