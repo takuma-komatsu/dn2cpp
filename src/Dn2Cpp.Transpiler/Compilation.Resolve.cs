@@ -139,6 +139,8 @@ internal sealed partial class Compilation
                 if (CoreIntrinsics.BrDelegateCallable.Matches(mi)) return mi;
                 if (CoreIntrinsics.IsWaitHandleTimeoutConversion(mi)
                     || CoreIntrinsics.IsDateTimeCultureManagedBody(mi)
+                    || CoreIntrinsics.IsTextInfoTitleCaseBody(mi)
+                    || CoreIntrinsics.IsTextInfoCasing(mi)
                     || CoreIntrinsics.IsReflectionManagedBody(mi)
                     || CoreIntrinsics.IsInvariantCompareInfoGetter(mi)
                     || CoreIntrinsics.IsRuntimeTypeHandleCopy(mi)
@@ -566,6 +568,8 @@ internal sealed partial class Compilation
                     var helper = ResolveMemberRefMethod(module, (MemberReferenceHandle)handle, ctx);
                     if (CoreIntrinsics.IsWaitHandleTimeoutConversion(helper)) return helper;
                 }
+                if (TryResolveTextInfoCasingReference(module, (MemberReferenceHandle)handle, ctx) is { } textCasing)
+                    return textCasing;
                 if (CoreIntrinsics.IsDateTimeCultureMemberName(mrParent, mrName)
                     && (mr.Parent.Kind == HandleKind.TypeDefinition
                         || mr.Parent.Kind == HandleKind.TypeReference
@@ -2477,6 +2481,7 @@ internal sealed partial class Compilation
             var helper = ResolveMemberRefMethod(module, handle, callerCtx);
             if (CoreIntrinsics.IsWaitHandleTimeoutConversion(helper)) return helper;
         }
+        if (TryResolveTextInfoCasingReference(module, handle, callerCtx) is { } textCasing) return textCasing;
         if (CoreIntrinsics.IsDateTimeCultureMemberName(full, reader.GetString(mr.Name))
             && (mr.Parent.Kind == HandleKind.TypeDefinition
                 || ResolveTypeRef(module, (TypeReferenceHandle)mr.Parent)?.Class is not null))

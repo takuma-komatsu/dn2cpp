@@ -253,6 +253,7 @@ internal sealed partial class MethodCompiler
         static (mc, dt, n, sig) => mc.TryEmitEnumArrayIntrinsic(dt, n, sig),
         static (mc, dt, n, sig) => mc.TryEmitThreadingIntrinsic(dt, n, sig),
         static (mc, dt, n, sig) => mc.TryEmitConcurrentIntrinsic(dt, n, sig),
+        static (mc, dt, n, sig) => dt == TextInfoCasingContract.Owner && mc.TryEmitTextInfoIntrinsic(n, sig),
         static (mc, dt, n, sig) => mc.TryEmitNumbersIntrinsic(dt, n, sig),
         static (mc, dt, n, sig) => mc.TryEmitCharIntrinsic(dt, n, sig),
         static (mc, dt, n, sig) => mc.TryEmitStringsIntrinsic(dt, n, sig),

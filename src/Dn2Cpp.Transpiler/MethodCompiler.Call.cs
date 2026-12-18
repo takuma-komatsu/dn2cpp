@@ -634,6 +634,8 @@ internal sealed partial class MethodCompiler
                 }
                 if (CoreIntrinsics.IsWaitHandleTimeoutConversion(callee)
                     || CoreIntrinsics.IsDateTimeCultureManagedBody(callee)
+                    || CoreIntrinsics.IsTextInfoTitleCaseBody(callee)
+                    || CoreIntrinsics.IsTextInfoCasing(callee)
                     || CoreIntrinsics.IsReflectionManagedBody(callee)
                     || (CoreIntrinsics.IsRuntimeTypeHandleCopy(callee) || CoreIntrinsics.IsRuntimeTypeIntroducedMethodsFactory(callee))
                     || CoreIntrinsics.IsAmbiguousMatchExceptionFactory(callee)
@@ -1077,6 +1079,11 @@ internal sealed partial class MethodCompiler
                 if (_c.TryResolveDelegateCallableReference(_module, (MemberReferenceHandle)handle, _method.Context) is { } delegateBody)
                 {
                     EmitManagedCall(delegateBody, isCallvirt);
+                    return;
+                }
+                if (_c.TryResolveTextInfoCasingReference(_module, (MemberReferenceHandle)handle, _method.Context) is { } textCasing)
+                {
+                    EmitManagedCall(textCasing, isCallvirt);
                     return;
                 }
                 if (_c.TryResolveNullableTypeQuery(_module, (MemberReferenceHandle)handle, _method.Context) is { } query)
@@ -5338,8 +5345,7 @@ internal sealed partial class MethodCompiler
         return true;
     }
 
-    /// <summary>Wraps the NFI-typed arguments (CultureInfo/NumberFormatInfo/
-    /// TextInfo — the headerless intrinsic pointer) of a virtual/interface
+    /// <summary>Wraps headerless CultureInfo and NumberFormatInfo arguments of a virtual/interface
     /// dispatch whose bound implementation reads the position ERASED
     /// (Dn2CppObject*): the vtable/interface slots of a grouped instantiation
     /// hold the shared canonical body, which treats such an argument as a real
@@ -5375,7 +5381,7 @@ internal sealed partial class MethodCompiler
         for (int i = 0; i < real.Length && i < er.Length; i++)
             if (IsNfiCppType(CppTypes.Of(real[i])) && CppTypes.Of(er[i]) == "Dn2CppObject*")
                 // The trailing cast re-spells the wrapper at the concrete headerless
-                // parameter type (the NFI trio): the
+                // parameter type (the NFI types): the
                 // dispatch expression's function-pointer cast (FnPtrType) is built
                 // from the CONCRETE signature, while the bound body reads the slot
                 // as Dn2CppObject* — pointer-identical, so only the C++ spelling
@@ -5392,7 +5398,7 @@ internal sealed partial class MethodCompiler
             return;
         }
         string retC = CppTypes.Of(callee.Signature.ReturnType);
-        // An NFI return (CultureInfo/NumberFormatInfo/TextInfo —
+        // An NFI return (CultureInfo/NumberFormatInfo —
         // the headerless intrinsic pointer): an implementation bound through a
         // shared canonical body or an erased vtable/interface dispatch hands
         // back the interned WRAPPER (erased slots hold the managed-object

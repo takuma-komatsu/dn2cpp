@@ -457,7 +457,7 @@ internal sealed partial class MethodCompiler : IEvalStack
             {
                 string s = CppTypes.Of(shared[i]);
                 if (s.EndsWith("*", StringComparison.Ordinal) && s != CppTypes.Of(real[i]))
-                    // A headerless argument (the NFI trio) does
+                    // A headerless argument (the NFI types) does
                     // not pun into the erased Dn2CppObject* parameter: the canonical
                     // body treats it as a real managed object (equality, ToString,
                     // stores into erased slots), so it gets the interned wrapper —
@@ -821,6 +821,11 @@ internal sealed partial class MethodCompiler : IEvalStack
             ? number.NarrowResults(_method, insns) : null;
         BuildExceptionRegions(bodyBlock);
         BuildArgsAndLocals(bodyBlock);
+        if (CoreIntrinsics.IsTextInfoTitleCaseEntry(_method))
+        {
+            Emit("dn2cpp_null_check(a0);");
+            Emit("if (a1 != nullptr) dn2cpp_textinfo_require_invariant(a0);");
+        }
         if (_method.IsRuntimeAsync)
             BeginRuntimeAsyncBody(insns);
         // Calls assign to CLI argument storage even when the native ABI promotes enums.
@@ -1435,6 +1440,8 @@ internal sealed partial class MethodCompiler : IEvalStack
             return CompileInvariantCompareInfoInitializer();
         if (CoreIntrinsics.BrStringRawByteReference.Matches(_method))
             return CompileStringRawByteReferenceBody();
+        if (CoreIntrinsics.IsTextInfoCasing(_method))
+            return CompileTextInfoCasing();
         CoreIntrinsics.ValidateDelegateCallableBody(_method);
         CoreIntrinsics.ValidateConcreteVectorElement(_method);
         CoreIntrinsics.ValidateVectorFloatingPointTernary(_method);
@@ -2536,7 +2543,7 @@ internal sealed partial class MethodCompiler : IEvalStack
         if (provider is { } value && (value.KnownNull || IsNfiCppType(value.CppType)
             || value.StaticType is { Kind: TypeKind.Class, Class.FullName:
                 "System.Globalization.CultureInfo" or "System.Globalization.NumberFormatInfo"
-                or "System.Globalization.DateTimeFormatInfo" or "System.Globalization.TextInfo" }))
+                or "System.Globalization.DateTimeFormatInfo" }))
             return "nullptr, 0";
         var declaration = _c.ReachFormatProviderGetFormat();
         return $"{TypeInfoExpr(TypeDesc.MakeClass(declaration.DeclaringClass))}, {declaration.VtableSlot}";
@@ -2555,7 +2562,7 @@ internal sealed partial class MethodCompiler : IEvalStack
             && !cpp.EndsWith("**", StringComparison.Ordinal);
 
     /// <summary>True when a C++ type string is the headerless intrinsic
-    /// representation of CultureInfo/NumberFormatInfo/TextInfo
+    /// representation of CultureInfo/NumberFormatInfo
     /// (see the NFI arms in <see cref="Cast"/>).</summary>
     internal static bool IsNfiCppType(string? t) =>
         t is "const Dn2CppNumberFormatInfo*" or "Dn2CppNumberFormatInfo*";
@@ -2575,7 +2582,6 @@ internal sealed partial class MethodCompiler : IEvalStack
         {
             "System.Globalization.CultureInfo" => "DN2CPP_NFI_KIND_CULTURE",
             "System.Globalization.NumberFormatInfo" => "DN2CPP_NFI_KIND_NFI",
-            "System.Globalization.TextInfo" => "DN2CPP_NFI_KIND_TEXTINFO",
             _ => "DN2CPP_NFI_KIND_PROVIDER",
         };
     }
@@ -3907,7 +3913,7 @@ internal sealed partial class MethodCompiler : IEvalStack
             {
                 var target = ResolveCastTarget(insn.Token);
                 var obj = Pop();
-                // An NFI-mapped target (CultureInfo/NumberFormatInfo/TextInfo —
+                // An NFI-mapped target (CultureInfo/NumberFormatInfo —
                 // the headerless `const Dn2CppNumberFormatInfo*`
                 // lowering): an object-typed source may hold the interned wrapper an
                 // escape minted, so the cast must verify AND unwrap

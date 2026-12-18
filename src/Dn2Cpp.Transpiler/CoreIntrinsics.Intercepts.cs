@@ -729,6 +729,8 @@ internal enum CallableEffect
     InvariantCompareInfoFactory,
     /// <summary>The exception holder Task.AddException's lowering fills.</summary>
     TaskExceptionHolder,
+    /// <summary>The full-scalar case conversion called by a TextInfo string wrapper.</summary>
+    TextInfoCasing,
 }
 
 /// <summary>Which member tables list a retained member of an owner whose metadata holds only
@@ -3816,6 +3818,10 @@ internal static partial class CoreIntrinsics
         new(CallableBody.TokenFreeGenericWrapper, wrapperTag: "checked UInt128 integer widening",
             extra: IsUInt128Checked),
         new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsDateTimeFormatInfoBoundary),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, effect: CallableEffect.TextInfoCasing,
+            extra: IsTextInfoCasing),
+        new(CallableBody.LoweringWrapper, CallableBinding.SealedRuntimeType, opaque: OpaqueRow.Listed,
+            extra: IsTextInfoNativeMember),
         new(CallableBody.LoweringWrapper, extra: IsCultureInfoBaseConstructor),
         new(CallableBody.LoweringWrapper, opaque: OpaqueRow.IntrinsicHelper, extra: IsTaskLifecycleNative),
         new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsThreadingPrivate),
@@ -3912,6 +3918,8 @@ internal static partial class CoreIntrinsics
         // Other members of intrinsic-mapped types whose own IL is the body.
         new(CallableBody.RealBody, extra: IsWaitHandleTimeoutConversion),
         new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsDateTimeCultureManagedBody),
+        new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsTextInfoTitleCaseEntry),
+        new(CallableBody.RealBody, extra: IsTextInfoTitleCaseBody),
         new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleCopy),
         new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeIntroducedMethodsFactory),
         new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsAmbiguousMatchExceptionFactory),

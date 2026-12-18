@@ -158,7 +158,7 @@ internal sealed partial class MethodCompiler
     }
 
     /// <summary>A reference equality compare mixing a headerless-typed operand
-    /// (the NFI trio's `const Dn2CppNumberFormatInfo*`) with an object-typed one: the object side holds the
+    /// (the NFI types's `const Dn2CppNumberFormatInfo*`) with an object-typed one: the object side holds the
     /// interned wrapper the escape minted (<see cref="Cast"/>), so a raw pointer
     /// compare would answer false for the very same instance. Wrap the headerless
     /// side — interning makes the wrap stable, so identity is preserved. The
@@ -2039,7 +2039,7 @@ internal sealed partial class MethodCompiler
     /// <summary>The C++ type a <c>ldind.ref</c>/<c>stind.ref</c> slot really holds.
     /// The opcodes are type-ERASED — ECMA-335 spells one "object reference" load and
     /// one store whatever the byref points at — but a headerless intrinsic
-    /// representation (CultureInfo/NumberFormatInfo/TextInfo: the
+    /// representation (CultureInfo/NumberFormatInfo: the
     /// <c>const Dn2CppNumberFormatInfo*</c> lowering) is not an object, so punning the
     /// slot through <c>Dn2CppObject*</c> is exactly the misread the wrap boundary
     /// exists to prevent — <c>o.GetType()</c> on the loaded value reads the struct's
@@ -2090,7 +2090,7 @@ internal sealed partial class MethodCompiler
     }
 
     /// <summary>The canonical <c>f_method</c> spelling of one delegate position: a
-    /// wrappable headerless intrinsic (the NFI trio) erases to <c>Dn2CppObject*</c>, everything else keeps its
+    /// wrappable headerless intrinsic (the NFI types) erases to <c>Dn2CppObject*</c>, everything else keeps its
     /// own type. Both ends of the function pointer apply this to their OWN spelling of
     /// the position — the adapter to the target method's, the invoker to the delegate
     /// type's — and they cannot disagree, because the only way the two spellings

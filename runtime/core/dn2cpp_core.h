@@ -1003,7 +1003,7 @@ struct Dn2CppNumberFormatInfo
     int32_t isReadOnly;
 };
 
-// A CultureInfo / NumberFormatInfo / TextInfo escaped into an `object` context.
+// A CultureInfo / NumberFormatInfo escaped into an `object` context.
 // The intrinsic representation of those managed types is the HEADERLESS
 // `const Dn2CppNumberFormatInfo*` above, so the escape must allocate a real
 // managed object around the pointer — an object-generic consumer (ToString
@@ -1028,7 +1028,6 @@ extern const Dn2CppTypeInfo dn2cpp_textinfo_type;
 // resolves at run time through Dn2CppNumberFormatInfo::isNfi.
 #define DN2CPP_NFI_KIND_CULTURE  0
 #define DN2CPP_NFI_KIND_NFI      1
-#define DN2CPP_NFI_KIND_TEXTINFO 2
 #define DN2CPP_NFI_KIND_PROVIDER 3
 
 // object <- culture escape: interned wrapper allocation (null passes through;
@@ -8893,7 +8892,21 @@ Dn2CppString* dn2cpp_culture_sort_name(const Dn2CppNumberFormatInfo* c);
 void dn2cpp_compare_info_require_native_culture(const Dn2CppNumberFormatInfo* c);
 Dn2CppString* dn2cpp_culture_two_letter_iso_language_name(const Dn2CppNumberFormatInfo* c);
 Dn2CppString* dn2cpp_culture_tostring(const Dn2CppNumberFormatInfo* c);
-Dn2CppString* dn2cpp_textinfo_tostring(const Dn2CppNumberFormatInfo* c);
+// TextInfo is a managed object, not an escaped numeric-format payload.
+struct Dn2CppTextInfo : Dn2CppObject
+{
+    Dn2CppString* name;
+    Dn2CppString* displayName;
+    Dn2CppString* listSeparator;
+    int32_t lcid;
+    bool isReadOnly;
+};
+Dn2CppTextInfo* dn2cpp_culture_text_info(const Dn2CppNumberFormatInfo* culture);
+Dn2CppObject* dn2cpp_textinfo_clone(Dn2CppTextInfo* info);
+Dn2CppTextInfo* dn2cpp_textinfo_read_only(Dn2CppTextInfo* info);
+Dn2CppString* dn2cpp_textinfo_list_separator(Dn2CppTextInfo* info);
+void dn2cpp_textinfo_set_list_separator(Dn2CppTextInfo* info, Dn2CppString* value);
+void dn2cpp_textinfo_require_invariant(Dn2CppTextInfo* info);
 // CultureInfo.LCID (see Dn2CppNumberFormatInfo::lcid for the three answers), and
 // the reverse lookup CultureInfo.GetCultureInfo(int) needs. The reverse lookup
 // returns NULL for an LCID no modeled culture carries — including 4096 itself,

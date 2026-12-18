@@ -74,13 +74,33 @@ const Dn2CppNumberFormatInfo* dn2cpp_nfi_invariant()
     return &inv;
 }
 
-static Dn2CppNumberFormatInfo* dn2cpp_nfi_copy(const Dn2CppNumberFormatInfo* source,
-    int32_t isNfi, int32_t isReadOnly)
+// Only CultureInfo owns a TextInfo cache. Keep the numeric payload's layout
+// intact and copy only that prefix when creating a new culture identity.
+struct Dn2CppCulturePayload : Dn2CppNumberFormatInfo
+{
+    mutable Dn2CppTextInfo* textInfo;
+};
+
+static Dn2CppTextInfo* dn2cpp_copy_culture_text_info(
+    const Dn2CppNumberFormatInfo* source, bool readOnly);
+
+static Dn2CppCulturePayload* dn2cpp_culture_copy(const Dn2CppNumberFormatInfo* source, int32_t isReadOnly)
+{
+    auto* result = static_cast<Dn2CppCulturePayload*>(dn2cpp_alloc(sizeof(Dn2CppCulturePayload)));
+    static_cast<Dn2CppNumberFormatInfo&>(*result) = *source;
+    result->numberFormat = nullptr;
+    result->isNfi = 0;
+    result->isReadOnly = isReadOnly;
+    result->textInfo = nullptr;
+    return result;
+}
+
+static Dn2CppNumberFormatInfo* dn2cpp_nfi_copy(const Dn2CppNumberFormatInfo* source, int32_t isReadOnly)
 {
     auto* result = static_cast<Dn2CppNumberFormatInfo*>(dn2cpp_alloc(sizeof(Dn2CppNumberFormatInfo)));
     *result = *source;
     result->numberFormat = nullptr;
-    result->isNfi = isNfi;
+    result->isNfi = 1;
     result->isReadOnly = isReadOnly;
     return result;
 }
@@ -99,7 +119,7 @@ const Dn2CppNumberFormatInfo* dn2cpp_culture_number_format(const Dn2CppNumberFor
         return culture->numberFormat;
     if (culture->missingNumberFormat != 0)
         dn2cpp_throw_null_reference();
-    const Dn2CppNumberFormatInfo* number = dn2cpp_nfi_copy(culture, 1, culture->isReadOnly);
+    const Dn2CppNumberFormatInfo* number = dn2cpp_nfi_copy(culture, culture->isReadOnly);
     dn2cpp_gc_store_ref(&const_cast<Dn2CppNumberFormatInfo*>(culture)->numberFormat, number);
     return number;
 }
@@ -132,7 +152,7 @@ const Dn2CppNumberFormatInfo* dn2cpp_nfi_read_only(const Dn2CppNumberFormatInfo*
 {
     if (n == nullptr)
         dn2cpp_throw_argument_null_param("nfi");
-    return n->isReadOnly != 0 ? n : dn2cpp_nfi_copy(n, 1, 1);
+    return n->isReadOnly != 0 ? n : dn2cpp_nfi_copy(n, 1);
 }
 
 const Dn2CppNumberFormatInfo* dn2cpp_culture_read_only(const Dn2CppNumberFormatInfo* culture)
@@ -141,12 +161,14 @@ const Dn2CppNumberFormatInfo* dn2cpp_culture_read_only(const Dn2CppNumberFormatI
         dn2cpp_throw_argument_null_param("ci");
     if (culture->isReadOnly != 0)
         return culture;
-    auto* result = dn2cpp_nfi_copy(culture, 0, 1);
+    auto* result = dn2cpp_culture_copy(culture, 1);
     // Neutral ReadOnly preserves an already assigned mutable NFI. A lazy slot
     // stays lazy and is later initialized using the new culture's readonly flag.
     if (culture->numberFormat != nullptr)
         dn2cpp_gc_store_ref(&result->numberFormat, culture->isNeutralCulture != 0
             ? culture->numberFormat : dn2cpp_nfi_read_only(culture->numberFormat));
+    if (auto* text = dn2cpp_copy_culture_text_info(culture, true))
+        dn2cpp_gc_store_ref(&result->textInfo, text);
     return result;
 }
 
@@ -1051,7 +1073,7 @@ static const Dn2CppCultureRow* dn2cpp_culture_find_format_row(Dn2CppString* name
 // the identity; sharing a formatting row must not discard a requested variant.
 struct Dn2CppCultureCacheNode
 {
-    Dn2CppNumberFormatInfo nfi;
+    Dn2CppCulturePayload nfi;
     const Dn2CppCultureRow* row; // null for an unmodeled name
     Dn2CppString* identity;
     const Dn2CppCultureNumericData* numeric;
@@ -1446,7 +1468,8 @@ static const Dn2CppNumberFormatInfo* dn2cpp_culture_intern(const Dn2CppCultureRo
     // a scanned static slot rather than resting on the conservative stack scan.
     // The invariant copy keeps every field valid meanwhile.
     auto* node = static_cast<Dn2CppCultureCacheNode*>(dn2cpp_alloc(sizeof(Dn2CppCultureCacheNode)));
-    node->nfi = *dn2cpp_nfi_invariant();
+    static_cast<Dn2CppNumberFormatInfo&>(node->nfi) = *dn2cpp_nfi_invariant();
+    node->nfi.textInfo = nullptr;
     node->row = row;
     node->numeric = numeric;
     node->fallback = fallback;
@@ -1571,10 +1594,7 @@ static const Dn2CppNumberFormatInfo* dn2cpp_culture_named_lookup(Dn2CppString* k
 static const Dn2CppNumberFormatInfo* dn2cpp_culture_named_create(
     const Dn2CppNumberFormatInfo* data)
 {
-    auto* result = static_cast<Dn2CppNumberFormatInfo*>(dn2cpp_alloc(sizeof(Dn2CppNumberFormatInfo)));
-    *result = *data;
-    result->numberFormat = nullptr;
-    result->isReadOnly = 1;
+    auto* result = dn2cpp_culture_copy(data, 1);
     Dn2CppString* key = dn2cpp_culture_lower_ascii(data->cultureRealName);
     std::lock_guard<std::mutex> lock(g_cultureCacheMutex);
     for (Dn2CppNamedCultureCacheNode* p = g_namedCultureCache; p != nullptr; p = p->next)
@@ -1625,7 +1645,7 @@ static const Dn2CppNumberFormatInfo* dn2cpp_culture_user_number_overrides(
         return data;
     // Override and no-override requests may share an interned profile. Its
     // ICU data must remain immutable for the no-override and LCID caches.
-    auto* result = dn2cpp_nfi_copy(data, 0, data->isReadOnly);
+    auto* result = dn2cpp_culture_copy(data, data->isReadOnly);
     auto copyString = [](const char16_t* value) {
         return dn2cpp_string_from_chars(value, static_cast<int32_t>(std::char_traits<char16_t>::length(value)));
     };
@@ -1730,7 +1750,7 @@ const Dn2CppNumberFormatInfo* dn2cpp_culture_new_name(Dn2CppString* name, bool u
 {
     if (name == nullptr)
         dn2cpp_throw_argument_null_param("name");
-    return dn2cpp_nfi_copy(dn2cpp_culture_by_name(name, false, useUserOverride), 0, 0);
+    return dn2cpp_culture_copy(dn2cpp_culture_by_name(name, false, useUserOverride), 0);
 }
 
 const Dn2CppNumberFormatInfo* dn2cpp_culture_new_lcid(int32_t lcid, bool useUserOverride)
@@ -1740,7 +1760,7 @@ const Dn2CppNumberFormatInfo* dn2cpp_culture_new_lcid(int32_t lcid, bool useUser
     const Dn2CppNumberFormatInfo* data = dn2cpp_culture_by_lcid(lcid);
     if (data == nullptr)
         dn2cpp_throw_culture_not_found(nullptr, lcid);
-    return dn2cpp_nfi_copy(dn2cpp_culture_user_number_overrides(data, useUserOverride), 0, 0);
+    return dn2cpp_culture_copy(dn2cpp_culture_user_number_overrides(data, useUserOverride), 0);
 }
 
 const Dn2CppNumberFormatInfo* dn2cpp_culture_create_specific(Dn2CppString* name)
@@ -1800,10 +1820,7 @@ const Dn2CppNumberFormatInfo* dn2cpp_culture_by_lcid(int32_t lcid)
 #endif
     if (data == nullptr)
         return nullptr;
-    auto* result = static_cast<Dn2CppNumberFormatInfo*>(dn2cpp_alloc(sizeof(Dn2CppNumberFormatInfo)));
-    *result = *data;
-    result->numberFormat = nullptr;
-    result->isReadOnly = 1;
+    auto* result = dn2cpp_culture_copy(data, 1);
     std::lock_guard<std::mutex> lock(g_cultureCacheMutex);
     for (Dn2CppLcidCultureCacheNode* p = g_lcidCultureCache; p != nullptr; p = p->next)
         if (p->lcid == lcid)
@@ -2042,12 +2059,136 @@ Dn2CppString* dn2cpp_culture_sort_name(const Dn2CppNumberFormatInfo* c)
     return name;
 }
 
-Dn2CppString* dn2cpp_textinfo_tostring(const Dn2CppNumberFormatInfo* c)
+// One lazy cache per CultureInfo, with an ordinary managed TextInfo identity.
+static std::mutex& dn2cpp_textinfo_mutex()
 {
-    if (c == nullptr)
-        dn2cpp_throw_null_reference();
+    static auto& mutex = dn2cpp_never_destroyed<std::mutex>();
+    return mutex;
+}
+
+static Dn2CppTextInfo*& dn2cpp_culture_text_info_slot(const Dn2CppNumberFormatInfo* culture)
+{
+    // The invariant numeric payload is static rather than a traced culture
+    // allocation. Root its lazily allocated TextInfo explicitly (also on Web).
+    static DN2CPP_GC_STATIC_ROOT Dn2CppTextInfo* invariant = nullptr;
+    if (culture == dn2cpp_nfi_invariant())
+        return invariant;
+    if (culture->isNfi != 0)
+        dn2cpp_throw_platform_not_supported("TextInfo requires a CultureInfo instance");
+    return static_cast<const Dn2CppCulturePayload*>(culture)->textInfo;
+}
+
+static Dn2CppTextInfo* dn2cpp_textinfo_new(Dn2CppString* name, Dn2CppString* displayName,
+    int32_t lcid, bool readOnly, Dn2CppString* separator)
+{
+    auto* info = static_cast<Dn2CppTextInfo*>(dn2cpp_alloc(sizeof(Dn2CppTextInfo)));
+    info->type = &dn2cpp_textinfo_type;
+    dn2cpp_gc_store_ref(&info->name, name);
+    dn2cpp_gc_store_ref(&info->displayName, displayName);
+    dn2cpp_gc_store_ref(&info->listSeparator, separator);
+    info->lcid = lcid;
+    info->isReadOnly = readOnly;
+    return info;
+}
+
+Dn2CppTextInfo* dn2cpp_culture_text_info(const Dn2CppNumberFormatInfo* culture)
+{
+    dn2cpp_null_check(culture);
+    std::lock_guard<std::mutex> lock(dn2cpp_textinfo_mutex());
+    auto*& slot = dn2cpp_culture_text_info_slot(culture);
+    if (slot != nullptr)
+        return slot;
+
+    auto* displayName = dn2cpp_culture_tostring(culture);
+    auto* name = displayName;
+    if (dn2cpp_culture_name_eq_ci(displayName, u"zh-CHS"))
+        name = dn2cpp_lit16(u"zh-Hans");
+    else if (dn2cpp_culture_name_eq_ci(displayName, u"zh-CHT"))
+        name = dn2cpp_lit16(u"zh-Hant");
+    auto* info = dn2cpp_textinfo_new(name, displayName,
+        dn2cpp_culture_lcid(culture), culture->isReadOnly != 0, nullptr);
+    dn2cpp_gc_store_ref(&slot, info);
+    return info;
+}
+
+static Dn2CppTextInfo* dn2cpp_textinfo_copy(Dn2CppTextInfo* info, bool readOnly)
+{
+    return dn2cpp_textinfo_new(info->name, info->displayName, info->lcid, readOnly, info->listSeparator);
+}
+
+static Dn2CppTextInfo* dn2cpp_copy_culture_text_info(
+    const Dn2CppNumberFormatInfo* source, bool readOnly)
+{
+    std::lock_guard<std::mutex> lock(dn2cpp_textinfo_mutex());
+    auto* info = dn2cpp_culture_text_info_slot(source);
+    if (info == nullptr || (readOnly && info->isReadOnly))
+        return info;
+    return dn2cpp_textinfo_copy(info, readOnly);
+}
+
+Dn2CppObject* dn2cpp_textinfo_clone(Dn2CppTextInfo* info)
+{
+    dn2cpp_null_check(info);
+    std::lock_guard<std::mutex> lock(dn2cpp_textinfo_mutex());
+    return dn2cpp_textinfo_copy(info, false);
+}
+
+Dn2CppTextInfo* dn2cpp_textinfo_read_only(Dn2CppTextInfo* info)
+{
+    if (info == nullptr)
+        dn2cpp_throw_argument_null_param("textInfo");
+    if (info->isReadOnly)
+        return info;
+    std::lock_guard<std::mutex> lock(dn2cpp_textinfo_mutex());
+    return dn2cpp_textinfo_copy(info, true);
+}
+
+void dn2cpp_textinfo_require_invariant(Dn2CppTextInfo* info)
+{
+    dn2cpp_null_check(info);
+    if (info->lcid != 127 || info->name->length != 0)
+        dn2cpp_throw_platform_not_supported("TextInfo culture-specific data and casing are not available");
+}
+
+Dn2CppString* dn2cpp_textinfo_list_separator(Dn2CppTextInfo* info)
+{
+    dn2cpp_null_check(info);
+    {
+        std::lock_guard<std::mutex> lock(dn2cpp_textinfo_mutex());
+        if (info->listSeparator != nullptr)
+            return info->listSeparator;
+    }
+    dn2cpp_textinfo_require_invariant(info);
+    return dn2cpp_lit16(u",");
+}
+
+void dn2cpp_textinfo_set_list_separator(Dn2CppTextInfo* info, Dn2CppString* value)
+{
+    dn2cpp_null_check(info);
+    if (value == nullptr)
+        dn2cpp_throw_argument_null_param("value");
+    if (info->isReadOnly)
+        dn2cpp_throw_invalid_operation_msg("Instance is read-only.");
+    std::lock_guard<std::mutex> lock(dn2cpp_textinfo_mutex());
+    dn2cpp_gc_store_ref(&info->listSeparator, value);
+}
+
+static Dn2CppString* dn2cpp_textinfo_tostring(Dn2CppObject* obj)
+{
     return dn2cpp_string_concat2(
-        dn2cpp_string_from_utf8("TextInfo - ", 11), dn2cpp_culture_tostring(c));
+        dn2cpp_lit16(u"TextInfo - "), static_cast<Dn2CppTextInfo*>(obj)->displayName);
+}
+
+static int32_t dn2cpp_textinfo_get_hash_code(Dn2CppObject* obj)
+{
+    return dn2cpp_string_hashcode(static_cast<Dn2CppTextInfo*>(obj)->name);
+}
+
+static int32_t dn2cpp_textinfo_equals(Dn2CppObject* obj, Dn2CppObject* other)
+{
+    return other != nullptr && other->type == &dn2cpp_textinfo_type
+        && dn2cpp_string_equals(static_cast<Dn2CppTextInfo*>(obj)->name,
+                                static_cast<Dn2CppTextInfo*>(other)->name);
 }
 
 // `new NumberFormatInfo()` — a mutable GC-heap copy of the invariant; the object
@@ -2056,7 +2197,7 @@ Dn2CppString* dn2cpp_textinfo_tostring(const Dn2CppNumberFormatInfo* c)
 // identity (see dn2cpp_nfi_wrap).
 Dn2CppNumberFormatInfo* dn2cpp_nfi_new()
 {
-    return dn2cpp_nfi_copy(dn2cpp_nfi_invariant(), 1, 0);
+    return dn2cpp_nfi_copy(dn2cpp_nfi_invariant(), 0);
 }
 
 // NumberFormatInfo.InvariantInfo — same field values as the invariant culture
@@ -2075,30 +2216,25 @@ Dn2CppObject* dn2cpp_nfi_clone(const Dn2CppNumberFormatInfo* n, int32_t kind)
 {
     if (n == nullptr)
         dn2cpp_throw_null_reference();
-    auto* clone = dn2cpp_nfi_copy(n, kind == DN2CPP_NFI_KIND_NFI ? 1 : n->isNfi, 0);
-    if (kind == DN2CPP_NFI_KIND_CULTURE && n->numberFormat != nullptr)
+    if (kind == DN2CPP_NFI_KIND_NFI || (kind != DN2CPP_NFI_KIND_CULTURE && n->isNfi != 0))
+        return dn2cpp_nfi_wrap(dn2cpp_nfi_copy(n, 0), kind);
+
+    auto* clone = dn2cpp_culture_copy(n, 0);
+    if (n->numberFormat != nullptr)
     {
-        const Dn2CppNumberFormatInfo* number = dn2cpp_nfi_copy(n->numberFormat, 1, 0);
+        const Dn2CppNumberFormatInfo* number = dn2cpp_nfi_copy(n->numberFormat, 0);
         dn2cpp_gc_store_ref(&clone->numberFormat, number);
     }
+    if (auto* text = dn2cpp_copy_culture_text_info(n, false))
+        dn2cpp_gc_store_ref(&clone->textInfo, text);
     return dn2cpp_nfi_wrap(clone, kind);
 }
 
-// ---- CultureInfo/NumberFormatInfo/TextInfo escaped into `object` ------------
-// The managed types lower to the headerless `const Dn2CppNumberFormatInfo*`,
-// so an escape into an `object` context allocates a real managed object around
-// the pointer (Dn2CppNfiBox, dn2cpp_core.h). ToString on the CultureInfo form
-// retains the resolved name and alternate sort, matching CultureInfo.ToString.
-// NumberFormatInfo keeps the default type-name display; TextInfo's slot
-// preserves its culture-bearing "TextInfo - {culture}" display after wrapping.
+// CultureInfo and NumberFormatInfo keep their headerless numeric payload ABI.
+// Only their object escapes use an interned wrapper.
 static Dn2CppString* dn2cpp_cultureinfo_box_tostring(Dn2CppObject* o)
 {
     return dn2cpp_culture_tostring(reinterpret_cast<Dn2CppNfiBox*>(o)->nfi);
-}
-
-static Dn2CppString* dn2cpp_textinfo_box_tostring(Dn2CppObject* o)
-{
-    return dn2cpp_textinfo_tostring(reinterpret_cast<Dn2CppNfiBox*>(o)->nfi);
 }
 
 const Dn2CppTypeInfo dn2cpp_cultureinfo_type =
@@ -2106,18 +2242,20 @@ const Dn2CppTypeInfo dn2cpp_cultureinfo_type =
 const Dn2CppTypeInfo dn2cpp_numberformatinfo_type =
     { "System.Globalization.NumberFormatInfo", &dn2cpp_object_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppNfiBox), 0, 0, 0, 0, 0, dn2cpp_default_ctor_with_cctor_reflection };
 const Dn2CppTypeInfo dn2cpp_textinfo_type =
-    { "System.Globalization.TextInfo", &dn2cpp_object_type, nullptr, nullptr, dn2cpp_textinfo_box_tostring, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppNfiBox), 0, 0, 0, 0, 0, dn2cpp_cctor_only_reflection };
+    { "System.Globalization.TextInfo", &dn2cpp_object_type, nullptr, nullptr,
+      dn2cpp_textinfo_tostring, dn2cpp_textinfo_get_hash_code, dn2cpp_textinfo_equals,
+      0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppTextInfo), 0, DN2CPP_TF_SEALED,
+      0, 0, 0, dn2cpp_cctor_only_reflection };
 
 // True when the header word of `o` names one of the wrapper type-infos. Safe
 // on a RAW Dn2CppNumberFormatInfo* that flowed through an erased context: the
 // probe reads the struct's first field (a string pointer) and compares it by
-// VALUE against three static addresses — it never dereferences the misread
+// VALUE against the wrapper type addresses — it never dereferences the misread
 // header.
 static const Dn2CppTypeInfo* dn2cpp_nfi_box_ti(const void* o)
 {
     const Dn2CppTypeInfo* t = static_cast<const Dn2CppObject*>(o)->type;
-    return (t == &dn2cpp_cultureinfo_type || t == &dn2cpp_numberformatinfo_type
-            || t == &dn2cpp_textinfo_type) ? t : nullptr;
+    return (t == &dn2cpp_cultureinfo_type || t == &dn2cpp_numberformatinfo_type) ? t : nullptr;
 }
 
 const Dn2CppNumberFormatInfo* dn2cpp_nfi_unwrap(Dn2CppObject* o)
@@ -2205,7 +2343,6 @@ Dn2CppObject* dn2cpp_nfi_wrap(const Dn2CppNumberFormatInfo* n, int32_t kind)
     const Dn2CppTypeInfo* ti =
         kind == DN2CPP_NFI_KIND_CULTURE ? &dn2cpp_cultureinfo_type
         : kind == DN2CPP_NFI_KIND_NFI ? &dn2cpp_numberformatinfo_type
-        : kind == DN2CPP_NFI_KIND_TEXTINFO ? &dn2cpp_textinfo_type
         // PROVIDER: the static type was erased; recover the identity from the
         // instance tag (nfi_new/InvariantInfo set it, cultures leave it 0).
         : (n->isNfi != 0 ? &dn2cpp_numberformatinfo_type : &dn2cpp_cultureinfo_type);

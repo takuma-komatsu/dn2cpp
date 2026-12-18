@@ -823,13 +823,11 @@ internal sealed partial class MethodCompiler
             // ---- CultureInfo / NumberFormatInfo ----
             case ("System.Globalization.CultureInfo", "Clone")
                 or ("System.Globalization.NumberFormatInfo", "Clone")
-                or ("System.Globalization.TextInfo", "Clone")
                 when sig.ParameterTypes.Length == 0:
             {
                 string source = Cast(Pop(), "const Dn2CppNumberFormatInfo*");
-                string kind = declType == "System.Globalization.CultureInfo" ? "DN2CPP_NFI_KIND_CULTURE"
-                    : declType == "System.Globalization.NumberFormatInfo" ? "DN2CPP_NFI_KIND_NFI"
-                    : "DN2CPP_NFI_KIND_TEXTINFO";
+                string kind = declType == "System.Globalization.CultureInfo"
+                    ? "DN2CPP_NFI_KIND_CULTURE" : "DN2CPP_NFI_KIND_NFI";
                 Push(StackKind.Ref, "Dn2CppObject*", $"dn2cpp_nfi_clone({source}, {kind})");
                 return true;
             }
@@ -1360,84 +1358,18 @@ internal sealed partial class MethodCompiler
                      + "object (globalization is invariant-only); the GregorianCalendar members are unavailable\");");
                 Push(StackKind.Ref, "Dn2CppObject*", "((Dn2CppObject*)nullptr)"); // unreachable; stack typing only
                 return true;
-            // CultureInfo.TextInfo — identity on the runtime pointer (TextInfo carries the
-            // same invariant culture model).
-            case ("System.Globalization.CultureInfo", "get_TextInfo"):
+            case ("System.Globalization.CultureInfo", "get_TextInfo")
+                when sig.Header.IsInstance && sig.ParameterTypes.Length == 0:
             {
-                var recv = Pop();
-                // The declared return type (TextInfo) rides as the static type so
-                // an escape into `object` wraps with the TextInfo identity.
-                Push(StackKind.Ref, "const Dn2CppNumberFormatInfo*",
-                    Cast(recv, "const Dn2CppNumberFormatInfo*"));
+                string culture = Cast(Pop(), "const Dn2CppNumberFormatInfo*");
+                Push(StackKind.Ref, "Dn2CppTextInfo*", $"dn2cpp_culture_text_info({culture})");
                 Top = Top with { StaticType = sig.ReturnType };
                 return true;
             }
-            // TextInfo.ListSeparator — the invariant culture's list separator is "," (no
-            // OS locale is modeled, so CurrentUICulture folds to invariant).
-            case ("System.Globalization.TextInfo", "get_ListSeparator"):
-                Pop(); // the TextInfo receiver
-                Push(StackKind.Ref, "Dn2CppString*", Literals.GetOrAdd(","));
-                return true;
-            case ("System.Globalization.TextInfo", "ToString"):
+            case ("System.Char", "CheckLetter") when CoreIntrinsics.IsTextInfoTitleCaseEntry(Method):
             {
-                var recv = Pop();
-                Push(StackKind.Ref, "Dn2CppString*",
-                    $"dn2cpp_textinfo_tostring({Cast(recv, "const Dn2CppNumberFormatInfo*")})");
-                return true;
-            }
-            case ("System.Globalization.TextInfo", "OnDeserialization")
-                when sig.ParameterTypes.Length == 1:
-            {
-                Pop();
-                Emit($"dn2cpp_null_check({Cast(Pop(), "const Dn2CppNumberFormatInfo*")});");
-                Emit("dn2cpp_throw_platform_not_supported(\"TextInfo deserialization is not supported\");");
-                return true;
-            }
-            // TextInfo casing — the TextInfo model is the invariant culture pointer (see
-            // get_TextInfo), so these lower to the same invariant BMP case maps as
-            // string.ToUpperInvariant; exact for the invariant culture and any culture
-            // whose simple case fold coincides with it. The receiver is popped and dropped
-            // (it carries no per-culture casing state) only when the arm is an instance
-            // one — the *Invariant/*AsciiInvariant siblings are static. ToTitleCase is not
-            // modeled and falls through to the loud miss (TextInfo is an intrinsic type).
-            case ("System.Globalization.TextInfo", "ToLower")
-                or ("System.Globalization.TextInfo", "ToLowerInvariant")
-                or ("System.Globalization.TextInfo", "ToLowerAsciiInvariant")
-                when sig.ParameterTypes is [{ IsString: true }]:
-            {
-                var s = Pop();
-                if (sig.Header.IsInstance) Pop(); // the TextInfo receiver (if instance)
-                Push(StackKind.Ref, "Dn2CppString*", $"dn2cpp_str_to_case({Cast(s, "Dn2CppString*")}, 0)");
-                return true;
-            }
-            case ("System.Globalization.TextInfo", "ToUpper")
-                or ("System.Globalization.TextInfo", "ToUpperInvariant")
-                or ("System.Globalization.TextInfo", "ToUpperAsciiInvariant")
-                when sig.ParameterTypes is [{ IsString: true }]:
-            {
-                var s = Pop();
-                if (sig.Header.IsInstance) Pop(); // the TextInfo receiver (if instance)
-                Push(StackKind.Ref, "Dn2CppString*", $"dn2cpp_str_to_case({Cast(s, "Dn2CppString*")}, 1)");
-                return true;
-            }
-            case ("System.Globalization.TextInfo", "ToLower")
-                or ("System.Globalization.TextInfo", "ToLowerInvariant")
-                or ("System.Globalization.TextInfo", "ToLowerAsciiInvariant")
-                when sig.ParameterTypes is [{ Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Char }]:
-            {
-                var c = Pop();
-                if (sig.Header.IsInstance) Pop();
-                Push(StackKind.I4, "int32_t", $"(int32_t)dn2cpp_char_lower_invariant((char16_t)({c.Expr}))");
-                return true;
-            }
-            case ("System.Globalization.TextInfo", "ToUpper")
-                or ("System.Globalization.TextInfo", "ToUpperInvariant")
-                or ("System.Globalization.TextInfo", "ToUpperAsciiInvariant")
-                when sig.ParameterTypes is [{ Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Char }]:
-            {
-                var c = Pop();
-                if (sig.Header.IsInstance) Pop();
-                Push(StackKind.I4, "int32_t", $"(int32_t)dn2cpp_char_upper_invariant((char16_t)({c.Expr}))");
+                var category = Pop();
+                Push(StackKind.I4, "int32_t", $"((uint32_t)({category.Expr}) <= 4 ? 1 : 0)");
                 return true;
             }
             // SearchValues.Create(ReadOnlySpan<T> values) — build the runtime membership
@@ -1702,13 +1634,12 @@ internal sealed partial class MethodCompiler
             case ("System.Object", "ToString") when sig.ParameterTypes.Length == 0:
             {
                 var o = Pop();
-                // An NFI-typed receiver (CultureInfo/NumberFormatInfo/TextInfo —
+                // An NFI-typed receiver (CultureInfo/NumberFormatInfo —
                 // the raw headerless pointer, on which the vtable
                 // dispatch below would read garbage): route through the interned
                 // wrapper, whose header dispatches the .NET answer — the culture NAME
                 // for the CultureInfo identity (the fold the CultureInfo.ToString case
-                // above makes), the full type name for NumberFormatInfo, and TextInfo's
-                // culture-bearing standard display.
+                // above makes) or the full type name for NumberFormatInfo.
                 if (IsNfiCppType(o.CppType))
                 {
                     // dn2cpp_nfi_wrap passes a null pointer through as a null

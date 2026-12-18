@@ -1485,13 +1485,13 @@ Dn2CppObject* dn2cpp_castclass(Dn2CppObject* obj, const Dn2CppTypeInfo* ti)
 }
 
 // ---- castclass/isinst with an NFI-mapped target ----------------------------
-// (CultureInfo / NumberFormatInfo / TextInfo — the managed
+// (CultureInfo / NumberFormatInfo — the managed
 // types the transpiler lowers to `const Dn2CppNumberFormatInfo*`.) The source
 // is object-typed and may hold the interned Dn2CppNfiBox wrapper an escape
 // minted (dn2cpp_nfi_wrap); the cast must both VERIFY and UNWRAP, so the
 // generic dn2cpp_castclass alone is not enough. A wrapper is matched by kind —
 // PROVIDER accepts the CultureInfo and NumberFormatInfo identities, exactly
-// the classes that implement the interface (TextInfo does not). A non-wrapper
+// the classes that implement the interface. A non-wrapper
 // object takes the generic path against the emitted target type-info, which
 // preserves pre-wrapper behavior: a real mismatch (a string) throws/answers
 // null with the proper message, and a user IFormatProvider implementation
@@ -1502,7 +1502,6 @@ static bool dn2cpp_nfi_kind_match(const Dn2CppTypeInfo* boxTi, int32_t kind)
     {
         case DN2CPP_NFI_KIND_CULTURE: return boxTi == &dn2cpp_cultureinfo_type;
         case DN2CPP_NFI_KIND_NFI: return boxTi == &dn2cpp_numberformatinfo_type;
-        case DN2CPP_NFI_KIND_TEXTINFO: return boxTi == &dn2cpp_textinfo_type;
         default: return boxTi == &dn2cpp_cultureinfo_type
                      || boxTi == &dn2cpp_numberformatinfo_type;
     }
@@ -1511,8 +1510,7 @@ static bool dn2cpp_nfi_kind_match(const Dn2CppTypeInfo* boxTi, int32_t kind)
 static bool dn2cpp_nfi_is_box(const Dn2CppObject* o)
 {
     const Dn2CppTypeInfo* t = o->type;
-    return t == &dn2cpp_cultureinfo_type || t == &dn2cpp_numberformatinfo_type
-        || t == &dn2cpp_textinfo_type;
+    return t == &dn2cpp_cultureinfo_type || t == &dn2cpp_numberformatinfo_type;
 }
 
 const Dn2CppNumberFormatInfo* dn2cpp_nfi_castclass(Dn2CppObject* o, int32_t kind,

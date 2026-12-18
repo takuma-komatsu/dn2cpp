@@ -52,7 +52,7 @@ internal static class AbiContract
     /// 12 = SearchValues instances carry a managed object header.
     /// 13 = the exception prefix carries the managed HelpLink reference.
     /// Bump on any future layout-mapping change.</summary>
-    public const int LayoutPolicyVersion = 13;
+    public const int LayoutPolicyVersion = 14;
 
     /// <summary>Serializes canonical contract v1 over the emitted classes. The
     /// serialization is symbolic — type names and base chains, layout
