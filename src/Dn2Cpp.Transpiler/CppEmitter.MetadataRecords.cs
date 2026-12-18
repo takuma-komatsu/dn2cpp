@@ -30,11 +30,16 @@ internal sealed partial class CppEmitter
     }
 
     private readonly Dictionary<(string GenericDef, bool Native, string Values), string> _sharedGenericTypeRows = new();
+    // Only describe the exact handle we emitted. Runtime-owned aliases and writable
+    // signature-template slots must still be searched in normal registry order.
+    private readonly Dictionary<string, string?> _aotGenericRegistryDefinitions = new(StringComparer.Ordinal);
 
     private void EmitTypeInfo(StringBuilder sb, string symbol, TypeMetadata data, bool writable = false)
     {
-        if (data.Flags.Contains("DN2CPP_TF_GENERICDEF", StringComparison.Ordinal)
-            && _strippedGenericMetadata.Contains(data.DefinitionKey ?? data.Name!))
+        bool definition = data.Flags.Contains("DN2CPP_TF_GENERICDEF", StringComparison.Ordinal);
+        if (!writable)
+            _aotGenericRegistryDefinitions["&" + symbol] = definition || data.GenericDef == "nullptr" ? null : data.GenericDef;
+        if (definition && _strippedGenericMetadata.Contains(data.DefinitionKey ?? data.Name!))
             data.Flags = "(" + data.Flags + " | DN2CPP_TF_METADATA_STRIPPED)";
         var coldValues = new List<MetadataValue> {
             MetadataValue.Ref(data.Fields), MetadataValue.Signed(data.FieldCount), MetadataValue.Ref(data.Methods), MetadataValue.Signed(data.MethodCount),

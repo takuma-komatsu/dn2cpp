@@ -2082,6 +2082,8 @@ void dn2cpp_type_ensure_metadata_relations(const Dn2CppTypeInfo* ti);
 const Dn2CppTypeInfo* dn2cpp_type_reflection_base(const Dn2CppTypeInfo* ti);
 void dn2cpp_type_ensure_metadata_assignability(const Dn2CppTypeInfo* ti);
 Dn2CppType* dn2cpp_type_make_generic(Dn2CppType* def, Dn2CppArrayRef* args);
+// Optionally publish the generated image's static AOT generic lookup ranges.
+void dn2cpp_install_aot_generic_ranges(const uint32_t* ranges);
 // Complete a signature's known closed type in its image slot before managed init.
 void dn2cpp_init_signature_template(Dn2CppTypeInfo* slot);
 

@@ -316,16 +316,18 @@ DN2CPP_NOINLINE const void* const* dn2cpp_rgctx_inherited(const Dn2CppTypeInfo* 
     return nullptr;
 }
 
-// The AOT image's own (definition, args) instantiation, if it emitted one. Every
-// synthesis entry point — top-level MakeGenericType AND the clone's base-chain
-// recursion — must consult this first: a synthesized duplicate of an emitted
-// type-info breaks every pointer-comparing walk (isinst, cast, IsAssignableFrom,
-// BaseType identity). A null argument matches nothing; the caller keeps its own
-// miss behavior.
-static const Dn2CppTypeInfo* dn2cpp_find_aot_instantiation(
-    const Dn2CppTypeInfo* def, const Dn2CppTypeInfo* const* args, int32_t argc)
+static std::atomic<const uint32_t*> g_aot_generic_ranges{nullptr};
+
+void dn2cpp_install_aot_generic_ranges(const uint32_t* ranges)
 {
-    for (int32_t k = 0, count = dn2cpp_type_registry_handle_count(); k < count; k++)
+    g_aot_generic_ranges.store(ranges, std::memory_order_release);
+}
+
+static const Dn2CppTypeInfo* dn2cpp_find_aot_instantiation_in_range(
+    const Dn2CppTypeInfo* def, const Dn2CppTypeInfo* const* args, int32_t argc,
+    int32_t first, int32_t end)
+{
+    for (int32_t k = first; k < end; k++)
     {
         const Dn2CppTypeInfo* cand = dn2cpp_type_registry_handle(k);
         if (cand->genericDef != def || (cand->flags & DN2CPP_TF_GENERICDEF) != 0)
@@ -337,6 +339,30 @@ static const Dn2CppTypeInfo* dn2cpp_find_aot_instantiation(
             if (args[i] == nullptr || cand->genericArgs[i] != args[i]) { match = false; break; }
         if (match)
             return cand;
+    }
+    return nullptr;
+}
+
+// Every synthesis entry point consults the same AOT table before cloning: a
+// duplicate type-info would break pointer identity, assignability and BaseType.
+// A null argument matches nothing, and the caller keeps its own miss behavior.
+static const Dn2CppTypeInfo* dn2cpp_find_aot_instantiation(
+    const Dn2CppTypeInfo* def, const Dn2CppTypeInfo* const* args, int32_t argc)
+{
+    const uint32_t* ranges = g_aot_generic_ranges.load(std::memory_order_acquire);
+    if (ranges == nullptr || def == nullptr)
+        return dn2cpp_find_aot_instantiation_in_range(
+            def, args, argc, 0, dn2cpp_type_registry_handle_count());
+    // Image records are (first:16, length:15, unclassified:1), in the original
+    // registry order. Never skip an unclassified run based on its first handle.
+    while (uint32_t range = *ranges++)
+    {
+        int32_t first = static_cast<int32_t>(range & 0xffffu);
+        if ((range & 0x80000000u) == 0 && dn2cpp_type_registry_handle(first)->genericDef != def)
+            continue;
+        int32_t length = static_cast<int32_t>((range >> 16) & 0x7fffu);
+        if (const auto* match = dn2cpp_find_aot_instantiation_in_range(def, args, argc, first, first + length))
+            return match;
     }
     return nullptr;
 }

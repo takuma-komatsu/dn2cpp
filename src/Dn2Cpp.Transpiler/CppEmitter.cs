@@ -3552,6 +3552,14 @@ internal sealed partial class CppEmitter
             foreach (var target in _referencedIntrinsicTis) // deterministic declaration order
                 if (_signatureTemplateTargets.Contains(target))
                     sb.AppendLine($"    dn2cpp_init_signature_template(&{target.CppTypeInfoName});");
+        if (_aotGenericRegistryRanges is { } ranges)
+        {
+            sb.AppendLine("    static constexpr uint32_t aotGenericRanges[] = {");
+            foreach (int range in ranges)
+                sb.AppendLine($"        0x{range:x8}u,");
+            sb.AppendLine("        0u };");
+            sb.AppendLine("    dn2cpp_install_aot_generic_ranges(aotGenericRanges);");
+        }
         sb.AppendLine("    dn2cpp_init_strings();");
         EmitModuleInitializerCalls(sb, cctors);
     }
@@ -6483,6 +6491,56 @@ internal sealed partial class CppEmitter
         foreach (var (handle, position) in positions)
             _typeRegistryIndices.Add(handle, position >= 0 ? position : rows.Count + ~position);
         _typeRegistryHandleCount = rows.Count + identity.Count;
+        BuildAotGenericRegistryRanges(rows, identity);
+    }
+
+    private List<int>? _aotGenericRegistryRanges;
+
+    private void BuildAotGenericRegistryRanges(
+        List<(string Name, string Handle, int Rank, bool ParentWinner)> named, List<string> identity)
+    {
+        // 16-bit first index, 15-bit length, one bit for an unclassified run.
+        // Preserve the original named-then-identity scan order, including when a
+        // definition has multiple disjoint runs or an unknown row precedes a match.
+        if (_typeRegistryHandleCount > ushort.MaxValue)
+            return;
+        var ranges = new List<int>();
+        int first = 0, length = 0, missVisits = 0;
+        bool unknown = false, hasKnownCandidate = false;
+        string? definition = null;
+        void FinishRange()
+        {
+            if (length == 0)
+                return;
+            ranges.Add(first | (length << 16) | (unknown ? int.MinValue : 0));
+            missVisits += unknown ? length + 1 : 1;
+            length = 0;
+        }
+        for (int index = 0; index < _typeRegistryHandleCount; index++)
+        {
+            string handle = index < named.Count ? named[index].Handle : identity[index - named.Count];
+            bool rowUnknown = !_aotGenericRegistryDefinitions.TryGetValue(handle, out string? rowDefinition);
+            if (!rowUnknown && rowDefinition is null)
+                FinishRange();
+            else
+            {
+                if (unknown != rowUnknown || definition != rowDefinition || length == 0x7fff)
+                    FinishRange();
+                if (length == 0)
+                {
+                    first = index;
+                    unknown = rowUnknown;
+                    definition = rowDefinition;
+                }
+                length++;
+                hasKnownCandidate |= !rowUnknown;
+            }
+        }
+        FinishRange();
+        // Leave unhelpful indexes out of the image. Oversized images, old output
+        // and lookups before generated startup also use the original scan.
+        if (hasKnownCandidate && missVisits <= _typeRegistryHandleCount / 2)
+            _aotGenericRegistryRanges = ranges;
     }
 
     /// <summary>Runtime-instantiation template rows: one per eligible template
