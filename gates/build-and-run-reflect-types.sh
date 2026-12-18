@@ -335,7 +335,7 @@ DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|template-arguments-prefix-
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|template-signature-allocation-prefix-argv:before-template-signature-allocation|uninitialized-template-outcomes"
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|forbidden-generic-arguments-prefix-argv:before-forbidden-generic-arguments"
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|string-clone-copies-native-argv:string-clone-copies"
-DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|type-gettype-ignorecase|before-type-gettype-ignorecase|structural-type-names|indirect-executing-assembly"
+DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|type-gettype-ignorecase|before-type-gettype-ignorecase|structural-type-names|indirect-executing-assembly|assembly-get-assembly"
 DN2CPP_GATE_EXTRA_INPUTS="$DN2CPP_GATE_EXTRA_INPUTS samples/dotnet/TypeGetTypeIgnoreCase/TypeGetTypeIgnoreCase.csproj samples/dotnet/TypeGetTypeIgnoreCase/Program.cs samples/dotnet/TypeGetTypeIgnoreCase/ShadowCoreType.cs samples/dotnet/TypeGetTypeIgnoreCase/PaddingTypes.cs samples/dotnet/TypeGetTypeIgnoreCase/ForwardedNestedTypes.cs samples/dotnet/TypeGetTypeIgnoreCaseForwarder/TypeGetTypeIgnoreCaseForwarder.csproj samples/dotnet/TypeGetTypeIgnoreCaseForwarder/Forwarder.cs samples/dotnet/TypeGetTypeIgnoreCaseForwarded/TypeGetTypeIgnoreCaseForwarded.csproj samples/dotnet/TypeGetTypeIgnoreCaseForwarded/Program.cs"
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|template-constraint-fallbacks-prefix-argv:before-template-constraint-fallbacks|nested-metadata|open-interfaces|closed-constraints|nullable-type-query"
 
@@ -485,7 +485,12 @@ gate_indirect_executing_assembly_asserts() {
     gate_output compare "$out/$scenario-clr.stdout" "$out/$scenario-clr.expected" --policy crlf
 }
 gate_extra_asserts() {
-    local custom_type='== lowered custom Type =='
+    local custom_type='== lowered custom Type ==' scenario=assembly-get-assembly
+    gate_capture_ok "$1/$scenario-native" run_bounded "$1/ReflectTypes$EXE_EXT" "$scenario" || return $?
+    gate_capture_ok "$1/$scenario-clr" run_bounded dotnet "$_CG_APP" "$scenario" || return $?
+    gate_output compare "$1/$scenario-native.stdout" "$1/$scenario-clr.stdout" --policy crlf || return $?
+    gate_output witness "$1/$scenario-native.stdout" --policy crlf \
+        'get-assembly corelib=True' 'get-assembly app=True' 'get-assembly null=type' || return $?
     gate_indirect_executing_assembly_asserts "$1"
     gate_string_clone_prefix_asserts "$1"
     gate_type_gettype_ignorecase_asserts "$1"

@@ -55,6 +55,25 @@ namespace ReflectAssemblySubset
         private static string DescribeRefusal(PlatformNotSupportedException refusal) =>
             nameof(PlatformNotSupportedException) + ":" + refusal.Message;
 
+        internal static void RunGetAssembly()
+        {
+            Assembly coreLib = Assembly.GetAssembly(typeof(int));
+            Assembly app = Assembly.GetAssembly(typeof(Widget));
+            Console.WriteLine("get-assembly corelib=" + (coreLib is not null
+                && ReferenceEquals(coreLib, typeof(int).Assembly)));
+            Console.WriteLine("get-assembly app=" + (app is not null
+                && ReferenceEquals(app, typeof(Widget).Module.Assembly)));
+            try
+            {
+                Assembly.GetAssembly(null);
+                Console.WriteLine("get-assembly null=no exception");
+            }
+            catch (ArgumentNullException e)
+            {
+                Console.WriteLine("get-assembly null=" + e.ParamName);
+            }
+        }
+
         internal static void Run()
         {
             Console.WriteLine("== assembly identity ==");

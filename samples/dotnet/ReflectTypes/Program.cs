@@ -59,6 +59,12 @@ namespace ReflectTypes
                 return;
             }
 
+            if (args.Length > 0 && args[0] == "assembly-get-assembly")
+            {
+                ReflectAssemblySubset.Program.RunGetAssembly();
+                return;
+            }
+
             ReflectTypeSubset.Program.Run();
             ReflectArrayTypeSubset.Program.Run();
             ArrayAssignabilitySubset.Program.Run();
