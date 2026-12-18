@@ -1756,20 +1756,25 @@ static const Dn2CppTypeInfo* dn2cpp_type_registry_find_in_assembly(const char* n
     if (depth > 16)
         return nullptr;
     size_t parentLen = parentName == nullptr ? 0 : std::strlen(parentName);
+    const bool folded = ignoreCase != 0;
     const Dn2CppTypeInfo* found = nullptr;
     int32_t firstToken = INT32_MAX;
     int32_t lastRank = -1;
     for (int32_t i = 0; i < dn2cpp_type_registry_info.count; i++)
     {
         const Dn2CppTypeRegEntry& row = dn2cpp_type_registry[i];
-        if (!dn2cpp_type_assembly_eq(dn2cpp_ti_assembly_name(row.type), assembly)
+        // Exact names are cheap to compare before fetching the declaring assembly.
+        const char* rowName = folded ? nullptr : row.plain_name();
+        if ((!folded && !dn2cpp_type_name_eq(rowName, name, len, false))
+            || !dn2cpp_type_assembly_eq(dn2cpp_ti_assembly_name(row.type), assembly)
             || (parentAssembly != nullptr
                 && !dn2cpp_type_assembly_eq(dn2cpp_ti_assembly_name(row.type), parentAssembly))
-            || (canonicalParentsOnly && ignoreCase != 0 && !row.caseFoldPathWinner()))
+            || (canonicalParentsOnly && folded && !row.caseFoldPathWinner()))
             continue;
-        const char* rowName = row.plain_name();
+        if (folded)
+            rowName = row.plain_name();
         if (!dn2cpp_type_parent_eq(rowName, parentName, parentLen)
-            || !dn2cpp_type_name_eq(rowName, name, len, ignoreCase != 0))
+            || (folded && !dn2cpp_type_name_eq(rowName, name, len, true)))
             continue;
         int32_t token = row.type->reflection().metadataToken;
         if (found == nullptr || row.caseFoldRank() > lastRank
@@ -1793,12 +1798,13 @@ static const Dn2CppTypeInfo* dn2cpp_type_registry_find_in_assembly(const char* n
     for (int32_t i = 0; i < dn2cpp_type_registry_info.forwarderCount; i++)
     {
         const Dn2CppTypeForwarder& row = dn2cpp_type_registry_info.forwarders[i];
-        if (!dn2cpp_type_assembly_eq(row.sourceAssembly, assembly)
+        if ((!folded && !dn2cpp_type_name_eq(row.name, name, len, false))
+            || !dn2cpp_type_assembly_eq(row.sourceAssembly, assembly)
             || (parentAssembly != nullptr
                 && !dn2cpp_type_assembly_eq(row.sourceAssembly, parentAssembly))
-            || (canonicalParentsOnly && ignoreCase != 0 && !row.caseFoldPathWinner)
+            || (canonicalParentsOnly && folded && !row.caseFoldPathWinner)
             || !dn2cpp_type_parent_eq(row.name, parentName, parentLen)
-            || !dn2cpp_type_name_eq(row.name, name, len, ignoreCase != 0))
+            || (folded && !dn2cpp_type_name_eq(row.name, name, len, true)))
             continue;
         if (forward == nullptr || row.caseFoldRank > forwardRank)
         {
