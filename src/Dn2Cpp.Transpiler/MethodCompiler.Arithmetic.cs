@@ -1889,16 +1889,28 @@ internal sealed partial class MethodCompiler
                 string ct = CppTypes.Of(element);
                 string st = CppTypes.StorageOf(element);
                 string addr = ElemAddr(arr, idx);
-                // Narrow the int32 stack value into the packed slot (st == ct for
-                // every non-sub-word type, so the cast is the original one).
-                Emit(st == ct
-                    ? $"*({ct}*){addr} = {Cast(val, ct)};"
-                    : $"*({st}*){addr} = ({st})({Cast(val, ct)});");
-                if (element.ContainsGcReferences())
-                    Emit($"dn2cpp_gc_write_barrier((void*)({addr}));");
+                EmitArrayValueStore(element, ct, st, addr, val);
                 break;
             }
         }
+    }
+
+    private void EmitArrayValueStore(TypeDesc element, string stackType, string storageType,
+        string address, StackEntry value)
+    {
+        string rhs = Cast(value, stackType);
+        if (storageType != stackType)
+            rhs = $"({storageType})({rhs})";
+        if (!element.ContainsGcReferences())
+        {
+            Emit($"*({storageType}*){address} = {rhs};");
+            return;
+        }
+
+        // Capture the slot in the lvalue, keeping RHS evaluation first.
+        string slot = NewTemp("void*");
+        Emit($"*({storageType}*)({slot} = {address}) = {rhs};");
+        Emit($"dn2cpp_gc_write_barrier({slot});");
     }
 
     private void EmitLdelema(TypeDesc element, int token, string? expectedElement = null, bool addressCall = false)

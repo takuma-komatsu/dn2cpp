@@ -510,9 +510,7 @@ internal sealed partial class MethodCompiler
                     default:
                     {
                         string addr = $"dn2cpp_elem_addr(({Cast(arr, "Dn2CppArrayN*")}), {idx.Expr})";
-                        Emit($"*({et}*){addr} = {Cast(value, et)};");
-                        if (arrayType.Element!.ContainsGcReferences())
-                            Emit($"dn2cpp_gc_write_barrier((void*)({addr}));");
+                        EmitArrayValueStore(arrayType.Element!, et, et, addr, value);
                         break;
                     }
                 }
@@ -609,13 +607,7 @@ internal sealed partial class MethodCompiler
             }
             else
             {
-                // Narrow the int32 stack value into the packed slot; st == ct for
-                // every non-sub-word element, so the cast is the original one.
-                Emit(st == ct
-                    ? $"*({ct}*){addrExpr} = {Cast(value, ct)};"
-                    : $"*({st}*){addrExpr} = ({st})({Cast(value, ct)});");
-                if (arrayType.Element!.ContainsGcReferences())
-                    Emit($"dn2cpp_gc_write_barrier((void*)({addrExpr}));");
+                EmitArrayValueStore(arrayType.Element!, ct, st, addrExpr, value);
             }
         }
         else if (name == "Address")
