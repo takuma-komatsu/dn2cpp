@@ -122,10 +122,21 @@ int32_t dn2cpp_path_is_rooted(Dn2CppString* p)
     return 0;
 }
 
+static int32_t dn2cpp_path_filename_start(const Dn2CppString* p)
+{
+    const int32_t start = dn2cpp_path_last_sep(p) + 1;
+#if defined(_WIN32)
+    // A drive designator remains part of the root even without a separator.
+    if (start == 0 && p->length >= 2 && dn2cpp_is_drive_letter(p->chars[0]) && p->chars[1] == u':')
+        return 2;
+#endif
+    return start;
+}
+
 Dn2CppString* dn2cpp_path_get_filename(Dn2CppString* p)
 {
     if (p == nullptr) return nullptr;
-    int32_t start = dn2cpp_path_last_sep(p) + 1; // 0 when no separator
+    const int32_t start = dn2cpp_path_filename_start(p);
     return dn2cpp_string_from_chars(p->chars + start, p->length - start);
 }
 
@@ -183,7 +194,7 @@ Dn2CppString* dn2cpp_path_get_extension(Dn2CppString* p)
 Dn2CppString* dn2cpp_path_get_filename_without_extension(Dn2CppString* p)
 {
     if (p == nullptr) return nullptr;
-    int32_t start = dn2cpp_path_last_sep(p) + 1;
+    const int32_t start = dn2cpp_path_filename_start(p);
     int32_t end = p->length;
     for (int32_t i = p->length - 1; i >= start; i--)
         if (p->chars[i] == u'.') { end = i; break; }
