@@ -44,6 +44,7 @@ namespace ReflectTypes
             if (args.Length > 0 && args[0] == "type-gettype-ignorecase")
             {
                 TypeNameRegistrySubset.Program.RunIgnoreCase();
+                TypeNameRegistrySubset.Program.RunNullNames();
                 return;
             }
 

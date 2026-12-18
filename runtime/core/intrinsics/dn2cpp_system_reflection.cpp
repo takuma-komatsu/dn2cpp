@@ -2133,6 +2133,8 @@ public:
 Dn2CppType* dn2cpp_type_get_by_name(Dn2CppString* name, int32_t throwOnError,
     int32_t ignoreCase, const char* callerAssembly)
 {
+    if (name == nullptr)
+        dn2cpp_throw_argument_null_param("typeName");
     Dn2CppTypeLookupNameBuffer buffer;
     const auto key = buffer.encode(name);
     if (key.data() != nullptr)
