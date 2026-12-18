@@ -571,6 +571,7 @@ run_locale_env oracle oracle "" dotnet "$_CG_APP" culture-thread-defaults
 gate_output compare "$native" "$oracle"
 gate_output witness "$native" 'defaults unset=True/True' \
     'worker default cultures=fr-FR/ja-JP' 'explicit stays=True/True/True/True' \
+    'null current=value/True/True' 'null UI=value/True/True' \
     --count 1 --policy crlf
 
 echo "-- frozen unknown-region currency: foo-ZZ and zz-ZZ"
