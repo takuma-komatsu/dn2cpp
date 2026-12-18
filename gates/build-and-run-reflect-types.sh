@@ -448,6 +448,10 @@ gate_type_gettype_ignorecase_asserts() {
     gate_output compare "$native" "$expected" || return $?
     gate_output witness "$native" 'Type.GetType throwOnError and ignoreCase end' --count any --policy crlf \
         || { echo 'FAIL: Type.GetType ignoreCase section did not run' >&2; return 1; }
+    gate_output witness "$native" --count 1 --policy crlf \
+        'null name 0=ArgumentNullException:typeName' 'null name 1=ArgumentNullException:typeName' \
+        'null name 2=ArgumentNullException:typeName' 'null name 3=ArgumentNullException:typeName' \
+        'null name 4=ArgumentNullException:typeName' || return $?
 
     # An open leaf resolves without registering its enclosing types. Constructed
     # types, including a nested struct with repeated arguments, still own registry rows.

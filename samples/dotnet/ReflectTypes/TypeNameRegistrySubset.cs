@@ -109,6 +109,34 @@ namespace TypeNameRegistrySubset
             }
             Console.WriteLine("Type.GetType throwOnError and ignoreCase end");
         }
+
+        internal static void RunNullNames()
+        {
+            for (int form = 0; form < 5; form++)
+            {
+                Console.Write("null name " + form + "=");
+                try
+                {
+                    Type type = form switch
+                    {
+                        0 => Type.GetType(null),
+                        1 => Type.GetType(null, false),
+                        2 => Type.GetType(null, true),
+                        3 => Type.GetType(null, false, true),
+                        _ => Type.GetType(null, true, true),
+                    };
+                    Console.WriteLine(Show(type));
+                }
+                catch (ArgumentNullException e)
+                {
+                    Console.WriteLine("ArgumentNullException:" + e.ParamName);
+                }
+                catch (TypeLoadException)
+                {
+                    Console.WriteLine("TypeLoadException");
+                }
+            }
+        }
     }
 }
 
