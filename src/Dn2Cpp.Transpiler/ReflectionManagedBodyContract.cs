@@ -14,6 +14,7 @@ internal static class ReflectionManagedBodyContract
             or "get_DeclaredProperties" or "get_DeclaredMembers" or "get_DeclaredEvents"
             or "get_DeclaredNestedTypes" or "get_ImplementedInterfaces" or "get_GenericTypeParameters"
             or "IsAssignableFrom"
+        || owner == "System.Exception" && name is "get_HelpLink" or "set_HelpLink"
         || owner == "System.Reflection.MethodBase" && name == "GetMethodBody"
         || owner == "System.Reflection.Assembly" && name is ".ctor" or "get_IsCollectible"
         || owner == "System.Reflection.RuntimeAssembly" && name == "get_IsCollectible"
@@ -56,6 +57,7 @@ internal static class ReflectionManagedBodyContract
         string typeName = owner switch
         {
             "System.Type" => "Type",
+            "System.Exception" => "Exception",
             "System.RuntimeType" => "RuntimeType",
             "System.Reflection.TypeInfo" => "TypeInfo",
             "System.Reflection.MemberInfo" => "MemberInfo",
@@ -68,7 +70,7 @@ internal static class ReflectionManagedBodyContract
             _ => "RuntimeCustomAttributeData",
         };
         if (!type.GetDeclaringType().IsNil || type.GetGenericParameters().Count != 0
-            || !reader.StringComparer.Equals(type.Namespace, owner is "System.Type" or "System.RuntimeType" ? "System" : "System.Reflection")
+            || !reader.StringComparer.Equals(type.Namespace, owner is "System.Type" or "System.RuntimeType" or "System.Exception" ? "System" : "System.Reflection")
             || !reader.StringComparer.Equals(type.Name, typeName) || !reader.StringComparer.Equals(method.Name, name)
             || method.GetGenericParameters().Count != 0 || method.RelativeVirtualAddress == 0
             || method.ImplAttributes != MethodImplAttributes.IL)
@@ -76,6 +78,15 @@ internal static class ReflectionManagedBodyContract
         var signature = reader.GetBlobReader(method.Signature);
         const MethodAttributes newVirtual = MethodAttributes.Public | MethodAttributes.Virtual
             | MethodAttributes.NewSlot | MethodAttributes.HideBySig;
+        if (owner == "System.Exception")
+        {
+            bool setter = name == "set_HelpLink";
+            return method.Attributes == (newVirtual | MethodAttributes.SpecialName)
+                && signature.RemainingBytes == (setter ? 4 : 3)
+                && signature.ReadByte() == 0x20 && signature.ReadByte() == (setter ? 1 : 0)
+                && (!setter || signature.ReadByte() == (byte)SignatureTypeCode.Void)
+                && signature.ReadByte() == (byte)SignatureTypeCode.String;
+        }
         // TypeInfo declares concrete virtual APIs forwarding to Type. Runtime Type
         // objects have no managed vtable: dispatch to the CoreLib body on those
         // receivers, but retain normal override dispatch for managed subclasses.

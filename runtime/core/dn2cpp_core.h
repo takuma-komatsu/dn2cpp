@@ -916,6 +916,7 @@ struct Dn2CppExceptionObject : Dn2CppObject
     Dn2CppObject* inner;
     int32_t hresult;
     const Dn2CppExcTrace* trace;
+    Dn2CppString* helpLink;
 };
 
 struct Dn2CppArrayRef;

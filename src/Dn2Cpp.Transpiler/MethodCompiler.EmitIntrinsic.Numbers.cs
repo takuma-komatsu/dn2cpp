@@ -182,10 +182,8 @@ internal sealed partial class MethodCompiler
                 Emit($"{r}->hresult = (int32_t)({v.Expr});");
                 return true;
             }
-            // Exception bookkeeping setters we still don't model (no observable slot in
-            // dn2cpp's exception layout): drop the value + receiver.
+            // Source has no modeled storage.
             case ("System.Exception", "set_Source"):
-            case ("System.Exception", "set_HelpLink"):
                 Pop(); // value
                 Pop(); // this
                 return true;

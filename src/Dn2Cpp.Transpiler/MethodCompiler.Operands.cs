@@ -109,22 +109,17 @@ internal sealed partial class MethodCompiler
 
     /// <summary>True when a field's declaring class is System.Exception itself — an
     /// intrinsic type with no emitted struct, so its instance fields cannot be accessed
-    /// through the ordinary layout. Only the two fields dn2cpp's exception model carries
-    /// (message, inner) map onto the Dn2CppExceptionObject prefix; the accessors below
-    /// fail loudly on any other. Reached by the get_Message override bodies the
-    /// used-virtual reach pulls in (FileNotFoundException reads/writes _message).</summary>
+    /// through the ordinary layout. Message, inner exception and HelpLink map onto the
+    /// Dn2CppExceptionObject prefix. The field accessors reject other fields.</summary>
     private static bool IsExceptionBaseField(ClassInfo cls) => cls.FullName == "System.Exception";
 
     /// <summary>The C++ prefix-slot type of a mapped System.Exception field.</summary>
     private static string ExceptionFieldCppType(FieldInfo fld) =>
-        fld.Name == "_message" ? "Dn2CppString*" : "Dn2CppObject*";
+        fld.Name is "_message" or "_helpURL" ? "Dn2CppString*" : "Dn2CppObject*";
 
     /// <summary>The lvalue for a System.Exception-declared instance field, reinterpreted
-    /// onto the Dn2CppExceptionObject prefix. Only <c>_message</c> and
-    /// <c>_innerException</c> are modeled; any other Exception field (_HResult, _source,
-    /// _stackTrace, _data, …) throws a loud, catchable transpile-time error naming it —
-    /// far better than emitting C++ that references a struct member that does not exist,
-    /// which would fail in the C++ compile.</summary>
+    /// onto the Dn2CppExceptionObject prefix. Fields without a native slot fail at
+    /// transpile time instead of referring to a nonexistent C++ member.</summary>
     private string ExceptionFieldLValue(FieldInfo fld, StackEntry obj)
     {
         string recv = $"((Dn2CppExceptionObject*)({obj.Expr}))";
@@ -132,10 +127,11 @@ internal sealed partial class MethodCompiler
         {
             "_message" => $"{recv}->message",
             "_innerException" => $"{recv}->inner",
+            "_helpURL" when fld.DeclaringClass.Module.AssemblyName == "System.Private.CoreLib"
+                && fld.Type.IsString => $"dn2cpp_null_check({recv})->helpLink",
             _ => throw new NotSupportedException(
                 $"{_method.DeclaringClass.FullName}.{_method.Name}: System.Exception field "
-                + $"'{fld.Name}' is not modeled by dn2cpp's exception layout — only _message and "
-                + "_innerException map onto the Dn2CppExceptionObject prefix "
+                + $"'{fld.Name}' is not modeled by dn2cpp's exception layout "
                 + $"[chain: {_c.ReachChain(_method)}]"),
         };
     }

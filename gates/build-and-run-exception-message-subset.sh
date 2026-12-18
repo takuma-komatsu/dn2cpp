@@ -72,7 +72,7 @@ DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|exception-message-full
 DN2CPP_GATE_EXTRA_INPUTS="${DN2CPP_GATE_EXTRA_INPUTS:-} samples/dotnet/ExceptionMessageSubset/OrdinaryReflectionArgumentSubset.cs"
 DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|ordinary-reflection-arguments:${DN2CPP_BEFORE_ORDINARY_REFLECTION_ARGUMENTS:-}"
 DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|before-array-shape-fields|before-runtime-hresult|before-lazy-aggregate-message|before-aggregate-enumerable|before-derived-aggregate|before-aggregate-serialization"
-DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|before-member-access-constructors|before-aggregate-details"
+DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|before-member-access-constructors|before-aggregate-details|before-help-link"
 
 ancestry_app="gates/fixtures/runtime-exception-ancestry/bin/$CONFIG/$TFM/RuntimeExceptionAncestry.dll"
 fields_app="gates/fixtures/runtime-argument-fields/bin/$CONFIG/$TFM/RuntimeArgumentFields.dll"
@@ -95,6 +95,12 @@ gate_extra_asserts() {
     local out="$1" native before prefix line app name fixture expected actual
     gate_capture_ok "$out/assert-native-1" run_bounded "./$out/ExceptionMessageSubset"
     native="$out/assert-native-1.stdout"
+
+    gate_capture_ok "$out/before-help-link" run_bounded dotnet "$_CG_APP" before-help-link
+    gate_output prefix "$native" "$out/before-help-link.stdout" --before '== exception help link ==' --policy crlf || return $?
+    gate_output witness "$native" --count 1 --policy crlf 'help link default=True/True' \
+        'help link values=link/first/second' 'help link empty=True' 'help link reset=True/second' \
+        'help link virtual=3/1' 'help link runtime default=True' 'help link runtime=runtime' || return $?
 
     gate_capture_ok "$out/before-terminal-catch" run_bounded dotnet "$_CG_APP" before-terminal-catch
     gate_output prefix "$native" "$out/before-terminal-catch.stdout" --before 'terminal catch entered' --policy crlf || return $?
