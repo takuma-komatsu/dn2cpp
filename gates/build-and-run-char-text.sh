@@ -9,8 +9,9 @@
 # across collection; classification and ConvertToUtf32 use their own index text.
 # String.GetHashCode(StringComparison) matches each comparer and rejects invalid values.
 # Char value equality and hashes agree across direct, boxed and generic calls.
+# TextInfo preserves instance state and the input CoreLib's invariant scalar casing.
 source "$(dirname "$0")/_common.sh"
-DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|before-comparison-hashes"
+DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|before-comparison-hashes|textinfo-named"
 
 gate_extra_asserts() {
     local out="$1" native before prefix line
@@ -54,6 +55,18 @@ gate_extra_asserts() {
         'valid utf32 pair success=128578' 'valid surrogate pair success=True' 'char index after GC:0 param=s' \
         'char index after GC:1 param=index' 'char index after GC:2 param=index' \
         'Char indexed validation fields end' || exit 1
+
+    gate_output witness "$native" --policy crlf '== Invariant TextInfo.ToTitleCase ==' \
+        'words=Hello USA' 'title letter=n=4 [01C5 0075 0072 006F]' \
+        'empty=n=0 []' 'null=str' 'method group=Good USA' 'TextInfo titlecase end' || exit 1
+    gate_output witness "$native" --policy crlf '== TextInfo object and casing ==' \
+        'identity=True/False' 'separators=+:,:|:|:|:|' 'read-only=True/False/False/True' \
+        'separator null=value' 'separator read-only' 'rune=66560/66600' 'textinfo rune=66560:66600:97' \
+        'lower null=str' 'upper null=str' 'TextInfo object and casing end' || exit 1
+    gate_capture_ok "$out/assert-textinfo-named" run_bounded "./$out/CharText" textinfo-named
+    gate_output witness "$out/assert-textinfo-named.stdout" --policy crlf \
+        'named culture=PlatformNotSupportedException' 'named upper refused' 'named lower refused' \
+        'named rune refused' 'named default separator refused' 'named identity=tr-TR/1055/|' || exit 1
 }
 
 corelib_diff_gate CharText

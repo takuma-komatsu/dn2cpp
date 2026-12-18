@@ -2072,7 +2072,7 @@ internal sealed partial class CppEmitter
         // (CnRef -> Dn2CppObject*), the forwarder keeps this instantiation's real
         // signature — every position whose spelling differs converts through the SAME
         // funnel the direct-call binder uses (MethodCompiler.ErasedBoundaryCast → Cast), so
-        // a headerless position (the NFI trio) wraps into the erased slot
+        // a headerless position (the NFI types) wraps into the erased slot
         // and unwraps out of it instead of riding a plain C cast, and the verdict is never
         // maintained in a second place. Every other differing spelling keeps its C cast.
         // A statement attribute would override an already forced-inline body.
@@ -4648,7 +4648,7 @@ internal sealed partial class CppEmitter
                     // The thunk parameter is typed at the concrete interface element while
                     // the canonical impl body's is `Dn2CppObject*`, so the forward casts
                     // (dropping const, widening the reference); a matching type casts to
-                    // itself. A headerless element (the NFI trio) must be
+                    // itself. A headerless element (the NFI types) must be
                     // WRAPPED rather than punned: the ref-array SLOTS hold the interned
                     // wrapper, and IndexOf/Contains inside the canonical body compare the
                     // argument against those slots.
@@ -5990,8 +5990,7 @@ internal sealed partial class CppEmitter
             var (ptr, cpp) = Classify(ps[i]);
             if (MethodCompiler.IsNfiCppType(cpp))
             {
-                // A headerless intrinsic parameter (CultureInfo/NumberFormatInfo/
-                // TextInfo — the const Dn2CppNumberFormatInfo* lowering). The boxed
+                // A headerless CultureInfo or NumberFormatInfo parameter. The boxed
                 // argument array holds the MANAGED form: an `object[]` element got
                 // the interned wrapper at its own escape, so handing args[i] to a
                 // parameter that means the raw struct pointer punts a wrapper into
@@ -6040,9 +6039,7 @@ internal sealed partial class CppEmitter
                 // headerless pointer, and Invoke's contract is to hand back an
                 // `object`. Wrap it, with the DECLARED static kind rather than
                 // the runtime PROVIDER probe — the kind is a property of this
-                // shape, so it rides the dedup key and the thunk stays exact for
-                // a TextInfo return, which the isNfi probe cannot tell from a
-                // culture.
+                // shape, so it also rides the dedup key.
                 nfiRetKind = MethodCompiler.NfiKindOf(ret);
                 retSig = "const Dn2CppNumberFormatInfo*";
                 retToken = "N" + nfiRetKind["DN2CPP_NFI_KIND_".Length..];
@@ -7389,7 +7386,7 @@ internal sealed partial class CppEmitter
 
         // The trampoline IS an f_method, so its signature is spelled in f_method's
         // canonical erased ABI (MethodCompiler.NfiErasedAbi): every wrappable
-        // headerless position (the NFI trio) is a
+        // headerless position (the NFI types) is a
         // Dn2CppObject* here, which is exactly what the delegate invoker's
         // function-pointer cast says and exactly what the boxed reflbind world
         // underneath speaks — the invoker wraps such an argument before the call
@@ -8242,7 +8239,7 @@ internal sealed partial class CppEmitter
 
     /// <summary>One forwarded argument of an interface-slot thunk, cast to the
     /// implementation's spelling. A headerless intrinsic parameter
-    /// (CultureInfo/NumberFormatInfo/TextInfo — the <c>const Dn2CppNumberFormatInfo*</c>
+    /// (CultureInfo/NumberFormatInfo — the <c>const Dn2CppNumberFormatInfo*</c>
     /// lowering) is UNWRAPPED rather than cast: the caller of a slot whose canonical
     /// interface erases the position hands over the interned wrapper
     /// (<see cref="MethodCompiler.NfiWrapErasedCallArgs"/>), and a concrete

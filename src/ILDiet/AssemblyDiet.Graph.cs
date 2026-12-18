@@ -183,6 +183,7 @@ internal sealed partial class AssemblyDiet
         {
             NoteMediumMethod(method);
             ReachDefaultPrincipalTarget(method);
+            ReachTextInfoCasing(method);
         }
         // Framework tracing calls and retained callables use the primary's
         // no-listener lowering, so their copied or stripped IL is metadata only.

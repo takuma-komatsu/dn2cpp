@@ -4,8 +4,7 @@ using System.Globalization;
 
 namespace CultureEscapeSubset
 {
-    // An intrinsic-represented reference type (CultureInfo / NumberFormatInfo /
-    // TextInfo — all lowered to the headerless `const Dn2CppNumberFormatInfo*`)
+    // A headerless CultureInfo or NumberFormatInfo reference
     // escaping into an `object` context. The escape must mint a real managed
     // object (the interned runtime wrapper, dn2cpp_nfi_wrap) — a raw pointer
     // stored as `object` makes every object-generic consumer (ToString
@@ -72,7 +71,7 @@ namespace CultureEscapeSubset
             object invInfo = NumberFormatInfo.InvariantInfo;
             Console.WriteLine("invInfo:" + invInfo.GetType().Name);
 
-            // TextInfo escape (same headerless representation).
+            // Unlike the numeric payloads, TextInfo already has its managed header.
             object ti = en.TextInfo;
             Console.WriteLine("ti:" + ti.GetType().Name);
 

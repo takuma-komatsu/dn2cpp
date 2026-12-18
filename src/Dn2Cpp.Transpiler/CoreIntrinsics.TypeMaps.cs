@@ -334,8 +334,7 @@ internal static class CoreIntrinsicTypeMaps
         "System.Globalization.NumberFormatInfo",
         "System.Globalization.DateTimeFormatInfo",
         "System.IFormatProvider",
-        // TextInfo rides the culture pointer for ListSeparator and its culture-bearing
-        // ToString display. Its ICU-backed casing methods stay bounded carve-outs.
+        // TextInfo has its own managed identity and invariant casing backend.
         "System.Globalization.TextInfo",
         // System.Buffers.SearchValues — the arity-0 static factory (Create). The generic
         // instance type SearchValues<T> is in s_intrinsicGenericCpp below (same split as
@@ -770,8 +769,7 @@ internal static class CoreIntrinsicTypeMaps
         ["System.Globalization.CultureInfo"] = "const Dn2CppNumberFormatInfo*",
         ["System.Globalization.NumberFormatInfo"] = "const Dn2CppNumberFormatInfo*",
         ["System.IFormatProvider"] = "Dn2CppObject*",
-        // TextInfo carries the same culture pointer for ListSeparator and ToString.
-        ["System.Globalization.TextInfo"] = "const Dn2CppNumberFormatInfo*",
+        ["System.Globalization.TextInfo"] = "Dn2CppTextInfo*",
         // System.Decimal: an intrinsic value type backed by the runtime 96-bit
         // Dn2CppDecimal (no trailing '*' -> IsValueType, passed by value).
         ["System.Decimal"] = "Dn2CppDecimal",

@@ -656,6 +656,7 @@ internal sealed partial class MethodCompiler
                 || CoreIntrinsics.IsTaskFactoryApmBody(callee)
                 || CoreIntrinsics.IsTaskLifecycle(callee)
                 || CoreIntrinsics.IsDateTimeCultureManagedBody(callee)
+                || CoreIntrinsics.IsTextInfoMappedBody(callee)
                 || CoreIntrinsics.IsReflectionManagedBody(callee)
                 || CoreIntrinsics.BrRuntimeTypeHandleConstructName.Matches(callee)
                 || CoreIntrinsics.BrStringRawByteReference.Matches(callee)

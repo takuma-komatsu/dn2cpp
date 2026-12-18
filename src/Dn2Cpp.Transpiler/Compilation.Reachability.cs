@@ -247,6 +247,8 @@ internal sealed partial class Compilation
                 NoteInvariantCompareInfoFactory(m);
             else if (wrapper.Effect == CallableEffect.TaskExceptionHolder)
                 NoteTaskExceptionHolder(m);
+            else if (wrapper.Effect == CallableEffect.TextInfoCasing)
+                ReachEntered(ResolveTextInfoInvariantCasing(m));
             RegisterIntrinsicWrapper(m);
             return;
         }

@@ -1,6 +1,7 @@
 #nullable disable
 using System;
 using System.Globalization;
+using System.Text;
 
 // The culture-taking / (string,int) / static-and-provider Char & String overloads
 // that a real game (Thrive) reaches. dn2cpp is invariant-only, so every
@@ -104,6 +105,90 @@ class Program
         Console.WriteLine("-- TextInfo.ToUpper(string) --");
         Console.WriteLine(Dump(inv.TextInfo.ToUpper("Café Déjà 42")));
         Console.WriteLine(Dump(inv.TextInfo.ToUpper("abc")));
+    }
+
+    internal static void RunTitleCase()
+    {
+        var text = CultureInfo.InvariantCulture.TextInfo;
+
+        Console.WriteLine("== Invariant TextInfo.ToTitleCase ==");
+        Console.WriteLine("words=" + text.ToTitleCase("hELLo USA"));
+        // The ASCII apostrophe and the curly quotation mark break words differently.
+        Console.WriteLine("apostrophes=" + Dump(text.ToTitleCase("o'NEILL o\u2019NEILL")));
+        Console.WriteLine("title letter=" + Dump(text.ToTitleCase("\u01C6uro")));
+        Console.WriteLine("supplementary=" + Dump(text.ToTitleCase("\U00010428EST a\U00010400")));
+        Console.WriteLine("invariant i=" + Dump(text.ToTitleCase("\u0131ST b\u0130g")));
+        Console.WriteLine("empty=" + Dump(text.ToTitleCase("")));
+        try
+        {
+            _ = text.ToTitleCase(null);
+            Console.WriteLine("null accepted");
+        }
+        catch (ArgumentNullException e)
+        {
+            Console.WriteLine("null=" + e.ParamName);
+        }
+
+        Func<string, string> bound = text.ToTitleCase;
+        Console.WriteLine("method group=" + bound("good USA"));
+        Console.WriteLine("TextInfo titlecase end");
+    }
+
+    internal static void RunTextInfoModel()
+    {
+        Console.WriteLine("== TextInfo object and casing ==");
+        var culture = new CultureInfo("", false);
+        var text = culture.TextInfo;
+        var other = new CultureInfo("", false).TextInfo;
+        var inv = CultureInfo.InvariantCulture.TextInfo;
+        Console.WriteLine($"identity={ReferenceEquals(text, culture.TextInfo)}/{ReferenceEquals(text, other)}");
+        Console.WriteLine($"invariant={inv.CultureName}/{inv.LCID}/{inv.ANSICodePage}/{inv.OEMCodePage}"
+            + $"/{inv.MacCodePage}/{inv.EBCDICCodePage}/{inv.IsRightToLeft}/{inv.IsReadOnly}");
+        text.ListSeparator = "|";
+        var clone = (TextInfo)((ICloneable)text).Clone();
+        var readOnly = TextInfo.ReadOnly(text);
+        var cultureClone = (CultureInfo)culture.Clone();
+        var cultureReadOnly = CultureInfo.ReadOnly(culture);
+        text.ListSeparator = "+";
+        Console.WriteLine($"separators={text.ListSeparator}:{other.ListSeparator}:{clone.ListSeparator}:{readOnly.ListSeparator}"
+            + $":{cultureClone.TextInfo.ListSeparator}:{cultureReadOnly.TextInfo.ListSeparator}");
+        Console.WriteLine($"read-only={ReferenceEquals(readOnly, TextInfo.ReadOnly(readOnly))}/{clone.IsReadOnly}"
+            + $"/{cultureClone.TextInfo.IsReadOnly}/{cultureReadOnly.TextInfo.IsReadOnly}");
+        try { readOnly.ListSeparator = null; }
+        catch (ArgumentNullException e) { Console.WriteLine("separator null=" + e.ParamName); }
+        try { readOnly.ListSeparator = ";"; }
+        catch (InvalidOperationException) { Console.WriteLine("separator read-only"); }
+
+        Console.WriteLine("upper=" + Dump(inv.ToUpper("a\U00010428\uD801x")));
+        Console.WriteLine("lower=" + Dump(inv.ToLower("A\U00010400\uDC28Y")));
+        Console.WriteLine($"char={H(inv.ToUpper('\u0131'))}/{H(inv.ToLower('\u0130'))}");
+        Console.WriteLine($"rune={Rune.ToUpper(new Rune(0x10428), CultureInfo.InvariantCulture).Value}"
+            + $"/{Rune.ToLower(new Rune(0x10400), CultureInfo.InvariantCulture).Value}");
+        Func<Rune, Rune> lowerRune = inv.ToLower;
+        Console.WriteLine($"textinfo rune={inv.ToUpper(new Rune(0x10428)).Value}:"
+            + $"{lowerRune(new Rune(0x10400)).Value}:{lowerRune(new Rune('A')).Value}");
+        try { _ = inv.ToLower((string)null); }
+        catch (ArgumentNullException e) { Console.WriteLine("lower null=" + e.ParamName); }
+        try { _ = inv.ToUpper((string)null); }
+        catch (ArgumentNullException e) { Console.WriteLine("upper null=" + e.ParamName); }
+        Console.WriteLine("TextInfo object and casing end");
+    }
+
+    internal static void RunNamedTextInfo()
+    {
+        var text = new CultureInfo("tr-TR", false).TextInfo;
+        try { _ = text.ToTitleCase("istanbul"); }
+        catch (PlatformNotSupportedException) { Console.WriteLine("named culture=PlatformNotSupportedException"); }
+        try { _ = text.ToUpper('i'); }
+        catch (PlatformNotSupportedException) { Console.WriteLine("named upper refused"); }
+        try { _ = text.ToLower("I"); }
+        catch (PlatformNotSupportedException) { Console.WriteLine("named lower refused"); }
+        try { _ = text.ToUpper(new Rune('i')); }
+        catch (PlatformNotSupportedException) { Console.WriteLine("named rune refused"); }
+        try { _ = text.ListSeparator; }
+        catch (PlatformNotSupportedException) { Console.WriteLine("named default separator refused"); }
+        text.ListSeparator = "|";
+        Console.WriteLine($"named identity={text.CultureName}/{text.LCID}/{text.ListSeparator}");
     }
 
     static void PrintTryParse(string s)

@@ -1625,6 +1625,23 @@ GetHashCode bodies remain intact. Null receivers fail before cache access; cold
 allocation is conservatively classified even for warmed callers. This does not
 initialize ICU/NLS handles or add arbitrary linguistic comparison capabilities.
 
+TextInfo is a separate managed object cached lazily by its CultureInfo instance;
+it never aliases number-format data. The cache belongs to the culture payload
+and is separate from NumberFormatInfo's layout. CultureInfo.Clone copies a
+materialized TextInfo as writable, and CultureInfo.ReadOnly preserves its separator in a
+read-only TextInfo. The TextInfo Clone and ReadOnly operations also preserve
+the selected separator and follow their normal reference-identity rules.
+
+The invariant TextInfo supports char, Rune, string and title casing, direction,
+default separator and code-page queries. String and Rune casing reuse the input
+CoreLib's scalar casing bodies, and title casing uses its own word-breaking body;
+no locale casing table is added. Named cultures retain their modeled TextInfo
+name, display, LCID, equality and custom separator state, but named-culture
+casing, direction, code pages and default separators throw
+`PlatformNotSupportedException`. The explicit deserialization callback throws
+the same exception as the reference CoreLib. Full locale data and
+serialization are not provided by this model.
+
 Native CultureInfo values have a headerless representation distinct from managed
 subclasses. Calls to the public string- and LCID-based base constructors,
 including their user-override overloads, throw a catchable

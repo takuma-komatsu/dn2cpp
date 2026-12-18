@@ -323,7 +323,7 @@ internal sealed partial class MethodCompiler
             {
                 var o = Pop();
                 // Through Cast, not a C cast: a headerless intrinsic receiver
-                // (CultureInfo/NumberFormatInfo/TextInfo — the
+                // (CultureInfo/NumberFormatInfo — the
                 // const Dn2CppNumberFormatInfo* lowering) has no type header at
                 // all, so reading ->type off the raw pointer is the misread the
                 // wrap boundary exists to prevent. This IS the object boundary —

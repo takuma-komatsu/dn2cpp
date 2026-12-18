@@ -14,6 +14,12 @@ namespace CharText
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
             CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
 
+            if (args.Length > 0 && args[0] == "textinfo-named")
+            {
+                CultureInvariantOverloadsSubset.Program.RunNamedTextInfo();
+                return;
+            }
+
             CharSubset.Program.__GateEntry();
             CharCasingInvariantSubset.Program.__GateEntry();
             CharClassifySubset.Program.__GateEntry();
@@ -35,6 +41,8 @@ namespace CharText
                 return;
             StringHashComparisonSubset.Run();
             CharSubset.Program.RunValueMethods();
+            CultureInvariantOverloadsSubset.Program.RunTitleCase();
+            CultureInvariantOverloadsSubset.Program.RunTextInfoModel();
         }
     }
 }

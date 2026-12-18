@@ -81,8 +81,8 @@
 # Its LAST TWO sections are not about CultureInfo's API at all; do not prune this
 # bucket by theme.
 #   - CultureEscapeSubset: the object-escape wrap for the HEADERLESS intrinsic
-#     representation (CultureInfo/NumberFormatInfo/TextInfo/IFormatProvider all
-#     lower to `const Dn2CppNumberFormatInfo*`) at the mainstream boundaries.
+#     CultureInfo/NumberFormatInfo representation at the mainstream boundaries,
+#     alongside ordinary managed TextInfo identity.
 #   - CultureEscapeResidueSubset: the boundaries whose IL spells no
 #     conversion — a type-erased ldind.ref/stind.ref byref, a covariant method
 #     group AND the delegate VARIANCE conversion (which emits no IL at all, so

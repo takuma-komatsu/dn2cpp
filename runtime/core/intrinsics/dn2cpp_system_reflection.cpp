@@ -13419,8 +13419,6 @@ static int32_t dn2cpp_array_headerless_kind(const Dn2CppTypeInfo* elem)
         return 1;
     if (std::strcmp(elem->name, "System.Globalization.NumberFormatInfo") == 0)
         return 2;
-    if (std::strcmp(elem->name, "System.Globalization.TextInfo") == 0)
-        return 3;
     return 0;
 }
 
@@ -13453,9 +13451,9 @@ Dn2CppObject* dn2cpp_array_load_ref(const Dn2CppTypeInfo* elem, const void* slot
     if (!rawReference)
         return value;
     int32_t kind = dn2cpp_array_headerless_kind(elem);
-    if (kind >= 1 && kind <= 3)
+    if (kind != 0)
         return dn2cpp_nfi_wrap(reinterpret_cast<const Dn2CppNumberFormatInfo*>(value),
-            kind == 1 ? DN2CPP_NFI_KIND_CULTURE : kind == 2 ? DN2CPP_NFI_KIND_NFI : DN2CPP_NFI_KIND_TEXTINFO);
+            kind == 1 ? DN2CPP_NFI_KIND_CULTURE : DN2CPP_NFI_KIND_NFI);
     return value;
 }
 
@@ -13464,7 +13462,7 @@ void dn2cpp_array_store_ref(const Dn2CppTypeInfo* elem, void* slot, Dn2CppObject
     if (rawReference)
     {
         int32_t kind = dn2cpp_array_headerless_kind(elem);
-        if (kind >= 1 && kind <= 3)
+        if (kind != 0)
             value = reinterpret_cast<Dn2CppObject*>(const_cast<Dn2CppNumberFormatInfo*>(dn2cpp_nfi_unwrap(value)));
     }
     std::memcpy(slot, &value, sizeof(value));
