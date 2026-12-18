@@ -36,6 +36,9 @@ namespace ConsoleIo
             if (args.Length > 0 && args[0] == "before-format-diagnostics")
                 return;
             ConsoleFormatSubset.Program.RunDiagnostics();
+            if (args.Length > 0 && args[0] == "before-drive-file-names")
+                return;
+            PathSubset.Program.RunDriveFileNames();
         }
     }
 }

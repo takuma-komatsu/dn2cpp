@@ -39,6 +39,18 @@ gate_extra_asserts() {
         'line-value-reordered success trace=T2T1 calls=2' 'write-evaluation success trace=F123T3T1T2 calls=3' \
         'write-argument-throw-before-grammar fault=InvalidOperationException:argument-fault trace=F1X calls=0' \
         'write-array-evaluation success trace=FAT1 calls=1' 'Console composite format diagnostics end' || return 1
+    gate_capture_ok "$out/before-drive-file-names" run_bounded dotnet "$_CG_APP" before-drive-file-names
+    gate_output select "$native" "$out/drive-file-names-prefix.stdout" --before '== drive-relative file names ==' \
+        --policy crlf --compare-exact "$out/before-drive-file-names.stdout" || return $?
+    local drive='[C:foo.txt]/[C:foo]' bare='[c:]/[c:]'
+    if [ "$DN2CPP_OS" = windows ]; then
+        drive='[foo.txt]/[foo]'
+        bare='[]/[]'
+    fi
+    gate_output byte-witness "$native" --policy crlf --count 1 \
+        "file-names drive=$drive" "file-names bare=$bare" "file-names span=$drive" \
+        'file-names null=[<null>]/[<null>]' || return $?
+
     printf ABCDEFGHI > "$out/stdin.bin"
     gate_capture_ok "$out/assert-native-4" run_bounded "./$out/ConsoleIo$EXE_EXT" standard-input < "$out/stdin.bin"
     native="$out/assert-native-4.stdout"
@@ -61,5 +73,5 @@ gate_extra_asserts() {
 }
 
 DN2CPP_GATE_EXTRA_INPUTS="gates/fixtures/console-pipes.py gates/fixtures/console-handles.cpp"
-DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|format-diagnostics-prefix-argv:before-format-diagnostics"
+DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|format-diagnostics-prefix-argv:before-format-diagnostics|drive-file-names-prefix-argv:before-drive-file-names"
 corelib_diff_split_gate ConsoleIo --auto-ref

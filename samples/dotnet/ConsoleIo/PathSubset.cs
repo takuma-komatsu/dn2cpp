@@ -12,6 +12,27 @@ internal static class Program
 {
     static void S(string label, string v) => Console.WriteLine($"{label}=[{v}]");
 
+    internal static void RunDriveFileNames()
+    {
+        Console.WriteLine("== drive-relative file names ==");
+        FileNames("drive", "C:foo.txt");
+        FileNames("bare", "c:");
+        FileNames("not-drive", "1:foo.txt");
+        FileNames("nested", "C:dir/sub.txt");
+        FileNames("stream", @"C:\file.txt:stream");
+        FileNames("null", null);
+
+        var span = "C:foo.txt".AsSpan();
+        Console.WriteLine("file-names span=[" + Path.GetFileName(span).ToString() + "]/["
+            + Path.GetFileNameWithoutExtension(span).ToString() + "]");
+    }
+
+    private static void FileNames(string label, string? path)
+    {
+        Console.WriteLine("file-names " + label + "=[" + (Path.GetFileName(path) ?? "<null>") + "]/["
+            + (Path.GetFileNameWithoutExtension(path) ?? "<null>") + "]");
+    }
+
     internal static void __GateEntry()
     {
         // Combine: rooted second arg wins, no doubled separator, empty is dropped.
