@@ -205,6 +205,22 @@ uint64_t read_unsigned(const uint8_t*& cursor, const uint8_t* end = nullptr)
     dn2cpp_throw_invalid_operation();
 }
 
+std::size_t metadata_native_stride(const void* table, Dn2CppMetadataKind kind, std::size_t stride)
+{
+    return kind == Dn2CppMetadataKind::Method && table != nullptr && dn2cpp_metadata_is_method_delta(table)
+        ? sizeof(Dn2CppMethodDelta) : stride;
+}
+
+const uint8_t* metadata_next_packed_record(const uint8_t* record)
+{
+    auto* cursor = record;
+    read_unsigned(cursor);
+    uint64_t length = read_unsigned(cursor);
+    if (length < static_cast<uint64_t>(cursor - record) || (length & 1) != 0)
+        dn2cpp_throw_invalid_operation();
+    return metadata_add(record, length);
+}
+
 int32_t access_flags(int32_t attrs)
 {
     int32_t result = (attrs & 0x10) != 0 ? DN2CPP_FLDA_STATIC : 0;
@@ -219,24 +235,29 @@ const void* dn2cpp_metadata_at(const void* table, Dn2CppMetadataKind kind,
 {
     if ((reinterpret_cast<uintptr_t>(table) & 1) == 0)
     {
-        if (kind == Dn2CppMetadataKind::Method && table != nullptr
-            && dn2cpp_metadata_is_method_delta(table))
-            stride = sizeof(Dn2CppMethodDelta);
         if (table == nullptr && index != 0)
             dn2cpp_throw_invalid_operation();
-        return metadata_index(table, stride, index);
+        return metadata_index(table, metadata_native_stride(table, kind, stride), index);
     }
     auto* record = metadata_subtract(table, 1);
     for (std::size_t i = 0; i < index; i++)
-    {
-        auto* cursor = record;
-        read_unsigned(cursor);
-        uint64_t length = read_unsigned(cursor);
-        if (length < static_cast<uint64_t>(cursor - record) || (length & 1) != 0)
-            dn2cpp_throw_invalid_operation();
-        record = metadata_add(record, length);
-    }
+        record = metadata_next_packed_record(record);
     return metadata_add(record, 1);
+}
+
+std::size_t dn2cpp_metadata_scan_stride(const void* table, Dn2CppMetadataKind kind, std::size_t nativeStride)
+{
+    return (reinterpret_cast<uintptr_t>(table) & 1) != 0
+        ? 0 : metadata_native_stride(table, kind, nativeStride);
+}
+
+const void* dn2cpp_metadata_scan_next(const void* row, std::size_t stride)
+{
+    if (stride == 0)
+        return metadata_add(metadata_next_packed_record(metadata_subtract(row, 1)), 1);
+    if (row == nullptr)
+        dn2cpp_throw_invalid_operation();
+    return metadata_add(row, stride);
 }
 
 namespace {

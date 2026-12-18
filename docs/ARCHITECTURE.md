@@ -2476,6 +2476,8 @@ Reflection-only fields
 are read through `reflection()`. Member handles and tables use the common
 `Dn2CppMetadataHandle` / `Dn2CppMetadataTable` API in
 `runtime/core/dn2cpp_metadata.h`; consumers must not assume a native row array.
+Sequential scans advance from the current handle and preserve row identity.
+Indexing a packed table starts at its first record.
 
 `TranspileOptions.CompressMetadata` defaults to `true`. Setting it to `false`
 through `--no-metadata-compression` forces native rows across all generated
