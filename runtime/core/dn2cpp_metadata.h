@@ -101,6 +101,9 @@ DN2CPP_METADATA_KIND(Dn2CppEnumMember, EnumMember);
 // belongs to the original handle.
 void dn2cpp_metadata_decode(void* destination, Dn2CppMetadataKind kind, const void* handle);
 const void* dn2cpp_metadata_at(const void* table, Dn2CppMetadataKind kind, std::size_t stride, std::size_t index);
+// A zero scan stride marks packed records, whose lengths vary.
+std::size_t dn2cpp_metadata_scan_stride(const void* table, Dn2CppMetadataKind kind, std::size_t nativeStride);
+const void* dn2cpp_metadata_scan_next(const void* row, std::size_t stride);
 bool dn2cpp_metadata_is_image_method(const void* handle);
 
 inline bool dn2cpp_metadata_is_method_delta(const void* data)
@@ -197,6 +200,30 @@ public:
     {
         return Dn2CppMetadataHandle<Row>::from_raw(dn2cpp_metadata_at(data_, Dn2CppMetadataTraits<Row>::kind, sizeof(Row), index));
     }
+    class Cursor
+    {
+        friend class Dn2CppMetadataTable;
+        const void* row_;
+        std::size_t stride_;
+        int32_t remaining_;
+
+        Cursor(const void* first, int32_t count)
+            : row_(first), stride_(count > 1
+                ? dn2cpp_metadata_scan_stride(first, Dn2CppMetadataTraits<Row>::kind, sizeof(Row))
+                : 0), remaining_(count) {}
+    public:
+        explicit operator bool() const { return remaining_ > 0; }
+        constexpr Dn2CppMetadataHandle<Row> operator*() const
+        { return Dn2CppMetadataHandle<Row>::from_raw(row_); }
+        void operator++()
+        {
+            if (--remaining_ > 0)
+                row_ = dn2cpp_metadata_scan_next(row_, stride_);
+        }
+    };
+
+    Cursor scan(int32_t count) const { return Cursor(data_, count); }
+
     friend constexpr bool operator==(Dn2CppMetadataTable a, Dn2CppMetadataTable b)
     { return a.data_ == b.data_; }
     friend constexpr bool operator!=(Dn2CppMetadataTable a, Dn2CppMetadataTable b)

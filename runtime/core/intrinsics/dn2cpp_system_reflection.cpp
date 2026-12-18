@@ -3073,9 +3073,9 @@ static int32_t dn2cpp_collect_methods(const Dn2CppTypeInfo* type, int32_t flags,
         const auto reflection = ti->reflection();
         bool inherited = (ti != type);
         std::vector<int32_t> definitions;
-        for (int32_t i = 0; i < reflection.methodCount; i++)
+        for (auto methods = reflection.methods.scan(reflection.methodCount); methods; ++methods)
         {
-            const auto mi = reflection.methods[i];
+            const auto mi = *methods;
             const auto row = mi.operator->();
             if (!dn2cpp_member_matches(row->attrs, flags, inherited))
                 continue;

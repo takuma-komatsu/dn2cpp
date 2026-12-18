@@ -1608,12 +1608,25 @@ int main()
         auto table = Dn2CppMetadataTable<Dn2CppEnumMember>::from_static(first.bytes.data());
         require(table[0]->value == 1 && table[1]->value == 2, "block and record length varint transitions");
         require(table[1].identity() == first.bytes.data() + padded + 1, "record iteration uses full extent");
+        auto cursor = table.scan(2);
+        require(cursor && *cursor == table[0], "packed scan starts at the first handle");
+        ++cursor;
+        require(cursor && *cursor == table[1], "packed scan advances across the full extent");
+        ++cursor;
+        require(!cursor, "packed scan stops at its row count");
     }
 
     Dn2CppEnumMember native_rows[] = { { empty, INT64_MIN }, { unicode, INT64_MAX } };
     Dn2CppMetadataTable<Dn2CppEnumMember> native_table = native_rows;
     require(native_table[1].identity() == &native_rows[1] && native_table[1]->value == INT64_MAX,
         "native table identity and stride");
+    require(!Dn2CppMetadataTable<Dn2CppEnumMember>{}.scan(0), "empty scan needs no row");
+    auto native_cursor = native_table.scan(2);
+    require(native_cursor && *native_cursor == native_table[0], "native scan starts at the first handle");
+    ++native_cursor;
+    require(native_cursor && *native_cursor == native_table[1], "native scan retains row identity");
+    ++native_cursor;
+    require(!native_cursor, "native scan stops at its row count");
     Dn2CppMetadataHandle<Dn2CppEnumMember> native_handle = &native_rows[0];
     require(native_handle.identity() == &native_rows[0] && native_handle->value == INT64_MIN,
         "native handle remains untagged");
@@ -1682,6 +1695,13 @@ int main()
         "constructor delta preserves original metadata and changes only declaring type");
     require(dn2cpp_metadata_at(deltas, Dn2CppMetadataKind::Method, sizeof(Dn2CppMethodInfo), 1) == &deltas[1],
         "constructor delta table uses descriptor stride");
+    auto delta_cursor = Dn2CppMetadataTable<Dn2CppMethodInfo>::from_raw(deltas).scan(2);
+    require(delta_cursor && *delta_cursor == delta, "delta scan starts at the first handle");
+    ++delta_cursor;
+    require(delta_cursor && (*delta_cursor).identity() == &deltas[1],
+        "delta scan uses descriptor stride without changing identity");
+    ++delta_cursor;
+    require(!delta_cursor, "delta scan stops at its row count");
     auto image_method_handle = Dn2CppMetadataHandle<Dn2CppMethodInfo>::from_static(image_method.bytes.data());
     auto transient_method = record(0, 0, {});
     auto transient_method_handle = Dn2CppMetadataHandle<Dn2CppMethodInfo>::from_static(transient_method.bytes.data());
