@@ -204,6 +204,13 @@ gate_extra_asserts() {
         echo 'FAIL: monomorphic String ToString witness was shared' >&2
         exit 1
     fi
+    gate_output witness "$native" --policy crlf '== nonescaping boxes ==' \
+        'null results: False/20:True/10:True/10:False/20' 'null operands: 8' || exit 1
+    # Allocation counts need not match CoreCLR's optimization choices.
+    gate_capture_ok "$out/nonescaping-box-allocations" \
+        run_bounded "./$out/BoxingPrimitives" nonescaping-box-allocations
+    gate_output witness "$out/nonescaping-box-allocations.stdout" --policy crlf \
+        'null-check bytes int: 0; outcome: 640' 'null-check bytes nullable: 0; outcome: 640' || exit 1
 }
 
 corelib_diff_gate BoxingPrimitives

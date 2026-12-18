@@ -925,8 +925,12 @@ internal sealed partial class MethodCompiler : IEvalStack
 
         PrepareStaticDelegatePointerChains(insns, bodyBlock);
         int insnBodyEnd = _body.Length;
-        foreach (var insn in insns)
+        // Do not elide an allocation at a region boundary or inside a handler
+        // that could observe its failure. Leave async bookkeeping unchanged.
+        bool simplifyBoxUses = bodyBlock.ExceptionRegions.IsEmpty && _async is null && numberResults is null;
+        for (int index = 0; index < insns.Count; index++)
         {
+            var insn = insns[index];
             if (_staticDelegatePointerTail?.Contains(insn.Offset) == true)
                 continue;
             // 1. Close catch blocks ending here (innermost first).
@@ -1060,7 +1064,11 @@ internal sealed partial class MethodCompiler : IEvalStack
             if (_nullReceiverDictionaryChecks?.Contains(insn.Offset) == true)
                 Emit("dn2cpp_null_check(a0);");
             _insnBodyStart = _body.Length;
-            TranslateWithPendingReferenceBarriers(insn);
+            if (simplifyBoxUses && insn.OpCode == ILOpCode.Box
+                && TryEmitNonescapingBox(insns, index, out int consumed))
+                index += consumed;
+            else
+                TranslateWithPendingReferenceBarriers(insn);
             if (numberResults is not null && numberResults.TryGetValue(insn.Offset, out int narrow))
                 Push(StackKind.I4, "int32_t", $"(sizeof(uintptr_t) == 4 ? {narrow} : {Pop().Expr})");
             insnBodyEnd = _body.Length;

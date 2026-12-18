@@ -56,6 +56,11 @@ namespace BoxingPrimitives
             // Pin both cultures first: gate output must not depend on the host locale (see AGENTS.md).
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
             CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
+            if (args.Length > 0 && args[0] == "nonescaping-box-allocations")
+            {
+                NonescapingBoxSubset.Program.ReportNativeAllocations();
+                return;
+            }
 
             // Order is load-bearing: it is the order the sections' output blocks are
             // asserted to appear in.
@@ -97,6 +102,7 @@ namespace BoxingPrimitives
             if (args.Length > 0 && args[0] == "before-string-constrained-text")
                 return;
             NullReceiverVirtualSubset.Program.RunStringText();
+            NonescapingBoxSubset.Program.Run();
         }
     }
 }
