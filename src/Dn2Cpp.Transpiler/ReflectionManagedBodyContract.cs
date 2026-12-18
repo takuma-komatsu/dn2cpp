@@ -15,7 +15,7 @@ internal static class ReflectionManagedBodyContract
             or "get_DeclaredNestedTypes" or "get_ImplementedInterfaces" or "get_GenericTypeParameters"
             or "IsAssignableFrom"
         || owner == "System.Reflection.MethodBase" && name == "GetMethodBody"
-        || owner == "System.Reflection.Assembly" && name is ".ctor" or "get_IsCollectible"
+        || owner == "System.Reflection.Assembly" && name is ".ctor" or "GetAssembly" or "get_IsCollectible"
         || owner == "System.Reflection.RuntimeAssembly" && name == "get_IsCollectible"
         || owner == "System.Type" && name is "get_IsGenericTypeParameter" or "get_IsGenericMethodParameter"
             or "get_Attributes" or "get_IsAutoLayout" or "get_IsLayoutSequential" or "get_IsExplicitLayout"
@@ -93,6 +93,11 @@ internal static class ReflectionManagedBodyContract
                 && signature.ReadByte() == 0x20 && signature.ReadByte() == 0
                 && ReadClass(reader, ref signature, "System.Reflection", "MethodBody")
                 && signature.RemainingBytes == 0;
+        if (name == "GetAssembly")
+            return method.Attributes == (MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig)
+                && signature.RemainingBytes >= 6 && signature.ReadByte() == 0 && signature.ReadByte() == 1
+                && ReadClass(reader, ref signature, "System.Reflection", "Assembly")
+                && ReadClass(reader, ref signature, "System", "Type") && signature.RemainingBytes == 0;
         if (name == "get_IsCollectible")
             return method.Attributes == ((owner == "System.Reflection.Assembly" ? newVirtual : newVirtual & ~MethodAttributes.NewSlot)
                     | MethodAttributes.SpecialName)

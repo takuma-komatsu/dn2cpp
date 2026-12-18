@@ -1260,6 +1260,11 @@ InternalCalls and QCall imports keep their separate binding authority. Under the
 native image's noncollectible policy, function-pointer assembly identity follows
 its return signature recursively without changing its element-type predicates.
 
+The exact public `Assembly.GetAssembly(Type)` retains its managed body, including
+the named null-argument check and the call through `Type.Module` to `Module.Assembly`.
+Runtime-backed results use the existing interned Assembly identity; the public
+method does not call the private RuntimeTypeHandle validator.
+
 Linked RuntimeAssembly instances report `IsCollectible == false` for the
 lifetime of the image. Managed Assembly subclasses use normal virtual dispatch,
 and the default CoreLib implementation of `Assembly.IsCollectible` returns true.
