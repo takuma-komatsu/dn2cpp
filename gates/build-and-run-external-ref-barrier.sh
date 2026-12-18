@@ -67,7 +67,38 @@ barrier_follows() {
 barrier_follows 'external-typed field'          '->f_ExField = '
 barrier_follows 'external-typed struct field'   '->f_Value = '
 barrier_follows 'whole-struct field'            '->f_Pair = '
-barrier_follows 'reference-bearing struct elem' '^ *\*\(t_ExternalWriteBarrierSubset_Program_ExPair\*\)dn2cpp_elem_addr\('
+# A whole struct store must evaluate its destination once and dirty that slot.
+LC_ALL=C awk '
+    function fail(reason, line) {
+        print "FAIL: reference-bearing struct elem " reason " at " FILENAME ":" line
+        failed = 1
+    }
+    pending {
+        if ($0 !~ ("^ *dn2cpp_gc_write_barrier\\(" slot "\\);$"))
+            fail("does not barrier its written slot next", NR - 1)
+        pending = 0
+    }
+    /^ *\*\(t_ExternalWriteBarrierSubset_Program_ExPair\*\)/ || /dn2cpp_elem_addr\(/ {
+        hits++
+        expr = $0
+        count = gsub(/dn2cpp_elem_addr\(/, "", expr)
+        expr = $0
+        if (count != 1 || !sub(/^ *\*\(t_ExternalWriteBarrierSubset_Program_ExPair\*\)\(/, "", expr) ||
+            expr !~ /^t[0-9]+ = dn2cpp_elem_addr\(/) {
+            fail("does not capture one destination in the store", NR)
+            next
+        }
+        slot = expr
+        sub(/ .*/, "", slot)
+        pending = 1
+    }
+    END {
+        if (pending) fail("ends before the barrier", NR)
+        if (!hits) fail("store is gone from the generated output", NR)
+        if (failed) exit 1
+        print "OK: reference-bearing struct elem shares one slot (" hits " site(s))"
+    }
+' "$store_body"
 barrier_follows 'Array.Fill of a reference'     'for .*->data\[[^]]+\] = '
 md_store_barrier_asserts() {
     local store_source="$1" runtime_source="$2"
@@ -132,7 +163,7 @@ md_store_barrier_asserts() {
 md_store_barrier_asserts "$store_body" runtime/core/intrinsics/dn2cpp_system_reflection.cpp
 
 ctx="external_ref_barrier|runs:DN2CPP_GC_INCREMENTAL=0+1|DN2CPP_GC_STATS=1"
-ctx="$ctx|assert:corelib+external-parallel-options+generated-barriers+md-reference-helper+mode+diff+exit+allocation-collection-floor"
+ctx="$ctx|assert:corelib+external-parallel-options+generated-barriers+struct-slot-reuse+md-reference-helper+mode+diff+exit+allocation-collection-floor"
 ctx="$ctx$(_gate_ctx_extras)"
 if gate_cache_check "$OUT" "$ctx" \
         "$app" "${app%.dll}.runtimeconfig.json" "${app%.dll}.deps.json" "$corelib"; then
