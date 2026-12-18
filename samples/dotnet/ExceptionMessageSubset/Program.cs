@@ -316,6 +316,58 @@ namespace ExceptionMessageSubset
             if (args.Length > 0 && args[0] == "before-terminal-catch")
                 return;
             RunTerminalCatch();
+            if (args.Length > 0 && args[0] == "before-help-link")
+                return;
+            RunHelpLink();
+        }
+
+        private sealed class HelpLinkException : Exception
+        {
+            internal int Reads;
+            internal int Writes;
+
+            public override string HelpLink
+            {
+                get
+                {
+                    Reads++;
+                    return base.HelpLink;
+                }
+                set
+                {
+                    Writes++;
+                    base.HelpLink = value;
+                }
+            }
+        }
+
+        private static void RunHelpLink()
+        {
+            Console.WriteLine("== exception help link ==");
+            Exception first = new Exception("first");
+            var overrideException = new HelpLinkException();
+            Exception second = overrideException;
+            Console.WriteLine("help link default=" + (first.HelpLink is null) + "/" + (second.HelpLink is null));
+            first.HelpLink = "link/" + first.Message;
+            second.HelpLink = "second";
+            Console.WriteLine("help link values=" + first.HelpLink + "/" + second.HelpLink);
+            first.HelpLink = "";
+            Console.WriteLine("help link empty=" + (first.HelpLink == ""));
+            first.HelpLink = null;
+            Console.WriteLine("help link reset=" + (first.HelpLink is null) + "/" + second.HelpLink);
+            Console.WriteLine("help link virtual=" + overrideException.Reads + "/" + overrideException.Writes);
+
+            try
+            {
+                Exception missing = null;
+                missing.HelpLink = "unused";
+            }
+            catch (NullReferenceException runtimeFault)
+            {
+                Console.WriteLine("help link runtime default=" + (runtimeFault.HelpLink is null));
+                runtimeFault.HelpLink = "runtime";
+                Console.WriteLine("help link runtime=" + runtimeFault.HelpLink);
+            }
         }
 
         private static void RethrowFromTerminalCatch(InvalidOperationException error)

@@ -3343,8 +3343,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 {
                     var exVal = Pop();
                     var exObj = Pop();
-                    Emit($"{ExceptionFieldLValue(fld, exObj)} = {Cast(exVal, ExceptionFieldCppType(fld))};");
-                    Emit($"dn2cpp_gc_write_barrier((void*)({exObj.Expr}));");
+                    Emit($"dn2cpp_gc_store_ref(&({ExceptionFieldLValue(fld, exObj)}), {Cast(exVal, ExceptionFieldCppType(fld))});");
                     break;
                 }
                 NoteFieldOwnerLayout(cls);

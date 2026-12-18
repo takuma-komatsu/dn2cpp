@@ -50,8 +50,9 @@ internal static class AbiContract
     /// 10 = Task async-result state and DateTimeFormatInfo fields use runtime storage.
     /// 11 = delegates track whether a multicast node has snapshotted their binding.
     /// 12 = SearchValues instances carry a managed object header.
+    /// 13 = the exception prefix carries the managed HelpLink reference.
     /// Bump on any future layout-mapping change.</summary>
-    public const int LayoutPolicyVersion = 12;
+    public const int LayoutPolicyVersion = 13;
 
     /// <summary>Serializes canonical contract v1 over the emitted classes. The
     /// serialization is symbolic — type names and base chains, layout
