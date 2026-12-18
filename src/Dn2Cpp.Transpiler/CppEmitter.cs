@@ -6428,6 +6428,8 @@ internal sealed partial class CppEmitter
         // Per-element array type names: Type.GetType("System.Int32[]") etc.
         // resolve to the emitted ti_arr_ handle. Populated by EmitArrayTypeInfos (run by
         // EmitTypeInfos, which precedes this method).
+        // Keep arrays as suffixes of both registries: the runtime binary-searches
+        // the first array in each table before matching the element and rank.
         foreach (var (name, handle) in _arrayTypeSyms)
             Add(name, handle);
         foreach (string handle in _structuralArrayTypeRefs)
