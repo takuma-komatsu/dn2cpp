@@ -12314,15 +12314,37 @@ Dn2CppType* dn2cpp_type_make_array_type_rank(Dn2CppType* t, int32_t rank)
 // `new T[,]` of the shape, keeping the identity unique per (elem, rank).
 const Dn2CppTypeInfo* dn2cpp_find_array_ti_rank(const Dn2CppTypeInfo* elem, int32_t rank, bool nonSz)
 {
-    for (int32_t k = 0, count = dn2cpp_type_registry_handle_count(); k < count; k++)
+    // EmitTypeRegistry appends arrays last in each table. Find each suffix
+    // independently so a named handle still wins over an identity-only one.
+    auto find = [=](int32_t first, int32_t end) -> const Dn2CppTypeInfo*
     {
-        const Dn2CppTypeInfo* cand = dn2cpp_type_registry_handle(k);
-        if ((cand->flags & DN2CPP_TF_ARRAY) != 0 && cand->elementType == elem
-            && cand->arrayRank == rank
-            && (rank != 1 || dn2cpp_is_md_array(cand) == nonSz))
-            return cand;
-    }
-    return nullptr;
+        auto isArray = [](int32_t index)
+        {
+            return (dn2cpp_type_registry_handle(index)->flags & DN2CPP_TF_ARRAY) != 0;
+        };
+        if (first == end || !isArray(end - 1))
+            return nullptr;
+        for (int32_t last = end - 1; first < last;)
+        {
+            const int32_t mid = first + (last - first) / 2;
+            if (isArray(mid))
+                last = mid;
+            else
+                first = mid + 1;
+        }
+        for (int32_t k = first; k < end; k++)
+        {
+            const Dn2CppTypeInfo* cand = dn2cpp_type_registry_handle(k);
+            if (cand->elementType == elem && cand->arrayRank == rank
+                && (rank != 1 || dn2cpp_is_md_array(cand) == nonSz))
+                return cand;
+        }
+        return nullptr;
+    };
+    const int32_t named = dn2cpp_type_registry_info.count;
+    if (const auto* match = find(0, named))
+        return match;
+    return find(named, dn2cpp_type_registry_handle_count());
 }
 
 const Dn2CppTypeInfo* dn2cpp_find_array_ti(const Dn2CppTypeInfo* elem)
