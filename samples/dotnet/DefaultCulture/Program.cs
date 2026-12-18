@@ -141,6 +141,33 @@ namespace DefaultCulture
                 + "/" + ReferenceEquals(CultureInfo.CurrentUICulture, CultureInfo.InvariantCulture)
                 + "/" + ReferenceEquals(CultureInfo.DefaultThreadCurrentCulture, format)
                 + "/" + ReferenceEquals(CultureInfo.DefaultThreadCurrentUICulture, ui));
+
+            // A cleared override must not appear unchanged by falling back to the default.
+            CultureInfo.CurrentCulture = ui;
+            CultureInfo.CurrentUICulture = format;
+            string result = "<no throw>";
+            try
+            {
+                CultureInfo.CurrentCulture = null;
+            }
+            catch (ArgumentNullException e)
+            {
+                result = e.ParamName;
+            }
+            Console.WriteLine("null current=" + result + "/" + ReferenceEquals(CultureInfo.CurrentCulture, ui)
+                + "/" + ReferenceEquals(CultureInfo.CurrentUICulture, format));
+
+            result = "<no throw>";
+            try
+            {
+                CultureInfo.CurrentUICulture = null;
+            }
+            catch (ArgumentNullException e)
+            {
+                result = e.ParamName;
+            }
+            Console.WriteLine("null UI=" + result + "/" + ReferenceEquals(CultureInfo.CurrentCulture, ui)
+                + "/" + ReferenceEquals(CultureInfo.CurrentUICulture, format));
         }
 
         private static void PrintWorkerDefaults()

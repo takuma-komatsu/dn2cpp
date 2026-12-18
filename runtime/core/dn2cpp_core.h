@@ -8877,7 +8877,7 @@ const Dn2CppNumberFormatInfo* dn2cpp_culture_create_specific(Dn2CppString* name)
 Dn2CppNumberFormatInfo* dn2cpp_nfi_new();
 // CurrentCulture and CurrentUICulture each resolve explicit process-wide
 // override, nullable thread default, then the host locale. Their setters
-// normalize null to invariant; the thread-default setters clear on null.
+// reject null; the thread-default setters clear on null.
 const Dn2CppNumberFormatInfo* dn2cpp_culture_current();
 void dn2cpp_culture_set_current(const Dn2CppNumberFormatInfo* c);
 const Dn2CppNumberFormatInfo* dn2cpp_culture_current_ui();

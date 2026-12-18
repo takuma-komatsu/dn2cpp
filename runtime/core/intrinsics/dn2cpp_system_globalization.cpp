@@ -1898,7 +1898,9 @@ const Dn2CppNumberFormatInfo* dn2cpp_culture_current()
 
 void dn2cpp_culture_set_current(const Dn2CppNumberFormatInfo* c)
 {
-    g_currentCulture.store(c != nullptr ? c : dn2cpp_nfi_invariant(), std::memory_order_release);
+    if (c == nullptr)
+        dn2cpp_throw_argument_null_param("value");
+    g_currentCulture.store(c, std::memory_order_release);
 }
 
 const Dn2CppNumberFormatInfo* dn2cpp_culture_default_thread()
@@ -1935,7 +1937,9 @@ const Dn2CppNumberFormatInfo* dn2cpp_culture_current_ui()
 
 void dn2cpp_culture_set_current_ui(const Dn2CppNumberFormatInfo* c)
 {
-    g_currentUICulture.store(c != nullptr ? c : dn2cpp_nfi_invariant(), std::memory_order_release);
+    if (c == nullptr)
+        dn2cpp_throw_argument_null_param("value");
+    g_currentUICulture.store(c, std::memory_order_release);
 }
 
 const Dn2CppNumberFormatInfo* dn2cpp_culture_default_thread_ui()
