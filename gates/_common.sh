@@ -1522,7 +1522,11 @@ ensure_cmake_runtime() {
     # MSVC opt-in, forwarded on every native axis and keyed into the dir name —
     # a dir configured for one compiler must not be reused under another (ABI
     # mismatch). Excluded on WASM/iOS/Android: their toolchain files decide.
-    if [ -n "${CMAKE_CXX_COMPILER:-}" ] && [ -z "${WASM:-}${IOS_DEV:-}${IOS_SIM:-}${ANDROID:-}" ]; then
+    if [ -n "${_mingw_selfhost_dir:-}" ]; then
+        dir="$PWD/$_mingw_selfhost_dir/runtime"
+        args=(-S runtime -G Ninja -DCMAKE_BUILD_TYPE=Release
+            -DCMAKE_C_COMPILER="$_mingw_selfhost_cc" -DCMAKE_CXX_COMPILER="$CMAKE_CXX_COMPILER")
+    elif [ -n "${CMAKE_CXX_COMPILER:-}" ] && [ -z "${WASM:-}${IOS_DEV:-}${IOS_SIM:-}${ANDROID:-}" ]; then
         args+=(-DCMAKE_CXX_COMPILER="${CMAKE_CXX_COMPILER}")
         dir="$dir-$(basename "${CMAKE_CXX_COMPILER%.*}")"
     fi
@@ -1607,6 +1611,9 @@ cmake_build_app() {
     # the cross-compile axes — see the guard in ensure_cmake_runtime.
     [ -n "${CMAKE_CXX_COMPILER:-}" ] && [ -z "${WASM:-}${IOS_DEV:-}${IOS_SIM:-}${ANDROID:-}" ] \
         && args+=(-DCMAKE_CXX_COMPILER="${CMAKE_CXX_COMPILER}")
+    if [ -n "${_mingw_selfhost_dir:-}" ]; then
+        args+=(-DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$_mingw_selfhost_cc")
+    fi
     # ccache launcher, same opt-out as ensure_cmake_runtime. The PCH sloppiness
     # must be exported before the --build below, where the launcher runs.
     if [ -z "${DN2CPP_NO_CCACHE:-}" ] && command -v ccache >/dev/null 2>&1; then

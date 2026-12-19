@@ -460,6 +460,13 @@ if(DN2CPP_RUNTIME_EXPORT)
     # Per-app configure: pull in dn2cpp::dn2cpp_runtime / _godot (with their
     # INTERFACE include dirs, compile defs and link deps) built once elsewhere.
     include("${DN2CPP_RUNTIME_EXPORT}")
+    # GNU/Windows curl exports a reference to its scoped Winsock alias.
+    # Recreate the alias for the static consumer without changing link order.
+    if(WIN32 AND CMAKE_C_COMPILER_ID STREQUAL "GNU" AND TARGET dn2cpp::libcurl_static
+        AND NOT TARGET CURL::win32_winsock)
+        add_library(CURL::win32_winsock INTERFACE IMPORTED)
+        set_property(TARGET CURL::win32_winsock PROPERTY INTERFACE_LINK_LIBRARIES ws2_32)
+    endif()
 else()
     # 64-bit atomic link requirement (mirrors gates/_common.sh::_resolve_atomic_flags):
     # the Interlocked/Volatile/async int64 atomics lower to native lock-free ops on a
