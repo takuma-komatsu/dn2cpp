@@ -5271,7 +5271,8 @@ internal sealed partial class MethodCompiler
         if (SharedTrial)
             return false;
         // The callee must carry its own IL body, and that body must be the one that runs.
-        if (callee.Rva == 0 || CoreIntrinsics.BrInlineCpp.Matches(callee))
+        if (callee.Rva == 0 || CoreIntrinsics.BrInlineCpp.Matches(callee)
+            || callee.ConstantMode != ConstantMode.None)
             return false;
 
         var ret = callee.Signature.ReturnType;

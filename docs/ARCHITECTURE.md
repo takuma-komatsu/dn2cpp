@@ -263,7 +263,9 @@ set. Reference discovery cannot reintroduce original DLLs afterward.
 
 ILDiet shares `PreservationReader` with the transpiler. Its effective descriptor
 exports original attribute and linker rules as signatures; backend and reflection
-roots remain contract entries rather than synthetic preservation. Cut selectors
+roots remain contract entries rather than synthetic preservation. The expansion of
+a member-wide rule marks the `[ConstEval]` methods it lists as declaration-only, so
+only a rule naming one fails. Cut selectors
 requiring generic specialization retain original bytes and defer validation to
 `Compilation`. A deterministic graph-budget exhaustion copies the complete
 resolved set byte for byte. Invalid input and broken invariants fail instead of
@@ -726,6 +728,34 @@ Core invariants:
   Target throws NullReferenceException. Tokens remain opaque, caller-managed
   lifetime values. Taking a typed member's address is refused; a lambda can call
   it instead. No managed field layout or new runtime ABI is involved.
+
+### Compile-time method evaluation
+
+`[Dn2Cpp.Runtime.ConstExpr]` and `[Dn2Cpp.Runtime.ConstEval]` opt direct calls
+into evaluation during the reachability scan. Arguments must come from adjacent
+literal loads, integer conversions or earlier folds. If control can enter between
+an argument load and the call, the preceding literal alone cannot prove the
+argument value. A successful fold replaces the argument loads and call with an
+integer constant. Emission must apply the same replacement at the same IL offsets
+so the call contributes neither a body edge nor a string literal load.
+Dependency annotations on the folded method and any evaluated helpers still
+retain their targets.
+
+`Compilation.TryEvaluateConstant` interprets a bounded subset of IL without
+running application code on the host. Integer arithmetic uses CLI stack widths
+and string access reads UTF-16 code units. Marked static helpers share the
+evaluation budget. A call that must run a type initializer or acquire a monitor
+cannot be folded. Unsupported operations, exceptions and exhausted budgets leave
+a `[ConstExpr]` call intact. A `[ConstEval]` call requires a result, and the
+method has no runtime body. Requesting one through a delegate or a preservation
+rule naming the method is an error. Reflection and member-wide retention,
+including link.xml type rules, hot-update export contracts and Godot binds, keep
+only its declaration. Invoking it reflectively throws.
+
+BPI patch conversion (`--emit-patch`) shares `ILDecoder` branch normalization and
+offset indexing with the AOT evaluator. It emits ordinary patch code for supported
+`[ConstExpr]` methods and rejects `[ConstEval]` methods and calls in the patch
+assembly. Referenced assemblies run natively in the base, which folded their calls.
 
 ## 2. Modules and the core⇄target contract
 

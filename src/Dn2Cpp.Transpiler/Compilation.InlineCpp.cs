@@ -9,40 +9,58 @@ internal sealed partial class Compilation
     private const string InlineCppAttributeName = "Dn2Cpp.Runtime.InlineCppAttribute";
     private const string InlineCppPreambleAttributeName = "Dn2Cpp.Runtime.InlineCppPreambleAttribute";
 
-    /// <summary>Reads every <c>[InlineCpp]</c> body of <paramref name="module"/>, including
-    /// those of generic definitions, which pass 2 never models, so that reaching one is
-    /// diagnosed instead of compiling its IL.</summary>
-    private void ReadInlineCppBodies(Module module)
+    // Include generic definitions that pass 2 never models, so their instantiations
+    // cannot silently ignore an attribute on the original definition.
+    private void ReadMethodBodyAttributes(Module module)
     {
         var reader = module.Reader;
-        if (!NamesInlineCppAttribute(reader))
+        if (!NamesMethodBodyAttribute(reader))
             return;
         foreach (var handle in reader.CustomAttributes)
         {
             var attribute = reader.GetCustomAttribute(handle);
-            if (attribute.Parent.Kind != HandleKind.MethodDefinition
-                || AttributeTypeName(reader, attribute) != InlineCppAttributeName)
+            if (attribute.Parent.Kind != HandleKind.MethodDefinition)
                 continue;
-            string body = attribute.DecodeValue(AttrProvider).FixedArguments is [{ Value: string text }] ? text : "";
-            (module.InlineCppBodies ??= new())[(MethodDefinitionHandle)attribute.Parent] = body;
+            var method = (MethodDefinitionHandle)attribute.Parent;
+            string? name = AttributeTypeName(reader, attribute);
+            if (name == InlineCppAttributeName)
+            {
+                string body = attribute.DecodeValue(AttrProvider).FixedArguments is [{ Value: string text }] ? text : "";
+                (module.InlineCppBodies ??= new())[method] = body;
+            }
+            else if (name is "Dn2Cpp.Runtime.ConstExprAttribute" or "Dn2Cpp.Runtime.ConstEvalAttribute")
+            {
+                var mode = name == "Dn2Cpp.Runtime.ConstExprAttribute" ? ConstantMode.ConstExpr : ConstantMode.ConstEval;
+                if (!(module.ConstantModes ??= new()).TryAdd(method, mode))
+                {
+                    var definition = reader.GetMethodDefinition(method);
+                    throw new MethodOptimizationException(
+                        $"{TypeFullName(reader, definition.GetDeclaringType())}.{reader.GetString(definition.Name)}: "
+                        + "specify only one [ConstExpr] or [ConstEval] attribute");
+                }
+            }
         }
     }
 
     // Spares the attribute walk in the modules, CoreLib among them, that cannot use it.
-    private static bool NamesInlineCppAttribute(MetadataReader reader)
+    private static bool NamesMethodBodyAttribute(MetadataReader reader)
     {
+        bool Matches(StringHandle ns, StringHandle name) =>
+            reader.StringComparer.Equals(ns, "Dn2Cpp.Runtime")
+            && (reader.StringComparer.Equals(name, "InlineCppAttribute")
+                || reader.StringComparer.Equals(name, "ConstExprAttribute")
+                || reader.StringComparer.Equals(name, "ConstEvalAttribute"));
+
         foreach (var handle in reader.TypeReferences)
         {
             var type = reader.GetTypeReference(handle);
-            if (reader.StringComparer.Equals(type.Name, "InlineCppAttribute")
-                && reader.StringComparer.Equals(type.Namespace, "Dn2Cpp.Runtime"))
+            if (Matches(type.Namespace, type.Name))
                 return true;
         }
         foreach (var handle in reader.TypeDefinitions)
         {
             var type = reader.GetTypeDefinition(handle);
-            if (reader.StringComparer.Equals(type.Name, "InlineCppAttribute")
-                && reader.StringComparer.Equals(type.Namespace, "Dn2Cpp.Runtime"))
+            if (Matches(type.Namespace, type.Name))
                 return true;
         }
         return false;

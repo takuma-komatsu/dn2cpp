@@ -348,9 +348,21 @@ internal sealed partial class Compilation
             ApplyPreservation(cls);
     }
 
+    // A folded call uses the declaring type for link.xml without requiring a
+    // native type handle or a callable body.
+    private HashSet<ClassInfo>? _foldedMethodOwners;
+
+    private void NoteFoldedMethodUse(MethodInfo method)
+    {
+        if ((_foldedMethodOwners ??= new()).Add(method.DeclaringClass))
+            NoteConditionalPreservationUse(method.DeclaringClass);
+        NoteMethodContracts(method);
+    }
+
     private bool PreservedTypeWasOtherwiseUsed(ClassInfo cls) =>
         ReferencedTypes.Contains(cls) || ForceEmittedClasses.Contains(cls)
-        || IsAllocated(cls) || Reachable.Any(m => m.DeclaringClass == cls)
+        || IsAllocated(cls) || _foldedMethodOwners?.Contains(cls) == true
+        || Reachable.Any(m => m.DeclaringClass == cls)
         || IsReflectionRoot(cls);
 
     private bool ActivateConditionalPreservationPolicies()
@@ -488,6 +500,14 @@ internal sealed partial class Compilation
         var sig = method.Signature;
         NotePreservedType(sig.ReturnType);
         foreach (var type in sig.ParameterTypes) NotePreservedType(type);
+        if (PreservesDeclarationOnly(method))
+        {
+            // The listed row survives a library owner's unreached-row trim and selects no
+            // invoker, so a reflective call throws.
+            ListReflectionRow(method);
+            NoteMediumMethod(method);
+            return;
+        }
         ReachReflectedNetworkFrameworkImport(method);
         // An explicit root binds an intrinsic-mapped owner's member as a listed row's
         // invoke does: the row runs the body its direct call lowers to.
@@ -501,6 +521,19 @@ internal sealed partial class Compilation
         // initializer, as a run-time root does.
         ReachRootInitializer(method);
         NoteReflectionInvokeBoxes(method);
+    }
+
+    // A member-wide rule keeps a [ConstEval] method's declaration only, since its body never
+    // runs. A rule naming the method asks for that body, which Reach rejects.
+    private bool PreservesDeclarationOnly(MethodInfo method)
+    {
+        var cls = method.DeclaringClass;
+        if (method.ConstantMode != ConstantMode.ConstEval
+            || !_preservePolicies.TryGetValue((cls.Module.Index, cls.Handle), out var policy))
+            return false;
+        return policy.DeclarationOnlyMethods.Contains(method.Handle)
+            || !policy.Methods.Contains(method.Handle)
+                && !(_activatedConditionalPolicies.Contains(cls) && policy.ConditionalMethods.Contains(method.Handle));
     }
 
     private void NotePreservedType(TypeDesc type)

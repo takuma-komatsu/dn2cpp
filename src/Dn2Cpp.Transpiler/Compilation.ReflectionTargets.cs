@@ -1470,6 +1470,10 @@ internal sealed partial class Compilation
         var cls = target.DeclaringClass;
         if (IsOpenGenericMethod(target) || ContainsCanonPlaceholder(cls) || ContainsGenericVar(cls))
             return;
+        // A [ConstEval] method has no runtime body: its row keeps the declaration and
+        // selects no invoker, so a reflective call throws.
+        if (target.ConstantMode == ConstantMode.ConstEval)
+            return;
         bool refused = false;
         bool backendBody = !target.IsAbstract && TryNoteBackendCallable(target, address: false, out refused);
         // A call the backend refuses runs nothing, so its row selects no invoker.

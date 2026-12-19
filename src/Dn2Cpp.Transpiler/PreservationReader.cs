@@ -34,6 +34,9 @@ internal sealed partial class PreservationReader
         public readonly HashSet<MethodDefinitionHandle> ConditionalMethods = new();
         public readonly HashSet<PropertyDefinitionHandle> ConditionalProperties = new();
         public readonly HashSet<EventDefinitionHandle> ConditionalEvents = new();
+        // Listed methods an ILDiet descriptor keeps without a body: the [ConstEval] methods
+        // its expansion of a member-wide rule names.
+        public readonly HashSet<MethodDefinitionHandle> DeclarationOnlyMethods = new();
 
         internal bool HasUnconditional => Kind != PreserveKind.None || Fields.Count != 0 || Methods.Count != 0
             || Properties.Count != 0 || Events.Count != 0;
@@ -53,6 +56,7 @@ internal sealed partial class PreservationReader
             ConditionalMethods.UnionWith(other.ConditionalMethods);
             ConditionalProperties.UnionWith(other.ConditionalProperties);
             ConditionalEvents.UnionWith(other.ConditionalEvents);
+            DeclarationOnlyMethods.UnionWith(other.DeclarationOnlyMethods);
         }
     }
 
@@ -410,7 +414,7 @@ internal sealed partial class PreservationReader
     private static void RequireMemberAttributes(LinkNode member, string path, bool effective)
     {
         RequireOnly(member, path, effective
-            ? new[] { "name", "fullname", "signature", "accessors", "feature", "definition" }
+            ? new[] { "name", "fullname", "signature", "accessors", "feature", "definition", "body" }
             : new[] { "name", "fullname", "signature", "accessors", "feature" });
     }
 
@@ -503,6 +507,8 @@ internal sealed partial class PreservationReader
         ValidateFeature(member, path);
         if (member.Name != "property" && member.Attr("accessors") is not null)
             throw LinkError(path, $"accessors is not valid on <{member.Name}>");
+        if (member.Name != "method" && member.Attr("body") is not null)
+            throw LinkError(path, $"body is not valid on <{member.Name}>");
         int selectors = (member.Attr("name") is null ? 0 : 1)
             + (member.Attr("fullname") is null ? 0 : 1) + (member.Attr("signature") is null ? 0 : 1);
         if (selectors != 1)
@@ -550,12 +556,16 @@ internal sealed partial class PreservationReader
         }
         else if (member.Name == "method")
         {
+            bool declarationOnly = !BoolAttr(member, path, "body", true);
             foreach (var h in td.GetMethods())
             {
                 var md = module.Reader.GetMethodDefinition(h);
                 string name = module.Reader.GetString(md.Name);
-                if (Matches(h, name))
-                { methods.Add(h); hit++; }
+                if (!Matches(h, name))
+                    continue;
+                methods.Add(h);
+                if (declarationOnly) policy.DeclarationOnlyMethods.Add(h);
+                hit++;
             }
         }
         else if (member.Name is "property" or "event")

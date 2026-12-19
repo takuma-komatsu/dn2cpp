@@ -1,0 +1,7 @@
+<linker>
+  <!-- A type rule for the parameter's member listing. It keeps every member; the
+       [ConstEval] method keeps only its declaration. -->
+  <assembly fullname="ActivationTargets">
+    <type fullname="ActivationTargets.ConstEvalIds" preserve="all" />
+  </assembly>
+</linker>

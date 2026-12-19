@@ -689,6 +689,8 @@ internal static class PatchConverter
         string full = $"{m.DeclaringClass.FullName}.{m.Name}";
         if (CoreIntrinsics.BrInlineCpp.Matches(m))
             throw new NotSupportedException($"emit-patch: {full} — [InlineCpp] methods are not supported: patch methods run in the interpreter, which cannot run a C++ body, so declare them in an assembly that is not hot-updated");
+        if (m.ConstantMode == ConstantMode.ConstEval)
+            throw new NotSupportedException($"emit-patch: {full} — [ConstEval] methods cannot run in the interpreter");
         if (m.IsRuntimeAsync)
             throw new NotSupportedException($"emit-patch: {full} — runtime-async methods are not supported");
         if (compilation.EntryPoint == m)
@@ -1016,24 +1018,6 @@ internal static class PatchConverter
         };
     }
 
-    private static ILOpCode CanonicalBranch(ILOpCode op) => op switch
-    {
-        ILOpCode.Br_s => ILOpCode.Br,
-        ILOpCode.Brtrue_s => ILOpCode.Brtrue,
-        ILOpCode.Brfalse_s => ILOpCode.Brfalse,
-        ILOpCode.Beq_s => ILOpCode.Beq,
-        ILOpCode.Bge_s => ILOpCode.Bge,
-        ILOpCode.Bgt_s => ILOpCode.Bgt,
-        ILOpCode.Ble_s => ILOpCode.Ble,
-        ILOpCode.Blt_s => ILOpCode.Blt,
-        ILOpCode.Bne_un_s => ILOpCode.Bne_un,
-        ILOpCode.Bge_un_s => ILOpCode.Bge_un,
-        ILOpCode.Bgt_un_s => ILOpCode.Bgt_un,
-        ILOpCode.Ble_un_s => ILOpCode.Ble_un,
-        ILOpCode.Blt_un_s => ILOpCode.Blt_un,
-        _ => op,
-    };
-
     /// <summary>One buffered register-form instruction (--patch-regcode). The
     /// arms append these instead of calling <see cref="BpiWriter.AddInsn"/>;
     /// when <see cref="TargetFixup"/> is set, <see cref="A"/> is an IL
@@ -1215,9 +1199,7 @@ internal static class PatchConverter
 
         // Byte offset -> instruction index (the decoder resolves branch operands
         // to absolute byte offsets; the BPI stores absolute instruction indices).
-        var indexOf = new Dictionary<int, int>();
-        for (int i = 0; i < insns.Count; i++)
-            indexOf[insns[i].Offset] = i;
+        var indexOf = ILDecoder.IndexByOffset(insns);
 
         int IndexAt(int offset, string what)
         {
@@ -1744,7 +1726,7 @@ internal static class PatchConverter
                     var a = Pop(insn.Offset);
                     if (a != b)
                         throw new NotSupportedException($"emit-patch: {site} — comparison operand kinds disagree at IL_{insn.Offset:X4}");
-                    var canon = CanonicalBranch(insn.OpCode);
+                    var canon = ILDecoder.CanonicalBranch(insn.OpCode);
                     if (a == SlotKind.Ref && canon is not (ILOpCode.Beq or ILOpCode.Bne_un))
                         throw new NotSupportedException($"emit-patch: {site} — ordered comparison on references at IL_{insn.Offset:X4}");
                     uint target = Branch((int)insn.Operand, insn.Offset);

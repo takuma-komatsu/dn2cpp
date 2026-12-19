@@ -3957,6 +3957,8 @@ internal static partial class CoreIntrinsics
         // Marshal's external call cut supplies no callable symbol for an object accessor.
         new(CallableBody.Refused, refusal: "unsupported AsAny marshalling",
             extra: Compilation.IsLegacyAsAnyMarshalAccessor),
+        // A type-wide sweep may retain the declaration, but no runtime body exists.
+        new(CallableBody.Ordinary, signatureOnly: true, extra: static m => m.ConstantMode == ConstantMode.ConstEval),
         new(CallableBody.Ordinary, signatureOnly: true, extra: IsRuneNonInvariantCasingBody),
         new(CallableBody.Ordinary, signatureOnly: true, extra: Compilation.IsUnsupportedEncodingRangeGetString),
         new(CallableBody.Ordinary, signatureOnly: true, extra: Compilation.IsUnsupportedFixedCStrConversion),

@@ -20,7 +20,8 @@
 # over a library type whose constructor rows the image omits or a struct it never
 # boxes, while a type declaring no such constructor still throws
 # MissingMethodException. One site that binds a name per instantiation fixes every
-# owner it binds. Reflection that
+# owner it binds. A parameter's member listing over a library type that a type rule
+# keeps includes the type's [ConstEval] declaration. Reflection that
 # selects members on a user-library base type or on a type named only by a constant
 # string keeps exactly the selected library bodies through preprocessing; a lookup or
 # listing that runs nothing keeps the identities and rows it selects as signature-only stubs.
@@ -1806,7 +1807,7 @@ echo "== Lookups, unselected overloads, unrelated field types, preserved constru
     done
 )
 
-echo "== A reflection target from a parameter, a collection, a written-back argument array, a boxed type argument, an array type over a parameter or a runtime member name, an omitted or never-boxed constructed type, a runtime-made instantiation's member, a parameter type's static read-only field initializer, a name bound per instantiation or an uninitialized parameter type warns and refuses until its printed remedy preserves it; a virtual delegate's unknown method needs its attribute constructor preserved =="
+echo "== A reflection target from a parameter, a collection, a written-back argument array, a boxed type argument, an array type over a parameter or a runtime member name, an omitted or never-boxed constructed type, a runtime-made instantiation's member, a parameter type's static read-only field initializer, a name bound per instantiation or an uninitialized parameter type warns and refuses until its printed remedy preserves it; a virtual delegate's unknown method needs its attribute constructor preserved; a parameter's member listing kept by a type rule includes a library [ConstEval] declaration =="
 (
     DN2CPP_SAMPLE_PROJECT_DIR=samples/dotnet/ILDietControl/UnknownTargetOnly
     DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|sample-path:$DN2CPP_SAMPLE_PROJECT_DIR"
@@ -1893,6 +1894,15 @@ echo "== A reflection target from a parameter, a collection, a written-back argu
         if grep -Eq '^extern const Dn2CppTypeInfo ti_ILDietUnknownTargetOnly_TemplateTarget_[A-Za-z]' "$out/generated.h"; then
             echo 'FAIL: the runtime-made instantiation was compiled as a closed type' >&2; return 1
         fi
+        if [ "$unknown_attribute_kept" = true ]; then
+            before="$out/descriptor-rows-before.native"
+            DN2CPP_DESCRIPTOR_ROWS= gate_capture_ok "$before" run_bounded "$out/UnknownTargetOnly$EXE_EXT" || return $?
+            gate_output select "$out/native.stdout" "$out/descriptor-rows-prefix.stdout" \
+                --before "== a parameter's member listing kept by a type rule ==" --policy crlf --compare-exact "$before.stdout"
+            gate_output byte-witness "$out/native.stdout" --count 1 --policy crlf \
+                "== a parameter's member listing kept by a type rule ==" 'declared statics=Id/Ordinary' \
+                "a parameter's member listing kept by a type rule end" || return $?
+        fi
     }
     # A preserve cannot make an unknown value known: both arms report the same sites,
     # once on stderr with the TSV's fix text and once in the TSV.
@@ -1958,7 +1968,11 @@ echo "== A reflection target from a parameter, a collection, a written-back argu
         || { echo "FAIL: a build-time fix does not name the member its refusal names" >&2; exit 1; }
     DN2CPP_OUT_SUFFIX=-kept
     unknown_attribute_kept=true
-    DN2CPP_SKIP_BUILD=1 corelib_diff_gate UnknownTargetOnly --reflection-trim-level conservative --link-xml "$unknown_keep" System.Linq -r "$unknown_library"
+    # The member listing runs only in this arm, which also keeps its library type with a type rule.
+    export DN2CPP_DESCRIPTOR_ROWS=1
+    DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|descriptor-rows:$DN2CPP_DESCRIPTOR_ROWS"
+    DN2CPP_SKIP_BUILD=1 corelib_diff_gate UnknownTargetOnly --reflection-trim-level conservative --link-xml "$unknown_keep" \
+        --link-xml "$DN2CPP_SAMPLE_PROJECT_DIR/keep-const-eval-ids.xml" System.Linq -r "$unknown_library"
     assert_unknown_target_report "$_CG_OUT"
     grep -Fxq '// ILDietUnknownTargetOnly.TemplateTarget_$CnAny0::Describe' "$_CG_OUT"/generated*.cpp \
         || { echo 'FAIL: the member rule did not compile the runtime-instantiation template body' >&2; exit 1; }

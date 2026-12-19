@@ -266,21 +266,31 @@ internal sealed partial class AssemblyDiet
                     var selectedProperties = conditional ? policy.ConditionalProperties : policy.Properties;
                     var selectedEvents = conditional ? policy.ConditionalEvents : policy.Events;
                     var members = new StringBuilder();
-                    void WriteMember(IMemberDefinition member, string tag, string signature, string? accessors = null)
+                    void WriteMember(IMemberDefinition member, string tag, string signature, string? accessors = null,
+                        bool declarationOnly = false)
                     {
                         string? definition = embedded ? PreservationReader.EffectiveMemberDefinition(reader,
                             SRME.EntityHandle(member.MetadataToken.ToInt32()), member.Name) : null;
-                        Member(members, tag, signature, accessors, definition);
+                        Member(members, tag, signature, accessors, definition, declarationOnly);
                     }
                     bool KeptMethod(MethodDefinition? method) => method is not null
                         && ((kind & PreserveKind.Methods) != 0
                             || ((kind & PreserveKind.DefaultConstructor) != 0 && IsRuntimeInstanceCtor(method)
                                 && method.Parameters.Count == 0)
                             || selectedMethods.Contains(SRME.MethodDefinitionHandle((int)method.MetadataToken.RID)));
+                    // A member-wide rule keeps a [ConstEval] method's declaration only. A rule
+                    // naming the method in either branch asks for its body, which dn2cpp rejects.
+                    bool DeclarationOnly(MethodDefinition method)
+                    {
+                        var handle = SRME.MethodDefinitionHandle((int)method.MetadataToken.RID);
+                        return HasAttribute(method, "Dn2Cpp.Runtime.ConstEvalAttribute")
+                            && !policy.Methods.Contains(handle) && !policy.ConditionalMethods.Contains(handle);
+                    }
                     foreach (var method in type.Methods)
                         if (KeptMethod(method))
                             WriteMember(method, "method", SignatureType(method.ReturnType) + " " + method.Name
-                                + "(" + string.Join(",", method.Parameters.Select(p => SignatureType(p.ParameterType))) + ")");
+                                + "(" + string.Join(",", method.Parameters.Select(p => SignatureType(p.ParameterType))) + ")",
+                                declarationOnly: DeclarationOnly(method));
                     foreach (var field in type.Fields)
                         if ((kind & PreserveKind.Fields) != 0
                             || selectedFields.Contains(SRME.FieldDefinitionHandle((int)field.MetadataToken.RID)))
@@ -333,11 +343,13 @@ internal sealed partial class AssemblyDiet
         _ => type.FullName.Replace('/', '+'),
     };
 
-    private static void Member(StringBuilder text, string kind, string signature, string? accessors, string? definition)
+    private static void Member(StringBuilder text, string kind, string signature, string? accessors, string? definition,
+        bool declarationOnly)
     {
         text.Append("      <").Append(kind).Append(" signature=\"").Append(Xml(signature)).Append('"');
         if (accessors is not null) text.Append(" accessors=\"").Append(accessors).Append('"');
         if (definition is not null) text.Append(" definition=\"").Append(Xml(definition)).Append('"');
+        if (declarationOnly) text.Append(" body=\"false\"");
         text.Append(" />\n");
     }
 
