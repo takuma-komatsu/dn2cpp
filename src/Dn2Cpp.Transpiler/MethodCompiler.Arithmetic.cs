@@ -265,18 +265,14 @@ internal sealed partial class MethodCompiler
     private static bool IsUnsignedCppInt(string? t) =>
         t is "uint8_t" or "uint16_t" or "uint32_t" or "uint64_t" or "uintptr_t";
 
-    private void Convert(string cppType, StackKind kind, string castOp)
+    private void ConvertNarrow(string target)
     {
         var a = Pop();
-        // An unchecked float->integer conversion saturates at the target's own
-        // range, sub-word targets included: it truncates toward zero, pins an
-        // out-of-range value to the nearest bound and maps NaN to 0. A plain
-        // C++ cast is undefined behavior on such input, so a float source
-        // routes through the runtime's saturating helper. Integer sources and
-        // the float-target forms (conv.r4/r8/r.un) keep the plain cast.
-        if (a.Kind == StackKind.R8 && FloatConvIntegerTarget(castOp) is { } target)
+        // Unchecked float conversions saturate at the target's own width,
+        // including sub-word targets. A C++ cast is undefined out of range.
+        if (a.Kind == StackKind.R8)
         {
-            Push(kind, cppType, $"({cppType})dn2cpp_convert_to_integer_native<{target}>({a.Expr})");
+            Push(StackKind.I4, "int32_t", $"(int32_t)dn2cpp_convert_to_integer_native<{target}>({a.Expr})");
             return;
         }
         // A pointer / managed-reference source narrowed to a sub-64-bit integer (conv.i4/u4/
@@ -286,23 +282,24 @@ internal sealed partial class MethodCompiler
         string src = a.Expr;
         if (a.CppType is { } ct && ct.EndsWith('*'))
             src = $"(intptr_t)({src})";
-        Push(kind, cppType, $"({cppType})({castOp}({src}))");
+        Push(StackKind.I4, "int32_t", $"(int32_t)(({target})({src}))");
     }
 
-    /// <summary>The integer type a <c>conv.*</c> cast operator narrows to, when the
-    /// saturating float->integer semantics apply — null for the float-target forms
-    /// and for "(int64_t)", which only the checked conv.ovf.i8/conv.ovf.i lowering
-    /// passes here, after its float sources took the trapping path.</summary>
-    private static string? FloatConvIntegerTarget(string castOp) => castOp switch
+    // A same-width signedness change can leave the C++ storage type unchanged.
+    // Interpret the bits at the IL operand width before converting the value.
+    private static string IntegerConversionType(StackEntry value, bool unsignedSource)
     {
-        "(int8_t)" => "int8_t",
-        "(uint8_t)" => "uint8_t",
-        "(int16_t)" => "int16_t",
-        "(uint16_t)" => "uint16_t",
-        "(int32_t)" => "int32_t",
-        "(uint32_t)" => "uint32_t",
-        _ => null,
-    };
+        string type = value.IsNativeWidth || value.CppType.EndsWith('*') ? "intptr_t"
+            : value.Kind == StackKind.I8 ? "int64_t" : "int32_t";
+        return unsignedSource ? UnsignedArithmeticType(type) : type;
+    }
+
+    private void ConvertFloat(string target, bool unsignedSource = false)
+    {
+        var a = Pop();
+        string source = a.Kind == StackKind.R8 ? a.Expr : Cast(a, IntegerConversionType(a, unsignedSource));
+        Push(StackKind.R8, target, $"({target})({source})");
+    }
 
     // Reinterpret a narrower source at its own width before sign- or zero-extension.
     // The native forms truncate a wider source to the target's pointer width.
@@ -311,7 +308,7 @@ internal sealed partial class MethodCompiler
         var a = Pop();
         string result = native ? "intptr_t" : "int64_t";
         string target = unsigned ? (native ? "uintptr_t" : "uint64_t") : result;
-        // Float source: the same defined saturating semantics as Convert above
+        // Float source: the same defined saturating semantics as ConvertNarrow above
         // ((long)1e19 == long.MaxValue, (ulong)-5.0 == 0, NaN -> 0), where the
         // plain C++ cast is UB out of range.
         if (a.Kind == StackKind.R8)
@@ -1989,48 +1986,13 @@ internal sealed partial class MethodCompiler
         _stack.Add(new StackEntry(r, kind, type));
     }
 
-    /// <summary>Overflow-checked narrowing conversion (the conv.ovf.* opcodes).
-    /// Bounds are compared in 64-bit to represent every target range exactly.</summary>
-    private void CheckedConv(string stackType, StackKind kind, string targetType, string lo, string hi,
-        bool unsignedSource)
+    private void CheckedConv(string stackType, StackKind kind, string targetType, bool unsignedSource)
     {
-        if (Top.IsNativeWidth)
-        {
-            CheckedNativeWidthConv(stackType, kind, targetType, unsignedSource);
-            return;
-        }
-        if (TryCheckedFloatConv(stackType, kind, targetType))
-            return;
         var a = Pop();
-        Push(kind, stackType,
-            $"({stackType})dn2cpp_conv_ovf<{targetType}>((int64_t)({a.Expr}), (int64_t)({lo}), (int64_t)({hi}))");
-    }
-
-    // Native-width conversions take the source signedness from the IL opcode
-    // and the width from the actual source, not the emitter's host.
-    private void CheckedNativeWidthConv(string stackType, StackKind kind, string targetType, bool unsignedSource)
-    {
-        if (TryCheckedFloatConv(stackType, kind, targetType))
-            return;
-        var a = Pop();
-        string sourceType = a.IsNativeWidth ? "intptr_t" : a.Kind == StackKind.I8 ? "int64_t" : "int32_t";
-        if (unsignedSource)
-            sourceType = UnsignedArithmeticType(sourceType);
+        // Keep floating sources in the floating domain until NaN and range checks have run.
+        string sourceType = a.Kind == StackKind.R8 ? "double" : IntegerConversionType(a, unsignedSource);
         Push(kind, stackType,
             $"({stackType})dn2cpp_create_checked<{targetType}, {sourceType}>({Cast(a, sourceType)})");
-    }
-
-    /// <summary>conv.ovf.* over a float source: NaN and a truncation toward zero
-    /// outside the target range trap, where widening the source to int64 first
-    /// would be undefined. Leaves the stack alone and returns false for any other
-    /// source.</summary>
-    private bool TryCheckedFloatConv(string stackType, StackKind kind, string targetType)
-    {
-        if (_stack[^1].Kind != StackKind.R8)
-            return false;
-        var a = Pop();
-        Push(kind, stackType, $"({stackType})dn2cpp_create_checked<{targetType}, double>({a.Expr})");
-        return true;
     }
 
     /// <summary>ldind.*: dereference a managed pointer, widening to the stack type.</summary>
