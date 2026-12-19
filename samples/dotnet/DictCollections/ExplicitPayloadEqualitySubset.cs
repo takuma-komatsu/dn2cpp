@@ -151,9 +151,16 @@ internal struct Aliased
 [StructLayout(LayoutKind.Explicit, Pack = 1)]
 internal struct Packed
 {
-    [FieldOffset(1)] private double _value;
+    // CoreCLR on Arm64 can fault reading an unaligned double via reflection.
+    // ValueType.Equals boxes the nested struct before reading its double.
+    [FieldOffset(1)] private DoubleField _value;
 
-    public Packed(double value) => _value = value;
+    public Packed(double value) => _value = new(value);
+
+    private readonly struct DoubleField(double value)
+    {
+        public readonly double Value = value;
+    }
 }
 
 internal struct Part(int value) : IEquatable<Part>
