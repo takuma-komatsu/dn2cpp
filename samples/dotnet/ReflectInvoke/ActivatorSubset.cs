@@ -72,6 +72,13 @@ namespace ActivatorSubset
             Console.WriteLine(Make<decimal>());                           // 0
         }
 
+        internal static void RunObjectConstruction()
+        {
+            object first = Make<object>();
+            object second = Make<object>();
+            Console.WriteLine($"new T() type={first?.GetType().FullName ?? "<null>"} same={ReferenceEquals(first, second)}");
+        }
+
         private static int s_initializerRuns;
 
         private class Initialized

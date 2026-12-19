@@ -637,10 +637,14 @@ internal sealed partial class MethodCompiler
         if (declType == "System.Activator" && name == "CreateInstance")
         {
             var t = methodArgs[0];
-            // A placeholder T bakes the instantiation's identity (which real
-            // class to allocate); the reference stand-in would otherwise fall
-            // through to the zero-value arm and silently produce null.
+            // CnRef also satisfies IsObject. Specialize before choosing which
+            // type to allocate or every shared reference would become Object.
             TaintIfCanonical(t, "newobj");
+            if (t.IsObject)
+            {
+                EmitHeaderOnlyObject("System.Object");
+                return;
+            }
             string ct = CppTypes.Of(t);
             // Enums are excluded here (IsEnum, not IsValueType, is the flag an enum
             // carries — the two are disjoint, so a bare `IsValueType: false` lets an

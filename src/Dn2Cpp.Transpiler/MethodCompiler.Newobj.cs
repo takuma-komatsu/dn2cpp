@@ -802,6 +802,17 @@ internal sealed partial class MethodCompiler
         return (CppTypes.KindOf(elemT), ct, $"*(({ct}*)dn2cpp_unbox({boxedExpr}, {ti}))");
     }
 
+    // Object and Lock need only a header, each with its own runtime identity.
+    private void EmitHeaderOnlyObject(string typeName)
+    {
+        string typeInfo = CoreIntrinsics.RuntimeTypeInfoSymbol(typeName)
+            ?? throw new InvalidOperationException($"{typeName} has no runtime type-info");
+        string obj = NewTemp("Dn2CppObject*");
+        Emit($"{obj} = (Dn2CppObject*)dn2cpp_alloc(sizeof(Dn2CppObject));");
+        Emit($"{obj}->type = {typeInfo};");
+        PushEntry(new StackEntry(obj, StackKind.Ref, "Dn2CppObject*"));
+    }
+
     private void TranslateNewobj(Instruction insn)
     {
         // The raw ctor token, for rgctx slot keying (verified before use).
@@ -1715,17 +1726,9 @@ internal sealed partial class MethodCompiler
                 $"dn2cpp_isb_new({literalLength.Expr}, {formattedCount.Expr})");
             return;
         }
-        // new object — a bare allocation (commonly a `lock` sentinel). Object is
-        // intrinsic, so allocate the header and stamp the runtime object type-info; no
-        // ctor body to run.
-        // Lock has the same header-sized layout but keeps its own CLR identity.
         if (NewobjTypeName(handle) is { } headerType && headerType is "System.Object" or "System.Threading.Lock")
         {
-            string o = NewTemp("Dn2CppObject*");
-            string ti = headerType == "System.Threading.Lock" ? "dn2cpp_lock_type" : "dn2cpp_object_type";
-            Emit($"{o} = (Dn2CppObject*)dn2cpp_alloc(sizeof(Dn2CppObject));");
-            Emit($"{o}->type = &{ti};");
-            _stack.Add(new StackEntry(o, StackKind.Ref, "Dn2CppObject*"));
+            EmitHeaderOnlyObject(headerType);
             return;
         }
         // new System.Exception([message[, inner]]) — Exception itself is an opaque

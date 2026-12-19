@@ -446,6 +446,7 @@ namespace ReflectInvoke
         RuntimeOwnedPrimitiveMethodsSubset.Run();
         RuntimeOwnedTaskFromResultSubset.Run();
         RuntimeOwnedPrimitiveMethodsSubset.RunTypeCode();
+        ActivatorSubset.Program.RunObjectConstruction();
         }
     }
 }
