@@ -809,6 +809,7 @@ internal sealed partial class MethodCompiler : IEvalStack
         try
         {
             insns = ILDecoder.Decode(bodyBlock.GetILBytes()!.ToImmutableArrayCompat());
+            _c.ApplyConstantFolds(_method, insns);
         }
         catch (NotSupportedException ex)
         {
@@ -2778,7 +2779,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 PushI4Const((int)insn.Operand);
                 break;
             case ILOpCode.Ldc_i8:
-                Push(StackKind.I8, "int64_t", $"INT64_C({insn.Operand})");
+                Push(StackKind.I8, "int64_t", EnumMemberLit(insn.Operand, wide: true));
                 break;
             case ILOpCode.Ldc_r4:
             case ILOpCode.Ldc_r8:

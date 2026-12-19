@@ -168,11 +168,13 @@ internal sealed class GodotBackend : IEmitBackend
     }
 
     /// <summary>Whether a method of an exporting class is a bind; a node class passes its
-    /// engine callbacks, any other class null.</summary>
+    /// engine callbacks, any other class null. A <c>[ConstEval]</c> method has no runtime
+    /// body to bind.</summary>
     private static bool IsGodotExportCandidate(MethodInfo m, HashSet<MethodInfo>? nodeEngineCallbacks)
         => m.IsPublic && m.Rva != 0 && m.Name != ".ctor"
             && (m.IsStatic || nodeEngineCallbacks is not null)
-            && nodeEngineCallbacks?.Contains(m) != true;
+            && nodeEngineCallbacks?.Contains(m) != true
+            && m.ConstantMode != ConstantMode.ConstEval;
 
     public void EmitEpilogue(CppEmitter emitter, StringBuilder sb, IReadOnlyList<MethodInfo> cctors)
     {

@@ -1892,7 +1892,7 @@ internal sealed partial class Compilation
     private void ReachReflectedTemplateBody(MethodInfo m)
     {
         var lv = m.DeclaringClass;
-        if (!_runtimeTemplateLevels.Contains(lv) || Reachable.Contains(m)
+        if (!_runtimeTemplateLevels.Contains(lv) || Reachable.Contains(m) || m.ConstantMode == ConstantMode.ConstEval
             || !IsReflectedTemplateBody(m, new HashSet<MethodInfo>()))
             return;
         _reflectedTemplateBodies.Add(m);

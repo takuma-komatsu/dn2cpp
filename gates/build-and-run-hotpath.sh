@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # [ForceInlining], native constant hints, MethodImpl inlining hints and [HotPath] TU placement.
+# [ConstExpr] and [ConstEval] fold literal hashes. A branch join keeps the runtime call.
+# A reflection sweep and a link.xml type rule keep only a [ConstEval] declaration.
 # Default and Speed kernels diff against real .NET, including unchecked array
 # and span indexing inside forced header bodies. All accesses stay in range.
 # Covariant reference stores retain their type check with bounds checks disabled.
@@ -83,6 +85,27 @@ local native_file="$hp_out/hotpath-check.stdout"
 gate_capture_ok "$hp_out/hotpath-check" run_bounded "$hp_out/HotPath$EXE_EXT"
 gate_output witness "$native_file" --policy crlf 'constant hint matches compiler: True' \
     'runtime hint: False, reads: 1' 'indirect hint: False' 'hint argument threw' || return 1
+gate_output match-record "$native_file" 'literal hashes [0-9]+ [0-9]+ runtime [0-9]+ [0-9]+' --policy crlf || return 1
+gate_output witness "$native_file" --policy crlf 'swept 5 23' || return 1
+local hash_method hash_body
+for hash_method in LiteralHash LiteralWideHash; do
+    hash_body=$(ordinary_bodies "HotPathConstSubset.Program::$hash_method")
+    if ! grep -Eq ' = (-?[0-9]+|INT64_C\(-?[0-9]+\));' <<<"$hash_body" \
+        || grep -Eq 'dn2cpp_string_literals|_(Required)?Hash_m' <<<"$hash_body"; then
+        echo "FAIL: $hash_method must emit an integer constant without a string load or hash call" >&2
+        return 1
+    fi
+done
+hash_body=$(ordinary_bodies 'HotPathConstSubset.Program::RuntimeHash')
+grep -Fq 'dn2cpp_string_literals' <<<"$hash_body" && grep -Fq '_Hash_m' <<<"$hash_body" \
+    || { echo 'FAIL: a runtime choice between literals lost its string load or hash call' >&2; return 1; }
+for hash_method in RequiredHash Mix; do
+    [ -z "$(ordinary_bodies "HotPathConstSubset.Program::$hash_method")" ] \
+        || { echo "FAIL: $hash_method retained a runtime body after folding" >&2; return 1; }
+done
+[ -n "$(ordinary_bodies 'HotPathConstSubset.Program::DependencyWitness')" ] \
+    || { echo 'FAIL: folding the nested hash helper dropped its DynamicDependency' >&2; return 1; }
+
 DN2CPP_BEFORE_COVARIANT_STORES=1 gate_capture_ok "$hp_out/covariant-before.dotnet" run_bounded dotnet "$_CG_APP"
 gate_output select "$native_file" "$hp_out/covariant-prefix.stdout" --before '== unchecked covariant reference stores ==' --policy crlf \
     --compare-exact "$hp_out/covariant-before.dotnet.stdout"
@@ -343,7 +366,7 @@ echo "OK: [InlineCpp] bodies run natively from their own translation unit, once 
 }
 
 unset DN2CPP_BEFORE_REFLECTION_NOALLOC DN2CPP_INLINE_CPP_WITNESS
-corelib_diff_gate HotPath
+corelib_diff_gate HotPath --link-xml samples/dotnet/HotPath/keep-swept-ids.xml
 
 # ── [HotPath(NoAlloc)] verifier: the negative side ────────────────────────────
 # The positive kernels above proved a clean closure transpiles; these
@@ -476,6 +499,11 @@ force_link="$nb_out/force-fastmath.xml"
 printf '%s\n' '<linker><assembly fullname="HotPath"><type fullname="HotPathInlineSubset.Program"><method name="ForceWithFastMath" /></type></assembly></linker>' > "$force_link"
 assert_hotpath_reject "$hotpath_app" "FastMath and forced inlining" --link-xml "$force_link" \
     "HotPathInlineSubset.Program.ForceWithFastMath" "[ForceInlining]" "HotPath.FastMath = true"
+
+const_link="$nb_out/const-eval.xml"
+printf '%s\n' '<linker><assembly fullname="HotPath"><type fullname="HotPathConstSubset.Program"><method name="RequiredDynamic" /></type></assembly></linker>' > "$const_link"
+assert_hotpath_reject "$hotpath_app" "a runtime [ConstEval] argument" --link-xml "$const_link" \
+    "[ConstEval]" "RequiredDynamic" "RequiredHash" "constant"
 
 # assert_inline_cpp_reject METHOD DESC PATTERN... — roots one [InlineCpp] misuse.
 assert_inline_cpp_reject() {

@@ -759,6 +759,9 @@ internal sealed class MethodInfo
     public string? InlineCppBody =>
         Module?.InlineCppBodies is { } bodies && bodies.TryGetValue(Handle, out string? body) ? body : null;
 
+    public ConstantMode ConstantMode =>
+        Module?.ConstantModes is { } modes && modes.TryGetValue(Handle, out var mode) ? mode : ConstantMode.None;
+
     public bool ObfuscationHasIlBody;
 
     public bool IsObfuscationTarget => Module is not null && Module.Owner.ObfuscationEnabled

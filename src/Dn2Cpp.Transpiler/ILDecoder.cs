@@ -128,6 +128,33 @@ internal static class ILDecoder
         _ => null,
     };
 
+    // Branch operands are absolute IL byte offsets. Both interpreters dispatch by instruction index.
+    internal static Dictionary<int, int> IndexByOffset(List<Instruction> insns)
+    {
+        var index = new Dictionary<int, int>(insns.Count);
+        for (int i = 0; i < insns.Count; i++)
+            index[insns[i].Offset] = i;
+        return index;
+    }
+
+    internal static ILOpCode CanonicalBranch(ILOpCode op) => op switch
+    {
+        ILOpCode.Br_s => ILOpCode.Br,
+        ILOpCode.Brtrue_s => ILOpCode.Brtrue,
+        ILOpCode.Brfalse_s => ILOpCode.Brfalse,
+        ILOpCode.Beq_s => ILOpCode.Beq,
+        ILOpCode.Bge_s => ILOpCode.Bge,
+        ILOpCode.Bgt_s => ILOpCode.Bgt,
+        ILOpCode.Ble_s => ILOpCode.Ble,
+        ILOpCode.Blt_s => ILOpCode.Blt,
+        ILOpCode.Bne_un_s => ILOpCode.Bne_un,
+        ILOpCode.Bge_un_s => ILOpCode.Bge_un,
+        ILOpCode.Bgt_un_s => ILOpCode.Bgt_un,
+        ILOpCode.Ble_un_s => ILOpCode.Ble_un,
+        ILOpCode.Blt_un_s => ILOpCode.Blt_un,
+        _ => op,
+    };
+
     public static bool IsBranch(ILOpCode op) => op is
         ILOpCode.Leave or ILOpCode.Leave_s or
         ILOpCode.Br or ILOpCode.Br_s or

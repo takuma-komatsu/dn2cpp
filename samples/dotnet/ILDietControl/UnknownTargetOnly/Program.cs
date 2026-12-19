@@ -223,6 +223,21 @@ internal static class Program
         try { Console.WriteLine("named unknown=" + NamedPair(null, "ILDietUnknownTargetOnly.ConstructedTarget")); }
         catch (NotSupportedException e) { Console.WriteLine("named unknown refused: " + e.GetType().Name + ": " + e.Message); }
         Console.WriteLine("unknown named activation end");
+        // Runs only with the listing's type rule, which keeps a library [ConstEval] declaration's row.
+        if (Environment.GetEnvironmentVariable("DN2CPP_DESCRIPTOR_ROWS") != "1")
+            return;
+        Console.WriteLine("== a parameter's member listing kept by a type rule ==");
+        try { Console.WriteLine("declared statics=" + DeclaredStatics(typeof(ConstEvalIds))); }
+        catch (NotSupportedException e) { Console.WriteLine("declared statics refused: " + e.GetType().Name + ": " + e.Message); }
+        Console.WriteLine("a parameter's member listing kept by a type rule end");
+    }
+
+    private static string DeclaredStatics(Type type)
+    {
+        string[] names = Array.ConvertAll(type.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly),
+            method => method.Name);
+        Array.Sort(names, StringComparer.Ordinal);
+        return string.Join("/", names);
     }
 
     private static string NamedPair(string? assembly, string name) =>

@@ -625,6 +625,42 @@ library's documented AOT path (e.g. `AllowDynamicGenericConverters = false` for 
 - **Bounded transpiler resources.** Monomorphization depth/counts are capped, TUs stream to
   disk, metadata decodes lazily, and `--max-heap-mb` bounds managed heap usage.
 
+### Compile-time method evaluation
+
+Reference [`Dn2Cpp.Runtime`](#code-stripping--preservation) and mark a static method
+with `[ConstExpr]` to fold calls with literal arguments. For example, this hash uses
+the UTF-16 code units of a name and a fixed seed.
+
+```csharp
+using Dn2Cpp.Runtime;
+
+static class ActionIds
+{
+    [ConstExpr]
+    public static uint Hash(string text)
+    {
+        uint hash = 2166136261u;
+        foreach (char c in text)
+            hash = unchecked((hash ^ c) * 16777619u);
+        return hash;
+    }
+
+    public static uint Jump => Hash("jump");
+}
+```
+
+dn2cpp emits the integer result in `Jump`. A call such as `Hash(input)` with a
+runtime argument still runs the method. Choose `[ConstEval]` to require folding.
+A runtime argument or taking the method's address then fails transpilation.
+CoreCLR runs the C# body in either case. Folding happens after C# compilation,
+so a call cannot initialize a C# `const`.
+
+Use non-generic methods on non-generic types with literal string or fixed-width
+integer arguments and an integer result. The bounded IL evaluator supports loops,
+integer operations, `string.Length` and indexing. It stops at field accesses,
+allocations, calls such as `string.GetHashCode()` and operations that would throw.
+See the [evaluation rules](docs/ARCHITECTURE.md#compile-time-method-evaluation).
+
 ### LINQ variant
 
 `System.Linq` selects size- or speed-optimized operators via `Enumerable.IsSizeOptimized`

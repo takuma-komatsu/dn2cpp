@@ -39,6 +39,7 @@ namespace HotPath
             HotPathNoAllocSubset.Program.__GateReadonlyEntry();
             HotPathInlineCppSubset.Program.__GateEntry();
             HotPathInlineSubset.Program.__GateKnownConstantEntry();
+            HotPathConstSubset.Program.__GateEntry();
         }
     }
 }

@@ -1,3 +1,5 @@
+using Dn2Cpp.Runtime;
+
 namespace ActivationTargets;
 
 // Library types whose constructors nothing calls, so the image omits their rows.
@@ -27,4 +29,14 @@ public sealed class ArgumentsOnly
     public ArgumentsOnly(int count) => Count = count;
 
     public int Count { get; }
+}
+
+// Listed only through a Type parameter, so a descriptor must keep its rows; the
+// [ConstEval] method has no runtime body.
+public static class ConstEvalIds
+{
+    [ConstEval]
+    public static int Id(string text) => text.Length;
+
+    public static int Ordinary() => 23;
 }

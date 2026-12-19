@@ -14,6 +14,9 @@ internal sealed partial class Compilation
 
     private void Reach(MethodInfo m, bool requireIntrinsicBody = false, bool addressed = false)
     {
+        if (m.ConstantMode == ConstantMode.ConstEval)
+            throw new MethodOptimizationException(
+                $"{m.DeclaringClass.FullName}.{m.Name}: [ConstEval] methods cannot be used at runtime");
         if (CoreIntrinsics.IsManagedTaskEvent(m))
             NoteUnobservedTaskEventStorage(m);
         CoreIntrinsics.ValidateTaskLifecycle(m);
@@ -6751,7 +6754,8 @@ internal sealed partial class Compilation
                 tok => ClassifyTypeIdentityCall(module, tok),
                 (tokA, tokB) => TypeEqualityVerdict(module, tokA, tokB, m.Context));
             NoteStaticTypeofMetadata(m, insns, body, liveness);
-            HashSet<int>? queueEntries = null;
+            HashSet<int>? entries = null;
+            List<ConstantFold>? folds = null;
             for (int index = 0; index < insns.Count; index++)
             {
                 var insn = insns[index];
@@ -6977,6 +6981,9 @@ internal sealed partial class Compilation
                             }
                         }
                         var t = ResolveCallTarget(module, handle, m.Context);
+                        if (t is { ConstantMode: not ConstantMode.None }
+                            && TryFoldConstantCall(m, t, insns, index, body, constrained is not null, ref entries, ref folds))
+                            continue;
                         if (t is null && insn.OpCode is ILOpCode.Ldftn or ILOpCode.Ldvirtftn
                             && handle.Kind == HandleKind.MemberReference)
                             RejectTypedGCHandleAddress(module, (MemberReferenceHandle)handle, m.Context);
@@ -7242,7 +7249,7 @@ internal sealed partial class Compilation
                             ReachThreadPoolWorkItemExecute(module, handle, m.Context);
                             ReachSynchronizationContextPost(module, handle);
                         }
-                        NoteTaskSchedulerDispatch(m, handle, insns, index, body, ref queueEntries);
+                        NoteTaskSchedulerDispatch(m, handle, insns, index, body, ref entries);
                         // A dispatch through (I)EqualityComparer<T> — the GetHashCode/
                         // Equals a Dictionary/HashSet runs on its key — devirtualizes at
                         // emit to the key's type-specialized op. For a
@@ -7561,6 +7568,8 @@ internal sealed partial class Compilation
                         break;
                 }
             }
+            if (folds is not null)
+                (_constantFolds ??= new())[m] = folds;
             // After the edges, so the instantiations this body names exist when its
             // reflection sites probe for them.
             if (module.ReflectionSummaries.TryGetValue(m.Handle, out var reflectionSummary))

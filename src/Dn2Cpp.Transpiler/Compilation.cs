@@ -83,6 +83,7 @@ internal sealed class Module
     /// <summary>The <c>[InlineCpp]</c> body of each method definition carrying one, read
     /// for every definition so a generic one is still recognized; null when none does.</summary>
     public Dictionary<MethodDefinitionHandle, string>? InlineCppBodies;
+    public Dictionary<MethodDefinitionHandle, ConstantMode>? ConstantModes;
 
     public bool? FeatureGuardValue(MethodDefinitionHandle getter) =>
         FeatureGuardValues.TryGetValue(getter, out bool value) ? value : null;
@@ -2682,7 +2683,7 @@ internal sealed partial class Compilation
             }
         }
         foreach (var loaded in Modules)
-            ReadInlineCppBodies(loaded);
+            ReadMethodBodyAttributes(loaded);
         Timing.Mark("build-pass2");
 
         // --cut specs validate against the Pass-2 member lists (a spec resolving
@@ -3072,7 +3073,7 @@ internal sealed partial class Compilation
                 var spec = Instantiate(module, h, argDescs);
                 EnsureCompleted(spec);
                 foreach (var mth in spec.Methods.ToList())
-                    if (mth.Rva != 0)
+                    if (mth.Rva != 0 && mth.ConstantMode != ConstantMode.ConstEval)
                         Reach(mth);
                 return;
             }
@@ -4712,7 +4713,7 @@ internal sealed partial class Compilation
                 continue;
             foreach (var m in cls.Methods.ToList())
             {
-                if (m.IsStatic || m.Rva == 0
+                if (m.IsStatic || m.Rva == 0 || m.ConstantMode == ConstantMode.ConstEval
                     || m.Context.MethodArgs.Any(a => ContainsCanonPlaceholder(a) || ContainsGenericVar(a))
                     || m.Context.MethodArgs.Length == 0
                         && m.Module.Reader.GetMethodDefinition(m.Handle).GetGenericParameters().Count > 0
@@ -5794,7 +5795,8 @@ internal sealed partial class Compilation
 
     /// <summary>A hot-update base's export contract: a patch binds, as a friend assembly
     /// and with no call site in the base, any non-private application method through row
-    /// metadata, and reads the statics every application .cctor sets, so each is a root.</summary>
+    /// metadata, and reads the statics every application .cctor sets, so each is a root.
+    /// A <c>[ConstEval]</c> method keeps only its declaration: a patch cannot call it.</summary>
     private void SeedExportContract()
     {
         if (!_hotUpdateBase)
@@ -5808,7 +5810,7 @@ internal sealed partial class Compilation
             if (cls.Module != AppModule || !cls.MembersReady)
                 continue;
             foreach (var m in cls.Methods)
-                if (m.Rva != 0 && (m.Name == ".cctor" || !m.IsPrivate))
+                if (m.Rva != 0 && (m.Name == ".cctor" || !m.IsPrivate) && m.ConstantMode != ConstantMode.ConstEval)
                     Reach(m);
         }
     }
@@ -5842,7 +5844,7 @@ internal sealed partial class Compilation
             {
                 if (m.Rva == 0 || m.IsPrivate || m.Name == ".cctor" || m.Context.MethodArgs.Length > 0
                     || m.Module.Reader.GetMethodDefinition(m.Handle).GetGenericParameters().Count > 0
-                    || _backend?.ShouldSkipMethodBody(cls, m) == true)
+                    || m.ConstantMode == ConstantMode.ConstEval || _backend?.ShouldSkipMethodBody(cls, m) == true)
                     continue;
                 // A patch enters it through its row, which runs the initializer it triggers.
                 Reach(m);
