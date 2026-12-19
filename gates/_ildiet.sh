@@ -76,7 +76,11 @@ ildiet_stage_native() (
     unset WASM IOS_DEV IOS_SIM ANDROID
     corelib="$(resolve_pinned_corelib)"
     [ "$DN2CPP_OS" != windows ] || corelib="$(cygpath -u "$corelib")"
-    out="artifacts/ildiet-native-$CONFIG-$DN2CPP_OS-$(uname -m)"
+    if [ -n "${_mingw_selfhost_dir:-}" ]; then
+        out="$_mingw_selfhost_dir/ildiet"
+    else
+        out="artifacts/ildiet-native-$CONFIG-$DN2CPP_OS-$(uname -m)"
+    fi
     compiler="$(command -v "${CMAKE_CXX_COMPILER:-${CXX:-c++}}")"
     key=$(
         {

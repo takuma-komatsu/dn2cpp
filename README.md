@@ -118,6 +118,23 @@ assembly byte-for-byte. Run the wider suite with `./gates/run-all-gates.sh` (`SK
 skips engine gates; `JOBS=N` caps parallelism; a skip is never a pass — see
 [`AGENTS.md`](AGENTS.md)).
 
+### Windows MinGW self-host (opt-in)
+
+From Windows x64 Git Bash, with the normal build prerequisites and a MinGW-w64
+**GCC 15.2.0 UCRT** installation:
+
+```bash
+./gates/selfhost-emit.sh --mingw-root /c/path/to/mingw64
+```
+
+Pass the directory containing `bin/gcc.exe` and `bin/g++.exe`, not `bin` itself.
+The Release harness builds the full CLI and native ILDiet and checks that they
+reproduce the managed CLI's C++ byte-for-byte. Its output and caches are isolated
+under `artifacts/selfhost-mingw-*/`; keep that toolchain's `bin` on `PATH` when
+running the resulting executables separately. The default Windows self-host,
+pre-merge, and distribution remain on MSVC. This opt-in does not cover Godot
+exports or distribution builds.
+
 ## Backends & platforms
 
 ### Console

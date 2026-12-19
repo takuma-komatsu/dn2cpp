@@ -22,8 +22,8 @@
 #include <cerrno>   // File.Delete errno/ENOENT
 #include <cstdlib>  // Environment.GetEnvironmentVariable getenv
 #include <cstring>  // Type.Assembly identity name compare (dn2cpp_assembly_equals)
-#ifdef _MSC_VER
-#include <malloc.h> // _aligned_malloc/_aligned_realloc/_aligned_free (no std::aligned_alloc on MSVC)
+#ifdef _WIN32
+#include <malloc.h> // Windows CRT _aligned_malloc/_aligned_realloc/_aligned_free
 #endif
 #ifdef _WIN32
 // GetLastError() for dn2cpp_pinvoke_capture_last_error. NOMINMAX / WIN32_LEAN_AND_MEAN
@@ -1349,11 +1349,11 @@ void* dn2cpp_native_aligned_alloc(size_t byteCount, size_t alignment)
     size_t rounded = dn2cpp_align_up(byteCount, effAlign);
     if (rounded == 0)
         rounded = effAlign;  // AlignedAlloc(0, a) returns a valid pointer in .NET
-    // MSVC's CRT has no std::aligned_alloc; _aligned_malloc is its native
+    // The Windows CRT has no std::aligned_alloc; _aligned_malloc is its native
     // equivalent (note the reversed (size, alignment) argument order), paired
     // with _aligned_free/_aligned_realloc below rather than plain free/realloc
     // (mixing the two allocator families corrupts the heap on Windows).
-#if defined(_MSC_VER)
+#if defined(_WIN32)
     void* p = _aligned_malloc(rounded, effAlign);
 #elif defined(__ANDROID__)
     // Bionic's own aligned_alloc requires API 28+; posix_memalign is available
@@ -1377,7 +1377,7 @@ void* dn2cpp_native_aligned_alloc(size_t byteCount, size_t alignment)
 // to a plain AlignedAlloc, matching realloc / .NET.
 void* dn2cpp_native_aligned_realloc(void* ptr, size_t byteCount, size_t alignment)
 {
-#ifdef _MSC_VER
+#ifdef _WIN32
     // _aligned_realloc does its own copy-and-free (and behaves like
     // _aligned_malloc when ptr is null), so no manual copy is needed here —
     // unlike the portable arm below, which has no such primitive to call.
@@ -1387,7 +1387,7 @@ void* dn2cpp_native_aligned_realloc(void* ptr, size_t byteCount, size_t alignmen
     if (alignment == 0 || (alignment & (alignment - 1)) != 0)
         dn2cpp_throw_sr0(&dn2cpp_argument_exception_type, DN2CPP_SR_ALIGNMENT_MUST_BE_POW2);
     // The same sizeof(void*) clamp dn2cpp_native_aligned_alloc applies, and here
-    // it is a correctness requirement rather than a portability one: MSVC's
+    // it is a correctness requirement rather than a portability one: the Windows CRT's
     // _aligned_realloc must be handed the alignment the block was originally
     // allocated with, and that block came from _aligned_malloc(effAlign).
     size_t effAlign = alignment < sizeof(void*) ? sizeof(void*) : alignment;
@@ -1415,7 +1415,7 @@ void* dn2cpp_native_aligned_realloc(void* ptr, size_t byteCount, size_t alignmen
 
 void dn2cpp_native_aligned_free(void* ptr)
 {
-#ifdef _MSC_VER
+#ifdef _WIN32
     _aligned_free(ptr); // _aligned_free(nullptr) is a no-op too
 #else
     // macOS/Linux release aligned_alloc memory with plain free; free(nullptr) is
