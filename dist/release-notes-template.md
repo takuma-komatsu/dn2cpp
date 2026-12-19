@@ -7,15 +7,33 @@
 
 ## 前回リリース（@@PREV_VERSION@@）からの変更
 
-Thanks to @xob0t for reporting all three issues.
+Thanks to @xob0t for the reports.
+
+### .NET API support
+
+- Direct `char.Equals(char)` and `char.GetHashCode()` calls now work. ([dn2cpp#1102](https://github.com/takuma-komatsu/dn2cpp/pull/1102))
+- Added support for `CultureInfo.DefaultThreadCurrentCulture` and `CultureInfo.DefaultThreadCurrentUICulture`. The formatting and UI defaults can be set or cleared independently. ([dn2cpp#1105](https://github.com/takuma-komatsu/dn2cpp/pull/1105))
+- Added support for `Assembly.GetAssembly(Type)` and for reading and writing `Exception.HelpLink`. ([dn2cpp#1106](https://github.com/takuma-komatsu/dn2cpp/pull/1106), [dn2cpp#1107](https://github.com/takuma-komatsu/dn2cpp/pull/1107))
+- `CultureInfo.TextInfo` now keeps its own custom list separator and supports cloning and read-only copies. Invariant character, string, `Rune`, and title casing are supported; locale-specific casing is still unsupported. ([dn2cpp#1111](https://github.com/takuma-komatsu/dn2cpp/pull/1111))
+
+### Performance
+
+- Reflection scans packed methods, fields, properties, events, and constructors without repeatedly decoding earlier records. Exact `Type.GetType` name lookup and lookup of already-retained types through `MakeArrayType` and `MakeGenericType` are faster in the targeted paths. ([dn2cpp#1113](https://github.com/takuma-komatsu/dn2cpp/pull/1113), [dn2cpp#1116](https://github.com/takuma-komatsu/dn2cpp/pull/1116), [dn2cpp#1117](https://github.com/takuma-komatsu/dn2cpp/pull/1117), [dn2cpp#1119](https://github.com/takuma-komatsu/dn2cpp/pull/1119), [dn2cpp#1120](https://github.com/takuma-komatsu/dn2cpp/pull/1120))
+- Avoided allocations for boxes used only by a local null test or immediately discarded. Stores of structs containing references now reuse the checked element address, including in multidimensional arrays. ([dn2cpp#1114](https://github.com/takuma-komatsu/dn2cpp/pull/1114), [dn2cpp#1118](https://github.com/takuma-komatsu/dn2cpp/pull/1118))
 
 ### Bug fixes
 
-- Fixed a crash in `Array.Sort` and `Span.Sort` when sorting strings with `null` elements. Nulls now sort first; non-null strings keep their existing ordinal order. ([dn2cpp#1074](https://github.com/takuma-komatsu/dn2cpp/pull/1074))
-- Fixed invalid C++ output when the final `catch` handler ends at the end of a method’s IL. ([dn2cpp#1075](https://github.com/takuma-komatsu/dn2cpp/pull/1075))
-- Fixed missing C++ struct definitions when `sizeof` is the only reference to the type. ([dn2cpp#1076](https://github.com/takuma-komatsu/dn2cpp/pull/1076))
+- Fixed garbage-collector lifetime issues that could lose live references during reference stores or while reversing large arrays of structs containing references. Fixed a race when initializing the host culture. ([dn2cpp#1099](https://github.com/takuma-komatsu/dn2cpp/pull/1099), [dn2cpp#1100](https://github.com/takuma-komatsu/dn2cpp/pull/1100), [dn2cpp#1101](https://github.com/takuma-komatsu/dn2cpp/pull/1101))
+- `Type.GetType` and `Assembly.GetType` now resolve retained types with Unicode names. `Type.GetType(null)` and null assignments to `CurrentCulture` or `CurrentUICulture` now throw `ArgumentNullException`. ([dn2cpp#1103](https://github.com/takuma-komatsu/dn2cpp/pull/1103), [dn2cpp#1109](https://github.com/takuma-komatsu/dn2cpp/pull/1109), [dn2cpp#1110](https://github.com/takuma-komatsu/dn2cpp/pull/1110))
+- Fixed file-name extraction from drive-relative paths on Windows and made `--cut` apply when a constrained call resolves to a managed implementation. ([dn2cpp#1108](https://github.com/takuma-komatsu/dn2cpp/pull/1108), [dn2cpp#1104](https://github.com/takuma-komatsu/dn2cpp/pull/1104))
 
-See the [full dn2cpp commit diff](https://github.com/takuma-komatsu/dn2cpp/compare/b58a3cd0a3cd50919d45105e8495823cb0bb1a7f...@@DOCS_REF@@).
+### Developer tooling
+
+- Added opt-in Windows x64 self-hosting with MinGW-w64 GCC 15.2 UCRT. The default remains MSVC; this does not add MinGW support for Godot exports or distribution builds. ([dn2cpp#1121](https://github.com/takuma-komatsu/dn2cpp/pull/1121))
+
+**HotUpdate:** The runtime layout contract has changed. Rebuild the base image and re-bake your patches; patches baked for the previous base are not compatible with a newly built base.
+
+See the [full dn2cpp commit diff](https://github.com/takuma-komatsu/dn2cpp/compare/c3c99b0f68b82a31ccfc510572cffb3eab2582a2...@@DOCS_REF@@).
 
 ## ダウンロード
 
