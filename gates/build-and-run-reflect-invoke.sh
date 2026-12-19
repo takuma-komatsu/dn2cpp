@@ -99,9 +99,9 @@
 # the serialization contract (Thrive's MembraneType boot blocker).
 # Two non-reflecting sections live here because the surface they exercise is the
 # same "the real body reflects, so it is lowered inline" lane: ActivatorSubset
-# (Activator.CreateInstance<T> / the new() constraint idiom, including an
-# intrinsic-mapped reference T whose ctor is never transpiled and an intrinsic
-# value T) and EventSubset (field-like `event` += / -= / invoke, whose
+# (Activator.CreateInstance<T> / the new() constraint idiom, including fresh
+# System.Object instances, intrinsic reference types and intrinsic value
+# types) and EventSubset (field-like `event` += / -= / invoke, whose
 # compiler-generated accessors run through Interlocked.CompareExchange, plus the
 # integral Interlocked overloads).
 # ReflectActivatorGenericSubset pins missing-constructor messages for closed
@@ -2313,7 +2313,8 @@ DN2CPP_STRICT_COMPLETION=1 DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEX
 gate_output byte-witness "$_CG_OUT/gate.native.stdout" --count 1 --policy crlf \
     'runtime Int16.CompareTo(Int16): 4' 'runtime Byte.Parse(String): 42' \
     'runtime IntPtr.ToInt64(): -17' 'runtime Byte.Parse by name: no unique overload' \
-    'runtime Task.FromResult<int>: 73/True/True/True'
+    'runtime Task.FromResult<int>: 73/True/True/True' \
+    'new T() type=System.Object same=False'
 for axis in native dotnet; do
     if [ "$axis" = native ]; then
         gate_capture_ok "$_CG_OUT/private-accessors-before.$axis" run_bounded "$_CG_OUT/ReflectInvoke$EXE_EXT" before-inherited-private-accessors
