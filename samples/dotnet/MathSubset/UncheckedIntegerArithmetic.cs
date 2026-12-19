@@ -42,4 +42,19 @@ internal static class Program
         Console.WriteLine("u8 mul=" + MulU8(ulong.MaxValue, 3));
         Console.WriteLine("unchecked integer arithmetic end");
     }
+
+    // Same-width unchecked casts emit no IL, so the conversion consumes the argument directly.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static void RunIntegerConversions(uint value, ulong wide, int negative)
+    {
+        Console.WriteLine("signed i4 to double=" + (double)unchecked((int)value));
+        try { Console.WriteLine("signed i4 to sbyte=" + checked((sbyte)unchecked((int)value))); }
+        catch (OverflowException) { Console.WriteLine("signed i4 to sbyte=OverflowException"); }
+        try { Console.WriteLine("signed i4 to ulong=" + checked((ulong)unchecked((int)value))); }
+        catch (OverflowException) { Console.WriteLine("signed i4 to ulong=OverflowException"); }
+        Console.WriteLine("signed i8 to float=" + (float)unchecked((long)wide));
+        Console.WriteLine("unsigned i4 to double=" + (double)unchecked((uint)negative));
+        try { Console.WriteLine("unsigned i8 to long=" + checked((long)wide)); }
+        catch (OverflowException) { Console.WriteLine("unsigned i8 to long=OverflowException"); }
+    }
 }

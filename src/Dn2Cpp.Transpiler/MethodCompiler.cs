@@ -2923,21 +2923,19 @@ internal sealed partial class MethodCompiler : IEvalStack
             case ILOpCode.Clt: Compare("<", unsigned: false); break;
             case ILOpCode.Clt_un: Compare("<", unsigned: true); break;
 
-            case ILOpCode.Conv_i1: Convert("int32_t", StackKind.I4, "(int8_t)"); break;
-            case ILOpCode.Conv_u1: Convert("int32_t", StackKind.I4, "(uint8_t)"); break;
-            case ILOpCode.Conv_i2: Convert("int32_t", StackKind.I4, "(int16_t)"); break;
-            case ILOpCode.Conv_u2: Convert("int32_t", StackKind.I4, "(uint16_t)"); break;
-            case ILOpCode.Conv_i4: Convert("int32_t", StackKind.I4, "(int32_t)"); break;
-            case ILOpCode.Conv_u4: Convert("int32_t", StackKind.I4, "(uint32_t)"); break;
+            case ILOpCode.Conv_i1: ConvertNarrow("int8_t"); break;
+            case ILOpCode.Conv_u1: ConvertNarrow("uint8_t"); break;
+            case ILOpCode.Conv_i2: ConvertNarrow("int16_t"); break;
+            case ILOpCode.Conv_u2: ConvertNarrow("uint16_t"); break;
+            case ILOpCode.Conv_i4: ConvertNarrow("int32_t"); break;
+            case ILOpCode.Conv_u4: ConvertNarrow("uint32_t"); break;
             case ILOpCode.Conv_i8: ConvertWiden(unsigned: false); break;
             case ILOpCode.Conv_u8: ConvertWiden(unsigned: true); break;
-            case ILOpCode.Conv_r4: Convert("float", StackKind.R8, "(float)"); break;
-            case ILOpCode.Conv_r8: Convert("double", StackKind.R8, "(double)"); break;
+            case ILOpCode.Conv_r4: ConvertFloat("float"); break;
+            case ILOpCode.Conv_r8: ConvertFloat("double"); break;
             case ILOpCode.Conv_i: ConvertWiden(unsigned: false, native: true); break;
             case ILOpCode.Conv_u: ConvertWiden(unsigned: true, native: true); break;
-            case ILOpCode.Conv_r_un:
-                Convert("double", StackKind.R8, Top.IsNativeWidth ? "(double)(uintptr_t)" : "(double)(uint64_t)");
-                break;
+            case ILOpCode.Conv_r_un: ConvertFloat("double", unsignedSource: true); break;
 
             case ILOpCode.Add_ovf: CheckedBinary("add", signed: true); break;
             case ILOpCode.Add_ovf_un: CheckedBinary("add", signed: false); break;
@@ -2947,36 +2945,25 @@ internal sealed partial class MethodCompiler : IEvalStack
             case ILOpCode.Mul_ovf_un: CheckedBinary("mul", signed: false); break;
 
             case ILOpCode.Conv_ovf_i1: case ILOpCode.Conv_ovf_i1_un:
-                CheckedConv("int32_t", StackKind.I4, "int8_t", "-128", "127", op == ILOpCode.Conv_ovf_i1_un); break;
+                CheckedConv("int32_t", StackKind.I4, "int8_t", op == ILOpCode.Conv_ovf_i1_un); break;
             case ILOpCode.Conv_ovf_u1: case ILOpCode.Conv_ovf_u1_un:
-                CheckedConv("int32_t", StackKind.I4, "uint8_t", "0", "255", op == ILOpCode.Conv_ovf_u1_un); break;
+                CheckedConv("int32_t", StackKind.I4, "uint8_t", op == ILOpCode.Conv_ovf_u1_un); break;
             case ILOpCode.Conv_ovf_i2: case ILOpCode.Conv_ovf_i2_un:
-                CheckedConv("int32_t", StackKind.I4, "int16_t", "-32768", "32767", op == ILOpCode.Conv_ovf_i2_un); break;
+                CheckedConv("int32_t", StackKind.I4, "int16_t", op == ILOpCode.Conv_ovf_i2_un); break;
             case ILOpCode.Conv_ovf_u2: case ILOpCode.Conv_ovf_u2_un:
-                CheckedConv("int32_t", StackKind.I4, "uint16_t", "0", "65535", op == ILOpCode.Conv_ovf_u2_un); break;
-            // int32 min is emitted as (-2147483647 - 1), computed in `int`, NOT the
-            // bare literal -2147483648: `-(2147483648)` types the sub-literal
-            // 2147483648 as unsigned (it overflows a 32-bit `long` on MSVC/LLP64),
-            // so the negation wraps to +2147483648 and the surrounding
-            // (int64_t) widen carries that wrong positive bound into dn2cpp_conv_ovf
-            // — making every checked (int) conversion trap. The subtraction form is
-            // INT_MIN on every compiler.
+                CheckedConv("int32_t", StackKind.I4, "uint16_t", op == ILOpCode.Conv_ovf_u2_un); break;
             case ILOpCode.Conv_ovf_i4: case ILOpCode.Conv_ovf_i4_un:
-                CheckedConv("int32_t", StackKind.I4, "int32_t", "-2147483647 - 1", "2147483647", op == ILOpCode.Conv_ovf_i4_un); break;
+                CheckedConv("int32_t", StackKind.I4, "int32_t", op == ILOpCode.Conv_ovf_i4_un); break;
             case ILOpCode.Conv_ovf_u4: case ILOpCode.Conv_ovf_u4_un:
-                CheckedConv("int32_t", StackKind.I4, "uint32_t", "0", "4294967295", op == ILOpCode.Conv_ovf_u4_un); break;
+                CheckedConv("int32_t", StackKind.I4, "uint32_t", op == ILOpCode.Conv_ovf_u4_un); break;
             case ILOpCode.Conv_ovf_i8: case ILOpCode.Conv_ovf_i8_un:
-                if (Top.IsNativeWidth)
-                    CheckedNativeWidthConv("int64_t", StackKind.I8, "int64_t", op == ILOpCode.Conv_ovf_i8_un);
-                else if (!TryCheckedFloatConv("int64_t", StackKind.I8, "int64_t"))
-                    Convert("int64_t", StackKind.I8, "(int64_t)");
-                break;
+                CheckedConv("int64_t", StackKind.I8, "int64_t", op == ILOpCode.Conv_ovf_i8_un); break;
             case ILOpCode.Conv_ovf_u8: case ILOpCode.Conv_ovf_u8_un:
-                CheckedConv("int64_t", StackKind.I8, "uint64_t", "0", "9223372036854775807", op == ILOpCode.Conv_ovf_u8_un); break;
+                CheckedConv("int64_t", StackKind.I8, "uint64_t", op == ILOpCode.Conv_ovf_u8_un); break;
             case ILOpCode.Conv_ovf_i: case ILOpCode.Conv_ovf_i_un:
-                CheckedNativeWidthConv("intptr_t", StackKind.I8, "intptr_t", op == ILOpCode.Conv_ovf_i_un); break;
+                CheckedConv("intptr_t", StackKind.I8, "intptr_t", op == ILOpCode.Conv_ovf_i_un); break;
             case ILOpCode.Conv_ovf_u: case ILOpCode.Conv_ovf_u_un:
-                CheckedNativeWidthConv("intptr_t", StackKind.I8, "uintptr_t", op == ILOpCode.Conv_ovf_u_un); break;
+                CheckedConv("intptr_t", StackKind.I8, "uintptr_t", op == ILOpCode.Conv_ovf_u_un); break;
 
             case ILOpCode.Ckfinite:
             {
