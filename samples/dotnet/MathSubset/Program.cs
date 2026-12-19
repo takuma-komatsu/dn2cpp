@@ -68,6 +68,9 @@ namespace MathSubset
             FloatingPointComparisons.Program.RunSingleArithmetic();
             IntDivideFaults.Program.RunBoxedIntrinsics();
             UncheckedIntegerArithmetic.Program.RunIntegerConversions(uint.MaxValue, 1UL << 63, -1);
+            if (args.Length > 0 && args[0] == "before-unsigned-conversions")
+                return;
+            IntegerHashWrapping.Program.RunUnsignedConversions();
         }
     }
 }
