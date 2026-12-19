@@ -72,6 +72,17 @@ internal static class Program
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static nuint CheckedUNative(nuint a, nuint b) => checked(a * b);
 
+    // Unsigned IL conversions extend from the source width, whatever C++ type holds
+    // the arithmetic result.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static double HashUnit(uint hash, uint seed) => unchecked(hash ^ seed) / 4294967296.0;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int CheckedBucket(uint hash, uint mask) => checked((int)(hash & mask));
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static long CheckedSignedHash(ulong hash) => checked((long)hash);
+
     private static void ExpectOverflow(string label, Action action)
     {
         try
@@ -115,5 +126,16 @@ internal static class Program
             && CheckedU8(7, 6) == 42 && CheckedNative(-7, 6) == -42
             && CheckedUNative(7, 6) == 42));
         Console.WriteLine("integer hash wrapping end");
+    }
+
+    internal static void RunUnsignedConversions()
+    {
+        Console.WriteLine("== unsigned hash conversions ==");
+        Console.WriteLine("hash unit=" + HashUnit(0x40000000u, 0x80000000u));
+        Console.WriteLine("checked unsigned in range=" + (CheckedBucket(0x12345678u, 0xffu) == 0x78
+            && CheckedSignedHash(42UL) == 42));
+        ExpectOverflow("checked bucket high", () => { CheckedBucket(0x80000000u, uint.MaxValue); });
+        ExpectOverflow("checked signed hash", () => { CheckedSignedHash(ulong.MaxValue); });
+        Console.WriteLine("unsigned hash conversions end");
     }
 }
