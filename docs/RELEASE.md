@@ -122,6 +122,14 @@ destinations, and confirm `DN2CPP_EXPORT_DONE` on desktop and in a browser.
 The `<n>` in an `artifacts/toolchain/dn2cpp-toolchain-<n>-…` path is the
 toolchain bundle's layout version, unrelated to the release version.
 
+When using `EditorExportSample` on Windows, use the desktop gate’s
+(gates/build-and-run-godot-editor-export.sh) test DLL,
+import library and preset settings; check for the DLL next to the exported
+EXE. Launch that EXE directly from Git Bash and check stdout for both
+`DN2CPP_EXPORT_DEPENDENCY value=True` and `DN2CPP_EXPORT_DONE`; the Godot
+log alone does not include native console output. Do not reuse the native
+DLL settings in the Web preset.
+
 ### How long it takes
 
 Measured on macOS (Apple Silicon) against a **set-up, warm tree**. A cold tree
@@ -206,6 +214,11 @@ The release scripts' own refusals are the exception, and they are exercised by
 them over synthetic metadata and asserts the remedy text, not just the exit
 status. So a green suite says the messages in the table at the bottom of this
 file are the ones you will actually see.
+
+On macOS and Windows (Git Bash), run the host preflight from §A-1 / §C-1
+in the same shell and user profile after setup and before building the
+self-host or editor. Add `--with-gate-fixture` if the selected local gates
+need the separate official Godot .NET fixture.
 
 ### 0-C. Every host on the same commit
 
@@ -303,6 +316,7 @@ has moved, so a scons build is on the table.
 cd <DEV>
 ./gates/setup-buildtools.sh      # first; reason below
 ./gates/setup-emsdk.sh
+./dist/release-preflight.sh "$V"
 ```
 
 - **Do not pass `--out`.** The default output path is exactly what the later
@@ -315,6 +329,9 @@ cd <DEV>
   row. The `emsdk` and `emsdk/node` rows are required for the same reason.
 - Both are idempotent, and both verify the pin's sha256 before unpacking, so a
   truncated download is never read as a complete archive.
+
+On macOS, put Python 3.10 or later first on PATH for Emscripten.
+DN2CPP_PYTHON alone does not select Emscripten’s interpreter.
 
 ### A-2. The self-host CLI
 
@@ -657,6 +674,7 @@ cd <DEV>
 export CMAKE_CXX_COMPILER=cl
 ./gates/setup-buildtools.sh
 ./gates/setup-emsdk.sh
+./dist/release-preflight.sh "$V"
 ./gates/selfhost-emit.sh
 mkdir -p artifacts/logs
 ./gates/setup-godot-fork.sh 2>&1 | tee artifacts/logs/setup-godot-fork.log
