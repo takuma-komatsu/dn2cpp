@@ -7,33 +7,22 @@
 
 ## 前回リリース（@@PREV_VERSION@@）からの変更
 
-Thanks to @xob0t for the reports.
+### Compile-time method evaluation
 
-### .NET API support
-
-- Direct `char.Equals(char)` and `char.GetHashCode()` calls now work. ([dn2cpp#1102](https://github.com/takuma-komatsu/dn2cpp/pull/1102))
-- Added support for `CultureInfo.DefaultThreadCurrentCulture` and `CultureInfo.DefaultThreadCurrentUICulture`. The formatting and UI defaults can be set or cleared independently. ([dn2cpp#1105](https://github.com/takuma-komatsu/dn2cpp/pull/1105))
-- Added support for `Assembly.GetAssembly(Type)` and for reading and writing `Exception.HelpLink`. ([dn2cpp#1106](https://github.com/takuma-komatsu/dn2cpp/pull/1106), [dn2cpp#1107](https://github.com/takuma-komatsu/dn2cpp/pull/1107))
-- `CultureInfo.TextInfo` now keeps its own custom list separator and supports cloning and read-only copies. Invariant character, string, `Rune`, and title casing are supported; locale-specific casing is still unsupported. ([dn2cpp#1111](https://github.com/takuma-komatsu/dn2cpp/pull/1111))
-
-### Performance
-
-- Reflection scans packed methods, fields, properties, events, and constructors without repeatedly decoding earlier records. Exact `Type.GetType` name lookup and lookup of already-retained types through `MakeArrayType` and `MakeGenericType` are faster in the targeted paths. ([dn2cpp#1113](https://github.com/takuma-komatsu/dn2cpp/pull/1113), [dn2cpp#1116](https://github.com/takuma-komatsu/dn2cpp/pull/1116), [dn2cpp#1117](https://github.com/takuma-komatsu/dn2cpp/pull/1117), [dn2cpp#1119](https://github.com/takuma-komatsu/dn2cpp/pull/1119), [dn2cpp#1120](https://github.com/takuma-komatsu/dn2cpp/pull/1120))
-- Avoided allocations for boxes used only by a local null test or immediately discarded. Stores of structs containing references now reuse the checked element address, including in multidimensional arrays. ([dn2cpp#1114](https://github.com/takuma-komatsu/dn2cpp/pull/1114), [dn2cpp#1118](https://github.com/takuma-komatsu/dn2cpp/pull/1118))
+- Added `[ConstExpr]` and `[ConstEval]` for eligible static methods with literal arguments and integer results. `[ConstExpr]` folds supported calls during dn2cpp transpilation but keeps a runtime fallback. `[ConstEval]` requires folding and emits no runtime method body. This does not change what C# accepts as a `const` initializer. ([dn2cpp#1122](https://github.com/takuma-komatsu/dn2cpp/pull/1122), [examples and limits](https://github.com/takuma-komatsu/dn2cpp/blob/@@DOCS_REF@@/README.md#compile-time-method-evaluation))
 
 ### Bug fixes
 
-- Fixed garbage-collector lifetime issues that could lose live references during reference stores or while reversing large arrays of structs containing references. Fixed a race when initializing the host culture. ([dn2cpp#1099](https://github.com/takuma-komatsu/dn2cpp/pull/1099), [dn2cpp#1100](https://github.com/takuma-komatsu/dn2cpp/pull/1100), [dn2cpp#1101](https://github.com/takuma-komatsu/dn2cpp/pull/1101))
-- `Type.GetType` and `Assembly.GetType` now resolve retained types with Unicode names. `Type.GetType(null)` and null assignments to `CurrentCulture` or `CurrentUICulture` now throw `ArgumentNullException`. ([dn2cpp#1103](https://github.com/takuma-komatsu/dn2cpp/pull/1103), [dn2cpp#1109](https://github.com/takuma-komatsu/dn2cpp/pull/1109), [dn2cpp#1110](https://github.com/takuma-komatsu/dn2cpp/pull/1110))
-- Fixed file-name extraction from drive-relative paths on Windows and made `--cut` apply when a constrained call resolves to a managed implementation. ([dn2cpp#1108](https://github.com/takuma-komatsu/dn2cpp/pull/1108), [dn2cpp#1104](https://github.com/takuma-komatsu/dn2cpp/pull/1104))
+- Fixed incorrect numeric results from some integer-to-floating-point and checked conversions by honoring the signedness encoded in IL. ([dn2cpp#1128](https://github.com/takuma-komatsu/dn2cpp/pull/1128))
+- Fixed generic `new T()` when `T` is `System.Object`: it now creates an actual object. ([dn2cpp#1126](https://github.com/takuma-komatsu/dn2cpp/pull/1126))
 
-### Developer tooling
+### Documentation
 
-- Added opt-in Windows x64 self-hosting with MinGW-w64 GCC 15.2 UCRT. The default remains MSVC; this does not add MinGW support for Godot exports or distribution builds. ([dn2cpp#1121](https://github.com/takuma-komatsu/dn2cpp/pull/1121))
+- Clarified reflection trimming: a retained table enumerates only the rows that were kept, and querying a removed table still fails. This documents the existing behavior. ([dn2cpp#1130](https://github.com/takuma-komatsu/dn2cpp/pull/1130))
 
-**HotUpdate:** The runtime layout contract has changed. Rebuild the base image and re-bake your patches; patches baked for the previous base are not compatible with a newly built base.
+**HotUpdate:** Rebuild the base and bake patches with the same dn2cpp version.
 
-See the [full dn2cpp commit diff](https://github.com/takuma-komatsu/dn2cpp/compare/c3c99b0f68b82a31ccfc510572cffb3eab2582a2...@@DOCS_REF@@).
+See the [full dn2cpp commit diff](https://github.com/takuma-komatsu/dn2cpp/compare/6d496ed1aa6ce8a9c45d1015542b2c974cd1ca2c...@@DOCS_REF@@).
 
 ## ダウンロード
 
