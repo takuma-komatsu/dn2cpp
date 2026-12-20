@@ -123,6 +123,12 @@ esac
 `artifacts/toolchain/dn2cpp-toolchain-<n>-…` の `<n>` はツールチェーンバンドルの
 レイアウト版であって、リリースバージョンではない。
 
+Windows で `EditorExportSample` を使う場合は、デスクトップゲート（gates/build-and-run-godot-editor-export.sh）と同じ
+テスト依存 DLL・インポートライブラリ・プリセットを使い、書き出した EXE の
+隣に DLL があることを確認する。ゲーム EXE は Git Bash から直接起動し、
+Godot のログだけでなく標準出力の `DN2CPP_EXPORT_DEPENDENCY value=True` と
+`DN2CPP_EXPORT_DONE` を確認する。Web はネイティブ DLL の設定を流用しない。
+
 ### 所要時間の目安
 
 macOS（Apple Silicon）で、**セットアップ済み・ビルドキャッシュが効いた状態**を
@@ -202,6 +208,11 @@ git -C <DEV> merge-base --is-ancestor HEAD origin/main && echo pushed
 `gates/build-and-run-release-preconditions.sh` が実行している —— 合成 metadata で
 各拒否を発火させ、終了コードだけでなく remedy の文言まで照合する。つまり
 スイートが green なら、本ファイル末尾の表にある文言は実際に出てくるものと同じ。
+
+Mac・Windows（Git Bash）では、同じシェルとユーザープロファイルで
+セットアップ後、セルフホストや Godot のビルド前に
+§A-1 / §C-1 のホスト事前確認を行う。ローカルゲートで公式 .NET の
+検証用環境も使う場合は、事前確認に `--with-gate-fixture` を付ける。
 
 ### 0-C. 全ホストが同じコミットにいること
 
@@ -295,6 +306,7 @@ mv artifacts/release artifacts/release-<旧バージョン>
 cd <DEV>
 ./gates/setup-buildtools.sh      # 先に。理由は下
 ./gates/setup-emsdk.sh
+./dist/release-preflight.sh "$V"
 ```
 
 - **`--out` を指定しないこと。** 既定の出力先は、後段の解決関数
@@ -307,6 +319,9 @@ cd <DEV>
   同じ理由で `emsdk` 行と `emsdk/node` 行も必須。
 - どちらも冪等。ピンの sha256 を検証してから展開するので、途中で切れた
   ダウンロードが完全なアーカイブとして読まれることはない。
+
+macOS では Emscripten が選ぶ Python 3.10 以降を PATH の先頭に置く。
+DN2CPP_PYTHON だけでは Emscripten の Python は切り替わらない。
 
 ### A-2. self-host CLI
 
@@ -639,6 +654,7 @@ cd <DEV>
 export CMAKE_CXX_COMPILER=cl
 ./gates/setup-buildtools.sh
 ./gates/setup-emsdk.sh
+./dist/release-preflight.sh "$V"
 ./gates/selfhost-emit.sh
 mkdir -p artifacts/logs
 ./gates/setup-godot-fork.sh 2>&1 | tee artifacts/logs/setup-godot-fork.log

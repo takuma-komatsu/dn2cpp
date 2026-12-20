@@ -95,6 +95,7 @@ case "$HOST" in
 
         run "setup buildtools" ./gates/setup-buildtools.sh
         run "setup emsdk" ./gates/setup-emsdk.sh
+        run "release host preflight" ./dist/release-preflight.sh "$VERSION"
         run "selfhost emit" ./gates/selfhost-emit.sh
         run "setup godot fork" ./gates/setup-godot-fork.sh --macos-template-debug
         run "setup web fork" ./gates/setup-godot-fork-web.sh
@@ -152,16 +153,22 @@ case "$HOST" in
             *) die "export CMAKE_CXX_COMPILER=cl before running the Windows flow" ;;
         esac
 
-        run "setup buildtools" ./gates/setup-buildtools.sh
-        run "setup emsdk" ./gates/setup-emsdk.sh
-        run "selfhost emit" ./gates/selfhost-emit.sh
-        run "setup godot fork" ./gates/setup-godot-fork.sh
-
         log "pull handoff asset from release draft"
         run "receive handoff" ./dist/release-handoff.sh get --version "$VERSION" --repo "$REPO" --out "$OUT"
 
         dn2cpp_commit="$(meta_get "$OUT/editor-macos.metadata" dn2cpp_commit)"
         [ -n "$dn2cpp_commit" ] || die "$OUT/editor-macos.metadata has no dn2cpp_commit. Did you run the macOS flow for this version?"
+        dn2cpp_commit_pin_resolve "$dn2cpp_commit" || exit 1
+        fork_path="${DN2CPP_GODOT_FORK_CLONE:-$(dirname "$PWD")/godot-dn2cpp}"
+        [ "$(git -C "$fork_path" rev-parse HEAD)" = "$(meta_get "$OUT/editor-macos.metadata" fork_commit)" ] \
+            || die "the fork must be at the macOS handoff commit"
+
+        run "setup buildtools" ./gates/setup-buildtools.sh
+        run "setup emsdk" ./gates/setup-emsdk.sh
+        run "release host preflight" ./dist/release-preflight.sh "$VERSION"
+        run "selfhost emit" ./gates/selfhost-emit.sh
+        run "setup godot fork" ./gates/setup-godot-fork.sh
+
         run "package Windows editor" \
             ./dist/package-editor-windows.sh --version "$VERSION" --dn2cpp-commit "$dn2cpp_commit" --out "$OUT"
 
