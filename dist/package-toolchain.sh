@@ -110,6 +110,7 @@
 # companion and supplies the reference framework used while assembling the bundle.
 source "$(dirname "$0")/../gates/_common.sh"
 source "$PWD/gates/_ildiet.sh"
+source "$PWD/gates/_package-toolchain-sources.sh"
 
 PKG_VERSION=0.1.0
 OUT_PARENT=artifacts/toolchain
@@ -353,6 +354,7 @@ for tp in $BUNDLED_THIRD_PARTY; do
     cp -R "third_party/$tp" "$LAYOUT/third_party/"
 done
 cp "third_party/gdextension_interface.h" "$LAYOUT/third_party/"
+strip_toolchain_source_finder_metadata "$LAYOUT"
 
 # A tree the bundled CMakeLists names but the bundle does not carry fails LOUDLY
 # here. That exact hole has shipped once already: the DN2CPP_USE_CURL arm landed
