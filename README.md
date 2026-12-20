@@ -342,7 +342,11 @@ warning so patches can bind against base tables):
 enumerations, attribute reads, explicit preservation, or runtime needs, and also trims
 unrooted constructor tables and unreferenced interface definitions from
 `GetInterfaces`/`GetInterface` (compiled casts, interface calls, and variance are
-unaffected). Querying trimmed tables throws `PlatformNotSupportedException` rather than
+unaffected). **Conservative** also keeps the tables of application types, referenced
+types, and types named by type identity queries, for lookups whose receiver is known
+only at run time. At any level, a kept table lists only the rows the image retains,
+so, as with IL2CPP, methods outside the application that nothing reaches can be absent.
+Querying trimmed tables throws `PlatformNotSupportedException` rather than
 returning empty, except when backend-retained field rows (such as Godot's `NativeName`)
 prove an exact, case-sensitive `Type.GetField` match.
 
