@@ -186,7 +186,9 @@ symmetric. Put `--no-default-ref` and `--keep-symbols` in gate-cache context.
   substitute a different type, member, or behavior.
 - A member query on a type whose tables were trimmed throws through
   `dn2cpp_require_metadata` unless retained named-only rows prove the answer;
-  it never reports an empty or partial member set.
+  it never reports an empty or partial member set. A table that trimming
+  keeps, at any level, lists the rows the image retains, as IL2CPP does, and
+  must not be made to refuse.
 
 ## Naming / style
 

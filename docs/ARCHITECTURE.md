@@ -390,6 +390,9 @@ explicit roots, delegate binding requirements, runtime generic templates used
 by the program, and the kept owners' bases and interfaces. Conservative adds
 application types, broadly referenced types, and owners seen only in type
 identity queries; Aggressive leaves those out unless another rule keeps them.
+At any level, a kept table answers from retained rows, as IL2CPP does:
+outside the application a method nothing reaches can be absent, also from
+inherited walks. This keeps libraries reflecting over run-time types working.
 A backend can also name static fields its runtime looks up by exact name
 (`BackendAllocationRoots.NamedStaticFields`). An owner outside the keep-set then
 keeps, of its field rows, only those declared under those names, and the
