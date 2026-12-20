@@ -894,6 +894,24 @@ test_package_smoke() (
             prebuilt/host/runtime.lib emsdk/{.emsdk-stamp,emsdk.json,emscripten/.emscripten}; do
         printf '%s\n' "$rel" > "$bundle/$rel" || return 1
     done
+    # Finder files can come from the checkout even when git reports it clean.
+    # Verify the pre-assembly hash sees the same bytes as the final editor.
+    local sources="$WORK/package-sources" clean_digest
+    mkdir -p "$sources/runtime/core" "$sources/third_party/lib" || return 1
+    printf 'config\n' > "$sources/runtime/core/.config" || return 1
+    printf 'header\n' > "$sources/third_party/lib/source.h" || return 1
+    cp -R "$sources/runtime" "$sources/third_party" "$bundle/" || return 1
+    clean_digest="$(editor_toolchain_content_hash "$bundle")" || return 1
+    printf 'Finder\n' > "$sources/runtime/core/.DS_Store" || return 1
+    printf 'AppleDouble\n' > "$sources/third_party/lib/._source.h" || return 1
+    cp "$sources/runtime/core/.DS_Store" "$bundle/runtime/core/" || return 1
+    cp "$sources/third_party/lib/._source.h" "$bundle/third_party/lib/" || return 1
+    [ "$(editor_toolchain_content_hash "$bundle")" != "$clean_digest" ] || return 1
+    source gates/_package-toolchain-sources.sh
+    strip_toolchain_source_finder_metadata "$bundle" || return 1
+    [ "$(editor_toolchain_content_hash "$bundle")" = "$clean_digest" ] &&
+        [ -f "$sources/runtime/core/.DS_Store" ] &&
+        [ -f "$sources/third_party/lib/._source.h" ] || return 1
     godot_release_contract || return 1
     digest="$(editor_toolchain_content_hash "$bundle")" || return 1
     cat > "$bundle/manifest.json" <<EOF
