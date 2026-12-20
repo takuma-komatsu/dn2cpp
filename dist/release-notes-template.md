@@ -9,7 +9,7 @@
 
 ### Compile-time method evaluation
 
-- Added `[ConstExpr]` and `[ConstEval]` for eligible static methods with literal arguments and integer results. `[ConstExpr]` folds supported calls during dn2cpp transpilation but keeps a runtime fallback. `[ConstEval]` requires folding and emits no runtime method body. This does not change what C# accepts as a `const` initializer. ([dn2cpp#1122](https://github.com/takuma-komatsu/dn2cpp/pull/1122), [examples and limits](https://github.com/takuma-komatsu/dn2cpp/blob/@@DOCS_REF@@/README.md#compile-time-method-evaluation))
+- Added `[ConstExpr]` and `[ConstEval]` for eligible static methods with literal arguments and integer results. `[ConstExpr]` folds supported calls during dn2cpp transpilation but keeps a runtime fallback. `[ConstEval]` requires folding and emits no runtime method body. This does not change what C# accepts as a `const` initializer. ([dn2cpp#1122](https://github.com/takuma-komatsu/dn2cpp/pull/1122))
 
 ### Bug fixes
 
