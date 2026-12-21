@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 source gates/_setup-premerge.sh
 premerge_setup_init windows
 
-choco install ninja -y
+choco install ninja unzip -y
 export CMAKE_CXX_COMPILER=cl
 premerge_export CMAKE_CXX_COMPILER
 if ! command -v shasum >/dev/null 2>&1; then

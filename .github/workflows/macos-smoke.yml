@@ -66,6 +66,10 @@ jobs:
       - name: Install native toolchain
         run: brew install ninja ccache
 
+      - name: Provision Android compilers for the wider suite
+        if: env.SMOKE_PROFILE == 'suite'
+        run: bash gates/setup-smoke-android.sh macos
+
       # GodotSharpShim needs extension_api.json even when Godot gates are omitted.
       - name: Provision Godot ${{ env.GODOT_VERSION }}
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
