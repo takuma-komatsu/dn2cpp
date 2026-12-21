@@ -167,6 +167,54 @@ premerge-fixture-tool
         self.assertEqual(result.stdout, b'available')
         self.assertEqual((self.root / 'path').read_text(encoding='utf-8'), 'C:/runner/tool space/bin\n')
 
+    def test_smoke_selects_validated_side_by_side_ndk_or_downloads_pinned_archive(self):
+        for mode in ('exact', 'wrong_revision', 'incomplete', 'strict'):
+            with self.subTest(mode=mode):
+                # A fresh tools root is required for each hosted attempt.
+                run_root = self.root / mode
+                run_root.mkdir()
+                result = self.invoke('''
+uname() { case "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac; }
+premerge_setup_init linux
+sdk="$RUNNER_TEMP/Android SDK"
+side="$sdk/ndk/$DN2CPP_ANDROID_NDK_VERSION"
+make_ndk() {
+    mkdir -p "$1/build/cmake"
+    touch "$1/build/cmake/android.toolchain.cmake"
+    printf 'Pkg.Revision = %s\\n' "$2" > "$1/source.properties"
+}
+make_ndk "$side" "$DN2CPP_ANDROID_NDK_VERSION"
+case "$FIXTURE_MODE" in
+    wrong_revision) make_ndk "$side" 27.3.13750724 ;;
+    incomplete) rm "$side/build/cmake/android.toolchain.cmake" ;;
+    strict) sdk= ;;
+esac
+premerge_download() {
+    touch "$2"
+    printf '%s\\n' "$1" >> "$RUNNER_TEMP/downloads"
+}
+premerge_verify_archive() { :; }  # Fake archives; integrity is covered separately.
+premerge_extract_zip() {
+    if [[ "$1" == */android-ndk-*.zip ]]; then
+        make_ndk "$ANDROID_NDK_ROOT" "$DN2CPP_ANDROID_NDK_VERSION"
+    else
+        local compiler="$2/$(basename "$1" .zip)/compiler/bin/clang++"
+        mkdir -p "$(dirname "$compiler")"
+        printf '#!/usr/bin/env sh\\n' > "$compiler"; chmod +x "$compiler"
+    fi
+}
+premerge_prepare_android_compilers "$sdk"
+if [ "$FIXTURE_MODE" = exact ]; then
+    test "$ANDROID_NDK_ROOT" = "$side"
+    ! grep -q 'dl.google.com/android/repository/' "$RUNNER_TEMP/downloads"
+else
+    test "$ANDROID_NDK_ROOT" = "$PREMERGE_TOOLS/ndk/android-ndk-r${DN2CPP_ANDROID_NDK_VERSION%%.*}"
+    grep -Fqx "https://dl.google.com/android/repository/${ANDROID_NDK_ROOT##*/}-linux.zip" "$RUNNER_TEMP/downloads"
+fi
+''', RUNNER_TEMP=run_root.as_posix(), FIXTURE_MODE=mode,
+                                     ANDROID_NDK_ROOT='unexpected-r27')
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_init_refuses_reused_tool_root(self):
         result = self.invoke('''
 uname() { case "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac; }

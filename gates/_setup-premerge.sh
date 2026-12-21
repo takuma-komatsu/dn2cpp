@@ -91,8 +91,8 @@ premerge_extract_zip() {
     fi
 }
 
-premerge_prepare_compilers() {
-    local declang_archive declang_hash declang_dir ndk_host ndk_hash suffix=
+premerge_prepare_android_compilers() {
+    local sdk="${1:-}" declang_archive declang_hash declang_dir ndk_host ndk_hash suffix=
     case "$PREMERGE_HOST" in
         linux)
             declang_archive=Release-Linux-swift5.10-v1.0.0-ubuntu2204
@@ -122,21 +122,33 @@ premerge_prepare_compilers() {
     premerge_download \
         "https://github.com/DeNA/DeClang/releases/download/swift5.10-v1.0.0/$declang_archive.zip" \
         "$PREMERGE_TOOLS/downloads/$declang_archive.zip" sha256 "$declang_hash"
-    # Google's repository2-3.xml publishes these zip URLs and SHA1 checksums.
-    local ndk_asset="${ANDROID_NDK_ROOT##*/}-$ndk_host.zip"
-    local ndk_zip="$PREMERGE_TOOLS/downloads/$ndk_asset"
-    premerge_download "https://dl.google.com/android/repository/$ndk_asset" \
-        "$ndk_zip" sha1 "$ndk_hash"
-    if [ "$PREMERGE_HOST" = linux ]; then
-        premerge_verify_archive "$ndk_zip" sha256 4abbbcdc842f3d4879206e9695d52709603e52dd68d3c1fff04b3b5e7a308ecf
-    fi
-    mkdir -p "$PREMERGE_TOOLS/declang" "$PREMERGE_TOOLS/ndk"
+    mkdir -p "$PREMERGE_TOOLS/declang"
     premerge_extract_zip "$PREMERGE_TOOLS/downloads/$declang_archive.zip" "$PREMERGE_TOOLS/declang"
-    premerge_extract_zip "$ndk_zip" "$PREMERGE_TOOLS/ndk"
-    rm "$PREMERGE_TOOLS/downloads/$declang_archive.zip" "$ndk_zip"
+    rm "$PREMERGE_TOOLS/downloads/$declang_archive.zip"
+    # Only the wider smoke opts into using a validated runner installation.
+    if [ -n "$sdk" ] && [ "$PREMERGE_HOST" = windows ]; then sdk="$(cygpath -am "$sdk")"; fi
+    if [ -n "$sdk" ] && android_ndk_matches "$sdk/ndk/$DN2CPP_ANDROID_NDK_VERSION"; then
+        ANDROID_NDK_ROOT="$sdk/ndk/$DN2CPP_ANDROID_NDK_VERSION"
+    else
+        # Google's repository2-3.xml publishes these zip URLs and SHA1 checksums.
+        local ndk_asset="${ANDROID_NDK_ROOT##*/}-$ndk_host.zip"
+        local ndk_zip="$PREMERGE_TOOLS/downloads/$ndk_asset"
+        premerge_download "https://dl.google.com/android/repository/$ndk_asset" \
+            "$ndk_zip" sha1 "$ndk_hash"
+        if [ "$PREMERGE_HOST" = linux ]; then
+            premerge_verify_archive "$ndk_zip" sha256 4abbbcdc842f3d4879206e9695d52709603e52dd68d3c1fff04b3b5e7a308ecf
+        fi
+        mkdir -p "$PREMERGE_TOOLS/ndk"
+        premerge_extract_zip "$ndk_zip" "$PREMERGE_TOOLS/ndk"
+        rm "$ndk_zip"
+    fi
     export DN2CPP_DECLANG_COMPILER="$PREMERGE_TOOLS/declang/$declang_dir/compiler/bin/clang++$suffix"
     test -x "$DN2CPP_DECLANG_COMPILER"
     android_ndk_matches "$ANDROID_NDK_ROOT"
+}
+
+premerge_prepare_compilers() {
+    premerge_prepare_android_compilers
     bash gates/setup-emsdk.sh --out "$DN2CPP_EMSDK"
 }
 

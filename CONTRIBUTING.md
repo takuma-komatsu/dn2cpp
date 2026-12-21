@@ -89,9 +89,10 @@ preflight is not a prerequisite for unrelated smoke gates.
 
 Each OS runs the wider non-Godot suite in a single job daily and through
 `workflow_dispatch`. That profile retains the OSS integration gates and other
-checks outside the basic allowlist. Missing optional prerequisites remain
-reported as skips in its summary and logs. Scheduled and manual runs use a
-separate concurrency group, so a new push cannot cancel them.
+checks outside the basic allowlist. The wider suite provisions the pinned Android
+NDK and DeClang; it does not rely on the runner's default NDK. Missing other
+optional prerequisites are reported as skips in the summary and logs. Scheduled
+and manual runs use a separate concurrency group, so a new push cannot cancel them.
 
 The Linux, Windows and macOS workflows also offer the manual `premerge-debug`
 mode. It provisions the selected prerequisites and invokes the actual strict,
