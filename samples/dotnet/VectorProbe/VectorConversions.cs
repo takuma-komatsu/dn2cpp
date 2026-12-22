@@ -6,28 +6,60 @@ namespace VectorProbe;
 
 internal static partial class Program
 {
+    private static string CopySignResult(Func<long> operation)
+    {
+        try { return operation().ToString(); }
+        catch (OverflowException error) when (error.Message == "Negating the minimum value of a twos complement number is invalid.")
+        {
+            return nameof(OverflowException);
+        }
+    }
+
+    private static void CopySignMinimum()
+    {
+        // Each accelerated path wraps the minimum. Scalar CopySign rejects its positive magnitude.
+        string numerics = CopySignResult(() => Vector.CopySign(new Vector<int>(int.MinValue), Vector<int>.One)[0]);
+        string fixed64 = CopySignResult(() => Vector64.CopySign(Vector64.Create(int.MinValue), Vector64<int>.One)[0]);
+        Console.Error.WriteLine("copy sign Vector,64=" + numerics + "," + fixed64);
+        if (numerics != (Vector.IsHardwareAccelerated ? int.MinValue.ToString() : nameof(OverflowException)))
+            throw new InvalidOperationException("Vector.CopySign minimum");
+        if (fixed64 != (Vector64.IsHardwareAccelerated ? int.MinValue.ToString() : nameof(OverflowException)))
+            throw new InvalidOperationException("Vector64.CopySign minimum");
+        Console.WriteLine("vector copy sign minimum OK");
+    }
+
+    private static void VectorAcceleration()
+    {
+        Console.Error.WriteLine("accelerated Vector,64,128,256,512=" + Vector.IsHardwareAccelerated + ","
+            + Vector64.IsHardwareAccelerated + "," + Vector128.IsHardwareAccelerated + ","
+            + Vector256.IsHardwareAccelerated + "," + Vector512.IsHardwareAccelerated);
+        Console.Error.WriteLine("pointer=" + IntPtr.Size + " int=" + Vector<int>.Count + "," + Vector64<int>.Count
+            + "," + Vector128<int>.Count + "," + Vector256<int>.Count + "," + Vector512<int>.Count
+            + " nint=" + Vector<nint>.Count + "," + Vector64<nint>.Count + "," + Vector128<nint>.Count
+            + "," + Vector256<nint>.Count + "," + Vector512<nint>.Count);
+        Console.Error.WriteLine("PackedSimd=" + System.Runtime.Intrinsics.Wasm.PackedSimd.IsSupported
+            + " AdvSimd.Arm64=" + System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported);
+        CopySignMinimum();
+        Func<Vector64<int>, Vector64<int>, Vector64<int>> copy = Vector64.CopySign;
+        var last = Vector64.Create(-7, int.MinValue);
+        var negative = copy(last, Vector64.Create(1, -1));
+        Console.WriteLine("vector copy sign mixed=" + negative[0] + "," + negative[1]);
+        Console.Error.WriteLine("copy sign 64 zero last=" + CopySignResult(() => copy(last, Vector64<int>.Zero)[1]));
+        Console.Error.WriteLine("copy sign 64 sbyte,short,long,nint="
+            + CopySignResult(() => Vector64.CopySign(Vector64.Create(sbyte.MinValue), Vector64<sbyte>.One)[0]) + ","
+            + CopySignResult(() => Vector64.CopySign(Vector64.Create(short.MinValue), Vector64<short>.One)[0]) + ","
+            + CopySignResult(() => Vector64.CopySign(Vector64.Create(long.MinValue), Vector64<long>.One)[0]) + ","
+            + CopySignResult(() => Vector64.CopySign(Vector64.Create(nint.MinValue), Vector64<nint>.One)[0]));
+        Console.Error.WriteLine("copy sign 128,256,512 last="
+            + CopySignResult(() => Vector128.CopySign(Vector128<int>.Zero.WithElement(3, int.MinValue), Vector128<int>.One)[3]) + ","
+            + CopySignResult(() => Vector256.CopySign(Vector256<int>.Zero.WithElement(7, int.MinValue), Vector256<int>.One)[7]) + ","
+            + CopySignResult(() => Vector512.CopySign(Vector512<int>.Zero.WithElement(15, int.MinValue), Vector512<int>.One)[15]));
+        SequenceCancellation();
+    }
+
     private static void VectorConversions()
     {
-        // The accelerated path wraps the unrepresentable magnitude. The
-        // software path calls Int32.CopySign and reports the overflow.
-        try
-        {
-            var positive = Vector.CopySign(new Vector<int>(int.MinValue), Vector<int>.One);
-            if (!Vector.IsHardwareAccelerated || positive[0] != int.MinValue)
-                throw new InvalidOperationException("Vector.CopySign minimum");
-        }
-        catch (OverflowException error)
-        {
-            if (Vector.IsHardwareAccelerated || error.Message != "Negating the minimum value of a twos complement number is invalid.")
-                throw;
-        }
-        try
-        {
-            _ = Vector64.CopySign(Vector64.Create(int.MinValue), Vector64<int>.One);
-            throw new InvalidOperationException("Vector64.CopySign minimum");
-        }
-        catch (OverflowException) { }
-        Console.WriteLine("vector copy sign minimum OK");
+        CopySignMinimum();
 
         float belowHalf = BitConverter.Int32BitsToSingle(0x3EFFFFFF);
         var input = Vector128.Create(-0.5f, 2.5f, -1.25f, belowHalf);

@@ -84,6 +84,11 @@ internal sealed partial class MethodCompiler
             or PrimitiveTypeCode.Single or PrimitiveTypeCode.Double,
     };
 
+    internal static string VecBoxToStringFn(string vecCpp, TypeDesc elem) =>
+        VectorElemIsSupported(elem)
+            ? $"&dn2cpp_vec_box_tostring<{VecLaneCpp(elem)}, {VecWidthBytes(vecCpp)}, {(vecCpp == "Dn2CppVectorT" ? 1 : 0)}>"
+            : "&dn2cpp_vec_tostring_unsupported";
+
     /// <summary>The target-independent byte size used to match element-list Create
     /// overloads. Native-sized elements have no fixed size or element-list overload.</summary>
     private int? VecFixedElemBytes(TypeDesc elem) => elem.Kind == TypeKind.Primitive

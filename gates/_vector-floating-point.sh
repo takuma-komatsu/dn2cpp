@@ -20,7 +20,7 @@ vector_floating_witnesses() {
         'numerics divide i32 by -1=OverflowException' \
         'numerics nuint sqrt,divide=True,True' \
         'vector64 sqrt char=NotSupportedException' \
-        '-- portable vector operations --' 'concrete vector operations OK' \
+        '-- portable vector operations --' 'concrete vector operations OK' 'vector copy sign minimum OK' \
         'vector round invalid=ArgumentException,mode' \
         'vector narrow f64=NaN,7F800000,FF800000,80000000' \
         'vector sequences OK' 'vector lane and source checks OK' --count 1 --policy crlf
@@ -111,6 +111,7 @@ vector_floating_wasm_gate() {
             DOTNET_EnableAVX=0 gate_capture_ok "$out/oracle" run_bounded dotnet "$_CG_APP" floating-point
             gate_output compare "$out/native.stdout" "$out/oracle.stdout" --policy crlf
             vector_floating_witnesses "$out/native.stdout"
+            vector_acceleration_target="wasm-$mode" vector_acceleration_gate "$out" node "$out/VectorProbe.js"
             if [ "$mode" = default ]; then
                 vector_value_wasm_gate "$out" "$_CG_APP"
             fi

@@ -6,6 +6,28 @@ namespace VectorProbe;
 
 internal static partial class Program
 {
+    // CreateSequence cancels to +0 at these lanes. In a software harmonic
+    // sequence the separately rounded start of an upper half survives cancellation.
+    private static void SequenceCancellation()
+    {
+        const double start = -0.30000000000000004;
+        Console.WriteLine("vector sequence cancellation="
+            + FloatingBits(Vector256.CreateSequence(-0.5f, 0.1f)[5]) + ","
+            + FloatingBits(Vector256.CreateSequence(start, 0.1)[3]) + ","
+            + FloatingBits(Vector512.CreateSequence(-1f, 0.1f)[10]) + ","
+            + FloatingBits(Vector512.CreateSequence(-0.5, 0.1)[5]));
+        Func<double, double, Vector512<double>> harmonic = Vector512.CreateHarmonicSequence;
+        Console.Error.WriteLine("harmonic 256="
+            + FloatingBits(Vector256.CreateHarmonicSequence(-0.5f, 0.1f)[5]) + ","
+            + FloatingBits(Vector256.CreateHarmonicSequence(start, 0.1)[3]));
+        Console.Error.WriteLine("harmonic 512 lower="
+            + FloatingBits(Vector512.CreateHarmonicSequence(-0.5f, 0.1f)[5]) + ","
+            + FloatingBits(harmonic(start, 0.1)[3]));
+        Console.Error.WriteLine("harmonic 512 upper="
+            + FloatingBits(Vector512.CreateHarmonicSequence(-1f, 0.1f)[10]) + ","
+            + FloatingBits(harmonic(-0.5, 0.1)[5]));
+    }
+
     private static void VectorSequences()
     {
         var a = Vector256<int>.Indices;

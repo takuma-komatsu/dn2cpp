@@ -907,11 +907,13 @@ internal sealed partial class MethodCompiler
                     or "Dn2CppVector256" or "Dn2CppVector512" or "Dn2CppVectorT" } vector }
             && vector.Context.TypeArgs is [var element])
         {
+            if (!VectorElemIsSupported(element))
+                return $"((void)({val.Expr}), (void)({formatExpr}), dn2cpp_vec_tostring_unsupported())";
             string vecCpp = vector.IntrinsicCppName!;
             string vec = val.Kind == StackKind.Ptr
                 ? $"(*({vecCpp}*)({val.Expr}))"
                 : Cast(val, vecCpp);
-            return $"dn2cpp_vec_tostring<{CppTypes.StorageOf(element)}, {VecWidthBytes(vecCpp)}>"
+            return $"dn2cpp_vec_tostring<{VecLaneCpp(element)}, {VecWidthBytes(vecCpp)}>"
                 + $"({vec}, {formatExpr}, nullptr, {(vecCpp == "Dn2CppVectorT" ? 1 : 0)})";
         }
         if (t is { Kind: TypeKind.Class,

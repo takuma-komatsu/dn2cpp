@@ -1781,11 +1781,15 @@ while constructing later message, parameter-name and boxed-value operands.
 #### Portable vector lowering
 
 Portable-vector `IsSupported` describes the element type independently of the
-Highway or scalar backend. `IsHardwareAccelerated` retains its backend policy.
+Highway or scalar backend. At every portable vector width,
+`IsHardwareAccelerated` is true with Highway and false with scalar emulation.
 Native-integer lane counts, sequences and copy bounds use target storage size,
 not the transpiler host width; emitted source stays target-independent.
 Copy destinations are measured in their own elements, so a byte span must hold
 the complete vector byte width even when the source has wider lanes.
+Direct, boxed and interpolated vector formatting use the managed lane
+signedness, including for `nuint`. Mapped `bool` and `char` vectors throw
+`NotSupportedException` before formatting any lanes.
 
 Floating-point to integer conversions truncate toward zero, clamp overflow
 and map NaN to zero. On x64 the signed `Native` forms return the destination
@@ -1798,13 +1802,16 @@ before processing any lanes.
 Shift counts are masked to the lane width, including negative counts.
 Floating-point shifts operate on the IEEE bits, with arithmetic right shift
 extending the sign bit. For a signed minimum and a nonnegative sign operand,
-`Vector.CopySign` follows `Vector.IsHardwareAccelerated`. Highway retains the
-minimum and the scalar path throws `OverflowException`. The signed integer
-`Vector64.CopySign` body uses scalar overflow checks on both backends.
+`CopySign` retains the minimum with Highway, including for `Vector64`.
+The scalar backend throws `OverflowException`.
 
 Floating-point arithmetic sequences round the product before adding the start
 value, even at index zero. Harmonic sequences take the reciprocal of each
-term. Floating-point geometric sequences compute each power independently
+term. For floating-point `Vector256` and `Vector512` harmonic sequences, the
+scalar backend recursively splits the vector in half. Each upper half starts
+at `start + halfLaneCount * step`, with separate rounding after multiplication
+and addition. Highway uses full-width indices.
+Floating-point geometric sequences compute each power independently
 before scaling by the initial value. `Zip` interleaves corresponding lanes
 across the full vector width and `Unzip` gathers even and odd lanes from
 the left input followed by the right. For single-lane vectors both zip

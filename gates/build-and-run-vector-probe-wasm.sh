@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# IEEE vector arithmetic on EMU128 and Web SIMD, plus value-method and managed
-# unsupported-element ABI and aligned-memory exception order on the same default wasm32 image.
+# IEEE arithmetic, CopySign and harmonic cancellation on EMU128 and Web SIMD.
+# The default wasm32 image also checks value methods, the unsupported-element
+# ABI and aligned-memory exception order.
 source "$(dirname "$0")/_common.sh"
 source "$(dirname "$0")/_vector-floating-point.sh"
 source "$(dirname "$0")/_vector-corelib-checks.sh"
@@ -12,5 +13,6 @@ for tool in em++ emcmake node; do
 done
 export WASM=1
 unset SCALAR HIGHWAY DN2CPP_WASM_SIMD
+vector_acceleration_setup wasm
 vector_alignment_setup
 vector_floating_wasm_gate
