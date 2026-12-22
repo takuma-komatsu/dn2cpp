@@ -43,6 +43,7 @@ internal static partial class Program
         if (args.Length != 0 && args[0] == "floating-point")
         {
             FloatingPoint();
+            NumericsArithmetic();
             return;
         }
         if (args.Length != 0 && args[0] == "fma-support")
@@ -270,6 +271,47 @@ internal static partial class Program
         if (args.Length > 0 && args[0] == "before-integer-selection") return;
         IntegerSelectionSection();
         VectorAsCallableSection();
+        NumericsArithmetic();
+    }
+
+    private static void NumericsArithmetic()
+    {
+        Console.WriteLine("numerics dot2=" + Vector2.Dot(new Vector2(3, -2), new Vector2(4, 5)));
+        float negativeZero = BitConverter.Int32BitsToSingle(int.MinValue);
+        Console.WriteLine("numerics scalar3,4=" + FloatingBits(Vector.ToScalar(new Vector3(negativeZero, 1, 2)))
+            + "," + Vector.ToScalar(new Vector4(3, 4, 5, 6)));
+
+        var singles = Vector.SquareRoot(new Vector<float>(2f).WithElement(1, negativeZero)
+            .WithElement(2, -1f).WithElement(3, float.PositiveInfinity));
+        Console.WriteLine("numerics sqrt f32=" + FloatingBits(singles[0]) + "," + FloatingBits(singles[1])
+            + "," + FloatingBits(singles[2]) + "," + FloatingBits(singles[3]));
+        Func<Vector<double>, Vector<double>> squareRoot = Vector.SquareRoot;
+        Console.WriteLine("numerics sqrt f64=" + FloatingBits(squareRoot(new Vector<double>(2))[0]));
+
+        // Single precision would round the second input up to a perfect square.
+        var integers = Vector.SquareRoot(new Vector<int>(-1).WithElement(1, (1 << 30) - 1));
+        Console.WriteLine("numerics sqrt i32=" + integers[0] + "," + integers[1]);
+        Console.WriteLine("numerics sqrt u64=" + Vector.SquareRoot(new Vector<ulong>(ulong.MaxValue))[0]);
+
+        // 5 / 3 differs by one ulp from multiplying by the rounded reciprocal.
+        var quotient = new Vector3(5, -6, negativeZero) / 3f;
+        Console.WriteLine("numerics divide v3=" + FloatingBits(quotient.X) + "," + FloatingBits(quotient.Y)
+            + "," + FloatingBits(quotient.Z));
+        var dividend = new Vector<int>(-7).WithElement(1, int.MinValue);
+        foreach (int divisor in new[] { 3, 0, -1 })
+        {
+            string label = "numerics divide i32 by " + divisor + "=";
+            try { Console.WriteLine(label + Vector.Divide(dividend, divisor)[0]); }
+            catch (ArithmeticException error) { Console.WriteLine(label + error.GetType().Name); }
+        }
+
+        var unsigned = new Vector<nuint>(nuint.MaxValue);
+        ulong expectedRoot = IntPtr.Size == 8 ? 4294967296UL : 65535UL;
+        Console.WriteLine("numerics nuint sqrt,divide=" + ((ulong)Vector.SquareRoot(unsigned)[0] == expectedRoot)
+            + "," + (Vector.Divide(unsigned, (nuint)2)[1] == (nuint.MaxValue >> 1)));
+
+        try { _ = Vector64.Sqrt(default(Vector64<char>)); }
+        catch (NotSupportedException error) { Console.WriteLine("vector64 sqrt char=" + error.GetType().Name); }
     }
 
     private static void VectorCopyTargets()

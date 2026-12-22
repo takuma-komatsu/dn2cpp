@@ -273,7 +273,9 @@ internal sealed partial class MethodCompiler
         if (name is "Equals" or "GetHashCode"
             && (sig.Header.IsInstance || VecCppName(sig.ReturnType) is null))
             throw new NotSupportedException("Vector<T> value methods require an exact supported reference");
-        string et = CppTypes.StorageOf(elem);   // the template element type T
+        // UIntPtr shares intptr_t storage, but division and square root need the unsigned lane value.
+        string et = elem.Primitive == PrimitiveTypeCode.UIntPtr && name is "Divide" or "op_Division" or "Sqrt"
+            ? "uintptr_t" : CppTypes.StorageOf(elem);
         int n = widthBytes;
         int? fixedElemBytes = VecFixedElemBytes(elem);
         // Resolve native-integer width in the target C++ compiler, not the transpiler host.
@@ -306,6 +308,14 @@ internal sealed partial class MethodCompiler
         };
         string? SpanCpp(TypeDesc t) => t is { Kind: TypeKind.Class, Class: { } sc }
             && Comp.GenericDefFullName(sc) is "System.Span" or "System.ReadOnlySpan" ? CppTypes.Of(t) : null;
+        // Boolean and Char have vector storage but their arithmetic throws.
+        bool UnsupportedVectorResult()
+        {
+            foreach (var _ in ps) Pop();
+            Emit("dn2cpp_throw_sr0(&dn2cpp_not_supported_exception_type, DN2CPP_SR_TYPE_NOT_SUPPORTED);");
+            PushVec($"{Vec("zero")}()");
+            return true;
+        }
         // Binary (2 vectors -> vector / mask), unary, and bool-reduction helpers.
         bool Bin(string fn) { var b = Pop(); var a = Pop(); PushVec($"{Vec(fn)}({Val(a, vecCpp)}, {Val(b, vecCpp)})"); return true; }
         bool Un(string fn) { var a = Pop(); PushVec($"{Vec(fn)}({Val(a, vecCpp)})"); return true; }
@@ -515,7 +525,20 @@ internal sealed partial class MethodCompiler
             // --- arithmetic ---
             case "Add" or "op_Addition": return Bin("add");
             case "Subtract" or "op_Subtraction": return Bin("subtract");
-            case "Divide" or "op_Division": return Bin("divide");
+            case "Divide" or "op_Division":
+            {
+                if (sig.Header.IsInstance || sig.RequiredParameterCount != 2 || ps.Length != 2
+                    || !SameNumericVector(sig.ReturnType) || !SameNumericVector(ps[0])
+                    || !(SameNumericVector(ps[1]) || ps[1] is { Kind: TypeKind.Primitive, IsCanonPlaceholder: false }
+                        && ps[1].Primitive == elem.Primitive))
+                    throw new NotSupportedException("Vector division requires a matching vector or scalar divisor");
+                if (!VectorElemIsSupported(elem)) return UnsupportedVectorResult();
+                if (IsVec(ps[1])) return Bin("divide");
+                var divisor = Pop();
+                var dividend = Pop();
+                PushVec($"{Vec("divide")}({Val(dividend, vecCpp)}, {Vec("create_broadcast")}({Cast(divisor, et)}))");
+                return true;
+            }
             case "Min": return Bin("min");
             case "Max": return Bin("max");
             case "MinNative": return Bin("min_native");
@@ -529,7 +552,7 @@ internal sealed partial class MethodCompiler
             case "Truncate": return Un("truncate");
             case "Negate" or "op_UnaryNegation": return Un("negate");
             case "Abs": return Un("abs");
-            case "Sqrt": return Un("sqrt");
+            case "Sqrt": return VectorElemIsSupported(elem) ? Un("sqrt") : UnsupportedVectorResult();
             // Float-only transcendentals / unit conversion (scalar libm per lane).
             case "Asin": return Un("asin");
             case "Cos": return Un("cos");

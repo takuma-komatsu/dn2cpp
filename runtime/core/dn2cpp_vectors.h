@@ -460,13 +460,22 @@ static inline Dn2CppVec<N> dn2cpp_vec_multiply(const Dn2CppVec<N>& a, const Dn2C
 template <class T, int N>
 static inline Dn2CppVec<N> dn2cpp_vec_divide(const Dn2CppVec<N>& a, const Dn2CppVec<N>& b) {
 #if defined(DN2CPP_USE_HIGHWAY)
-    return dn2cpp_hwy::vec_divide<T, N>(a, b);
+    if constexpr (std::is_floating_point<T>::value)
+        return dn2cpp_hwy::vec_divide<T, N>(a, b);
 #endif
     Dn2CppVec<N> r;
     const int lanes = N / (int)sizeof(T);
     for (int i = 0; i < lanes; ++i) {
         T av = dn2cpp_vec_get<T>(a, i), bv = dn2cpp_vec_get<T>(b, i);
-        dn2cpp_vec_set<T>(r, i, (T)(av / bv));
+        if constexpr (std::is_floating_point<T>::value) {
+            dn2cpp_vec_set<T>(r, i, av / bv);
+        } else if constexpr (std::is_signed<T>::value) {
+            // CoreLib divides narrow signed lanes as Int32 before truncating the quotient.
+            using I = std::conditional_t<(sizeof(T) < sizeof(int32_t)), int32_t, T>;
+            dn2cpp_vec_set<T>(r, i, static_cast<T>(dn2cpp_div_signed<I>(av, bv)));
+        } else {
+            dn2cpp_vec_set<T>(r, i, dn2cpp_div_unsigned(av, bv));
+        }
     }
     return r;
 }
@@ -514,19 +523,24 @@ static inline Dn2CppVec<N> dn2cpp_vec_abs(const Dn2CppVec<N>& v) {
 template <class T, int N>
 static inline Dn2CppVec<N> dn2cpp_vec_sqrt(const Dn2CppVec<N>& v) {
 #if defined(DN2CPP_USE_HIGHWAY)
-    return dn2cpp_hwy::vec_sqrt<T, N>(v);
+    if constexpr (std::is_floating_point<T>::value)
+        return dn2cpp_hwy::vec_sqrt<T, N>(v);
 #endif
-    if constexpr (std::is_floating_point<T>::value) {
-        Dn2CppVec<N> r;
-        const int lanes = N / (int)sizeof(T);
-        for (int i = 0; i < lanes; ++i) {
-            dn2cpp_vec_set<T>(r, i, (T)std::sqrt(dn2cpp_vec_get<T>(v, i)));
+    Dn2CppVec<N> r;
+    const int lanes = N / (int)sizeof(T);
+    for (int i = 0; i < lanes; ++i) {
+        const T x = dn2cpp_vec_get<T>(v, i);
+        if constexpr (std::is_floating_point<T>::value) {
+            dn2cpp_vec_set<T>(r, i, std::sqrt(x));
+        } else {
+            // Scalar<T>.Sqrt rounds through MathF for narrow lanes and Math otherwise.
+            // Negative roots convert to zero in CoreCLR. Casting NaN to T in C++ is undefined.
+            using F = std::conditional_t<(sizeof(T) < sizeof(int32_t)), float, double>;
+            const F value = static_cast<F>(x);
+            dn2cpp_vec_set<T>(r, i, value < 0 ? T(0) : static_cast<T>(std::sqrt(value)));
         }
-        return r;
-    } else {
-        // sqrt is float/double only; integer instantiations return v unchanged.
-        return v;
     }
+    return r;
 }
 
 template <class T, int N, bool Native = false>

@@ -13,11 +13,18 @@ internal sealed partial class MethodCompiler
         int count = CoreIntrinsics.ConcreteVectorElementCount(vector, method.Module);
         bool with = method.Name == "WithElement";
         var replacement = with ? Pop() : default;
-        var index = Pop();
+        var index = method.Name == "ToScalar" ? null : Pop();
         var source = Pop();
         string cpp = CppTypes.StorageOf(type);
         var copy = new StackEntry(NewTemp(cpp), StackKind.Struct, cpp, StaticType: type);
         Emit($"{copy.Expr} = {(source.Kind == StackKind.Ptr ? $"(*({cpp}*)({source.Expr}))" : Cast(source, cpp))};");
+        if (index is null)
+        {
+            var x = vector.Fields.Single(f => !f.IsStatic && f.Name == "X");
+            Push(StackKind.R8, "float", FieldAccess(vector, x, copy));
+            Top = Top with { StaticType = method.Signature.ReturnType };
+            return;
+        }
         string lane = NewTemp("int32_t");
         Emit($"{lane} = {Cast(index, "int32_t")};");
         string scalar = NewTemp("float");

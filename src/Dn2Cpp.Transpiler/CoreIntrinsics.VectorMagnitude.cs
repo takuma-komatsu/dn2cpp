@@ -107,11 +107,14 @@ internal static partial class CoreIntrinsics
         _ => "",
     };
 
-    internal static bool ReadVectorMagnitudeSignature(BlobReader blob, out int vectorToken)
+    internal static bool ReadVectorMagnitudeSignature(BlobReader blob, out int vectorToken) =>
+        ReadHomogeneousVectorSignature(blob, 2, out vectorToken);
+
+    internal static bool ReadHomogeneousVectorSignature(BlobReader blob, int arity, out int vectorToken)
     {
         vectorToken = 0;
-        if (blob.RemainingBytes < 3 || blob.ReadByte() != 0x10 || blob.ReadByte() != 1 || blob.ReadByte() != 2) return false;
-        for (int i = 0; i < 3; i++)
+        if (blob.RemainingBytes < 3 || blob.ReadByte() != 0x10 || blob.ReadByte() != 1 || blob.ReadByte() != arity) return false;
+        for (int i = 0; i <= arity; i++)
         {
             if (blob.RemainingBytes < 6 || blob.ReadByte() != 0x15 || blob.ReadByte() != 0x11
                 || !blob.TryReadCompressedInteger(out int token) || token >> 2 == 0 || (token & 3) > 1

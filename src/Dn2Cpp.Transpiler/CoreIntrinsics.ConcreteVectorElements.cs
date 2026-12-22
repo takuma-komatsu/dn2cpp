@@ -6,7 +6,15 @@ namespace Dn2Cpp;
 
 internal static partial class CoreIntrinsics
 {
-    internal static bool IsConcreteVectorElementName(string name) => name is "GetElement" or "WithElement";
+    internal static bool IsConcreteVectorElementName(string name) => ConcreteVectorElementArity(name) != 0;
+
+    private static int ConcreteVectorElementArity(string name) => name switch
+    {
+        "ToScalar" => 1,
+        "GetElement" => 2,
+        "WithElement" => 3,
+        _ => 0,
+    };
 
     internal static bool IsConcreteVectorElementReferenceCandidate(MethodSignature<TypeDesc> signature)
     {
@@ -95,13 +103,13 @@ internal static partial class CoreIntrinsics
 
     internal static bool IsConcreteVectorElementSignature(string name, MethodSignature<TypeDesc> signature, Module module)
     {
-        bool with = name == "WithElement";
-        if (!IsConcreteVectorElementName(name) || signature.Header.RawValue != 0 || signature.GenericParameterCount != 0
-            || signature.ParameterTypes.Length != (with ? 3 : 2)
+        int arity = ConcreteVectorElementArity(name);
+        if (arity == 0 || signature.Header.RawValue != 0 || signature.GenericParameterCount != 0
+            || signature.ParameterTypes.Length != arity || signature.RequiredParameterCount != arity
             || signature.ParameterTypes[0] is not { Kind: TypeKind.Class, IsCanonPlaceholder: false, Class: { } vector }
             || ConcreteVectorElementCount(vector, module) == 0
-            || signature.ParameterTypes[1] is not { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Int32, IsCanonPlaceholder: false }) return false;
-        return with ? signature.ReturnType is { Kind: TypeKind.Class, IsCanonPlaceholder: false, Class: { } result } && result == vector
+            || arity > 1 && signature.ParameterTypes[1] is not { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Int32, IsCanonPlaceholder: false }) return false;
+        return name == "WithElement" ? signature.ReturnType is { Kind: TypeKind.Class, IsCanonPlaceholder: false, Class: { } result } && result == vector
                 && signature.ParameterTypes[2] is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Single, IsCanonPlaceholder: false }
             : signature.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Single, IsCanonPlaceholder: false };
     }
@@ -109,14 +117,15 @@ internal static partial class CoreIntrinsics
     // Definition tokens are exact; reference tokens are local to the referring module.
     internal static bool IsConcreteVectorElementRawSignature(string name, BlobReader blob, int expectedToken = 0)
     {
+        int arity = ConcreteVectorElementArity(name);
+        if (arity == 0 || blob.RemainingBytes < 5 || blob.ReadByte() != 0 || blob.ReadByte() != arity) return false;
         bool with = name == "WithElement";
-        if (!IsConcreteVectorElementName(name) || blob.RemainingBytes < 5 || blob.ReadByte() != 0
-            || blob.ReadByte() != (with ? 3 : 2)) return false;
         int result = 0;
         if (with) { if (!ReadConcreteVectorToken(ref blob, out result)) return false; }
         else if (blob.ReadByte() != 0x0c) return false;
         if (!ReadConcreteVectorToken(ref blob, out int vector) || expectedToken != 0 && vector != expectedToken
-            || with && result != vector || blob.RemainingBytes != (with ? 2 : 1) || blob.ReadByte() != 8) return false;
+            || with && result != vector || blob.RemainingBytes != arity - 1) return false;
+        if (arity > 1 && blob.ReadByte() != 8) return false;
         return !with || blob.ReadByte() == 0x0c;
     }
 
