@@ -79,6 +79,18 @@ static inline void dn2cpp_vec_set(Dn2CppVec<N>& v, int i, T x) {
     std::memcpy(v.b + (size_t)i * sizeof(T), &x, sizeof(T));
 }
 
+// The index test precedes ldlen, even when the source array is null.
+static inline void dn2cpp_vec_create_array_check(Dn2CppArray* source, int32_t index, int32_t count)
+{
+    if (index < 0)
+        dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_INDEX_MUST_BE_LESS_OR_EQUAL, "index");
+    if (source == nullptr)
+        dn2cpp_throw_null_reference();
+    // An unsupported element throws from Count before the length comparison.
+    if (count != 0 && source->length - index < count)
+        dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_INDEX_MUST_BE_LESS_OR_EQUAL, "index");
+}
+
 // CopyTo validates the managed destination before forming the native store
 // address. The index-taking overload rejects the index before testing the
 // remaining capacity; the no-index overload reports an empty array as short.
@@ -449,7 +461,8 @@ static inline Dn2CppVec<N> dn2cpp_vec_multiply(const Dn2CppVec<N>& a, const Dn2C
         T av = dn2cpp_vec_get<T>(a, i), bv = dn2cpp_vec_get<T>(b, i);
         if constexpr (std::is_integral<T>::value) {
             using U = std::make_unsigned_t<T>;
-            dn2cpp_vec_set<T>(r, i, (T)((U)av * (U)bv));
+            // UInt16 operands otherwise promote to signed int before multiplication.
+            dn2cpp_vec_set<T>(r, i, (T)(1u * (U)av * (U)bv));
         } else {
             dn2cpp_vec_set<T>(r, i, (T)(av * bv));
         }
@@ -572,7 +585,7 @@ static inline Dn2CppVec<N> dn2cpp_vec_max(const Dn2CppVec<N>& a, const Dn2CppVec
         if constexpr (std::is_floating_point<T>::value && !Native)
             dn2cpp_vec_set<T>(r, i, dn2cpp_math_max(av, bv));
         else
-            dn2cpp_vec_set<T>(r, i, av < bv ? bv : av);
+            dn2cpp_vec_set<T>(r, i, av > bv ? av : bv);
     }
     return r;
 }
@@ -583,20 +596,7 @@ static inline Dn2CppVec<N> dn2cpp_vec_clamp(const Dn2CppVec<N>& v, const Dn2CppV
     return dn2cpp_hwy::vec_clamp<T, N, Native>(v, lo, hi);
 #endif
     // Vector Clamp evaluates Min(Max(v, lo), hi), even for reversed bounds.
-    if constexpr (std::is_floating_point<T>::value && !Native)
-        return dn2cpp_vec_min<T, N>(dn2cpp_vec_max<T, N>(v, lo), hi);
-    // min(max(v, lo), hi)
-    Dn2CppVec<N> r;
-    const int lanes = N / (int)sizeof(T);
-    for (int i = 0; i < lanes; ++i) {
-        T x = dn2cpp_vec_get<T>(v, i);
-        T loV = dn2cpp_vec_get<T>(lo, i);
-        T hiV = dn2cpp_vec_get<T>(hi, i);
-        T mx = x < loV ? loV : x;       // max(x, lo)
-        T res = hiV < mx ? hiV : mx;    // min(mx, hi)
-        dn2cpp_vec_set<T>(r, i, res);
-    }
-    return r;
+    return dn2cpp_vec_min<T, N, Native>(dn2cpp_vec_max<T, N, Native>(v, lo), hi);
 }
 
 template <class T, int N>
@@ -646,7 +646,7 @@ static inline T dn2cpp_vec_dot(const Dn2CppVec<N>& a, const Dn2CppVec<N>& b) {
         using U = std::make_unsigned_t<T>;
         U acc = 0;
         for (int i = 0; i < lanes; ++i) {
-            U prod = (U)((U)dn2cpp_vec_get<T>(a, i) * (U)dn2cpp_vec_get<T>(b, i));
+            U prod = (U)(1u * (U)dn2cpp_vec_get<T>(a, i) * (U)dn2cpp_vec_get<T>(b, i));
             acc = (U)(acc + prod);
         }
         return (T)acc;
@@ -777,7 +777,10 @@ static inline Dn2CppVec<N> dn2cpp_vec_subtract_saturate(const Dn2CppVec<N>& a, c
 template <class T, int N>
 static inline Dn2CppVec<N> dn2cpp_vec_copysign(const Dn2CppVec<N>& a, const Dn2CppVec<N>& b) {
 #if defined(DN2CPP_USE_HIGHWAY)
-    return dn2cpp_hwy::vec_copysign<T, N>(a, b);
+    // CoreLib's Vector64 signed integer body calls Scalar<T>.CopySign
+    // even when the wider families use accelerated sign selection.
+    if constexpr (N != 8 || !std::is_integral_v<T> || !std::is_signed_v<T>)
+        return dn2cpp_hwy::vec_copysign<T, N>(a, b);
 #endif
     Dn2CppVec<N> r;
     const int lanes = N / (int)sizeof(T);
@@ -787,7 +790,9 @@ static inline Dn2CppVec<N> dn2cpp_vec_copysign(const Dn2CppVec<N>& a, const Dn2C
             dn2cpp_vec_set<T>(r, i, (T)std::copysign(av, bv));
         } else if constexpr (std::is_signed<T>::value) {
             using U = std::make_unsigned_t<T>;
-            U mag = av < 0 ? (U)(-(U)av) : (U)av;       // |a|, two's-complement safe
+            if (av == std::numeric_limits<T>::min() && bv >= 0)
+                dn2cpp_throw_sr0(&dn2cpp_overflow_exception_type, DN2CPP_SR_NEGATE_MIN);
+            U mag = av < 0 ? (U)(-(U)av) : (U)av;
             dn2cpp_vec_set<T>(r, i, bv < 0 ? (T)(-(U)mag) : (T)mag);
         } else {
             dn2cpp_vec_set<T>(r, i, av);
@@ -835,7 +840,9 @@ static inline Dn2CppVec<N> dn2cpp_vec_floor(const Dn2CppVec<N>& v) {
 
 template <class T, int N>
 static inline Dn2CppVec<N> dn2cpp_vec_round(const Dn2CppVec<N>& v) {
-#if defined(DN2CPP_USE_HIGHWAY)
+    // Highway's emulated Round adds 0.5 before truncating, which rounds
+    // the predecessor of 0.5 up to 1 even though it is not a tie.
+#if defined(DN2CPP_USE_HIGHWAY) && HWY_TARGET != HWY_EMU128 && HWY_TARGET != HWY_SCALAR
     return dn2cpp_hwy::vec_round<T, N>(v);
 #endif
     if constexpr (std::is_floating_point<T>::value) {
@@ -862,6 +869,28 @@ static inline Dn2CppVec<N> dn2cpp_vec_truncate(const Dn2CppVec<N>& v) {
         return r;
     } else {
         return v;
+    }
+}
+
+template <class T, int N>
+static inline Dn2CppVec<N> dn2cpp_vec_round(const Dn2CppVec<N>& v, int32_t mode) {
+    static_assert(std::is_floating_point<T>::value, "MidpointRounding requires floating-point lanes");
+    switch (mode) {
+        case 0: return dn2cpp_vec_round<T, N>(v);
+        case 1: { // AwayFromZero
+#if defined(DN2CPP_USE_HIGHWAY)
+            return dn2cpp_hwy::vec_round_away<T, N>(v);
+#else
+            Dn2CppVec<N> r;
+            for (int i = 0; i < N / (int)sizeof(T); ++i)
+                dn2cpp_vec_set<T>(r, i, std::round(dn2cpp_vec_get<T>(v, i)));
+            return r;
+#endif
+        }
+        case 2: return dn2cpp_vec_truncate<T, N>(v);
+        case 3: return dn2cpp_vec_floor<T, N>(v);
+        case 4: return dn2cpp_vec_ceiling<T, N>(v);
+        default: dn2cpp_throw_invalid_enum_value(mode, "MidpointRounding", "mode");
     }
 }
 
@@ -1031,6 +1060,7 @@ static inline Dn2CppVec<N> dn2cpp_vec_ones_complement(const Dn2CppVec<N>& v) {
 
 template <class T, int N>
 static inline Dn2CppVec<N> dn2cpp_vec_shift_left(const Dn2CppVec<N>& v, int count) {
+    count &= (int)(sizeof(T) * 8 - 1);
 #if defined(DN2CPP_USE_HIGHWAY)
     return dn2cpp_hwy::vec_shift_left<T, N>(v, count);
 #endif
@@ -1050,6 +1080,7 @@ static inline Dn2CppVec<N> dn2cpp_vec_shift_left(const Dn2CppVec<N>& v, int coun
 
 template <class T, int N>
 static inline Dn2CppVec<N> dn2cpp_vec_shift_right_logical(const Dn2CppVec<N>& v, int count) {
+    count &= (int)(sizeof(T) * 8 - 1);
 #if defined(DN2CPP_USE_HIGHWAY)
     return dn2cpp_hwy::vec_shift_right_logical<T, N>(v, count);
 #endif
@@ -1069,6 +1100,7 @@ static inline Dn2CppVec<N> dn2cpp_vec_shift_right_logical(const Dn2CppVec<N>& v,
 
 template <class T, int N>
 static inline Dn2CppVec<N> dn2cpp_vec_shift_right_arithmetic(const Dn2CppVec<N>& v, int count) {
+    count &= (int)(sizeof(T) * 8 - 1);
 #if defined(DN2CPP_USE_HIGHWAY)
     return dn2cpp_hwy::vec_shift_right_arithmetic<T, N>(v, count);
 #endif
@@ -1083,7 +1115,7 @@ static inline Dn2CppVec<N> dn2cpp_vec_shift_right_arithmetic(const Dn2CppVec<N>&
                 U ux = (U)x >> count;
                 if (x < 0 && count > 0) {
                     const int bits = (int)sizeof(T) * 8;
-                    U fill = (U)(~(U)0) << (bits - count);
+                    U fill = (U)(std::numeric_limits<U>::max() << (bits - count));
                     ux |= fill;
                 }
                 dn2cpp_vec_set<T>(r, i, (T)ux);
@@ -1457,6 +1489,29 @@ static inline bool dn2cpp_vec_equals_any(const Dn2CppVec<N>& a, const Dn2CppVec<
     return false;
 }
 
+// A negated strict comparison would count unordered floating lanes as true.
+template <class T, int N>
+static inline bool dn2cpp_vec_ge_all(const Dn2CppVec<N>& a, const Dn2CppVec<N>& b) {
+    return dn2cpp_vec_equals_all<uint8_t, N>(dn2cpp_vec_greater_than_or_equal<T, N>(a, b),
+                                            dn2cpp_vec_all_bits_set<uint8_t, N>());
+}
+
+template <class T, int N>
+static inline bool dn2cpp_vec_ge_any(const Dn2CppVec<N>& a, const Dn2CppVec<N>& b) {
+    return !dn2cpp_vec_equals_all<uint8_t, N>(dn2cpp_vec_greater_than_or_equal<T, N>(a, b),
+                                             dn2cpp_vec_zero<uint8_t, N>());
+}
+
+template <class T, int N>
+static inline bool dn2cpp_vec_le_all(const Dn2CppVec<N>& a, const Dn2CppVec<N>& b) {
+    return dn2cpp_vec_ge_all<T, N>(b, a);
+}
+
+template <class T, int N>
+static inline bool dn2cpp_vec_le_any(const Dn2CppVec<N>& a, const Dn2CppVec<N>& b) {
+    return dn2cpp_vec_ge_any<T, N>(b, a);
+}
+
 template <class T, int N>
 static inline bool dn2cpp_vec_gt_all(const Dn2CppVec<N>& a, const Dn2CppVec<N>& b) {
 #if defined(DN2CPP_USE_HIGHWAY)
@@ -1701,34 +1756,57 @@ static inline Dn2CppVec<N> dn2cpp_vec_reinterpret(const Dn2CppVec<N>& v) {
 // Convert (element-type changing, same lane count / byte width)
 // ---------------------------------------------------------------------------
 
-template <class TFrom, class TTo, int N>
+template <class TFrom, class TTo, int N, bool Native = false>
 static inline Dn2CppVec<N> dn2cpp_vec_convert(const Dn2CppVec<N>& v) {
-#if defined(DN2CPP_USE_HIGHWAY)
-    return dn2cpp_hwy::vec_convert<TFrom, TTo, N>(v);
+    static_assert(sizeof(TFrom) == sizeof(TTo), "Vector conversion preserves lane width");
+    // The x64 signed truncation instructions return the integer indefinite
+    // (MinValue) on overflow or NaN, including in CoreCLR's scalar fallback.
+#if defined(__x86_64__) || defined(_M_X64)
+    constexpr bool indefinite = Native && std::is_signed<TTo>::value;
+#else
+    constexpr bool indefinite = false;
 #endif
-    // Same N, same lane count (sizeof(TFrom) == sizeof(TTo)).
+#if defined(DN2CPP_USE_HIGHWAY)
+    return dn2cpp_hwy::vec_convert<TFrom, TTo, N, indefinite>(v);
+#else
     Dn2CppVec<N> r;
-    std::memset(r.b, 0, sizeof(r.b));
     const int lanes = N / (int)sizeof(TFrom);
     for (int i = 0; i < lanes; ++i) {
         TFrom x = dn2cpp_vec_get<TFrom>(v, i);
-        dn2cpp_vec_set<TTo>(r, i, (TTo)x);
+        if constexpr (indefinite) {
+            constexpr TFrom min = static_cast<TFrom>(std::numeric_limits<TTo>::min());
+            dn2cpp_vec_set<TTo>(r, i, x >= min && x < -min
+                ? static_cast<TTo>(x) : std::numeric_limits<TTo>::min());
+        } else if constexpr (std::is_integral<TTo>::value) {
+            dn2cpp_vec_set<TTo>(r, i, dn2cpp_convert_to_integer_native<TTo>(x));
+        } else {
+            dn2cpp_vec_set<TTo>(r, i, static_cast<TTo>(x));
+        }
     }
     return r;
+#endif
 }
 
 // Narrow: two TSrc vectors -> one vector of half-width TDst lanes.
 // lower fills the low half of the result lanes, upper the high half.
-template <class TSrc, class TDst, int N>
+template <class TSrc, class TDst, int N, bool Saturate = false>
 static inline Dn2CppVec<N> dn2cpp_vec_narrow(const Dn2CppVec<N>& lower, const Dn2CppVec<N>& upper) {
+    static_assert(sizeof(TSrc) == 2 * sizeof(TDst), "Vector narrowing halves each lane");
+#if defined(DN2CPP_USE_HIGHWAY) && HWY_TARGET != HWY_SCALAR
+    if constexpr (Saturate && std::is_integral<TSrc>::value)
+        return dn2cpp_hwy::vec_narrow_saturate<TSrc, TDst, N>(lower, upper);
+#endif
+    auto narrow = [](TSrc x) {
+        if constexpr (Saturate && std::is_integral<TSrc>::value)
+            return dn2cpp_create_saturating<TDst>(x);
+        // Single.CreateSaturating(double) keeps IEEE narrowing, including infinity.
+        return static_cast<TDst>(x);
+    };
     Dn2CppVec<N> r;
-    std::memset(r.b, 0, sizeof(r.b));
     const int srcLanes = N / (int)sizeof(TSrc);
     for (int i = 0; i < srcLanes; ++i) {
-        dn2cpp_vec_set<TDst>(r, i, (TDst)dn2cpp_vec_get<TSrc>(lower, i));
-    }
-    for (int i = 0; i < srcLanes; ++i) {
-        dn2cpp_vec_set<TDst>(r, srcLanes + i, (TDst)dn2cpp_vec_get<TSrc>(upper, i));
+        dn2cpp_vec_set<TDst>(r, i, narrow(dn2cpp_vec_get<TSrc>(lower, i)));
+        dn2cpp_vec_set<TDst>(r, srcLanes + i, narrow(dn2cpp_vec_get<TSrc>(upper, i)));
     }
     return r;
 }
@@ -1815,3 +1893,5 @@ static inline Dn2CppVec<N> dn2cpp_vec_shuffle(const Dn2CppVec<N>& v, const Dn2Cp
     }
     return r;
 }
+
+#include "dn2cpp_vector_sequences.h"

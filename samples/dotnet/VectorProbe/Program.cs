@@ -28,6 +28,7 @@ internal static partial class Program
         if (args.Length != 0 && args[0] == "concrete-elements-only")
         {
             ConcreteElements(strictExceptions: true);
+            VectorAlignmentFaults();
             return;
         }
         if (args.Length != 0 && args[0] == "value-semantics-only")
@@ -44,6 +45,7 @@ internal static partial class Program
         {
             FloatingPoint();
             NumericsArithmetic();
+            PortableVectors();
             return;
         }
         if (args.Length != 0 && args[0] == "fma-support")
@@ -272,6 +274,90 @@ internal static partial class Program
         IntegerSelectionSection();
         VectorAsCallableSection();
         NumericsArithmetic();
+        if (args.Length > 0 && args[0] == "before-portable-vectors") return;
+        PortableVectors();
+    }
+
+    private static void PortableVectors()
+    {
+        Console.WriteLine("-- portable vector operations --");
+        ConcreteVectorOperations();
+        VectorConversions();
+        VectorSequences();
+        VectorLaneChecks();
+    }
+
+    private static unsafe void VectorAlignmentFaults()
+    {
+        // The JIT can issue a faulting instruction. Compare the managed IL
+        // checks under the software CLR before inspecting the canary.
+        int* buffer = stackalloc int[40];
+        int* unaligned = (int*)(((nuint)buffer + 63) & ~(nuint)63) + 1;
+        *unaligned = 99;
+        try
+        {
+            Vector.StoreAligned(Vector<int>.Zero, unaligned);
+            throw new InvalidOperationException("Misaligned Vector store accepted");
+        }
+        catch (AccessViolationException) { }
+        try
+        {
+            _ = Vector512.LoadAlignedNonTemporal(unaligned);
+            throw new InvalidOperationException("Misaligned fixed load accepted");
+        }
+        catch (AccessViolationException) { }
+        if (*unaligned != 99) throw new InvalidOperationException("Misaligned store changed memory");
+        Console.WriteLine("vector alignment guards OK");
+    }
+
+    private static void VectorLaneChecks()
+    {
+        Vector<float> nan = new Vector<float>(float.NaN);
+        if (Vector.GreaterThanOrEqualAny(nan, Vector<float>.Zero)
+            || Vector2.LessThanOrEqualAll(new Vector2(float.NaN), Vector2.One)
+            || Vector512.GreaterThanOrEqualAll(Vector512.Create(1d).WithElement(7, double.NaN), Vector512<double>.Zero))
+            throw new InvalidOperationException("Unordered comparison matched");
+
+        var max = new Vector<nuint>(nuint.MaxValue);
+        if (!Vector.GreaterThanAll(max, Vector<nuint>.One) || Vector.Abs(max)[0] != nuint.MaxValue
+            || Vector.MaxNumber(max, Vector<nuint>.One)[0] != nuint.MaxValue)
+            throw new InvalidOperationException("Unsigned native lane sign");
+
+        var bits = new Vector3(-1f, 1f, -0f);
+        if (BitConverter.SingleToInt32Bits((bits >> 1).X) != unchecked((int)0xDFC00000)
+            || BitConverter.SingleToInt32Bits((bits >>> 1).X) != 0x5FC00000
+            || BitConverter.SingleToInt32Bits((bits << 33).Y) != 0x7F000000
+            || (Vector64.Create((byte)1) << -1)[0] != 128
+            || (Vector128.Create((short)-2) >> 16)[0] != -2)
+            throw new InvalidOperationException("Lane shift width or sign");
+
+        var copy = +new Vector<float>(-0f);
+        if (BitConverter.SingleToInt32Bits(copy[0]) != int.MinValue)
+            throw new InvalidOperationException("Unary plus changed sign");
+        try { _ = Vector<char>.Count; throw new InvalidOperationException("Char count"); }
+        catch (NotSupportedException) { }
+        try { _ = Vector128.As<bool, int>(default); throw new InvalidOperationException("Boolean reinterpretation"); }
+        catch (NotSupportedException) { }
+        try { _ = Vector128.AsInt32<bool>(default); throw new InvalidOperationException("Boolean source alias"); }
+        catch (NotSupportedException) { }
+        try { default(Vector<char>).CopyTo((char[])null); throw new InvalidOperationException("Null destination"); }
+        catch (NullReferenceException) { }
+        try { default(Vector128<bool>).CopyTo(new bool[1], 1); throw new InvalidOperationException("Destination index"); }
+        catch (ArgumentOutOfRangeException e) when (e.ParamName == "startIndex") { }
+        Func<bool[], int, Vector128<bool>> create = Vector128.Create<bool>;
+        try { _ = create(null, -1); throw new InvalidOperationException("Source index"); }
+        catch (ArgumentOutOfRangeException e) when (e.ParamName == "index") { }
+        try { _ = Vector128.Create((decimal[])null, 0); throw new InvalidOperationException("Null source"); }
+        catch (NullReferenceException) { }
+        try { _ = Vector128.Create<int[]>((int[])null); throw new InvalidOperationException("Array-valued lane"); }
+        catch (NotSupportedException) { }
+        try { _ = new Vector<int>((int[])null, -1); throw new InvalidOperationException("Negative index"); }
+        catch (ArgumentOutOfRangeException e) when (e.ParamName == "index") { }
+        try { _ = Vector128.Create(new int[4], 1); throw new InvalidOperationException("Short subarray"); }
+        catch (ArgumentOutOfRangeException e) when (e.ParamName == "index") { }
+        try { _ = new Vector<int>(new ReadOnlySpan<byte>(new byte[16], 0, 15)); throw new InvalidOperationException("Short byte span"); }
+        catch (ArgumentOutOfRangeException e) when (e.ParamName == "values") { }
+        Console.WriteLine("vector lane and source checks OK");
     }
 
     private static void NumericsArithmetic()

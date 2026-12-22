@@ -63,7 +63,7 @@ vector_concrete_elements_gate() {
     gate_output compare "$out/concrete-native.stdout" "$out/concrete-oracle.stdout" --policy crlf
     gate_output compare "$out/concrete-native.stderr" "$out/concrete-oracle.stderr" --policy crlf
     gate_output witness "$out/concrete-native.stdout" '-- concrete vector elements --' \
-        'concrete vector delegate targets passed' --count 1 --policy crlf
+        'concrete vector delegate targets passed' 'vector alignment guards OK' --count 1 --policy crlf
     gate_output match-record "$out/concrete-native.stdout" \
         'concrete vector element bit/copy/bounds/order checks=[1-9][0-9]*' --count 1 --policy crlf
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# IEEE vector results, Numerics dot, square root and scalar division, and the native/software FMA contract.
+# IEEE arithmetic, concrete geometry, vector conversions, rearrangement and lane semantics.
 vector_floating_witnesses() {
     local output="$1" shape precision operation
     gate_output byte-witness "$output" '-- vector floating point --' \
@@ -19,7 +19,11 @@ vector_floating_witnesses() {
         'numerics divide i32 by 3=-2' 'numerics divide i32 by 0=DivideByZeroException' \
         'numerics divide i32 by -1=OverflowException' \
         'numerics nuint sqrt,divide=True,True' \
-        'vector64 sqrt char=NotSupportedException' --count 1 --policy crlf
+        'vector64 sqrt char=NotSupportedException' \
+        '-- portable vector operations --' 'concrete vector operations OK' \
+        'vector round invalid=ArgumentException,mode' \
+        'vector narrow f64=NaN,7F800000,FF800000,80000000' \
+        'vector sequences OK' 'vector lane and source checks OK' --count 1 --policy crlf
     for shape in v64 v128 v256 v512 vn; do
         for precision in f32 f64; do
             for operation in Min Max Clamp Fma Divide operator/ MinNative MaxNative ClampNative; do
@@ -37,6 +41,10 @@ vector_floating_prefix() {
     gate_output prefix "$out/native.stdout" "$out/before-floating-point.stdout" \
         --before '-- vector floating point --' --policy crlf
     vector_floating_witnesses "$out/native.stdout"
+    DOTNET_EnableAVX=0 gate_capture_ok "$out/before-portable" \
+        run_bounded dotnet "$_CG_APP" before-portable-vectors
+    gate_output prefix "$out/native.stdout" "$out/before-portable.stdout" \
+        --before '-- portable vector operations --' --policy crlf
     for operation in min max clamp; do
         for suffix in '' _native; do
             grep -qw "dn2cpp_vec_${operation}${suffix}" "$out/generated.h" "$out"/generated*.cpp \

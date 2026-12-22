@@ -8,7 +8,7 @@ internal sealed partial class MethodCompiler
             throw new NotSupportedException($"Vector {method.Name} requires its exact numeric CoreLib declaration");
         var type = method.Signature.ReturnType;
         string cpp = CppTypes.StorageOf(type);
-        string element = CppTypes.StorageOf(type.Class!.Context.TypeArgs[0]);
+        string element = VecLaneCpp(type.Class!.Context.TypeArgs[0]);
         int width = VecWidthBytes(cpp);
         var rightOperand = Pop();
         var operand = Pop();

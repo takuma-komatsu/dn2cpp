@@ -95,7 +95,7 @@ internal static partial class CoreIntrinsics
             || method.Module != owner.Module || owner.Handle.IsNil || method.Handle.IsNil
             || method.IsSynthetic || method.PInvoke is not null || owner.GenericArity != 0
             || owner.Context.TypeArgs.Length != 0 || method.Context.TypeArgs.Length != 0
-            || method.Context.MethodArgs is not [var element] || !IsVectorManagedValueElement(element)
+            || method.Context.MethodArgs is not [var element] || !(IsVectorManagedValueElement(element) || IsVectorNumericElement(element))
             || method.Attributes != (MethodAttributes.Assembly | MethodAttributes.Static | MethodAttributes.HideBySig)
             || method.ImplAttributes != MethodImplAttributes.AggressiveInlining || method.Rva == 0)
             return false;

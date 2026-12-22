@@ -293,22 +293,52 @@ static inline Dn2CppVec<N> vec_less_than_or_equal(const Dn2CppVec<N>& a, const D
 }
 
 // --- rounding (float lanes; integer lanes are identity) ---
+template <class V>
+static inline V round_sign(V rounded, V input) {
+#if HWY_TARGET == HWY_SSE2 || HWY_TARGET == HWY_SSSE3 || HWY_TARGET == HWY_EMU128 || HWY_TARGET == HWY_SCALAR
+    // Emulated rounding can lose the input sign when the result is zero.
+    return hn::CopySign(rounded, input);
+#else
+    (void)input;
+    return rounded;
+#endif
+}
 template <class T, int N>
 static inline Dn2CppVec<N> vec_ceiling(const Dn2CppVec<N>& a) {
-    return map1<T, N>(a, [](auto d, auto x) { (void)d; if constexpr (std::is_floating_point<T>::value) return hn::Ceil(x); else return x; });
+    return map1<T, N>(a, [](auto, auto x) {
+        if constexpr (std::is_floating_point<T>::value) return round_sign(hn::Ceil(x), x);
+        else return x;
+    });
 }
 template <class T, int N>
 static inline Dn2CppVec<N> vec_floor(const Dn2CppVec<N>& a) {
-    return map1<T, N>(a, [](auto d, auto x) { (void)d; if constexpr (std::is_floating_point<T>::value) return hn::Floor(x); else return x; });
+    return map1<T, N>(a, [](auto, auto x) {
+        if constexpr (std::is_floating_point<T>::value) return round_sign(hn::Floor(x), x);
+        else return x;
+    });
 }
 template <class T, int N>
 static inline Dn2CppVec<N> vec_round(const Dn2CppVec<N>& a) {
-    // Highway Round is round-half-to-even, matching the BCL / std::nearbyint default.
-    return map1<T, N>(a, [](auto d, auto x) { (void)d; if constexpr (std::is_floating_point<T>::value) return hn::Round(x); else return x; });
+    return map1<T, N>(a, [](auto, auto x) {
+        if constexpr (std::is_floating_point<T>::value) return round_sign(hn::Round(x), x);
+        else return x;
+    });
+}
+template <class T, int N>
+static inline Dn2CppVec<N> vec_round_away(const Dn2CppVec<N>& a) {
+    return map1<T, N>(a, [](auto d, auto x) {
+        // The predecessor of 0.5 moves exact ties across the integer
+        // boundary without also moving the representable value below a tie.
+        constexpr T bias = T(0.5) - std::numeric_limits<T>::epsilon() * T(0.25);
+        return hn::Trunc(hn::Add(x, hn::CopySign(hn::Set(d, bias), x)));
+    });
 }
 template <class T, int N>
 static inline Dn2CppVec<N> vec_truncate(const Dn2CppVec<N>& a) {
-    return map1<T, N>(a, [](auto d, auto x) { (void)d; if constexpr (std::is_floating_point<T>::value) return hn::Trunc(x); else return x; });
+    return map1<T, N>(a, [](auto, auto x) {
+        if constexpr (std::is_floating_point<T>::value) return round_sign(hn::Trunc(x), x);
+        else return x;
+    });
 }
 
 // --- category predicates -> all-ones-lane mask (the covered subset) ---
@@ -470,18 +500,53 @@ static inline uint64_t vec_extract_msb(const Dn2CppVec<N>& v) {
 }
 
 // --- element-type conversion, same lane count (e.g. ConvertToInt32) ---
-template <class TFrom, class TTo, int N>
+template <class TFrom, class TTo, int N, bool Indefinite>
 static inline Dn2CppVec<N> vec_convert(const Dn2CppVec<N>& v) {
     Dn2CppVec<N> r;
     const hn::CappedTag<lane_t<TFrom>, (size_t)(N / (int)sizeof(TFrom))> dfrom;
     const hn::Rebind<lane_t<TTo>, decltype(dfrom)> dto;
     const size_t total = (size_t)N / sizeof(TFrom), step = hn::Lanes(dfrom);
     for (size_t i = 0; i < total; i += step) {
-        hn::StoreU(hn::ConvertTo(dto, hn::LoadU(dfrom, reinterpret_cast<const lane_t<TFrom>*>(v.b) + i)),
-                   dto, reinterpret_cast<lane_t<TTo>*>(r.b) + i);
+        auto x = hn::LoadU(dfrom, reinterpret_cast<const lane_t<TFrom>*>(v.b) + i);
+        auto dst = reinterpret_cast<lane_t<TTo>*>(r.b) + i;
+        if constexpr (Indefinite) {
+            // Map even unordered inputs to the exactly representable lower bound
+            // before conversion. A raw out-of-range cast can be undefined.
+            constexpr TFrom min = static_cast<TFrom>(std::numeric_limits<TTo>::min());
+            auto valid = hn::Lt(hn::Abs(x), hn::Set(dfrom, -min));
+            x = hn::IfThenElse(valid, x, hn::Set(dfrom, min));
+            hn::StoreU(hn::ConvertInRangeTo(dto, x), dto, dst);
+        } else {
+            // Highway saturates overflow but leaves NaN target-dependent.
+            if constexpr (std::is_floating_point<TFrom>::value)
+                x = hn::IfThenZeroElse(hn::IsNaN(x), x);
+            hn::StoreU(hn::ConvertTo(dto, x), dto, dst);
+        }
     }
     return r;
 }
+
+#if HWY_TARGET != HWY_SCALAR
+template <class TSrc, class TDst, int N>
+static inline Dn2CppVec<N> vec_narrow_saturate(const Dn2CppVec<N>& lower, const Dn2CppVec<N>& upper) {
+    Dn2CppVec<N> r;
+    constexpr size_t lanes = N / sizeof(TSrc);
+    const hn::CappedTag<lane_t<TSrc>, lanes> src;
+    const hn::Repartition<lane_t<TDst>, decltype(src)> dst;
+    const size_t step = hn::Lanes(src);
+    // Pack consecutive chunks of the concatenated inputs. Pairing the
+    // corresponding lower and upper chunks would interleave wide vectors.
+    auto load = [&](size_t i) {
+        return hn::LoadU(src, i < lanes ? reinterpret_cast<const lane_t<TSrc>*>(lower.b) + i
+            : reinterpret_cast<const lane_t<TSrc>*>(upper.b) + (i - lanes));
+    };
+    for (size_t i = 0; i < 2 * lanes; i += 2 * step) {
+        hn::StoreU(hn::OrderedDemote2To(dst, load(i), load(i + step)),
+            dst, reinterpret_cast<lane_t<TDst>*>(r.b) + i);
+    }
+    return r;
+}
+#endif
 
 // --- widening promotion: low / high half of TSrc lanes -> double-width TDst lanes ---
 // PromoteLowerTo/PromoteUpperTo need the source vector to hold 2*Lanes(ddst)

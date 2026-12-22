@@ -20,6 +20,9 @@ internal static partial class CoreIntrinsics
     // escape into the older name-based vector dispatch.
     internal static bool IsVectorValueCandidate(ClassInfo owner, string name) =>
         name is "Equals" or "GetHashCode"
+        // The static facades share the native vector names. Their Equals
+        // methods return a lane mask and have no closed instance receiver.
+        && !IsVectorEstimateOwner(owner)
         && (IsVectorExplicitOwner(owner) || IsFixedVectorValueOwner(owner)
             || owner.IntrinsicCppName is "Dn2CppVectorT" or "Dn2CppVector64" or "Dn2CppVector128"
                 or "Dn2CppVector256" or "Dn2CppVector512");

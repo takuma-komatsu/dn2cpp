@@ -6,7 +6,32 @@ namespace Dn2Cpp;
 internal static partial class CoreIntrinsics
 {
     internal static bool IsVectorAlignmentManagedBody(MethodInfo method) =>
-        IsVectorAlignment(method) || IsVectorAccessViolationHelper(method);
+        IsVectorAlignment(method) || IsVectorAccessViolationHelper(method) || IsVectorAlignedMemory(method);
+
+    internal static bool IsVectorAlignedName(string name) =>
+        name is "LoadAligned" or "StoreAligned" or "LoadAlignedNonTemporal" or "StoreAlignedNonTemporal";
+
+    // Use the installed alignment constant (which may be smaller than the
+    // vector width), managed exception and memory access in their original order.
+    internal static bool IsVectorAlignedMemory(MethodInfo method)
+    {
+        if (!IsVectorAlignedName(method.Name) || !IsVectorEstimateOwner(method.DeclaringClass)
+            || method.Module != method.DeclaringClass.Module || method.Handle.IsNil || method.Rva == 0
+            || method.Attributes != (MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig)
+            || method.Context.MethodArgs is not [var element] || !IsVectorNumericElement(element))
+            return false;
+        var sig = method.Signature;
+        bool store = method.Name is "StoreAligned" or "StoreAlignedNonTemporal";
+        if (sig.Header.RawValue != 0x10 || sig.GenericParameterCount != 1
+            || sig.RequiredParameterCount != (store ? 2 : 1) || sig.ParameterTypes.Length != sig.RequiredParameterCount
+            || sig.ReturnType.IsVoid != store
+            || sig.ParameterTypes[^1] is not { Kind: TypeKind.Pointer, Element: { } pointee }
+            || !IsVectorNumericElement(pointee) || pointee.Primitive != element.Primitive)
+            return false;
+        var vector = store ? sig.ParameterTypes[0] : sig.ReturnType;
+        return IsVectorValueType(vector) && vector.Class!.IntrinsicCppName == method.DeclaringClass.IntrinsicCppName
+            && vector.Class.Context.TypeArgs[0].Primitive == element.Primitive;
+    }
 
     internal static bool IsVectorAccessViolationHelper(MethodInfo method)
     {

@@ -114,7 +114,7 @@ internal sealed partial class Compilation
                 CoreIntrinsics.ValidateDecimalBinaryBody(mi);
                 CoreIntrinsics.ValidatePrimitiveWideConversionBody(mi);
                 CoreIntrinsics.ValidateVectorAlignment(mi);
-                CoreIntrinsics.ValidateConcreteVectorReduction(mi);
+                CoreIntrinsics.ValidateConcreteVectorWrapper(mi);
                 CoreIntrinsics.ValidateVectorAsCallable(mi);
                 if (CoreIntrinsics.BrPrimitiveBigMul.Matches(mi)
                     || CoreIntrinsics.BrNativeIntegerEndian.Matches(mi)
@@ -157,7 +157,7 @@ internal sealed partial class Compilation
                     || CoreIntrinsics.IsDecimalBinaryBody(mi)
                     || CoreIntrinsics.IsPrimitiveWideConversionBody(mi)
                     || CoreIntrinsics.IsVectorAlignmentManagedBody(mi)
-                    || CoreIntrinsics.IsConcreteVectorReduction(mi)
+                    || CoreIntrinsics.IsConcreteVectorWrapper(mi)
                     || CoreIntrinsics.IsResourceManagerDefaultType(mi)
                     || CoreIntrinsics.IsPrimitiveElementHelper(mi)
                     || CoreIntrinsics.IsStringNullTerminatedLength(mi)
@@ -393,7 +393,7 @@ internal sealed partial class Compilation
                 RejectVectorAlignmentMethodSpecification(module, (MethodSpecificationHandle)handle, ctx);
                 RejectVectorLerpMethodSpecification(module, (MethodSpecificationHandle)handle, ctx);
                 RejectVectorLogMethodSpecification(module, (MethodSpecificationHandle)handle, ctx);
-                RejectConcreteVectorReductionMethodSpecification(module, (MethodSpecificationHandle)handle, ctx);
+                RejectConcreteVectorWrapperMethodSpecification(module, (MethodSpecificationHandle)handle, ctx);
                 if (TryResolveGuardedVectorAsSpecForScan(module, (MethodSpecificationHandle)handle, ctx) is { } vectorAs)
                     return vectorAs;
                 if (TryResolveVectorMagnitudeSpecForScan(module, (MethodSpecificationHandle)handle, ctx) is { } vectorMagnitude)
@@ -406,6 +406,8 @@ internal sealed partial class Compilation
                 // crosses assemblies and a MethodDef when it stays within one
                 // (e.g. corelib's Span<T> -> Unsafe.Add<T>).
                 var ms = module.Reader.GetMethodSpecification((MethodSpecificationHandle)handle);
+                if (TryResolveVectorAlignedSpec(module, (MethodSpecificationHandle)handle, ctx) is { } aligned)
+                    return aligned;
                 if (TryResolveVectorManagedThrowSpec(module, (MethodSpecificationHandle)handle, ctx) is { } vectorGuard)
                     return vectorGuard;
                 if (TryResolveRangeThrowManagedSpec(module, (MethodSpecificationHandle)handle, ctx) is { } rangeThrow)
@@ -523,7 +525,7 @@ internal sealed partial class Compilation
                 if (TryResolveScalarNumericLeafReference(module, (MemberReferenceHandle)handle, ctx) is { } scalarNumericLeaf) return scalarNumericLeaf;
                 if (TryResolveUnsupportedAlignedReference(module, (MemberReferenceHandle)handle, ctx) is { } unsupportedAligned) return unsupportedAligned;
                 if (TryResolveVectorAlignmentReference(module, (MemberReferenceHandle)handle, ctx) is { } alignment) return alignment;
-                if (TryResolveConcreteVectorReductionReference(module, (MemberReferenceHandle)handle, ctx) is { } concreteReduction) return concreteReduction;
+                if (TryResolveConcreteVectorWrapperReference(module, (MemberReferenceHandle)handle, ctx) is { } concreteWrapper) return concreteWrapper;
                 RejectBareVectorAsReference(module, (MemberReferenceHandle)handle, ctx);
                 var mr = module.Reader.GetMemberReference((MemberReferenceHandle)handle);
                 string mrName = module.Reader.GetString(mr.Name);
@@ -867,7 +869,7 @@ internal sealed partial class Compilation
         RejectVectorAlignmentMethodSpecification(module, handle, callerCtx);
         RejectVectorLerpMethodSpecification(module, handle, callerCtx);
         RejectVectorLogMethodSpecification(module, handle, callerCtx);
-        RejectConcreteVectorReductionMethodSpecification(module, handle, callerCtx);
+        RejectConcreteVectorWrapperMethodSpecification(module, handle, callerCtx);
         if (TryResolveGuardedVectorAsSpec(module, handle, callerCtx) is { } vectorAs)
             return vectorAs;
         if (TryResolveVectorMagnitudeSpec(module, handle, callerCtx) is { } vectorMagnitude)
@@ -1572,7 +1574,7 @@ internal sealed partial class Compilation
         if (TryResolveScalarNumericLeafReference(module, handle, callerCtx) is { } scalarNumericLeaf) return scalarNumericLeaf;
         if (TryResolveUnsupportedAlignedReference(module, handle, callerCtx) is { } unsupportedAligned) return unsupportedAligned;
         if (TryResolveVectorAlignmentReference(module, handle, callerCtx) is { } alignment) return alignment;
-        if (TryResolveConcreteVectorReductionReference(module, handle, callerCtx) is { } concreteReduction) return concreteReduction;
+        if (TryResolveConcreteVectorWrapperReference(module, handle, callerCtx) is { } concreteWrapper) return concreteWrapper;
         RejectBareVectorAsReference(module, handle, callerCtx);
         if (TryResolveConcreteVectorElementReference(module, handle, callerCtx) is { } concreteElement) return concreteElement;
         if (TryResolveVectorEstimateReference(module, handle, callerCtx) is { } vectorEstimate) return vectorEstimate;
@@ -2436,7 +2438,7 @@ internal sealed partial class Compilation
         if (TryResolveScalarNumericLeafReference(module, handle, callerCtx) is { } scalarNumericLeaf) return scalarNumericLeaf;
         if (TryResolveUnsupportedAlignedReference(module, handle, callerCtx) is { } unsupportedAligned) return unsupportedAligned;
         if (TryResolveVectorAlignmentReference(module, handle, callerCtx) is { } alignment) return alignment;
-        if (TryResolveConcreteVectorReductionReference(module, handle, callerCtx) is { } concreteReduction) return concreteReduction;
+        if (TryResolveConcreteVectorWrapperReference(module, handle, callerCtx) is { } concreteWrapper) return concreteWrapper;
         RejectBareVectorAsReference(module, handle, callerCtx);
         if (TryResolveConcreteVectorElementReference(module, handle, callerCtx) is { } concreteElement) return concreteElement;
         if (TryResolveVectorEstimateReference(module, handle, callerCtx) is { } vectorEstimate) return vectorEstimate;

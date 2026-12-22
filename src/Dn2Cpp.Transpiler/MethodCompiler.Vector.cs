@@ -61,6 +61,11 @@ internal sealed partial class MethodCompiler
     private static TypeDesc? VecElem(TypeDesc t) =>
         VecCppName(t) is not null && t.Class!.Context.TypeArgs.Length == 1 ? t.Class.Context.TypeArgs[0] : null;
 
+    // Native integer storage is signed even for UIntPtr. Lane operations
+    // need the managed signedness for comparisons and magnitude selection.
+    private static string VecLaneCpp(TypeDesc elem) =>
+        elem.Primitive == PrimitiveTypeCode.UIntPtr ? "uintptr_t" : CppTypes.StorageOf(elem);
+
     /// <summary>Whether <c>Vector*&lt;T&gt;.IsSupported</c> is true in real .NET — the
     /// public supported-element set (byte/sbyte/short/ushort/int/uint/long/ulong/
     /// nint/nuint/float/double). Everything else (decimal, char, bool, Int128,
@@ -176,6 +181,35 @@ internal sealed partial class MethodCompiler
         return false;
     }
 
+    // Count throws for unsupported elements. Array overloads validate the
+    // index and null receiver first, with different ordering for reads and writes.
+    private void EmitUnsupportedVectorOp(string name, MethodSignature<TypeDesc> sig)
+    {
+        var ps = sig.ParameterTypes;
+        bool copy = name == "CopyTo";
+        int arrayArg = copy && !sig.Header.IsInstance ? 1 : 0;
+        // Create<T>(T) can itself receive an array when T is an array type.
+        bool broadcast = name == "Create" && ps is [{ Kind: TypeKind.SZArray } source]
+            && sig.ReturnType.Class?.Context.TypeArgs is [var lane] && Compilation.SameTypeArg(source, lane);
+        if ((copy || name is "Create" or ".ctor") && ps.Length - arrayArg is 1 or 2
+            && ps[arrayArg].Kind == TypeKind.SZArray && !broadcast)
+        {
+            bool indexed = ps.Length == arrayArg + 2;
+            string index = indexed ? Cast(Pop(), "int32_t") : "0";
+            var array = Pop();
+            if (copy)
+                Emit($"dn2cpp_vec_copy_array_check((Dn2CppArray*)({array.Expr}), {index}, 0, {(indexed ? 1 : 0)});");
+            else
+                Emit($"dn2cpp_vec_create_array_check((Dn2CppArray*)({array.Expr}), {index}, 0);");
+            if (arrayArg == 1) Pop();
+        }
+        else
+            foreach (var _ in ps) Pop();
+        if (sig.Header.IsInstance && name != "Create") Pop();
+        Emit("dn2cpp_throw_sr0(&dn2cpp_not_supported_exception_type, DN2CPP_SR_TYPE_NOT_SUPPORTED);");
+        _unreachable = true;
+    }
+
     private bool IsUnsupportedVector(TypeDesc t)
     {
         while (t is { Kind: TypeKind.ByRef or TypeKind.Pointer, Element: { } target }) t = target;
@@ -266,16 +300,20 @@ internal sealed partial class MethodCompiler
     /// <paramref name="widthBytes"/> / <paramref name="elem"/> describe the primary
     /// vector; same-width operands of any element share that C++ type.</summary>
     private bool TryEmitVectorOp(string vecCpp, int widthBytes, TypeDesc elem, string name,
-        MethodSignature<TypeDesc> sig, TypeDesc[]? methodArgs)
+        MethodSignature<TypeDesc> sig, TypeDesc[]? methodArgs, MethodSpecificationHandle specification = default)
     {
         // Instance value methods require original metadata authority; no name-only
         // vector route may silently substitute numeric equality or object identity.
         if (name is "Equals" or "GetHashCode"
             && (sig.Header.IsInstance || VecCppName(sig.ReturnType) is null))
             throw new NotSupportedException("Vector<T> value methods require an exact supported reference");
-        // UIntPtr shares intptr_t storage, but division and square root need the unsigned lane value.
-        string et = elem.Primitive == PrimitiveTypeCode.UIntPtr && name is "Divide" or "op_Division" or "Sqrt"
-            ? "uintptr_t" : CppTypes.StorageOf(elem);
+        // The floating-point Numerics overloads return integer masks. Ordering
+        // and equality still use the operands' lanes, including NaN and ±0.
+        if (name is "Equals" or "GreaterThan" or "GreaterThanOrEqual" or "LessThan" or "LessThanOrEqual"
+            && sig.ParameterTypes is [var left, var right] && left.Class == right.Class
+            && VecCppName(left) == vecCpp && VecElem(left) is { } comparisonElement)
+            elem = comparisonElement;
+        string et = VecLaneCpp(elem);
         int n = widthBytes;
         int? fixedElemBytes = VecFixedElemBytes(elem);
         // Resolve native-integer width in the target C++ compiler, not the transpiler host.
@@ -295,9 +333,6 @@ internal sealed partial class MethodCompiler
         bool SameNumericVector(TypeDesc t) => t is { Kind: TypeKind.Class, IsCanonPlaceholder: false }
             && VecCppName(t) == vecCpp && VecElem(t) is
                 { Kind: TypeKind.Primitive, IsCanonPlaceholder: false } lane && lane.Primitive == elem.Primitive;
-        bool signedElem = elem.Kind == TypeKind.Primitive && elem.Primitive is
-            PrimitiveTypeCode.SByte or PrimitiveTypeCode.Int16 or PrimitiveTypeCode.Int32
-            or PrimitiveTypeCode.Int64 or PrimitiveTypeCode.IntPtr;
         // The data pointer of the element 0/index of a packed array, for load/store.
         string ArrayBase(StackEntry arr, string idx) => RepOf(elem) switch
         {
@@ -308,12 +343,11 @@ internal sealed partial class MethodCompiler
         };
         string? SpanCpp(TypeDesc t) => t is { Kind: TypeKind.Class, Class: { } sc }
             && Comp.GenericDefFullName(sc) is "System.Span" or "System.ReadOnlySpan" ? CppTypes.Of(t) : null;
-        // Boolean and Char have vector storage but their arithmetic throws.
-        bool UnsupportedVectorResult()
+        // Unsupported primitive closures have storage but no numeric lanes.
+        if (name != "get_IsSupported" && (!VectorElemIsSupported(elem)
+            || ps is [var from] && VecElem(from) is { } inputElement && !VectorElemIsSupported(inputElement)))
         {
-            foreach (var _ in ps) Pop();
-            Emit("dn2cpp_throw_sr0(&dn2cpp_not_supported_exception_type, DN2CPP_SR_TYPE_NOT_SUPPORTED);");
-            PushVec($"{Vec("zero")}()");
+            EmitUnsupportedVectorOp(name, sig);
             return true;
         }
         // Binary (2 vectors -> vector / mask), unary, and bool-reduction helpers.
@@ -367,6 +401,7 @@ internal sealed partial class MethodCompiler
             {
                 string idx = ps.Length == 2 ? Cast(Pop(), "int32_t") : "0";
                 var arr = Pop();
+                Emit($"dn2cpp_vec_create_array_check((Dn2CppArray*)({arr.Expr}), {idx}, {lanes});");
                 PushVec($"{VecW("load")}({ArrayBase(arr, idx)})");
                 return true;
             }
@@ -375,6 +410,9 @@ internal sealed partial class MethodCompiler
             {
                 var span = Pop();
                 string sv = SpanValue(span, spanCt);
+                // ReadOnlySpan<byte> counts bytes even for wider Vector<T> lanes.
+                string sourceElementCpp = CppTypes.StorageOf(ps[0].Class!.Context.TypeArgs[0]);
+                Emit($"if ({sv}.f__length < {n} / (int32_t)sizeof({sourceElementCpp})) dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_ARGUMENT_OUT_OF_RANGE, \"values\");");
                 PushVec($"{VecW("load")}((const void*)({sv}.f__reference))");
                 return true;
             }
@@ -400,6 +438,9 @@ internal sealed partial class MethodCompiler
             throw new NotSupportedException(
                 $"{Method.DeclaringClass.FullName}.{Method.Name}: Vector Create/ctor with {ps.Length} arg(s) is not supported");
         }
+
+        if (TryEmitVectorSequences(vecCpp, widthBytes, elem, name, sig, methodArgs, specification))
+            return true;
 
         switch (name)
         {
@@ -464,24 +505,6 @@ internal sealed partial class MethodCompiler
             { var s = Pop(); PushVec($"{Vec("create_scalar")}({Cast(s, et)})"); return true; }
             case "CreateScalarUnsafe":
             { var s = Pop(); PushVec($"{Vec("create_scalar_unsafe")}({Cast(s, et)})"); return true; }
-            case "CreateSequence":
-            {
-                // start + i*step per lane; the target compiler supplies the lane count.
-                var stepE = Pop();
-                var startE = Pop();
-                string start = NewTemp(et);
-                Emit($"{start} = {Cast(startE, et)};");
-                string step = NewTemp(et);
-                Emit($"{step} = {Cast(stepE, et)};");
-                string r = NewTemp(vecCpp);
-                Emit($"{r} = {Vec("zero")}();");
-                string lane = NewTemp("int32_t");
-                Emit($"for ({lane} = 0; {lane} < {lanes}; ++{lane}) {{");
-                Emit($"    dn2cpp_vec_set<{et}, {n}>({r}, {lane}, ({et})({start} + ({et})({lane}) * {step}));");
-                Emit("}");
-                Push(StackKind.Struct, vecCpp, r);
-                return true;
-            }
 
             // --- element / lane access ---
             // A lane index outside the vector throws once every operand is evaluated.
@@ -532,7 +555,6 @@ internal sealed partial class MethodCompiler
                     || !(SameNumericVector(ps[1]) || ps[1] is { Kind: TypeKind.Primitive, IsCanonPlaceholder: false }
                         && ps[1].Primitive == elem.Primitive))
                     throw new NotSupportedException("Vector division requires a matching vector or scalar divisor");
-                if (!VectorElemIsSupported(elem)) return UnsupportedVectorResult();
                 if (IsVec(ps[1])) return Bin("divide");
                 var divisor = Pop();
                 var dividend = Pop();
@@ -548,11 +570,28 @@ internal sealed partial class MethodCompiler
             case "CopySign": return Bin("copysign");
             case "Ceiling": return Un("ceiling");
             case "Floor": return Un("floor");
-            case "Round": return Un("round");
+            case "Round":
+            {
+                if (sig.Header.IsInstance || sig.RequiredParameterCount != ps.Length || ps.Length is not (1 or 2)
+                    || elem.Primitive is not (PrimitiveTypeCode.Single or PrimitiveTypeCode.Double)
+                    || !SameNumericVector(ps[0]) || !SameNumericVector(sig.ReturnType)
+                    || ps.Length == 2 && (sig.Header.RawValue != 0 || !IsMidpointRounding(ps[1])))
+                    throw new NotSupportedException("Vector Round requires a floating-point vector and optional MidpointRounding");
+                if (ps.Length == 1) return Un("round");
+                var mode = Pop();
+                var vector = Pop();
+                PushVec($"{Vec("round")}({Val(vector, vecCpp)}, {Cast(mode, "int32_t")})");
+                return true;
+            }
             case "Truncate": return Un("truncate");
             case "Negate" or "op_UnaryNegation": return Un("negate");
             case "Abs": return Un("abs");
-            case "Sqrt": return VectorElemIsSupported(elem) ? Un("sqrt") : UnsupportedVectorResult();
+            case "Sqrt": return Un("sqrt");
+            case "op_UnaryPlus":
+                if (sig.Header.IsInstance || ps is not [var operand] || !SameNumericVector(operand) || !SameNumericVector(sig.ReturnType))
+                    throw new NotSupportedException("Vector unary plus requires one matching vector");
+                PushVec(Val(Pop(), vecCpp));
+                return true;
             // Float-only transcendentals / unit conversion (scalar libm per lane).
             case "Asin": return Un("asin");
             case "Cos": return Un("cos");
@@ -625,14 +664,28 @@ internal sealed partial class MethodCompiler
             case "AndNot": return Bin("andnot");
             case "OnesComplement" or "op_OnesComplement": return Un("ones_complement");
             // CoreLib's internal per-lane ShiftLeft(vector, vector) overloads decline.
-            case "ShiftLeft" or "op_LeftShift" when ps is [_, { } count] && !IsVec(count):
-            { var c = Pop(); var a = Pop(); PushVec($"{Vec("shift_left")}({Val(a, vecCpp)}, {Cast(c, "int32_t")})"); return true; }
-            case "ShiftRightLogical" or "op_UnsignedRightShift":
-            { var c = Pop(); var a = Pop(); PushVec($"{Vec("shift_right_logical")}({Val(a, vecCpp)}, {Cast(c, "int32_t")})"); return true; }
-            case "ShiftRightArithmetic":
-            { var c = Pop(); var a = Pop(); PushVec($"{Vec("shift_right_arithmetic")}({Val(a, vecCpp)}, {Cast(c, "int32_t")})"); return true; }
-            case "op_RightShift":
-            { var c = Pop(); var a = Pop(); PushVec($"{Vec(signedElem ? "shift_right_arithmetic" : "shift_right_logical")}({Val(a, vecCpp)}, {Cast(c, "int32_t")})"); return true; }
+            case "ShiftLeft" or "op_LeftShift" or "ShiftRightArithmetic" or "op_RightShift"
+                or "ShiftRightLogical" or "op_UnsignedRightShift"
+                when ps is [_, { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Int32 }]:
+            {
+                // Floating shifts operate on the signed IEEE bit pattern.
+                string bits = elem.Primitive switch
+                {
+                    PrimitiveTypeCode.Single => "int32_t",
+                    PrimitiveTypeCode.Double => "int64_t",
+                    _ => et,
+                };
+                string op = name switch
+                {
+                    "ShiftLeft" or "op_LeftShift" => "shift_left",
+                    "ShiftRightArithmetic" or "op_RightShift" => "shift_right_arithmetic",
+                    _ => "shift_right_logical",
+                };
+                var shift = Pop();
+                var value = Pop();
+                PushVec($"dn2cpp_vec_{op}<{bits}, {n}>({Val(value, vecCpp)}, {Cast(shift, "int32_t")})");
+                return true;
+            }
 
             // --- comparison masks (2 vectors -> mask vector) ---
             case "GreaterThan": return Bin("greater_than");
@@ -657,10 +710,10 @@ internal sealed partial class MethodCompiler
             case "GreaterThanAny": return Red("gt_any");
             case "LessThanAll": return Red("lt_all");
             case "LessThanAny": return Red("lt_any");
-            case "GreaterThanOrEqualAll": return RedNeg("lt_any");
-            case "GreaterThanOrEqualAny": return RedNeg("lt_all");
-            case "LessThanOrEqualAll": return RedNeg("gt_any");
-            case "LessThanOrEqualAny": return RedNeg("gt_all");
+            case "GreaterThanOrEqualAll": return Red("ge_all");
+            case "GreaterThanOrEqualAny": return Red("ge_any");
+            case "LessThanOrEqualAll": return Red("le_all");
+            case "LessThanOrEqualAny": return Red("le_any");
             case "ConditionalSelect":
             { var b = Pop(); var a = Pop(); var m = Pop(); PushVec($"{Vec("conditional_select")}({Val(m, vecCpp)}, {Val(a, vecCpp)}, {Val(b, vecCpp)})"); return true; }
             case "ExtractMostSignificantBits":
@@ -789,26 +842,39 @@ internal sealed partial class MethodCompiler
 
             // --- element-type conversions ---
             case "ConvertToInt32" or "ConvertToUInt32" or "ConvertToInt64" or "ConvertToUInt64"
+                or "ConvertToInt32Native" or "ConvertToUInt32Native" or "ConvertToInt64Native" or "ConvertToUInt64Native"
                 or "ConvertToSingle" or "ConvertToDouble":
             {
-                var v = Pop();
-                string srcCpp = ps.Length >= 1 && VecCppName(ps[0]) is { } pc0 ? pc0 : vecCpp;
-                TypeDesc srcElem = (ps.Length >= 1 ? VecElem(ps[0]) : null) ?? elem;
-                TypeDesc dstElem = VecElem(sig.ReturnType)
-                    ?? throw new NotSupportedException(
-                        $"{Method.DeclaringClass.FullName}.{Method.Name}: vector {name} result is not a vector");
-                Push(StackKind.Struct, VecCppName(sig.ReturnType)!,
-                    $"dn2cpp_vec_convert<{CppTypes.StorageOf(srcElem)}, {CppTypes.StorageOf(dstElem)}, {n}>({Val(v, srcCpp)})");
+                if (sig.Header.RawValue != 0 || ps.Length != 1 || !SameNumericVector(sig.ReturnType)
+                    || VecCppName(ps[0]) != vecCpp || VecElem(ps[0]) is not { IsCanonPlaceholder: false } src
+                    || (name, src.Primitive, elem.Primitive) is not (
+                        ("ConvertToInt32" or "ConvertToInt32Native", PrimitiveTypeCode.Single, PrimitiveTypeCode.Int32)
+                        or ("ConvertToUInt32" or "ConvertToUInt32Native", PrimitiveTypeCode.Single, PrimitiveTypeCode.UInt32)
+                        or ("ConvertToInt64" or "ConvertToInt64Native", PrimitiveTypeCode.Double, PrimitiveTypeCode.Int64)
+                        or ("ConvertToUInt64" or "ConvertToUInt64Native", PrimitiveTypeCode.Double, PrimitiveTypeCode.UInt64)
+                        or ("ConvertToSingle", PrimitiveTypeCode.Int32 or PrimitiveTypeCode.UInt32, PrimitiveTypeCode.Single)
+                        or ("ConvertToDouble", PrimitiveTypeCode.Int64 or PrimitiveTypeCode.UInt64, PrimitiveTypeCode.Double)))
+                    throw new NotSupportedException($"Vector {name} requires matching floating-point and integer lanes");
+                string native = name.EndsWith("Native", StringComparison.Ordinal) ? ", true" : "";
+                PushVec($"dn2cpp_vec_convert<{CppTypes.StorageOf(src)}, {et}, {n}{native}>({Val(Pop(), vecCpp)})");
                 return true;
             }
-            case "Narrow":
+            case "Narrow" or "NarrowWithSaturation":
             {
+                if (sig.Header.IsInstance || sig.RequiredParameterCount != 2 || ps.Length != 2
+                    || !SameNumericVector(sig.ReturnType) || VecCppName(ps[0]) != vecCpp || ps[0].Class != ps[1].Class
+                    || VecElem(ps[0]) is not { IsCanonPlaceholder: false } src
+                    || (src.Primitive, elem.Primitive) is not (
+                        (PrimitiveTypeCode.Int16, PrimitiveTypeCode.SByte) or (PrimitiveTypeCode.UInt16, PrimitiveTypeCode.Byte)
+                        or (PrimitiveTypeCode.Int32, PrimitiveTypeCode.Int16) or (PrimitiveTypeCode.UInt32, PrimitiveTypeCode.UInt16)
+                        or (PrimitiveTypeCode.Int64, PrimitiveTypeCode.Int32) or (PrimitiveTypeCode.UInt64, PrimitiveTypeCode.UInt32)
+                        or (PrimitiveTypeCode.Double, PrimitiveTypeCode.Single)))
+                    throw new NotSupportedException($"Vector {name} requires two matching vectors of double-width lanes");
                 var upper = Pop();
                 var lower = Pop();
-                string srcCpp = VecCppName(ps[0])!;
-                Push(StackKind.Struct, VecCppName(sig.ReturnType)!,
-                    $"dn2cpp_vec_narrow<{CppTypes.StorageOf(VecElem(ps[0])!)}, {CppTypes.StorageOf(VecElem(sig.ReturnType)!)}, {n}>"
-                    + $"({Val(lower, srcCpp)}, {Val(upper, srcCpp)})");
+                string saturate = name == "NarrowWithSaturation" ? ", true" : "";
+                PushVec($"dn2cpp_vec_narrow<{CppTypes.StorageOf(src)}, {et}, {n}{saturate}>"
+                    + $"({Val(lower, vecCpp)}, {Val(upper, vecCpp)})");
                 return true;
             }
             case "WidenLower" or "WidenUpper":

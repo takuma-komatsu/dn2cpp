@@ -4,6 +4,19 @@ namespace Dn2Cpp;
 
 internal sealed partial class Compilation
 {
+    internal MethodInfo? TryResolveVectorAlignedSpec(Module module, MethodSpecificationHandle handle, GenericContext context)
+    {
+        var spec = module.Reader.GetMethodSpecification(handle);
+        if (!CoreIntrinsics.IsVectorAlignedName(MethodSpecMethodName(module, spec))
+            || MethodSpecParentTypeName(module, spec) is not { } owner || !CoreIntrinsics.IsVectorEstimateOwnerName(owner)
+            || spec.DecodeSignature(SigProvider, context) is not [var element] || !CoreIntrinsics.IsVectorNumericElement(element))
+            return null;
+        var method = ResolveMethodSpec(module, handle, context);
+        if (!CoreIntrinsics.IsVectorAlignedMemory(method))
+            throw new NotSupportedException("Aligned vector access requires the matching CoreLib vector and element pointer");
+        return method;
+    }
+
     internal MethodInfo? TryResolveVectorAlignmentReference(Module module, MemberReferenceHandle handle, GenericContext context)
     {
         var reader = module.Reader;

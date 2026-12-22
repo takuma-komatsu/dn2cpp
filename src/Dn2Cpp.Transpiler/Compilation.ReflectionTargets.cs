@@ -1485,7 +1485,7 @@ internal sealed partial class Compilation
         CoreIntrinsics.ValidateScalarNumericLeaf(target);
         CoreIntrinsics.ValidateDelegateCallableBody(target);
         CoreIntrinsics.ValidateVectorAlignment(target);
-        CoreIntrinsics.ValidateConcreteVectorReduction(target);
+        CoreIntrinsics.ValidateConcreteVectorWrapper(target);
         _reflectionSelectionCount++;
         if ((target.Attributes & MethodAttributes.RTSpecialName) != 0)
             _reflectionConstructedOwners.Add(cls);
