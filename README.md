@@ -614,8 +614,9 @@ library's documented AOT path (e.g. `AllowDynamicGenericConverters = false` for 
   [Code stripping & preservation](#code-stripping--preservation)), C++ splits into
   parallel-compiled translation units, and reference-free arrays allocate unscanned by the
   GC.
-- **Highway SIMD (`DN2CPP_USE_HIGHWAY`).** Backs portable SIMD vectors;
-  `-DDN2CPP_USE_HIGHWAY=OFF` returns to identical scalar emulation.
+- **Highway SIMD (`DN2CPP_USE_HIGHWAY`).** Backs portable SIMD vectors.
+  Set `-DDN2CPP_USE_HIGHWAY=OFF` to select the
+  [scalar backend](docs/ARCHITECTURE.md#portable-vector-lowering).
 - **Native inlining.** For eligible methods of at most 128 IL bytes, `MethodImplOptions.AggressiveInlining`
   promotes the body into the shared header with force-inline when available;
   `[Dn2Cpp.Runtime.ForceInlining]` bypasses the cap (ignored by CoreCLR; conflicts with

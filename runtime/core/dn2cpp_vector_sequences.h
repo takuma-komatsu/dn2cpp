@@ -15,6 +15,15 @@ static inline Dn2CppVec<N> dn2cpp_vec_create_sequence(T start, T step) {
 
 template <class T, int N>
 static inline Dn2CppVec<N> dn2cpp_vec_create_harmonic_sequence(T start, T step) {
+    if constexpr (!DN2CPP_SIMD_HW_ACCEL && std::is_floating_point_v<T> && N > sizeof(Dn2CppVector128)) {
+        // CoreLib rounds each upper-half start before applying local lane indices.
+        constexpr int halfBytes = N / 2;
+        volatile T offset = static_cast<T>(halfBytes / sizeof(T)) * step;
+        const T upperStart = start + offset;
+        const auto lower = dn2cpp_vec_create_harmonic_sequence<T, halfBytes>(start, step);
+        const auto upper = dn2cpp_vec_create_harmonic_sequence<T, halfBytes>(upperStart, step);
+        return dn2cpp_vec_with_upper<T, N>(dn2cpp_vec_widen_bytes(lower), upper);
+    }
     return dn2cpp_vec_divide<T, N>(dn2cpp_vec_create_broadcast<T, N>(1),
                                    dn2cpp_vec_create_sequence<T, N>(start, step));
 }

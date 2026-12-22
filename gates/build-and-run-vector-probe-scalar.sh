@@ -13,6 +13,7 @@
 # vector-probe gate.
 # FloatingPoint also compares NaN classification and exact float/double bits
 # for Min/Max/Clamp, division, and fused multiply-add across vector widths.
+# The software CLR checks CopySign overflow and split harmonic rounding.
 #
 # The SCALAR axis uses separate runtime/app build dirs and a -scalar output dir
 # (gates/_common.sh), so this runs alongside the default gate without clobbering it.
@@ -31,6 +32,7 @@ export DN2CPP_GATE_EXTRA_INPUTS="gates/_vector-floating-point.sh gates/_vector-c
 
 source "$(dirname "$0")/_vector-regression-checks.sh"
 
+vector_acceleration_setup scalar
 corelib_diff_gate VectorProbe --no-ildiet
 vector_section_witnesses "$_CG_OUT/native.stdout"
 vector_concrete_elements_gate "$_CG_OUT" "$_CG_APP"

@@ -16,6 +16,7 @@
 # focused cover.
 # FloatingPoint covers IEEE NaN/zero ordering, division and fused rounding in
 # every lane; the native fixture selects both available FMA implementations.
+# CopySign minima and harmonic cancellation follow each width's acceleration policy.
 # MultiplyAddEstimate, Lerp, Log, magnitude selection, Vector.As and Vector2/3
 # reductions run as further sections, and the native run must take the nonfused
 # estimate profile. Malformed CoreLib references at the vector admission
@@ -33,6 +34,7 @@ export DN2CPP_GATE_EXTRA_INPUTS="gates/_vector-floating-point.sh gates/_vector-c
 
 source "$(dirname "$0")/_vector-regression-checks.sh"
 
+vector_acceleration_setup highway
 vector_alignment_setup
 DN2CPP_STRICT_COMPLETION=1 corelib_diff_gate VectorProbe
 unset -f gate_prepare_app

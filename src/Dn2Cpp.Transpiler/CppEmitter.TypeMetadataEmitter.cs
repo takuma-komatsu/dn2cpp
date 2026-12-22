@@ -1717,9 +1717,7 @@ internal sealed partial class CppEmitter
                     : c.IntrinsicCppName is "Dn2CppVector64" or "Dn2CppVector128"
                         or "Dn2CppVector256" or "Dn2CppVector512" or "Dn2CppVectorT"
                         && c.Context.TypeArgs.Length == 1
-                        ? $"&dn2cpp_vec_box_tostring<{CppTypes.StorageOf(c.Context.TypeArgs[0])}, "
-                            + $"{MethodCompiler.VecWidthBytes(c.IntrinsicCppName)}, "
-                            + $"{(c.IntrinsicCppName == "Dn2CppVectorT" ? 1 : 0)}>"
+                        ? MethodCompiler.VecBoxToStringFn(c.IntrinsicCppName, c.Context.TypeArgs[0])
                         : "nullptr";
                 string getHash = "nullptr";
                 string equals = "nullptr";

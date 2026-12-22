@@ -1,5 +1,40 @@
 #!/usr/bin/env bash
-# CoreLib value-method and concrete element contracts beyond arithmetic parity.
+# CoreLib acceleration, value-method and concrete element contracts beyond arithmetic parity.
+vector_acceleration_setup() {
+    vector_acceleration_target=$1
+    vector_acceleration_checker=gates/fixtures/vector-floating-point/check-acceleration.py
+    DN2CPP_GATE_EXTRA_INPUTS="${DN2CPP_GATE_EXTRA_INPUTS:-} $vector_acceleration_checker"
+    DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|acceleration:$1,unmasked|clr:default,DOTNET_EnableAVX=0,DOTNET_EnableHWIntrinsic=0"
+}
+
+# The aggregate fixes the CLR Numerics width at 128 bits. This section also
+# runs at the host's preferred width and with hardware intrinsics disabled.
+vector_acceleration_gate() {
+    local out="$1" policy=exact profile
+    shift
+    [[ "$vector_acceleration_target" != wasm-* ]] || policy=crlf
+    # Check the image's PackedSimd capability without caller masks or feature diagnostics.
+    gate_capture_ok "$out/acceleration-native" run_bounded env -u DN2CPP_CPU_FEATURES -u DN2CPP_CPU_FEATURES_DIAG \
+        "$@" acceleration
+    gate_output byte-witness "$out/acceleration-native.stdout" 'vector copy sign minimum OK' \
+        'vector copy sign mixed=7,-2147483648' \
+        'vector sequence cancellation=00000000,0000000000000000,00000000,0000000000000000' --count 1 --policy crlf
+    gate_python "$vector_acceleration_checker" "$vector_acceleration_target" "$out/acceleration-native.stderr"
+    local clean=(env -u DOTNET_EnableHWIntrinsic -u COMPlus_EnableHWIntrinsic -u DOTNET_EnableAVX -u COMPlus_EnableAVX)
+    local flags=()
+    for profile in default 128 software; do
+        flags=()
+        case "$profile" in
+            128) flags=(DOTNET_EnableAVX=0) ;;
+            software) flags=(DOTNET_EnableHWIntrinsic=0) ;;
+        esac
+        gate_capture_ok "$out/acceleration-$profile" run_bounded "${clean[@]}" ${flags[@]+"${flags[@]}"} \
+            dotnet "$_CG_APP" acceleration
+        gate_output compare "$out/acceleration-native.stdout" "$out/acceleration-$profile.stdout" --policy "$policy"
+        gate_python "$vector_acceleration_checker" "$profile" "$out/acceleration-$profile.stderr"
+    done
+}
+
 vector_value_witnesses() {
     gate_output witness "$1" '-- vector value semantics --' 'vector value end' \
         'vector value collection integration passed' \

@@ -7,6 +7,8 @@ DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|vector-integer-selection-p
 
 gate_extra_asserts() {
     local out="$1"
+    gate_output status "$(cat "$out/native.status")" 0
+    vector_acceleration_gate "$out" "./$out/VectorProbe$EXE_EXT"
     vector_storage_asserts "$out"
     DOTNET_EnableAVX="${DN2CPP_ORACLE_DOTNET_ENABLE_AVX:-0}" \
         gate_capture_ok "$out/value-before" run_bounded dotnet "$_CG_APP" before-value-semantics

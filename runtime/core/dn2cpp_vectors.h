@@ -164,6 +164,12 @@ static inline Dn2CppString* dn2cpp_vec_tostring(
     return dn2cpp_isb_to_string(&h);
 }
 
+// The boxed ToString slot supplies a receiver. Interpolation needs no box.
+[[noreturn]] static inline Dn2CppString* dn2cpp_vec_tostring_unsupported(Dn2CppObject* = nullptr)
+{
+    dn2cpp_throw_sr0(&dn2cpp_not_supported_exception_type, DN2CPP_SR_TYPE_NOT_SUPPORTED);
+}
+
 template <class T, int N, int NumericsVector>
 static inline Dn2CppString* dn2cpp_vec_box_tostring(Dn2CppObject* boxed)
 {
@@ -777,10 +783,7 @@ static inline Dn2CppVec<N> dn2cpp_vec_subtract_saturate(const Dn2CppVec<N>& a, c
 template <class T, int N>
 static inline Dn2CppVec<N> dn2cpp_vec_copysign(const Dn2CppVec<N>& a, const Dn2CppVec<N>& b) {
 #if defined(DN2CPP_USE_HIGHWAY)
-    // CoreLib's Vector64 signed integer body calls Scalar<T>.CopySign
-    // even when the wider families use accelerated sign selection.
-    if constexpr (N != 8 || !std::is_integral_v<T> || !std::is_signed_v<T>)
-        return dn2cpp_hwy::vec_copysign<T, N>(a, b);
+    return dn2cpp_hwy::vec_copysign<T, N>(a, b);
 #endif
     Dn2CppVec<N> r;
     const int lanes = N / (int)sizeof(T);

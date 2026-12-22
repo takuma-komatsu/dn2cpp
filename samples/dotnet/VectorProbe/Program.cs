@@ -1,12 +1,13 @@
 using System;
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 
 namespace VectorProbe;
 
 // Portable vector results diffed against real .NET. Hardware-dependent
-// capabilities and rounding-order-dependent floating reductions are not printed.
+// observations go to stderr for separate checks.
 internal static partial class Program
 {
     private static void Main(string[] args)
@@ -46,6 +47,11 @@ internal static partial class Program
             FloatingPoint();
             NumericsArithmetic();
             PortableVectors();
+            return;
+        }
+        if (args.Length != 0 && args[0] == "acceleration")
+        {
+            VectorAcceleration();
             return;
         }
         if (args.Length != 0 && args[0] == "fma-support")
@@ -310,6 +316,38 @@ internal static partial class Program
         Console.WriteLine("vector alignment guards OK");
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static string BoxedVectorText(object value) => value.ToString();
+
+    private static string UnsignedMaxText(int lanes)
+    {
+        string lane = IntPtr.Size == 4 ? "4294967295" : "18446744073709551615";
+        string text = "<" + lane;
+        for (int i = 1; i < lanes; i++) text += ", " + lane;
+        return text + ">";
+    }
+
+    private static void VectorFormatting(Vector<nuint> max)
+    {
+        var fixedMax = Vector64.Create(nuint.MaxValue);
+        string fixedText = UnsignedMaxText(8 / IntPtr.Size);
+        string numericsText = UnsignedMaxText(Vector<nuint>.Count);
+        string failures = "";
+        if (BoxedVectorText(fixedMax) != fixedText) failures += " boxed Vector64<nuint>";
+        if (BoxedVectorText(max) != numericsText) failures += " boxed Vector<nuint>";
+        if ($"{fixedMax}" != fixedText) failures += " interpolated Vector64<nuint>";
+        if ($"{max}" != numericsText) failures += " interpolated Vector<nuint>";
+        try { _ = BoxedVectorText(default(Vector128<bool>)); failures += " boxed Vector128<bool>"; }
+        catch (NotSupportedException) { }
+        try { _ = BoxedVectorText(default(Vector<char>)); failures += " boxed Vector<char>"; }
+        catch (NotSupportedException) { }
+        try { _ = $"{default(Vector128<bool>)}"; failures += " interpolated Vector128<bool>"; }
+        catch (NotSupportedException) { }
+        try { _ = $"{default(Vector<char>)}"; failures += " interpolated Vector<char>"; }
+        catch (NotSupportedException) { }
+        if (failures.Length != 0) throw new InvalidOperationException("Vector formatting failed for" + failures);
+    }
+
     private static void VectorLaneChecks()
     {
         Vector<float> nan = new Vector<float>(float.NaN);
@@ -322,6 +360,7 @@ internal static partial class Program
         if (!Vector.GreaterThanAll(max, Vector<nuint>.One) || Vector.Abs(max)[0] != nuint.MaxValue
             || Vector.MaxNumber(max, Vector<nuint>.One)[0] != nuint.MaxValue)
             throw new InvalidOperationException("Unsigned native lane sign");
+        VectorFormatting(max);
 
         var bits = new Vector3(-1f, 1f, -0f);
         if (BitConverter.SingleToInt32Bits((bits >> 1).X) != unchecked((int)0xDFC00000)
