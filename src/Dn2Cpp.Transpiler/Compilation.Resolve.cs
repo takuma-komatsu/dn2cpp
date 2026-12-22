@@ -937,6 +937,18 @@ internal sealed partial class Compilation
         }
 
         var resolved = InstantiateMethodOnClass(declClass, defModule, templateHandle, methodArgs);
+        if (declClass.FullName == "System.Numerics.Vector" && resolved.Name == "SquareRoot"
+            && ms.Method.Kind == HandleKind.MemberReference)
+        {
+            // The generic template lookup alone does not verify the referenced return type.
+            var reference = reader.GetMemberReference((MemberReferenceHandle)ms.Method);
+            if (reference.Parent.Kind is not (HandleKind.TypeDefinition or HandleKind.TypeReference)
+                || !CoreIntrinsics.ReadHomogeneousVectorSignature(reader.GetBlobReader(reference.Signature), 1, out int token)
+                || TypeDefinitionOf(module, (token & 3) == 0
+                    ? SRME.TypeDefinitionHandle(token >> 2) : SRME.TypeReferenceHandle(token >> 2)) is not { } identity
+                || identity.Module != resolved.Module || identity.Handle != resolved.Signature.ReturnType.Class?.Handle)
+                throw new NotSupportedException("Vector.SquareRoot requires its exact generic CoreLib reference");
+        }
         if (CoreIntrinsics.IsKnownConstantName(declClass.FullName, resolved.Name))
             ValidateKnownConstantSpec(module, ms, resolved, callerCtx);
         if (declClass.FullName == "System.Globalization.DateTimeFormatInfo"

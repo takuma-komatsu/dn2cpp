@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# IEEE vector results, lane coverage, and the native/software FMA contract.
+# IEEE vector results, Numerics dot, square root and scalar division, and the native/software FMA contract.
 vector_floating_witnesses() {
     local output="$1" shape precision operation
     gate_output byte-witness "$output" '-- vector floating point --' \
@@ -10,7 +10,16 @@ vector_floating_witnesses() {
         'floating witness max-zero=0000000000000000' \
         'floating witness fma-f32=B2800000' \
         'floating witness fma-f64=BC30000000000000' \
-        'vector floating point end' --count 1 --policy crlf
+        'vector floating point end' \
+        'numerics dot2=2' 'numerics scalar3,4=80000000,3' \
+        'numerics sqrt f32=3FB504F3,80000000,NaN,7F800000' \
+        'numerics sqrt f64=3FF6A09E667F3BCD' \
+        'numerics sqrt i32=0,32767' 'numerics sqrt u64=4294967296' \
+        'numerics divide v3=3FD55555,C0000000,80000000' \
+        'numerics divide i32 by 3=-2' 'numerics divide i32 by 0=DivideByZeroException' \
+        'numerics divide i32 by -1=OverflowException' \
+        'numerics nuint sqrt,divide=True,True' \
+        'vector64 sqrt char=NotSupportedException' --count 1 --policy crlf
     for shape in v64 v128 v256 v512 vn; do
         for precision in f32 f64; do
             for operation in Min Max Clamp Fma Divide operator/ MinNative MaxNative ClampNative; do

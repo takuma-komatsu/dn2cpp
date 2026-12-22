@@ -1853,13 +1853,23 @@ and half-call arguments remain distinct, and cached models cannot replace their
 declaration or inner-body authority. These proof dependencies do not admit
 unsupported Max, Min or comparison arithmetic.
 
-The concrete `Vector.GetElement` / `WithElement` overloads over Vector2, Vector3
-and Vector4 use exact CoreLib declarations and named Single fields. Bounds are
-checked before selecting a field; byte copies preserve component bits and the
-source value is never mutated. Direct calls and retained callable targets share
-this finite adapter; generic vector operations and reflection discovery are not
-expanded. Exception behavior follows the managed software body: an invalid index
-throws ArgumentOutOfRangeException with parameter `index` and no actual value.
+Portable-vector division broadcasts a scalar divisor and uses the same lane
+operation as vector division. Integer lanes apply the scalar division checks
+in lane order. Narrow signed operands divide as Int32 before truncation.
+
+Numerics `Vector.SquareRoot<T>` and fixed-width `Sqrt<T>` share a lane helper.
+Floating-point lanes use Highway when enabled and typed scalar square roots
+otherwise. Integer lanes follow CoreLib's `Scalar<T>.Sqrt` rounding through
+`MathF` for byte and short widths and `Math` for wider lanes. Negative integer
+inputs yield zero without a native NaN-to-integer cast.
+
+The concrete `Vector.GetElement`, `WithElement` and `ToScalar` overloads over
+Vector2, Vector3 and Vector4 use exact CoreLib declarations and named Single
+fields. `ToScalar` reads X directly. Indexed access checks bounds before field
+selection and copies component bits without mutating the source. Direct calls
+and retained callable targets share this adapter. As in the managed software
+body, an invalid index throws ArgumentOutOfRangeException with parameter
+`index` and no actual value.
 The CLR JIT's hardware Vector4 intrinsic instead omits the parameter name. This
 bounded divergence is independent of the native Highway setting; strict software
 CLR comparisons disable hardware intrinsics, while separate hardware-oracle

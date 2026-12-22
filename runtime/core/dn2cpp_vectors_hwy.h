@@ -177,11 +177,7 @@ static inline Dn2CppVec<N> vec_abs(const Dn2CppVec<N>& a) {
 }
 template <class T, int N>
 static inline Dn2CppVec<N> vec_sqrt(const Dn2CppVec<N>& a) {
-    return map1<T, N>(a, [](auto d, auto x) {
-        (void)d;
-        if constexpr (std::is_floating_point<T>::value) return hn::Sqrt(x);
-        else return x;
-    });
+    return map1<T, N>(a, [](auto, auto x) { return hn::Sqrt(x); });
 }
 template <class T, int N, bool Native>
 static inline Dn2CppVec<N> vec_clamp(const Dn2CppVec<N>& v, const Dn2CppVec<N>& lo, const Dn2CppVec<N>& hi) {
@@ -534,20 +530,10 @@ static inline Dn2CppVec<N> vec_widen_upper(const Dn2CppVec<N>& v) {
     }
 }
 
-// --- division (float: IEEE Div; integer: scalar lane loop, Highway has no int divide) ---
+// Integer lanes use the managed division checks in dn2cpp_vec_divide.
 template <class T, int N>
 static inline Dn2CppVec<N> vec_divide(const Dn2CppVec<N>& a, const Dn2CppVec<N>& b) {
-    if constexpr (std::is_floating_point<T>::value) {
-        return map2<T, N>(a, b, [](auto d, auto x, auto y) { (void)d; return hn::Div(x, y); });
-    } else {
-        Dn2CppVec<N> r;
-        const int lanes = N / (int)sizeof(T);
-        const T* ra = reinterpret_cast<const T*>(a.b);
-        const T* rb = reinterpret_cast<const T*>(b.b);
-        T* rr = reinterpret_cast<T*>(r.b);
-        for (int i = 0; i < lanes; ++i) rr[i] = (T)(ra[i] / rb[i]);
-        return r;
-    }
+    return map2<T, N>(a, b, [](auto, auto x, auto y) { return hn::Div(x, y); });
 }
 
 // --- saturating add/sub. float = plain add/sub (no clamp); 8/16-bit int = native

@@ -134,6 +134,26 @@ internal sealed partial class MethodCompiler
                 throw new NotSupportedException("Vector MultiplyAddEstimate requires its exact generic managed guard route");
             var vsig = MethodSpecSig(msh, methodArgs);
             bool unsupported = NamesUnsupportedVector(vsig);
+            if (name == "SquareRoot")
+            {
+                var sqrt = msh.IsNil ? Method : Comp.ResolveMethodSpec(Module, msh, Method.Context);
+                if (declType != "System.Numerics.Vector" || !CoreIntrinsics.IsVectorEstimateOwner(sqrt.DeclaringClass)
+                    || sqrt.Module != sqrt.DeclaringClass.Module || sqrt.Handle.IsNil || !sqrt.IsStatic
+                    || methodArgs is not [{ IsCanonPlaceholder: false, Kind: TypeKind.Primitive or TypeKind.Class } element]
+                    || vsig.ReturnType is not { Kind: TypeKind.Class, IsCanonPlaceholder: false, Class: { } vector }
+                    || !CoreIntrinsics.IsVectorExplicitOwner(vector) || vector.Module != sqrt.Module
+                    || vsig.ParameterTypes is not [{ Kind: TypeKind.Class, IsCanonPlaceholder: false, Class: { } operand }]
+                    || operand != vector || vector.Context.TypeArgs is not [{ IsCanonPlaceholder: false } lane]
+                    || lane.Kind != element.Kind || lane.Primitive != element.Primitive || lane.Class != element.Class
+                    || !CoreIntrinsics.ReadHomogeneousVectorSignature(sqrt.Module.Reader.GetBlobReader(
+                        sqrt.Module.Reader.GetMethodDefinition(sqrt.Handle).Signature), 1, out int token)
+                    || token != SRME.GetRowNumber(vector.Handle) << 2)
+                    throw new NotSupportedException("Vector.SquareRoot requires its exact generic CoreLib declaration");
+                unsupported = !CoreIntrinsics.IsVectorNumericElement(element);
+                if (!unsupported && vector.IntrinsicCppName != "Dn2CppVectorT")
+                    throw new NotSupportedException("Vector.SquareRoot requires numeric Vector<T> storage");
+                name = "Sqrt";
+            }
             if (!unsupported && TryVectorPrimary(vsig, out var vcpp, out var vw, out var velem))
             {
                 if (TryEmitVectorOp(vcpp, vw, velem, name, vsig, methodArgs))
