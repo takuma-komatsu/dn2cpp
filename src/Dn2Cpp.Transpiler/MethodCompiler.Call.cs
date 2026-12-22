@@ -606,7 +606,7 @@ internal sealed partial class MethodCompiler
                 CoreIntrinsics.ValidateDecimalBinaryBody(callee);
                 CoreIntrinsics.ValidatePrimitiveWideConversionBody(callee);
                 CoreIntrinsics.ValidateVectorAlignment(callee);
-                CoreIntrinsics.ValidateConcreteVectorReduction(callee);
+                CoreIntrinsics.ValidateConcreteVectorWrapper(callee);
                 CoreIntrinsics.ValidateVectorAsCallable(callee);
                 if (CoreIntrinsics.IsVectorValueCandidate(callee.DeclaringClass, callee.Name))
                 {
@@ -647,7 +647,7 @@ internal sealed partial class MethodCompiler
                     || CoreIntrinsics.IsDecimalBinaryBody(callee)
                     || CoreIntrinsics.IsPrimitiveWideConversionBody(callee)
                     || CoreIntrinsics.IsVectorAlignmentManagedBody(callee)
-                    || CoreIntrinsics.IsConcreteVectorReduction(callee)
+                    || CoreIntrinsics.IsConcreteVectorWrapper(callee)
                     || CoreIntrinsics.IsResourceManagerDefaultType(callee)
                     || CoreIntrinsics.IsPrimitiveElementHelper(callee)
                     || CoreIntrinsics.IsStringNullTerminatedLength(callee)
@@ -877,7 +877,7 @@ internal sealed partial class MethodCompiler
                 _c.RejectVectorAlignmentMethodSpecification(_module, (MethodSpecificationHandle)handle, _method.Context);
                 _c.RejectVectorLerpMethodSpecification(_module, (MethodSpecificationHandle)handle, _method.Context);
                 _c.RejectVectorLogMethodSpecification(_module, (MethodSpecificationHandle)handle, _method.Context);
-                _c.RejectConcreteVectorReductionMethodSpecification(_module, (MethodSpecificationHandle)handle, _method.Context);
+                _c.RejectConcreteVectorWrapperMethodSpecification(_module, (MethodSpecificationHandle)handle, _method.Context);
                 if (_c.TryResolveGuardedVectorAsSpec(_module, (MethodSpecificationHandle)handle, _method.Context) is { } vectorAs)
                 {
                     EmitManagedCall(vectorAs, isCallvirt);
@@ -901,6 +901,11 @@ internal sealed partial class MethodCompiler
                 if (_c.TryResolveRangeThrowManagedSpec(_module, (MethodSpecificationHandle)handle, _method.Context) is { } rangeThrow)
                 {
                     EmitManagedCall(rangeThrow, isCallvirt);
+                    return;
+                }
+                if (_c.TryResolveVectorAlignedSpec(_module, (MethodSpecificationHandle)handle, _method.Context) is { } aligned)
+                {
+                    EmitManagedCall(aligned, isCallvirt);
                     return;
                 }
                 if (_c.TryResolveVectorManagedThrowSpec(_module, (MethodSpecificationHandle)handle, _method.Context) is { } vectorGuard)
@@ -1107,9 +1112,9 @@ internal sealed partial class MethodCompiler
                     EmitManagedCall(alignment, isCallvirt);
                     return;
                 }
-                if (_c.TryResolveConcreteVectorReductionReference(_module, (MemberReferenceHandle)handle, _method.Context) is { } concreteReduction)
+                if (_c.TryResolveConcreteVectorWrapperReference(_module, (MemberReferenceHandle)handle, _method.Context) is { } concreteWrapper)
                 {
-                    EmitManagedCall(concreteReduction, isCallvirt);
+                    EmitManagedCall(concreteWrapper, isCallvirt);
                     return;
                 }
                 _c.RejectBareVectorAsReference(_module, (MemberReferenceHandle)handle, _method.Context);
@@ -1909,7 +1914,7 @@ internal sealed partial class MethodCompiler
         CoreIntrinsics.ValidateDecimalBinaryBody(callee);
         CoreIntrinsics.ValidatePrimitiveWideConversionBody(callee);
         CoreIntrinsics.ValidateVectorAlignment(callee);
-        CoreIntrinsics.ValidateConcreteVectorReduction(callee);
+        CoreIntrinsics.ValidateConcreteVectorWrapper(callee);
 
         CoreIntrinsics.ValidateVectorAsCallable(callee);
         if (TryEmitVectorFamilyCall(callee))

@@ -6,6 +6,7 @@ internal static partial class CoreIntrinsics
 {
     internal static bool IsFixedVectorManagedThrowHelper(MethodInfo method) =>
         method.Name is "ThrowForUnsupportedIntrinsicsVector64BaseType" or "ThrowForUnsupportedIntrinsicsVector128BaseType"
+            or "ThrowForUnsupportedIntrinsicsVector256BaseType" or "ThrowForUnsupportedIntrinsicsVector512BaseType"
         && IsVectorManagedThrowDeclaration(method);
 
     // Unsupported value elements retain CoreLib's managed storage and guards.

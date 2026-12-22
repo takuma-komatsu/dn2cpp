@@ -1787,6 +1787,38 @@ not the transpiler host width; emitted source stays target-independent.
 Copy destinations are measured in their own elements, so a byte span must hold
 the complete vector byte width even when the source has wider lanes.
 
+Floating-point to integer conversions truncate toward zero, clamp overflow
+and map NaN to zero. On x64 the signed `Native` forms return the destination
+minimum for NaN and overflow on both backends. The other `Native` paths use
+the saturating conversion. `NarrowWithSaturation` clamps integer lanes and
+preserves IEEE floating-point narrowing, including overflow to infinity.
+`Round` preserves the sign of a zero result and validates `MidpointRounding`
+before processing any lanes.
+
+Shift counts are masked to the lane width, including negative counts.
+Floating-point shifts operate on the IEEE bits, with arithmetic right shift
+extending the sign bit. For a signed minimum and a nonnegative sign operand,
+`Vector.CopySign` follows `Vector.IsHardwareAccelerated`. Highway retains the
+minimum and the scalar path throws `OverflowException`. The signed integer
+`Vector64.CopySign` body uses scalar overflow checks on both backends.
+
+Floating-point arithmetic sequences round the product before adding the start
+value, even at index zero. Harmonic sequences take the reciprocal of each
+term. Floating-point geometric sequences compute each power independently
+before scaling by the initial value. `Zip` interleaves corresponding lanes
+across the full vector width and `Unzip` gathers even and odd lanes from
+the left input followed by the right. For single-lane vectors both zip
+results and the even unzip result take the left input. The odd result is
+zero. Concatenation always selects halves of the byte storage.
+
+The `Vector4` length, distance and normalization operations retain CoreLib's
+managed `Vector128<float>` helpers. Sign-bit extraction and stores use the
+named components of `Vector2`, `Vector3` and `Vector4`. CoreLib's pointer
+and by-ref stores copy exactly the component bytes, with `StoreUnsafe`
+offsets measured in elements. Aligned loads and
+stores, including non-temporal variants, retain CoreLib's alignment checks
+and throw `AccessViolationException` before accessing a misaligned address.
+
 The public floating-point portable-vector `MultiplyAddEstimate` overloads use
 an explicit nonfused software profile: each lane's product rounds in its declared
 precision before addition, independently of the Highway backend. This is one

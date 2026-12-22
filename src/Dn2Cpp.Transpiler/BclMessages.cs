@@ -220,6 +220,7 @@ internal static class BclMessages
         "Arg_InvalidBase",
         "Arg_CannotHaveNegativeValue",
         "Overflow_NegativeUnsigned",
+        "Overflow_NegateTwosCompNum",
         "Overflow_Decimal",
         "Overflow_Currency",
         "Overflow_SByte",

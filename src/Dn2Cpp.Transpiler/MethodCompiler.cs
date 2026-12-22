@@ -774,7 +774,7 @@ internal sealed partial class MethodCompiler : IEvalStack
         CoreIntrinsics.ValidateDecimalBinaryBody(_method);
         CoreIntrinsics.ValidatePrimitiveWideConversionBody(_method);
         CoreIntrinsics.ValidateVectorAlignment(_method);
-        CoreIntrinsics.ValidateConcreteVectorReduction(_method);
+        CoreIntrinsics.ValidateConcreteVectorWrapper(_method);
         CoreIntrinsics.ValidateVectorAsCallable(_method);
         if (CoreIntrinsics.BrInvariantCompareInfoInitializer.Matches(_method))
             return CompileInvariantCompareInfoInitializer();
@@ -1391,7 +1391,8 @@ internal sealed partial class MethodCompiler : IEvalStack
             return null; // a shape the lowering does not model stays bodyless
         }
         var rt = _method.Signature.ReturnType;
-        if (!rt.IsVoid)
+        // An unconditional managed throw consumes the arguments and leaves no result.
+        if (!rt.IsVoid && !_unreachable)
             Emit($"return {CoerceTo(Pop(), rt, CppTypes.Of(rt))};");
         if (_stack.Count != 0)
             return null; // defensive: an unbalanced lowering is not a valid body
@@ -1472,7 +1473,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 TryEmitParseIntrinsic(_method.DeclaringClass.FullName, _method.Name, _method.Signature, nativeInteger: true),
                 "target-width native integer parsing");
         CoreIntrinsics.ValidateVectorAlignment(_method);
-        CoreIntrinsics.ValidateConcreteVectorReduction(_method);
+        CoreIntrinsics.ValidateConcreteVectorWrapper(_method);
         CoreIntrinsics.ValidateVectorAsCallable(_method);
         if (CompileVectorGuard() is { } vectorGuard)
             return vectorGuard;
@@ -3604,7 +3605,9 @@ internal sealed partial class MethodCompiler : IEvalStack
                 string mt = CppTypes.StorageOf(t);
                 var val = Pop();
                 var p = Pop();
-                if (_c.ContainsVectorStorage(t))
+                // Concrete stores also write a Vector2/3 into float storage that
+                // need not be aligned for, or contain, an object of the vector type.
+                if (_c.ContainsVectorStorage(t) || CoreIntrinsics.IsConcreteVectorWrapper(_method))
                 {
                     string value = NewTemp(mt);
                     Emit($"{value} = {Cast(val, mt)};");

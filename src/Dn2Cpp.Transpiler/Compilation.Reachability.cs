@@ -39,7 +39,7 @@ internal sealed partial class Compilation
         CoreIntrinsics.ValidatePrimitiveWideConversionBody(m);
         CoreIntrinsics.ValidateVectorAlignment(m);
         ValidateSimdAlignmentBody(m);
-        CoreIntrinsics.ValidateConcreteVectorReduction(m);
+        CoreIntrinsics.ValidateConcreteVectorWrapper(m);
         CoreIntrinsics.ValidateVectorAsCallable(m);
         if (requireIntrinsicBody)
         {
@@ -4725,7 +4725,7 @@ internal sealed partial class Compilation
     /// instantiation cache keys on — two arguments that mangle alike ARE one type.
     /// Routed through the cache's own element comparer so the two answers
     /// cannot drift, and no mangle strings are built per ask.</summary>
-    private static bool SameTypeArg(TypeDesc a, TypeDesc b) =>
+    internal static bool SameTypeArg(TypeDesc a, TypeDesc b) =>
         TypeArgsComparer.ElementEquals(a, b);
 
     /// <summary>Whether a closed type argument is a reference type, so variance may move

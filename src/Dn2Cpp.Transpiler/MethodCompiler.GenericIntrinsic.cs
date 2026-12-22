@@ -156,7 +156,7 @@ internal sealed partial class MethodCompiler
             }
             if (!unsupported && TryVectorPrimary(vsig, out var vcpp, out var vw, out var velem))
             {
-                if (TryEmitVectorOp(vcpp, vw, velem, name, vsig, methodArgs))
+                if (TryEmitVectorOp(vcpp, vw, velem, name, vsig, methodArgs, msh))
                     return;
                 throw new NotSupportedException(
                     $"{Method.DeclaringClass.FullName}.{Method.Name}: vector helper {declType}::{name}<{methodArgs.Length}> is not supported");
@@ -168,18 +168,11 @@ internal sealed partial class MethodCompiler
             // Vector128<Int128>) throws NotSupportedException exactly as real .NET does,
             // whether or not another operand is a software vector. Such a call is
             // normally compiled only on the arm a false Vector*<T>.IsSupported leaves
-            // unexecuted. The declaring helper class is intrinsic, so its real body is
-            // never emitted — drop the args and leave a default for the stack shape.
+            // unexecuted. A signature with no vector operand needs its own lowering.
+            if (!unsupported)
+                throw new NotSupportedException($"No portable vector operand for {declType}::{name}");
             var nv = msh.IsNil ? Method : Comp.ResolveMethodSpec(Module, msh, Method.Context);
-            if (unsupported)
-                Emit("dn2cpp_throw_sr0(&dn2cpp_not_supported_exception_type, DN2CPP_SR_TYPE_NOT_SUPPORTED);");
-            PopArgs(nv, hasThis: !nv.IsStatic);
-            if (!nv.Signature.ReturnType.IsVoid)
-            {
-                string rct = CppTypes.Of(nv.Signature.ReturnType);
-                string zero = CppTypes.ZeroInitExpr(rct);
-                Push(CppTypes.KindOf(nv.Signature.ReturnType), rct, zero);
-            }
+            EmitUnsupportedVectorOp(name, nv.Signature);
             return;
         }
 

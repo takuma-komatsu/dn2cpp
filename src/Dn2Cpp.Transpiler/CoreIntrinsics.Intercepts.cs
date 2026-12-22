@@ -3930,7 +3930,7 @@ internal static partial class CoreIntrinsics
         new(CallableBody.RealBody, extra: IsDecimalBinaryBody),
         new(CallableBody.RealBody, extra: IsPrimitiveWideConversionBody),
         new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsVectorAlignmentManagedBody),
-        new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsConcreteVectorReduction),
+        new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsConcreteVectorWrapper),
         new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsResourceManagerDefaultType),
         new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsPrimitiveElementHelper),
         new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsStringNullTerminatedLength),
