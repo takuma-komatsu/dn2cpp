@@ -596,18 +596,11 @@ internal sealed partial class MethodCompiler
                 CoreIntrinsics.ValidateTaskLifecycle(callee);
                 CoreIntrinsics.ValidateThreadingPrivate(callee);
                 CoreIntrinsics.ValidateConcreteVectorElement(callee);
-                CoreIntrinsics.ValidateVectorFloatingPointTernary(callee);
-                CoreIntrinsics.ValidateVectorLog(callee);
-                CoreIntrinsics.ValidateVectorMagnitude(callee);
+                CoreIntrinsics.ValidateVectorMathDeclarations(callee);
                 CoreIntrinsics.ValidateDelegateCallableBody(callee);
-                CoreIntrinsics.ValidateScalarNumericLeaf(callee);
-                CoreIntrinsics.ValidateBinaryIntegerEndianBody(callee);
-                CoreIntrinsics.ValidatePrimitiveParseBody(callee);
-                CoreIntrinsics.ValidateDecimalBinaryBody(callee);
-                CoreIntrinsics.ValidatePrimitiveWideConversionBody(callee);
+                CoreIntrinsics.ValidateScalarNumericDeclarations(callee);
                 CoreIntrinsics.ValidateVectorAlignment(callee);
-                CoreIntrinsics.ValidateConcreteVectorWrapper(callee);
-                CoreIntrinsics.ValidateVectorAsCallable(callee);
+                CoreIntrinsics.ValidateVectorWrapperDeclarations(callee);
                 if (CoreIntrinsics.IsVectorValueCandidate(callee.DeclaringClass, callee.Name))
                 {
                     if (!CoreIntrinsics.IsVectorValueCallableMethod(callee))
@@ -641,11 +634,7 @@ internal sealed partial class MethodCompiler
                     || CoreIntrinsics.IsAmbiguousMatchExceptionFactory(callee)
                     || CoreIntrinsics.IsTaskManagedForwarder(callee)
                     || CoreIntrinsics.IsInterpolationStaticHelper(callee)
-                    || CoreIntrinsics.IsScalarNumericLeaf(callee)
-                    || CoreIntrinsics.IsBinaryIntegerEndianBody(callee)
-                    || CoreIntrinsics.IsPrimitiveParseBody(callee)
-                    || CoreIntrinsics.IsDecimalBinaryBody(callee)
-                    || CoreIntrinsics.IsPrimitiveWideConversionBody(callee)
+                    || CoreIntrinsics.IsScalarNumericManagedBody(callee)
                     || CoreIntrinsics.IsVectorAlignmentManagedBody(callee)
                     || CoreIntrinsics.IsConcreteVectorWrapper(callee)
                     || CoreIntrinsics.IsResourceManagerDefaultType(callee)
@@ -1895,20 +1884,10 @@ internal sealed partial class MethodCompiler
         }
 
         CoreIntrinsics.ValidateConcreteVectorElement(callee);
-
-        CoreIntrinsics.ValidateVectorFloatingPointTernary(callee);
-        CoreIntrinsics.ValidateVectorLog(callee);
-        CoreIntrinsics.ValidateVectorMagnitude(callee);
-
-        CoreIntrinsics.ValidateScalarNumericLeaf(callee);
-        CoreIntrinsics.ValidateBinaryIntegerEndianBody(callee);
-        CoreIntrinsics.ValidatePrimitiveParseBody(callee);
-        CoreIntrinsics.ValidateDecimalBinaryBody(callee);
-        CoreIntrinsics.ValidatePrimitiveWideConversionBody(callee);
+        CoreIntrinsics.ValidateVectorMathDeclarations(callee);
+        CoreIntrinsics.ValidateScalarNumericDeclarations(callee);
         CoreIntrinsics.ValidateVectorAlignment(callee);
-        CoreIntrinsics.ValidateConcreteVectorWrapper(callee);
-
-        CoreIntrinsics.ValidateVectorAsCallable(callee);
+        CoreIntrinsics.ValidateVectorWrapperDeclarations(callee);
         if (TryEmitVectorFamilyCall(callee))
             return;
 

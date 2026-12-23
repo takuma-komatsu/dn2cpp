@@ -766,17 +766,10 @@ internal sealed partial class MethodCompiler : IEvalStack
         if (SharedTrial && IsNumericsVectorFacade(_method.DeclaringClass))
             foreach (var argument in _method.Context.MethodArgs)
                 TaintIfCanonical(argument, "numerics-vector-element");
-        CoreIntrinsics.ValidateVectorFloatingPointTernary(_method);
-        CoreIntrinsics.ValidateVectorLog(_method);
-        CoreIntrinsics.ValidateVectorMagnitude(_method);
-        CoreIntrinsics.ValidateScalarNumericLeaf(_method);
-        CoreIntrinsics.ValidateBinaryIntegerEndianBody(_method);
-        CoreIntrinsics.ValidatePrimitiveParseBody(_method);
-        CoreIntrinsics.ValidateDecimalBinaryBody(_method);
-        CoreIntrinsics.ValidatePrimitiveWideConversionBody(_method);
+        CoreIntrinsics.ValidateVectorMathDeclarations(_method);
+        CoreIntrinsics.ValidateScalarNumericDeclarations(_method);
         CoreIntrinsics.ValidateVectorAlignment(_method);
-        CoreIntrinsics.ValidateConcreteVectorWrapper(_method);
-        CoreIntrinsics.ValidateVectorAsCallable(_method);
+        CoreIntrinsics.ValidateVectorWrapperDeclarations(_method);
         if (CoreIntrinsics.BrInvariantCompareInfoInitializer.Matches(_method))
             return CompileInvariantCompareInfoInitializer();
         if (CoreIntrinsics.BrStringComparerCultureGetter.Matches(_method))
@@ -1462,14 +1455,8 @@ internal sealed partial class MethodCompiler : IEvalStack
             return CompileTextInfoCasing();
         CoreIntrinsics.ValidateDelegateCallableBody(_method);
         CoreIntrinsics.ValidateConcreteVectorElement(_method);
-        CoreIntrinsics.ValidateVectorFloatingPointTernary(_method);
-        CoreIntrinsics.ValidateVectorLog(_method);
-        CoreIntrinsics.ValidateVectorMagnitude(_method);
-        CoreIntrinsics.ValidateScalarNumericLeaf(_method);
-        CoreIntrinsics.ValidateBinaryIntegerEndianBody(_method);
-        CoreIntrinsics.ValidatePrimitiveParseBody(_method);
-        CoreIntrinsics.ValidateDecimalBinaryBody(_method);
-        CoreIntrinsics.ValidatePrimitiveWideConversionBody(_method);
+        CoreIntrinsics.ValidateVectorMathDeclarations(_method);
+        CoreIntrinsics.ValidateScalarNumericDeclarations(_method);
         if (CoreIntrinsics.BrNativeIntegerEndian.Matches(_method))
             return SynthesizeWrapperBody(ReceiverCppType(_method.DeclaringClass), () =>
             {
@@ -1481,8 +1468,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 TryEmitParseIntrinsic(_method.DeclaringClass.FullName, _method.Name, _method.Signature, nativeInteger: true),
                 "target-width native integer parsing");
         CoreIntrinsics.ValidateVectorAlignment(_method);
-        CoreIntrinsics.ValidateConcreteVectorWrapper(_method);
-        CoreIntrinsics.ValidateVectorAsCallable(_method);
+        CoreIntrinsics.ValidateVectorWrapperDeclarations(_method);
         if (CompileVectorGuard() is { } vectorGuard)
             return vectorGuard;
         CoreIntrinsics.ValidateVectorExplicitBody(_method, "CompileCoreIntrinsicWrapper");

@@ -105,17 +105,10 @@ internal sealed partial class Compilation
                 CoreIntrinsics.ValidateTaskLifecycle(mi);
                 CoreIntrinsics.ValidateThreadingPrivate(mi);
                 CoreIntrinsics.ValidateConcreteVectorElement(mi);
-                CoreIntrinsics.ValidateVectorFloatingPointTernary(mi);
-                CoreIntrinsics.ValidateVectorLog(mi);
-                CoreIntrinsics.ValidateVectorMagnitude(mi);
-                CoreIntrinsics.ValidateScalarNumericLeaf(mi);
-                CoreIntrinsics.ValidateBinaryIntegerEndianBody(mi);
-                CoreIntrinsics.ValidatePrimitiveParseBody(mi);
-                CoreIntrinsics.ValidateDecimalBinaryBody(mi);
-                CoreIntrinsics.ValidatePrimitiveWideConversionBody(mi);
+                CoreIntrinsics.ValidateVectorMathDeclarations(mi);
+                CoreIntrinsics.ValidateScalarNumericDeclarations(mi);
                 CoreIntrinsics.ValidateVectorAlignment(mi);
-                CoreIntrinsics.ValidateConcreteVectorWrapper(mi);
-                CoreIntrinsics.ValidateVectorAsCallable(mi);
+                CoreIntrinsics.ValidateVectorWrapperDeclarations(mi);
                 if (CoreIntrinsics.BrPrimitiveBigMul.Matches(mi)
                     || CoreIntrinsics.BrNativeIntegerEndian.Matches(mi)
                     || CoreIntrinsics.BrNativeIntegerParse.Matches(mi)) return mi;
@@ -151,11 +144,7 @@ internal sealed partial class Compilation
                     || CoreIntrinsics.IsTaskFinish(mi)
                     || CoreIntrinsics.IsTaskSchedulerOperation(mi)
                     || CoreIntrinsics.IsInterpolationStaticHelper(mi)
-                    || CoreIntrinsics.IsScalarNumericLeaf(mi)
-                    || CoreIntrinsics.IsBinaryIntegerEndianBody(mi)
-                    || CoreIntrinsics.IsPrimitiveParseBody(mi)
-                    || CoreIntrinsics.IsDecimalBinaryBody(mi)
-                    || CoreIntrinsics.IsPrimitiveWideConversionBody(mi)
+                    || CoreIntrinsics.IsScalarNumericManagedBody(mi)
                     || CoreIntrinsics.IsVectorAlignmentManagedBody(mi)
                     || CoreIntrinsics.IsConcreteVectorWrapper(mi)
                     || CoreIntrinsics.IsResourceManagerDefaultType(mi)

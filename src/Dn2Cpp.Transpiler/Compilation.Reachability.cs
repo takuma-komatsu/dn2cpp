@@ -29,18 +29,11 @@ internal sealed partial class Compilation
             _toScan.Enqueue(m);
         NoteObfuscationMethod(m);
         CoreIntrinsics.ValidateDelegateCallableBody(m);
-        CoreIntrinsics.ValidateVectorFloatingPointTernary(m);
-        CoreIntrinsics.ValidateVectorLog(m);
-        CoreIntrinsics.ValidateVectorMagnitude(m);
-        CoreIntrinsics.ValidateScalarNumericLeaf(m);
-        CoreIntrinsics.ValidateBinaryIntegerEndianBody(m);
-        CoreIntrinsics.ValidatePrimitiveParseBody(m);
-        CoreIntrinsics.ValidateDecimalBinaryBody(m);
-        CoreIntrinsics.ValidatePrimitiveWideConversionBody(m);
+        CoreIntrinsics.ValidateVectorMathDeclarations(m);
+        CoreIntrinsics.ValidateScalarNumericDeclarations(m);
         CoreIntrinsics.ValidateVectorAlignment(m);
         ValidateSimdAlignmentBody(m);
-        CoreIntrinsics.ValidateConcreteVectorWrapper(m);
-        CoreIntrinsics.ValidateVectorAsCallable(m);
+        CoreIntrinsics.ValidateVectorWrapperDeclarations(m);
         if (requireIntrinsicBody)
         {
             CoreIntrinsics.ValidateKnownConstantCallable(m);
