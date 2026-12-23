@@ -892,87 +892,80 @@ internal sealed partial class MethodCompiler
             ? $"try {{ {registration} }} catch (Dn2CppException& __awex) {{ dn2cpp_async_await_rejected(__awex.obj); }}"
             : registration;
 
-    /// <summary>The raw uint64 result slot expression for a Task&lt;T&gt; result
-    /// value (int/long/float/double/reference results; floats are bit-cast into
-    /// the slot). A struct result must go through <see cref="EmitTaskResultStore"/>
-    /// instead (it heap-boxes, which needs an emit).</summary>
-    private static string TaskResultStore(StackEntry v) => v.Kind switch
+    // A struct value must be addressable. Both floating-point widths occupy an R8 slot.
+    private static string TaskResultStore(StackKind kind, string cppType, string value) => kind switch
     {
-        StackKind.I4 => $"(uint64_t)(uint32_t)({v.Expr})",
-        StackKind.I8 => $"(uint64_t)({v.Expr})",
-        StackKind.R8 => $"dn2cpp_r8_bits({v.Expr})", // float and double both ride the R8 stack slot
-        StackKind.Ref or StackKind.Ptr => $"(uint64_t)(uintptr_t)({v.Expr})",
-        _ => throw new NotSupportedException(
-            $"async Task<T> result of kind {v.Kind} is not supported yet"),
+        StackKind.I4 => $"(uint64_t)(uint32_t)({value})",
+        StackKind.I8 => $"(uint64_t)({value})",
+        StackKind.R8 => $"dn2cpp_r8_bits({value})",
+        StackKind.Ref or StackKind.Ptr => $"(uint64_t)(uintptr_t)({value})",
+        StackKind.Struct => $"(uint64_t)(uintptr_t)dn2cpp_struct_result_box(&{value}, (int32_t)sizeof({cppType}))",
+        _ => throw new NotSupportedException($"async Task<T> result of kind {kind} is not supported yet"),
     };
 
-    /// <summary>The result-slot expression for a Task&lt;T&gt; result, heap-boxing a
-    /// struct result (which does not fit the 8-byte slot) into a pointer; all other
-    /// kinds delegate to <see cref="TaskResultStore"/>.</summary>
     private string EmitTaskResultStore(StackEntry v)
     {
-        if (v.Kind != StackKind.Struct)
-            return TaskResultStore(v);
-        string tmp = NewTemp(v.CppType);
-        Emit($"{tmp} = {v.Expr};");
-        return $"(uint64_t)(uintptr_t)dn2cpp_struct_result_box(&{tmp}, (int32_t)sizeof({v.CppType}))";
+        string value = v.Expr;
+        if (v.Kind == StackKind.Struct)
+        {
+            value = NewTemp(v.CppType);
+            Emit($"{value} = {v.Expr};");
+        }
+        return TaskResultStore(v.Kind, v.CppType, value);
     }
 
-    /// <summary>A captureless C++ trampoline that runs a <c>Func&lt;TStruct&gt;</c> worker
-    /// delegate's whole multicast chain prev-first, heap-boxes the LAST handler's by-value
-    /// struct return (<c>dn2cpp_struct_result_box</c>), and packs the boxed pointer into the
-    /// task's 8-byte result slot — the reader (<see cref="PushTaskResult"/>'s Struct arm,
-    /// i.e. <c>Task&lt;T&gt;.Result</c> / await) copies it back out by the same T. Used by
-    /// the worker-invoked task producers (<c>Task.Run</c>, <c>new Task&lt;T&gt;</c>,
-    /// <c>StartNew</c>) where the struct kind has no 8-byte result thunk; the struct's exact
-    /// C++ type is stamped here, so the runtime worker never needs a struct-return ABI. The
-    /// walk mirrors the <c>dn2cpp_run_*</c> thunks — earlier handlers run for their side
-    /// effects and their returns are dropped unboxed — and the local class is there because
-    /// a captureless lambda cannot name itself to recurse.</summary>
-    private static string TaskStructResultThunk(string cppStruct) =>
-        $"+[](Dn2CppObject* __d) -> uint64_t {{ "
-      + $"struct __chain {{ static {cppStruct} run(Dn2CppObject* __o) {{ "
-      + $"auto* __dg = reinterpret_cast<Dn2CppDelegate*>(__o); "
-      + $"if (__dg->prev != nullptr) run(__dg->prev); "
-      + $"return reinterpret_cast<{cppStruct} (*)(Dn2CppObject*)>(__dg->method)(__dg->target); }} }}; "
-      + $"{cppStruct} __r = __chain::run(__d); "
-      + $"return (uint64_t)(uintptr_t)dn2cpp_struct_result_box(&__r, (int32_t)sizeof({cppStruct})); }}";
-
-    private static string TaskStructResultStateThunk(string cppStruct) =>
-        $"+[](Dn2CppObject* __d, Dn2CppObject* __s) -> uint64_t {{ "
-      + $"struct __chain {{ static {cppStruct} run(Dn2CppObject* __o, Dn2CppObject* __s) {{ "
-      + $"auto* __dg = reinterpret_cast<Dn2CppDelegate*>(__o); "
-      + $"if (__dg->prev != nullptr) run(__dg->prev, __s); "
-      + $"return reinterpret_cast<{cppStruct} (*)(Dn2CppObject*, Dn2CppObject*)>(__dg->method)(__dg->target, __s); }} }}; "
-      + $"{cppStruct} __r = __chain::run(__d, __s); "
-      + $"return (uint64_t)(uintptr_t)dn2cpp_struct_result_box(&__r, (int32_t)sizeof({cppStruct})); }}";
-
-    private static string TaskContWithStateResultThunk(TypeDesc resultType)
+    // The delegate ABI distinguishes Single and Double even though their result slots agree.
+    private readonly struct TaskCallbackResult
     {
-        string cpp = CppTypes.Of(resultType);
-        string result = CppTypes.KindOf(resultType) == StackKind.Struct
-            ? $"(uint64_t)(uintptr_t)dn2cpp_struct_result_box(&__r, (int32_t)sizeof({cpp}))"
-            : TaskResultStore(new StackEntry("__r", CppTypes.KindOf(resultType), cpp));
-        return $"+[](Dn2CppObject* __d, Dn2CppObject* __a, Dn2CppObject* __s) -> uint64_t {{ "
-            + $"struct __chain {{ static {cpp} run(Dn2CppObject* __o, Dn2CppObject* __a, Dn2CppObject* __s) {{ "
-            + "auto* __dg = reinterpret_cast<Dn2CppDelegate*>(__o); "
-            + "if (__dg->prev != nullptr) run(__dg->prev, __a, __s); "
-            + $"return reinterpret_cast<{cpp} (*)(Dn2CppObject*, Dn2CppObject*, Dn2CppObject*)>(__dg->method)(__dg->target, __a, __s); }} }}; "
-            + $"{cpp} __r = __chain::run(__d, __a, __s); return {result}; }}";
+        private readonly TypeDesc _type;
+        private readonly StackKind _kind;
+        public readonly string? WorkerSuffix;
+        public readonly string? ContinuationKind;
+        public bool IsStruct => _kind == StackKind.Struct;
+
+        public TaskCallbackResult(TypeDesc type)
+        {
+            _type = type;
+            _kind = CppTypes.KindOf(type);
+            (WorkerSuffix, ContinuationKind) = _kind switch
+            {
+                StackKind.I4 => ("i4", "DN2CPP_CONTWITH_I4"),
+                StackKind.I8 => ("i8", "DN2CPP_CONTWITH_I8"),
+                StackKind.R8 when type.Primitive == PrimitiveTypeCode.Single => ("r4", "DN2CPP_CONTWITH_R4"),
+                StackKind.R8 => ("r8", "DN2CPP_CONTWITH_R8"),
+                StackKind.Ref => ("ref", "DN2CPP_CONTWITH_REF"),
+                StackKind.Struct => ("struct", null),
+                // Only the typed stateful continuation can store a pointer result.
+                StackKind.Ptr => (null, null),
+                _ => throw new NotSupportedException($"Unsupported task callback result: {type}"),
+            };
+        }
+
+        public string WorkerThunkArgument(bool hasState) =>
+            IsStruct ? ", " + Thunk(hasAntecedent: false, hasState) : "";
+
+        // The local class lets the captureless callback recurse. Earlier handlers can
+        // throw, but only the final return is packed into the slot or boxed.
+        public string Thunk(bool hasAntecedent, bool hasState)
+        {
+            string cpp = CppTypes.Of(_type);
+            string parameters = (hasAntecedent ? ", Dn2CppObject* __a" : "") + (hasState ? ", Dn2CppObject* __s" : "");
+            string arguments = (hasAntecedent ? ", __a" : "") + (hasState ? ", __s" : "");
+            string types = (hasAntecedent ? ", Dn2CppObject*" : "") + (hasState ? ", Dn2CppObject*" : "");
+            string outerParameters = hasAntecedent && !hasState ? ", Dn2CppObject* __ante" : parameters;
+            string outerArguments = hasAntecedent && !hasState ? ", __ante" : arguments;
+            return $"+[](Dn2CppObject* __d{outerParameters}) -> uint64_t {{ "
+                + $"struct __chain {{ static {cpp} run(Dn2CppObject* __o{parameters}) {{ "
+                + "auto* __dg = reinterpret_cast<Dn2CppDelegate*>(__o); "
+                + $"if (__dg->prev != nullptr) run(__dg->prev{arguments}); "
+                + $"return reinterpret_cast<{cpp} (*)(Dn2CppObject*{types})>(__dg->method)(__dg->target{arguments}); }} }}; "
+                + $"{cpp} __r = __chain::run(__d{outerArguments}); return {TaskResultStore(_kind, cpp, "__r")}; }}";
+        }
     }
 
-    /// <summary>The <c>Task.ContinueWith</c> mirror of <see cref="TaskStructResultThunk"/>:
-    /// a two-argument trampoline over <c>(delegate, settled antecedent)</c> whose
-    /// <c>Func&lt;Task, TStruct&gt;</c> struct result is boxed into the slot. Walks the
-    /// multicast chain the same way, for the same reason.</summary>
-    private static string TaskStructContWithThunk(string cppStruct) =>
-        $"+[](Dn2CppObject* __d, Dn2CppObject* __ante) -> uint64_t {{ "
-      + $"struct __chain {{ static {cppStruct} run(Dn2CppObject* __o, Dn2CppObject* __a) {{ "
-      + $"auto* __dg = reinterpret_cast<Dn2CppDelegate*>(__o); "
-      + $"if (__dg->prev != nullptr) run(__dg->prev, __a); "
-      + $"return reinterpret_cast<{cppStruct} (*)(Dn2CppObject*, Dn2CppObject*)>(__dg->method)(__dg->target, __a); }} }}; "
-      + $"{cppStruct} __r = __chain::run(__d, __ante); "
-      + $"return (uint64_t)(uintptr_t)dn2cpp_struct_result_box(&__r, (int32_t)sizeof({cppStruct})); }}";
+    private NotSupportedException UnsupportedTaskResult(string operation, TypeDesc result) =>
+        new($"{Method.DeclaringClass.FullName}.{Method.Name}: {operation}<{result}> " +
+            "result kind not supported yet (int/long/float/double/reference only)");
 
     /// <summary>Pushes a Task&lt;T&gt;'s result, reinterpreting the raw slot as
     /// the result type T.</summary>

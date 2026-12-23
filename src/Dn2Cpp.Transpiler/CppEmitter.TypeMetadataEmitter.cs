@@ -2467,7 +2467,8 @@ internal sealed partial class CppEmitter
                 if (cls.FullName != "System.Threading.Tasks.Task") continue;
                 foreach (var method in cls.Methods)
                 {
-                    if (method.Name != "MarkStarted" || !CoreIntrinsics.IsTaskLifecycleNative(method)
+                    if (method.Name != "MarkStarted"
+                        || CoreIntrinsics.ClassifyTaskLifecycle(method).Kind != TaskLifecycleKind.MarkStarted
                         || !IsRetainedOpaqueMemberRow(method)) continue;
                     if (!_memberAddr.TryGetValue(method, out var address))
                     {
@@ -2488,9 +2489,15 @@ internal sealed partial class CppEmitter
                 if (cls.FullName != "System.Threading.Tasks.Task") continue;
                 foreach (var method in cls.Methods)
                 {
-                    if (!(CoreIntrinsics.IsTaskAddException(method) || CoreIntrinsics.IsTaskFinish(method))
-                        || !IsRetainedOpaqueMemberRow(method)) continue;
-                    int slot = CoreIntrinsics.IsTaskFinish(method) ? 3 : method.Signature.ParameterTypes.Length;
+                    if (method.Name is not ("AddException" or "Finish")) continue;
+                    int slot = CoreIntrinsics.ClassifyTaskLifecycle(method).Kind switch
+                    {
+                        TaskLifecycleKind.AddException => 1,
+                        TaskLifecycleKind.AddExceptionWithCancellation => 2,
+                        TaskLifecycleKind.Finish => 3,
+                        _ => -1,
+                    };
+                    if (slot < 0 || !IsRetainedOpaqueMemberRow(method)) continue;
                     if (!_memberAddr.TryGetValue(method, out var address))
                     {
                         BuildMemberTable(cls, new List<MethodInfo> { method }, "taskprivatetab_" + slot);

@@ -921,7 +921,7 @@ internal static partial class CoreIntrinsics
         extra: static mi => LoweredRuntimePrimitive(mi.DeclaringClass.FullName, mi.Name)
             || IsInvariantCompareInfoGetter(mi)
             || IsDateTimeFormatInfoBoundary(mi)
-            || IsTaskLifecycleNative(mi)
+            || IsNativeTaskOperation(mi)
             || IsThreadingPrivate(mi)
             || IsDateTimeLeapSecondSupport(mi)
             || IsCultureInfoBaseConstructor(mi)
@@ -3824,7 +3824,7 @@ internal static partial class CoreIntrinsics
         new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, effect: CallableEffect.InvariantCompareInfoFactory,
             extra: IsInvariantCompareInfoGetter),
         new(CallableBody.LoweringWrapper, effect: CallableEffect.TaskExceptionHolder, nameGate: "AddException",
-            extra: static m => IsTaskAddException(m) && IsTaskLifecycleNative(m)),
+            extra: static m => ClassifyTaskLifecycle(m).NeedsExceptionHolder),
         new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleAccessor),
         new(CallableBody.LoweringWrapper, extra: IsRuntimeTypeHandleIsSZArray),
         new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleFunctionPointerPredicate),
@@ -3858,7 +3858,7 @@ internal static partial class CoreIntrinsics
         new(CallableBody.LoweringWrapper, CallableBinding.SealedRuntimeType, opaque: OpaqueRow.Listed,
             extra: IsTextInfoNativeMember),
         new(CallableBody.LoweringWrapper, extra: IsCultureInfoBaseConstructor),
-        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.IntrinsicHelper, extra: IsTaskLifecycleNative),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.IntrinsicHelper, extra: IsNativeTaskOperation),
         new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsThreadingPrivate),
         new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsAppContextOnProcessExit),
         new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleFunctionPointerArguments),

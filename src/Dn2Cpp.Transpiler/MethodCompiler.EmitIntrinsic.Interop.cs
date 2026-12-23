@@ -443,61 +443,73 @@ internal sealed partial class MethodCompiler
             Emit("dn2cpp_throw_platform_not_supported(\"CultureInfo subclass construction is not supported by the native culture representation\");");
             return;
         }
-        if (CoreIntrinsics.IsTaskLifecycleNative(callee))
+        if (CoreIntrinsics.IsTaskSchedulerInline(callee))
         {
-            if (CoreIntrinsics.IsTaskSchedulerInline(callee))
-            {
-                var queued = Pop();
-                var task = Pop();
-                var scheduler = Pop();
-                Push(StackKind.I4, "int32_t", $"dn2cpp_taskscheduler_try_run_inline((Dn2CppObject*)({scheduler.Expr}), (Dn2CppTask*)({task.Expr}), {queued.Expr})");
-                return;
-            }
-            if (CoreIntrinsics.IsTaskSchedulerOperation(callee))
-            {
-                var task = Pop();
-                var scheduler = Pop();
-                Emit($"dn2cpp_taskscheduler_internal_queue((Dn2CppObject*)({scheduler.Expr}), (Dn2CppTask*)({task.Expr}));");
-                return;
-            }
-            if (CoreIntrinsics.IsTaskFinish(callee))
-            {
-                var executed = Pop();
-                var task = Pop();
-                Emit($"dn2cpp_task_finish((Dn2CppTask*)({task.Expr}), {executed.Expr});");
-                return;
-            }
-            if (CoreIntrinsics.IsTaskAddException(callee))
-            {
-                var cancellation = Pop();
-                var value = Pop();
-                var task = Pop();
-                Emit($"dn2cpp_task_add_exception((Dn2CppTask*)({task.Expr}), (Dn2CppObject*)({value.Expr}), {cancellation.Expr});");
-                return;
-            }
-            if (callee.Name == "MarkStarted")
-            {
-                var receiver = Pop();
-                Push(StackKind.I4, "int32_t", $"dn2cpp_task_mark_started((Dn2CppTask*)({receiver.Expr}))");
-                return;
-            }
-            if (callee.Name == "TrySetResult")
-            {
-                string result = callee.Signature.ParameterTypes.Length == 0 ? "0" : EmitTaskResultStore(Pop());
-                var receiver = Pop();
-                Push(StackKind.I4, "int32_t", $"dn2cpp_task_try_set_result((Dn2CppTask*)dn2cpp_null_check({receiver.Expr}), {result})");
-                return;
-            }
-            string state = "nullptr", options = "0";
-            if (callee.Signature.ParameterTypes.Length != 0)
-            {
-                Pop(); // CoreLib's overload discriminator is not read by its body.
-                options = Pop().Expr;
-                state = Cast(Pop(), "Dn2CppObject*");
-            }
-            var self = Pop();
-            Emit($"dn2cpp_task_init_promise((Dn2CppTask*)({self.Expr}), {state}, {options});");
+            var queued = Pop();
+            var task = Pop();
+            var scheduler = Pop();
+            Push(StackKind.I4, "int32_t", $"dn2cpp_taskscheduler_try_run_inline((Dn2CppObject*)({scheduler.Expr}), (Dn2CppTask*)({task.Expr}), {queued.Expr})");
             return;
+        }
+        if (CoreIntrinsics.IsTaskSchedulerQueue(callee))
+        {
+            var task = Pop();
+            var scheduler = Pop();
+            Emit($"dn2cpp_taskscheduler_internal_queue((Dn2CppObject*)({scheduler.Expr}), (Dn2CppTask*)({task.Expr}));");
+            return;
+        }
+        var lifecycle = CoreIntrinsics.ClassifyTaskLifecycle(callee);
+        if (lifecycle.IsNative)
+        {
+            switch (lifecycle.Kind)
+            {
+                case TaskLifecycleKind.Finish:
+                {
+                    var executed = Pop();
+                    var task = Pop();
+                    Emit($"dn2cpp_task_finish((Dn2CppTask*)({task.Expr}), {executed.Expr});");
+                    return;
+                }
+                case TaskLifecycleKind.AddException:
+                case TaskLifecycleKind.AddExceptionWithCancellation:
+                {
+                    var cancellation = Pop();
+                    var value = Pop();
+                    var task = Pop();
+                    Emit($"dn2cpp_task_add_exception((Dn2CppTask*)({task.Expr}), (Dn2CppObject*)({value.Expr}), {cancellation.Expr});");
+                    return;
+                }
+                case TaskLifecycleKind.MarkStarted:
+                {
+                    var receiver = Pop();
+                    Push(StackKind.I4, "int32_t", $"dn2cpp_task_mark_started((Dn2CppTask*)({receiver.Expr}))");
+                    return;
+                }
+                case TaskLifecycleKind.TrySetResult:
+                case TaskLifecycleKind.TrySetResultWithValue:
+                {
+                    string result = lifecycle.Kind == TaskLifecycleKind.TrySetResult ? "0" : EmitTaskResultStore(Pop());
+                    var receiver = Pop();
+                    Push(StackKind.I4, "int32_t", $"dn2cpp_task_try_set_result((Dn2CppTask*)dn2cpp_null_check({receiver.Expr}), {result})");
+                    return;
+                }
+                case TaskLifecycleKind.PromiseCtor:
+                case TaskLifecycleKind.PromiseCtorWithState:
+                {
+                    string state = "nullptr", options = "0";
+                    if (lifecycle.Kind == TaskLifecycleKind.PromiseCtorWithState)
+                    {
+                        Pop(); // CoreLib's overload discriminator is not read by its body.
+                        options = Pop().Expr;
+                        state = Cast(Pop(), "Dn2CppObject*");
+                    }
+                    var self = Pop();
+                    Emit($"dn2cpp_task_init_promise((Dn2CppTask*)({self.Expr}), {state}, {options});");
+                    return;
+                }
+                default:
+                    throw new InvalidOperationException($"Missing native Task lifecycle lowering for {lifecycle.Kind}");
+            }
         }
         if (CoreIntrinsics.IsThreadingPrivate(callee))
         {

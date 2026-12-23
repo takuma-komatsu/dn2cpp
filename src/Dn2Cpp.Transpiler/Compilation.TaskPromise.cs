@@ -272,9 +272,12 @@ internal sealed partial class Compilation
         }
         if (owner is null) throw new NotSupportedException("Task lifecycle member requires its loaded CoreLib declaration");
         var method = ResolveMemberRefMethod(module, handle, context);
-        if (!CoreIntrinsics.IsTaskLifecycle(method)
-            || !CoreIntrinsics.IsTaskLifecycleSignature(name, owner.GenericArity == 1, reader.GetBlobReader(reference.Signature))
-            || !CoreIntrinsics.IsTaskLifecycleDecodedSignature(method, reference.DecodeMethodSignature(SigProvider, owner.Context)))
+        var lifecycle = CoreIntrinsics.ClassifyTaskLifecycle(method);
+        if (lifecycle.Kind == TaskLifecycleKind.None
+            || CoreIntrinsics.ClassifyTaskLifecycleSignature(name, owner.GenericArity == 1,
+                reader.GetBlobReader(reference.Signature)).Kind != lifecycle.Kind
+            || !CoreIntrinsics.IsTaskLifecycleDecodedSignature(method, lifecycle.Kind,
+                reference.DecodeMethodSignature(SigProvider, owner.Context)))
             throw new NotSupportedException("Task lifecycle member requires its exact CoreLib reference and declaration");
         return method;
     }

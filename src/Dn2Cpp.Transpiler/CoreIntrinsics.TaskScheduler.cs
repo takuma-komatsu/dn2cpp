@@ -14,6 +14,9 @@ internal static partial class CoreIntrinsics
     internal static bool IsTaskSchedulerInline(MethodInfo method) =>
         method.Name == "TryRunInline" && IsTaskSchedulerOperation(method);
 
+    internal static bool IsTaskSchedulerQueue(MethodInfo method) =>
+        method.Name == "InternalQueueTask" && IsTaskSchedulerOperation(method);
+
     internal static bool IsTaskSchedulerDequeue(MethodInfo method) =>
         method.Name == "TryDequeue" && IsTaskSchedulerMember(method);
 
