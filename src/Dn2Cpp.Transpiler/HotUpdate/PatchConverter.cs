@@ -2116,12 +2116,7 @@ internal static class PatchConverter
                 case ILOpCode.Ldsfld:
                 case ILOpCode.Stsfld:
                 {
-                    // A FieldDefinition token is a patch-declared field: the
-                    // operand is its FieldTable index (PatchEntity tag = 0)
-                    // with the declaring TypeTable index in `b` (the runtime's
-                    // lazy-cctor guard anchor for statics). Instance-field
-                    // byte offsets are loader-assigned, so the instruction
-                    // carries no numeric layout.
+                    (SlotKind Kind, uint A, uint B) field;
                     var fieldHandle = SRME.EntityHandle(insn.Token);
                     if (fieldHandle.Kind == HandleKind.FieldDefinition)
                     {
@@ -2130,97 +2125,48 @@ internal static class PatchConverter
                         bool wantStatic = insn.OpCode is ILOpCode.Ldsfld or ILOpCode.Stsfld;
                         if (pf.IsStatic != wantStatic)
                             throw new NotSupportedException($"emit-patch: {site} — field-access staticness mismatch at IL_{insn.Offset:X4}");
-                        int d = stack.Count; // pre-pop depth
-                        switch (insn.OpCode)
-                        {
-                            case ILOpCode.Ldfld:
-                                if (Pop(insn.Offset) != SlotKind.Ref)
-                                    throw new NotSupportedException($"emit-patch: {site} — ldfld receiver is not a reference at IL_{insn.Offset:X4}");
-                                Push(pf.Kind);
-                                break;
-                            case ILOpCode.Stfld:
-                                if (Pop(insn.Offset) != pf.Kind)
-                                    throw new NotSupportedException($"emit-patch: {site} — stfld operand kind mismatch at IL_{insn.Offset:X4}");
-                                if (Pop(insn.Offset) != SlotKind.Ref)
-                                    throw new NotSupportedException($"emit-patch: {site} — stfld receiver is not a reference at IL_{insn.Offset:X4}");
-                                break;
-                            case ILOpCode.Ldsfld:
-                                Push(pf.Kind);
-                                break;
-                            default: // stsfld
-                                if (Pop(insn.Offset) != pf.Kind)
-                                    throw new NotSupportedException($"emit-patch: {site} — stsfld operand kind mismatch at IL_{insn.Offset:X4}");
-                                break;
-                        }
-                        if (regCode)
-                        {
-                            switch (insn.OpCode)
-                            {
-                                case ILOpCode.Ldfld: // dst overwrites the object's temp
-                                    Reg(RegOp.R_LDFLD, r0: RegOf(d - 1), r1: RegOf(d - 1), a: pf.FieldIdx, b: pf.TypeIdx);
-                                    break;
-                                case ILOpCode.Stfld: // r0 = obj, r1 = value
-                                    Reg(RegOp.R_STFLD, r0: RegOf(d - 2), r1: RegOf(d - 1), a: pf.FieldIdx, b: pf.TypeIdx);
-                                    break;
-                                case ILOpCode.Ldsfld:
-                                    Reg(RegOp.R_LDSFLD, r0: RegOf(d), a: pf.FieldIdx, b: pf.TypeIdx);
-                                    break;
-                                default: // stsfld: r0 = value
-                                    Reg(RegOp.R_STSFLD, r0: RegOf(d - 1), a: pf.FieldIdx, b: pf.TypeIdx);
-                                    break;
-                            }
-                        }
-                        else
-                        {
-                            w.AddInsn((uint)insn.OpCode, 0, pf.FieldIdx, pf.TypeIdx);
-                        }
-                        break;
+                        // The declaring type in B anchors lazy initialization of patch statics.
+                        field = (pf.Kind, pf.FieldIdx, pf.TypeIdx);
                     }
-                    var (importIdx, kind) = ResolveFieldImport(compilation, w, typeImports, fieldImports, m, insn.Token);
-                    int di = stack.Count; // pre-pop depth
+                    else
+                    {
+                        var (importIdx, kind) = ResolveFieldImport(compilation, w, typeImports, fieldImports, m, insn.Token);
+                        field = (kind, ImportRef(importIdx), 0);
+                    }
+
+                    // Register positions use the incoming depth, but Reg folds against the updated stack.
+                    int d = stack.Count;
                     switch (insn.OpCode)
                     {
                         case ILOpCode.Ldfld:
                             if (Pop(insn.Offset) != SlotKind.Ref)
                                 throw new NotSupportedException($"emit-patch: {site} — ldfld receiver is not a reference at IL_{insn.Offset:X4}");
-                            Push(kind);
+                            Push(field.Kind);
+                            if (regCode)
+                                Reg(RegOp.R_LDFLD, r0: RegOf(d - 1), r1: RegOf(d - 1), a: field.A, b: field.B);
                             break;
                         case ILOpCode.Stfld:
-                            if (Pop(insn.Offset) != kind)
+                            if (Pop(insn.Offset) != field.Kind)
                                 throw new NotSupportedException($"emit-patch: {site} — stfld operand kind mismatch at IL_{insn.Offset:X4}");
                             if (Pop(insn.Offset) != SlotKind.Ref)
                                 throw new NotSupportedException($"emit-patch: {site} — stfld receiver is not a reference at IL_{insn.Offset:X4}");
+                            if (regCode)
+                                Reg(RegOp.R_STFLD, r0: RegOf(d - 2), r1: RegOf(d - 1), a: field.A, b: field.B);
                             break;
                         case ILOpCode.Ldsfld:
-                            Push(kind);
+                            Push(field.Kind);
+                            if (regCode)
+                                Reg(RegOp.R_LDSFLD, r0: RegOf(d), a: field.A, b: field.B);
                             break;
                         default: // stsfld
-                            if (Pop(insn.Offset) != kind)
+                            if (Pop(insn.Offset) != field.Kind)
                                 throw new NotSupportedException($"emit-patch: {site} — stsfld operand kind mismatch at IL_{insn.Offset:X4}");
+                            if (regCode)
+                                Reg(RegOp.R_STSFLD, r0: RegOf(d - 1), a: field.A, b: field.B);
                             break;
                     }
-                    if (regCode)
-                    {
-                        switch (insn.OpCode)
-                        {
-                            case ILOpCode.Ldfld:
-                                Reg(RegOp.R_LDFLD, r0: RegOf(di - 1), r1: RegOf(di - 1), a: ImportRef(importIdx));
-                                break;
-                            case ILOpCode.Stfld:
-                                Reg(RegOp.R_STFLD, r0: RegOf(di - 2), r1: RegOf(di - 1), a: ImportRef(importIdx));
-                                break;
-                            case ILOpCode.Ldsfld:
-                                Reg(RegOp.R_LDSFLD, r0: RegOf(di), a: ImportRef(importIdx));
-                                break;
-                            default: // stsfld
-                                Reg(RegOp.R_STSFLD, r0: RegOf(di - 1), a: ImportRef(importIdx));
-                                break;
-                        }
-                    }
-                    else
-                    {
-                        w.AddInsn((uint)insn.OpCode, 0, ImportRef(importIdx), 0);
-                    }
+                    if (!regCode)
+                        w.AddInsn((uint)insn.OpCode, 0, field.A, field.B);
                     break;
                 }
 
