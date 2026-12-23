@@ -4114,8 +4114,9 @@ internal sealed partial class Compilation
         return oneFromTwo ? 2 : 1;
     }
 
-    /// <summary><c><paramref name="to"/>.IsAssignableFrom(<paramref name="from"/>)</c> where
-    /// <see cref="BinderAssignable"/> answers it for certain, else null.</summary>
+    /// <summary><c><paramref name="to"/>.IsAssignableFrom(<paramref name="from"/>)</c>
+    /// without primitive widening. A null result keeps a candidate but cannot prove
+    /// specificity or satisfy a generic constraint.</summary>
     private bool? AssignableKnown(TypeDesc to, TypeDesc from)
     {
         to = PrimitiveBacked(to);
@@ -4128,6 +4129,7 @@ internal sealed partial class Compilation
             return false;
         if (to.Kind is TypeKind.SZArray or TypeKind.MDArray)
         {
+            // An SZ array can also bind to a rank-one MD array.
             bool shapeMatches = from.Kind == TypeKind.MDArray
                 ? to.Kind == TypeKind.MDArray && from.Rank == to.Rank
                 : from.Kind == TypeKind.SZArray && (to.Kind == TypeKind.SZArray || to.Rank == 1);
@@ -4285,19 +4287,13 @@ internal sealed partial class Compilation
         return false;
     }
 
-    /// <summary>DefaultBinder.SelectMethod's test of an argument type against a parameter:
-    /// identity, an object parameter, primitive widening into a primitive parameter, else
-    /// <c>IsAssignableFrom</c>. A by-ref compares its element, and a shape the model cannot
-    /// decide admits.</summary>
+    /// <summary>Only the candidate filter compares by-ref elements and admits
+    /// undecidable matches. Exact selection needs the original types and verdict.</summary>
     private bool BinderAdmits(TypeDesc parameter, TypeDesc argument)
     {
-        var p = PrimitiveBacked(parameter.Kind == TypeKind.ByRef ? parameter.Element! : parameter);
-        var a = PrimitiveBacked(argument.Kind == TypeKind.ByRef ? argument.Element! : argument);
-        if (!BinderDecides(p) || !BinderDecides(a) || BinderSame(p, a) || p.IsObject)
-            return true;
-        if (IsBinderPrimitive(p))
-            return BinderTypeCode(a) is { } source && CanChangePrimitive(source, p.Primitive);
-        return BinderAssignable(a, p);
+        var p = parameter.Kind == TypeKind.ByRef ? parameter.Element! : parameter;
+        var a = argument.Kind == TypeKind.ByRef ? argument.Element! : argument;
+        return BinderMatches(p, a) != false;
     }
 
     /// <summary><paramref name="t"/> as signatures spell it, primitive-backing classes as
@@ -4386,53 +4382,6 @@ internal sealed partial class Compilation
             PrimitiveTypeCode.Single => target is PrimitiveTypeCode.Double,
             _ => false,
         };
-
-    /// <summary><c>IsAssignableFrom</c> between decidable, distinct types for a parameter that
-    /// is neither object nor primitive. A negative answer stands only over a hierarchy the
-    /// model holds in full.</summary>
-    private bool BinderAssignable(TypeDesc a, TypeDesc p)
-    {
-        if (p.Kind is TypeKind.SZArray or TypeKind.MDArray)
-        {
-            // Array casting also takes an SZ array to a rank-one MD array.
-            bool shapeMatches = a.Kind == TypeKind.MDArray
-                ? p.Kind == TypeKind.MDArray && a.Rank == p.Rank
-                : a.Kind == TypeKind.SZArray && (p.Kind == TypeKind.SZArray || p.Rank == 1);
-            if (!shapeMatches)
-                return false;
-            var ae = PrimitiveBacked(a.Element!);
-            var pe = PrimitiveBacked(p.Element!);
-            bool valueA = IsBinderValueType(ae), valueP = IsBinderValueType(pe);
-            // Value elements never cast to reference ones. Among themselves the CLR also
-            // equates same-size integral and enum elements, so any pair admits.
-            if (valueA || valueP)
-                return valueA && valueP;
-            return BinderSame(ae, pe) || pe.IsObject || BinderAssignable(ae, pe);
-        }
-        if (p.Kind != TypeKind.Class)
-            return false;
-        var pc = EnsureShape(p.Class!);
-        if (pc.IsValueType || pc.IsEnum)
-            return GenericDefFullName(pc) == "System.Nullable" && pc.Context.TypeArgs is [{ } underlying]
-                && BinderSame(underlying, a);
-        if (a.Kind is TypeKind.SZArray or TypeKind.MDArray)
-            return pc.IsInterface || pc.FullName == "System.Array";
-        var ac = a.Kind == TypeKind.Class ? a.Class! : FindClassByFullName("System." + a.Primitive);
-        if (ac is null || !HierarchyFinal(ac))
-            return true;
-        if (IsBinderValueType(a))
-        {
-            if (!pc.IsInterface)
-                return pc.FullName == "System.ValueType" || (pc.FullName == "System.Enum" && ac.IsEnum);
-            if (ImplementsInterface(ac, pc))
-                return true;
-        }
-        else if (RefAssignable(a, p))
-            return true;
-        // Reflection may close an instantiation over a primitive-backing class, which
-        // identity reads as distinct; any instantiation of the parameter's definition admits.
-        return pc.GenericArity > 0 && HasInstantiationOf(ac, pc);
-    }
 
     /// <summary>Whether <paramref name="t"/> is a value type; a specialization learns that
     /// with its shape.</summary>

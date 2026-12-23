@@ -2488,24 +2488,16 @@ internal sealed partial class Compilation
         // Pass 2 (all modules): bases, fields, methods.
         foreach (var cls in Classes.ToList())
         {
-            // Every type of every loaded assembly gets a model here, reachable or not,
-            // with every signature eagerly decoded — so an oversized reference closure
-            // shows up as heap growth in this loop before reachability even starts.
+            // Every loaded type gets a model before reachability, even when its
+            // member signatures are never requested.
             MemoryGuard.Check("build-model");
             var module = cls.Module;
             var reader = module.Reader;
             var td = reader.GetTypeDefinition(cls.Handle);
-            cls.IsByRefLike = IsByRefLikeType(reader, td);
-            cls.InlineArrayLength = InlineArrayLength(reader, td);
+            ReadShapeAttributes(cls, td);
             if (cls.Name == "BlocksBuffer" && NumberBigIntegerLayout.FromBuffer(cls) is { } numberLayout)
                 module.NumberBigInteger = numberLayout;
-            cls.IsExplicitLayout = (td.Attributes & TypeAttributes.LayoutMask) == TypeAttributes.ExplicitLayout;
-            cls.IsAutoLayout = (td.Attributes & TypeAttributes.LayoutMask) == TypeAttributes.AutoLayout;
-            var typeLayout = td.GetLayout();
-            cls.LayoutPack = typeLayout.PackingSize;
-            cls.LayoutSize = typeLayout.Size;
-            cls.LayoutCharSetUnicode =
-                (td.Attributes & TypeAttributes.StringFormatMask) == TypeAttributes.UnicodeClass;
+            ReadClassLayout(cls, td);
 
             if (!td.BaseType.IsNil && td.BaseType.Kind == HandleKind.TypeDefinition)
             {
@@ -2576,31 +2568,11 @@ internal sealed partial class Compilation
                     cls.BaseClass = bt.Class;
             }
 
-            // A FieldInfo per field row, but NO decoded type — see FieldInfo.Type. The rows are
-            // the type's shape and every reader that names the type reads them; what those rows
-            // are TYPED at is a separate question, asked only by whoever lays the type out,
-            // reflects over it or touches it with a body. Context is what the deferred decode
-            // needs, and for a Pass-2 class it is empty.
             foreach (var fdh in td.GetFields())
             {
                 var fd = reader.GetFieldDefinition(fdh);
                 ModelCensus.FieldsPass2++;
-                var fm = ReadFieldMarshal(reader, fd);
-                cls.Fields.Add(new FieldInfo
-                {
-                    DeclaringClass = cls,
-                    Name = reader.GetString(fd.Name),
-                    Handle = fdh,
-                    IsStatic = (fd.Attributes & FieldAttributes.Static) != 0,
-                    IsLiteral = (fd.Attributes & FieldAttributes.Literal) != 0,
-                    IsThreadStatic = HasThreadStatic(reader, fd),
-                    ByValArraySize = ByValArraySizeOf(fm),
-                    MarshalAs = fm.Kind,
-                    MarshalSizeConst = fm.SizeConst,
-                    MarshalArraySubType = fm.ArraySubType,
-                    ExplicitOffset = fd.GetOffset(),
-                    Attributes = fd.Attributes,
-                });
+                cls.Fields.Add(ReadFieldInfo(cls, fdh, fd));
             }
 
             // An enum's underlying integer type is the type of its single instance

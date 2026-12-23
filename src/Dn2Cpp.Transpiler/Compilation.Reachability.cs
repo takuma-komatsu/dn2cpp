@@ -6006,10 +6006,9 @@ internal sealed partial class Compilation
     /// decide whether a class registers with ClassDB at all. Keeping shape eager makes
     /// that entire class of bug unrepresentable rather than merely unlikely.</para>
     ///
-    /// <para>What it costs is one signature decode each for the base, the fields and the
-    /// interfaces. What it does not cost is the members — see
-    /// <see cref="CompleteMembers"/>, which is where the model's weight and its
-    /// non-termination both actually live.</para></summary>
+    /// <para>Base and interface signatures can name more specializations. Field
+    /// types stay deferred except for enum storage. Methods are populated by
+    /// <see cref="CompleteMembers"/>.</para></summary>
     private void CompleteShape(ClassInfo spec)
     {
         if (spec.ShapeCompleted)
@@ -6045,15 +6044,8 @@ internal sealed partial class Compilation
         var module = spec.Module;
         var reader = module.Reader;
         var td = reader.GetTypeDefinition(spec.Handle);
-        spec.IsByRefLike = IsByRefLikeType(reader, td);
-        spec.InlineArrayLength = InlineArrayLength(reader, td);
-        spec.IsExplicitLayout = (td.Attributes & TypeAttributes.LayoutMask) == TypeAttributes.ExplicitLayout;
-        spec.IsAutoLayout = (td.Attributes & TypeAttributes.LayoutMask) == TypeAttributes.AutoLayout;
-        var typeLayout = td.GetLayout();
-        spec.LayoutPack = typeLayout.PackingSize;
-        spec.LayoutSize = typeLayout.Size;
-        spec.LayoutCharSetUnicode =
-            (td.Attributes & TypeAttributes.StringFormatMask) == TypeAttributes.UnicodeClass;
+        ReadShapeAttributes(spec, td);
+        ReadClassLayout(spec, td);
         var ctx = spec.Context;
 
         if (!td.BaseType.IsNil)
@@ -6100,39 +6092,15 @@ internal sealed partial class Compilation
             }
         }
 
-        // No field type is decoded here — see FieldInfo.Type, and the method loop below, which
-        // says the same of signatures. So completing a specialization's SHAPE
-        // instantiates none of the generics its fields are merely TYPED at, and a field typed at a
-        // deeper instantiation of its own declaring type mints nothing until something asks
-        // that field what it is. What this loop must get right is Context — the whole of what
-        // the deferred decode needs — and it is right by construction: it is spec.Context.
         foreach (var fdh in td.GetFields())
         {
             var fd = reader.GetFieldDefinition(fdh);
             ModelCensus.FieldsSpec++;
-            var fm = ReadFieldMarshal(reader, fd);
-            spec.Fields.Add(new FieldInfo
-            {
-                DeclaringClass = spec,
-                Name = reader.GetString(fd.Name),
-                Handle = fdh,
-                IsStatic = (fd.Attributes & FieldAttributes.Static) != 0,
-                IsLiteral = (fd.Attributes & FieldAttributes.Literal) != 0,
-                IsThreadStatic = HasThreadStatic(reader, fd),
-                ByValArraySize = ByValArraySizeOf(fm),
-                MarshalAs = fm.Kind,
-                MarshalSizeConst = fm.SizeConst,
-                MarshalArraySubType = fm.ArraySubType,
-                ExplicitOffset = fd.GetOffset(),
-                Attributes = fd.Attributes,
-            });
+            spec.Fields.Add(ReadFieldInfo(spec, fdh, fd));
         }
 
-        // CompleteShape leaves the breadcrumb alone: neither loop above decodes a
-        // member, and the base/interface decodes below are not a member's signature. Whoever
-        // asked for this shape keeps their attribution — a decode's drain runs outside the
-        // finally that restores it, so a specialization completed from inside a field or
-        // signature decode is still attributed to the member that named it.
+        // Base and interface decodes keep the attribution of the member that
+        // requested this shape for expansion-limit diagnostics.
         foreach (var iih in td.GetInterfaceImplementations())
         {
             var ii = reader.GetInterfaceImplementation(iih);
@@ -6150,6 +6118,47 @@ internal sealed partial class Compilation
         // instance field's type, a primitive, so this one decode mints nothing.
         NoteEnumStorage(spec);
         ApplyPreservationAfterShape(spec);
+    }
+
+    private static void ReadShapeAttributes(ClassInfo cls, TypeDefinition td)
+    {
+        var reader = cls.Module.Reader;
+        cls.IsByRefLike = IsByRefLikeType(reader, td);
+        cls.InlineArrayLength = InlineArrayLength(reader, td);
+    }
+
+    private static void ReadClassLayout(ClassInfo cls, TypeDefinition td)
+    {
+        cls.IsExplicitLayout = (td.Attributes & TypeAttributes.LayoutMask) == TypeAttributes.ExplicitLayout;
+        cls.IsAutoLayout = (td.Attributes & TypeAttributes.LayoutMask) == TypeAttributes.AutoLayout;
+        var typeLayout = td.GetLayout();
+        cls.LayoutPack = typeLayout.PackingSize;
+        cls.LayoutSize = typeLayout.Size;
+        cls.LayoutCharSetUnicode =
+            (td.Attributes & TypeAttributes.StringFormatMask) == TypeAttributes.UnicodeClass;
+    }
+
+    // FieldInfo.Type uses the declaring class's context on first read. Decoding
+    // here could instantiate a deeper specialization through an unused field.
+    private static FieldInfo ReadFieldInfo(ClassInfo cls, FieldDefinitionHandle handle, FieldDefinition fd)
+    {
+        var reader = cls.Module.Reader;
+        var fm = ReadFieldMarshal(reader, fd);
+        return new FieldInfo
+        {
+            DeclaringClass = cls,
+            Name = reader.GetString(fd.Name),
+            Handle = handle,
+            IsStatic = (fd.Attributes & FieldAttributes.Static) != 0,
+            IsLiteral = (fd.Attributes & FieldAttributes.Literal) != 0,
+            IsThreadStatic = HasThreadStatic(reader, fd),
+            ByValArraySize = ByValArraySizeOf(fm),
+            MarshalAs = fm.Kind,
+            MarshalSizeConst = fm.SizeConst,
+            MarshalArraySubType = fm.ArraySubType,
+            ExplicitOffset = fd.GetOffset(),
+            Attributes = fd.Attributes,
+        };
     }
 
     private static void NoteEnumStorage(ClassInfo cls)
