@@ -654,7 +654,7 @@ internal sealed partial class MethodCompiler
             string receiverType = CoreIntrinsics.IsScalarNumericLeaf(callee)
                 || callee.DeclaringClass.FullName == "System.Text.StringBuilder"
                 || CoreIntrinsics.IsTaskFactoryApmBody(callee)
-                || CoreIntrinsics.IsTaskLifecycle(callee)
+                || CoreIntrinsics.IsTaskSchedulerOperation(callee) || CoreIntrinsics.IsTaskLifecycle(callee)
                 || CoreIntrinsics.IsDateTimeCultureManagedBody(callee)
                 || CoreIntrinsics.IsTextInfoMappedBody(callee)
                 || CoreIntrinsics.IsReflectionManagedBody(callee)
@@ -2184,12 +2184,14 @@ internal sealed partial class MethodCompiler
                 if (CoreIntrinsics.IsTaskSchedulerId(bound))
                     return $"(void*)+[](Dn2CppObject*, {receiverCpp} self) -> int32_t {{ return {bound.Emittable.CppName}((Dn2CppObject*)self); }}";
                 string taskCpp = NfiErasedAbi(CppTypes.Of(invokeRow.Signature.ParameterTypes[1]));
-                if (CoreIntrinsics.IsTaskFinish(bound))
+                var lifecycle = CoreIntrinsics.ClassifyTaskLifecycle(bound);
+                if (lifecycle.Kind == TaskLifecycleKind.Finish)
                     return $"(void*)+[](Dn2CppObject*, {receiverCpp} self, {taskCpp} executed) -> void {{ {bound.Emittable.CppName}((Dn2CppTask*)self, executed); }}";
-                if (CoreIntrinsics.IsTaskAddException(bound))
+                if (lifecycle.IsAddException)
                 {
-                    string parameter = bound.Signature.ParameterTypes.Length == 2 ? ", int32_t cancellation" : "";
-                    string argument = bound.Signature.ParameterTypes.Length == 2 ? ", cancellation" : "";
+                    bool withCancellation = lifecycle.Kind == TaskLifecycleKind.AddExceptionWithCancellation;
+                    string parameter = withCancellation ? ", int32_t cancellation" : "";
+                    string argument = withCancellation ? ", cancellation" : "";
                     return $"(void*)+[](Dn2CppObject*, {receiverCpp} self, {taskCpp} value{parameter}) -> void {{ {bound.Emittable.CppName}((Dn2CppTask*)self, (Dn2CppObject*)value{argument}); }}";
                 }
                 bool inline = CoreIntrinsics.IsTaskSchedulerInline(bound);
@@ -2439,51 +2441,20 @@ internal sealed partial class MethodCompiler
                 source = $"({hint.Expr}).source";
         }
         EmitCanceledExcRegistration();
-        if (hasState)
+        var state = hasState ? Pop() : null;
+        var del = Pop();
+        string suffix = "void", invoke = "";
+        if (tres is not null)
         {
-            var state = Pop(); // object? state (passed to the delegate)
-            var sdel = Pop();  // Action<object?>
-            string stateFunction = tres is null ? "dn2cpp_task_cold_void_state" : CppTypes.KindOf(tres) switch
-            {
-                StackKind.I4 => "dn2cpp_task_cold_i4_state",
-                StackKind.I8 => "dn2cpp_task_cold_i8_state",
-                StackKind.R8 => tres is { Primitive: PrimitiveTypeCode.Single }
-                    ? "dn2cpp_task_cold_r4_state" : "dn2cpp_task_cold_r8_state",
-                StackKind.Ref => "dn2cpp_task_cold_ref_state",
-                StackKind.Struct => "dn2cpp_task_cold_struct_state",
-                _ => throw new NotSupportedException($"Task<{tres}> stateful result kind is unsupported"),
-            };
-            string invoke = tres is not null && CppTypes.KindOf(tres) == StackKind.Struct
-                ? ", " + TaskStructResultStateThunk(CppTypes.Of(tres)) : "";
-            PushStampedTask(
-                $"{stateFunction}((Dn2CppObject*)({sdel.Expr}), {Cast(state, "Dn2CppObject*")}{invoke}, {options}, {source})",
-                taskType);
-            return;
+            var result = new TaskCallbackResult(tres);
+            suffix = result.WorkerSuffix ?? throw (hasState
+                ? new NotSupportedException($"Task<{tres}> stateful result kind is unsupported")
+                : UnsupportedTaskResult("new Task", tres));
+            invoke = result.WorkerThunkArgument(hasState);
         }
-        // A value-type result rides the boxing trampoline (TaskStructResultThunk) stored as
-        // the cold task's thunk — the newobj mirror of Task.Run<TStruct>. Start() /
-        // RunSynchronously() run it, and .Result / await read the boxed struct back.
-        if (tres is not null && CppTypes.KindOf(tres) == StackKind.Struct)
-        {
-            var sdel = Pop(); // Func<TResult>
-            PushStampedTask(
-                $"dn2cpp_task_cold_struct((Dn2CppObject*)({sdel.Expr}), {TaskStructResultThunk(CppTypes.Of(tres))}, {options}, {source})",
-                taskType);
-            return;
-        }
-        string fn = tres is null ? "dn2cpp_task_cold_void" : CppTypes.KindOf(tres) switch
-        {
-            StackKind.I8 => "dn2cpp_task_cold_i8",
-            StackKind.R8 => tres is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Single }
-                ? "dn2cpp_task_cold_r4" : "dn2cpp_task_cold_r8",
-            StackKind.I4 => "dn2cpp_task_cold_i4",
-            StackKind.Ref => "dn2cpp_task_cold_ref",
-            _ => throw new NotSupportedException(
-                $"{_method.DeclaringClass.FullName}.{_method.Name}: new Task<{tres}> " +
-                "result kind not supported yet (int/long/float/double/reference only)"),
-        };
-        var del = Pop(); // Action or Func<TResult>
-        PushStampedTask($"{fn}((Dn2CppObject*)({del.Expr}), {options}, {source})", taskType);
+        string fn = $"dn2cpp_task_cold_{suffix}" + (hasState ? "_state" : "");
+        string stateArg = state is null ? "" : ", " + Cast(state, "Dn2CppObject*");
+        PushStampedTask($"{fn}((Dn2CppObject*)({del.Expr}){stateArg}{invoke}, {options}, {source})", taskType);
     }
 
     /// <summary>The IValueTaskSource-backed <c>new ValueTask(&lt;T&gt;)(source,

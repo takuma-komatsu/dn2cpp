@@ -1959,8 +1959,8 @@ internal sealed partial class MethodCompiler
             var rsig = MethodSpecSig(msh, methodArgs);
             // Explicit Run<Task<T>>(Func<Task<T>>) returns Task<Task<T>>; only
             // the overload whose delegate result is Task<TResult> unwraps.
-            bool unwrap = DelegateReturnsTask(rsig.ParameterTypes[0])
-                && rsig.ParameterTypes[0].Class!.Context.TypeArgs[0].Class != tres.Class;
+            bool returnsTask = DelegateReturnsTask(rsig.ParameterTypes[0]);
+            bool unwrap = returnsTask && rsig.ParameterTypes[0].Class!.Context.TypeArgs[0].Class != tres.Class;
             string source = rsig.ParameterTypes.Length == 2 ? $"({Pop().Expr}).source" : "nullptr";
             var del = Pop(); // Func<TResult> or Func<Task<TResult>>
             EmitCanceledExcRegistration();
@@ -1969,35 +1969,18 @@ internal sealed partial class MethodCompiler
                 PushStampedTask($"dn2cpp_task_run_unwrap((Dn2CppObject*)({del.Expr}), {source})", rsig.ReturnType);
                 return;
             }
-            if (DelegateReturnsTask(rsig.ParameterTypes[0]))
+            if (returnsTask)
             {
                 // A returned inner task can own this worker's scheduler callbacks.
                 PushStampedTask($"dn2cpp_task_run_nested((Dn2CppObject*)({del.Expr}), DN2CPP_TASK_DENY_CHILD_ATTACH, {source})",
                     rsig.ReturnType);
                 return;
             }
-            // A value-type result rides a boxing trampoline (TaskStructResultThunk): the
-            // struct does not fit the 8-byte slot, so the worker boxes it and the awaiter
-            // reads it back by TResult, exactly like the async-builder SetResult path.
-            if (CppTypes.KindOf(tres) == StackKind.Struct)
-            {
-                PushStampedTask(
-                    $"dn2cpp_task_run_struct((Dn2CppObject*)({del.Expr}), {TaskStructResultThunk(CppTypes.Of(tres))}, DN2CPP_TASK_DENY_CHILD_ATTACH, {source})",
-                    rsig.ReturnType);
-                return;
-            }
-            string fn = CppTypes.KindOf(tres) switch
-            {
-                StackKind.I8 => "dn2cpp_task_run_i8",
-                StackKind.R8 => tres is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Single }
-                    ? "dn2cpp_task_run_r4" : "dn2cpp_task_run_r8",
-                StackKind.I4 => "dn2cpp_task_run_i4",
-                StackKind.Ref => "dn2cpp_task_run_ref",
-                _ => throw new NotSupportedException(
-                    $"{Method.DeclaringClass.FullName}.{Method.Name}: Task.Run<{tres}> " +
-                    "result kind not supported yet (int/long/float/double/reference only)"),
-            };
-            PushStampedTask($"{fn}((Dn2CppObject*)({del.Expr}), DN2CPP_TASK_DENY_CHILD_ATTACH, {source})", rsig.ReturnType);
+            var result = new TaskCallbackResult(tres);
+            string suffix = result.WorkerSuffix ?? throw UnsupportedTaskResult("Task.Run", tres);
+            string invoke = result.WorkerThunkArgument(hasState: false);
+            PushStampedTask($"dn2cpp_task_run_{suffix}((Dn2CppObject*)({del.Expr}){invoke}, DN2CPP_TASK_DENY_CHILD_ATTACH, {source})",
+                rsig.ReturnType);
             return;
         }
 
@@ -2044,52 +2027,34 @@ internal sealed partial class MethodCompiler
             bool cwHasState = cwDel.Context.TypeArgs.Length == 3;
             string cwOpts = PopContinuationHints(cwsig.ParameterTypes, cwHasState ? 2 : 1, out var cwScheduler, out string cwSource);
             string schedulerArgs = TaskDispatchArgument(cwScheduler, cwsig.ParameterTypes, cwsig.ReturnType);
-            if (cwHasState)
+            var state = cwHasState ? Pop() : null;
+            var continuation = Pop();
+            var antecedent = Pop();
+            EmitArgumentRequired(continuation, "continuationFunction");
+            if (cwScheduler is { } scheduler)
+                EmitArgumentRequired(scheduler, "scheduler");
+
+            var result = new TaskCallbackResult(tnew);
+            string function, invoke;
+            if (state is not null)
             {
-                var state = Pop();
-                var continuation = Pop();
-                var antecedent = Pop();
-                EmitArgumentRequired(continuation, "continuationFunction");
-                if (cwScheduler is { } scheduler)
-                    EmitArgumentRequired(scheduler, "scheduler");
-                Push(StackKind.Ref, "Dn2CppTask*", $"dn2cpp_task_continue_with_state_result((Dn2CppTask*)({antecedent.Expr}), "
-                    + $"(Dn2CppObject*)({continuation.Expr}), {Cast(state, "Dn2CppObject*")}, "
-                    + $"{TaskContWithStateResultThunk(tnew)}, {cwOpts}, {cwSource}, {schedulerArgs})");
-                return;
+                function = "dn2cpp_task_continue_with_state_result";
+                invoke = $"{Cast(state, "Dn2CppObject*")}, {result.Thunk(hasAntecedent: true, hasState: true)}";
             }
-            // A value-type continuation result rides the boxing trampoline (the ContinueWith
-            // mirror of Task.Run<TStruct>); the delegate takes the settled antecedent.
-            if (CppTypes.KindOf(tnew) == StackKind.Struct)
+            else if (result.IsStruct)
             {
-                var cwds = Pop(); // Func<Task(<T>), TNewResult>
-                var cwts = Pop(); // the antecedent task receiver
-                EmitArgumentRequired(cwds, "continuationFunction");
-                if (cwScheduler is { } cs)
-                    EmitArgumentRequired(cs, "scheduler");
-                Push(StackKind.Ref, "Dn2CppTask*",
-                    $"dn2cpp_task_continue_with_struct((Dn2CppTask*)({cwts.Expr}), " +
-                    $"(Dn2CppObject*)({cwds.Expr}), {TaskStructContWithThunk(CppTypes.Of(tnew))}, {cwOpts}, {cwSource}, {schedulerArgs})");
-                return;
+                function = "dn2cpp_task_continue_with_struct";
+                invoke = result.Thunk(hasAntecedent: true, hasState: false);
             }
-            string cwKind = CppTypes.KindOf(tnew) switch
+            else
             {
-                StackKind.I8 => "DN2CPP_CONTWITH_I8",
-                StackKind.R8 => tnew is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Single }
-                    ? "DN2CPP_CONTWITH_R4" : "DN2CPP_CONTWITH_R8",
-                StackKind.I4 => "DN2CPP_CONTWITH_I4",
-                StackKind.Ref => "DN2CPP_CONTWITH_REF",
-                _ => throw new NotSupportedException(
-                    $"{Method.DeclaringClass.FullName}.{Method.Name}: Task.ContinueWith<{tnew}> " +
-                    "result kind not supported yet (int/long/float/double/reference only)"),
-            };
-            var cwd = Pop(); // Func<Task(<T>), TNewResult>
-            var cwt = Pop(); // the antecedent task receiver
-            EmitArgumentRequired(cwd, "continuationFunction");
-            if (cwScheduler is { } cs2)
-                EmitArgumentRequired(cs2, "scheduler");
+                function = "dn2cpp_task_continue_with";
+                string kind = result.ContinuationKind ?? throw UnsupportedTaskResult("Task.ContinueWith", tnew);
+                invoke = $"nullptr, {kind}";
+            }
             Push(StackKind.Ref, "Dn2CppTask*",
-                $"dn2cpp_task_continue_with((Dn2CppTask*)({cwt.Expr}), (Dn2CppObject*)({cwd.Expr}), "
-                + $"nullptr, {cwKind}, {cwOpts}, {cwSource}, {schedulerArgs})");
+                $"{function}((Dn2CppTask*)({antecedent.Expr}), (Dn2CppObject*)({continuation.Expr}), "
+                + $"{invoke}, {cwOpts}, {cwSource}, {schedulerArgs})");
             return;
         }
 
@@ -2420,35 +2385,13 @@ internal sealed partial class MethodCompiler
             Push(StackKind.Ref, "Dn2CppTask*", $"dn2cpp_task_run_nested((Dn2CppObject*)({fdel.Expr}), {options}, {source}, {scheduler})");
             return;
         }
-        // A value-type result rides the same boxing trampoline as Task.Run<TStruct>.
-        if (CppTypes.KindOf(tres) == StackKind.Struct)
-        {
-            if (hasState)
-                throw new NotSupportedException($"{Method.DeclaringClass.FullName}.{Method.Name}: TaskFactory.StartNew<{tres}> with state and struct result is not supported yet");
-            Push(StackKind.Ref, "Dn2CppTask*",
-                $"dn2cpp_task_run_struct((Dn2CppObject*)({fdel.Expr}), {TaskStructResultThunk(CppTypes.Of(tres))}, {options}, {source}, {scheduler})");
-            return;
-        }
-        string ffn = (CppTypes.KindOf(tres), hasState) switch
-        {
-            (StackKind.I8, false) => "dn2cpp_task_run_i8",
-            (StackKind.I8, true) => "dn2cpp_task_run_i8_state",
-            (StackKind.R8, false) => tres is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Single }
-                ? "dn2cpp_task_run_r4" : "dn2cpp_task_run_r8",
-            (StackKind.R8, true) => tres is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Single }
-                ? "dn2cpp_task_run_r4_state" : "dn2cpp_task_run_r8_state",
-            (StackKind.I4, false) => "dn2cpp_task_run_i4",
-            (StackKind.I4, true) => "dn2cpp_task_run_i4_state",
-            (StackKind.Ref, false) => "dn2cpp_task_run_ref",
-            (StackKind.Ref, true) => "dn2cpp_task_run_ref_state",
-            _ => throw new NotSupportedException(
-                $"{Method.DeclaringClass.FullName}.{Method.Name}: TaskFactory.StartNew<{tres}> " +
-                "result kind not supported yet (int/long/float/double/reference only)"),
-        };
-        if (hasState && state is not null)
-            Push(StackKind.Ref, "Dn2CppTask*", $"{ffn}((Dn2CppObject*)({fdel.Expr}), {Cast(state, "Dn2CppObject*")}, {options}, {source}, {scheduler})");
-        else
-            Push(StackKind.Ref, "Dn2CppTask*", $"{ffn}((Dn2CppObject*)({fdel.Expr}), {options}, {source}, {scheduler})");
+        var result = new TaskCallbackResult(tres);
+        if (hasState && result.IsStruct)
+            throw new NotSupportedException($"{Method.DeclaringClass.FullName}.{Method.Name}: TaskFactory.StartNew<{tres}> with state and struct result is not supported yet");
+        string suffix = result.WorkerSuffix ?? throw UnsupportedTaskResult("TaskFactory.StartNew", tres);
+        string fn = $"dn2cpp_task_run_{suffix}" + (hasState ? "_state" : "");
+        string invoke = state is not null ? ", " + Cast(state, "Dn2CppObject*") : result.WorkerThunkArgument(hasState: false);
+        Push(StackKind.Ref, "Dn2CppTask*", $"{fn}((Dn2CppObject*)({fdel.Expr}){invoke}, {options}, {source}, {scheduler})");
         return;
     }
 

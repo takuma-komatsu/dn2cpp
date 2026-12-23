@@ -3,6 +3,35 @@ using System.Reflection.Metadata;
 
 namespace Dn2Cpp;
 
+internal enum TaskLifecycleKind
+{
+    None,
+    PromiseCtor,
+    PromiseCtorWithState,
+    MarkStarted,
+    TrySetResult,
+    TrySetResultWithValue,
+    AddException,
+    AddExceptionWithCancellation,
+    Finish,
+}
+
+internal readonly struct TaskLifecycle
+{
+    internal readonly TaskLifecycleKind Kind;
+    internal readonly bool IsManagedForwarder;
+
+    internal TaskLifecycle(TaskLifecycleKind kind, bool managedForwarder = false)
+    {
+        Kind = kind;
+        IsManagedForwarder = managedForwarder;
+    }
+
+    internal bool IsNative => Kind != TaskLifecycleKind.None && !IsManagedForwarder;
+    internal bool IsAddException => Kind is TaskLifecycleKind.AddException or TaskLifecycleKind.AddExceptionWithCancellation;
+    internal bool NeedsExceptionHolder => IsNative && IsAddException;
+}
+
 internal static partial class CoreIntrinsics
 {
     internal static bool IsTaskFactoryOwner(ClassInfo owner) =>
@@ -129,9 +158,11 @@ internal static partial class CoreIntrinsics
             throw new NotSupportedException("Task lifecycle member requires its exact CoreLib declaration");
     }
 
-    internal static bool IsTaskLifecycle(MethodInfo method)
+    internal static bool IsTaskLifecycle(MethodInfo method) =>
+        ClassifyTaskLifecycle(method).Kind != TaskLifecycleKind.None;
+
+    internal static TaskLifecycle ClassifyTaskLifecycle(MethodInfo method)
     {
-        if (IsTaskSchedulerOperation(method)) return true;
         var owner = method.DeclaringClass;
         if (method.Name is not (".ctor" or "TrySetResult" or "MarkStarted" or "AddException" or "Finish") || !IsTaskLifecycleOwner(owner)
             || method.Module.AssemblyName != "System.Private.CoreLib" || owner.Module != method.Module
@@ -141,21 +172,26 @@ internal static partial class CoreIntrinsics
             || method.ImplAttributes != MethodImplAttributes.IL
             || method.Attributes != (MethodAttributes.Assembly | MethodAttributes.HideBySig
                 | (method.Name == ".ctor" ? MethodAttributes.SpecialName | MethodAttributes.RTSpecialName : 0)))
-            return false;
+            return default;
         var reader = method.Module.Reader;
         var type = reader.GetTypeDefinition(owner.Handle);
         var definition = reader.GetMethodDefinition(method.Handle);
         bool generic = reader.StringComparer.Equals(type.Name, "Task`1");
         int arity = generic ? 1 : 0;
-        return type.GetDeclaringType().IsNil && type.GetGenericParameters().Count == arity
-            && owner.GenericArity == arity && owner.Context.TypeArgs.Length == arity
-            && method.Context.TypeArgs.Length == arity
-            && definition.GetDeclaringType() == owner.Handle && definition.GetGenericParameters().Count == 0
-            && reader.StringComparer.Equals(definition.Name, method.Name)
-            && definition.Attributes == method.Attributes && definition.ImplAttributes == method.ImplAttributes
-            && definition.RelativeVirtualAddress == method.Rva
-            && IsTaskLifecycleSignature(method.Name, generic, reader.GetBlobReader(definition.Signature))
-            && (!method.SignatureReady || IsTaskLifecycleDecodedSignature(method, method.Signature));
+        if (!type.GetDeclaringType().IsNil || type.GetGenericParameters().Count != arity
+            || owner.GenericArity != arity || owner.Context.TypeArgs.Length != arity
+            || method.Context.TypeArgs.Length != arity
+            || definition.GetDeclaringType() != owner.Handle || definition.GetGenericParameters().Count != 0
+            || !reader.StringComparer.Equals(definition.Name, method.Name)
+            || definition.Attributes != method.Attributes || definition.ImplAttributes != method.ImplAttributes
+            || definition.RelativeVirtualAddress != method.Rva)
+            return default;
+
+        var lifecycle = ClassifyTaskLifecycleSignature(method.Name, generic, reader.GetBlobReader(definition.Signature));
+        if (lifecycle.Kind != TaskLifecycleKind.None && method.SignatureReady
+            && !IsTaskLifecycleDecodedSignature(method, lifecycle.Kind, method.Signature))
+            return default;
+        return lifecycle;
     }
 
     internal static bool IsManagedTaskEventName(string name) =>
@@ -185,74 +221,83 @@ internal static partial class CoreIntrinsics
     }
 
     internal static bool IsTaskFinish(MethodInfo method) =>
-        method.Name == "Finish" && IsTaskLifecycle(method);
+        method.Name == "Finish" && ClassifyTaskLifecycle(method).Kind == TaskLifecycleKind.Finish;
 
     internal static bool IsTaskAddException(MethodInfo method) =>
-        method.Name == "AddException" && IsTaskLifecycle(method);
-
-    internal static bool IsTaskAddExceptionForwarder(MethodInfo method) =>
-        IsTaskAddException(method)
-        && method.Module.Reader.GetBlobReader(method.Module.Reader.GetMethodDefinition(method.Handle).Signature).Length == 4;
+        method.Name == "AddException" && ClassifyTaskLifecycle(method).IsAddException;
 
     internal static bool IsTaskManagedForwarder(MethodInfo method) =>
-        IsTaskFactoryApmBody(method) || IsManagedTaskEvent(method) || IsTaskSchedulerId(method) || IsTaskSchedulerDequeue(method) || IsTaskSchedulerExecute(method) ||
-        method.Name == ".ctor" && method.DeclaringClass.GenericArity == 1 && IsTaskLifecycle(method)
-        || IsTaskAddExceptionForwarder(method);
+        IsTaskFactoryApmBody(method) || IsManagedTaskEvent(method) || IsTaskSchedulerId(method)
+        || IsTaskSchedulerDequeue(method) || IsTaskSchedulerExecute(method)
+        || ClassifyTaskLifecycle(method).IsManagedForwarder;
 
-    internal static bool IsTaskLifecycleNative(MethodInfo method) =>
-        (method.Name == "TrySetResult" || method.DeclaringClass.GenericArity == 0)
-        && IsTaskLifecycle(method) && !IsTaskAddExceptionForwarder(method) && !IsTaskSchedulerId(method);
+    internal static bool IsNativeTaskOperation(MethodInfo method) =>
+        IsTaskSchedulerInline(method) || IsTaskSchedulerQueue(method) || ClassifyTaskLifecycle(method).IsNative;
 
-    internal static bool IsTaskLifecycleSignature(string name, bool generic, BlobReader blob)
+    internal static TaskLifecycle ClassifyTaskLifecycleSignature(string name, bool generic, BlobReader blob)
     {
         if (blob.RemainingBytes < 3 || blob.ReadByte() != 0x20
-            || !blob.TryReadCompressedInteger(out int count)) return false;
+            || !blob.TryReadCompressedInteger(out int count)) return default;
         if (name == "Finish")
             return !generic && count == 1 && blob.RemainingBytes == 2
                 && blob.ReadByte() == (byte)SignatureTypeCode.Void
-                && blob.ReadByte() == (byte)SignatureTypeCode.Boolean;
+                && blob.ReadByte() == (byte)SignatureTypeCode.Boolean
+                ? new(TaskLifecycleKind.Finish) : default;
         if (name == "AddException")
-            return !generic && count is (1 or 2) && blob.RemainingBytes == count + 1
-                && blob.ReadByte() == (byte)SignatureTypeCode.Void
-                && blob.ReadByte() == (byte)SignatureTypeCode.Object
-                && (count == 1 || blob.ReadByte() == (byte)SignatureTypeCode.Boolean);
+        {
+            if (generic || count is not (1 or 2) || blob.RemainingBytes != count + 1
+                || blob.ReadByte() != (byte)SignatureTypeCode.Void
+                || blob.ReadByte() != (byte)SignatureTypeCode.Object)
+                return default;
+            // A wider compressed count is accepted, but only the four-byte declaration forwards.
+            if (count == 1)
+                return new(TaskLifecycleKind.AddException, managedForwarder: blob.Length == 4);
+            return blob.ReadByte() == (byte)SignatureTypeCode.Boolean
+                ? new(TaskLifecycleKind.AddExceptionWithCancellation) : default;
+        }
         if (name is "TrySetResult" or "MarkStarted")
-            return (!generic || name == "TrySetResult") && blob.RemainingBytes != 0
-                && blob.ReadByte() == (byte)SignatureTypeCode.Boolean && count == (generic ? 1 : 0)
-                && (!generic || blob.RemainingBytes == 2 && blob.ReadByte() == (byte)SignatureTypeCode.GenericTypeParameter
-                    && blob.ReadByte() == 0) && blob.RemainingBytes == 0;
-        if (name != ".ctor" || blob.ReadByte() != (byte)SignatureTypeCode.Void) return false;
-        if (count == 0) return blob.RemainingBytes == 0;
+        {
+            if (blob.RemainingBytes == 0 || blob.ReadByte() != (byte)SignatureTypeCode.Boolean)
+                return default;
+            if (generic)
+                return name == "TrySetResult" && count == 1 && blob.RemainingBytes == 2
+                    && blob.ReadByte() == (byte)SignatureTypeCode.GenericTypeParameter && blob.ReadByte() == 0
+                    ? new(TaskLifecycleKind.TrySetResultWithValue) : default;
+            if (count != 0 || blob.RemainingBytes != 0) return default;
+            return new(name == "MarkStarted" ? TaskLifecycleKind.MarkStarted : TaskLifecycleKind.TrySetResult);
+        }
+        if (name != ".ctor" || blob.ReadByte() != (byte)SignatureTypeCode.Void) return default;
+        if (count == 0)
+            return blob.RemainingBytes == 0 ? new(TaskLifecycleKind.PromiseCtor, managedForwarder: generic) : default;
         return count == (generic ? 2 : 3) && blob.RemainingBytes >= 3
             && blob.ReadByte() == (byte)SignatureTypeCode.Object && blob.ReadByte() == 0x11
             && blob.TryReadCompressedInteger(out int token) && (token >> 2) != 0 && (token & 3) <= 1
             && (generic || blob.RemainingBytes == 1 && blob.ReadByte() == (byte)SignatureTypeCode.Boolean)
-            && blob.RemainingBytes == 0;
+            && blob.RemainingBytes == 0
+            ? new(TaskLifecycleKind.PromiseCtorWithState, managedForwarder: generic) : default;
     }
 
-    internal static bool IsTaskLifecycleDecodedSignature(MethodInfo method, MethodSignature<TypeDesc> signature)
+    internal static bool IsTaskLifecycleDecodedSignature(MethodInfo method, TaskLifecycleKind kind,
+        MethodSignature<TypeDesc> signature)
     {
         bool generic = method.DeclaringClass.GenericArity == 1;
         if (signature.Header.RawValue != 0x20 || signature.GenericParameterCount != 0
             || signature.RequiredParameterCount != signature.ParameterTypes.Length) return false;
-        if (method.Name == "Finish")
-            return !generic && signature.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Void, IsCanonPlaceholder: false }
-                && signature.ParameterTypes is [{ Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean, IsCanonPlaceholder: false }];
-        if (method.Name == "AddException")
-            return !generic && signature.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Void, IsCanonPlaceholder: false }
-                && signature.ParameterTypes.Length is (1 or 2)
-                && signature.ParameterTypes[0] is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Object, IsCanonPlaceholder: false }
-                && (signature.ParameterTypes.Length == 1 || signature.ParameterTypes[1] is {
-                    Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean, IsCanonPlaceholder: false });
-        if (method.Name is "TrySetResult" or "MarkStarted")
-            return (!generic || method.Name == "TrySetResult")
-                && signature.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean, IsCanonPlaceholder: false }
+        if (kind is TaskLifecycleKind.TrySetResult or TaskLifecycleKind.TrySetResultWithValue or TaskLifecycleKind.MarkStarted)
+            return signature.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean, IsCanonPlaceholder: false }
                 && signature.ParameterTypes.Length == (generic ? 1 : 0)
                 && (!generic || ReferenceEquals(signature.ParameterTypes[0], method.Context.TypeArgs[0]));
         if (signature.ReturnType is not { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Void, IsCanonPlaceholder: false })
             return false;
-        if (signature.ParameterTypes.Length == 0) return true;
-        if (signature.ParameterTypes.Length != (generic ? 2 : 3)
+        if (kind == TaskLifecycleKind.Finish)
+            return signature.ParameterTypes is [{ Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean, IsCanonPlaceholder: false }];
+        if (kind is TaskLifecycleKind.AddException or TaskLifecycleKind.AddExceptionWithCancellation)
+            return signature.ParameterTypes.Length == (kind == TaskLifecycleKind.AddException ? 1 : 2)
+                && signature.ParameterTypes[0] is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Object, IsCanonPlaceholder: false }
+                && (kind == TaskLifecycleKind.AddException || signature.ParameterTypes[1] is {
+                    Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean, IsCanonPlaceholder: false });
+        if (kind == TaskLifecycleKind.PromiseCtor) return signature.ParameterTypes.Length == 0;
+        if (kind != TaskLifecycleKind.PromiseCtorWithState || signature.ParameterTypes.Length != (generic ? 2 : 3)
             || signature.ParameterTypes[0] is not { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Object, IsCanonPlaceholder: false }
             || signature.ParameterTypes[1] is not { Kind: TypeKind.Class, IsCanonPlaceholder: false, Class: { } options }
             || options.Module != method.Module || options.FullName != "System.Threading.Tasks.TaskCreationOptions"
