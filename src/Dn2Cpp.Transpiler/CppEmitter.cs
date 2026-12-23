@@ -9507,6 +9507,82 @@ internal sealed partial class CppEmitter
         return declaredStructs.Contains(bare);
     }
 
+    // Dn2CppInterpSlot sign-extends i32 in i, widens f32 in f and carries all pointers in ref.
+    private static string? InterpSlotMember(string cppType) => cppType switch
+    {
+        "int32_t" or "int64_t" => "i",
+        "float" or "double" => "f",
+        _ => cppType.EndsWith("*", StringComparison.Ordinal) ? "ref" : null,
+    };
+
+    private static bool TryGetInterpBridgeSignature(MethodInfo method, IReadOnlySet<string> declaredStructs,
+        out string retC, out string[] paramCs)
+    {
+        // BuildVtables skips interfaces, so this can be the first decode.
+        // Keep decode failures outside the catch for unsupported C++ types.
+        var sig = method.EnsureSignature().Signature;
+        retC = "void";
+        paramCs = new string[sig.ParameterTypes.Length];
+        try
+        {
+            if (!sig.ReturnType.IsVoid)
+                retC = CppTypes.Of(sig.ReturnType);
+            for (int i = 0; i < paramCs.Length; i++)
+                paramCs[i] = CppTypes.Of(sig.ParameterTypes[i]);
+        }
+        catch (NotSupportedException e) when (!Compilation.IsMustEscape(e))
+        {
+            return false;
+        }
+
+        bool CanMarshal(string cppType) =>
+            InterpSlotMember(cppType) is not null && StructDeclared(cppType, declaredStructs);
+
+        if (retC != "void" && !CanMarshal(retC))
+            return false;
+        foreach (string p in paramCs)
+            if (!CanMarshal(p))
+                return false;
+        return true;
+    }
+
+    private static void EmitInterpSlotStore(StringBuilder sb, string slot, string cppType, string value)
+    {
+        string member = InterpSlotMember(cppType)!;
+        sb.AppendLine(member == "ref"
+            ? $"    {slot}.ref = (void*){value};"
+            : $"    {slot}.{member} = {value};");
+    }
+
+    private static string ReadInterpSlot(string cppType, string slot) =>
+        $"({cppType}){slot}.{InterpSlotMember(cppType)}";
+
+    private static void EmitInterpCall(StringBuilder sb, string retC, string[] paramCs, int firstArg, string call)
+    {
+        for (int i = 0; i < paramCs.Length; i++)
+        {
+            int index = firstArg + i;
+            EmitInterpSlotStore(sb, $"s[{index}]", paramCs[i], $"a{index}");
+        }
+        if (retC == "void")
+            sb.AppendLine($"    {call};");
+        else
+            sb.AppendLine($"    return {ReadInterpSlot(retC, call)};");
+    }
+
+    private static void EmitN2MTrampoline(StringBuilder sb, string fn, string retC, string[] paramCs, string call)
+    {
+        var ps = new List<string> { "Dn2CppObject* a0" };
+        for (int i = 0; i < paramCs.Length; i++)
+            ps.Add($"{paramCs[i]} a{i + 1}");
+        sb.AppendLine($"static {retC} {fn}({string.Join(", ", ps)})");
+        sb.AppendLine("{");
+        sb.AppendLine($"    Dn2CppInterpSlot s[{paramCs.Length + 1}];");
+        sb.AppendLine("    s[0].ref = a0;");
+        EmitInterpCall(sb, retC, paramCs, firstArg: 1, call);
+        sb.AppendLine("}");
+    }
+
     /// <summary>Hot-update base build: pre-emits the N2M vtable trampolines —
     /// one native function per distinct (vtable slot, signature shape) pair
     /// over the emitted classes' vtables — plus the registration table the
@@ -9518,24 +9594,13 @@ internal sealed partial class CppEmitter
     /// arguments into interpreter slots, and forwards to dn2cpp_interp_vcall
     /// with its baked slot number; the slot bake is safe because every slot's
     /// signature is a V line of the hashed ABI contract (slot freeze). Slots
-    /// whose shape falls outside the bridged surface (by-value structs, byrefs,
+    /// whose shape falls outside the bridged surface (by-value structs,
     /// unsigned/native ints, …) get no bridge — the patch converter's method
     /// fence rejects overrides of those shapes at bake time, and a mismatched
     /// BPI fails loudly at load.</summary>
     private static void EmitN2MTrampolines(StringBuilder sb, IReadOnlyList<ClassInfo> vtableClasses,
         IReadOnlySet<string> declaredStructs)
     {
-        // The interpreter-slot member carrying a value of the given emitted C++
-        // type, or null when the type is outside the bridged marshalling shapes
-        // (mirrors the interpreter's Slot invariants: i32 sign-extended in `i`,
-        // f32 widened in `f`, any pointer in `ref`).
-        static string? SlotMember(string cppType) => cppType switch
-        {
-            "int32_t" or "int64_t" => "i",
-            "float" or "double" => "f",
-            _ => cppType.EndsWith("*", StringComparison.Ordinal) ? "ref" : null,
-        };
-
         var bodies = new StringBuilder();
         var rows = new List<string>();
         var seenRows = new HashSet<string>(StringComparer.Ordinal);
@@ -9549,30 +9614,7 @@ internal sealed partial class CppEmitter
                 string shape = sigKey.Substring(sigKey.IndexOf('('));
                 if (!seenRows.Add(slot + "|" + shape))
                     continue;
-                // The slot's C++ ABI; a shape CppTypes cannot render (open
-                // generics, exotic externals) is outside the bridged surface.
-                // Decode outside the try (see the interface trampolines below): the
-                // catch is for the render, and a signature that will not decode must
-                // fail the transpile rather than silently drop a slot the patch
-                // loader is going to look for.
-                owner.EnsureSignature();
-                string retC;
-                var paramCs = new List<string>();
-                try
-                {
-                    retC = owner.Signature.ReturnType.IsVoid
-                        ? "void"
-                        : CppTypes.Of(owner.Signature.ReturnType);
-                    foreach (var p in owner.Signature.ParameterTypes)
-                        paramCs.Add(CppTypes.Of(p));
-                }
-                catch (NotSupportedException e) when (!Compilation.IsMustEscape(e))
-                {
-                    continue;
-                }
-                if (retC != "void" && (SlotMember(retC) is null || !StructDeclared(retC, declaredStructs)))
-                    continue;
-                if (paramCs.Any(p => SlotMember(p) is null || !StructDeclared(p, declaredStructs)))
+                if (!TryGetInterpBridgeSignature(owner, declaredStructs, out var retC, out var paramCs))
                     continue;
 
                 string fnKey = slot + "|" + retC + "|" + string.Join(",", paramCs);
@@ -9580,26 +9622,8 @@ internal sealed partial class CppEmitter
                 {
                     fn = $"dn2cpp_n2m_{fnBySig.Count}";
                     fnBySig[fnKey] = fn;
-                    var ps = new List<string> { "Dn2CppObject* a0" };
-                    for (int i = 0; i < paramCs.Count; i++)
-                        ps.Add($"{paramCs[i]} a{i + 1}");
-                    bodies.AppendLine($"static {retC} {fn}({string.Join(", ", ps)})");
-                    bodies.AppendLine("{");
-                    bodies.AppendLine($"    Dn2CppInterpSlot s[{paramCs.Count + 1}];");
-                    bodies.AppendLine("    s[0].ref = a0;");
-                    for (int i = 0; i < paramCs.Count; i++)
-                    {
-                        string m = SlotMember(paramCs[i])!;
-                        bodies.AppendLine(m == "ref"
-                            ? $"    s[{i + 1}].ref = (void*)a{i + 1};"
-                            : $"    s[{i + 1}].{m} = a{i + 1};");
-                    }
-                    string call = $"dn2cpp_interp_vcall({slot}, s, {paramCs.Count + 1})";
-                    if (retC == "void")
-                        bodies.AppendLine($"    {call};");
-                    else
-                        bodies.AppendLine($"    return ({retC}){call}.{SlotMember(retC)};");
-                    bodies.AppendLine("}");
+                    string call = $"dn2cpp_interp_vcall({slot}, s, {paramCs.Length + 1})";
+                    EmitN2MTrampoline(bodies, fn, retC, paramCs, call);
                 }
                 rows.Add($"{{ {slot}, \"{shape.Replace("\\", "\\\\").Replace("\"", "\\\"")}\", (const void*)&{fn} }}");
             }
@@ -9630,13 +9654,6 @@ internal sealed partial class CppEmitter
     private void EmitN2MItfTrampolines(StringBuilder sb, IReadOnlyList<ClassInfo> itfClasses,
         IReadOnlySet<string> declaredStructs)
     {
-        static string? SlotMember(string cppType) => cppType switch
-        {
-            "int32_t" or "int64_t" => "i",
-            "float" or "double" => "f",
-            _ => cppType.EndsWith("*", StringComparison.Ordinal) ? "ref" : null,
-        };
-
         var bodies = new StringBuilder();
         var rows = new List<string>();
         int fnCount = 0;
@@ -9645,51 +9662,12 @@ internal sealed partial class CppEmitter
             for (int slot = 0; slot < itf.Methods.Count; slot++)
             {
                 var im = itf.Methods[slot];
-                // Decode outside the try. BuildVtables skips interfaces, so this is a genuine
-                // first read of the signature — and the catch below is for CppTypes.Of, whose
-                // failure means "this shape cannot be marshalled, so the loader does without
-                // the trampoline". A signature that will not DECODE is a different failure
-                // entirely — one that must fail the transpile; swallowed
-                // here it would silently drop a slot the patch loader is going to look for.
-                im.EnsureSignature();
-                string retC;
-                var paramCs = new List<string>();
-                try
-                {
-                    retC = im.Signature.ReturnType.IsVoid ? "void" : CppTypes.Of(im.Signature.ReturnType);
-                    foreach (var p in im.Signature.ParameterTypes)
-                        paramCs.Add(CppTypes.Of(p));
-                }
-                catch (NotSupportedException e) when (!Compilation.IsMustEscape(e))
-                {
-                    continue;
-                }
-                if (retC != "void" && (SlotMember(retC) is null || !StructDeclared(retC, declaredStructs)))
-                    continue;
-                if (paramCs.Any(p => SlotMember(p) is null || !StructDeclared(p, declaredStructs)))
+                if (!TryGetInterpBridgeSignature(im, declaredStructs, out var retC, out var paramCs))
                     continue;
 
                 string fn = $"dn2cpp_n2m_itf_{fnCount++}";
-                var ps = new List<string> { "Dn2CppObject* a0" };
-                for (int i = 0; i < paramCs.Count; i++)
-                    ps.Add($"{paramCs[i]} a{i + 1}");
-                bodies.AppendLine($"static {retC} {fn}({string.Join(", ", ps)})");
-                bodies.AppendLine("{");
-                bodies.AppendLine($"    Dn2CppInterpSlot s[{paramCs.Count + 1}];");
-                bodies.AppendLine("    s[0].ref = a0;");
-                for (int i = 0; i < paramCs.Count; i++)
-                {
-                    string mem = SlotMember(paramCs[i])!;
-                    bodies.AppendLine(mem == "ref"
-                        ? $"    s[{i + 1}].ref = (void*)a{i + 1};"
-                        : $"    s[{i + 1}].{mem} = a{i + 1};");
-                }
-                string call = $"dn2cpp_interp_itfcall({TypeInfoRef(itf, "hot-update N2M interface trampoline")}, {slot}, s, {paramCs.Count + 1})";
-                if (retC == "void")
-                    bodies.AppendLine($"    {call};");
-                else
-                    bodies.AppendLine($"    return ({retC}){call}.{SlotMember(retC)};");
-                bodies.AppendLine("}");
+                string call = $"dn2cpp_interp_itfcall({TypeInfoRef(itf, "hot-update N2M interface trampoline")}, {slot}, s, {paramCs.Length + 1})";
+                EmitN2MTrampoline(bodies, fn, retC, paramCs, call);
                 rows.Add($"{{ {TypeInfoRef(itf, "hot-update N2M interface trampoline row")}, {slot}, (const void*)&{fn} }}");
             }
         }
@@ -9732,47 +9710,17 @@ internal sealed partial class CppEmitter
     private void EmitDelegateInterpBridges(StringBuilder sb, IReadOnlyList<ClassInfo> delegateClasses,
         IReadOnlySet<string> declaredStructs)
     {
-        static string? SlotMember(string cppType) => cppType switch
-        {
-            "int32_t" or "int64_t" => "i",
-            "float" or "double" => "f",
-            _ => cppType.EndsWith("*", System.StringComparison.Ordinal) ? "ref" : null,
-        };
-
         var bodies = new StringBuilder();
         var thunkRows = new List<string>();
         var bridgeRows = new List<string>();
         foreach (var cls in delegateClasses)
         {
             var invoke = cls.Methods.FirstOrDefault(m => m.Name == "Invoke");
-            if (invoke is null)
+            if (invoke is null || !TryGetInterpBridgeSignature(invoke, declaredStructs, out var retC, out var paramCs))
                 continue;
-            // Decode outside the try (see the interface trampolines above): the catch
-            // is for the render, and a signature that will not decode must fail the
-            // transpile rather than silently drop a bridge the patch loader needs.
-            invoke.EnsureSignature();
-            string retC;
-            var paramCs = new List<string>();
-            try
-            {
-                retC = invoke.Signature.ReturnType.IsVoid ? "void" : CppTypes.Of(invoke.Signature.ReturnType);
-                foreach (var p in invoke.Signature.ParameterTypes)
-                    paramCs.Add(CppTypes.Of(p));
-            }
-            catch (NotSupportedException e) when (!Compilation.IsMustEscape(e))
-            {
-                continue;
-            }
-            if (retC != "void" && (SlotMember(retC) is null || !StructDeclared(retC, declaredStructs)))
-                continue;
-            if (paramCs.Any(p => SlotMember(p) is null || !StructDeclared(p, declaredStructs)))
-                continue;
-            int n = paramCs.Count;
+            int n = paramCs.Length;
 
-            // The thunk: the delegate's f_method for a patch-bound target. Packs
-            // the invoke parameters into slots (i32 sign-extended into .i, f32
-            // widened into .f, pointers into .ref) and forwards into the
-            // interpreter, then narrows the result slot back to the AOT type.
+            // The thunk receives the closure separately, so the first Invoke argument uses slot zero.
             string thunk = $"dn2cpp_dgthunk_{cls.CppName}";
             var tps = new List<string> { "Dn2CppObject* __closure" };
             for (int i = 0; i < n; i++)
@@ -9781,24 +9729,10 @@ internal sealed partial class CppEmitter
             bodies.AppendLine($"static {fnRet} {thunk}({string.Join(", ", tps)})");
             bodies.AppendLine("{");
             if (n > 0)
-            {
                 bodies.AppendLine($"    Dn2CppInterpSlot s[{n}];");
-                for (int i = 0; i < n; i++)
-                {
-                    string m = SlotMember(paramCs[i])!;
-                    bodies.AppendLine(m == "ref"
-                        ? $"    s[{i}].ref = (void*)a{i};"
-                        : $"    s[{i}].{m} = a{i};");
-                }
-            }
             string sArg = n > 0 ? "s" : "nullptr";
             string tcall = $"dn2cpp_interp_dgcall(__closure, {sArg}, {n})";
-            if (retC == "void")
-                bodies.AppendLine($"    {tcall};");
-            else if (SlotMember(retC) == "ref")
-                bodies.AppendLine($"    return ({fnRet}){tcall}.ref;");
-            else
-                bodies.AppendLine($"    return ({fnRet}){tcall}.{SlotMember(retC)};");
+            EmitInterpCall(bodies, fnRet, paramCs, firstArg: 0, tcall);
             bodies.AppendLine("}");
 
             // The reverse invoke bridge: unpacks the argument slots into the
@@ -9811,12 +9745,11 @@ internal sealed partial class CppEmitter
             var callArgs = new List<string> { $"({cls.CppStructName}*)__dg" };
             for (int i = 0; i < n; i++)
             {
-                string m = SlotMember(paramCs[i])!;
                 // Interpreter slots contain managed references; dginvoke takes
                 // typed arguments, then calls f_method through its erased ABI.
                 callArgs.Add(MethodCompiler.IsNfiCppType(paramCs[i])
                     ? MethodCompiler.NfiUnwrapExpr($"__a[{i}].ref", paramCs[i])
-                    : $"({paramCs[i]})__a[{i}].{m}");
+                    : ReadInterpSlot(paramCs[i], $"__a[{i}]"));
             }
             string invokeCall = $"dginvoke_{cls.CppName}({string.Join(", ", callArgs)})";
             if (MethodCompiler.IsNfiCppType(retC))
@@ -9829,9 +9762,7 @@ internal sealed partial class CppEmitter
             else
             {
                 bodies.AppendLine("    Dn2CppInterpSlot __r{};");
-                bodies.AppendLine(SlotMember(retC) == "ref"
-                    ? $"    __r.ref = (void*){invokeCall};"
-                    : $"    __r.{SlotMember(retC)} = {invokeCall};");
+                EmitInterpSlotStore(bodies, "__r", retC, invokeCall);
                 bodies.AppendLine("    return __r;");
             }
             bodies.AppendLine("}");
