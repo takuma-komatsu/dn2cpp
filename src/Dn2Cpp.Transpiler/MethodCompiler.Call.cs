@@ -3499,10 +3499,8 @@ internal sealed partial class MethodCompiler
         _c.NoteDelegateInvokerUse(invoke.DeclaringClass);
         if (!NeedsNfiErasedAdapter(invoke))
             return $"(void*)&dginvoke_{invoke.DeclaringClass.CppName}";
-        var adapter = new DelegateAdapter(invoke, false, NfiErased: true);
-        if (!_c.DelegateAdapters.Contains(adapter))
-            _c.DelegateAdapters.Add(adapter);
-        return $"(void*)&{adapter.CppName}";
+        string adapter = RegisterDelegateAdapter(invoke, closed: false, nfiErased: true);
+        return $"(void*)&{adapter}";
     }
 
     private void TranslateDelegateInvoke(MethodInfo invoke, bool isCallvirt)

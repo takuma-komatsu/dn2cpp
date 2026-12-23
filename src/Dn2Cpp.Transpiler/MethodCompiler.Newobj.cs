@@ -2176,8 +2176,7 @@ internal sealed partial class MethodCompiler
             const string unsupportedSchedulerOpen = "TaskScheduler operation open delegate requires assignable scheduler/task references and an exact remaining signature";
             string SchedulerOperationAdapter(MethodInfo bound)
             {
-                NoteFtnTargetBody(bound.Emittable);
-                _c.NoteNamedBodySymbol(_method, bound.Emittable);
+                NoteNamedFtnTarget(bound.Emittable);
                 // Open ldftn binds no receiver: discard the delegate's target slot,
                 // not its first Invoke argument. The managed body owns null semantics.
                 string receiverCpp = NfiErasedAbi(CppTypes.Of(invokeRow!.Signature.ParameterTypes[0]));
@@ -2241,34 +2240,9 @@ internal sealed partial class MethodCompiler
                             continue;
                     }
                     NoteFtnTarget(method, fromVirtFtn);
-                    string? adapterExpr = null;
-                    if (OpensTaskOperation(method))
-                        adapterExpr = SchedulerOperationAdapter(method);
-                    else if (BindsBoundedStub(method, virtualBinding: fromVirtFtn))
-                        adapterExpr = BoundedFtnStub(method, origin.Key - 1, receiverSlot: fromVirtFtn, delegateClass: cls);
-                    else if (_c.IsDynamicCodegenMember(method.DeclaringClass, method.Name))
-                        adapterExpr = DynamicCodegenFtnStub(method, origin.Key - 1, receiverSlot: fromVirtFtn, delegateClass: cls);
-                    else if (_c.IsAbsentNetworkPalMember(method.DeclaringClass, method.Name))
-                        adapterExpr = AbsentNetworkPalFtnStub(method, origin.Key - 1, receiverSlot: fromVirtFtn, delegateClass: cls);
-                    else if (IsDelegateInvoke(method))
-                        adapterExpr = DelegateInvokeAddress(method);
-                    else if (!fromVirtFtn && ObjectDispatchHelper(method, virtualBinding: false) is { } objectHelper)
-                        adapterExpr = $"(void*)&{objectHelper}";
-                    else if ((!fromVirtFtn || CoreIntrinsics.CallableBindingOf(method) == CallableBinding.SealedRuntimeTypeIdentity)
-                        && (method.IsStatic || method.DeclaringClass.IsValueType
-                            || NeedsNfiErasedAdapter(method.Emittable)))
-                    {
-                        var impl = method.Emittable;
-                        var adapter = new DelegateAdapter(impl,
-                            method.IsStatic && IsClosedStaticDelegate(cls, impl),
-                            !method.IsStatic && method.DeclaringClass.IsValueType || NeedsNfiErasedAdapter(impl),
-                            AdapterEnteredTrigger(method));
-                        if (!_c.DelegateAdapters.Contains(adapter))
-                            _c.DelegateAdapters.Add(adapter);
-                        NoteFtnTargetBody(impl);
-                        _c.NoteNamedBodySymbol(_method, impl);
-                        adapterExpr = $"(void*)&{adapter.CppName}";
-                    }
+                    string? adapterExpr = OpensTaskOperation(method)
+                        ? SchedulerOperationAdapter(method)
+                        : DelayedDelegateAddress(method, origin.Key - 1, fromVirtFtn, cls);
                     Emit(literal ? "{" : $"if ({tag} == {origin.Key}) {{");
                     if (OpensTaskOperation(method))
                         Emit($"    {dg}->f_target = nullptr;");
