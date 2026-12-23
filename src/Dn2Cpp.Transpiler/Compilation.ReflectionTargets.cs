@@ -1479,9 +1479,7 @@ internal sealed partial class Compilation
         // A call the backend refuses runs nothing, so its row selects no invoker.
         if (refused || !backendBody && _backend?.ShouldSkipMethodBody(cls, target) == true)
             return;
-        CoreIntrinsics.ValidateVectorFloatingPointTernary(target);
-        CoreIntrinsics.ValidateVectorLog(target);
-        CoreIntrinsics.ValidateVectorMagnitude(target);
+        CoreIntrinsics.ValidateVectorMathDeclarations(target);
         CoreIntrinsics.ValidateScalarNumericLeaf(target);
         CoreIntrinsics.ValidateDelegateCallableBody(target);
         CoreIntrinsics.ValidateVectorAlignment(target);

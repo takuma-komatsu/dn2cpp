@@ -3760,6 +3760,41 @@ internal static partial class CoreIntrinsics
         return false;
     }
 
+    // These groups stay separate because callers interleave other checks and early
+    // returns. Their order controls both diagnostics and lazy signature decoding.
+    internal static void ValidateVectorMathDeclarations(MethodInfo method)
+    {
+        ValidateVectorFloatingPointTernary(method);
+        ValidateVectorLog(method);
+        ValidateVectorMagnitude(method);
+    }
+
+    internal static void ValidateScalarNumericDeclarations(MethodInfo method)
+    {
+        ValidateScalarNumericLeaf(method);
+        ValidateBinaryIntegerEndianBody(method);
+        ValidatePrimitiveParseBody(method);
+        ValidateDecimalBinaryBody(method);
+        ValidatePrimitiveWideConversionBody(method);
+    }
+
+    internal static void ValidateVectorWrapperDeclarations(MethodInfo method)
+    {
+        ValidateConcreteVectorWrapper(method);
+        ValidateVectorAsCallable(method);
+    }
+
+    // Only scalar leaves have a listed opaque row. OpaqueRowOf must skip the
+    // other predicates without decoding their signatures.
+    internal static bool IsScalarNumericManagedBody(MethodInfo method) =>
+        IsScalarNumericLeaf(method) || IsUnlistedNumericBody(method);
+
+    private static bool IsUnlistedNumericBody(MethodInfo method) =>
+        IsBinaryIntegerEndianBody(method)
+        || IsPrimitiveParseBody(method)
+        || IsDecimalBinaryBody(method)
+        || IsPrimitiveWideConversionBody(method);
+
     /// <summary>The callable registry. Each asker walks only the rows carrying the facet it
     /// asks about (a body kind in its mask, a binding, a reflected slot, an owner) and takes
     /// the first match, so a row is invisible to askers of facets it lacks. Where rows
@@ -3925,10 +3960,7 @@ internal static partial class CoreIntrinsics
         new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsAmbiguousMatchExceptionFactory),
         new(CallableBody.RealBody, opaque: OpaqueRow.IntrinsicHelper, extra: IsInterpolationStaticHelper),
         new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsScalarNumericLeaf),
-        new(CallableBody.RealBody, extra: IsBinaryIntegerEndianBody),
-        new(CallableBody.RealBody, extra: IsPrimitiveParseBody),
-        new(CallableBody.RealBody, extra: IsDecimalBinaryBody),
-        new(CallableBody.RealBody, extra: IsPrimitiveWideConversionBody),
+        new(CallableBody.RealBody, extra: IsUnlistedNumericBody),
         new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsVectorAlignmentManagedBody),
         new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsConcreteVectorWrapper),
         new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsResourceManagerDefaultType),
