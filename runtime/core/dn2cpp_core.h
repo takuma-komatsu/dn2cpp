@@ -3699,7 +3699,7 @@ struct Dn2CppTaskEntryScope
     bool observed = false; // a blocking task wait relied on this entry
 };
 // Stop and join the background threads the runtime owns — the Task.Run pool
-// workers and (when it runs at all) the finalizer thread — so a host can
+// workers, deadline dispatcher and (when it runs at all) the finalizer thread — so a host can
 // safely dlclose the library: dn2cpp_never_destroyed keeps the data those
 // threads lock alive, but nothing can save a thread executing code the unload
 // unmaps. The stop is cooperative (each thread's GC registration must unwind
@@ -6635,6 +6635,8 @@ int32_t dn2cpp_semaphore_count(Dn2CppObject* s);             // SemaphoreSlim.Cu
 // token yields a pre-completed task; otherwise the blocking acquire escapes to
 // the worker pool and the task completes when a Release hands over a token.
 Dn2CppTask* dn2cpp_semaphore_wait_async(Dn2CppObject* s, bool cancelable = false);
+Dn2CppTask* dn2cpp_semaphore_wait_async_timeout(Dn2CppObject* semaphore, int32_t ms,
+    const Dn2CppTypeInfo* resultType, const Dn2CppTypeInfo* nodeType, size_t nodeSize, size_t prev, size_t next);
 // Retained CoreLib TaskNode helpers share the native semaphore's release/count lock.
 Dn2CppTask* dn2cpp_semaphore_create_async_waiter(Dn2CppObject* semaphore,
     const Dn2CppTypeInfo* nodeType, size_t nodeSize, size_t previousOffset, size_t nextOffset);
@@ -8148,15 +8150,25 @@ enum
 // dn2cpp_tasks.cpp; opaque here so generated TUs never pull in <thread>/<mutex>.
 struct Dn2CppScheduler;
 
+// A pending deadline must hand off even synchronous scheduling hooks.
+// A promise completed on a callback worker already has a safe caller for
+// those hooks, but its unbound observers can still have a blocked owner.
+enum : uint8_t
+{
+    DN2CPP_WORKER_UNBOUND = 1,
+    DN2CPP_WORKER_CAPTURED = 2,
+    DN2CPP_WORKER_DEADLINE = DN2CPP_WORKER_UNBOUND | DN2CPP_WORKER_CAPTURED,
+};
+
+// A bounded wait can lend the pool a continuation with real timers. Work
+// originating from a pending deadline also needs independent unbound observers.
+enum class Dn2CppResumeMode : uint8_t { Cooperative, Wall, Deadline };
+
 // A queued resumption: re-enter a boxed state machine's MoveNext (fn) with the
 // boxed state machine pointer (state). Used both for the scheduler run queue and
 // for the per-task list of continuations waiting on a task's completion.
-// `owner` is null for an internal synchronous join notification; otherwise it is
-// the scheduler the resumption must run on — the thread that registered
-// the await. A worker thread that completes the task posts the continuation back to
-// `owner` (cross-thread) instead of its own queue, so the state machine resumes on
-// the awaiting thread. For pure single-thread async, owner is always the caller's
-// own scheduler and the cross-thread path is never taken.
+// `owner` is the registering scheduler, or null for synchronous joins and
+// managed scheduling hooks. A cooperative queue alone does not imply affinity.
 struct Dn2CppCont
 {
     void (*fn)(void*);
@@ -8171,7 +8183,8 @@ struct Dn2CppCont
     Dn2CppCont* gcprev;
     Dn2CppCont* gcnext;
     bool capturedContext;
-    bool wallTimers; // a continuation dispatched by a finite wait keeps real timer deadlines
+    Dn2CppResumeMode resumeMode;
+    uint8_t workerDispatch; // per notification, since Release can complete different kinds of waits
 };
 
 // The not-yet-started work of a cold task (`new Task(...)`): the delegate, its
@@ -8257,6 +8270,7 @@ struct Dn2CppTask : Dn2CppObject
     bool nativeFaultObserved; // protected by the task mutex, before holder installation
     std::atomic<uint8_t> finishProvenance; // actual attachment history and exclusive Finish ownership
     bool hasTaskAwait; // the first registered Task await may inline on completion
+    uint8_t workerDispatch; // published with terminal status, including for racing await registrations
     std::atomic<Dn2CppTimer*> delayTimer; // published before returning a finite Task.Delay
     std::atomic<Dn2CppObject*> scheduler; // assigned once, independently of the lifetime of queued work
 };
@@ -8606,7 +8620,8 @@ void dn2cpp_task_try_set_result_deferred(Dn2CppTask* t, uint64_t result, Dn2CppC
 void dn2cpp_task_dispatch_deferred(Dn2CppCont* batch);
 int32_t dn2cpp_task_try_set_exception(Dn2CppTask* t, Dn2CppObject* exception);
 bool dn2cpp_task_finish_canceled_promise(Dn2CppTask* task, uint64_t result,
-    Dn2CppCancelSource* source, Dn2CppObject* exception, Dn2CppObject* dispatch = nullptr);
+    Dn2CppCancelSource* source, Dn2CppObject* exception, Dn2CppObject* dispatch = nullptr,
+    Dn2CppTask* forwardedFrom = nullptr);
 int32_t dn2cpp_task_try_set_canceled(Dn2CppTask* t, Dn2CppCancelSource* source = nullptr);
 void dn2cpp_tcs_set_result(Dn2CppTask* t, uint64_t result);
 void dn2cpp_tcs_set_exception(Dn2CppTask* t, Dn2CppObject* exception);
@@ -9519,7 +9534,7 @@ Dn2CppString* dn2cpp_datetimeoffset_to_string(Dn2CppDateTimeOffset d);
 // and operate on the clock (= ClockDateTime arithmetic). Now/UtcNow are the only
 // non-deterministic helpers (host clock + zone) — gates assert invariants only.
 Dn2CppString* dn2cpp_datetimeoffset_format(Dn2CppDateTimeOffset d, Dn2CppString* fmt);
-bool dn2cpp_datetimeoffset_try_parse(Dn2CppString* s, Dn2CppDateTimeOffset* out);
+bool dn2cpp_datetimeoffset_try_parse(Dn2CppString* s, Dn2CppDateTimeOffset* out, int32_t styles = 0);
 bool dn2cpp_datetimeoffset_try_parse_exact(Dn2CppString* s, Dn2CppString* fmt, Dn2CppDateTimeOffset* out, int32_t styles = 0);
 // TryParseExact(input, string[] formats, ...): first format that matches wins.
 bool dn2cpp_datetimeoffset_try_parse_exact_multi(Dn2CppString* s, Dn2CppArrayRef* formats, Dn2CppDateTimeOffset* out, int32_t styles = 0);
@@ -9529,7 +9544,7 @@ Dn2CppArrayRef* dn2cpp_dtfi_invariant_month_names(const Dn2CppTypeInfo* arrType,
 Dn2CppArrayRef* dn2cpp_dtfi_invariant_day_names(const Dn2CppTypeInfo* arrType, int32_t width);
 Dn2CppArrayRef* dn2cpp_dtfi_invariant_patterns(const Dn2CppTypeInfo* arrType, int32_t kind);
 Dn2CppArrayRef* dn2cpp_dtfi_invariant_abbrev_day_names(const Dn2CppTypeInfo* arrType);
-Dn2CppDateTimeOffset dn2cpp_datetimeoffset_parse(Dn2CppString* s);
+Dn2CppDateTimeOffset dn2cpp_datetimeoffset_parse(Dn2CppString* s, int32_t styles = 0);
 Dn2CppDateTimeOffset dn2cpp_datetimeoffset_parse_exact(Dn2CppString* s, Dn2CppString* fmt, int32_t styles = 0);
 Dn2CppDateTimeOffset dn2cpp_datetimeoffset_parse_exact_multi(Dn2CppString* s, Dn2CppArrayRef* formats, int32_t styles);
 Dn2CppDateTimeOffset dn2cpp_datetimeoffset_add_ticks(Dn2CppDateTimeOffset d, int64_t ticks, const char* paramName);

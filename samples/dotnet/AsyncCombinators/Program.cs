@@ -23,6 +23,26 @@ namespace AsyncCombinators
                 TaskCancellationTokenSubset.Program.RunFreshFilter(args[0] == "fresh-cancellation-filter-generic");
                 return;
             }
+            if (args.Length == 1 && args[0] == "semaphore-deadline-dispatch")
+            {
+                // Exercise reuse before any other case starts a second callback worker.
+                bool progress = ColdTaskScheduleSubset.Program.DeadlineTimerProgress();
+                ColdTaskScheduleSubset.Program.RunDeadlineDispatch(false);
+                ColdTaskScheduleSubset.Program.RunDeadlineDispatch(true);
+                ColdTaskScheduleSubset.Program.RunDeadlineResumption(false);
+                ColdTaskScheduleSubset.Program.RunDeadlineResumption(true);
+                ColdTaskScheduleSubset.Program.RunDeadlineDispatch(false, release: true);
+                ColdTaskScheduleSubset.Program.RunDeadlineDispatch(true, release: true);
+                ColdTaskScheduleSubset.Program.RunDeadlineJoins(false);
+                ColdTaskScheduleSubset.Program.RunDeadlineJoins(true);
+                ColdTaskScheduleSubset.Program.RunUncapturedJoins(false);
+                ColdTaskScheduleSubset.Program.RunUncapturedJoins(true);
+                ColdTaskScheduleSubset.Program.RunUncapturedJoins(false, unwrap: true);
+                ColdTaskScheduleSubset.Program.RunUncapturedJoins(true, unwrap: true);
+                ColdTaskScheduleSubset.Program.RunDeadlineDelays();
+                Console.WriteLine($"deadline timer progress: {progress}");
+                return;
+            }
             if (args.Length == 1 && args[0] == "native-delay-deadlines")
             {
                 DelayOrderSubset.Program.RunNativeDeadlineProbe();

@@ -1161,6 +1161,13 @@ internal sealed partial class MethodCompiler
         return styles;
     }
 
+    private string DateTimeParseText(StackEntry input, TypeDesc type)
+    {
+        if (type.IsString) return Cast(input, "Dn2CppString*");
+        string sp = SpanPtr(input, CppTypes.Of(type));
+        return $"dn2cpp_string_from_charspan((const char16_t*){sp}->f__reference, {sp}->f__length)";
+    }
+
     private bool TryEmitDateTimeFormatArrayParse(string name, MethodSignature<TypeDesc> sig, bool offset)
     {
         var ps = sig.ParameterTypes;
@@ -1178,15 +1185,7 @@ internal sealed partial class MethodCompiler
         var outAddr = isTry ? Pop() : default;
         string styles = PopDateTimeParseStyles(ps, 2, 3);
         var formats = Pop();
-        var input = Pop();
-        string value;
-        if (ps[0].IsString)
-            value = Cast(input, "Dn2CppString*");
-        else
-        {
-            string sp = SpanPtr(input, CppTypes.Of(ps[0]));
-            value = $"dn2cpp_string_from_charspan((const char16_t*){sp}->f__reference, {sp}->f__length)";
-        }
+        string value = DateTimeParseText(Pop(), ps[0]);
 
         string formatsPtr = Cast(formats, "Dn2CppArrayRef*");
         string nativeType = offset ? "Dn2CppDateTimeOffset" : "Dn2CppDateTime";
@@ -1969,11 +1968,23 @@ internal sealed partial class MethodCompiler
         // Parsing uses invariant formats; TryParseExact accepts string/span inputs and
         // single/array formats. Providers are ignored; the exact parser rejects NoCurrentDateDefault.
         // The out result of the Try* forms is the last param (a ByRef).
-        if (name == "Parse" && ps.Length >= 1 && ps[0].IsString)
+        if (!sig.Header.IsInstance && name is "Parse" or "TryParse" && ps.Length > 0
+            && (ps[0].IsString || IsReadOnlySpanChar(ps[0])))
         {
-            for (int x = ps.Length - 1; x >= 1; x--) Pop();
-            var s = Pop();
-            Push(StackKind.Struct, "Dn2CppDateTimeOffset", $"dn2cpp_datetimeoffset_parse({Cast(s, "Dn2CppString*")})");
+            bool isTry = name == "TryParse";
+            int inputs = ps.Length - (isTry ? 1 : 0);
+            if (inputs is < 1 or > 3 || (inputs >= 2 && !IsFormatProvider(ps[1]))
+                || (inputs == 3 && ps[2] is not ({ Kind: TypeKind.Class, Class.FullName: "System.Globalization.DateTimeStyles" }
+                    or { Kind: TypeKind.External, ExternalName: "System.Globalization.DateTimeStyles" }))
+                || (isTry && (ps[^1] is not { Kind: TypeKind.ByRef, Element: { } result } || !IsDateTimeOffset(result))))
+                return false;
+            var destination = isTry ? Pop() : default;
+            string styles = PopDateTimeParseStyles(ps, 1, inputs - 1);
+            string value = DateTimeParseText(Pop(), ps[0]);
+            if (isTry)
+                Push(StackKind.I4, "int32_t", $"dn2cpp_datetimeoffset_try_parse({value}, {Cast(destination!, "Dn2CppDateTimeOffset*")}, {styles})");
+            else
+                Push(StackKind.Struct, "Dn2CppDateTimeOffset", $"dn2cpp_datetimeoffset_parse({value}, {styles})");
             return true;
         }
         if (name == "ParseExact" && ps.Length >= 2 && ps[0].IsString && ps[1].IsString)
@@ -1981,14 +1992,6 @@ internal sealed partial class MethodCompiler
             string styles = PopDateTimeParseStyles(ps, 2, ps.Length - 1);
             var f = Pop(); var s = Pop();
             Push(StackKind.Struct, "Dn2CppDateTimeOffset", $"dn2cpp_datetimeoffset_parse_exact({Cast(s, "Dn2CppString*")}, {Cast(f, "Dn2CppString*")}, {styles})");
-            return true;
-        }
-        if (name == "TryParse" && ps.Length >= 2 && ps[0].IsString)
-        {
-            var outAddr = Pop();
-            for (int x = ps.Length - 2; x >= 1; x--) Pop(); // provider [, styles]
-            var s = Pop();
-            Push(StackKind.I4, "int32_t", $"dn2cpp_datetimeoffset_try_parse({Cast(s, "Dn2CppString*")}, {Cast(outAddr, "Dn2CppDateTimeOffset*")})");
             return true;
         }
         if (name == "TryParseExact" && ps.Length >= 3 && ps[0].IsString && ps[1].IsString)

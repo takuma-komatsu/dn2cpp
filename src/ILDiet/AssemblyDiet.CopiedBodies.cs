@@ -530,7 +530,6 @@ internal sealed partial class AssemblyDiet
             || ReflectionManagedBodyContract.IsRuntimeDataReaderName(owner, method.Name) && IsCopiedReflectionManagedBody(method, owner))
             traverse = false;
         else if (IsCopiedDelegateCallableBody(method, owner)
-            || DelegateCallableBodyContract.IsInvocationStorage(owner)
             || IsCopiedPrimitiveBigMul(method, owner)
             || IsCopiedNativeIntegerParse(method, owner)
             || BinaryIntegerEndianContract.IsNativeOwner(owner) && IsCopiedBinaryIntegerEndianBody(method, owner))

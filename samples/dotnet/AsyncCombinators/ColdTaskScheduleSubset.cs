@@ -95,6 +95,321 @@ internal static class Program
         }
     }
 
+    // Post/QueueTask are user code: either override can run this continuation
+    // immediately, and that continuation can synchronously await another deadline.
+    private static async Task<bool> NestedDeadlines(SemaphoreSlim outer, SemaphoreSlim inner,
+        ManualResetEventSlim started, ManualResetEventSlim finished)
+    {
+        bool first = await outer.WaitAsync(150);
+        var next = inner.WaitAsync(80);
+        started.Set();
+        bool second = next.Result;
+        finished.Set();
+        return !first && !second;
+    }
+
+    private static async Task<bool> AwaitRelease(SemaphoreSlim semaphore, ManualResetEventSlim released,
+        TaskScheduler expected)
+    {
+        bool acquired = await semaphore.WaitAsync(int.MaxValue);
+        // Bound the deadlock if a synchronous override resumes us inside Release.
+        return acquired && released.Wait(2000) && TaskScheduler.Current == expected;
+    }
+
+    private static void Capture(CompletionContext context, ProbeScheduler scheduler, Action register)
+    {
+        if (scheduler is not null)
+        {
+            var entry = new Task(register);
+            entry.Start(scheduler);
+            entry.Wait();
+        }
+        else
+        {
+            var previous = SynchronizationContext.Current;
+            try
+            {
+                SynchronizationContext.SetSynchronizationContext(context);
+                register();
+            }
+            finally { SynchronizationContext.SetSynchronizationContext(previous); }
+        }
+    }
+
+    internal static void RunDeadlineDispatch(bool customScheduler, bool release = false)
+    {
+        var outer = new SemaphoreSlim(0);
+        var inner = new SemaphoreSlim(0);
+        var started = new ManualResetEventSlim(false);
+        var finished = new ManualResetEventSlim(false);
+        var context = new CompletionContext();
+        var scheduler = customScheduler ? new ProbeScheduler { ExecuteOnQueue = true } : null;
+        Task<bool> chain = null;
+        Capture(context, scheduler, () => chain = release
+            ? AwaitRelease(outer, finished, scheduler ?? TaskScheduler.Default)
+            : NestedDeadlines(outer, inner, started, finished));
+        if (release)
+        {
+            outer.Release();
+            finished.Set();
+            bool resumed = chain.Result;
+            bool posted = customScheduler ? scheduler.Queued >= 2 : context.Posts > 0 && context.Cleared;
+            Console.WriteLine($"release {(customScheduler ? "QueueTask" : "Post")}: {resumed}/{posted}");
+            return;
+        }
+        // Bound an incorrect implementation: report the rescue even if Release
+        // correctly observes that the timeout has expired and returns false.
+        int rescued = 0;
+        var watchdog = new Thread(() =>
+        {
+            if (!started.Wait(5000) || !finished.Wait(2000))
+            {
+                Interlocked.Exchange(ref rescued, 1);
+                inner.Release();
+            }
+        });
+        watchdog.Start();
+        bool result = chain.Result;
+        watchdog.Join();
+        bool dispatched = customScheduler ? scheduler.Queued >= 2 : context.Posts > 0;
+        Console.WriteLine($"deadline {(customScheduler ? "QueueTask" : "Post")}: {result}/{dispatched}/{rescued}");
+    }
+
+    private static async Task SignalAfter(Task task, ManualResetEventSlim signal)
+    {
+        await task;
+        signal.Set();
+    }
+
+    internal static void RunDeadlineJoins(bool customScheduler)
+    {
+        var context = new CompletionContext();
+        var scheduler = customScheduler ? new ProbeScheduler { ExecuteOnQueue = true } : null;
+        int caller = Environment.CurrentManagedThreadId;
+        int Submissions() => customScheduler ? scheduler.Queued : context.Posts;
+
+        async Task<bool> WaitForSignal(Task task, ManualResetEventSlim signal, bool direct)
+        {
+            await task;
+            // Bound an inline deadlock. Only the direct indefinite await stays on the caller.
+            return signal.Wait(2000) && (Environment.CurrentManagedThreadId == caller) == direct
+                && TaskScheduler.Current == (scheduler ?? TaskScheduler.Default);
+        }
+
+        bool Mixed(bool finiteFirst)
+        {
+            var semaphore = new SemaphoreSlim(0);
+            var released = new ManualResetEventSlim(false);
+            var first = semaphore.WaitAsync(finiteFirst ? 60000 : -1);
+            var second = semaphore.WaitAsync(finiteFirst ? -1 : 60000);
+            var joined = Task.WhenAll(new Task[] { first, second });
+            Task<bool> resumed = null;
+            Capture(context, scheduler, () => resumed = WaitForSignal(joined, released, false));
+            int before = Submissions();
+            semaphore.Release(2);
+            released.Set();
+            return resumed.Result && first.Result && second.Result
+                && Submissions() == before + 1 && semaphore.CurrentCount == 0;
+        }
+
+        bool Dependent()
+        {
+            var semaphore = new SemaphoreSlim(0);
+            var signal = new ManualResetEventSlim(false);
+            var joined = Task.WhenAll(new Task[] { semaphore.WaitAsync(60000), semaphore.WaitAsync(60000) });
+            var indefinite = semaphore.WaitAsync(-1);
+            Task producer = null;
+            Task<bool> consumer = null;
+            Capture(context, scheduler, () =>
+            {
+                producer = SignalAfter(joined, signal);
+                consumer = WaitForSignal(indefinite, signal, true);
+            });
+            int before = Submissions();
+            semaphore.Release(3);
+            producer.Wait();
+            return consumer.Result && indefinite.Result
+                && Submissions() == before + 2 && semaphore.CurrentCount == 0;
+        }
+
+        string route = customScheduler ? "QueueTask" : "Post";
+        Console.WriteLine($"mixed WhenAll {route}: {Mixed(true)}/{Mixed(false)}");
+        Console.WriteLine($"dependent WhenAll {route}: {Dependent()}");
+    }
+
+    private static async Task RelayJoin(Task joined)
+    {
+        await joined.ConfigureAwait(false);
+        await Task.Yield();
+        await Task.Delay(5).ConfigureAwait(false);
+    }
+
+    internal static void RunUncapturedJoins(bool customScheduler, bool unwrap = false)
+    {
+        var context = new CompletionContext();
+        var scheduler = customScheduler ? new ProbeScheduler { ExecuteOnQueue = true } : null;
+        int owner = Environment.CurrentManagedThreadId;
+        int Submissions() => customScheduler ? scheduler.Queued : context.Posts;
+
+        bool Probe(bool mixed, bool remote, bool late = false)
+        {
+            var semaphore = new SemaphoreSlim(0);
+            var signal = new ManualResetEventSlim(false);
+            var released = late ? new ManualResetEventSlim(false) : null;
+            var joined = Task.WhenAll(new Task[] { semaphore.WaitAsync(60000), semaphore.WaitAsync(mixed ? -1 : 60000) });
+            var indefinite = semaphore.WaitAsync(-1);
+            int releaser = owner;
+            async Task<bool> Produce()
+            {
+                Task input = remote ? RelayJoin(Task.WhenAll(new Task[] { joined, Task.CompletedTask })) : joined;
+                if (late)
+                {
+                    // Force the async delegate down the already-completed await path.
+                    input = Task.Run(async () =>
+                    {
+                        if (!released.Wait(5000)) throw new TimeoutException();
+                        await joined.ConfigureAwait(false);
+                    });
+                }
+                else if (unwrap)
+                    input = Task.Run(() => joined);
+                await input.ConfigureAwait(false);
+                signal.Set();
+                return Environment.CurrentManagedThreadId != owner && Environment.CurrentManagedThreadId != releaser
+                    && TaskScheduler.Current == TaskScheduler.Default && SynchronizationContext.Current is null;
+            }
+            async Task<bool> Consume()
+            {
+                bool granted = await indefinite;
+                released?.Set();
+                // Neither the releasing thread nor an owner joining it can pump local work.
+                return granted && signal.Wait(2000) && Environment.CurrentManagedThreadId == releaser
+                    && TaskScheduler.Current == (scheduler ?? TaskScheduler.Default);
+            }
+            Task<bool> producer = null;
+            Task<bool> consumer = null;
+            Capture(context, scheduler, () =>
+            {
+                producer = Produce();
+                consumer = Consume();
+            });
+            int before = Submissions();
+            if (remote)
+            {
+                var thread = new Thread(() =>
+                {
+                    releaser = Environment.CurrentManagedThreadId;
+                    semaphore.Release(3);
+                });
+                thread.Start();
+                thread.Join();
+            }
+            else semaphore.Release(3);
+            return producer.Result && consumer.Result && Submissions() == before + 1 && semaphore.CurrentCount == 0;
+        }
+
+        string route = customScheduler ? "QueueTask" : "Post";
+        if (unwrap)
+        {
+            Console.WriteLine($"unwrapped WhenAll {route}: {Probe(false, false)}/{Probe(true, false, late: true)}");
+            return;
+        }
+        Console.WriteLine($"uncaptured WhenAll {route}: {Probe(false, false)}/{Probe(true, false)}");
+        Console.WriteLine($"uncaptured nested remote {route}: {Probe(false, true)}/{Probe(true, true)}");
+    }
+
+    internal static bool DeadlineTimerProgress()
+    {
+        var semaphore = new SemaphoreSlim(0);
+        using var armed = new ManualResetEventSlim();
+        using var signal = new ManualResetEventSlim();
+        async Task Producer()
+        {
+            await semaphore.WaitAsync(60000).ConfigureAwait(false);
+            var delay = Task.Delay(400);
+            armed.Set();
+            await delay.ConfigureAwait(false);
+            signal.Set();
+        }
+        async Task<bool> Consumer()
+        {
+            await semaphore.WaitAsync(60000).ConfigureAwait(false);
+            return signal.Wait(2000);
+        }
+
+        var producer = Producer();
+        var consumer = Consumer();
+        semaphore.Release();
+        if (!armed.Wait(5000)) return false;
+        // Let the producer suspend before the blocking callback can reuse its worker.
+        Thread.Sleep(60);
+        semaphore.Release();
+        return consumer.Wait(TimeSpan.FromSeconds(5)) && producer.Wait(TimeSpan.FromSeconds(5))
+            && consumer.Result;
+    }
+
+    internal static void RunDeadlineDelays()
+    {
+        bool Probe(bool expire)
+        {
+            using var cancellation = new CancellationTokenSource();
+            using var entered = new ManualResetEventSlim(false);
+            var semaphore = new SemaphoreSlim(0);
+            async Task<bool> After()
+            {
+                bool granted = await semaphore.WaitAsync(expire ? 50 : 60000).ConfigureAwait(expire);
+                var delay = Task.Delay(60000, cancellation.Token);
+                entered.Set();
+                try { await delay.ConfigureAwait(false); }
+                catch (OperationCanceledException) { return granted != expire; }
+                return false;
+            }
+            Task<bool> task = null;
+            if (expire) Capture(new CompletionContext(), null, () => task = After());
+            else
+            {
+                task = After();
+                semaphore.Release();
+            }
+            // A delayed start cannot stand in for observing a live timer.
+            bool started = entered.Wait(5000);
+            bool early = task.Wait(TimeSpan.FromMilliseconds(150));
+            cancellation.Cancel();
+            return started && !early && task.Wait(TimeSpan.FromSeconds(5)) && task.Result;
+        }
+        Console.WriteLine($"deadline delay: {Probe(false)}/{Probe(true)}");
+    }
+
+    private static async Task<bool> ResumeAfterFirstPost(bool skipCapture)
+    {
+        var empty = new SemaphoreSlim(0);
+        bool first = await empty.WaitAsync(100);
+        // Inline Post did not install a context on its worker. Both forms here
+        // must resume without anybody pumping the thread that registered them.
+        var secondWait = empty.WaitAsync(60);
+        bool second = skipCapture ? await secondWait.ConfigureAwait(false) : await secondWait;
+        await Task.Yield();
+        await Task.Delay(20);
+        return !first && !second;
+    }
+
+    internal static void RunDeadlineResumption(bool skipCapture)
+    {
+        var previous = SynchronizationContext.Current;
+        var context = new CompletionContext();
+        Task<bool> chain;
+        try
+        {
+            SynchronizationContext.SetSynchronizationContext(context);
+            chain = ResumeAfterFirstPost(skipCapture);
+        }
+        finally { SynchronizationContext.SetSynchronizationContext(previous); }
+        // A blocking .Result on this thread could pump an incorrectly assigned
+        // owner. Poll only; a lost continuation is a bounded, observable failure.
+        for (int i = 0; i < 500 && !chain.IsCompleted; i++) Thread.Sleep(10);
+        Console.WriteLine($"deadline resume {skipCapture}: {context.Posts > 0}/{chain.IsCompleted && chain.Result}");
+    }
+
     internal static void RunSchedulerDequeue()
     {
         var task = new Task(() => { });

@@ -14,8 +14,6 @@ internal static class DelegateCallableBodyContract
                 or "get_HasSingleTarget" or "TryGetAt" || VmConstructorArity(name) != 0));
 
     // The invocation-list element is CoreCLR storage: no body of it is transpiled.
-    internal static bool IsInvocationStorage(string owner) => owner == "System.Delegate+Wrapper";
-
     internal static bool IsInvocationStorage(MetadataReader reader, TypeDefinitionHandle handle)
     {
         var type = reader.GetTypeDefinition(handle);

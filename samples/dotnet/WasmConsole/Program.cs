@@ -26,7 +26,7 @@ internal static class Program
                 WeakReferences.Program.Main(sectionArgs);
                 break;
             case "MonotonicClock":
-                MonotonicClock.Program.Main();
+                MonotonicClock.Program.Main(sectionArgs);
                 break;
             case "PalSurface":
                 PalSurface.Program.Main(sectionArgs);

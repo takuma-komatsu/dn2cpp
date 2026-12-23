@@ -218,13 +218,35 @@ int main(int argc, char** argv)
     auto uco_task_run_sum = (int32_t (*)(int32_t, int32_t))sym("uco_task_run_sum");
     check("task_run", uco_task_run_sum(40, 2), 42);
     auto quiesce = (int32_t (*)(int32_t))sym("dn2cpp_runtime_quiesce");
+    auto timed_worker = (int32_t (*)())sym("uco_start_timed_worker");
+    auto worker_state = (int32_t (*)())sym("uco_timed_worker_state");
+    check("timed_worker_pending", timed_worker(), 0);
     int32_t quiesced = quiesce(5000);
     if (quiesced <= 0)
     {
         std::fprintf(stderr, "FAIL quiesce: got %d, want > 0\n", (int)quiesced);
         std::exit(1);
     }
+    check("timed_worker_completed", worker_state(), 2);
     std::puts("quiesce OK");
+    // The first wait starts a new deadline dispatcher after a clean shutdown.
+    // The second leaves it holding a live near-infinite timer during unload.
+    auto finite_sem = (int32_t (*)(int32_t))sym("uco_finite_semaphore");
+    check("deadline_after_restart", finite_sem(20), 0);
+    check("deadline_pending", finite_sem(INT32_MAX), 0);
+    auto start_post = (int32_t (*)())sym("uco_start_deadline_post");
+    auto post_state = (int32_t (*)())sym("uco_deadline_post_state");
+    check("deadline_post_pending", start_post(), 0);
+    check("deadline_joined", quiesce(5000) > 0 ? 1 : 0, 1);
+    check("deadline_post_completed", post_state(), 1);
+    check("deadline_idempotent", quiesce(5000), 0);
+    auto reuse = (int32_t (*)())sym("uco_reuse_semaphore");
+    int32_t reused = reuse();
+    if (quiesce(5000) <= 0)
+    {
+        std::fprintf(stderr, "FAIL joining restarted deadline worker\n");
+        std::exit(1);
+    }
     if (dlclose(g_lib) != 0)
     {
         std::fprintf(stderr, "dlclose: %s\n", dlerror());
@@ -237,5 +259,6 @@ int main(int argc, char** argv)
     check("callback_result", callback_result, 7);
     check("blocked_callback_result", blocked_callback_result, -1);
     check("thunk_result", thunk_result, 7);
+    check("deadline_reuse", reused, 1);
     return 0;
 }

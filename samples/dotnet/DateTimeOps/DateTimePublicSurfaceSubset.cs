@@ -50,6 +50,16 @@ internal static class DateTimePublicSurfaceSubset
         bool fromSpan = DateTimeOffset.TryParseExact(offsetSpan, offsetFormats, culture, adjust, out var spanOffset);
         Console.WriteLine($"DateTimeOffset exact arrays={adjusted.ToString("O")}|{fromString}:{stringOffset.ToString("O")}|{fromSpan}:{spanOffset.ToString("O")}");
 
+        const string framed = "[2026-03-04T11:12:13+02:00]";
+        var slice = framed.AsSpan(1, framed.Length - 2);
+        bool parsed = DateTimeOffset.TryParse(slice, culture, adjust, out var utc);
+        var assumed = DateTimeOffset.Parse("2026-03-04T09:12:13".AsSpan(), culture, DateTimeStyles.AssumeUniversal);
+        var fromText = DateTimeOffset.Parse(slice.ToString(), culture, adjust);
+        bool empty = DateTimeOffset.TryParse(default(ReadOnlySpan<char>), culture, DateTimeStyles.None, out var failed);
+        Console.WriteLine($"DateTimeOffset general span={parsed}:{utc.ToString("O")}:{utc.Ticks == assumed.Ticks && utc.Offset == assumed.Offset}:{utc.Ticks == fromText.Ticks && utc.Offset == fromText.Offset}:{empty}:{failed.Ticks}");
+        try { DateTimeOffset.TryParse(default(ReadOnlySpan<char>), culture, DateTimeStyles.NoCurrentDateDefault, out _); }
+        catch (ArgumentException e) { Console.WriteLine("DateTimeOffset invalid span styles=" + e.ParamName); }
+
         Calendar calendar = new ShiftCalendar();
         WriteCalendar(new DateTime(2026, 3, 4, calendar));
         WriteCalendar(new DateTime(2026, 3, 4, 11, 12, 13, calendar));
@@ -61,6 +71,9 @@ internal static class DateTimePublicSurfaceSubset
         catch (ArgumentException e) { Console.WriteLine("DateTime calendar argument order=" + e.ParamName); }
         Console.WriteLine($"DateTime fields={DateTime.MinValue.Ticks}:{DateTime.MaxValue.Ticks}:{DateTime.UnixEpoch.Ticks}:{DateTime.UnixEpoch.Kind}");
         Console.WriteLine("DateTime public surface end");
+
+        bool dateOnly = DateTimeOffset.TryParse(span, culture, DateTimeStyles.AssumeUniversal, out var midnight);
+        Console.WriteLine($"DateTimeOffset date-only span={dateOnly}:{midnight.ToString("O")}");
     }
 
     private static void WriteCalendar(DateTime date) => Console.WriteLine($"DateTime calendar={date.Ticks}:{date.Kind}");

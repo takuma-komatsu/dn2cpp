@@ -371,11 +371,15 @@ internal sealed partial class MethodCompiler
                 Push(StackKind.I4, "int32_t", $"dn2cpp_semaphore_count((Dn2CppObject*)({o.Expr}))");
                 return true;
             }
+            case ("System.Threading.SemaphoreSlim", "WaitAsync")
+                when sig.Header.IsInstance && sig.ParameterTypes is [{ Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Int32 }]:
+                EmitTimedSemaphoreWait(sig.ReturnType);
+                return true;
             // WaitAsync() / WaitAsync(CancellationToken) -> Task: an immediate
             // acquire yields a pre-completed task; a contended acquire escapes the
             // blocking wait to the worker pool (see dn2cpp_semaphore_wait_async).
             // The CancellationToken is not honored (dropped), mirroring the sync
-            // Wait; the timed WaitAsync(int/TimeSpan) overloads stay unmapped.
+            // Wait; the TimeSpan and timed cancellation overloads stay unmapped.
             case ("System.Threading.SemaphoreSlim", "WaitAsync")
                 when sig.ParameterTypes.Length == 0 || !IsTimeoutParam(sig.ParameterTypes[0]):
             {

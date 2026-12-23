@@ -6,13 +6,18 @@ namespace MonotonicClock
     // matches a standalone build.
     internal static class Program
     {
-        internal static void Main()
+        internal static void Main(string[] args)
         {
             // Pin both cultures first: gate output must not depend on the host locale (see AGENTS.md).
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
             CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
 
-            MonotonicClockCore.Program.__GateEntry();
+            if (args.Length == 1 && args[0] == "threadless-no-pump")
+                MonotonicClockCore.Program.ThreadlessNoPump();
+            else if (args.Length == 0)
+                MonotonicClockCore.Program.__GateEntry();
+            else
+                throw new System.ArgumentException("unknown monotonic clock mode");
         }
     }
 }

@@ -2308,7 +2308,7 @@ static void dn2cpp_check_exact_formats_result(Dn2CppExactFormatsResult result, D
     }
 }
 
-static int32_t dn2cpp_validate_exact_format_array_styles(int32_t styles, bool offset)
+static int32_t dn2cpp_validate_parse_styles(int32_t styles, bool offset)
 {
     const char* param = offset ? "styles" : "style";
     constexpr int32_t assume = DN2CPP_DT_ASSUME_LOCAL | DN2CPP_DT_ASSUME_UNIVERSAL;
@@ -2326,7 +2326,7 @@ static int32_t dn2cpp_validate_exact_format_array_styles(int32_t styles, bool of
 
 Dn2CppDateTime dn2cpp_datetime_parse_exact_multi(Dn2CppString* s, Dn2CppArrayRef* formats, int32_t styles)
 {
-    dn2cpp_validate_exact_format_array_styles(styles, false);
+    dn2cpp_validate_parse_styles(styles, false);
     if (!s) dn2cpp_throw_argument_null_param("s");
     Dn2CppDateTime result{0};
     auto parsed = dn2cpp_parse_exact_formats(s, formats, [&](Dn2CppString* fmt) {
@@ -2339,7 +2339,7 @@ Dn2CppDateTime dn2cpp_datetime_parse_exact_multi(Dn2CppString* s, Dn2CppArrayRef
 bool dn2cpp_datetime_try_parse_exact_multi(Dn2CppString* s, Dn2CppArrayRef* formats,
                                            Dn2CppDateTime* out, int32_t styles)
 {
-    dn2cpp_validate_exact_format_array_styles(styles, false);
+    dn2cpp_validate_parse_styles(styles, false);
     Dn2CppDateTime result{0};
     auto parsed = dn2cpp_parse_exact_formats(s, formats, [&](Dn2CppString* fmt) {
         return dn2cpp_datetime_parse_exact_result(s, fmt, &result, styles, true) == nullptr;
@@ -2368,7 +2368,7 @@ static bool dn2cpp_dto_parsed_valid(int64_t ticks, int32_t offsetMinutes, int* f
     }
     return true;
 }
-static bool dn2cpp_datetimeoffset_try_parse_core(Dn2CppString* s, Dn2CppDateTimeOffset* out, int* failure)
+static bool dn2cpp_datetimeoffset_try_parse_core(Dn2CppString* s, Dn2CppDateTimeOffset* out, int* failure, int32_t styles)
 {
     if (out) *out = Dn2CppDateTimeOffset{ 0, 0 };
     if (failure) *failure = 0;
@@ -2379,34 +2379,40 @@ static bool dn2cpp_datetimeoffset_try_parse_core(Dn2CppString* s, Dn2CppDateTime
     while (e > i && (p[e - 1] == u' ' || p[e - 1] == u'\t')) e--;
     if (i >= e) return false;
 
-    int32_t off = 0; bool hasOff = false;
-    if (p[e - 1] == u'Z') { off = 0; hasOff = true; e--; }
+    int64_t ticks;
+    int32_t off = 0;
+    // A complete ISO date takes precedence over interpreting its day as -HH.
+    if (dn2cpp_dt_parse_general_range(p, i, e, &ticks))
+    {
+        if (!(styles & DN2CPP_DT_ASSUME_UNIVERSAL))
+            off = dn2cpp_local_offset_minutes(dn2cpp_datetime_pack(ticks, 0));
+    }
     else
     {
-        // The offset is a [+-]HH[:]mm tail (<= 6 chars). Find the rightmost +/- within that
-        // window and accept it only if it parses as an offset running exactly to the end —
-        // this avoids mistaking an ISO date's '-' separators for an offset.
-        for (int k = e - 1; k >= i && k >= e - 6; k--)
+        if (p[e - 1] == u'Z')
+            --e;
+        else
         {
-            if (p[k] == u'+' || p[k] == u'-')
-            {
-                int tmp = k; int32_t o;
-                if (dn2cpp_parse_offset_token(p, e, tmp, &o) && tmp == e) { off = o; hasOff = true; e = k; }
-                break;
-            }
+            int sign = e - 1;
+            while (sign >= i && sign >= e - 6 && p[sign] != u'+' && p[sign] != u'-') --sign;
+            if (sign < i || sign < e - 6) return false;
+            int end = sign;
+            if (!dn2cpp_parse_offset_token(p, e, end, &off) || end != e) return false;
+            e = sign;
         }
+        if (!dn2cpp_dt_parse_general_range(p, i, e, &ticks)) return false;
     }
-    while (e > i && (p[e - 1] == u' ' || p[e - 1] == u'\t')) e--;
-
-    int64_t ticks;
-    if (!dn2cpp_dt_parse_general_range(p, i, e, &ticks)) return false;
-    if (!hasOff) off = dn2cpp_local_offset_minutes(dn2cpp_datetime_pack(ticks, 0));
     if (!dn2cpp_dto_parsed_valid(ticks, off, failure)) return false;
+    if (styles & DN2CPP_DT_ADJUST_TO_UNIVERSAL)
+    {
+        ticks -= static_cast<int64_t>(off) * DN2CPP_TPM;
+        off = 0;
+    }
     out->ticks = ticks; out->offsetMinutes = off;
     return true;
 }
-bool dn2cpp_datetimeoffset_try_parse(Dn2CppString* s, Dn2CppDateTimeOffset* out)
-{ return dn2cpp_datetimeoffset_try_parse_core(s, out, nullptr); }
+bool dn2cpp_datetimeoffset_try_parse(Dn2CppString* s, Dn2CppDateTimeOffset* out, int32_t styles)
+{ return dn2cpp_datetimeoffset_try_parse_core(s, out, nullptr, dn2cpp_validate_parse_styles(styles, true)); }
 static bool dn2cpp_datetimeoffset_try_parse_exact_core(Dn2CppString* s, Dn2CppString* fmt,
     Dn2CppDateTimeOffset* out, int* failure, int32_t arrayStyles = -1)
 {
@@ -2447,7 +2453,7 @@ bool dn2cpp_datetimeoffset_try_parse_exact(Dn2CppString* s, Dn2CppString* fmt,
 bool dn2cpp_datetimeoffset_try_parse_exact_multi(Dn2CppString* s, Dn2CppArrayRef* formats,
     Dn2CppDateTimeOffset* out, int32_t styles)
 {
-    styles = dn2cpp_validate_exact_format_array_styles(styles, true);
+    styles = dn2cpp_validate_parse_styles(styles, true);
     if (out) *out = Dn2CppDateTimeOffset{ 0, 0 };
     return dn2cpp_parse_exact_formats(s, formats, [&](Dn2CppString* fmt) {
         return dn2cpp_datetimeoffset_try_parse_exact_core(s, fmt, out, nullptr, styles);
@@ -2455,7 +2461,7 @@ bool dn2cpp_datetimeoffset_try_parse_exact_multi(Dn2CppString* s, Dn2CppArrayRef
 }
 Dn2CppDateTimeOffset dn2cpp_datetimeoffset_parse_exact_multi(Dn2CppString* s, Dn2CppArrayRef* formats, int32_t styles)
 {
-    styles = dn2cpp_validate_exact_format_array_styles(styles, true);
+    styles = dn2cpp_validate_parse_styles(styles, true);
     if (!s) dn2cpp_throw_argument_null_param("input");
     Dn2CppDateTimeOffset result{0, 0};
     auto parsed = dn2cpp_parse_exact_formats(s, formats, [&](Dn2CppString* fmt) {
@@ -2464,12 +2470,13 @@ Dn2CppDateTimeOffset dn2cpp_datetimeoffset_parse_exact_multi(Dn2CppString* s, Dn
     dn2cpp_check_exact_formats_result(parsed, s);
     return result;
 }
-Dn2CppDateTimeOffset dn2cpp_datetimeoffset_parse(Dn2CppString* s)
+Dn2CppDateTimeOffset dn2cpp_datetimeoffset_parse(Dn2CppString* s, int32_t styles)
 {
+    styles = dn2cpp_validate_parse_styles(styles, true);
     if (s == nullptr) dn2cpp_throw_argument_null_param("input");
     Dn2CppDateTimeOffset r;
     int failure;
-    if (!dn2cpp_datetimeoffset_try_parse_core(s, &r, &failure))
+    if (!dn2cpp_datetimeoffset_try_parse_core(s, &r, &failure, styles))
     {
         if (failure == 1)
             dn2cpp_throw_sr1(&dn2cpp_format_exception_type, DN2CPP_SR_FORMAT_UTC_OUT_OF_RANGE, s);
