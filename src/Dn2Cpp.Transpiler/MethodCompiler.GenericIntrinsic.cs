@@ -24,20 +24,12 @@ internal sealed partial class MethodCompiler
                 throw new NotSupportedException("Vector.As callable requires an exact numeric CoreLib declaration");
             return true;
         }
-        if (declType == "System.UInt128" && name == "CreateChecked")
+        if (name == "CreateChecked" && CoreIntrinsics.Integer128CheckedName(declType) is { } integerName)
         {
             var target = specification.IsNil ? _method : Comp.ResolveMethodSpec(Module, specification, Method.Context);
-            if (!CoreIntrinsics.IsUInt128Checked(target))
-                throw new NotSupportedException("UInt128.CreateChecked requires an exact closed integer or identity source");
-            EmitUInt128Checked(target);
-            return true;
-        }
-        if (declType == "System.Int128" && name == "CreateChecked")
-        {
-            var target = specification.IsNil ? _method : Comp.ResolveMethodSpec(Module, specification, Method.Context);
-            if (!CoreIntrinsics.IsInt128Checked(target))
-                throw new NotSupportedException("Int128.CreateChecked requires an exact closed integer or identity source");
-            EmitInt128Checked(target);
+            if (target.DeclaringClass.FullName != declType || !CoreIntrinsics.IsInteger128Checked(target))
+                throw new NotSupportedException($"{integerName}.CreateChecked requires an exact closed integer or identity source");
+            EmitInteger128Checked(target);
             return true;
         }
         if (declType == "System.Globalization.DateTimeFormatInfo"
@@ -86,6 +78,17 @@ internal sealed partial class MethodCompiler
             return true;
         }
         return false;
+    }
+
+    private void EmitInteger128Checked(MethodInfo target)
+    {
+        var cls = target.DeclaringClass;
+        if (!CoreIntrinsics.IsInteger128Checked(target) || !CoreIntrinsics.HasInteger128CheckedFields(cls))
+            throw new NotSupportedException($"{cls.Name}.CreateChecked requires its exact integer factory and UInt64 field layout");
+        if (cls.FullName == "System.UInt128")
+            EmitUInt128Checked(target);
+        else
+            EmitInt128Checked(target);
     }
 
     /// <summary>Emits a generic method on an intrinsic-mapped type (reached as a

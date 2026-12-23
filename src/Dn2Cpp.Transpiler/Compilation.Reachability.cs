@@ -7040,20 +7040,11 @@ internal sealed partial class Compilation
                             continue;
                         }
                         if (t is not null && insn.OpCode == ILOpCode.Call
-                            && constrained is { Kind: TypeKind.Class, Class: { } unsignedCheckedSelf }
-                            && CoreIntrinsics.IsUInt128CheckedInterface(t))
-                        {
-                            ResolveUInt128CheckedInterface(t, unsignedCheckedSelf);
-                            ValidateInteger128CheckedConstrained(module, constrainedHandle, unsignedCheckedSelf);
-                            constrained = null;
-                            continue;
-                        }
-                        if (t is not null && insn.OpCode == ILOpCode.Call
                             && constrained is { Kind: TypeKind.Class, Class: { } checkedSelf }
-                            && CoreIntrinsics.IsInt128CheckedInterface(t))
+                            && CoreIntrinsics.Integer128CheckedInterfaceTarget(t) is { } checkedTarget)
                         {
-                            ResolveInt128CheckedInterface(t, checkedSelf);
-                            ValidateInteger128CheckedConstrained(module, constrainedHandle, checkedSelf);
+                            ResolveInteger128CheckedInterface(module, constrainedHandle,
+                                checkedSelf, checkedTarget, t.Context.MethodArgs);
                             constrained = null;
                             continue;
                         }
