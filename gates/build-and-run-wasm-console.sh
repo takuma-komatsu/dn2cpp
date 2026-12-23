@@ -145,6 +145,11 @@ if [ "$pending_barriers" -ne 1 ]; then
 fi
 
 wasm_console_diff_gate MonotonicClock
+# A threaded reference may grant the permit before its timeout callback runs.
+# Check the no-pump requirement on the actual threadless Node/Wasm image only.
+gate_capture_ok "$_CG_OUT/monotonic-threadless" run_bounded "${_WC_NATIVE[@]}" threadless-no-pump
+printf '%s\n' 'threadless deadline: elapsed=True acquired=False count=1 next=True final=0' > "$_CG_OUT/monotonic-threadless.expected"
+gate_output compare "$_CG_OUT/monotonic-threadless.stdout" "$_CG_OUT/monotonic-threadless.expected" --policy crlf
 
 # The section's booleans prove clocks ran; they do not prove they were THESE two.
 # A new intrinsic could leave the section green with a PAL entry no longer linked,

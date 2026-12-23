@@ -1965,7 +1965,8 @@ internal sealed partial class Compilation
         }
         foreach (var c in candidates.ToList())
         {
-            // No array holds CoreCLR invocation-list storage, which has no native body.
+            // Native invocation lists never allocate CoreCLR Wrapper arrays. Explicitly
+            // rooted Wrapper methods still use their ordinary managed bodies.
             if (CoreIntrinsics.IsIntrinsicType(c.FullName) || c.IntrinsicCppName is not null
                 || CoreIntrinsics.RuntimeOwnsTypeInfo(c) || CoreIntrinsics.IsDelegateStorage(c))
                 continue;

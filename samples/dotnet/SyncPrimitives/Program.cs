@@ -292,6 +292,48 @@ static class Program
         Monitor.Exit(tlock);
         Monitor.Exit(tlock);
 
+        // Exercise the integer async overload without racing a wall-clock release.
+        var poll = new SemaphoreSlim(1);
+        var immediate = poll.WaitAsync(0);
+        Console.WriteLine($"async poll: {immediate.IsCompleted}:{immediate.Result}:{poll.WaitAsync(0).Result}:{poll.CurrentCount}");
+        var firstWait = poll.WaitAsync(-1);
+        var expires = poll.WaitAsync(15);
+        var lastWait = poll.WaitAsync(int.MaxValue);
+        // Time out the middle queue node without consuming a permit or disturbing its neighbours.
+        Console.WriteLine($"async timeout: {expires.Result}:{firstWait.IsCompleted}:{lastWait.IsCompleted}");
+        poll.Release(2);
+        Console.WriteLine($"async release: {firstWait.Result}:{lastWait.Result}:{poll.CurrentCount}");
+        try { poll.WaitAsync(-2); }
+        catch (ArgumentOutOfRangeException ex) { Console.WriteLine("async invalid: " + ex.ParamName); }
+
+        // Blocking on a long finite wait may not jump past a real thread's release.
+        var cross = new SemaphoreSlim(0);
+        // Registration precedes the release. The near-infinite finite timeout
+        // cannot plausibly expire if a busy CI worker schedules this thread late.
+        var crossWait = cross.WaitAsync(int.MaxValue);
+        var releaseNow = new ManualResetEventSlim(false);
+        var releaser = new Thread(() => { releaseNow.Wait(); Thread.Sleep(50); cross.Release(); });
+        releaser.Start();
+        bool wasPending = !crossWait.IsCompleted;
+        releaseNow.Set();
+        bool crossAcquired = crossWait.Result && wasPending;
+        releaser.Join();
+        Console.WriteLine($"async cross release: {crossAcquired}:{cross.CurrentCount}");
+
+        // Observe timeout completion before releasing; sleeping far past the
+        // nominal deadline cannot order a CLR timer callback under load.
+        var late = new SemaphoreSlim(0);
+        var lateWait = late.WaitAsync(20);
+        bool timedOutAcquisition = lateWait.Result;
+        late.Release();
+        Console.WriteLine($"async late release: {timedOutAcquisition}:{late.CurrentCount}");
+
+        // Native finite waits also expire without a foreground task pump or Release.
+        var background = new SemaphoreSlim(0).WaitAsync(20);
+        for (int i = 0; i < 100 && !background.IsCompleted; ++i)
+            Thread.Sleep(20);
+        Console.WriteLine($"async independent timeout: {background.IsCompleted}:{background.Result}");
+
         // TimeSpan overloads drive the same timed paths (a zero span is an immediate check).
         var tsem2 = new SemaphoreSlim(0);
         Console.WriteLine(tsem2.Wait(TimeSpan.Zero));               // False

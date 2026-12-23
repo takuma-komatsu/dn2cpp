@@ -6,8 +6,6 @@ internal static partial class CoreIntrinsics
 {
     internal static void ValidateDelegateCallableBody(MethodInfo method)
     {
-        if (IsDelegateStorage(method.DeclaringClass))
-            throw new NotSupportedException("Delegate invocation-list storage is CoreCLR-owned and has no native body");
         if (DelegateCallableBodyContract.IsName(method.DeclaringClass.FullName, method.Name) && !IsDelegateCallableBody(method))
             throw new NotSupportedException("Delegate callable member requires its exact CoreLib declaration");
     }

@@ -36,6 +36,13 @@
 # leaves the join pending.
 # Pending inputs notify joins before their completion returns, including nested
 # joins and concurrent producers; ordinary await callbacks remain queued.
+# Mixed SemaphoreSlim releases dispatch finite WhenAll posts before a synchronous
+# indefinite await can block the releasing thread on that join.
+# Uncaptured producers can signal that await while the registering thread is
+# either inside Release or joining a separate releasing thread.
+# Task.Run forwards that requirement even through a late async delegate.
+# Delays after release or expiration respect a bounded Wait's wall clock.
+# A blocking callback cannot strand a previous callback's pending delay.
 # Cancellation callback faults preserve LIFO order and identity, aggregate by
 # default, and stop on the first exception only for Cancel(true).
 # WhenAllFaultSetSubset.cs asserts that Task.WhenAll's fault set is EVERY faulted
@@ -113,7 +120,7 @@ DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|prefix:before-scheduler-qu
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|prefix:before-task-add-exception"
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|prefix:before-task-finish|prefix:before-scheduler-ids|prefix:before-synchronization-context|prefix:before-configured-options"
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|prefix:before-runtime-async|prefix:before-pool-scheduler|prefix:before-managed-scheduler"
-DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|shared-binary:native-delay-deadlines|shared-binary:fresh-cancellation-filters"
+DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|shared-binary:native-delay-deadlines|shared-binary:semaphore-deadline-dispatch|shared-binary:fresh-cancellation-filters"
 
 # The exception text is platform-owned; its record prefix is the boundary.
 async_lifecycle_prefix() {
@@ -130,6 +137,21 @@ gate_extra_asserts() {
     # Only argv differs; keep the frozen run inside the aggregate's cache receipt.
     gate_capture_ok "$out/native-deadlines" run_bounded "./$out/AsyncCombinators$EXE_EXT" native-delay-deadlines
     gate_output compare "$out/native-deadlines.stdout" "$deadline_snapshot" --policy crlf
+    # Run the bounded timer test just once per runtime, not on every intentional
+    # abort/suspension invocation of this aggregate executable.
+    gate_capture_ok "$out/semaphore-dispatch-native" run_bounded "./$out/AsyncCombinators$EXE_EXT" semaphore-deadline-dispatch
+    gate_capture_ok "$out/semaphore-dispatch-oracle" run_bounded dotnet "$_CG_APP" semaphore-deadline-dispatch
+    gate_output compare "$out/semaphore-dispatch-native.stdout" "$out/semaphore-dispatch-oracle.stdout" --policy crlf || return 1
+    printf '%s\n' 'deadline Post: True/True/0' 'deadline QueueTask: True/True/0' \
+        'deadline resume False: True/True' 'deadline resume True: True/True' \
+        'release Post: True/True' 'release QueueTask: True/True' \
+        'mixed WhenAll Post: True/True' 'dependent WhenAll Post: True' \
+        'mixed WhenAll QueueTask: True/True' 'dependent WhenAll QueueTask: True' \
+        'uncaptured WhenAll Post: True/True' 'uncaptured nested remote Post: True/True' \
+        'uncaptured WhenAll QueueTask: True/True' 'uncaptured nested remote QueueTask: True/True' \
+        'unwrapped WhenAll Post: True/True' 'unwrapped WhenAll QueueTask: True/True' \
+        'deadline delay: True/True' 'deadline timer progress: True' > "$out/semaphore-dispatch.expected"
+    gate_output compare "$out/semaphore-dispatch-native.stdout" "$out/semaphore-dispatch.expected" --policy crlf || return 1
     local mode
     for mode in fresh-cancellation-filter fresh-cancellation-filter-generic; do
         gate_capture_ok "$out/$mode-oracle" run_bounded dotnet "$_CG_APP" "$mode"

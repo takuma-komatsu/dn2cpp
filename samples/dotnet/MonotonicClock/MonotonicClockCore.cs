@@ -61,6 +61,42 @@ namespace MonotonicClockCore
             bool clocksAgree = byTick + GranularitySlackMs >= lowerMs
                 && byTick <= upperMs + GranularitySlackMs;
             Console.WriteLine($"clocksAgree={clocksAgree}");
+
+            // The threadless Web scheduler must honor a real timeout even inside
+            // a blocking Result; an ordinary Task.Delay can use virtual time.
+            var sem = new System.Threading.SemaphoreSlim(0);
+            long before = Stopwatch.GetTimestamp();
+            bool expired = !sem.WaitAsync(40).Result;
+            bool waited = Stopwatch.GetElapsedTime(before).TotalMilliseconds >= 15;
+            Console.WriteLine($"wallSemaphore={expired && waited}");
+            // The timer completed before Release, so the permit must survive.
+            // Wall time alone does not prove this order on a threaded CLR.
+            int previous = sem.Release();
+            bool retained = sem.CurrentCount == 1 && sem.WaitAsync(0).Result && sem.CurrentCount == 0;
+            Console.WriteLine($"wallSemaphoreAfterTimeout={expired && previous == 0 && retained}");
+
+            // Conversely release a registered, still-pending timed waiter.
+            var early = sem.WaitAsync(int.MaxValue);
+            bool pending = !early.IsCompleted;
+            previous = sem.Release();
+            Console.WriteLine($"wallSemaphoreBeforeTimeout={pending && previous == 0 && early.Result && sem.CurrentCount == 0}");
+        }
+
+        // Target-only contract: no timer callback can run on a single-threaded
+        // Web frame. Do not inspect IsCompleted, Result or any scheduler API
+        // during the spin; only Release can account for the elapsed deadline.
+        internal static void ThreadlessNoPump()
+        {
+            var sem = new System.Threading.SemaphoreSlim(0);
+            var late = sem.WaitAsync(20);
+            long start = Stopwatch.GetTimestamp();
+            for (int i = 0; i < 1_000_000_000 && Stopwatch.GetElapsedTime(start).TotalMilliseconds < 120; ++i) { }
+            bool elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds >= 120;
+            sem.Release();
+            bool acquired = late.Result;
+            int count = sem.CurrentCount;
+            bool next = sem.WaitAsync(0).Result;
+            Console.WriteLine($"threadless deadline: elapsed={elapsed} acquired={acquired} count={count} next={next} final={sem.CurrentCount}");
         }
 
         // Long enough that a scale error cannot hide inside the granularity allowance.

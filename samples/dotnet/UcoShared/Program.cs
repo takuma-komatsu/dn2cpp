@@ -77,6 +77,63 @@ internal static unsafe class Exports
     private static int LatchDelegateRegistration() =>
         Marshal.GetFunctionPointerForDelegate(s_identity) != IntPtr.Zero ? 1 : 0;
 
+    private static int s_workerDeadlineResult;
+
+    [UnmanagedCallersOnly(EntryPoint = "uco_start_timed_worker")]
+    private static int StartTimedWorker()
+    {
+        var entered = new ManualResetEventSlim(false);
+        var empty = new SemaphoreSlim(0);
+        _ = Task.Run(() =>
+        {
+            var first = DeadlineCallbacks.Start(empty, 600, 50, null);
+            entered.Set();
+            // A pool worker already waiting on an async chain needs its inline
+            // Post, which in turn waits for a second timeout during quiesce.
+            bool timedOut = first.Result;
+            Volatile.Write(ref s_workerDeadlineResult, timedOut ? 2 : -1);
+        });
+        entered.Wait();
+        return Volatile.Read(ref s_workerDeadlineResult);
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "uco_timed_worker_state")]
+    private static int TimedWorkerState() => Volatile.Read(ref s_workerDeadlineResult);
+
+    private static Task<bool>? s_pendingPost;
+
+    [UnmanagedCallersOnly(EntryPoint = "uco_start_deadline_post")]
+    private static int StartDeadlinePost()
+    {
+        var entered = new ManualResetEventSlim(false);
+        s_pendingPost = DeadlineCallbacks.Start(new SemaphoreSlim(0), 60, 300, entered);
+        entered.Wait();
+        return s_pendingPost.IsCompleted ? 1 : 0;
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "uco_deadline_post_state")]
+    private static int DeadlinePostState() => s_pendingPost != null && s_pendingPost.IsCompleted && s_pendingPost.Result ? 1 : 0;
+
+    private static readonly SemaphoreSlim s_retained = new(0);
+    private static Task<bool>? s_abandoned;
+
+    [UnmanagedCallersOnly(EntryPoint = "uco_finite_semaphore")]
+    private static int FiniteSemaphore(int ms)
+    {
+        var task = s_retained.WaitAsync(ms);
+        if (ms != int.MaxValue) return task.Result ? 1 : 0;
+        s_abandoned = task;
+        return task.IsCompleted ? 1 : 0;
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "uco_reuse_semaphore")]
+    private static int ReuseSemaphore()
+    {
+        var next = s_retained.WaitAsync(int.MaxValue);
+        s_retained.Release();
+        return !s_abandoned!.IsCompleted && next.IsCompleted && next.Result && s_retained.CurrentCount == 0 ? 1 : 0;
+    }
+
     // Leaves the Task.Run worker pool live inside the library on return, so the
     // host can exercise dn2cpp_runtime_quiesce followed by dlclose.
     [UnmanagedCallersOnly(EntryPoint = "uco_task_run_sum")]
@@ -182,4 +239,47 @@ internal static class InitializerProbe
 
     [UnmanagedCallersOnly(EntryPoint = "uco_initializer_sum")]
     private static int GetSum() => Sum;
+}
+
+internal static class DeadlineCallbacks
+{
+    private sealed class Inline : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state) => d(state);
+    }
+
+    private sealed class Finalizable
+    {
+        ~Finalizable() { }
+    }
+
+    internal static Task<bool> Start(SemaphoreSlim empty, int first, int next, ManualResetEventSlim? entered)
+    {
+        var previous = SynchronizationContext.Current;
+        try
+        {
+            SynchronizationContext.SetSynchronizationContext(new Inline());
+            return Wait(empty, first, next, entered);
+        }
+        finally { SynchronizationContext.SetSynchronizationContext(previous); }
+    }
+
+    private static async Task<bool> Wait(SemaphoreSlim empty, int first, int next, ManualResetEventSlim? entered)
+    {
+        bool one = await empty.WaitAsync(first);
+        var second = empty.WaitAsync(next);
+        entered?.Set();
+        bool two = second.Result;
+        if (entered != null)
+        {
+            // The host is joining the callback without any owning pool worker.
+            // A finalizable allocation must not restart an already joined thread.
+            GC.KeepAlive(new Finalizable());
+            if (empty.WaitAsync(40).Result) return false;
+        }
+        // A pool item still awaiting this chain during quiesce also needs a
+        // normal, uncaptured continuation registered by the managed Post.
+        else if (await empty.WaitAsync(40).ConfigureAwait(false)) return false;
+        return !one && !two;
+    }
 }

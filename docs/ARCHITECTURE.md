@@ -1715,7 +1715,10 @@ the native invariant patterns. For both DateTime and DateTimeOffset, ParseExact
 and TryParseExact with a format array try invariant formats in order for string
 and character-span inputs. The first match wins. A null or empty candidate
 before a match ends the search. ParseExact throws FormatException and
-TryParseExact returns false with a default result.
+TryParseExact returns false with a default result. General DateTimeOffset Parse
+and TryParse accept the same invariant text from a string or a character span.
+Their styles overloads validate the flags before parsing and apply the requested
+local/UTC assumption and UTC adjustment; this is not a culture-data parser.
 
 DateOnly.Deconstruct and the selected private DateTime arithmetic helpers retain
 their original IL over the mapped day-number and date-data value fields.
@@ -2384,8 +2387,41 @@ native semaphore's queue and actual TaskNode links. The scanned semaphore keeps
 pending nodes alive only for its own lifetime. Release detaches nodes and publishes
 their completed status in FIFO order under the semaphore lock, then dispatches
 continuations outside that lock. Synchronous waiters retain their reserved permits.
-This bridge does not expose the other managed SemaphoreSlim fields or expand the
-public timeout/cancellation overload contracts.
+The public WaitAsync(Int32) overload uses the same queue: a zero timeout polls,
+-1 waits indefinitely, and a finite positive timeout removes its node if its
+timeout callback wins the semaphore lock before Release. On threaded hosts,
+Release grants the permit to any still-queued waiter, even when the timer
+was due but has not removed the waiter yet. Native waits share one on-demand
+clock. Both timeout and Release publish task results and native joins directly.
+For a pending finite wait, reusable workers submit managed Post and QueueTask
+callbacks and run unbound continuations. A synchronous override can block
+the registering thread while waiting for a sibling using ConfigureAwait(false).
+Host-affine work and wake-ups for blocking waits stay on the original scheduler.
+WhenAll retains each pending input's dispatch requirements regardless of which
+input completes the join. Once native joins drain, all worker submissions
+precede synchronous posts in the batch. Direct indefinite waits keep their
+usual dispatch and relative order.
+
+Completion publishes the dispatch requirements with the result. Even a
+registration that loses the race with completion can run an unbound callback
+without the owner's pump. Unwrapping a Task.Run result, forwarding a completed
+task and joining settled inputs preserve that requirement across success,
+fault and cancellation. Only the winning completion changes the destination.
+Ordinary captured hooks can still run inline on the publishing worker.
+
+Deadline callbacks use wall time for subsequent delays, including after a
+managed Post, QueueTask or Yield. The execution mode travels with scheduled
+work. An async delegate that awaits an already completed input picks up its
+mode while reading the result. Restoring the previous mode on return keeps
+unrelated work on a reused thread independent.
+
+Host quiesce drains active callbacks, detaches
+abandoned timed waiters without completing them, and joins the workers.
+A retained semaphore can then grant permits to new waiters after restart.
+Threadless Web has no concurrent clock worker: it uses the same wall
+deadline in its task pump, and Release itself checks for an overdue waiter
+after a long frame with no pump. This does not expose the other managed
+SemaphoreSlim fields or grant support to other cancellation overloads.
 
 #### Runtime-async bodies
 
@@ -2813,9 +2849,10 @@ constructors; direct calls, virtual calls, virtual addresses and reflection
 enter the same body without a native vtable.
 Reinitialization refuses
 a multicast receiver or a binding already snapshotted into another chain. The
-private multicast factory takes CoreCLR invocation-list storage, whose element
-type has no transpiled body; the factory and the CoreCLR VM constructor stubs
-throw without interpreting CLR-owned storage or pointers.
+private multicast factory and CoreCLR VM constructor stubs throw without
+interpreting CLR-owned storage or pointers. Their signatures alone do not root
+invocation-list wrapper operations. When explicitly requested by reflection,
+the wrapper is an ordinary managed value type containing a delegate reference.
 
 Enum instance body replacement is declaration- and signature-specific; a static
 helper with the same name does not acquire a boxed-receiver ABI. Closed integer

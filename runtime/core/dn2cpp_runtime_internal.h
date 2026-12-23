@@ -35,6 +35,14 @@ void dn2cpp_thread_materialize_main();
 // (dn2cpp_tasks.cpp) Drain the worker pool — called from dn2cpp_runtime_quiesce
 // (dn2cpp_gc.cpp).
 int32_t dn2cpp_pool_quiesce(std::chrono::steady_clock::time_point deadline, bool infinite);
+void dn2cpp_pool_resume();
+// Independently expiring native waits share one monotonic-clock dispatcher. On
+// threadless Web the same deadline is driven by the existing cooperative pump.
+// Shutdown calls discard outside the dispatcher lock, without settling the task.
+void dn2cpp_task_arm_wall_deadline(Dn2CppTask* target, std::chrono::steady_clock::time_point due,
+                                   void (*expire)(void*), void (*discard)(void*), void* state);
+int32_t dn2cpp_deadlines_quiesce(std::chrono::steady_clock::time_point deadline, bool infinite);
+void dn2cpp_deadlines_resume();
 
 // (dn2cpp_tasks.cpp) Allocate-and-enqueue a pool work item — SemaphoreSlim's
 // WaitAsync (dn2cpp_threading.cpp) routes its blocking wait through the pool.

@@ -902,15 +902,12 @@ static bool dn2cpp_semaphore_remove_waiter_locked(Dn2CppSemaphore* s, Dn2CppTask
     return present;
 }
 
-Dn2CppTask* dn2cpp_semaphore_create_async_waiter(Dn2CppObject* o, const Dn2CppTypeInfo* nodeType,
+static Dn2CppTask* dn2cpp_semaphore_enqueue_locked(Dn2CppSemaphore* s, const Dn2CppTypeInfo* nodeType,
     size_t nodeSize, size_t previousOffset, size_t nextOffset)
 {
-    dn2cpp_null_check(o);
     auto* task = static_cast<Dn2CppTask*>(dn2cpp_alloc(nodeSize));
     task->type = nodeType;
-    dn2cpp_task_init_promise(task, nullptr, 64);
-    auto* s = static_cast<Dn2CppSemaphore*>(o);
-    std::lock_guard<std::mutex> lk(s->m);
+    dn2cpp_task_init_promise(task, nullptr, DN2CPP_TASK_ASYNC_CONTINUATIONS);
     if (s->asyncHead == nullptr)
     {
         dn2cpp_gc_store_ref(&s->asyncHead, task);
@@ -923,6 +920,95 @@ Dn2CppTask* dn2cpp_semaphore_create_async_waiter(Dn2CppObject* o, const Dn2CppTy
         dn2cpp_semaphore_set_waiter_link(task, previousOffset, s->asyncTail);
     }
     dn2cpp_gc_store_ref(&s->asyncTail, task);
+    return task;
+}
+
+Dn2CppTask* dn2cpp_semaphore_create_async_waiter(Dn2CppObject* o, const Dn2CppTypeInfo* nodeType,
+    size_t nodeSize, size_t previousOffset, size_t nextOffset)
+{
+    dn2cpp_null_check(o);
+    auto* s = static_cast<Dn2CppSemaphore*>(o);
+    std::lock_guard<std::mutex> lk(s->m);
+    return dn2cpp_semaphore_enqueue_locked(s, nodeType, nodeSize, previousOffset, nextOffset);
+}
+
+struct Dn2CppSemaphoreDeadline
+{
+    Dn2CppSemaphore* semaphore;
+    Dn2CppTask* waiter;
+    std::chrono::steady_clock::time_point due;
+};
+
+static bool dn2cpp_semaphore_detach_deadline_locked(Dn2CppSemaphoreDeadline* deadline)
+{
+    auto* s = deadline->semaphore;
+    return deadline->waiter->status == DN2CPP_TASK_PENDING
+        && dn2cpp_semaphore_remove_waiter_locked(s, deadline->waiter, s->previousOffset, s->nextOffset);
+}
+
+static void dn2cpp_semaphore_discard(void* p)
+{
+    auto* deadline = static_cast<Dn2CppSemaphoreDeadline*>(p);
+    std::lock_guard<std::mutex> lk(deadline->semaphore->m);
+    // A retained semaphore can be used again after a clean host shutdown.
+    dn2cpp_semaphore_detach_deadline_locked(deadline);
+}
+
+static void dn2cpp_semaphore_expire(void* p)
+{
+    auto* deadline = static_cast<Dn2CppSemaphoreDeadline*>(p);
+    auto* s = deadline->semaphore;
+    Dn2CppCont* ready = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(s->m);
+        // Release and expiry compete for the same queue node. Only the winner
+        // settles the promise; an expired waiter never consumes a later permit.
+        if (dn2cpp_semaphore_detach_deadline_locked(deadline))
+        {
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+            dn2cpp_gc_store_ref(&deadline->waiter->workerKeepAlive, static_cast<void*>(nullptr));
+#endif
+            dn2cpp_task_try_set_result_deferred(deadline->waiter, 0, &ready);
+        }
+    }
+    dn2cpp_task_dispatch_deferred(ready);
+}
+
+Dn2CppTask* dn2cpp_semaphore_wait_async_timeout(Dn2CppObject* o, int32_t ms,
+    const Dn2CppTypeInfo* resultType, const Dn2CppTypeInfo* nodeType, size_t nodeSize, size_t prev, size_t next)
+{
+    dn2cpp_null_check(o);
+    dn2cpp_semaphore_timeout_ms(ms);
+    auto* s = static_cast<Dn2CppSemaphore*>(o);
+    Dn2CppTask* task;
+    Dn2CppSemaphoreDeadline* deadline = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(s->m);
+        if (s->count > 0 || ms == 0)
+        {
+            bool acquired = s->count > 0;
+            if (acquired) --s->count;
+            return dn2cpp_task_stamp(dn2cpp_task_from_result(acquired, true), resultType);
+        }
+        task = dn2cpp_semaphore_enqueue_locked(s, nodeType, nodeSize, prev, next);
+        if (ms > 0)
+        {
+            deadline = new (dn2cpp_alloc(sizeof(Dn2CppSemaphoreDeadline))) Dn2CppSemaphoreDeadline{};
+            deadline->due = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+            dn2cpp_gc_store_ref(&deadline->semaphore, s);
+            dn2cpp_gc_store_ref(&deadline->waiter, task);
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+            // There is no deadline worker during a synchronous Web frame. Let
+            // Release observe the due time even if the owner has not pumped.
+            dn2cpp_gc_store_ref(&task->workerKeepAlive, static_cast<void*>(deadline));
+#else
+            // Release can win before the timer registration outside this lock.
+            task->workerDispatch = DN2CPP_WORKER_DEADLINE;
+#endif
+        }
+    }
+    if (deadline != nullptr)
+        dn2cpp_task_arm_wall_deadline(task, deadline->due, dn2cpp_semaphore_expire, dn2cpp_semaphore_discard, deadline);
     return task;
 }
 
@@ -945,12 +1031,32 @@ int32_t dn2cpp_semaphore_release(Dn2CppObject* o, int32_t count)
         std::lock_guard<std::mutex> lk(s->m);
         prev = s->count;
         s->count += count;
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+        std::chrono::steady_clock::time_point releasedAt{};
+        bool sampledClock = false;
+#endif
         while (s->asyncHead != nullptr && s->count > s->waiters)
         {
             Dn2CppTask* task = s->asyncHead;
             dn2cpp_semaphore_remove_waiter_locked(s, task, s->previousOffset, s->nextOffset);
-            --s->count;
-            dn2cpp_task_try_set_result_deferred(task, 1, &ready);
+            // On threaded hosts this is also CoreCLR's linearization point:
+            // the still-queued waiter wins even if its timer was due but not
+            // yet dispatched. Release does not consult another clock.
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+            auto* deadline = static_cast<Dn2CppSemaphoreDeadline*>(task->workerKeepAlive);
+            if (deadline != nullptr && !sampledClock)
+            {
+                releasedAt = std::chrono::steady_clock::now();
+                sampledClock = true;
+            }
+            bool acquired = deadline == nullptr || releasedAt < deadline->due;
+            if (deadline != nullptr)
+                dn2cpp_gc_store_ref(&task->workerKeepAlive, static_cast<void*>(nullptr));
+#else
+            constexpr bool acquired = true;
+#endif
+            if (acquired) --s->count;
+            dn2cpp_task_try_set_result_deferred(task, acquired, &ready);
         }
     }
     for (int32_t i = 0; i < count; i++)

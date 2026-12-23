@@ -2171,9 +2171,9 @@ void dn2cpp_ensure_finalizer_thread()
     // The spawn is not part of the call_once: after a quiesce joined the
     // thread, the next finalizable allocation must be able to start it again.
     std::lock_guard<std::mutex> lk(g_finalizer_thread_mtx);
-    if (g_finalizer_thread_running.load(std::memory_order_relaxed) != 0)
+    if (g_finalizer_thread_running.load(std::memory_order_relaxed) != 0
+        || g_finalizer_stop.load(std::memory_order_relaxed) != 0)
         return;
-    g_finalizer_stop.store(0, std::memory_order_relaxed);
     g_finalizer_exited.store(0, std::memory_order_relaxed);
     g_finalizer_thread = std::thread(dn2cpp_finalizer_thread_main);
     g_finalizer_thread_running.store(1, std::memory_order_release);
@@ -2189,10 +2189,12 @@ int32_t dn2cpp_finalizer_quiesce(std::chrono::steady_clock::time_point deadline,
 {
     {
         std::lock_guard<std::mutex> lk(g_finalizer_thread_mtx);
+        // A deadline callback may allocate after this worker exits. Do not
+        // allow that allocation to respawn it during the remaining quiesce.
+        g_finalizer_stop.store(1, std::memory_order_release);
         if (g_finalizer_thread_running.load(std::memory_order_relaxed) == 0)
             return 0;
     }
-    g_finalizer_stop.store(1, std::memory_order_release);
     while (g_finalizer_exited.load(std::memory_order_acquire) == 0)
     {
         if (!infinite && std::chrono::steady_clock::now() >= deadline)
@@ -2204,7 +2206,6 @@ int32_t dn2cpp_finalizer_quiesce(std::chrono::steady_clock::time_point deadline,
     }
     g_finalizer_thread.join();
     std::lock_guard<std::mutex> lk(g_finalizer_thread_mtx);
-    g_finalizer_stop.store(0, std::memory_order_relaxed);
     g_finalizer_exited.store(0, std::memory_order_relaxed);
     g_finalizer_thread_running.store(0, std::memory_order_release);
     return 1;
@@ -2220,8 +2221,10 @@ int32_t dn2cpp_runtime_quiesce(int32_t timeout_ms)
     bool infinite = timeout_ms < 0;
     auto deadline = std::chrono::steady_clock::now()
         + std::chrono::milliseconds(infinite ? 0 : timeout_ms);
-    // Pool first: a worker's final items may register finalizers, which the
-    // finalizer thread (when it runs at all) can still consume before stopping.
+    // A running pool item (or finalizer) may already be waiting on a timed
+    // semaphore, or may arm its next wait during shutdown. Keep deadlines live
+    // until those callers finish. Conversely a timer may enqueue continuations:
+    // do not let them restart the pool until the dispatcher itself is joined.
     int32_t pool = dn2cpp_pool_quiesce(deadline, infinite);
 #ifdef DN2CPP_USE_BOEHM_GC
     int32_t fin = dn2cpp_finalizer_quiesce(deadline, infinite);
@@ -2230,7 +2233,15 @@ int32_t dn2cpp_runtime_quiesce(int32_t timeout_ms)
 #endif
     if (pool < 0 || fin < 0)
         return -1;
-    return pool + fin;
+    int32_t timers = dn2cpp_deadlines_quiesce(deadline, infinite);
+    if (timers < 0)
+        return -1;
+    dn2cpp_deadlines_resume();
+#ifdef DN2CPP_USE_BOEHM_GC
+    g_finalizer_stop.store(0, std::memory_order_release);
+#endif
+    dn2cpp_pool_resume();
+    return timers + pool + fin;
 }
 
 void dn2cpp_register_finalizer(Dn2CppObject* obj)

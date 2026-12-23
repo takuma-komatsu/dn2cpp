@@ -207,7 +207,7 @@ gate_extra_asserts() {
     done
 
     gate_output witness "$out/native.stdout" --policy crlf 'DateTime exact format arrays end' \
-        'DateTime public surface end'
+        'DateTime public surface end' 'DateTimeOffset date-only span=True:2026-03-04T00:00:00.0000000+00:00'
 
     local isolated="$out/direct-only" method
     mkdir -p "$isolated/input"

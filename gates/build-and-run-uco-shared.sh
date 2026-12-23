@@ -72,13 +72,22 @@ mul=42
 alloc_thread=1199997
 mul_thread=2991
 task_run=42
+timed_worker_pending=0
+timed_worker_completed=2
 quiesce OK
+deadline_after_restart=0
+deadline_pending=0
+deadline_post_pending=0
+deadline_joined=1
+deadline_post_completed=1
+deadline_idempotent=0
 dlclose OK
 driver OK
 delegate_latch=1
 callback_result=7
 blocked_callback_result=-1
-thunk_result=7'
+thunk_result=7
+deadline_reuse=1'
 # Teardown aborts after the complete output must not pass the fixture comparison.
 gate_capture_ok "$OUT/driver-run" run_bounded "$OUT/driver$EXE_EXT" "$DYLIB"
 gate_assert_text "$OUT/driver-run.stdout" "$EXPECTED"
