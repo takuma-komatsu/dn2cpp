@@ -47,35 +47,63 @@ internal static partial class CoreIntrinsics
 
     internal static bool IsVectorFloatingPointTernary(MethodInfo method)
     {
-        var owner = method.DeclaringClass;
-        if (method.Name is not ("MultiplyAddEstimate" or "Lerp") || !IsVectorEstimateOwner(owner) || method.Module != owner.Module
-            || method.Handle.IsNil || method.IsSynthetic || method.Context.MethodArgs.Length != 0
-            || method.Context.TypeArgs.Length != 0 || method.Rva == 0 || method.PInvoke is not null
-            || method.Attributes != (MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig)
-            || !IsVectorEstimateSignature(method.Signature, owner)) return false;
+        if (method.Name is not ("MultiplyAddEstimate" or "Lerp") || !IsFloatingPointVectorMethodCandidate(method)
+            || !IsFloatingPointVectorSignature(method.Signature, method.DeclaringClass, arity: 3)) return false;
         var vector = method.Signature.ReturnType.Class!;
-        bool single512 = method.Name == "MultiplyAddEstimate" && owner.FullName == "System.Runtime.Intrinsics.Vector512"
+        bool single512 = method.Name == "MultiplyAddEstimate" && method.DeclaringClass.FullName == "System.Runtime.Intrinsics.Vector512"
             && vector.Context.TypeArgs[0].Primitive == PrimitiveTypeCode.Single;
-        if (method.ImplAttributes != (single512 ? MethodImplAttributes.IL : MethodImplAttributes.AggressiveInlining)) return false;
+        return method.ImplAttributes == (single512 ? MethodImplAttributes.IL : MethodImplAttributes.AggressiveInlining)
+            && MatchesFloatingPointVectorDefinition(method, arity: 3);
+    }
+
+    private static bool IsFloatingPointVectorMethodCandidate(MethodInfo method)
+    {
+        var owner = method.DeclaringClass;
+        return IsVectorEstimateOwner(owner) && method.Module == owner.Module
+            && !method.Handle.IsNil && !method.IsSynthetic && method.Context.MethodArgs.Length == 0
+            && method.Context.TypeArgs.Length == 0 && method.Rva != 0 && method.PInvoke is null
+            && method.Attributes == (MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig);
+    }
+
+    private static bool MatchesFloatingPointVectorDefinition(MethodInfo method, int arity)
+    {
+        var owner = method.DeclaringClass;
+        var vector = method.Signature.ReturnType.Class!;
         var reader = method.Module.Reader;
         var definition = reader.GetMethodDefinition(method.Handle);
         return definition.Attributes == method.Attributes && definition.ImplAttributes == method.ImplAttributes
             && definition.RelativeVirtualAddress == method.Rva
             && definition.GetDeclaringType() == owner.Handle && definition.GetGenericParameters().Count == 0
             && reader.StringComparer.Equals(definition.Name, method.Name)
-            && IsVectorEstimateRawSignature(reader.GetBlobReader(definition.Signature), MetadataTokens.GetRowNumber(vector.Handle) << 2,
-                (int)vector.Context.TypeArgs[0].Primitive);
+            && IsFloatingPointVectorRawSignature(reader.GetBlobReader(definition.Signature), arity,
+                MetadataTokens.GetRowNumber(vector.Handle) << 2, (int)vector.Context.TypeArgs[0].Primitive);
     }
 
-    internal static bool IsVectorEstimateSignature(MethodSignature<TypeDesc> signature, ClassInfo owner)
+    internal static bool IsFloatingPointVectorSignature(MethodSignature<TypeDesc> signature, ClassInfo owner, int arity)
     {
-        if (signature.Header.RawValue != 0 || signature.GenericParameterCount != 0 || signature.ParameterTypes.Length != 3
-            || signature.RequiredParameterCount != 3
+        if (signature.Header.RawValue != 0 || signature.GenericParameterCount != 0 || signature.ParameterTypes.Length != arity
+            || signature.RequiredParameterCount != arity
             || signature.ReturnType is not { Kind: TypeKind.Class, IsCanonPlaceholder: false, Class: { } vector }
             || !IsVectorValueClass(vector) || vector.IsByRefLike || vector.Module != owner.Module
             || vector.IntrinsicCppName != owner.IntrinsicCppName
             || vector.Context.TypeArgs[0] is not { Kind: TypeKind.Primitive, IsCanonPlaceholder: false,
                 Primitive: PrimitiveTypeCode.Single or PrimitiveTypeCode.Double }) return false;
+
+        // Log checks operand identity before the vector name. Ternary operations check the name first.
+        return arity == 1
+            ? MatchesVectorOperands(signature, vector) && MatchesFloatingPointVectorType(owner, vector)
+            : MatchesFloatingPointVectorType(owner, vector) && MatchesVectorOperands(signature, vector);
+    }
+
+    private static bool MatchesVectorOperands(MethodSignature<TypeDesc> signature, ClassInfo vector)
+    {
+        foreach (var parameter in signature.ParameterTypes)
+            if (parameter is not { Kind: TypeKind.Class, IsCanonPlaceholder: false, Class: { } operand } || operand != vector) return false;
+        return true;
+    }
+
+    private static bool MatchesFloatingPointVectorType(ClassInfo owner, ClassInfo vector)
+    {
         var reader = vector.Module.Reader;
         var definition = reader.GetTypeDefinition(vector.Handle);
         bool numerics = owner.FullName == "System.Numerics.Vector";
@@ -84,19 +112,17 @@ internal static partial class CoreIntrinsics
             "System.Numerics.Vector" => "Vector`1", "System.Runtime.Intrinsics.Vector64" => "Vector64`1",
             "System.Runtime.Intrinsics.Vector128" => "Vector128`1", "System.Runtime.Intrinsics.Vector256" => "Vector256`1", _ => "Vector512`1",
         };
-        if (!reader.StringComparer.Equals(definition.Namespace, numerics ? "System.Numerics" : "System.Runtime.Intrinsics")
-            || !reader.StringComparer.Equals(definition.Name, name)) return false;
-        foreach (var parameter in signature.ParameterTypes)
-            if (parameter is not { Kind: TypeKind.Class, IsCanonPlaceholder: false, Class: { } operand } || operand != vector) return false;
-        return true;
+        return reader.StringComparer.Equals(definition.Namespace, numerics ? "System.Numerics" : "System.Runtime.Intrinsics")
+            && reader.StringComparer.Equals(definition.Name, name);
     }
 
     // Raw operands must be explicit floating-point closures, never caller substitutions.
-    internal static bool IsVectorEstimateRawSignature(BlobReader blob, int expectedToken = 0, int expectedElement = 0)
+    internal static bool IsFloatingPointVectorRawSignature(BlobReader blob, int arity,
+        int expectedToken = 0, int expectedElement = 0)
     {
-        if (blob.RemainingBytes < 2 || blob.ReadByte() != 0 || blob.ReadByte() != 3) return false;
+        if (blob.RemainingBytes < 2 || blob.ReadByte() != 0 || blob.ReadByte() != arity) return false;
         int token = 0, element = 0;
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i <= arity; i++)
         {
             if (blob.RemainingBytes < 5 || blob.ReadByte() != 0x15 || blob.ReadByte() != 0x11
                 || !blob.TryReadCompressedInteger(out int current) || (current >> 2) == 0 || (current & 3) > 1

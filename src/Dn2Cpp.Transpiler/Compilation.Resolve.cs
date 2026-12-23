@@ -502,12 +502,7 @@ internal sealed partial class Compilation
                 if (TryResolveTaskLifecycleReference(module, (MemberReferenceHandle)handle, ctx) is { } taskPromise) return taskPromise;
                 if (TryResolveDelegateCallableReference(module, (MemberReferenceHandle)handle, ctx) is { } delegateBody) return delegateBody;
                 if (TryResolveNullableTypeQuery(module, (MemberReferenceHandle)handle, ctx) is { } query) return query;
-                ValidateNumericMemberRefOwner(module, (MemberReferenceHandle)handle, ctx);
-                if (TryResolveScalarNumericLeafReference(module, (MemberReferenceHandle)handle, ctx) is { } scalarNumericLeaf) return scalarNumericLeaf;
-                if (TryResolveUnsupportedAlignedReference(module, (MemberReferenceHandle)handle, ctx) is { } unsupportedAligned) return unsupportedAligned;
-                if (TryResolveVectorAlignmentReference(module, (MemberReferenceHandle)handle, ctx) is { } alignment) return alignment;
-                if (TryResolveConcreteVectorWrapperReference(module, (MemberReferenceHandle)handle, ctx) is { } concreteWrapper) return concreteWrapper;
-                RejectBareVectorAsReference(module, (MemberReferenceHandle)handle, ctx);
+                if (TryResolveNumericOrVectorMemberRef(module, (MemberReferenceHandle)handle, ctx) is { } numericTarget) return numericTarget;
                 var mr = module.Reader.GetMemberReference((MemberReferenceHandle)handle);
                 string mrName = module.Reader.GetString(mr.Name);
                 if (CoreIntrinsics.IsTaskExceptionSetterName(mrName)
@@ -1547,16 +1542,24 @@ internal sealed partial class Compilation
         return CoreIntrinsics.IsNullableTypeQuery(method) ? method : null;
     }
 
+    // A general cache hit can hide an invalid raw signature or caller context.
+    // Reject malformed candidates here and let unrelated references fall through.
+    internal MethodInfo? TryResolveNumericOrVectorMemberRef(Module module, MemberReferenceHandle handle, GenericContext context)
+    {
+        ValidateNumericMemberRefOwner(module, handle, context);
+        if (TryResolveScalarNumericLeafReference(module, handle, context) is { } scalarNumericLeaf) return scalarNumericLeaf;
+        if (TryResolveUnsupportedAlignedReference(module, handle, context) is { } unsupportedAligned) return unsupportedAligned;
+        if (TryResolveVectorAlignmentReference(module, handle, context) is { } alignment) return alignment;
+        if (TryResolveConcreteVectorWrapperReference(module, handle, context) is { } concreteWrapper) return concreteWrapper;
+        RejectBareVectorAsReference(module, handle, context);
+        return null;
+    }
+
     /// <summary>Resolves a MemberRef on a closed generic instance, a loaded external
     /// type, or a same-module non-generic definition.</summary>
     public MethodInfo ResolveMemberRefMethod(Module module, MemberReferenceHandle handle, GenericContext callerCtx)
     {
-        ValidateNumericMemberRefOwner(module, handle, callerCtx);
-        if (TryResolveScalarNumericLeafReference(module, handle, callerCtx) is { } scalarNumericLeaf) return scalarNumericLeaf;
-        if (TryResolveUnsupportedAlignedReference(module, handle, callerCtx) is { } unsupportedAligned) return unsupportedAligned;
-        if (TryResolveVectorAlignmentReference(module, handle, callerCtx) is { } alignment) return alignment;
-        if (TryResolveConcreteVectorWrapperReference(module, handle, callerCtx) is { } concreteWrapper) return concreteWrapper;
-        RejectBareVectorAsReference(module, handle, callerCtx);
+        if (TryResolveNumericOrVectorMemberRef(module, handle, callerCtx) is { } numericTarget) return numericTarget;
         if (TryResolveConcreteVectorElementReference(module, handle, callerCtx) is { } concreteElement) return concreteElement;
         if (TryResolveVectorEstimateReference(module, handle, callerCtx) is { } vectorEstimate) return vectorEstimate;
         RejectUninstantiatedVectorMagnitudeReference(module, handle, callerCtx);
@@ -2415,12 +2418,7 @@ internal sealed partial class Compilation
     {
         if (TryResolveTaskLifecycleReference(module, handle, callerCtx) is { } taskPromise) return taskPromise;
         if (TryResolveDelegateCallableReference(module, handle, callerCtx) is { } delegateBody) return delegateBody;
-        ValidateNumericMemberRefOwner(module, handle, callerCtx);
-        if (TryResolveScalarNumericLeafReference(module, handle, callerCtx) is { } scalarNumericLeaf) return scalarNumericLeaf;
-        if (TryResolveUnsupportedAlignedReference(module, handle, callerCtx) is { } unsupportedAligned) return unsupportedAligned;
-        if (TryResolveVectorAlignmentReference(module, handle, callerCtx) is { } alignment) return alignment;
-        if (TryResolveConcreteVectorWrapperReference(module, handle, callerCtx) is { } concreteWrapper) return concreteWrapper;
-        RejectBareVectorAsReference(module, handle, callerCtx);
+        if (TryResolveNumericOrVectorMemberRef(module, handle, callerCtx) is { } numericTarget) return numericTarget;
         if (TryResolveConcreteVectorElementReference(module, handle, callerCtx) is { } concreteElement) return concreteElement;
         if (TryResolveVectorEstimateReference(module, handle, callerCtx) is { } vectorEstimate) return vectorEstimate;
         RejectUninstantiatedVectorMagnitudeReference(module, handle, callerCtx);
