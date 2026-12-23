@@ -97,7 +97,7 @@ godot_dotnet_root_ok() {
 #     nuget.org, or the sample would build against a different engine than the
 #     one the gate then runs it in;
 #   - nuget.org, for anything else a sample PackageReferences. That is how
-#     GDTaskSample acquires the real GDTask 3.1.0: a plain PackageReference, no
+#     GDTaskSample acquires the real GDTask 3.3.0: a plain PackageReference, no
 #     vendored DLL. (The <clear/> above them means these two are the only
 #     sources, whatever the user's machine-wide NuGet config says.)
 godot_dotnet_nuget_config() {

@@ -11,7 +11,7 @@
 
   <ItemGroup>
     <!-- The package's LuaObject generator contributes IL to the driver. -->
-    <PackageReference Include="LuaCSharp" Version="0.5.7" />
+    <PackageReference Include="LuaCSharp" Version="0.5.8" />
   </ItemGroup>
 
 </Project>

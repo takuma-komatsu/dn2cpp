@@ -11,11 +11,11 @@ project=LuaCSharpSample
 pin=gates/expected/luacsharp-dlls.sha256
 markers=gates/expected/luacsharp-markers.txt
 nuget_packages="$(nuget_global_packages_root)"
-if { [ ! -d "$nuget_packages/luacsharp/0.5.7" ] \
-        || [ ! -d "$nuget_packages/luacsharp.annotations/0.5.7" ] \
-        || [ ! -d "$nuget_packages/luacsharp.sourcegenerator/0.5.7" ]; } \
+if { [ ! -d "$nuget_packages/luacsharp/0.5.8" ] \
+        || [ ! -d "$nuget_packages/luacsharp.annotations/0.5.8" ] \
+        || [ ! -d "$nuget_packages/luacsharp.sourcegenerator/0.5.8" ]; } \
     && ! curl -fsI --max-time 15 https://api.nuget.org/v3/index.json >/dev/null 2>&1; then
-    gate_skip "LuaCSharp 0.5.7 (runtime, annotations and generator) is not in the NuGet cache and nuget.org is unreachable"
+    gate_skip "LuaCSharp 0.5.8 (runtime, annotations and generator) is not in the NuGet cache and nuget.org is unreachable"
 fi
 build_gate_proj "samples/dotnet/$project/$project.csproj"
 appbin="samples/dotnet/$project/bin/$CONFIG/$TFM"

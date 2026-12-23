@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The real MagicOnion.Client 7.10.2 NuGet package and its source generator, in
+# The real MagicOnion.Client 7.12.0 NuGet package and its source generator, in
 # the same shape as upstream's NativeAOT unary tests: a generated proxy invokes a
 # mock CallInvoker, which captures the MessagePack DynamicArgumentTuple request
 # and unmarshals a response before the caller awaits UnaryResult<int>. Both the
@@ -20,12 +20,12 @@ echo "corelib: $corelib"
 
 echo "== 2/7 Building the driver against the real NuGet MagicOnion.Client =="
 nuget_packages="$(nuget_global_packages_root)"
-if { [ ! -d "$nuget_packages/magiconion.client/7.10.2" ] \
-        || [ ! -d "$nuget_packages/magiconion.serialization.messagepack/7.10.2" ] \
-        || [ ! -d "$nuget_packages/messagepack/3.1.7" ] \
-        || [ ! -d "$nuget_packages/messagepackanalyzer/3.1.7" ]; } \
+if { [ ! -d "$nuget_packages/magiconion.client/7.12.0" ] \
+        || [ ! -d "$nuget_packages/magiconion.serialization.messagepack/7.12.0" ] \
+        || [ ! -d "$nuget_packages/messagepack/3.1.12" ] \
+        || [ ! -d "$nuget_packages/messagepackanalyzer/3.1.12" ]; } \
     && ! curl -fsI --max-time 15 https://api.nuget.org/v3/index.json >/dev/null 2>&1; then
-    gate_skip "MagicOnion.Client 7.10.2 and its source-generator/MessagePack dependencies are not all in the NuGet cache and nuget.org is unreachable"
+    gate_skip "MagicOnion.Client 7.12.0 and its source-generator/MessagePack dependencies are not all in the NuGet cache and nuget.org is unreachable"
 fi
 build_gate_proj "samples/dotnet/$project/$project.csproj"
 app="samples/dotnet/$project/bin/$CONFIG/$TFM/$project.dll"
@@ -155,4 +155,4 @@ if [ "$assertions_failed" -ne 0 ]; then
 fi
 echo "stderr: empty on both sides"
 gate_cache_commit
-echo "OK — the real MagicOnion.Client 7.10.2 generated proxy ran byte-identically to real .NET."
+echo "OK — the real MagicOnion.Client 7.12.0 generated proxy ran byte-identically to real .NET."

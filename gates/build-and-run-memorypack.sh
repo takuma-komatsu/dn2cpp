@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The real MemoryPack 1.21.4 NuGet package (MemoryPack.Core + its source generator):
+# The real MemoryPack 1.22.0 NuGet package (MemoryPack.Core + its source generator):
 # generated object/struct/record formatters, member ordering, [MemoryPackConstructor],
 # the four serialization callbacks, collection and scalar members, Utf8/Utf16 string
 # encodings, union dispatch over an interface and an abstract base, version-tolerant and
@@ -34,11 +34,11 @@ echo "== 2/7 Building the driver against the real NuGet MemoryPack =="
 nuget_packages="$(nuget_global_packages_root)"
 # The generator is checked too: without it the driver builds to IL with no formatters,
 # which transpiles clean and asserts nothing.
-if { [ ! -d "$nuget_packages/memorypack/1.21.4" ] \
-        || [ ! -d "$nuget_packages/memorypack.core/1.21.4" ] \
-        || [ ! -d "$nuget_packages/memorypack.generator/1.21.4" ]; } \
+if { [ ! -d "$nuget_packages/memorypack/1.22.0" ] \
+        || [ ! -d "$nuget_packages/memorypack.core/1.22.0" ] \
+        || [ ! -d "$nuget_packages/memorypack.generator/1.22.0" ]; } \
     && ! curl -fsI --max-time 15 https://api.nuget.org/v3/index.json >/dev/null 2>&1; then
-    gate_skip "MemoryPack 1.21.4 (Core + Generator) is not in the NuGet cache and nuget.org is unreachable"
+    gate_skip "MemoryPack 1.22.0 (Core + Generator) is not in the NuGet cache and nuget.org is unreachable"
 fi
 build_gate_proj "samples/dotnet/$project/$project.csproj"
 app="samples/dotnet/$project/bin/$CONFIG/$TFM/$project.dll"
@@ -50,12 +50,12 @@ memorypack_sha="$(shasum -a 256 "$memorypack" | awk '{print $1}')"
 if [ "$memorypack_sha" != "$(cat "$MEMORYPACK_SHA_EXPECTED")" ]; then
     # `MemoryPack` is a meta package; net8.0 is its highest lib, so that is what the
     # sample app restores. MemoryPack.Core is its only runtime assembly.
-    echo "FAIL: MemoryPack.Core.dll is not the pinned 1.21.4 net8.0 build" >&2
+    echo "FAIL: MemoryPack.Core.dll is not the pinned 1.22.0 net8.0 build" >&2
     echo "      expected: $(cat "$MEMORYPACK_SHA_EXPECTED")  ($MEMORYPACK_SHA_EXPECTED)" >&2
     echo "      actual:   $memorypack_sha" >&2
     exit 1
 fi
-echo "MemoryPack.Core.dll: $memorypack_sha (pinned 1.21.4)"
+echo "MemoryPack.Core.dll: $memorypack_sha (pinned 1.22.0)"
 
 echo "== 3/7 Transpiling the real package =="
 prepare_cli
@@ -145,4 +145,4 @@ if [ "$assertions_failed" -ne 0 ]; then
 fi
 echo "stderr: empty on both sides"
 gate_cache_commit
-echo "OK — the real MemoryPack 1.21.4 ran byte-identically to real .NET."
+echo "OK — the real MemoryPack 1.22.0 ran byte-identically to real .NET."

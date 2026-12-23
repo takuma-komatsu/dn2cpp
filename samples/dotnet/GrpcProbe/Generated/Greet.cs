@@ -1,14 +1,14 @@
 // Generated protobuf message code, checked in rather than regenerated at build
 // time so the probe csproj carries no permanent Grpc.Tools reference. Produced
-// by protoc (libprotoc 35.1, bundled with Grpc.Tools 2.83.0) from
-// ../protos/greet.proto against Google.Protobuf 3.35.1. The message code does
+// by protoc (libprotoc 35.1, bundled with Grpc.Tools 2.86.0) from
+// ../protos/greet.proto against Google.Protobuf 3.37.1. The message code does
 // not depend on GrpcServices, so this file is identical whether GreetGrpc.cs
 // beside it is generated "Client"-only or "Both".
 //
 // To regenerate: from a throwaway project referencing
-//   <PackageReference Include="Grpc.Tools" Version="2.83.0" PrivateAssets="All" />
-//   <PackageReference Include="Grpc.Net.Client" Version="2.80.0" />
-//   <PackageReference Include="Google.Protobuf" Version="3.35.1" />
+//   <PackageReference Include="Grpc.Tools" Version="2.86.0" PrivateAssets="All" />
+//   <PackageReference Include="Grpc.Net.Client" Version="2.85.0" />
+//   <PackageReference Include="Google.Protobuf" Version="3.37.1" />
 //   <Protobuf Include="greet.proto" GrpcServices="Both" />
 // run `dotnet build -c Release`, then copy obj/Release/<tfm>/Greet.cs and
 // obj/Release/<tfm>/GreetGrpc.cs here (re-adding this header comment).

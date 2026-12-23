@@ -12,9 +12,9 @@ markers=gates/expected/redox-markers.txt
 # REDox discovers serialization contracts through runtime types.
 reflection_args=(--reflection-trim-level conservative)
 nuget_packages="$(nuget_global_packages_root)"
-if [ ! -d "$nuget_packages/capcom.redox/1.0.0" ] \
+if [ ! -d "$nuget_packages/capcom.redox/1.0.14" ] \
     && ! curl -fsI --max-time 15 https://api.nuget.org/v3/index.json >/dev/null 2>&1; then
-    gate_skip "CAPCOM.REDox 1.0.0 is not in the NuGet cache and nuget.org is unreachable"
+    gate_skip "CAPCOM.REDox 1.0.14 is not in the NuGet cache and nuget.org is unreachable"
 fi
 build_gate_proj "samples/dotnet/$project/$project.csproj"
 appbin="samples/dotnet/$project/bin/$CONFIG/$TFM"

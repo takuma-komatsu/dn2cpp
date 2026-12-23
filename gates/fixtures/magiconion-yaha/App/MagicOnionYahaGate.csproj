@@ -9,7 +9,7 @@
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="MagicOnion.Client" Version="7.10.2" />
+    <PackageReference Include="MagicOnion.Client" Version="7.12.0" />
     <Reference Include="Cysharp.Net.Http.YetAnotherHttpHandler">
       <HintPath>$(YahaManagedDll)</HintPath>
       <Private>true</Private>

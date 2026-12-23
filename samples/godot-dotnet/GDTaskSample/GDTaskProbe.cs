@@ -3,7 +3,7 @@ using System.Threading;
 using Godot;
 using GodotTask;
 
-// Drives the real GDTask 3.1.0 tier-2 surface — its combinators, player-loop
+// Drives the real GDTask 3.3.0 tier-2 surface — its combinators, player-loop
 // scheduler, object pool and cancellation model — all transpiled from GDTask's
 // own shipped IL (see docs/ARCHITECTURE.md section 4-B).
 //
@@ -16,7 +16,7 @@ public partial class GDTaskProbe : Node
     {
         GD.Print("DN2CPP_GDTASK_READY");
         // Forget(): fire-and-forget extension on the GDTaskVoid builder (a C# 14
-        // extension block in 3.1.0). Tier-2 surface — unmapped under tier 1.
+        // extension block in 3.3.0). Tier-2 surface — unmapped under tier 1.
         RunAsync().Forget();
     }
 

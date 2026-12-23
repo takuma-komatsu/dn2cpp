@@ -8,6 +8,6 @@
     <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="CAPCOM.REDox" Version="1.0.0" />
+    <PackageReference Include="CAPCOM.REDox" Version="1.0.14" />
   </ItemGroup>
 </Project>

@@ -1,4 +1,4 @@
-; A standard Godot C# project exercising the real GDTask 3.1.0. Nothing
+; A standard Godot C# project exercising the real GDTask 3.3.0. Nothing
 ; dn2cpp-specific lives here: the gate transpiles what a real game would build.
 config_version=5
 

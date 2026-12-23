@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The REAL GDTask 3.1.0 — a third-party async library, from nuget.org, MIT —
+# The REAL GDTask 3.3.0 — a third-party async library, from nuget.org, MIT —
 # transpiled from its OWN IL and run in the real Godot engine.
 #
 # This is the tier-2 custom-async-task lane end to end (docs/ARCHITECTURE.md
@@ -34,7 +34,7 @@
 #     interface table, exactly as a callvirt on an interface is — see the
 #     default-interface-method gate, which covers it directly.
 #
-# So this gate's claim got STRICTLY STRONGER and simpler: the real GDTask 3.1.0
+# So this gate's claim got STRICTLY STRONGER and simpler: the real GDTask 3.3.0
 # transpiles with ZERO gaps and ZERO cuts. If a future regression makes a carve-out
 # necessary again, step 4 goes red. (The --cut lever itself is NOT deleted — it is
 # still the right tool for a genuinely untranspilable corner, and it keeps its
@@ -61,7 +61,7 @@
 # in an existing bucket): this is a genuinely new area — a real third-party
 # library transpiled from its own shipped IL — and it needs its own .csproj,
 # because the acquisition path IS part of what is under test: a plain
-# <PackageReference Include="GDTask" Version="3.1.0" />, restored from nuget.org.
+# <PackageReference Include="GDTask" Version="3.3.0" />, restored from nuget.org.
 # No DLL is vendored in this repository. Folding that into the DM lane's
 # DotnetSample would mean putting GDTask on the transpile path of three unrelated
 # gates.
@@ -110,18 +110,18 @@ GDTASK="$SAMPLE_DIR/.godot/mono/temp/bin/ExportRelease/GDTask.dll"   # NuGet: li
 
 # Content tripwire on the library itself. The transport is the network (a
 # PackageReference against nuget.org), but WHAT the gate transpiles is pinned by
-# hash: a re-published 3.1.0, a poisoned package cache, or an accidental version
+# hash: a re-published 3.3.0, a poisoned package cache, or an accidental version
 # bump changes the IL under the assertions below and must fail loudly here, not
 # show up as a mystified gap count.
 gdtask_sha="$(shasum -a 256 "$GDTASK" | awk '{print $1}')"
 if [ "$gdtask_sha" != "$(cat "$GDTASK_SHA_EXPECTED")" ]; then
-    echo "FAIL: GDTask.dll is not the pinned 3.1.0 build" >&2
+    echo "FAIL: GDTask.dll is not the pinned 3.3.0 build" >&2
     echo "      expected: $(cat "$GDTASK_SHA_EXPECTED")  ($GDTASK_SHA_EXPECTED)" >&2
     echo "      actual:   $gdtask_sha" >&2
     echo "      A different GDTask means different IL — re-audit before re-freezing." >&2
     exit 1
 fi
-echo "GDTask.dll: $gdtask_sha (pinned 3.1.0)"
+echo "GDTask.dll: $gdtask_sha (pinned 3.3.0)"
 
 echo "== 3/7 Transpiling for real (tier 2, NO cuts) =="
 build_proj src/Dn2Cpp.Cli/Dn2Cpp.Cli.csproj
@@ -261,5 +261,5 @@ for bad in "GodotPlugins initialization failed" "Failed to load hostfxr" \
 done
 
 gate_cache_commit
-echo "OK — the real GDTask 3.1.0, transpiled from its own IL with ZERO cuts,"
+echo "OK — the real GDTask 3.3.0, transpiled from its own IL with ZERO cuts,"
 echo "     ran in the real engine byte-identically to real .NET."
