@@ -4932,20 +4932,6 @@ internal sealed partial class CppEmitter
         }
     }
 
-    /// <summary>An enum's (value, name) members sorted by the constants' *unsigned*
-    /// underlying magnitude, matching .NET's Enum.GetNames/GetValues ordering —
-    /// the same key the generic Enum.*&lt;T&gt; inline lowering uses. The key
-    /// reinterprets each value at the underlying width so e.g. a short -5 sorts as
-    /// 65531. A 64-bit underlying reads its members at full width
-    /// (<c>EnumMembers64</c>): the int32 model width is what the payload carries for
-    /// every narrower enum, but a member past int32 range truncates there, and the
-    /// table it lands in is what <c>dn2cpp_enum_format</c> / GetName / IsDefined
-    /// answer from.</summary>
-    private static List<(long value, string name)> SortedEnumMembers(ClassInfo en)
-    {
-        return MethodCompiler.EnumMetadataMembersModel(en).OrderBy(MethodCompiler.EnumSortKey(en)).ToList();
-    }
-
     /// <summary>For a closed generic instantiation, the assembly-scoped definition key
     /// and the full type-argument count, including declaring-type parameters.
     /// Nested definitions retain each level's own arity and '+' separator.</summary>

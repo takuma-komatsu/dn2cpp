@@ -8,7 +8,7 @@ internal sealed partial class BranchLiveness
     /// does not apply to (<see cref="Compute"/> answered null): one reference field
     /// then distinguishes "computed, nothing to prune" from "never computed".
     /// Never escapes — <see cref="ComputeCached"/> maps it back to null.</summary>
-    private static readonly BranchLiveness s_notApplicable = new(new(), new(), null, null);
+    private static readonly BranchLiveness s_notApplicable = new(new(), new(), null);
 
     /// <summary><see cref="Compute"/> memoized per method on
     /// <see cref="MethodInfo.LivenessCache"/> — the sole reader and writer of that field. The
@@ -21,12 +21,11 @@ internal sealed partial class BranchLiveness
     /// resolves tokens in that same context over an assembly set closed before any body
     /// compiles. Skipping the recompute perturbs no state either: the callbacks' only side
     /// effect is minting closed generics, which is idempotent and already done by whoever
-    /// filled the cache. All three sites must pass the same module-backed callbacks under the
-    /// same <c>m.Context</c>, or the shared verdict stops being the one each would have
-    /// computed.</para>
+    /// filled the cache. <see cref="Compilation.GetBranchLiveness"/> binds those callbacks
+    /// to the method's module and context for every caller.</para>
     ///
     /// <para>The decoded instruction list is deliberately NOT cached beside the verdict: the
-    /// verdict is bare IL offsets, and only for the rare body with a folded branch, whereas
+    /// cache holds only IL offsets and branch decisions for bodies with pruning, whereas
     /// instruction lists would retain every compiled body from planning through
     /// emission.</para></summary>
     public static BranchLiveness? ComputeCached(

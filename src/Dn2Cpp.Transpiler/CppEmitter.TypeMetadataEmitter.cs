@@ -1964,7 +1964,7 @@ internal sealed partial class CppEmitter
                 // (matching .NET's Enum.GetNames/GetValues order). Backs the non-generic
                 // Enum.GetNames/GetName/IsDefined/Parse(Type, …) + GetEnumUnderlyingType.
                 string underlying = EnumStorageTypeInfo(en);
-                var ordered = SortedEnumMembers(en);
+                var ordered = MethodCompiler.SortedEnumMembers(en);
                 string membersExpr = "nullptr";
                 if (ordered.Count > 0)
                 {
@@ -3856,8 +3856,7 @@ internal sealed partial class CppEmitter
         // constant in the trailing literalValue member and the runtime getter boxes it;
         // value__ gets a real getter thunk boxing the receiver's payload at the underlying
         // type. Rows are read straight off the metadata (no ClassInfo.Fields/FieldInfo.Type
-        // decode), so alias members — two names, one value, deduped out of enummembers_ —
-        // keep their own rows like real .NET.
+        // decode), so aliases keep their own field rows.
         //
         // reflection trimming keeps these rows for every enum emitted: they are an enum's
         // whole member surface, and an enum first noted by a reflected member row is noted
@@ -3881,10 +3880,8 @@ internal sealed partial class CppEmitter
                     bool isStatic = (fd.Attributes & System.Reflection.FieldAttributes.Static) != 0;
                     var access = fd.Attributes & System.Reflection.FieldAttributes.FieldAccessMask;
                     int attrs = MetadataFieldAttrs((int)fd.Attributes);
-                    // A literal member's constant, at full 64-bit width (rendered in
-                    // hex so long.MinValue needs no unary minus). The int32
-                    // truncation EnumMembers applies for the model does not apply
-                    // here — the runtime boxes at the enum's own model width.
+                    // Field rows retain the full constant bits. The runtime
+                    // applies the enum's model width when boxing.
                     long lv = 0;
                     string get = "nullptr";
                     string set = "nullptr";
@@ -3959,15 +3956,9 @@ internal sealed partial class CppEmitter
         {
             ConstantTypeCode.Boolean => blob.ReadBoolean() ? 1 : 0,
             ConstantTypeCode.Char => blob.ReadChar(),
-            ConstantTypeCode.SByte => blob.ReadSByte(),
-            ConstantTypeCode.Byte => blob.ReadByte(),
-            ConstantTypeCode.Int16 => blob.ReadInt16(),
-            ConstantTypeCode.UInt16 => blob.ReadUInt16(),
-            ConstantTypeCode.Int32 or ConstantTypeCode.Single => blob.ReadInt32(),
-            ConstantTypeCode.UInt32 => blob.ReadUInt32(),
-            ConstantTypeCode.Int64 or ConstantTypeCode.Double => blob.ReadInt64(),
-            ConstantTypeCode.UInt64 => unchecked((long)blob.ReadUInt64()),
-            _ => 0,
+            ConstantTypeCode.Single => blob.ReadInt32(),
+            ConstantTypeCode.Double => blob.ReadInt64(),
+            _ => MethodCompiler.ReadIntegerConstant(code, blob),
         };
 
         private static PrimitiveTypeCode? ConstantPrimitive(ConstantTypeCode code) => code switch

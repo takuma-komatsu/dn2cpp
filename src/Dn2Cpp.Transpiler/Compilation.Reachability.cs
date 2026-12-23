@@ -6713,17 +6713,8 @@ internal sealed partial class Compilation
             var insns = ILDecoder.Decode(body.GetILBytes()!.ToImmutableArrayCompat());
             NoteMediumBodyTypes(m, body);
             SummarizeReflection(m, body, insns);
-            // Folded-guard dead arms are pruned from reachability: a dead
-            // instruction's tokens never become edges. Emission prunes the same
-            // offsets (MethodCompiler.Compile reads the identical memoized
-            // BranchLiveness), so the emitted call graph and the reachable set
-            // stay in lockstep. This scan is the first asker, so it fills
-            // MethodInfo.LivenessCache; the planning and emission compiles of
-            // the same body both hit (3 computations -> 1).
-            var liveness = BranchLiveness.ComputeCached(m, insns, body,
-                tok => ConstFoldedCallTarget(module, tok),
-                tok => ClassifyTypeIdentityCall(module, tok),
-                (tokA, tokB) => TypeEqualityVerdict(module, tokA, tokB, m.Context));
+            // Dead arms contribute no edges. Live, elided operands still participate in the scan.
+            var liveness = GetBranchLiveness(m, insns, body);
             NoteStaticTypeofMetadata(m, insns, body, liveness);
             HashSet<int>? entries = null;
             List<ConstantFold>? folds = null;
