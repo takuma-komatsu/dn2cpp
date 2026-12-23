@@ -1077,28 +1077,11 @@ internal sealed partial class MethodCompiler
                     EmitManagedCall(query, isCallvirt);
                     return;
                 }
-                _c.ValidateNumericMemberRefOwner(_module, (MemberReferenceHandle)handle, _method.Context);
-                if (_c.TryResolveScalarNumericLeafReference(_module, (MemberReferenceHandle)handle, _method.Context) is { } scalarNumericLeaf)
+                if (_c.TryResolveNumericOrVectorMemberRef(_module, (MemberReferenceHandle)handle, _method.Context) is { } numericTarget)
                 {
-                    EmitManagedCall(scalarNumericLeaf, isCallvirt);
+                    EmitManagedCall(numericTarget, isCallvirt);
                     return;
                 }
-                if (_c.TryResolveUnsupportedAlignedReference(_module, (MemberReferenceHandle)handle, _method.Context) is { } unsupportedAligned)
-                {
-                    EmitManagedCall(unsupportedAligned, isCallvirt);
-                    return;
-                }
-                if (_c.TryResolveVectorAlignmentReference(_module, (MemberReferenceHandle)handle, _method.Context) is { } alignment)
-                {
-                    EmitManagedCall(alignment, isCallvirt);
-                    return;
-                }
-                if (_c.TryResolveConcreteVectorWrapperReference(_module, (MemberReferenceHandle)handle, _method.Context) is { } concreteWrapper)
-                {
-                    EmitManagedCall(concreteWrapper, isCallvirt);
-                    return;
-                }
-                _c.RejectBareVectorAsReference(_module, (MemberReferenceHandle)handle, _method.Context);
                 var mr = _reader.GetMemberReference((MemberReferenceHandle)handle);
                 string mrName = _reader.GetString(mr.Name);
                 if (_c.FeatureGuardReferenceValue(_module, mr, mrName) is { } guard)
