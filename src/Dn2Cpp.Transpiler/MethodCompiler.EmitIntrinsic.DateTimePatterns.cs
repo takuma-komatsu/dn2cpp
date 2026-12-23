@@ -6,50 +6,24 @@ internal sealed partial class MethodCompiler
 {
     private bool TryEmitDateTimeFormatInfoBoundary(MethodInfo callee)
     {
-        if (CoreIntrinsics.IsDateTimeFormatInfoDayArray(callee))
+        if (CoreIntrinsics.TryGetDateTimeFormatInfoArray(callee, out var array))
         {
-            DateTimeFormatReceiver();
-            var element = callee.Signature.ReturnType.Element!;
-            Comp.NoteArrayElementType(element);
-            int width = callee.Name switch
-            {
-                "InternalGetAbbreviatedDayOfWeekNames" => 1,
-                "InternalGetSuperShortDayNames" => 2,
-                _ => 0
-            };
-            Push(StackKind.Ref, "Dn2CppArrayRef*",
-                $"dn2cpp_dtfi_invariant_day_names({PreciseArrayTypeInfoExpr(element)}, {width})");
-            Top = Top with { StaticType = callee.Signature.ReturnType };
-            return true;
-        }
-        if (CoreIntrinsics.IsDateTimeFormatInfoMonthArray(callee))
-        {
-            string abbreviated = callee.Name == "InternalGetGenitiveMonthNames"
+            string index = array.HasBoolean
                 ? Cast(Pop(), "int32_t")
-                : callee.Name == "InternalGetAbbreviatedMonthNames" ? "1" : "0";
+                : array.Index.ToString(System.Globalization.CultureInfo.InvariantCulture);
             DateTimeFormatReceiver();
             var element = callee.Signature.ReturnType.Element!;
             Comp.NoteArrayElementType(element);
-            Push(StackKind.Ref, "Dn2CppArrayRef*",
-                $"dn2cpp_dtfi_invariant_month_names({PreciseArrayTypeInfoExpr(element)}, {abbreviated} != 0)");
-            Top = Top with { StaticType = callee.Signature.ReturnType };
-            return true;
-        }
-        if (CoreIntrinsics.IsDateTimeFormatInfoUnclonedPatternGetter(callee))
-        {
-            DateTimeFormatReceiver();
-            var element = callee.Signature.ReturnType.Element!;
-            Comp.NoteArrayElementType(element);
-            int kind = callee.Name switch
+            string typeInfo = PreciseArrayTypeInfoExpr(element);
+            string expression = array.Kind switch
             {
-                "get_UnclonedYearMonthPatterns" => 0,
-                "get_UnclonedShortDatePatterns" => 1,
-                "get_UnclonedLongDatePatterns" => 2,
-                "get_UnclonedShortTimePatterns" => 3,
-                _ => 4
+                DateTimeFormatArrayKind.DayNames => $"dn2cpp_dtfi_invariant_day_names({typeInfo}, {index})",
+                DateTimeFormatArrayKind.MonthNames or DateTimeFormatArrayKind.GenitiveMonthNames =>
+                    $"dn2cpp_dtfi_invariant_month_names({typeInfo}, {index} != 0)",
+                DateTimeFormatArrayKind.UnclonedPatterns => $"dn2cpp_dtfi_invariant_patterns({typeInfo}, {index})",
+                _ => throw new InvalidOperationException("Unknown DateTimeFormatInfo array operation"),
             };
-            Push(StackKind.Ref, "Dn2CppArrayRef*",
-                $"dn2cpp_dtfi_invariant_patterns({PreciseArrayTypeInfoExpr(element)}, {kind})");
+            Push(StackKind.Ref, "Dn2CppArrayRef*", expression);
             Top = Top with { StaticType = callee.Signature.ReturnType };
             return true;
         }

@@ -1,22 +1,10 @@
-using System.Reflection;
 using System.Reflection.Metadata;
 
 namespace Dn2Cpp;
 
 internal static partial class CoreIntrinsics
 {
-    internal static bool IsDateTimeFormatInfoInternalMonthName(MethodInfo method)
-    {
-        if (!(method.Name == "InternalGetMonthName")
-            || !IsDateTimeFormatInfoMethodOwner(method, MethodAttributes.Assembly | MethodAttributes.HideBySig))
-            return false;
-        var reader = method.Module.Reader;
-        var definition = reader.GetMethodDefinition(method.Handle);
-        return IsDateTimeFormatInfoInternalMonthNameSignature(reader.GetBlobReader(definition.Signature))
-            && IsDateTimeFormatInfoInternalMonthNameDecodedSignature(method.Signature, method.Module);
-    }
-
-    internal static bool IsDateTimeFormatInfoInternalMonthNameSignature(BlobReader blob) =>
+    private static bool IsDateTimeFormatInfoInternalMonthNameSignature(BlobReader blob) =>
         blob.RemainingBytes >= 7 && blob.ReadByte() == 0x20 && blob.ReadByte() == 3
         && blob.ReadByte() == (byte)SignatureTypeCode.String
         && blob.ReadByte() == (byte)SignatureTypeCode.Int32 && blob.ReadByte() == 0x11
@@ -24,7 +12,7 @@ internal static partial class CoreIntrinsics
         && (token & 3) != 3 && blob.RemainingBytes == 1
         && blob.ReadByte() == (byte)SignatureTypeCode.Boolean;
 
-    internal static bool IsDateTimeFormatInfoInternalMonthNameDecodedSignature(MethodSignature<TypeDesc> signature, Module module)
+    private static bool IsDateTimeFormatInfoInternalMonthNameDecodedSignature(MethodSignature<TypeDesc> signature, Module module)
     {
         if (signature.Header.RawValue != 0x20 || signature.GenericParameterCount != 0
             || signature.ReturnType is not { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.String }
