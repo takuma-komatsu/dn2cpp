@@ -922,30 +922,16 @@ internal sealed partial class MethodCompiler
                     TranslateAsyncGenericIntrinsic(_c.MethodSpecMethodName(_module, ms), (MethodSpecificationHandle)handle);
                     return;
                 }
-                if (_constrained is { Kind: TypeKind.Class, Class: { } unsignedCheckedSelf }
-                    && CoreIntrinsics.IsUInt128CheckedType(unsignedCheckedSelf)
-                    && _c.MethodSpecMethodName(_module, ms) == "CreateChecked")
-                {
-                    var factory = _c.ResolveMethodSpec(_module, (MethodSpecificationHandle)handle, _method.Context);
-                    if (CoreIntrinsics.IsUInt128CheckedInterface(factory))
-                    {
-                        var target = _c.ResolveUInt128CheckedInterface(factory, unsignedCheckedSelf);
-                        _c.ValidateInteger128CheckedConstrained(_module, _constrainedHandle, unsignedCheckedSelf);
-                        EmitUInt128Checked(target);
-                        _constrained = null;
-                        return;
-                    }
-                }
                 if (_constrained is { Kind: TypeKind.Class, Class: { } checkedSelf }
-                    && CoreIntrinsics.IsInt128CheckedType(checkedSelf)
+                    && CoreIntrinsics.IsInteger128CheckedType(checkedSelf)
                     && _c.MethodSpecMethodName(_module, ms) == "CreateChecked")
                 {
                     var factory = _c.ResolveMethodSpec(_module, (MethodSpecificationHandle)handle, _method.Context);
-                    if (CoreIntrinsics.IsInt128CheckedInterface(factory))
+                    if (CoreIntrinsics.Integer128CheckedInterfaceTarget(factory, checkedSelf.FullName) is { } checkedTarget)
                     {
-                        var target = _c.ResolveInt128CheckedInterface(factory, checkedSelf);
-                        _c.ValidateInteger128CheckedConstrained(_module, _constrainedHandle, checkedSelf);
-                        EmitInt128Checked(target);
+                        var target = _c.ResolveInteger128CheckedInterface(_module, _constrainedHandle,
+                            checkedSelf, checkedTarget, factory.Context.MethodArgs);
+                        EmitInteger128Checked(target);
                         _constrained = null;
                         return;
                     }
@@ -2620,7 +2606,9 @@ internal sealed partial class MethodCompiler
         }
         else if (isCallvirt && ((CoreIntrinsics.IsRuntimeNullableTypeQuery(callee) || CoreIntrinsics.IsRuntimeTypeArrayRank(callee) || CoreIntrinsics.IsRuntimeTypeEnumName(callee) || CoreIntrinsics.IsRuntimeTypeEnumDefined(callee) || CoreIntrinsics.IsRuntimeTypeAssignableFrom(callee) || CoreIntrinsics.IsRuntimeTypeTypeCode(callee)) || CoreIntrinsics.IsRuntimeTypeMakeCompound(callee) || CoreIntrinsics.IsRuntimeTypeMakeArray(callee)
             || CoreIntrinsics.IsRuntimeTypeFunctionPointerGetter(callee) || (CoreIntrinsics.IsRuntimeTypeAssemblyGetter(callee) || CoreIntrinsics.IsRuntimeTypeModuleGetter(callee))
-            || CoreIntrinsics.IsRuntimeTypeGenericParameterGetter(callee) || CoreIntrinsics.IsRuntimeTypeMetadataTokenGetter(callee) || CoreIntrinsics.IsRuntimeTypeAttributeFlagsOverride(callee) || CoreIntrinsics.IsRuntimeTypeHasElementTypeOverride(callee) || CoreIntrinsics.IsRuntimeTypeIsArrayOverride(callee) || CoreIntrinsics.IsRuntimeTypeIsByRefOverride(callee) || CoreIntrinsics.IsRuntimeTypeIsPrimitiveOverride(callee) || CoreIntrinsics.IsRuntimeTypeIsPointerOverride(callee) || CoreIntrinsics.IsRuntimeTypeElementTypeOverride(callee) || CoreIntrinsics.IsRuntimeTypeDefinitionGetter(callee)))
+            || CoreIntrinsics.IsRuntimeTypeGenericParameterGetter(callee) || CoreIntrinsics.IsRuntimeTypeMetadataTokenGetter(callee)
+            || CoreIntrinsics.IsRuntimeTypeAttributeFlagsOverride(callee) || RuntimeTypeBooleanQuery.IsOverride(callee)
+            || CoreIntrinsics.IsRuntimeTypeElementTypeOverride(callee) || CoreIntrinsics.IsRuntimeTypeDefinitionGetter(callee)))
         {
             // The selected sealed native receiver has no CoreCLR virtual slots.
             call = DirectCall(callee, args);
@@ -3743,7 +3731,9 @@ internal sealed partial class MethodCompiler
         // Nonvirtual and selected sealed native-Type calls enter their own bodies.
         if (!callee.IsVirtual || (CoreIntrinsics.IsRuntimeNullableTypeQuery(callee) || CoreIntrinsics.IsRuntimeTypeArrayRank(callee) || CoreIntrinsics.IsRuntimeTypeEnumName(callee) || CoreIntrinsics.IsRuntimeTypeEnumDefined(callee) || CoreIntrinsics.IsRuntimeTypeAssignableFrom(callee) || CoreIntrinsics.IsRuntimeTypeTypeCode(callee)) || CoreIntrinsics.IsRuntimeTypeMakeCompound(callee) || CoreIntrinsics.IsRuntimeTypeMakeArray(callee)
             || CoreIntrinsics.IsRuntimeTypeFunctionPointerGetter(callee) || (CoreIntrinsics.IsRuntimeTypeAssemblyGetter(callee) || CoreIntrinsics.IsRuntimeTypeModuleGetter(callee))
-            || CoreIntrinsics.IsRuntimeTypeGenericParameterGetter(callee) || CoreIntrinsics.IsRuntimeTypeMetadataTokenGetter(callee) || CoreIntrinsics.IsRuntimeTypeAttributeFlagsOverride(callee) || CoreIntrinsics.IsRuntimeTypeHasElementTypeOverride(callee) || CoreIntrinsics.IsRuntimeTypeIsArrayOverride(callee) || CoreIntrinsics.IsRuntimeTypeIsByRefOverride(callee) || CoreIntrinsics.IsRuntimeTypeIsPrimitiveOverride(callee) || CoreIntrinsics.IsRuntimeTypeIsPointerOverride(callee) || CoreIntrinsics.IsRuntimeTypeElementTypeOverride(callee) || CoreIntrinsics.IsRuntimeTypeDefinitionGetter(callee))
+            || CoreIntrinsics.IsRuntimeTypeGenericParameterGetter(callee) || CoreIntrinsics.IsRuntimeTypeMetadataTokenGetter(callee)
+            || CoreIntrinsics.IsRuntimeTypeAttributeFlagsOverride(callee) || RuntimeTypeBooleanQuery.IsOverride(callee)
+            || CoreIntrinsics.IsRuntimeTypeElementTypeOverride(callee) || CoreIntrinsics.IsRuntimeTypeDefinitionGetter(callee))
         {
             EmitCallResult(callee, DirectCall(callee, args2));
             return;

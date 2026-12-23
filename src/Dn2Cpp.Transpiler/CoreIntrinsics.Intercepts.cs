@@ -899,6 +899,103 @@ internal readonly struct CallableIntercept
     }
 }
 
+// A helper lowers to a native predicate. Only its sealed RuntimeType override
+// can bypass virtual dispatch and run the managed body directly.
+internal sealed class RuntimeTypeBooleanQuery
+{
+    private static readonly RuntimeTypeBooleanQuery[] s_queries =
+    {
+        new("HasElementType", "HasElementTypeImpl", "element-presence", "dn2cpp_type_has_element_type"),
+        new("IsArray", "IsArrayImpl", "array", "dn2cpp_type_is_array"),
+        new("IsByRef", "IsByRefImpl", "by-reference", "dn2cpp_type_is_by_ref"),
+        new("IsPrimitive", "IsPrimitiveImpl", "primitive", "dn2cpp_type_is_primitive", exactDefinition: true),
+        new("IsPointer", "IsPointerImpl", "pointer", "dn2cpp_type_is_pointer", exactDefinition: true),
+    };
+
+    private readonly string _helperName;
+    private readonly string _overrideName;
+    private readonly bool _exactDefinition;
+    internal readonly string Diagnostic;
+    internal readonly string NativePredicate;
+
+    private RuntimeTypeBooleanQuery(string helperName, string overrideName, string diagnostic, string nativePredicate,
+        bool exactDefinition = false)
+    {
+        _helperName = helperName;
+        _overrideName = overrideName;
+        Diagnostic = diagnostic;
+        NativePredicate = nativePredicate;
+        _exactDefinition = exactDefinition;
+    }
+
+    internal static RuntimeTypeBooleanQuery? Find(string name, bool helper)
+    {
+        foreach (var query in s_queries)
+            if (name == (helper ? query._helperName : query._overrideName))
+                return query;
+        return null;
+    }
+
+    internal static bool IsHelperName(MetadataReader reader, StringHandle name)
+    {
+        foreach (var query in s_queries)
+            if (reader.StringComparer.Equals(name, query._helperName))
+                return true;
+        return false;
+    }
+
+    internal static bool IsHelper(MethodInfo method) => method.IsStatic && Match(method) is not null;
+    internal static bool IsOverride(MethodInfo method) => !method.IsStatic && Match(method) is not null;
+
+    internal static RuntimeTypeBooleanQuery? Match(MethodInfo method)
+    {
+        bool helper = method.IsStatic;
+        if (method.Module.AssemblyName != "System.Private.CoreLib" || method.DeclaringClass.Module != method.Module
+            || method.DeclaringClass.FullName != (helper ? "System.RuntimeTypeHandle" : "System.RuntimeType")
+            || (!helper && !method.DeclaringClass.IsSealed))
+            return null;
+        var query = Find(method.Name, helper);
+        var attributes = helper
+            ? System.Reflection.MethodAttributes.Assembly | System.Reflection.MethodAttributes.Static
+            : System.Reflection.MethodAttributes.Family | System.Reflection.MethodAttributes.Virtual;
+        if (query is null || (query._exactDefinition && method.Handle.IsNil)
+            || method.Attributes != (attributes | System.Reflection.MethodAttributes.HideBySig)
+            || method.Rva == 0 || method.PInvoke is not null
+            || (method.ImplAttributes & (System.Reflection.MethodImplAttributes.CodeTypeMask
+                | System.Reflection.MethodImplAttributes.ManagedMask | System.Reflection.MethodImplAttributes.InternalCall)) != 0)
+            return null;
+
+        var signature = method.Signature;
+        EntityHandle parameterHandle = default;
+        if (query._exactDefinition)
+        {
+            // A decoded RuntimeType alone cannot prove the MethodDef named its local TypeDef.
+            var reader = method.Module.Reader;
+            var blob = reader.GetBlobReader(reader.GetMethodDefinition(method.Handle).Signature);
+            if (helper)
+            {
+                if (blob.RemainingBytes < 5 || blob.ReadByte() != 0 || blob.ReadByte() != 1
+                    || blob.ReadByte() != (byte)SignatureTypeCode.Boolean || blob.ReadByte() != 0x12)
+                    return null;
+                parameterHandle = blob.ReadTypeHandle();
+                if (blob.RemainingBytes != 0 || parameterHandle.Kind != HandleKind.TypeDefinition || parameterHandle.IsNil)
+                    return null;
+            }
+            else if (blob.RemainingBytes != 3 || blob.ReadByte() != 0x20 || blob.ReadByte() != 0
+                || blob.ReadByte() != (byte)SignatureTypeCode.Boolean)
+                return null;
+        }
+        if (signature.Header.RawValue != (helper ? 0 : 0x20) || signature.GenericParameterCount != 0
+            || signature.ReturnType is not { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean })
+            return null;
+        if (!helper)
+            return signature.ParameterTypes.Length == 0 ? query : null;
+        return signature.ParameterTypes is [{ Kind: TypeKind.Class, Class: { FullName: "System.RuntimeType" } parameter }]
+            && parameter.Module == method.Module && (!query._exactDefinition || parameter.Handle == parameterHandle)
+            ? query : null;
+    }
+}
+
 internal static partial class CoreIntrinsics
 {
     // The native handle path and generated subclass vtables share these getters.
@@ -940,11 +1037,7 @@ internal static partial class CoreIntrinsics
             || IsRuntimeTypeHandleIsGenericVariable(mi)
             || IsRuntimeTypeHandleGetToken(mi)
             || IsRuntimeTypeHandleGetAttributes(mi)
-            || IsRuntimeTypeHandleHasElementType(mi)
-            || IsRuntimeTypeHandleIsArray(mi)
-            || IsRuntimeTypeHandleIsByRef(mi)
-            || IsRuntimeTypeHandleIsPrimitive(mi)
-            || IsRuntimeTypeHandleIsPointer(mi)
+            || RuntimeTypeBooleanQuery.IsHelper(mi)
             || IsRuntimeTypeHandleGetElementType(mi)
             || IsRuntimeTypeHandleIsTypeDefinition(mi)
             || IsRuntimeTypeHandleGetAssembly(mi)
@@ -955,8 +1048,7 @@ internal static partial class CoreIntrinsics
             || IsDefaultPrincipalAccessor(mi)
             || IsResourceFormatterAccessor(mi)
             || IsAppDomainExecuteAssembly(mi)
-            || IsInt128Checked(mi)
-            || IsUInt128Checked(mi)
+            || IsInteger128Checked(mi)
             || IsDecimalDivMod(mi)
             || IsVectorExplicit(mi)
             || IsConcreteVectorElement(mi)
@@ -2163,214 +2255,6 @@ internal static partial class CoreIntrinsics
             return false;
         var signature = method.Signature;
         return signature.Header.RawValue == 0x20 && signature.GenericParameterCount == 0
-            && signature.ParameterTypes.Length == 0
-            && signature.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean };
-    }
-
-    // Element presence uses the native category, not availability of element metadata.
-    internal static bool IsRuntimeTypeHandleHasElementType(MethodInfo method)
-    {
-        if (method.Module.AssemblyName != "System.Private.CoreLib"
-            || method.DeclaringClass.Module != method.Module
-            || method.DeclaringClass.FullName != "System.RuntimeTypeHandle" || method.Name != "HasElementType"
-            || method.Attributes != (System.Reflection.MethodAttributes.Assembly | System.Reflection.MethodAttributes.Static
-                | System.Reflection.MethodAttributes.HideBySig)
-            || method.Rva == 0 || method.PInvoke is not null
-            || (method.ImplAttributes & (System.Reflection.MethodImplAttributes.CodeTypeMask
-                | System.Reflection.MethodImplAttributes.ManagedMask | System.Reflection.MethodImplAttributes.InternalCall))
-                != 0)
-            return false;
-        var signature = method.Signature;
-        return signature.Header.RawValue == 0 && signature.GenericParameterCount == 0
-            && signature.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean }
-            && signature.ParameterTypes is [{ Kind: TypeKind.Class, Class: { FullName: "System.RuntimeType" } parameter }]
-            && parameter.Module == method.Module;
-    }
-
-    internal static bool IsRuntimeTypeHasElementTypeOverride(MethodInfo method)
-    {
-        if (method.Module.AssemblyName != "System.Private.CoreLib"
-            || method.DeclaringClass.Module != method.Module
-            || method.DeclaringClass.FullName != "System.RuntimeType" || !method.DeclaringClass.IsSealed
-            || method.Name != "HasElementTypeImpl"
-            || method.Attributes != (System.Reflection.MethodAttributes.Family | System.Reflection.MethodAttributes.Virtual
-                | System.Reflection.MethodAttributes.HideBySig)
-            || method.Rva == 0 || method.PInvoke is not null
-            || (method.ImplAttributes & (System.Reflection.MethodImplAttributes.CodeTypeMask
-                | System.Reflection.MethodImplAttributes.ManagedMask | System.Reflection.MethodImplAttributes.InternalCall)) != 0)
-            return false;
-        var signature = method.Signature;
-        return signature.Header.RawValue == 0x20 && signature.GenericParameterCount == 0
-            && signature.ParameterTypes.Length == 0
-            && signature.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean };
-    }
-
-    // Array identity uses the native category, independently of element metadata precision.
-    internal static bool IsRuntimeTypeHandleIsArray(MethodInfo method)
-    {
-        if (method.Module.AssemblyName != "System.Private.CoreLib"
-            || method.DeclaringClass.Module != method.Module
-            || method.DeclaringClass.FullName != "System.RuntimeTypeHandle" || method.Name != "IsArray"
-            || method.Attributes != (System.Reflection.MethodAttributes.Assembly | System.Reflection.MethodAttributes.Static
-                | System.Reflection.MethodAttributes.HideBySig)
-            || method.Rva == 0 || method.PInvoke is not null
-            || (method.ImplAttributes & (System.Reflection.MethodImplAttributes.CodeTypeMask
-                | System.Reflection.MethodImplAttributes.ManagedMask | System.Reflection.MethodImplAttributes.InternalCall))
-                != 0)
-            return false;
-        var signature = method.Signature;
-        return signature.Header.RawValue == 0 && signature.GenericParameterCount == 0
-            && signature.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean }
-            && signature.ParameterTypes is [{ Kind: TypeKind.Class, Class: { FullName: "System.RuntimeType" } parameter }]
-            && parameter.Module == method.Module;
-    }
-
-    internal static bool IsRuntimeTypeIsArrayOverride(MethodInfo method)
-    {
-        if (method.Module.AssemblyName != "System.Private.CoreLib"
-            || method.DeclaringClass.Module != method.Module
-            || method.DeclaringClass.FullName != "System.RuntimeType" || !method.DeclaringClass.IsSealed
-            || method.Name != "IsArrayImpl"
-            || method.Attributes != (System.Reflection.MethodAttributes.Family | System.Reflection.MethodAttributes.Virtual
-                | System.Reflection.MethodAttributes.HideBySig)
-            || method.Rva == 0 || method.PInvoke is not null
-            || (method.ImplAttributes & (System.Reflection.MethodImplAttributes.CodeTypeMask
-                | System.Reflection.MethodImplAttributes.ManagedMask | System.Reflection.MethodImplAttributes.InternalCall)) != 0)
-            return false;
-        var signature = method.Signature;
-        return signature.Header.RawValue == 0x20 && signature.GenericParameterCount == 0
-            && signature.ParameterTypes.Length == 0
-            && signature.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean };
-    }
-
-    // By-reference identity is the outer signature kind, not an element or IsByRefLike flag.
-    internal static bool IsRuntimeTypeHandleIsByRef(MethodInfo method)
-    {
-        if (method.Module.AssemblyName != "System.Private.CoreLib"
-            || method.DeclaringClass.Module != method.Module
-            || method.DeclaringClass.FullName != "System.RuntimeTypeHandle" || method.Name != "IsByRef"
-            || method.Attributes != (System.Reflection.MethodAttributes.Assembly | System.Reflection.MethodAttributes.Static
-                | System.Reflection.MethodAttributes.HideBySig)
-            || method.Rva == 0 || method.PInvoke is not null
-            || (method.ImplAttributes & (System.Reflection.MethodImplAttributes.CodeTypeMask
-                | System.Reflection.MethodImplAttributes.ManagedMask | System.Reflection.MethodImplAttributes.InternalCall))
-                != 0)
-            return false;
-        var signature = method.Signature;
-        return signature.Header.RawValue == 0 && signature.GenericParameterCount == 0
-            && signature.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean }
-            && signature.ParameterTypes is [{ Kind: TypeKind.Class, Class: { FullName: "System.RuntimeType" } parameter }]
-            && parameter.Module == method.Module;
-    }
-
-    internal static bool IsRuntimeTypeIsByRefOverride(MethodInfo method)
-    {
-        if (method.Module.AssemblyName != "System.Private.CoreLib"
-            || method.DeclaringClass.Module != method.Module
-            || method.DeclaringClass.FullName != "System.RuntimeType" || !method.DeclaringClass.IsSealed
-            || method.Name != "IsByRefImpl"
-            || method.Attributes != (System.Reflection.MethodAttributes.Family | System.Reflection.MethodAttributes.Virtual
-                | System.Reflection.MethodAttributes.HideBySig)
-            || method.Rva == 0 || method.PInvoke is not null
-            || (method.ImplAttributes & (System.Reflection.MethodImplAttributes.CodeTypeMask
-                | System.Reflection.MethodImplAttributes.ManagedMask | System.Reflection.MethodImplAttributes.InternalCall)) != 0)
-            return false;
-        var signature = method.Signature;
-        return signature.Header.RawValue == 0x20 && signature.GenericParameterCount == 0
-            && signature.ParameterTypes.Length == 0
-            && signature.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean };
-    }
-
-    // Primitive identity uses the existing native flag, not an element or enum underlying type.
-    internal static bool IsRuntimeTypeHandleIsPrimitive(MethodInfo method)
-    {
-        if (method.Module.AssemblyName != "System.Private.CoreLib"
-            || method.DeclaringClass.Module != method.Module
-            || method.DeclaringClass.FullName != "System.RuntimeTypeHandle" || method.Name != "IsPrimitive"
-            || method.Attributes != (System.Reflection.MethodAttributes.Assembly | System.Reflection.MethodAttributes.Static
-                | System.Reflection.MethodAttributes.HideBySig)
-            || method.Rva == 0 || method.Handle.IsNil || method.PInvoke is not null
-            || (method.ImplAttributes & (System.Reflection.MethodImplAttributes.CodeTypeMask
-                | System.Reflection.MethodImplAttributes.ManagedMask | System.Reflection.MethodImplAttributes.InternalCall))
-                != 0)
-            return false;
-        var signature = method.Signature;
-        var blob = method.Module.Reader.GetBlobReader(method.Module.Reader.GetMethodDefinition(method.Handle).Signature);
-        if (blob.RemainingBytes < 5 || blob.ReadByte() != 0 || blob.ReadByte() != 1
-            || blob.ReadByte() != (byte)SignatureTypeCode.Boolean || blob.ReadByte() != 0x12)
-            return false;
-        var parameterHandle = blob.ReadTypeHandle();
-        return blob.RemainingBytes == 0 && parameterHandle.Kind == HandleKind.TypeDefinition && !parameterHandle.IsNil
-            && signature.Header.RawValue == 0 && signature.GenericParameterCount == 0
-            && signature.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean }
-            && signature.ParameterTypes is [{ Kind: TypeKind.Class, Class: { FullName: "System.RuntimeType" } parameter }]
-            && parameter.Module == method.Module && parameter.Handle == parameterHandle;
-    }
-
-    internal static bool IsRuntimeTypeIsPrimitiveOverride(MethodInfo method)
-    {
-        if (method.Module.AssemblyName != "System.Private.CoreLib"
-            || method.DeclaringClass.Module != method.Module
-            || method.DeclaringClass.FullName != "System.RuntimeType" || !method.DeclaringClass.IsSealed
-            || method.Name != "IsPrimitiveImpl"
-            || method.Attributes != (System.Reflection.MethodAttributes.Family | System.Reflection.MethodAttributes.Virtual
-                | System.Reflection.MethodAttributes.HideBySig)
-            || method.Rva == 0 || method.Handle.IsNil || method.PInvoke is not null
-            || (method.ImplAttributes & (System.Reflection.MethodImplAttributes.CodeTypeMask
-                | System.Reflection.MethodImplAttributes.ManagedMask | System.Reflection.MethodImplAttributes.InternalCall)) != 0)
-            return false;
-        var signature = method.Signature;
-        var blob = method.Module.Reader.GetBlobReader(method.Module.Reader.GetMethodDefinition(method.Handle).Signature);
-        return blob.RemainingBytes == 3 && blob.ReadByte() == 0x20 && blob.ReadByte() == 0
-            && blob.ReadByte() == (byte)SignatureTypeCode.Boolean
-            && signature.Header.RawValue == 0x20 && signature.GenericParameterCount == 0
-            && signature.ParameterTypes.Length == 0
-            && signature.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean };
-    }
-
-    // Pointer identity is the outer signature kind, not a native integer or element type.
-    internal static bool IsRuntimeTypeHandleIsPointer(MethodInfo method)
-    {
-        if (method.Module.AssemblyName != "System.Private.CoreLib"
-            || method.DeclaringClass.Module != method.Module
-            || method.DeclaringClass.FullName != "System.RuntimeTypeHandle" || method.Name != "IsPointer"
-            || method.Attributes != (System.Reflection.MethodAttributes.Assembly | System.Reflection.MethodAttributes.Static
-                | System.Reflection.MethodAttributes.HideBySig)
-            || method.Rva == 0 || method.Handle.IsNil || method.PInvoke is not null
-            || (method.ImplAttributes & (System.Reflection.MethodImplAttributes.CodeTypeMask
-                | System.Reflection.MethodImplAttributes.ManagedMask | System.Reflection.MethodImplAttributes.InternalCall))
-                != 0)
-            return false;
-        var signature = method.Signature;
-        var blob = method.Module.Reader.GetBlobReader(method.Module.Reader.GetMethodDefinition(method.Handle).Signature);
-        if (blob.RemainingBytes < 5 || blob.ReadByte() != 0 || blob.ReadByte() != 1
-            || blob.ReadByte() != (byte)SignatureTypeCode.Boolean || blob.ReadByte() != 0x12)
-            return false;
-        var parameterHandle = blob.ReadTypeHandle();
-        return blob.RemainingBytes == 0 && parameterHandle.Kind == HandleKind.TypeDefinition && !parameterHandle.IsNil
-            && signature.Header.RawValue == 0 && signature.GenericParameterCount == 0
-            && signature.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean }
-            && signature.ParameterTypes is [{ Kind: TypeKind.Class, Class: { FullName: "System.RuntimeType" } parameter }]
-            && parameter.Module == method.Module && parameter.Handle == parameterHandle;
-    }
-
-    internal static bool IsRuntimeTypeIsPointerOverride(MethodInfo method)
-    {
-        if (method.Module.AssemblyName != "System.Private.CoreLib"
-            || method.DeclaringClass.Module != method.Module
-            || method.DeclaringClass.FullName != "System.RuntimeType" || !method.DeclaringClass.IsSealed
-            || method.Name != "IsPointerImpl"
-            || method.Attributes != (System.Reflection.MethodAttributes.Family | System.Reflection.MethodAttributes.Virtual
-                | System.Reflection.MethodAttributes.HideBySig)
-            || method.Rva == 0 || method.Handle.IsNil || method.PInvoke is not null
-            || (method.ImplAttributes & (System.Reflection.MethodImplAttributes.CodeTypeMask
-                | System.Reflection.MethodImplAttributes.ManagedMask | System.Reflection.MethodImplAttributes.InternalCall)) != 0)
-            return false;
-        var signature = method.Signature;
-        var blob = method.Module.Reader.GetBlobReader(method.Module.Reader.GetMethodDefinition(method.Handle).Signature);
-        return blob.RemainingBytes == 3 && blob.ReadByte() == 0x20 && blob.ReadByte() == 0
-            && blob.ReadByte() == (byte)SignatureTypeCode.Boolean
-            && signature.Header.RawValue == 0x20 && signature.GenericParameterCount == 0
             && signature.ParameterTypes.Length == 0
             && signature.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean };
     }
@@ -3831,11 +3715,7 @@ internal static partial class CoreIntrinsics
         new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleIsGenericVariable),
         new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleGetToken),
         new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleGetAttributes),
-        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleHasElementType),
-        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleIsArray),
-        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleIsByRef),
-        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleIsPrimitive),
-        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleIsPointer),
+        new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: RuntimeTypeBooleanQuery.IsHelper),
         new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleGetElementType),
         new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleIsTypeDefinition),
         new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsRuntimeTypeHandleGetAssembly),
@@ -3849,9 +3729,9 @@ internal static partial class CoreIntrinsics
         new(CallableBody.LoweringWrapper, extra: IsGen2GcCallbackRefusal),
         new(CallableBody.LoweringWrapper, extra: IsGen2GcCallbackRegister),
         new(CallableBody.TokenFreeGenericWrapper, wrapperTag: "checked Int128 integer widening",
-            extra: IsInt128Checked),
+            typeGate: "System.Int128", extra: IsInteger128Checked),
         new(CallableBody.TokenFreeGenericWrapper, wrapperTag: "checked UInt128 integer widening",
-            extra: IsUInt128Checked),
+            typeGate: "System.UInt128", extra: IsInteger128Checked),
         new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, extra: IsDateTimeFormatInfoBoundary),
         new(CallableBody.LoweringWrapper, opaque: OpaqueRow.Listed, effect: CallableEffect.TextInfoCasing,
             extra: IsTextInfoCasing),
@@ -3901,11 +3781,7 @@ internal static partial class CoreIntrinsics
         new(CallableBody.Ordinary, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeGenericParameterGetter),
         new(CallableBody.Ordinary, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeMetadataTokenGetter),
         new(CallableBody.Ordinary, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeAttributeFlagsOverride),
-        new(CallableBody.Ordinary, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeHasElementTypeOverride),
-        new(CallableBody.Ordinary, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeIsArrayOverride),
-        new(CallableBody.Ordinary, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeIsByRefOverride),
-        new(CallableBody.Ordinary, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeIsPrimitiveOverride),
-        new(CallableBody.Ordinary, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeIsPointerOverride),
+        new(CallableBody.Ordinary, CallableBinding.SealedRuntimeType, extra: RuntimeTypeBooleanQuery.IsOverride),
         new(CallableBody.Ordinary, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeElementTypeOverride),
         new(CallableBody.Ordinary, CallableBinding.SealedRuntimeType, extra: IsRuntimeTypeDefinitionGetter),
 

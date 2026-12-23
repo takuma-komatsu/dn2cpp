@@ -551,15 +551,9 @@ internal sealed partial class MethodCompiler
             EmitDateTimeLeapSecondSupport();
             return;
         }
-        if (CoreIntrinsics.IsUInt128Checked(callee))
+        if (CoreIntrinsics.IsInteger128Checked(callee))
         {
-            EmitUInt128Checked(callee);
-            return;
-        }
-
-        if (CoreIntrinsics.IsInt128Checked(callee))
-        {
-            EmitInt128Checked(callee);
+            EmitInteger128Checked(callee);
             return;
         }
 
@@ -882,43 +876,11 @@ internal sealed partial class MethodCompiler
             return;
         }
 
-        if (CoreIntrinsics.IsRuntimeTypeHandleHasElementType(callee))
+        if (callee.IsStatic && RuntimeTypeBooleanQuery.Match(callee) is { } query)
         {
             var type = Pop();
             TaintPoisonedTypeEscape(type);
-            Push(StackKind.I4, "int32_t", $"dn2cpp_type_has_element_type(dn2cpp_type_require({Cast(type, "Dn2CppType*")}))");
-            return;
-        }
-
-        if (CoreIntrinsics.IsRuntimeTypeHandleIsArray(callee))
-        {
-            var type = Pop();
-            TaintPoisonedTypeEscape(type);
-            Push(StackKind.I4, "int32_t", $"dn2cpp_type_is_array(dn2cpp_type_require({Cast(type, "Dn2CppType*")}))");
-            return;
-        }
-
-        if (CoreIntrinsics.IsRuntimeTypeHandleIsByRef(callee))
-        {
-            var type = Pop();
-            TaintPoisonedTypeEscape(type);
-            Push(StackKind.I4, "int32_t", $"dn2cpp_type_is_by_ref(dn2cpp_type_require({Cast(type, "Dn2CppType*")}))");
-            return;
-        }
-
-        if (CoreIntrinsics.IsRuntimeTypeHandleIsPrimitive(callee))
-        {
-            var type = Pop();
-            TaintPoisonedTypeEscape(type);
-            Push(StackKind.I4, "int32_t", $"dn2cpp_type_is_primitive(dn2cpp_type_require({Cast(type, "Dn2CppType*")}))");
-            return;
-        }
-
-        if (CoreIntrinsics.IsRuntimeTypeHandleIsPointer(callee))
-        {
-            var type = Pop();
-            TaintPoisonedTypeEscape(type);
-            Push(StackKind.I4, "int32_t", $"dn2cpp_type_is_pointer(dn2cpp_type_require({Cast(type, "Dn2CppType*")}))");
+            Push(StackKind.I4, "int32_t", $"{query.NativePredicate}(dn2cpp_type_require({Cast(type, "Dn2CppType*")}))");
             return;
         }
 

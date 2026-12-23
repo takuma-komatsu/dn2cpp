@@ -1741,8 +1741,7 @@ internal sealed partial class Compilation
                     || parameter.Module != resolved.Module)))
                 throw new NotSupportedException("RuntimeType attribute query requires its exact MemberRef signature");
         }
-        if (CoreIntrinsics.IsRuntimeTypeHandleHasElementType(resolved)
-            || CoreIntrinsics.IsRuntimeTypeHasElementTypeOverride(resolved))
+        if (RuntimeTypeBooleanQuery.Match(resolved) is { } query)
         {
             bool helper = resolved.IsStatic;
             var blob = reader.GetBlobReader(mr.Signature);
@@ -1756,75 +1755,7 @@ internal sealed partial class Compilation
                 || sig.ReturnType is not { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean }
                 || (helper && (sig.ParameterTypes is not [{ Kind: TypeKind.Class, Class: { FullName: "System.RuntimeType" } parameter }]
                     || parameter.Module != resolved.Module)))
-                throw new NotSupportedException("RuntimeType element-presence query requires its exact MemberRef signature");
-        }
-        if (CoreIntrinsics.IsRuntimeTypeHandleIsArray(resolved)
-            || CoreIntrinsics.IsRuntimeTypeIsArrayOverride(resolved))
-        {
-            bool helper = resolved.IsStatic;
-            var blob = reader.GetBlobReader(mr.Signature);
-            bool shape = blob.RemainingBytes >= 3 && blob.ReadByte() == (helper ? 0 : 0x20)
-                && blob.ReadCompressedInteger() == (helper ? 1 : 0)
-                && blob.ReadByte() == (byte)SignatureTypeCode.Boolean;
-            if (shape && helper)
-                shape = blob.RemainingBytes >= 2 && blob.ReadByte() == 0x12
-                    && !blob.ReadTypeHandle().IsNil;
-            if (!shape || blob.RemainingBytes != 0 || sig.GenericParameterCount != 0
-                || sig.ReturnType is not { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean }
-                || (helper && (sig.ParameterTypes is not [{ Kind: TypeKind.Class, Class: { FullName: "System.RuntimeType" } parameter }]
-                    || parameter.Module != resolved.Module)))
-                throw new NotSupportedException("RuntimeType array query requires its exact MemberRef signature");
-        }
-        if (CoreIntrinsics.IsRuntimeTypeHandleIsByRef(resolved)
-            || CoreIntrinsics.IsRuntimeTypeIsByRefOverride(resolved))
-        {
-            bool helper = resolved.IsStatic;
-            var blob = reader.GetBlobReader(mr.Signature);
-            bool shape = blob.RemainingBytes >= 3 && blob.ReadByte() == (helper ? 0 : 0x20)
-                && blob.ReadCompressedInteger() == (helper ? 1 : 0)
-                && blob.ReadByte() == (byte)SignatureTypeCode.Boolean;
-            if (shape && helper)
-                shape = blob.RemainingBytes >= 2 && blob.ReadByte() == 0x12
-                    && !blob.ReadTypeHandle().IsNil;
-            if (!shape || blob.RemainingBytes != 0 || sig.GenericParameterCount != 0
-                || sig.ReturnType is not { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean }
-                || (helper && (sig.ParameterTypes is not [{ Kind: TypeKind.Class, Class: { FullName: "System.RuntimeType" } parameter }]
-                    || parameter.Module != resolved.Module)))
-                throw new NotSupportedException("RuntimeType by-reference query requires its exact MemberRef signature");
-        }
-        if (CoreIntrinsics.IsRuntimeTypeHandleIsPrimitive(resolved)
-            || CoreIntrinsics.IsRuntimeTypeIsPrimitiveOverride(resolved))
-        {
-            bool helper = resolved.IsStatic;
-            var blob = reader.GetBlobReader(mr.Signature);
-            bool shape = blob.RemainingBytes >= 3 && blob.ReadByte() == (helper ? 0 : 0x20)
-                && blob.ReadCompressedInteger() == (helper ? 1 : 0)
-                && blob.ReadByte() == (byte)SignatureTypeCode.Boolean;
-            if (shape && helper)
-                shape = blob.RemainingBytes >= 2 && blob.ReadByte() == 0x12
-                    && !blob.ReadTypeHandle().IsNil;
-            if (!shape || blob.RemainingBytes != 0 || sig.GenericParameterCount != 0
-                || sig.ReturnType is not { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean }
-                || (helper && (sig.ParameterTypes is not [{ Kind: TypeKind.Class, Class: { FullName: "System.RuntimeType" } parameter }]
-                    || parameter.Module != resolved.Module)))
-                throw new NotSupportedException("RuntimeType primitive query requires its exact MemberRef signature");
-        }
-        if (CoreIntrinsics.IsRuntimeTypeHandleIsPointer(resolved)
-            || CoreIntrinsics.IsRuntimeTypeIsPointerOverride(resolved))
-        {
-            bool helper = resolved.IsStatic;
-            var blob = reader.GetBlobReader(mr.Signature);
-            bool shape = blob.RemainingBytes >= 3 && blob.ReadByte() == (helper ? 0 : 0x20)
-                && blob.ReadCompressedInteger() == (helper ? 1 : 0)
-                && blob.ReadByte() == (byte)SignatureTypeCode.Boolean;
-            if (shape && helper)
-                shape = blob.RemainingBytes >= 2 && blob.ReadByte() == 0x12
-                    && !blob.ReadTypeHandle().IsNil;
-            if (!shape || blob.RemainingBytes != 0 || sig.GenericParameterCount != 0
-                || sig.ReturnType is not { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean }
-                || (helper && (sig.ParameterTypes is not [{ Kind: TypeKind.Class, Class: { FullName: "System.RuntimeType" } parameter }]
-                    || parameter.Module != resolved.Module)))
-                throw new NotSupportedException("RuntimeType pointer query requires its exact MemberRef signature");
+                throw new NotSupportedException($"RuntimeType {query.Diagnostic} query requires its exact MemberRef signature");
         }
         if (CoreIntrinsics.IsRuntimeTypeHandleGetElementType(resolved)
             || CoreIntrinsics.IsRuntimeTypeElementTypeOverride(resolved))
@@ -2345,11 +2276,11 @@ internal sealed partial class Compilation
     // refusal of the bound reference, never a cue to fall back to the intrinsic table.
     private static bool IsRuntimeTypeQueryReference(string? owner, string name) => owner switch
     {
-        "System.RuntimeTypeHandle" => name is "GetAttributes" or "HasElementType" or "IsArray" or "IsByRef"
-            or "IsPrimitive" or "IsPointer" or "GetElementType" or "GetModule",
-        "System.RuntimeType" => name is "GetAttributeFlagsImpl" or "HasElementTypeImpl" or "IsArrayImpl"
-            or "IsByRefImpl" or "IsPrimitiveImpl" or "IsPointerImpl" or "GetElementType" or "get_Module"
-            or "GetRuntimeModule" or "GetTypeCodeImpl" or "GetEnumName" or "IsEnumDefined" or "IsAssignableFrom",
+        "System.RuntimeTypeHandle" => name is "GetAttributes" or "GetElementType" or "GetModule"
+            || RuntimeTypeBooleanQuery.Find(name, helper: true) is not null,
+        "System.RuntimeType" => name is "GetAttributeFlagsImpl" or "GetElementType" or "get_Module"
+            or "GetRuntimeModule" or "GetTypeCodeImpl" or "GetEnumName" or "IsEnumDefined" or "IsAssignableFrom"
+            || RuntimeTypeBooleanQuery.Find(name, helper: false) is not null,
         _ => false,
     };
 
@@ -2792,11 +2723,7 @@ internal sealed partial class Compilation
                 || reader.StringComparer.Equals(mr.Name, "IsGenericVariable")
                 || reader.StringComparer.Equals(mr.Name, "GetToken")
                 || reader.StringComparer.Equals(mr.Name, "GetAttributes")
-                || reader.StringComparer.Equals(mr.Name, "HasElementType")
-                || reader.StringComparer.Equals(mr.Name, "IsArray")
-                || reader.StringComparer.Equals(mr.Name, "IsByRef")
-                || reader.StringComparer.Equals(mr.Name, "IsPrimitive")
-                || reader.StringComparer.Equals(mr.Name, "IsPointer")
+                || RuntimeTypeBooleanQuery.IsHelperName(reader, mr.Name)
                 || reader.StringComparer.Equals(mr.Name, "GetElementType")
                 || reader.StringComparer.Equals(mr.Name, "IsTypeDefinition")
                 || reader.StringComparer.Equals(mr.Name, "GetAssembly")
@@ -2839,11 +2766,7 @@ internal sealed partial class Compilation
                     || CoreIntrinsics.IsRuntimeTypeHandleIsGenericVariable(enumeration)
                     || CoreIntrinsics.IsRuntimeTypeHandleGetToken(enumeration)
                     || CoreIntrinsics.IsRuntimeTypeHandleGetAttributes(enumeration)
-                    || CoreIntrinsics.IsRuntimeTypeHandleHasElementType(enumeration)
-                    || CoreIntrinsics.IsRuntimeTypeHandleIsArray(enumeration)
-                    || CoreIntrinsics.IsRuntimeTypeHandleIsByRef(enumeration)
-                    || CoreIntrinsics.IsRuntimeTypeHandleIsPrimitive(enumeration)
-                    || CoreIntrinsics.IsRuntimeTypeHandleIsPointer(enumeration)
+                    || RuntimeTypeBooleanQuery.IsHelper(enumeration)
                     || CoreIntrinsics.IsRuntimeTypeHandleGetElementType(enumeration)
                     || CoreIntrinsics.IsRuntimeTypeHandleIsTypeDefinition(enumeration)
                     || CoreIntrinsics.IsRuntimeTypeHandleGetAssembly(enumeration)

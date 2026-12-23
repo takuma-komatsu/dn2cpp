@@ -7,8 +7,6 @@ internal sealed partial class MethodCompiler
     private void EmitUInt128Checked(MethodInfo target)
     {
         var cls = target.DeclaringClass;
-        if (!CoreIntrinsics.IsUInt128Checked(target) || !CoreIntrinsics.HasUInt128CheckedFields(cls))
-            throw new NotSupportedException("UInt128.CreateChecked requires its exact integer factory and UInt64 field layout");
         Comp.EnsureCompleted(cls);
         var type = TypeDesc.MakeClass(cls);
         NoteLocalValueLayout(type);
