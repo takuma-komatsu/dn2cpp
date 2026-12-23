@@ -1275,20 +1275,24 @@ internal sealed class ClassInfo
             return;
         foreach (var m in Methods)
         {
-            if (m.Name != ".cctor" || !m.IsStatic
-                || (m.Attributes & MethodAttributes.RTSpecialName) == 0)
+            if (m.Name != ".cctor")
                 continue;
             bool validSignature;
             if (!m.Handle.IsNil)
             {
-                var reader = m.Module.Reader;
-                var blob = reader.GetBlobReader(reader.GetMethodDefinition(m.Handle).Signature);
-                validSignature = TypeNameSnapshot.IsBareStaticCctorSignature(blob);
+                var ctor = new RawConstructor(m.Module.Reader, m.Handle);
+                if (!ctor.IsInitializer)
+                    continue;
+                validSignature = ctor.IsBareInitializer;
             }
             else
+            {
+                if (!m.IsStatic || (m.Attributes & MethodAttributes.RTSpecialName) == 0)
+                    continue;
                 validSignature = m.Signature.ParameterTypes.Length == 0
                     && m.Signature.ReturnType.Kind == TypeKind.Primitive
                     && m.Signature.ReturnType.Primitive == PrimitiveTypeCode.Void;
+            }
             if (!validSignature)
             {
                 _invalidStaticCctor ??= m;

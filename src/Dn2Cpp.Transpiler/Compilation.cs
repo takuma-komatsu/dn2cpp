@@ -5105,11 +5105,8 @@ internal sealed partial class Compilation
             return false;
         if (TryPreservationActivationBits(module, handle, out int bits))
             return (bits & (TypeNameSnapshot.DefaultPublicCtor | TypeNameSnapshot.BodilessPublicCtor)) != 0;
-        var last = TypeNameSnapshot.LastBareDefaultCtorHandle(module.Reader, handle);
-        if (last.IsNil)
-            return false;
-        var md = module.Reader.GetMethodDefinition(last);
-        return (md.Attributes & MethodAttributes.MemberAccessMask) == MethodAttributes.Public;
+        var last = RawConstructor.LastBareDefault(module.Reader, handle);
+        return !last.Handle.IsNil && last.IsPublic;
     }
 
     internal MethodInfo? ReachBareParameterlessCtor(ClassInfo cls)
@@ -5130,7 +5127,7 @@ internal sealed partial class Compilation
     /// Read from metadata: a specialization's members are completed only when it has one,
     /// and no other constructor's signature is decoded.</summary>
     internal static MethodDefinitionHandle ParameterlessCtorHandle(ClassInfo cls) =>
-        cls.Handle.IsNil ? default : TypeNameSnapshot.LastBareDefaultCtorHandle(cls.Module.Reader, cls.Handle);
+        cls.Handle.IsNil ? default : RawConstructor.LastBareDefault(cls.Module.Reader, cls.Handle).Handle;
 
     internal static bool HasParameterlessCtorDefinition(ClassInfo cls)
     {
@@ -5138,15 +5135,8 @@ internal sealed partial class Compilation
             return false;
         var reader = cls.Module.Reader;
         foreach (var handle in reader.GetTypeDefinition(cls.Handle).GetMethods())
-        {
-            var md = reader.GetMethodDefinition(handle);
-            if ((md.Attributes & MethodAttributes.Static) != 0
-                || (md.Attributes & MethodAttributes.RTSpecialName) == 0
-                || !reader.StringComparer.Equals(md.Name, ".ctor"))
-                continue;
-            if (TypeNameSnapshot.IsBareDefaultCtorSignature(reader.GetBlobReader(md.Signature)))
+            if (new RawConstructor(reader, handle).IsBareDefault)
                 return true;
-        }
         return false;
     }
 

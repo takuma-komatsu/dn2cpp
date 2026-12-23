@@ -3332,22 +3332,19 @@ internal sealed partial class CppEmitter
         {
             if (cls.Handle.IsNil)
                 return default;
-            if (TryPreservationActivationBits(cls, out int snapshot)
-                && (snapshot & TypeNameSnapshot.StrippedSelectedDefaultCtor) != 0)
+            bool hasSnapshot = TryPreservationActivationBits(cls, out int snapshot);
+            if ((snapshot & TypeNameSnapshot.StrippedSelectedDefaultCtor) != 0)
                 return default;
-            var last = TypeNameSnapshot.LastBareDefaultCtorHandle(cls.Module.Reader, cls.Handle);
-            if (!last.IsNil && TryPreservationActivationBits(cls, out snapshot))
+            var last = RawConstructor.LastBareDefault(cls.Module.Reader, cls.Handle);
+            if (!last.Handle.IsNil && hasSnapshot)
             {
-                var md = cls.Module.Reader.GetMethodDefinition(last);
-                bool isPublic = (md.Attributes & System.Reflection.MethodAttributes.MemberAccessMask)
-                    == System.Reflection.MethodAttributes.Public;
-                int expected = isPublic
+                int expected = last.IsPublic
                     ? (OmittedPublicDefaultCtor | BodilessPublicDefaultCtor)
                     : (OmittedNonPublicDefaultCtor | BodilessNonPublicDefaultCtor);
                 if ((snapshot & expected) == 0)
                     return default;
             }
-            return last;
+            return last.Handle;
         }
 
         // The constructor rows RenderMemberTables listed for a class.
@@ -3364,26 +3361,20 @@ internal sealed partial class CppEmitter
                 if (!_memberAddr.ContainsKey(m))
                     continue;
                 (listed ??= new HashSet<MethodDefinitionHandle>()).Add(m.Handle);
-                if (IsRuntimeConstructor(m) && !m.Handle.IsNil && !cls.Handle.IsNil)
+                if (m.Handle.IsNil || cls.Handle.IsNil)
+                    continue;
+                var ctor = new RawConstructor(cls.Module.Reader, m.Handle);
+                if (!ctor.IsZeroArgInstance(out _))
+                    continue;
+                if (m.Handle == lastBare)
                 {
-                    var reader = cls.Module.Reader;
-                    var md = reader.GetMethodDefinition(m.Handle);
-                    var blob = reader.GetBlobReader(md.Signature);
-                    if (!blob.ReadSignatureHeader().IsGeneric && blob.ReadCompressedInteger() == 0)
-                    {
-                        bool isPublic = (md.Attributes & System.Reflection.MethodAttributes.MemberAccessMask)
-                            == System.Reflection.MethodAttributes.Public;
-                        if (m.Handle == lastBare)
-                        {
-                            if (isPublic) barePublic++;
-                            else bareNonPublic++;
-                        }
-                        else
-                        {
-                            if (isPublic) modifiedPublic++;
-                            else modifiedNonPublic++;
-                        }
-                    }
+                    if (ctor.IsPublic) barePublic++;
+                    else bareNonPublic++;
+                }
+                else
+                {
+                    if (ctor.IsPublic) modifiedPublic++;
+                    else modifiedNonPublic++;
                 }
             }
             if (listed is not null)
@@ -3416,30 +3407,16 @@ internal sealed partial class CppEmitter
             int nonPublicTotal = 0;
             foreach (var handle in reader.GetTypeDefinition(cls.Handle).GetMethods())
             {
-                var md = reader.GetMethodDefinition(handle);
-                if ((md.Attributes & System.Reflection.MethodAttributes.Static) != 0
-                    || (md.Attributes & System.Reflection.MethodAttributes.RTSpecialName) == 0
-                    || !reader.StringComparer.Equals(md.Name, ".ctor"))
+                var ctor = new RawConstructor(reader, handle);
+                if (!ctor.IsZeroArgInstance(out _))
                     continue;
-                var blob = reader.GetBlobReader(md.Signature);
-                if (blob.ReadSignatureHeader().IsGeneric || blob.ReadCompressedInteger() != 0)
-                    continue;
-                bool isPublic = (md.Attributes & System.Reflection.MethodAttributes.MemberAccessMask)
-                    == System.Reflection.MethodAttributes.Public;
-                if (isPublic)
+                if (ctor.IsPublic)
                     publicTotal++;
                 else
                     nonPublicTotal++;
                 if (listed?.Contains(handle) == true)
                     continue;
-                bool isLastBare = handle == lastBare;
-                bool bodiless = md.RelativeVirtualAddress == 0;
-                if (isPublic)
-                    bits |= !isLastBare ? ModifiedPublicZeroArgCtor
-                        : bodiless ? BodilessPublicDefaultCtor : OmittedPublicDefaultCtor;
-                else
-                    bits |= !isLastBare ? ModifiedNonPublicZeroArgCtor
-                        : bodiless ? BodilessNonPublicDefaultCtor : OmittedNonPublicDefaultCtor;
+                bits |= TypeNameSnapshot.ZeroArgCtorBit(ctor, handle == lastBare);
             }
             if (publicTotal >= 2)
                 bits |= MultiplePublicDefaultCtor;

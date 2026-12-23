@@ -6,6 +6,72 @@ using System.Text;
 
 namespace Dn2Cpp;
 
+// A MethodDef in the reader being examined. Only the original reader can say
+// which declarations preceded stripping; handles belong to that reader alone.
+internal readonly struct RawConstructor
+{
+    private readonly MetadataReader _reader;
+    internal readonly MethodDefinition Method;
+    internal readonly MethodDefinitionHandle Handle;
+    internal readonly bool IsInstance;
+    internal readonly bool IsInitializer;
+
+    internal RawConstructor(MetadataReader reader, MethodDefinitionHandle handle)
+    {
+        _reader = reader;
+        Handle = handle;
+        Method = reader.GetMethodDefinition(handle);
+        var attributes = Method.Attributes;
+        if ((attributes & MethodAttributes.RTSpecialName) == 0)
+            return;
+        if ((attributes & MethodAttributes.Static) != 0)
+            IsInitializer = reader.StringComparer.Equals(Method.Name, ".cctor");
+        else
+            IsInstance = reader.StringComparer.Equals(Method.Name, ".ctor");
+    }
+
+    internal bool IsPublic => (Method.Attributes & MethodAttributes.MemberAccessMask) == MethodAttributes.Public;
+    internal bool HasBody => Method.RelativeVirtualAddress != 0;
+
+    // The binder counts modified and VarArgs declarations too. The loader only
+    // needs the exact bytes, so it never parses a non-bare signature.
+    internal bool IsZeroArgInstance(out bool isVarArg)
+    {
+        isVarArg = false;
+        if (!IsInstance)
+            return false;
+        var blob = _reader.GetBlobReader(Method.Signature);
+        var header = blob.ReadSignatureHeader();
+        if (header.IsGeneric || blob.ReadCompressedInteger() != 0)
+            return false;
+        isVarArg = header.CallingConvention == SignatureCallingConvention.VarArgs;
+        return true;
+    }
+
+    internal bool IsBareDefault => IsInstance && IsBareSignature((byte)SignatureAttributes.Instance);
+    internal bool IsBareInitializer => IsInitializer && IsBareSignature(0);
+
+    private bool IsBareSignature(byte header)
+    {
+        var blob = _reader.GetBlobReader(Method.Signature);
+        return blob.Length == 3 && blob.ReadByte() == header
+            && blob.ReadByte() == 0 && blob.ReadByte() == (byte)SignatureTypeCode.Void;
+    }
+
+    // CoreCLR selects the last bare instance void () in MethodDef order, even at RVA zero.
+    internal static RawConstructor LastBareDefault(MetadataReader reader, TypeDefinitionHandle handle)
+    {
+        RawConstructor last = default;
+        foreach (var method in reader.GetTypeDefinition(handle).GetMethods())
+        {
+            var ctor = new RawConstructor(reader, method);
+            if (ctor.IsBareDefault)
+                last = ctor;
+        }
+        return last;
+    }
+}
+
 internal sealed class TypeNameSnapshot
 {
     internal const string CommentPrefix = "<!--dn2cpp-type-names-v2:";
@@ -203,35 +269,14 @@ internal sealed class TypeNameSnapshot
         return parent.IsNil ? part : RawTypeDefKey(reader, parent) + "/" + part;
     }
 
-    // ECMA-335 bare instance void () signature: HASTHIS|DEFAULT (0x20), 0 params (0x00), ELEMENT_TYPE_VOID (0x01).
-    internal static bool IsBareDefaultCtorSignature(BlobReader signature) =>
-        signature.Length == 3
-        && signature.ReadByte() == 0x20
-        && signature.ReadByte() == 0x00
-        && signature.ReadByte() == 0x01;
-
-    // ECMA-335 bare static void () signature: DEFAULT (0x00), 0 params (0x00), ELEMENT_TYPE_VOID (0x01).
-    internal static bool IsBareStaticCctorSignature(BlobReader signature) =>
-        signature.Length == 3
-        && signature.ReadByte() == 0x00
-        && signature.ReadByte() == 0x00
-        && signature.ReadByte() == 0x01;
-
-    // CoreCLR's loader selects the last bare void () instance .ctor in MethodDef order.
-    internal static MethodDefinitionHandle LastBareDefaultCtorHandle(MetadataReader reader, TypeDefinitionHandle handle)
+    // Shadowed bare declarations count as modified for binding.
+    internal static int ZeroArgCtorBit(RawConstructor ctor, bool loaderSelected)
     {
-        MethodDefinitionHandle last = default;
-        foreach (var methodHandle in reader.GetTypeDefinition(handle).GetMethods())
-        {
-            var md = reader.GetMethodDefinition(methodHandle);
-            if ((md.Attributes & MethodAttributes.Static) != 0
-                || (md.Attributes & MethodAttributes.RTSpecialName) == 0
-                || !reader.StringComparer.Equals(md.Name, ".ctor"))
-                continue;
-            if (IsBareDefaultCtorSignature(reader.GetBlobReader(md.Signature)))
-                last = methodHandle;
-        }
-        return last;
+        if (!loaderSelected)
+            return ctor.IsPublic ? ModifiedPublicZeroArgCtor : ModifiedNonPublicZeroArgCtor;
+        if (ctor.IsPublic)
+            return ctor.HasBody ? DefaultPublicCtor : BodilessPublicCtor;
+        return ctor.HasBody ? DefaultNonPublicCtor : BodilessNonPublicCtor;
     }
 
     // Raw declaration order, RVA state and multiplicity of 0-arg RTSpecialName
@@ -247,30 +292,20 @@ internal sealed class TypeNameSnapshot
         int firstNonPubCtor = int.MaxValue;
         int firstPubCctor = int.MaxValue;
         int firstNonPubCctor = int.MaxValue;
-        bool hasLastBare = false;
-        bool lastBarePublic = false;
-        bool lastBareBodiless = false;
+        RawConstructor lastBare = default;
         int ordinal = 0;
         foreach (var methodHandle in reader.GetTypeDefinition(handle).GetMethods())
         {
-            var md = reader.GetMethodDefinition(methodHandle);
-            if ((md.Attributes & MethodAttributes.RTSpecialName) == 0)
-                continue;
-            bool isStatic = (md.Attributes & MethodAttributes.Static) != 0;
-            bool isCctor = isStatic && reader.StringComparer.Equals(md.Name, ".cctor");
-            bool isCtor = !isStatic && reader.StringComparer.Equals(md.Name, ".ctor");
-            if (!isCctor && !isCtor)
-                continue;
-            bool isPublic = (md.Attributes & MethodAttributes.MemberAccessMask) == MethodAttributes.Public;
-            if (isCctor)
+            var ctor = new RawConstructor(reader, methodHandle);
+            if (ctor.IsInitializer)
             {
-                if (!IsBareStaticCctorSignature(reader.GetBlobReader(md.Signature)))
+                if (!ctor.IsBareInitializer)
                 {
                     bits |= InvalidCctor;
                     continue;
                 }
                 int pos = ordinal++;
-                if (isPublic)
+                if (ctor.IsPublic)
                 {
                     if (firstPubCctor == int.MaxValue)
                         firstPubCctor = pos;
@@ -287,17 +322,10 @@ internal sealed class TypeNameSnapshot
                         bits |= MultipleNonPublicCctor;
                 }
             }
-            else
+            else if (ctor.IsZeroArgInstance(out bool isVarArg))
             {
-                var blob = reader.GetBlobReader(md.Signature);
-                var header = blob.ReadSignatureHeader();
-                if (header.IsGeneric || blob.ReadCompressedInteger() != 0)
-                    continue;
                 int pos = ordinal++;
-                bool isVarArg = header.CallingConvention == SignatureCallingConvention.VarArgs;
-                bool isBare = IsBareDefaultCtorSignature(reader.GetBlobReader(md.Signature));
-                bool bodiless = md.RelativeVirtualAddress == 0;
-                if (isPublic)
+                if (ctor.IsPublic)
                 {
                     if (firstPubCtor == int.MaxValue)
                     {
@@ -319,22 +347,18 @@ internal sealed class TypeNameSnapshot
                     if (++nonPublicCtorCount >= 2)
                         bits |= MultipleNonPublicDefaultCtor;
                 }
-                if (isBare)
+                if (ctor.IsBareDefault)
                 {
-                    if (hasLastBare)
-                        bits |= lastBarePublic ? ModifiedPublicZeroArgCtor : ModifiedNonPublicZeroArgCtor;
-                    hasLastBare = true;
-                    lastBarePublic = isPublic;
-                    lastBareBodiless = bodiless;
+                    if (!lastBare.Handle.IsNil)
+                        bits |= ZeroArgCtorBit(lastBare, loaderSelected: false);
+                    lastBare = ctor;
                 }
                 else
-                    bits |= isPublic ? ModifiedPublicZeroArgCtor : ModifiedNonPublicZeroArgCtor;
+                    bits |= ZeroArgCtorBit(ctor, loaderSelected: false);
             }
         }
-        if (hasLastBare)
-            bits |= lastBarePublic
-                ? (lastBareBodiless ? BodilessPublicCtor : DefaultPublicCtor)
-                : (lastBareBodiless ? BodilessNonPublicCtor : DefaultNonPublicCtor);
+        if (!lastBare.Handle.IsNil)
+            bits |= ZeroArgCtorBit(lastBare, loaderSelected: true);
         if (firstNonPubCtor < firstPubCtor && firstPubCtor < int.MaxValue)
             bits |= NonPubCtorBeforePubCtor;
         if (firstPubCctor < firstPubCtor && firstPubCtor < int.MaxValue)

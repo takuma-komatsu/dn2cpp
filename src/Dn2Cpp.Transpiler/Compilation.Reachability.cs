@@ -4353,11 +4353,11 @@ internal sealed partial class Compilation
     }
 
     internal static bool IsBareParameterlessCtor(MethodInfo m) =>
-        !m.IsStatic && m.Name == ".ctor" && (m.Attributes & MethodAttributes.RTSpecialName) != 0
+        m.Name == ".ctor"
         && (m.Handle.IsNil
-            ? m.Signature.ParameterTypes.Length == 0 && m.Signature.Header.CallingConvention != SignatureCallingConvention.VarArgs
-            : TypeNameSnapshot.IsBareDefaultCtorSignature(
-                m.Module.Reader.GetBlobReader(m.Module.Reader.GetMethodDefinition(m.Handle).Signature)));
+            ? !m.IsStatic && (m.Attributes & MethodAttributes.RTSpecialName) != 0
+                && m.Signature.ParameterTypes.Length == 0 && m.Signature.Header.CallingConvention != SignatureCallingConvention.VarArgs
+            : new RawConstructor(m.Module.Reader, m.Handle).IsBareDefault);
 
     internal static MethodInfo? ParameterlessCtor(ClassInfo c) =>
         c.EnsureMembers().Methods.LastOrDefault(IsBareParameterlessCtor);

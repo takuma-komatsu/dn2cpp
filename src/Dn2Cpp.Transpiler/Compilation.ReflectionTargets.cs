@@ -638,16 +638,6 @@ internal sealed partial class Compilation
     private void NoteListedSiteRows(ReflectionApplication app, RSite site, RResolved owners)
     {
         var api = site.Api;
-        LookupMemberKind? kind = api.Op switch
-        {
-            ReflectionOp.GetMethod or ReflectionOp.GetMethods => LookupMemberKind.Method,
-            ReflectionOp.GetConstructor or ReflectionOp.GetConstructors or ReflectionOp.TypeInitializer => LookupMemberKind.Constructor,
-            ReflectionOp.GetProperty or ReflectionOp.GetProperties => LookupMemberKind.Property,
-            ReflectionOp.GetField or ReflectionOp.GetFields => LookupMemberKind.Field,
-            ReflectionOp.GetEvent or ReflectionOp.GetEvents => LookupMemberKind.Event,
-            ReflectionOp.GetNestedType or ReflectionOp.GetNestedTypes => LookupMemberKind.NestedType,
-            _ => null,
-        };
         if (api.Op == ReflectionOp.GetDefaultMembers)
         {
             foreach (var cls in ClassesOf(owners))
@@ -655,7 +645,7 @@ internal sealed partial class Compilation
                     NoteListedRows(SelectMembers(cls, null, defaultName, ReflectionApis.DefaultLookup, null, -1, allowPrefix: true));
             return;
         }
-        if (kind is null && api.Op is not (ReflectionOp.GetMembers or ReflectionOp.GetMember))
+        if (!ReflectionApis.TryGetMemberKind(api.Op, out var kind))
             return;
         List<string>? names = null;
         bool runtimeName = false;
@@ -1146,16 +1136,16 @@ internal sealed partial class Compilation
                     or ReflectionOpKind.Enumerate or ReflectionOpKind.OwnerMetadata)
                 {
                     // Unreached library methods lose their rows even without metadata trimming.
-                    bool listsMethods = api.Op switch
-                    {
-                        ReflectionOp.GetMethod or ReflectionOp.GetMethods or ReflectionOp.GetConstructor
-                            or ReflectionOp.GetConstructors or ReflectionOp.TypeInitializer or ReflectionOp.GetMembers
-                            or ReflectionOp.GetDefaultMembers => true,
-                        ReflectionOp.GetMember => api.MemberTypes < 0
-                            || MemberTypesMask(Op(api.MemberTypes)) is not int mask
-                            || (mask & (int)(MemberTypes.Method | MemberTypes.Constructor)) != 0,
-                        _ => false,
-                    };
+                    bool listsMethods = api.Op == ReflectionOp.GetDefaultMembers;
+                    if (ReflectionApis.TryGetMemberKind(api.Op, out var kind))
+                        listsMethods = kind switch
+                        {
+                            LookupMemberKind.Method or LookupMemberKind.Constructor => true,
+                            null => api.MemberTypes < 0
+                                || MemberTypesMask(Op(api.MemberTypes)) is not int mask
+                                || (mask & (int)(MemberTypes.Method | MemberTypes.Constructor)) != 0,
+                            _ => false,
+                        };
                     if (TrimsReflection || !_hotUpdateBase && listsMethods)
                         RecordReflectionDiagnostic(app, site, ReflectionDiagnosticKind.Metadata,
                             Subject(api) + " comes from " + owner.Unknown, null,
@@ -1793,8 +1783,9 @@ internal sealed partial class Compilation
         }
         if (arguments > 0)
             return selected;
-        var bareDefaultCtors = new List<MethodInfo>();
-        var allZeroArgCtors = new List<MethodInfo>();
+        MethodInfo? lastBare = null;
+        int publicCtorCount = 0;
+        int nonPublicCtorCount = 0;
         int decl = 0;
         if (!cls.Handle.IsNil)
         {
@@ -1802,37 +1793,39 @@ internal sealed partial class Compilation
             var reader = cls.Module.Reader;
             foreach (var m in cls.Methods.ToList())
             {
-                if (m.IsSynthetic || m.Name != ".ctor" || m.IsStatic
-                    || (m.Attributes & MethodAttributes.RTSpecialName) == 0)
+                if (m.IsSynthetic || m.Name != ".ctor")
                     continue;
+                bool isPublic;
                 if (m.Handle.IsNil)
                 {
-                    if (m.Signature.ParameterTypes.Length == 0)
-                    {
-                        allZeroArgCtors.Add(m);
-                        bareDefaultCtors.Add(m);
-                    }
-                    continue;
+                    if (m.IsStatic || (m.Attributes & MethodAttributes.RTSpecialName) == 0
+                        || m.Signature.ParameterTypes.Length != 0)
+                        continue;
+                    isPublic = m.IsPublic;
+                    lastBare = m;
                 }
-                var sig = reader.GetMethodDefinition(m.Handle).Signature;
-                var blob = reader.GetBlobReader(sig);
-                if (blob.ReadSignatureHeader().IsGeneric || blob.ReadCompressedInteger() != 0)
-                    continue;
-                allZeroArgCtors.Add(m);
-                if (TypeNameSnapshot.IsBareDefaultCtorSignature(reader.GetBlobReader(sig)))
-                    bareDefaultCtors.Add(m);
+                else
+                {
+                    var ctor = new RawConstructor(reader, m.Handle);
+                    if (!ctor.IsZeroArgInstance(out _))
+                        continue;
+                    isPublic = ctor.IsPublic;
+                    if (ctor.IsBareDefault)
+                        lastBare = m;
+                }
+                if (isPublic)
+                    publicCtorCount++;
+                else
+                    nonPublicCtorCount++;
             }
             decl = TryPreservationActivationBits(cls.Module, cls.Handle, out int snap)
                 ? snap
                 : TypeNameSnapshot.ReadActivationDeclarations(reader, cls.Handle);
         }
-        int publicCtorCount = 0;
-        int nonPublicCtorCount = 0;
-        foreach (var ctor in allZeroArgCtors)
-            if (ctor.IsPublic)
-                publicCtorCount++;
-            else
-                nonPublicCtorCount++;
+        // Removed rows still count for ambiguity, but a shadowed survivor
+        // cannot replace the loader's original choice.
+        if ((decl & TypeNameSnapshot.StrippedSelectedDefaultCtor) != 0)
+            lastBare = null;
         if ((decl & TypeNameSnapshot.MultiplePublicDefaultCtor) != 0 && publicCtorCount < 2)
             publicCtorCount = 2;
         else if ((decl & (TypeNameSnapshot.DefaultPublicCtor | TypeNameSnapshot.BodilessPublicCtor
@@ -1843,9 +1836,6 @@ internal sealed partial class Compilation
         else if ((decl & (TypeNameSnapshot.DefaultNonPublicCtor | TypeNameSnapshot.BodilessNonPublicCtor
             | TypeNameSnapshot.ModifiedNonPublicZeroArgCtor)) != 0 && nonPublicCtorCount < 1)
             nonPublicCtorCount = 1;
-        MethodInfo? lastBare = (decl & TypeNameSnapshot.StrippedSelectedDefaultCtor) != 0
-            ? null
-            : (bareDefaultCtors.Count > 0 ? bareDefaultCtors[^1] : null);
         bool hasAnyBareDefaultCtor = lastBare is not null
             || (decl & (TypeNameSnapshot.DefaultPublicCtor | TypeNameSnapshot.DefaultNonPublicCtor
                 | TypeNameSnapshot.BodilessPublicCtor | TypeNameSnapshot.BodilessNonPublicCtor)) != 0;
@@ -5578,17 +5568,8 @@ internal sealed partial class Compilation
         int? memberTypes = op == ReflectionOp.GetMember
             && t.Children.Length > ReflectionSummary.LookupMemberTypes && t.Children[ReflectionSummary.LookupMemberTypes] >= 0
             ? MemberTypesMask(Child(app, t, ReflectionSummary.LookupMemberTypes)) : null;
-        LookupMemberKind? kind = op switch
-        {
-            ReflectionOp.GetMethod => LookupMemberKind.Method,
-            ReflectionOp.GetConstructor or ReflectionOp.TypeInitializer => LookupMemberKind.Constructor,
-            ReflectionOp.GetProperty => LookupMemberKind.Property,
-            ReflectionOp.GetField => LookupMemberKind.Field,
-            ReflectionOp.GetEvent => LookupMemberKind.Event,
-            ReflectionOp.GetNestedType => LookupMemberKind.NestedType,
-            _ => null,
-        };
-        var memberKinds = LookupKinds(kind, memberTypes);
+        var memberKinds = ReflectionApis.TryGetMemberKind(op, out var kind)
+            ? LookupKinds(kind, memberTypes) : new List<LookupMemberKind?>();
         var alternatives = (IEnumerable<string?>?)names ?? new string?[] { null };
         TemplateLookup MemberLookup(LookupMemberKind? memberKind, string? name, int flags) =>
             new(memberKind, name, flags, types, arity, op == ReflectionOp.GetMember, returns,
@@ -5900,8 +5881,9 @@ internal sealed partial class Compilation
             result.Unknown ??= op + " with a name that comes from " + (nameValue!.Unknown ?? "a value not known statically");
         if (nameValue is not null && names is null)
             return;
+        bool memberEnumeration = ReflectionApis.TryGetMemberKind(op, out var kind);
         var flagSet = FlagAlternatives(Child(app, t, 1),
-            op == ReflectionOp.GetConstructors ? ReflectionApis.PublicInstance : ReflectionApis.DefaultLookup, out _);
+            kind == LookupMemberKind.Constructor ? ReflectionApis.PublicInstance : ReflectionApis.DefaultLookup, out _);
         foreach (var e in owners.Items)
         {
             switch (op)
@@ -5939,29 +5921,19 @@ internal sealed partial class Compilation
                     result.Add(new REntity { Kind = REntityKind.TypeArray, Number = elements.Length, Elements = elements });
                     continue;
                 }
-                case ReflectionOp.GetMethods or ReflectionOp.GetConstructors or ReflectionOp.GetProperties
-                    or ReflectionOp.GetEvents or ReflectionOp.GetFields or ReflectionOp.GetMembers
-                    when e.Kind is REntityKind.Template or REntityKind.Definition:
+                case var _ when memberEnumeration && kind != LookupMemberKind.NestedType
+                    && e.Kind is REntityKind.Template or REntityKind.Definition:
                 {
-                    LookupMemberKind? memberKind = op switch
-                    {
-                        ReflectionOp.GetMethods => LookupMemberKind.Method,
-                        ReflectionOp.GetConstructors => LookupMemberKind.Constructor,
-                        ReflectionOp.GetProperties => LookupMemberKind.Property,
-                        ReflectionOp.GetFields => LookupMemberKind.Field,
-                        ReflectionOp.GetEvents => LookupMemberKind.Event,
-                        _ => null,
-                    };
                     foreach (int flags in flagSet)
                         foreach (string? name in (IEnumerable<string?>?)names ?? new string?[] { null })
                             if (e.Kind == REntityKind.Definition && e.Assembly is { } definitionModule)
                                 result.AddRange(NoteListedRows(DefinitionMembers(definitionModule, e.Definition, null,
-                                    new TemplateLookup(memberKind, name, flags, null, -1))));
+                                    new TemplateLookup(kind, name, flags, null, -1))));
                             else
                                 result.Add(new REntity
                                 {
                                     Kind = REntityKind.TemplateMember, Assembly = e.Assembly, Definition = e.Definition,
-                                    Tuple = e.Tuple, Lookup = new TemplateLookup(memberKind, name, flags, null, -1),
+                                    Tuple = e.Tuple, Lookup = new TemplateLookup(kind, name, flags, null, -1),
                                 });
                     continue;
                 }
@@ -5986,7 +5958,7 @@ internal sealed partial class Compilation
                 result.Unknown ??= op + "() on a runtime-instantiated generic type";
                 continue;
             }
-            if (e.Inherited && op is ReflectionOp.GetConstructors or ReflectionOp.GetGenericArguments)
+            if (e.Inherited && (kind == LookupMemberKind.Constructor || op == ReflectionOp.GetGenericArguments))
                 continue;
             var type = e.Kind == REntityKind.Type ? e.Type : null;
             if (type is not { Kind: TypeKind.Class, Class: { } cls })
@@ -6015,17 +5987,7 @@ internal sealed partial class Compilation
                         foreach (int flags in flagSet)
                             result.AddRange(NoteListedRows(SelectMembers(cls, null, defaultName, flags, null, -1, allowPrefix: true)));
                     break;
-                default:
-                    LookupMemberKind? kind = op switch
-                    {
-                        ReflectionOp.GetMethods => LookupMemberKind.Method,
-                        ReflectionOp.GetConstructors => LookupMemberKind.Constructor,
-                        ReflectionOp.GetProperties => LookupMemberKind.Property,
-                        ReflectionOp.GetFields => LookupMemberKind.Field,
-                        ReflectionOp.GetEvents => LookupMemberKind.Event,
-                        ReflectionOp.GetNestedTypes => LookupMemberKind.NestedType,
-                        _ => null,
-                    };
+                case var _ when memberEnumeration:
                     foreach (int flags in flagSet)
                         foreach (string? name in (IEnumerable<string?>?)names ?? new string?[] { null })
                             result.AddRange(NoteListedRows(LookupOwnerMembers(owners, e, cls,

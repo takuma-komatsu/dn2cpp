@@ -1385,6 +1385,13 @@ internal sealed partial class AssemblyDiet
     private static bool MayHaveBooleanValue(SummaryValue value, bool expected) => !OnlyIntegerValues(value)
         || value.Integers.Count == 0 || value.Integers.Any(number => (number != 0) == expected);
 
+    // ILDiet keeps all possible GetMember rows before the compiler applies MemberTypes.
+    // InvokeMember can search every ordinary member kind except nested types.
+    private static bool MaySelectMember(ReflectionOp op, LookupMemberKind kind) =>
+        op == ReflectionOp.GetDefaultMembers
+        || op == ReflectionOp.InvokeMember && kind != LookupMemberKind.NestedType
+        || ReflectionApis.TryGetMemberKind(op, out var selected) && (selected is null || selected == kind);
+
     private void SelectMembers(SummaryValue result, SummaryValue owners, SummaryValue names, ReflectionOp op,
         SummaryValue flags, SummaryValue parameterTypes, SummaryValue arity, bool hasName, bool flagsAffectUncertainty = true)
     {
@@ -1398,30 +1405,34 @@ internal sealed partial class AssemblyDiet
         else if (op is ReflectionOp.RuntimeTypeDefaultStructCtor or ReflectionOp.RuntimeTypeCreateInstanceOfT or ReflectionOp.RuntimeTypeDefaultCtor or ReflectionOp.ActivatorCreate or ReflectionOp.ActivatorCreateGeneric
             or ReflectionOp.ActivatorCreateNamed or ReflectionOp.AssemblyCreateInstance) flags = ConstructionFlags(flags);
         bool constructByFlags = op == ReflectionOp.InvokeMember && MayCreateInstance(flags);
+        bool memberQuery = ReflectionApis.TryGetMemberKind(op, out var kind);
+        bool methods = MaySelectMember(op, LookupMemberKind.Method);
+        bool staticConstructors = MaySelectMember(op, LookupMemberKind.Constructor);
+        bool constructors = staticConstructors || IsActivationOperation(op);
         foreach (var reference in owners.Types)
         {
             if (IsSymbolic(reference))
             {
-                int initializerVisibility = InitializerVisibility(op, flags, names);
+                int initializerVisibility = staticConstructors ? InitializerVisibility(op, flags, names) : 0;
                 if (initializerVisibility != 0)
                     result.Types.Add(Project(reference, ProjectionKind.TypeInitializer, initializerVisibility));
                 if (op == ReflectionOp.TypeInitializer) continue;
-                if (op is ReflectionOp.GetConstructor or ReflectionOp.GetConstructors)
+                if (kind == LookupMemberKind.Constructor)
                 {
                     if (flags.Unknown || flags.Integers.Count == 0 || flags.Integers.Any(f => (f & ReflectionApis.Instance) != 0))
                         result.Types.Add(Project(reference, ProjectionKind.Constructors));
                     continue;
                 }
-                if (op is ReflectionOp.GetMember or ReflectionOp.GetMembers or ReflectionOp.GetDefaultMembers)
+                if ((memberQuery && kind is null) || op == ReflectionOp.GetDefaultMembers)
                 {
                     result.Types.Add(Project(reference, ProjectionKind.NestedTypes));
                     if (MaySelectConstructor(names)) result.Types.Add(Project(reference, ProjectionKind.Constructors));
                 }
                 result.Types.Add(op is ReflectionOp.GetInterface or ReflectionOp.GetInterfaces
                     ? Project(reference, ProjectionKind.Interfaces)
-                    : op is ReflectionOp.GetNestedType or ReflectionOp.GetNestedTypes
+                    : kind == LookupMemberKind.NestedType
                         ? Project(reference, ProjectionKind.NestedTypes)
-                        : op is ReflectionOp.GetMethod or ReflectionOp.GetMethods or ReflectionOp.CreateDelegateNamed
+                        : kind == LookupMemberKind.Method || op == ReflectionOp.CreateDelegateNamed
                             ? Project(reference, ProjectionKind.Methods) : reference);
                 continue;
             }
@@ -1480,17 +1491,11 @@ internal sealed partial class AssemblyDiet
                 bool NameMatches(string name) => selectedNames.Strings.Count == 0 || selectedNames.Unknown
                     || selectedNames.Strings.Any(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase)
                         || n.EndsWith('*') && name.StartsWith(n[..^1], StringComparison.OrdinalIgnoreCase));
-                bool methods = op is ReflectionOp.GetMethod or ReflectionOp.GetMethods or ReflectionOp.GetMember
-                    or ReflectionOp.GetMembers or ReflectionOp.GetDefaultMembers or ReflectionOp.InvokeMember;
-                bool constructors = op is ReflectionOp.GetConstructor or ReflectionOp.GetConstructors
-                    or ReflectionOp.RuntimeTypeDefaultStructCtor or ReflectionOp.RuntimeTypeCreateInstanceOfT or ReflectionOp.RuntimeTypeDefaultCtor or ReflectionOp.ActivatorCreate or ReflectionOp.ActivatorCreateGeneric or ReflectionOp.ActivatorCreateNamed
-                    or ReflectionOp.AssemblyCreateInstance or ReflectionOp.InvokeMember
-                    or ReflectionOp.GetMember or ReflectionOp.GetMembers or ReflectionOp.GetDefaultMembers;
                 foreach (var method in owner.Methods)
                 {
                     if (!(IsRuntimeCtor(method) ? constructors && owner == type
                         && (!method.IsStatic || reference is not (TypeSpecification and not GenericInstanceType)
-                            && SelectsStaticConstructors(op)) : methods)) continue;
+                            && staticConstructors) : methods)) continue;
                     if (!(IsRuntimeInstanceCtor(method) && constructByFlags) && !NameMatches(method.Name)) continue;
                     if (op == ReflectionOp.ActivatorCreateGeneric && (!method.IsPublic || method.Parameters.Count != 0)) continue;
                     if (op is ReflectionOp.RuntimeTypeDefaultStructCtor or ReflectionOp.RuntimeTypeDefaultCtor or ReflectionOp.RuntimeTypeCreateInstanceOfT
@@ -1506,19 +1511,16 @@ internal sealed partial class AssemblyDiet
                     AddSelectedSummaryMethod(result, method);
                     if (IsRuntimeStaticCtor(method) && constructedOwner) result.NoteConstructedOwner(type);
                 }
-                if (op is ReflectionOp.GetProperty or ReflectionOp.GetProperties or ReflectionOp.GetMember or ReflectionOp.GetMembers or ReflectionOp.GetDefaultMembers or ReflectionOp.InvokeMember)
+                if (MaySelectMember(op, LookupMemberKind.Property))
                     foreach (var property in owner.Properties)
                         if (NameMatches(property.Name)) result.Members.Add(property);
-                if (op is ReflectionOp.GetField or ReflectionOp.GetFields or ReflectionOp.GetMember or ReflectionOp.GetMembers
-                    or ReflectionOp.GetDefaultMembers or ReflectionOp.InvokeMember)
+                if (MaySelectMember(op, LookupMemberKind.Field))
                     foreach (var field in owner.Fields)
                         if (NameMatches(field.Name) && MatchesFlags(field.IsPublic, field.IsStatic, flags)) result.Members.Add(field);
-                if (op is ReflectionOp.GetEvent or ReflectionOp.GetEvents or ReflectionOp.GetMember or ReflectionOp.GetMembers
-                    or ReflectionOp.GetDefaultMembers or ReflectionOp.InvokeMember)
+                if (MaySelectMember(op, LookupMemberKind.Event))
                     foreach (var item in owner.Events)
                         if (NameMatches(item.Name)) result.Members.Add(item);
-                if (owner == type && (op is ReflectionOp.GetNestedType or ReflectionOp.GetNestedTypes
-                    or ReflectionOp.GetMember or ReflectionOp.GetMembers or ReflectionOp.GetDefaultMembers))
+                if (owner == type && MaySelectMember(op, LookupMemberKind.NestedType))
                     foreach (var nested in owner.NestedTypes)
                     {
                         Spend();
@@ -1773,8 +1775,7 @@ internal sealed partial class AssemblyDiet
                         continue;
                     }
                     MarkSignatureType(type);
-                    if (api.Op is (ReflectionOp.GetNestedType or ReflectionOp.GetNestedTypes
-                        or ReflectionOp.GetMember or ReflectionOp.GetMembers or ReflectionOp.GetDefaultMembers)
+                    if (MaySelectMember(api.Op, LookupMemberKind.NestedType)
                         && (api.Name < 0 || names.Strings.Count != 0)
                         && type is (TypeDefinition { IsNested: true } or ProjectedTypeReference { Node.Kind: ProjectionKind.NestedTypes }))
                         NoteNamedTypeContracts(type);
@@ -1871,8 +1872,8 @@ internal sealed partial class AssemblyDiet
         MethodDefinition? bare = null;
         if (arguments <= 0)
         {
-            var handle = TypeNameSnapshot.LastBareDefaultCtorHandle(reader,
-                MetadataTokens.TypeDefinitionHandle((int)type.MetadataToken.RID));
+            var handle = RawConstructor.LastBareDefault(reader,
+                MetadataTokens.TypeDefinitionHandle((int)type.MetadataToken.RID)).Handle;
             if (!handle.IsNil) bare = (MethodDefinition)type.Module.LookupToken(MetadataTokens.GetToken(handle));
         }
         if (directDefault || arguments == 0 && publicValueDefault)
@@ -1969,15 +1970,10 @@ internal sealed partial class AssemblyDiet
         return normalized;
     }
 
-    private static bool SelectsStaticConstructors(ReflectionOp op) => op is ReflectionOp.GetConstructor
-        or ReflectionOp.GetConstructors or ReflectionOp.GetMember or ReflectionOp.GetMembers
-        or ReflectionOp.GetDefaultMembers or ReflectionOp.InvokeMember;
-
     private static int InitializerVisibility(ReflectionOp op, SummaryValue flags, SummaryValue names)
     {
         const int visibility = ReflectionApis.Public | ReflectionApis.NonPublic;
         if (op == ReflectionOp.TypeInitializer) return visibility;
-        if (!SelectsStaticConstructors(op)) return 0;
         if (op is ReflectionOp.GetMember or ReflectionOp.InvokeMember && !names.Unknown
             && names.Strings.Count != 0 && !names.Strings.Any(name =>
             string.Equals(name, ".cctor", StringComparison.OrdinalIgnoreCase)

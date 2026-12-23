@@ -1011,7 +1011,8 @@ internal sealed class ReflectionSummarizer
             info.Api = ReflectionApis.Classify(parent, info.Name, info.Parameters, info.HasThis,
                 signature.GenericParameterCount);
         }
-        info.CoreTypeConstructorLookup = info.Api?.Op is ReflectionOp.GetConstructor or ReflectionOp.GetConstructors or ReflectionOp.TypeInitializer
+        info.CoreTypeConstructorLookup = info.Api is { } api
+            && ReflectionApis.TryGetMemberKind(api.Op, out var kind) && kind == LookupMemberKind.Constructor
             && _contracts?.IsCoreType(Reader, SRME.EntityHandle(info.DeclaringType), "Type") == true;
         // A modeled CoreLib Activator call selects constructors by visibility and arity.
         // Applying its parameter annotation as well would root the excluded overloads.
@@ -2780,9 +2781,8 @@ internal sealed class SummaryInterpreter
                     return Join(element, Op(api.Value));
                 return call.Name is "FirstOrDefault" or "LastOrDefault" or "SingleOrDefault" or "ElementAtOrDefault"
                     ? Join(element, SequenceDefault(token)) : element;
-            case ReflectionOp.GetMethod or ReflectionOp.GetConstructor or ReflectionOp.GetProperty
-                or ReflectionOp.GetField or ReflectionOp.GetEvent or ReflectionOp.GetMember
-                or ReflectionOp.GetNestedType or ReflectionOp.GetInterface or ReflectionOp.TypeInitializer:
+            case ReflectionOp.GetInterface:
+            case var _ when api.Kind == ReflectionOpKind.Lookup && ReflectionApis.TryGetMemberKind(api.Op, out _):
             {
                 if (api.Binder >= 0 && !IsNullOnly(Op(api.Binder)))
                     return Unknown(UnknownReason.NonNullBinder);
@@ -2802,10 +2802,9 @@ internal sealed class SummaryInterpreter
             }
             case ReflectionOp.DelegateMethod:
                 return TargetsOf(target, token);
-            case ReflectionOp.GetMethods or ReflectionOp.GetConstructors or ReflectionOp.GetProperties
-                or ReflectionOp.GetFields or ReflectionOp.GetEvents or ReflectionOp.GetMembers
-                or ReflectionOp.GetNestedTypes or ReflectionOp.GetInterfaces or ReflectionOp.GetDefaultMembers
+            case ReflectionOp.GetInterfaces or ReflectionOp.GetDefaultMembers
                 or ReflectionOp.AssemblyGetTypes or ReflectionOp.GetParameters or ReflectionOp.GetGenericArguments:
+            case var _ when api.Kind == ReflectionOpKind.Enumerate && ReflectionApis.TryGetMemberKind(api.Op, out _):
                 return FreshArray(offset, Known(Term(TermKind.Enumeration, RuntimeConstructorLookupToken(), null, (long)api.Op,
                     new[] { Child(target), api.Op is ReflectionOp.GetParameters or ReflectionOp.GetGenericArguments
                         ? -1 : Child(Flags(api, Op)), Optional(api.Name) })));
