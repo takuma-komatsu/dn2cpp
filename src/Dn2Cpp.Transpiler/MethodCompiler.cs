@@ -256,48 +256,13 @@ internal sealed partial class MethodCompiler : IEvalStack
 
     // ---- runtime generic context (rgctx) in shared bodies ----
 
-    /// <summary>Allocates (or reuses) an rgctx slot for the compiled canonical
-    /// body and returns the shared body's load expression for it. A
-    /// generic-method instantiation keys the slot in its own method registry
-    /// (every slot, even a class-argument-dependent one — the fill resolves
-    /// under the user's full context, covering both dimensions); a plain
-    /// canonical-class body, or a runtime template level's instantiation over
-    /// closed method arguments, keys it on the declaring class. Taints when the
-    /// slot is known unresolvable for some group member.</summary>
+    /// <summary>A failed slot request taints the body at the original IL site.</summary>
     private string RgctxSlotAccess(RgctxSlotKind kind, int token, string taintKind, object? site)
     {
         if (!SharedTrial || token == 0)
             ThrowSharedTaint(taintKind, site);
-        int i;
-        if (_c.KeysMethodRgctxSlots(_method))
-        {
-            if (!Compilation.IsCanonicalMethod(_method)
-                || _c.RgctxMethodSlotKnownBad(_method, kind, token))
-                ThrowSharedTaint(taintKind, site);
-            i = _c.RgctxMethodSlotIndex(_method, kind, token);
-            if (SharedDirectCallees is not null)
-            {
-                _c.SharedRgctxRoots.Add(_method);
-                if (!_c.SharedMethodSlotKeys.TryGetValue(_method, out var keys))
-                    _c.SharedMethodSlotKeys[_method] = keys = new List<(MethodInfo, RgctxSlot)>();
-                keys.Add((_method, new RgctxSlot(kind, token)));
-            }
-        }
-        else
-        {
-            var owner = _method.DeclaringClass;
-            if (!Compilation.ContainsCanonPlaceholder(owner)
-                || _c.RgctxSlotKnownBad(owner, kind, token))
-                ThrowSharedTaint(taintKind, site);
-            i = _c.RgctxSlotIndex(owner, kind, token);
-            if (SharedDirectCallees is not null)
-            {
-                _c.SharedRgctxRoots.Add(_method);
-                if (!_c.SharedSlotKeys.TryGetValue(_method, out var keys))
-                    _c.SharedSlotKeys[_method] = keys = new List<(ClassInfo, RgctxSlot)>();
-                keys.Add((owner, new RgctxSlot(kind, token)));
-            }
-        }
+        if (!_c.TryUseRgctxSlot(_method, new RgctxSlot(kind, token), SharedDirectCallees is not null, out int i))
+            ThrowSharedTaint(taintKind, site);
         // CctorEnsureFn is the one slot kind whose VALUE is invoked — the emitted
         // ((void(*)())__rgctx[i])() names no callee symbol (no NoteNamedBodySymbol
         // edge) and spells no runtime token the [HotPath(NoAlloc)] body scan could
@@ -756,7 +721,7 @@ internal sealed partial class MethodCompiler : IEvalStack
         CoreIntrinsics.ValidateDelegateCallableBody(_method);
         CoreIntrinsics.ValidateConcreteVectorElement(_method);
         TaintCanonicalVectorOwner(_method.DeclaringClass);
-        TaintCanonicalFixedVectorValueOwner(_method.DeclaringClass, _method.Name);
+        TaintCanonicalFixedVectorValueOwner(_method.DeclaringClass, _method.Name == "Equals");
         if (SharedTrial && CoreIntrinsics.IsEnumStaticFormatSharedCandidate(_method))
             throw new SharedBodyTaintException("enum-raw-format",
                 "Enum raw integer formatting requires a closed primitive identity");
@@ -4124,9 +4089,9 @@ internal sealed partial class MethodCompiler : IEvalStack
                 // call site — so a virtual method group on a generic type bound to a
                 // delegate (e.g. the EnumerableSorter<T> comparison helpers) resolves to
                 // its vtable slot, rather than only a plain MethodDefinition.
-                TaintCanonicalVectorOperation(SRME.EntityHandle(insn.Token));
-                TaintCanonicalFixedVectorValueOperation(SRME.EntityHandle(insn.Token));
-                var m = ResolveMethodHandle(SRME.EntityHandle(insn.Token), "ldvirtftn");
+                var handle = SRME.EntityHandle(insn.Token);
+                TaintCanonicalVectorOperation(handle, includeFixed: true);
+                var m = ResolveMethodHandle(handle, "ldvirtftn");
                 if (Compilation.RuntimeNumericProviderConsumer(m))
                     _c.ReachFormatProviderGetFormat();
                 NoteFtnTarget(m, virtFtn: true);
@@ -4434,8 +4399,7 @@ internal sealed partial class MethodCompiler : IEvalStack
 
     private string LowerLdftn(Instruction insn, out MethodInfo m)
     {
-        TaintCanonicalVectorOperation(SRME.EntityHandle(insn.Token));
-        TaintCanonicalFixedVectorValueOperation(SRME.EntityHandle(insn.Token));
+        TaintCanonicalVectorOperation(SRME.EntityHandle(insn.Token), includeFixed: true);
         m = EffectiveLdftnTarget(insn, _constrained);
         _constrained = null;
         _constrainedHandle = default;

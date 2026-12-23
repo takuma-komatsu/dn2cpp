@@ -23,7 +23,7 @@ internal sealed class RgctxDimension<TOwner> where TOwner : class
 
     private readonly Func<TOwner, IReadOnlyList<TOwner>> _sharedUsers;
     private readonly Comparison<TOwner> _compare;
-    private readonly Func<TOwner, bool> _isSatellite;
+    private readonly Func<TOwner, bool> _isCanonical;
     private readonly Func<TOwner, bool> _isLive;
     private readonly SlotResolver _resolve;
 
@@ -37,16 +37,17 @@ internal sealed class RgctxDimension<TOwner> where TOwner : class
     // FinalizeSharedGenerics taints every body using one, and later allocation
     // attempts taint immediately.
     private readonly HashSet<(TOwner, RgctxSlot)> _badSlots = new();
+    // A failed fill disqualifies only bodies that read the slot, even when
+    // several bodies contribute to the same class registry.
+    private readonly Dictionary<MethodInfo, List<(TOwner Owner, RgctxSlot Slot)>> _bodySlots = new();
     // Users whose table another (live) table's forwarding entry references —
     // they must fill even before any own method is reached.
     private readonly HashSet<TOwner> _tableRequired = new();
 
     /// <param name="sharedUsers">The owner's group members, in linkage order.</param>
     /// <param name="compare">The content-derived emission order (see <see cref="Tables"/>).</param>
-    /// <param name="isSatellite">Whether the user is a canonical-world satellite: it
-    /// never exists at runtime — no receiver carries its type-info and no forwarder
-    /// appends its table — so it must not fill, or its entries would name
-    /// never-emitted canonical-world symbols.</param>
+    /// <param name="isCanonical">Only canonical owners allocate slots. A canonical
+    /// user is a satellite with no runtime table, so it must never fill.</param>
     /// <param name="isLive">Whether the user can observe a context at all, <i>apart
     /// from</i> the cross-table requirement this dimension owns (tested first). Group
     /// membership alone is not enough: filling a dead member's table would force-emit
@@ -54,20 +55,18 @@ internal sealed class RgctxDimension<TOwner> where TOwner : class
     internal RgctxDimension(
         Func<TOwner, IReadOnlyList<TOwner>> sharedUsers,
         Comparison<TOwner> compare,
-        Func<TOwner, bool> isSatellite,
+        Func<TOwner, bool> isCanonical,
         Func<TOwner, bool> isLive,
         SlotResolver resolve)
     {
         _sharedUsers = sharedUsers;
         _compare = compare;
-        _isSatellite = isSatellite;
+        _isCanonical = isCanonical;
         _isLive = isLive;
         _resolve = resolve;
     }
 
-    /// <summary>Allocates (or reuses) <paramref name="owner"/>'s slot for the
-    /// given kind + raw IL token, returning its table index.</summary>
-    internal int SlotIndex(TOwner owner, RgctxSlotKind kind, int token)
+    private RgctxRegistry RegistryFor(TOwner owner)
     {
         if (!_registries.TryGetValue(owner, out var reg))
         {
@@ -75,16 +74,53 @@ internal sealed class RgctxDimension<TOwner> where TOwner : class
             _registries[owner] = reg;
             _ownerOrder.Add(owner);
         }
-        return reg.GetOrAdd(kind, token);
+        return reg;
     }
 
-    /// <summary>Whether the slot is known unresolvable (its planning-pass fill
-    /// failed for some group member) — the allocating body must taint.</summary>
-    internal bool SlotKnownBad(TOwner owner, RgctxSlotKind kind, int token) =>
-        _badSlots.Contains((owner, new RgctxSlot(kind, token)));
+    internal bool SlotKnownBad(TOwner owner, RgctxSlot slot) => _badSlots.Contains((owner, slot));
 
-    /// <summary>Whether the recorded (owner, slot) key failed its planning fill.</summary>
-    internal bool SlotKnownBad((TOwner Owner, RgctxSlot Slot) key) => _badSlots.Contains(key);
+    internal bool TryUseSlot(TOwner owner, MethodInfo body, RgctxSlot slot, bool planning, out int index)
+    {
+        if (!_isCanonical(owner) || SlotKnownBad(owner, slot))
+        {
+            index = -1;
+            return false;
+        }
+        index = RegistryFor(owner).GetOrAdd(slot);
+        if (planning)
+        {
+            if (!_bodySlots.TryGetValue(body, out var keys))
+                _bodySlots[body] = keys = new List<(TOwner, RgctxSlot)>();
+            keys.Add((owner, slot));
+        }
+        return true;
+    }
+
+    // Forwarding depends on the call-edge closure. Reserving a slot for fill
+    // must never make the caller a direct user of the context.
+    internal bool RegisterForwardingSlot(TOwner owner, RgctxSlot slot)
+    {
+        var registry = RegistryFor(owner);
+        int before = registry.Slots.Count;
+        return registry.GetOrAdd(slot) == before;
+    }
+
+    internal void TaintBadSlotUsers(Dictionary<MethodInfo, string> taint)
+    {
+        foreach (var kv in _bodySlots)
+        {
+            if (taint.ContainsKey(kv.Key))
+                continue;
+            foreach (var key in kv.Value)
+                if (_badSlots.Contains(key))
+                {
+                    taint[kv.Key] = "rgctx-fill";
+                    break;
+                }
+        }
+    }
+
+    internal void ClearBodyUses() => _bodySlots.Clear();
 
     /// <summary>The owner's registry slots in index order, or null when no body
     /// allocated one — read by the runtime-instantiation template verdict (a
@@ -153,7 +189,7 @@ internal sealed class RgctxDimension<TOwner> where TOwner : class
             // Snapshot: linking can append users while we resolve.
             foreach (var user in _sharedUsers(owner).ToList())
             {
-                if (_isSatellite(user))
+                if (_isCanonical(user))
                     continue;
                 // Dead group members get no table (and none of the fill's
                 // note/reach side effects); the per-round fill catches a member

@@ -467,8 +467,7 @@ internal sealed partial class MethodCompiler
         _callIsVirtual = isCallvirt;
         if (_unsupportedAlignedEdges is not null && TryEmitUnsupportedAlignedEdge(insn)) return;
         var handle = SRME.EntityHandle(insn.Token);
-        TaintCanonicalVectorOperation(handle);
-        TaintCanonicalFixedVectorValueOperation(handle);
+        TaintCanonicalVectorOperation(handle, includeFixed: true);
         if (_constrained?.Class is { } vectorReceiver) TaintCanonicalVectorOwner(vectorReceiver);
         EnsureCallCctorBefore(handle);
         if (Comp.TryResolveTaskFactoryApm(Module, handle, Method.Context) is { } apm)

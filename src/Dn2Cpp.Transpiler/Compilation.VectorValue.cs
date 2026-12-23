@@ -4,6 +4,8 @@ using SRME = System.Reflection.Metadata.Ecma335.MetadataTokens;
 
 namespace Dn2Cpp;
 
+internal enum VectorOwnerCandidate { None, Contextual, Numerics, Fixed }
+
 internal sealed partial class Compilation
 {
     private readonly Dictionary<(ClassInfo Owner, MethodDefinitionHandle Definition), MethodInfo> _vectorValueMethods = new();
@@ -220,7 +222,12 @@ internal sealed partial class Compilation
         }
     }
 
-    internal static bool VectorValueNamedOwner(Module module, EntityHandle handle, bool includeFacade = false, bool includeFixed = false)
+    private static bool VectorValueNamedOwner(Module module, EntityHandle handle, bool includeFixed = false) =>
+        ClassifyVectorOwner(module, handle, includeFacade: false, includeFixed)
+            is VectorOwnerCandidate.Numerics or VectorOwnerCandidate.Fixed;
+
+    internal static VectorOwnerCandidate ClassifyVectorOwner(Module module, EntityHandle handle,
+        bool includeFacade, bool includeFixed)
     {
         var reader = module.Reader;
         if (handle.Kind == HandleKind.TypeSpecification)
@@ -231,53 +238,49 @@ internal sealed partial class Compilation
             while (blob.RemainingBytes > 0)
             {
                 int code = blob.ReadByte();
+                // Only a leading VAR or MVAR requests substitution in a shared trial.
+                if (blob.Offset == 1 && code is 0x13 or 0x1e)
+                    return VectorOwnerCandidate.Contextual;
                 if (code is 0x1f or 0x20)
                 {
-                    if (!blob.TryReadCompressedInteger(out _)) return false;
+                    if (!blob.TryReadCompressedInteger(out _)) return VectorOwnerCandidate.None;
                     continue;
                 }
                 if (code == 0x45) continue;
                 if (code != 0x15 || blob.RemainingBytes == 0 || blob.ReadByte() is not (0x11 or 0x12)
                     || !blob.TryReadCompressedInteger(out int token) || token >> 2 == 0 || (token & 3) > 1)
-                    return false;
+                    return VectorOwnerCandidate.None;
                 handle = (token & 3) == 0 ? SRME.TypeDefinitionHandle(token >> 2)
                     : SRME.TypeReferenceHandle(token >> 2);
                 break;
             }
         }
+        StringHandle ns, name;
         if (handle.Kind == HandleKind.TypeDefinition)
         {
             var definition = reader.GetTypeDefinition((TypeDefinitionHandle)handle);
-            return includeFixed && reader.StringComparer.Equals(definition.Namespace, "System.Runtime.Intrinsics")
-                && (reader.StringComparer.Equals(definition.Name, "Vector64`1")
-                    || reader.StringComparer.Equals(definition.Name, "Vector128`1")
-                    || reader.StringComparer.Equals(definition.Name, "Vector256`1")
-                    || reader.StringComparer.Equals(definition.Name, "Vector512`1")
-                    || includeFacade && (reader.StringComparer.Equals(definition.Name, "Vector64")
-                        || reader.StringComparer.Equals(definition.Name, "Vector128")
-                        || reader.StringComparer.Equals(definition.Name, "Vector256")
-                        || reader.StringComparer.Equals(definition.Name, "Vector512")))
-                || reader.StringComparer.Equals(definition.Namespace, "System.Numerics")
-                && (reader.StringComparer.Equals(definition.Name, "Vector`1")
-                    || includeFacade && reader.StringComparer.Equals(definition.Name, "Vector"));
+            ns = definition.Namespace;
+            name = definition.Name;
         }
-        if (handle.Kind == HandleKind.TypeReference)
+        else if (handle.Kind == HandleKind.TypeReference)
         {
             var reference = reader.GetTypeReference((TypeReferenceHandle)handle);
-            return includeFixed && reader.StringComparer.Equals(reference.Namespace, "System.Runtime.Intrinsics")
-                && (reader.StringComparer.Equals(reference.Name, "Vector64`1")
-                    || reader.StringComparer.Equals(reference.Name, "Vector128`1")
-                    || reader.StringComparer.Equals(reference.Name, "Vector256`1")
-                    || reader.StringComparer.Equals(reference.Name, "Vector512`1")
-                    || includeFacade && (reader.StringComparer.Equals(reference.Name, "Vector64")
-                        || reader.StringComparer.Equals(reference.Name, "Vector128")
-                        || reader.StringComparer.Equals(reference.Name, "Vector256")
-                        || reader.StringComparer.Equals(reference.Name, "Vector512")))
-                || reader.StringComparer.Equals(reference.Namespace, "System.Numerics")
-                && (reader.StringComparer.Equals(reference.Name, "Vector`1")
-                    || includeFacade && reader.StringComparer.Equals(reference.Name, "Vector"));
+            ns = reference.Namespace;
+            name = reference.Name;
         }
-        return false;
+        else return VectorOwnerCandidate.None;
+
+        var comparer = reader.StringComparer;
+        if (comparer.Equals(ns, "System.Numerics")
+            && (comparer.Equals(name, "Vector`1") || includeFacade && comparer.Equals(name, "Vector")))
+            return VectorOwnerCandidate.Numerics;
+        if (includeFixed && comparer.Equals(ns, "System.Runtime.Intrinsics")
+            && (comparer.Equals(name, "Vector64`1") || comparer.Equals(name, "Vector128`1")
+                || comparer.Equals(name, "Vector256`1") || comparer.Equals(name, "Vector512`1")
+                || includeFacade && (comparer.Equals(name, "Vector64") || comparer.Equals(name, "Vector128")
+                    || comparer.Equals(name, "Vector256") || comparer.Equals(name, "Vector512"))))
+            return VectorOwnerCandidate.Fixed;
+        return VectorOwnerCandidate.None;
     }
 
     private bool ReadVectorValueReference(Module module, ref BlobReader blob, GenericContext context,

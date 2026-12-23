@@ -22,7 +22,7 @@ internal sealed partial class MethodCompiler
             && reader.StringComparer.Equals(definition.Name, "Vector");
     }
 
-    private void TaintCanonicalVectorOperation(EntityHandle handle)
+    private void TaintCanonicalVectorOperation(EntityHandle handle, bool includeFixed)
     {
         if (!SharedTrial) return;
         MethodSpecification? specification = null;
@@ -32,18 +32,42 @@ internal sealed partial class MethodCompiler
             handle = specification.Value.Method;
         }
         EntityHandle parent;
+        StringHandle name;
         if (handle.Kind == HandleKind.MemberReference)
-            parent = _reader.GetMemberReference((MemberReferenceHandle)handle).Parent;
-        else if (handle.Kind == HandleKind.MethodDefinition)
-            parent = _reader.GetMethodDefinition((MethodDefinitionHandle)handle).GetDeclaringType();
-        else return;
-        bool contextualOwner = false;
-        if (parent.Kind == HandleKind.TypeSpecification)
         {
-            var raw = _reader.GetBlobReader(_reader.GetTypeSpecification((TypeSpecificationHandle)parent).Signature);
-            contextualOwner = raw.RemainingBytes > 0 && raw.ReadByte() is 0x13 or 0x1e;
+            var reference = _reader.GetMemberReference((MemberReferenceHandle)handle);
+            parent = reference.Parent;
+            name = reference.Name;
         }
-        if (!contextualOwner && !Compilation.VectorValueNamedOwner(_module, parent, includeFacade: true)) return;
+        else if (handle.Kind == HandleKind.MethodDefinition)
+        {
+            var definition = _reader.GetMethodDefinition((MethodDefinitionHandle)handle);
+            parent = definition.GetDeclaringType();
+            name = definition.Name;
+        }
+        else return;
+
+        var candidate = Compilation.ClassifyVectorOwner(_module, parent, includeFacade: true, includeFixed);
+        bool checkNumerics = candidate is VectorOwnerCandidate.Numerics or VectorOwnerCandidate.Contextual;
+        var owner = checkNumerics ? ResolveVectorOperationOwner(parent) : null;
+        if (owner is not null)
+            TaintCanonicalNumericsOperation(owner, specification);
+        if (!includeFixed) return;
+
+        // A constrained receiver can taint even when the declaration is unrelated.
+        // Check it before resolving a fixed-only candidate. A contextual lookup
+        // already made for Numerics is final even if it yielded no class.
+        bool isEquals = _reader.StringComparer.Equals(name, "Equals");
+        if (_constrained?.Class is { } constrained)
+            TaintCanonicalFixedVectorValueOwner(constrained, isEquals);
+        if (!checkNumerics && (candidate == VectorOwnerCandidate.Fixed || isEquals))
+            owner = ResolveVectorOperationOwner(parent);
+        if (owner is not null)
+            TaintCanonicalFixedVectorValueOperation(owner, isEquals, specification);
+    }
+
+    private ClassInfo? ResolveVectorOperationOwner(EntityHandle parent)
+    {
         var type = parent.Kind switch
         {
             HandleKind.TypeSpecification => _reader.GetTypeSpecification((TypeSpecificationHandle)parent)
@@ -54,7 +78,11 @@ internal sealed partial class MethodCompiler
                 : _c.GetTypeDescForDefinition(_module, (TypeDefinitionHandle)parent),
             _ => null,
         };
-        if (type?.Class is not { } owner) return;
+        return type?.Class;
+    }
+
+    private void TaintCanonicalNumericsOperation(ClassInfo owner, MethodSpecification? specification)
+    {
         TaintCanonicalVectorOwner(owner);
         if (specification is { } spec && IsNumericsVectorFacade(owner))
             foreach (var argument in spec.DecodeSignature(_c.SigProvider, _method.Context))
