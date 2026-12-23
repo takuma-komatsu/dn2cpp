@@ -724,17 +724,21 @@ internal sealed partial class CppEmitter
     private bool KeepsReflectionMethodRow(ClassInfo cls, MethodInfo method,
         HashSet<MethodDefinitionHandle> propertyAccessors)
     {
-        bool initializer = IsRuntimeInitializer(method);
-        bool ctor = IsRuntimeConstructor(method) || initializer;
+        bool ctor = IsRuntimeConstructor(method) || IsRuntimeInitializer(method);
         if (ctor ? !_c.KeepsConstructorRows(cls)
             : !_c.KeepsReflectionMetadata(cls) || !HasReflectableMethodArguments(method))
             return false;
-        if (!initializer && cls.Module != _c.AppModule && !_hotUpdateBase && method.Rva != 0
-            && !_c.Reachable.Contains(method) && !_c.KeepsUnreachedRow(method)
-            && !propertyAccessors.Contains(method.Handle) && !_activationConstructorRows.Contains(method))
+        // Only final emission applies reference-row trimming to opaque application owners.
+        if (cls.Module != _c.AppModule && !_hotUpdateBase && CanTrimMethodRow(method, propertyAccessors))
             return false;
         return CanDescribeReflectionDefinition(method);
     }
+
+    // Bodyless declarations (including abstract slots) have no reachable body to prove demand.
+    private bool CanTrimMethodRow(MethodInfo method, HashSet<MethodDefinitionHandle> accessors) =>
+        method.Rva != 0 && !IsRuntimeInitializer(method)
+        && !_c.Reachable.Contains(method) && !_c.KeepsUnreachedRow(method)
+        && !accessors.Contains(method.Handle) && !_activationConstructorRows.Contains(method);
 
     private static HashSet<MethodDefinitionHandle> ReflectionAccessorHandles(ClassInfo cls)
     {
@@ -1625,15 +1629,16 @@ internal sealed partial class CppEmitter
                 if (properties is not null)
                     helperRows = helperRows.Concat(SelectedPropertyAccessors(properties)).Distinct();
                 var rows = helperRows.Where(RendersSelectedRow).ToList();
-                // Each closed owner with callable rows needs its own registered table extent.
+                // Keep each closed owner's ordinary method and constructor extents in its own block.
                 if (rows.Count != 0)
                     _e.BeginMetadataBlock(_c.UsesNativeReflectionMetadata(c));
                 var helperMethods = rows.Where(m => !IsRuntimeConstructor(m) && !IsRuntimeInitializer(m)).ToList();
                 var helperCtors = rows.Where(m => IsRuntimeConstructor(m) || IsRuntimeInitializer(m)).ToList();
-                var helperTable = BuildMemberTable(c, helperMethods,
-                    c.FullName == "System.Runtime.CompilerServices.DefaultInterpolatedStringHandler" ? "interpolationhelpertab"
-                    : CoreIntrinsics.IsTaskCompletionSourceOwner(c) ? "tcstransfertab" : "methtab");
-                var helperConstructors = BuildMemberTable(c, helperCtors, "ctortab");
+                var methodTable = c.FullName == "System.Runtime.CompilerServices.DefaultInterpolatedStringHandler"
+                    ? MemberTable.Auxiliary("interpolationhelpertab")
+                    : CoreIntrinsics.IsTaskCompletionSourceOwner(c) ? MemberTable.Auxiliary("tcstransfertab") : MemberTable.Methods;
+                var helperTable = BuildMemberTable(c, helperMethods, methodTable);
+                var helperConstructors = BuildMemberTable(c, helperCtors, MemberTable.Constructors);
                 var helperProperties = properties is null ? null : BuildPropTable(c, helperMethods, selected: properties);
                 bool hasListedPublicDefault = false;
                 bool hasListedNonPublicDefault = false;
@@ -2300,26 +2305,59 @@ internal sealed partial class CppEmitter
             Census();
         }
 
-        // CultureInfo owns its runtime type-info. Attach only the exact retained getter.
-        private void EmitCultureCompareInfoRow()
+        // Delegate.Method and named lookup must return the same physical row.
+        // Only a missing row needs an auxiliary symbol or an overload scan.
+        private string RetainedRuntimeRow(ClassInfo cls, MethodInfo method, string prefix, string? member = null,
+            Func<ClassInfo, MethodInfo, string>? suffix = null)
+        {
+            if (_memberAddr.TryGetValue(method, out var address))
+                return address;
+            if (suffix is not null)
+                prefix += suffix(cls, method);
+            BuildMemberTable(cls, new List<MethodInfo> { method }, MemberTable.Auxiliary(prefix));
+            if (!_memberAddr.TryGetValue(method, out address))
+            {
+                member ??= $"{cls.FullName}.{method.Name}";
+                throw new InvalidOperationException($"Retained {member} has no metadata row.");
+            }
+            return address;
+        }
+
+        // Each lookup takes its own snapshot. Decoding an earlier owner's members
+        // can add classes that a later lookup must see.
+        private string? FirstRetainedRuntimeRow(string owner, Func<MethodInfo, bool> matches,
+            string prefix, string member)
         {
             foreach (var cls in _c.Classes.ToList())
             {
-                if (cls.FullName != "System.Globalization.CultureInfo") continue;
+                if (cls.FullName != owner) continue;
                 foreach (var method in cls.Methods)
-                {
-                    if (!CoreIntrinsics.IsInvariantCompareInfoGetter(method) || !IsRetainedOpaqueMemberRow(method)) continue;
-                    if (!_memberAddr.TryGetValue(method, out var address))
-                    {
-                        BuildMemberTable(cls, new List<MethodInfo> { method }, "culturecompareinfotab");
-                        if (!_memberAddr.TryGetValue(method, out address))
-                            throw new InvalidOperationException("Retained CultureInfo.CompareInfo has no metadata row.");
-                    }
-                    _e._cultureCompareInfoRow = address;
-                    return;
-                }
+                    if (matches(method) && IsRetainedOpaqueMemberRow(method))
+                        return RetainedRuntimeRow(cls, method, prefix, member);
             }
+            return null;
         }
+
+        private void EmitCultureCompareInfoRow() =>
+            _e._cultureCompareInfoRow = FirstRetainedRuntimeRow("System.Globalization.CultureInfo",
+                CoreIntrinsics.IsInvariantCompareInfoGetter, "culturecompareinfotab", "CultureInfo.CompareInfo");
+
+        private void EmitCultureNameValidatorRow() =>
+            _e._cultureNameValidatorRow = FirstRetainedRuntimeRow("System.Globalization.CultureInfo",
+                CoreIntrinsics.IsCultureInfoNameValidator, "culturenamevalidatortab", "CultureInfo.VerifyCultureName");
+
+        private void EmitDateOnlyDeconstructRow() =>
+            _e._dateOnlyDeconstructRow = FirstRetainedRuntimeRow("System.DateOnly",
+                CoreIntrinsics.IsDateOnlyDeconstruct, "dateonlydeconstructtab", "DateOnly.Deconstruct");
+
+        private void EmitResourceManagerDefaultTypeRow() =>
+            _e._resourceManagerDefaultTypeRow = FirstRetainedRuntimeRow("System.Resources.ResourceManager",
+                CoreIntrinsics.IsResourceManagerDefaultType, "resourcemanagerdefaulttypetab", "ResourceManager.IsDefaultType");
+
+        private void EmitTaskMarkStartedRow() =>
+            _e._taskMarkStartedRow = FirstRetainedRuntimeRow("System.Threading.Tasks.Task",
+                m => m.Name == "MarkStarted" && CoreIntrinsics.ClassifyTaskLifecycle(m).Kind == TaskLifecycleKind.MarkStarted,
+                "taskmarkstartedtab", "Task.MarkStarted");
 
         // String keeps its canonical runtime identity; these rows are named-only attachments.
         private void EmitStringPrivateEntryPointRows()
@@ -2331,78 +2369,10 @@ internal sealed partial class CppEmitter
                 {
                     if (!CoreIntrinsics.IsStringPrivateEntryPoint(method) || !IsRetainedOpaqueMemberRow(method)) continue;
                     bool rawByte = CoreIntrinsics.IsStringRawByteReference(method);
-                    if (!_memberAddr.TryGetValue(method, out var address))
-                    {
-                        BuildMemberTable(cls, new List<MethodInfo> { method }, rawByte ? "stringrawbytetab" : "stringlengthtab");
-                        if (!_memberAddr.TryGetValue(method, out address))
-                            throw new InvalidOperationException("Retained String private entry has no metadata row.");
-                    }
+                    string address = RetainedRuntimeRow(cls, method,
+                        rawByte ? "stringrawbytetab" : "stringlengthtab", "String private entry");
                     if (rawByte) _e._stringRawByteReferenceRow = address;
                     else _e._stringNullTerminatedLengthRow = address;
-                }
-            }
-        }
-
-        // The runtime-owned CultureInfo identity exposes only this exact retained validator.
-        private void EmitCultureNameValidatorRow()
-        {
-            foreach (var cls in _c.Classes.ToList())
-            {
-                if (cls.FullName != "System.Globalization.CultureInfo") continue;
-                foreach (var method in cls.Methods)
-                {
-                    if (!CoreIntrinsics.IsCultureInfoNameValidator(method) || !IsRetainedOpaqueMemberRow(method)) continue;
-                    if (!_memberAddr.TryGetValue(method, out var address))
-                    {
-                        BuildMemberTable(cls, new List<MethodInfo> { method }, "culturenamevalidatortab");
-                        if (!_memberAddr.TryGetValue(method, out address))
-                            throw new InvalidOperationException("Retained CultureInfo.VerifyCultureName has no metadata row.");
-                    }
-                    _e._cultureNameValidatorRow = address;
-                    return;
-                }
-            }
-        }
-
-        // DateOnly owns its canonical type-info in the runtime. Expose only this
-        // retained modeled member, never a duplicate type-info or its unmodeled surface.
-        private void EmitDateOnlyDeconstructRow()
-        {
-            foreach (var cls in _c.Classes.ToList())
-            {
-                if (cls.FullName != "System.DateOnly") continue;
-                foreach (var method in cls.Methods)
-                {
-                    if (!CoreIntrinsics.IsDateOnlyDeconstruct(method) || !IsRetainedOpaqueMemberRow(method)) continue;
-                    if (!_memberAddr.TryGetValue(method, out var address))
-                    {
-                        BuildMemberTable(cls, new List<MethodInfo> { method }, "dateonlydeconstructtab");
-                        if (!_memberAddr.TryGetValue(method, out address))
-                            throw new InvalidOperationException("Retained DateOnly.Deconstruct has no metadata row.");
-                    }
-                    _e._dateOnlyDeconstructRow = address;
-                    return;
-                }
-            }
-        }
-
-        // ResourceManager keeps its runtime-owned identity and only this retained helper row.
-        private void EmitResourceManagerDefaultTypeRow()
-        {
-            foreach (var cls in _c.Classes.ToList())
-            {
-                if (cls.FullName != "System.Resources.ResourceManager") continue;
-                foreach (var method in cls.Methods)
-                {
-                    if (!CoreIntrinsics.IsResourceManagerDefaultType(method) || !IsRetainedOpaqueMemberRow(method)) continue;
-                    if (!_memberAddr.TryGetValue(method, out var address))
-                    {
-                        BuildMemberTable(cls, new List<MethodInfo> { method }, "resourcemanagerdefaulttypetab");
-                        if (!_memberAddr.TryGetValue(method, out address))
-                            throw new InvalidOperationException("Retained ResourceManager.IsDefaultType has no metadata row.");
-                    }
-                    _e._resourceManagerDefaultTypeRow = address;
-                    return;
                 }
             }
         }
@@ -2416,17 +2386,13 @@ internal sealed partial class CppEmitter
                 foreach (var method in cls.Methods)
                 {
                     if (!CoreIntrinsics.IsDateTimeParserBoundary(method) || !IsRetainedOpaqueMemberRow(method)) continue;
-                    if (!_memberAddr.TryGetValue(method, out var address))
-                    {
-                        BuildMemberTable(cls, new List<MethodInfo> { method },
-                            CoreIntrinsics.IsDateTimeTryAddTicks(method) ? "datetimeparseraddtab"
-                            : CoreIntrinsics.IsDateTimeTryCreate(method) ? "datetimeparsercreatetab" : "datetimeparserctortab");
-                        if (!_memberAddr.TryGetValue(method, out address))
-                            throw new InvalidOperationException("Retained DateTime parser member has no metadata row.");
-                    }
-                    if (CoreIntrinsics.IsDateTimeTryAddTicks(method)) _e._dateTimeTryAddTicksRow = address;
-                    else if (CoreIntrinsics.IsDateTimeTryCreate(method)) _e._dateTimeTryCreateRow = address;
-                    else _e._dateTimeLocalConstructorRow = address;
+                    const string member = "DateTime parser member";
+                    if (CoreIntrinsics.IsDateTimeTryAddTicks(method))
+                        _e._dateTimeTryAddTicksRow = RetainedRuntimeRow(cls, method, "datetimeparseraddtab", member);
+                    else if (CoreIntrinsics.IsDateTimeTryCreate(method))
+                        _e._dateTimeTryCreateRow = RetainedRuntimeRow(cls, method, "datetimeparsercreatetab", member);
+                    else
+                        _e._dateTimeLocalConstructorRow = RetainedRuntimeRow(cls, method, "datetimeparserctortab", member);
                 }
             }
         }
@@ -2440,12 +2406,8 @@ internal sealed partial class CppEmitter
                 foreach (var method in cls.Methods)
                 {
                     if (!CoreIntrinsics.IsThreadingPrivate(method) || !IsRetainedOpaqueMemberRow(method)) continue;
-                    if (!_memberAddr.TryGetValue(method, out var address))
-                    {
-                        BuildMemberTable(cls, new List<MethodInfo> { method }, "threadingprivatetab_" + method.Name);
-                        if (!_memberAddr.TryGetValue(method, out address))
-                            throw new InvalidOperationException("Retained threading private member has no metadata row.");
-                    }
+                    string address = RetainedRuntimeRow(cls, method,
+                        "threadingprivatetab_" + method.Name, "threading private member");
                     switch (method.Name)
                     {
                         case "CreateAndAddAsyncWaiter": _e._semaphoreCreateAsyncWaiterRow = address; break;
@@ -2455,29 +2417,6 @@ internal sealed partial class CppEmitter
                         case "ResetWaiterStartTime": _e._lockResetWaiterStartTimeRow = address; break;
                         case "RecordWaiterStartTime": _e._lockRecordWaiterStartTimeRow = address; break;
                     }
-                }
-            }
-        }
-
-        // Task keeps its runtime-owned identity; expose only the retained start claim.
-        private void EmitTaskMarkStartedRow()
-        {
-            foreach (var cls in _c.Classes.ToList())
-            {
-                if (cls.FullName != "System.Threading.Tasks.Task") continue;
-                foreach (var method in cls.Methods)
-                {
-                    if (method.Name != "MarkStarted"
-                        || CoreIntrinsics.ClassifyTaskLifecycle(method).Kind != TaskLifecycleKind.MarkStarted
-                        || !IsRetainedOpaqueMemberRow(method)) continue;
-                    if (!_memberAddr.TryGetValue(method, out var address))
-                    {
-                        BuildMemberTable(cls, new List<MethodInfo> { method }, "taskmarkstartedtab");
-                        if (!_memberAddr.TryGetValue(method, out address))
-                            throw new InvalidOperationException("Retained Task.MarkStarted has no metadata row.");
-                    }
-                    _e._taskMarkStartedRow = address;
-                    return;
                 }
             }
         }
@@ -2498,13 +2437,8 @@ internal sealed partial class CppEmitter
                         _ => -1,
                     };
                     if (slot < 0 || !IsRetainedOpaqueMemberRow(method)) continue;
-                    if (!_memberAddr.TryGetValue(method, out var address))
-                    {
-                        BuildMemberTable(cls, new List<MethodInfo> { method }, "taskprivatetab_" + slot);
-                        if (!_memberAddr.TryGetValue(method, out address))
-                            throw new InvalidOperationException("Retained Task private member has no metadata row.");
-                    }
-                    _e._taskPrivateRows[slot] = address;
+                    _e._taskPrivateRows[slot] = RetainedRuntimeRow(cls, method,
+                        "taskprivatetab_" + slot, "Task private member");
                 }
             }
         }
@@ -2560,7 +2494,7 @@ internal sealed partial class CppEmitter
                     _e._runtimeObjectMetadata.Add($"{type.CppTypeInfoName}.flags |= DN2CPP_TF_METADATA_STRIPPED;");
                 if (methods.Count == 0 && ctors.Count == 0) continue;
                 _e.BeginMetadataBlock(_c.UsesNativeReflectionMetadata(type));
-                if (BuildMemberTable(type, methods, "methtab", nativeImplementation: true) is { } mt)
+                if (BuildMemberTable(type, methods, MemberTable.Methods, nativeImplementation: true) is { } mt)
                 {
                     _e._runtimeObjectMetadata.Add($"{reflection}.methods = {mt.Expr};");
                     _e._runtimeObjectMetadata.Add($"{reflection}.methodCount = {mt.Count};");
@@ -2570,7 +2504,7 @@ internal sealed partial class CppEmitter
                         _e._runtimeObjectMetadata.Add($"{reflection}.propCount = {pt.Count};");
                     }
                 }
-                if (BuildMemberTable(type, ctors, "ctortab", nativeImplementation: true) is { } ct)
+                if (BuildMemberTable(type, ctors, MemberTable.Constructors, nativeImplementation: true) is { } ct)
                 {
                     _e._runtimeObjectMetadata.Add($"{reflection}.ctors = {ct.Expr};");
                     _e._runtimeObjectMetadata.Add($"{reflection}.ctorCount = {ct.Count};");
@@ -2593,21 +2527,24 @@ internal sealed partial class CppEmitter
                         // Use the normal public member tables: property lookup, method
                         // enumeration and Delegate.Method must share the getter's row.
                         var getter = new List<MethodInfo> { method };
-                        var methods = BuildMemberTable(cls, getter, "scheduleridtab")
+                        var methods = BuildMemberTable(cls, getter, MemberTable.Auxiliary("scheduleridtab"))
                             ?? throw new InvalidOperationException("Retained TaskScheduler.Id has no getter row.");
                         var props = BuildPropTable(cls, getter);
                         _e._schedulerIdentityMetadata = (methods.Expr, props?.Expr ?? "nullptr", props?.Count ?? 0);
                         continue;
                     }
-                    if (!_memberAddr.TryGetValue(method, out var address))
-                    {
-                        BuildMemberTable(cls, new List<MethodInfo> { method }, "taskschedulertab_" + method.Name);
-                        if (!_memberAddr.TryGetValue(method, out address))
-                            throw new InvalidOperationException("Retained TaskScheduler operation has no metadata row.");
-                    }
-                    _e._taskSchedulerRows[method.Name == "TryRunInline" ? 0 : 1] = address;
+                    _e._taskSchedulerRows[method.Name == "TryRunInline" ? 0 : 1] = RetainedRuntimeRow(cls, method,
+                        "taskschedulertab_" + method.Name, "TaskScheduler operation");
                 }
             }
+        }
+
+        private static string NamedRuntimeSuffix(ClassInfo cls, MethodInfo method)
+        {
+            foreach (var other in cls.Methods)
+                if (other != method && other.Name == method.Name)
+                    return method.CppName;
+            return method.Name;
         }
 
         private void EmitNamedRuntimeMethodRows()
@@ -2622,17 +2559,7 @@ internal sealed partial class CppEmitter
                     if (named == NamedRuntimeRow.None || named == NamedRuntimeRow.Kept && !_c.KeepsUnreachedRow(method)
                         || !IsRetainedOpaqueMemberRow(method))
                         continue;
-                    // Delegate.Method and named lookup must hand out the same physical row.
-                    if (!_memberAddr.TryGetValue(method, out var address))
-                    {
-                        bool overloaded = false;
-                        foreach (var other in cls.Methods)
-                            overloaded |= other != method && other.Name == method.Name;
-                        BuildMemberTable(cls, new List<MethodInfo> { method },
-                            "namedruntimetab_" + (overloaded ? method.CppName : method.Name));
-                        if (!_memberAddr.TryGetValue(method, out address))
-                            throw new InvalidOperationException($"Retained {cls.FullName}.{method.Name} has no metadata row.");
-                    }
+                    string address = RetainedRuntimeRow(cls, method, "namedruntimetab_", suffix: NamedRuntimeSuffix);
                     if (named == NamedRuntimeRow.Property)
                     {
                         var property = BuildPropTable(cls, new List<MethodInfo> { method }, "collectibilityprop")
@@ -2651,12 +2578,7 @@ internal sealed partial class CppEmitter
                 var cls = method.DeclaringClass;
                 if (!IsRuntimeOwnedSelectedRow(method) || !RendersSelectedRow(method))
                     continue;
-                if (!_memberAddr.TryGetValue(method, out var address))
-                {
-                    BuildMemberTable(cls, new List<MethodInfo> { method }, "namedruntimetab_" + method.CppName);
-                    if (!_memberAddr.TryGetValue(method, out address))
-                        throw new InvalidOperationException($"Retained {cls.FullName}.{method.Name} has no metadata row.");
-                }
+                string address = RetainedRuntimeRow(cls, method, "namedruntimetab_", suffix: static (_, m) => m.CppName);
                 _e._namedRuntimeMethodRows.TryAdd(address, method);
             }
             // One view per definition, not one name entry per closed tuple. Both
@@ -2685,7 +2607,8 @@ internal sealed partial class CppEmitter
                 if (accessors.Count == 0)
                     continue;
                 _e.BeginMetadataBlock(_c.UsesNativeReflectionMetadata(owner));
-                BuildMemberTable(owner, accessors.Where(m => !_memberAddr.ContainsKey(m)).ToList(), "runtimepropaccessors");
+                BuildMemberTable(owner, accessors.Where(m => !_memberAddr.ContainsKey(m)).ToList(),
+                    MemberTable.Auxiliary("runtimepropaccessors"));
                 var table = BuildPropTable(owner, accessors, "runtimeprops", properties);
                 _e.EndMetadataBlock(_sb);
                 if (table is not { } props)
@@ -2792,7 +2715,7 @@ internal sealed partial class CppEmitter
                         methods.Add(method);
                 methods = methods.Where(_e.HasReflectableMethodArguments)
                     .OrderBy(m => m.CppName, System.StringComparer.Ordinal).ToList();
-                if (BuildMemberTable(cls, methods, "delegatetab") is { } table)
+                if (BuildMemberTable(cls, methods, MemberTable.Delegate) is { } table)
                 {
                     entries.Add($"{{ {_e.TypeInfoRef(cls, "delegate-only method owner")}, {table.Expr}, {table.Count} }}");
                     foreach (var method in methods)
@@ -4471,40 +4394,52 @@ internal sealed partial class CppEmitter
             _fieldTabs[cls] = ($"fldtab_{cls.CppName}", rows.Count);
         }
 
-        // Builds one Dn2CppMethodInfo[] table (named "<prefix>_<cls>") for the given
-        // members, emitting their parmtab_ arrays and invoker thunks; returns null for
-        // an empty list. Shared by the method and constructor tables.
-        private (string Expr, int Count)? BuildMemberTable(ClassInfo cls, List<MethodInfo> members, string prefix, bool nativeImplementation = false)
+        private enum MemberTableRole { Methods, Constructors, Delegate, Auxiliary }
+
+        private readonly struct MemberTable
+        {
+            internal readonly MemberTableRole Role;
+            internal readonly string Prefix;
+
+            private MemberTable(MemberTableRole role, string prefix)
+            {
+                Role = role;
+                Prefix = prefix;
+            }
+
+            internal static MemberTable Methods => new(MemberTableRole.Methods, "methtab");
+            internal static MemberTable Constructors => new(MemberTableRole.Constructors, "ctortab");
+            internal static MemberTable Delegate => new(MemberTableRole.Delegate, "delegatetab");
+            internal static MemberTable Auxiliary(string prefix) => new(MemberTableRole.Auxiliary, prefix);
+        }
+
+        // nativeImplementation selects callable targets. The owner's metadata block
+        // independently selects packed or native row storage.
+        private (string Expr, int Count)? BuildMemberTable(ClassInfo cls, List<MethodInfo> members,
+            MemberTable table, bool nativeImplementation = false)
         {
             if (members.Count == 0)
                 return null;
-            string tab = $"{prefix}_{cls.CppName}";
+            string tab = $"{table.Prefix}_{cls.CppName}";
             var rows = new List<MetadataRow>();
             bool appCls = cls.Module == _c.AppModule && !_e.IsOpaque(cls);
             // Attribute retention is independent of whether a member has an invoker.
             bool attrCls = _c.KeepsTypeAttributeMetadata(cls) && !_e.IsOpaque(cls);
-            // Reference rows need a reachable body, a lookup or type-wide keep, or an accessor
-            // demand. A hot-update base keeps the interpreter's member import contract.
-            // (Row filter mirrored by NoteReflectedMemberTypes — keep in step.)
-            bool trim = !nativeImplementation && prefix != "delegatetab" && !appCls && !_e._hotUpdateBase;
+            // Delegate identities and the interpreter's import contract survive ordinary row trimming.
+            bool trim = !nativeImplementation && table.Role != MemberTableRole.Delegate && !appCls && !_e._hotUpdateBase;
             List<(int Index, string Entry)>? adapters = null;
             var propertyAccessors = ReflectionAccessorHandles(cls);
-            var lastBareCtor = prefix == "ctortab" ? LoaderSelectedBareDefaultCtor(cls) : default;
+            var lastBareCtor = table.Role == MemberTableRole.Constructors ? LoaderSelectedBareDefaultCtor(cls) : default;
             foreach (var m in members)
             {
                 int genericCount = m.Handle.IsNil ? 0
                     : m.Module.Reader.GetMethodDefinition(m.Handle).GetGenericParameters().Count;
                 bool definitionOnly = genericCount > 0 && m.Context.MethodArgs.Length == 0;
                 bool symbolic = definitionOnly || _e.NamesUnrepresentableTemplateType(cls, m);
-                // Rva == 0 is a bodiless declaration -- an interface or abstract slot,
-                // which is never reached (dispatch reaches the impl) yet must stay
-                // visible, or the type's GetMethods() would come back empty.
-                if (trim && m.Rva != 0 && !IsRuntimeInitializer(m)
-                    && !_c.Reachable.Contains(m) && !_c.KeepsUnreachedRow(m)
-                    && !propertyAccessors.Contains(m.Handle) && !_e._activationConstructorRows.Contains(m))
+                if (trim && _e.CanTrimMethodRow(m, propertyAccessors))
                     continue;
                 _memberAddr[m] = rows.Count.ToString();
-                if (prefix == "methtab" && !m.Handle.IsNil && CoreIntrinsics.IsObjectMemberRowName(m.Name))
+                if (table.Role == MemberTableRole.Methods && !m.Handle.IsNil && CoreIntrinsics.IsObjectMemberRowName(m.Name))
                 {
                     if (!_objectMemberRows.TryGetValue(cls, out var named))
                         _objectMemberRows[cls] = named = new HashSet<MethodDefinitionHandle>();
@@ -4526,14 +4461,14 @@ internal sealed partial class CppEmitter
                     var rdr = m.Module.Reader;
                     var md = rdr.GetMethodDefinition(m.Handle);
                     if (attrCls)
-                        mca = _e.BuildAttrTable(_sb, $"{prefix}_{cls.CppName}_{rows.Count}", m.Module, md.GetCustomAttributes());
+                        mca = _e.BuildAttrTable(_sb, $"{tab}_{rows.Count}", m.Module, md.GetCustomAttributes());
                     foreach (var pph in md.GetParameters())
                     {
                         var par = rdr.GetParameter(pph);
                         if (par.SequenceNumber >= 1)
                             paramHandles[par.SequenceNumber - 1] = pph;
                         else if (attrCls)
-                            rca = _e.BuildAttrTable(_sb, $"{prefix}_{cls.CppName}_{rows.Count}_return", m.Module,
+                            rca = _e.BuildAttrTable(_sb, $"{tab}_{rows.Count}_return", m.Module,
                                 par.GetCustomAttributes());
                     }
                 }
@@ -4564,11 +4499,11 @@ internal sealed partial class CppEmitter
                         if (paramHandles.TryGetValue(i, out var pph))
                         {
                             if (attrCls)
-                                pca = _e.BuildAttrTable(_sb, $"{prefix}_{cls.CppName}_{rows.Count}_p{i}", m.Module,
+                                pca = _e.BuildAttrTable(_sb, $"{tab}_{rows.Count}_p{i}", m.Module,
                                     m.Module.Reader.GetParameter(pph).GetCustomAttributes());
                             pAttrs = (int)m.Module.Reader.GetParameter(pph).Attributes;
                             defaultValue = RenderParameterDefault(m, pph, ps[i],
-                                $"{prefix}_{cls.CppName}_{rows.Count}_p{i}_default");
+                                $"{tab}_{rows.Count}_p{i}_default");
                         }
                         (string Expr, int Count) req = ("nullptr", 0);
                         (string Expr, int Count) opt = ("nullptr", 0);
@@ -4664,7 +4599,7 @@ internal sealed partial class CppEmitter
                 {
                     fnPtr = $"(void*)&{m.Emittable.CppName}";
                     bodyRow = true;
-                    if (_e.HotUpdateBase && prefix == "methtab" && !cls.IsValueType
+                    if (_e.HotUpdateBase && table.Role == MemberTableRole.Methods && !cls.IsValueType
                         && !m.IsStatic && MethodCompiler.NeedsNfiErasedAdapter(m.Emittable))
                     {
                         var adapter = new DelegateAdapter(m.Emittable, false, NfiErased: true);
@@ -4722,7 +4657,7 @@ internal sealed partial class CppEmitter
                             invoker = "(void*)&dn2cpp_delegate_interface_invoker";
                             break;
                         }
-                if (prefix == "delegatetab" && !m.IsStatic && m.IsVirtual
+                if (table.Role == MemberTableRole.Delegate && !m.IsStatic && m.IsVirtual
                     && _c.ObjectVirtualMetadataTarget(cls, m.Name) == m)
                 {
                     fnPtr = "(void*)&" + (m.Name == "ToString" ? "dn2cpp_object_tostring_virtual"
@@ -4840,10 +4775,18 @@ internal sealed partial class CppEmitter
             // "no table" — the ti_ then carries nullptr/0, as for a type with no members.
             if (rows.Count == 0)
                 return null;
-            bool shareMethodShape = prefix is "methtab" or "ctortab"
+            var extent = table.Role switch
+            {
+                MemberTableRole.Methods => MetadataExtent.Methods,
+                MemberTableRole.Constructors => MetadataExtent.Constructors,
+                _ => MetadataExtent.None,
+            };
+            bool shareMethodShape = table.Role is MemberTableRole.Methods or MemberTableRole.Constructors
                 && !_e._hotUpdateBase && cls.Context.TypeArgs.Length != 0
                 && !Compilation.ContainsGenericVar(cls) && !Compilation.ContainsCanonPlaceholder(cls);
-            _e.EmitMetadataTable(_sb, "Dn2CppMethodInfo", tab, rows, shareMethodShape: shareMethodShape);
+            // Selected-method catalogs can name ordinary method rows from another unit.
+            _e.EmitMetadataTable(_sb, "Dn2CppMethodInfo", tab, rows, external: table.Role == MemberTableRole.Methods,
+                shareMethodShape: shareMethodShape, extent: extent);
             if (adapters is not null)
                 foreach (var (index, entry) in adapters)
                     _hotUpdateDelegateAdapters.Add($"{{ {_e.MetadataRowAddress(tab, index)}, (void*)&{entry} }}");
@@ -5042,7 +4985,7 @@ internal sealed partial class CppEmitter
                     _e.NoteStrippedStackNames(cls, activationCtors);
                 else
                 {
-                    if (BuildMemberTable(cls, activationCtors, "ctortab") is { } table)
+                    if (BuildMemberTable(cls, activationCtors, MemberTable.Constructors) is { } table)
                         _ctorTabs[cls] = table;
                     NoteListedCtors(cls, activationCtors);
                 }
@@ -5052,7 +4995,7 @@ internal sealed partial class CppEmitter
                 if (properties is not null)
                     methodsWithRows = methodsWithRows.Concat(SelectedPropertyAccessors(properties)).Distinct();
                 var valueMethods = methodsWithRows.Where(RendersSelectedRow).ToList();
-                if (BuildMemberTable(cls, valueMethods, "methtab") is { } values)
+                if (BuildMemberTable(cls, valueMethods, MemberTable.Methods) is { } values)
                     _methodTabs[cls] = values;
                 if (properties is not null && BuildPropTable(cls, valueMethods, selected: properties) is { } opaqueProps)
                     _propTabs[cls] = opaqueProps;
@@ -5082,13 +5025,13 @@ internal sealed partial class CppEmitter
             // a type chosen at run time can be constructed without any member table, as the
             // .NET-module glue does with script types and typed collections. Constructors are
             // never inherited, so nothing base-walks them and a kept table is self-contained.
-            if (keepRefl && BuildMemberTable(cls, methods, "methtab") is { } mt)
+            if (keepRefl && BuildMemberTable(cls, methods, MemberTable.Methods) is { } mt)
                 _methodTabs[cls] = mt;
             if (!keepCtors)
                 _e.NoteStrippedStackNames(cls, ctors);
             else
             {
-                if (BuildMemberTable(cls, ctors, "ctortab") is { } ct)
+                if (BuildMemberTable(cls, ctors, MemberTable.Constructors) is { } ct)
                     _ctorTabs[cls] = ct;
                 NoteListedCtors(cls, ctors);
             }

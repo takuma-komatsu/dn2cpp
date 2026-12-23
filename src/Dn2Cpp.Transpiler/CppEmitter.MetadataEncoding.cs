@@ -212,17 +212,16 @@ internal sealed partial class CppEmitter
         return length;
     }
 
+    private enum MetadataExtent { None, Methods, Constructors }
+
     private void EmitMetadataTable(StringBuilder sb, string rowType, string symbol,
         IReadOnlyList<MetadataRow> rows, bool external = false, bool? native = null,
-        bool shareMethodShape = false, bool useRootBlock = false)
+        bool shareMethodShape = false, bool useRootBlock = false, MetadataExtent extent = MetadataExtent.None)
     {
         if (rows.Count == 0)
             throw new InvalidOperationException("An empty metadata table has no address.");
         if (!_c.CompressMetadata || (native ?? _metadataNativeRows))
         {
-            // Selected-method catalogs can name method rows from another unit.
-            external |= rowType == "Dn2CppMethodInfo"
-                && symbol.StartsWith("methtab_", System.StringComparison.Ordinal);
             EmitNativeMetadataTable(sb, rowType, symbol, rows, external);
             return;
         }
@@ -310,10 +309,12 @@ internal sealed partial class CppEmitter
         _metadataRecordAddresses[symbol] = addresses;
         // A registered extent proves its records live as long as the image; the
         // runtime publishes invoke plans only for records inside one.
-        var ranges = rowType != "Dn2CppMethodInfo" ? null
-            : symbol.StartsWith("methtab_", System.StringComparison.Ordinal) ? _metadataMethodRanges
-            : symbol.StartsWith("ctortab_", System.StringComparison.Ordinal) ? _metadataCtorRanges
-            : null;
+        var ranges = extent switch
+        {
+            MetadataExtent.Methods => _metadataMethodRanges,
+            MetadataExtent.Constructors => _metadataCtorRanges,
+            _ => null,
+        };
         if (ranges is not null)
         {
             if (ranges[block.Id].Size != 0)
@@ -322,8 +323,6 @@ internal sealed partial class CppEmitter
         }
         // Only the registry names constructor records from another unit and it
         // declares them itself, which keeps them out of the shared header.
-        if (ranges == _metadataMethodRanges)
-            external = true;
         if (external)
             _metadataHeader.AppendLine($"extern const uint8_t {recordSymbol}[{bytes.Count}];");
         sb.Append($"alignas(2) {(external || ranges is not null ? "extern" : "static")} const uint8_t {recordSymbol}[] = {{ ");
