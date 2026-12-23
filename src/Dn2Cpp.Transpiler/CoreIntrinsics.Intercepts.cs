@@ -5088,6 +5088,38 @@ internal static partial class CoreIntrinsics
         typeGate: "System.Globalization.CompareInfo",
         nameGate: "System.Runtime.Serialization.IDeserializationCallback.OnDeserialization");
 
+    // Delegate and lifetime checks stay with each caller because their order differs.
+    internal static bool IsCommonBodyReplacement(MethodInfo m) =>
+        BrInvariantCompareInfoInitializer.Matches(m)
+        || BrStringComparerCultureGetter.Matches(m)
+        || BrPrimitiveBigMul.Matches(m)
+        || BrNativeIntegerEndian.Matches(m)
+        || BrNativeIntegerParse.Matches(m)
+        || BrCoreClrTypeMaterialization.Matches(m)
+        || BrNullableReboxing.Matches(m)
+        || BrCustomAttributeDataMember.Matches(m)
+        || BrModuleAttributeData.Matches(m)
+        || BrAttributeArguments.Matches(m)
+        || BrRuntimeAssemblyCollectibility.Matches(m)
+        || IsRuntimeTypeBodyReplacement(m)
+        || BrUnsupportedAlignedDefault.Matches(m)
+        || BrStringRawByteReference.Matches(m)
+        || BrArrayNativeLength.Matches(m)
+        || BrGCHandleCheckUninitialized.Matches(m)
+        || BrActivatorNamed.Matches(m)
+        || BrActivatorDefault.Matches(m);
+
+    internal static bool IsRuntimeTypeBodyReplacement(MethodInfo m) =>
+        BrRuntimeTypeCacheGenericDefinition.Matches(m)
+        || BrRuntimeTypeHandleDeclaringType.Matches(m)
+        || BrRuntimeTypeHandleConstructName.Matches(m)
+        || BrCoreClrActivationInfo.Matches(m)
+        || BrRuntimeTypeDefaultStructCtor.Matches(m)
+        || BrRuntimeTypeCreateInstanceOfT.Matches(m)
+        || BrRuntimeTypeActualEnum.Matches(m)
+        || BrRuntimeTypeDefaultCtor.Matches(m)
+        || BrRuntimeTypeGenericFactory.Matches(m);
+
     /// <summary>The core BCL bounded set (<see cref="IsBoundedMethod"/>): body cut at
     /// reachability, call site neutralized to the default result.
     ///
