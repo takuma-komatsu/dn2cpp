@@ -325,29 +325,8 @@ internal sealed partial class MethodCompiler
     }
 
     // ---- arrays ----
-    // Element representation: I4-kind -> Dn2CppArrayI4, Ref -> Dn2CppArrayRef,
-    // everything else -> element-sized Dn2CppArrayN.
 
-    private enum ArrRep { I4, Ref, N }
-
-    // Representation must match the opcodes Roslyn emits per element type:
-    // int/uint/enum use ldelem.i4 (Dn2CppArrayI4); object/string/class use
-    // ldelem.ref (Dn2CppArrayRef); everything else (bool/char/byte/short/long/
-    // float/double/struct) uses element-sized Dn2CppArrayN.
-    private static ArrRep RepOf(TypeDesc element)
-    {
-        if (CppTypes.KindOf(element) == StackKind.Ref)
-            return ArrRep.Ref;
-        if (element.Kind == TypeKind.Primitive
-            && element.Primitive is PrimitiveTypeCode.Int32 or PrimitiveTypeCode.UInt32)
-            return ArrRep.I4;
-        // An enum uses the i4 rep only for a 4-byte underlying (int/uint); a sub-word
-        // or 64-bit underlying packs into Dn2CppArrayN at its real width, matching the
-        // underlying-width ldelem/stelem opcodes Roslyn emits for it.
-        if (element.Kind == TypeKind.Class && element.Class!.IsEnum)
-            return CppTypes.EnumArrayIsI4(element.Class!.EnumUnderlying) ? ArrRep.I4 : ArrRep.N;
-        return ArrRep.N;
-    }
+    private static ArrRep RepOf(TypeDesc element) => CppTypes.ArrayRepOf(element);
 
     private void EmitNewarr(TypeDesc element)
     {
@@ -678,7 +657,7 @@ internal sealed partial class MethodCompiler
         // the range — so a bad call meets the fault .NET raises for it.
         // The index/length expressions are spilled because each is now read
         // twice (check, then move) and one of them may carry a side effect.
-        string cpp = ArrayCppPtrOf(rep.Value);
+        string cpp = CppTypes.ArrayCppType(rep.Value);
         string si = NewTemp("int32_t"), di = NewTemp("int32_t"), n = NewTemp("int32_t");
         Emit($"{si} = (int32_t)({srcIdx});");
         Emit($"{di} = (int32_t)({dstIdx});");
@@ -723,7 +702,7 @@ internal sealed partial class MethodCompiler
             Emit($"dn2cpp_array_clear_dyn({Cast(arr, "Dn2CppObject*")}, (int32_t)({idx}), (int32_t)({len}));");
             return;
         }
-        string cpp = ArrayCppPtrOf(rep.Value);
+        string cpp = CppTypes.ArrayCppType(rep.Value);
         string i = NewTemp("int32_t"), n = NewTemp("int32_t");
         Emit($"{i} = (int32_t)({idx});");
         Emit($"{n} = (int32_t)({len});");
@@ -735,27 +714,8 @@ internal sealed partial class MethodCompiler
             : $"std::memset(&{ca}->data[{i}], 0, (size_t){n} * sizeof({(rep == ArrRep.I4 ? "int32_t" : "Dn2CppObject*")}));");
     }
 
-    /// <summary>The C++ pointer type an already-classified rep is addressed
-    /// through — <see cref="ArrayCppPtr"/> keyed on the rep rather than on an
-    /// element TypeDesc, which the copy/clear lowerings do not have.</summary>
-    private static string ArrayCppPtrOf(ArrRep rep) => rep switch
-    {
-        ArrRep.I4 => "Dn2CppArrayI4*",
-        ArrRep.Ref => "Dn2CppArrayRef*",
-        _ => "Dn2CppArrayN*",
-    };
-
-    /// <summary>The C++ pointer type an SZArray of <paramref name="elem"/> is
-    /// addressed through — the header the element rep lives behind.</summary>
-    private static string ArrayCppPtr(TypeDesc elem) => RepOf(elem) switch
-    {
-        ArrRep.I4 => "Dn2CppArrayI4*",
-        ArrRep.Ref => "Dn2CppArrayRef*",
-        _ => "Dn2CppArrayN*",
-    };
-
     /// <summary>Loads element <paramref name="idx"/> of the SZArray in the temp
-    /// <paramref name="arr"/> (typed <see cref="ArrayCppPtr"/>) as a value of
+    /// <paramref name="arr"/> (typed <see cref="CppTypes.ArrayCppType(TypeDesc)"/>) as a value of
     /// <c>CppTypes.Of(elem)</c> — the inverse of the store in EmitArrayFill. The
     /// element-sized rep is read through its storage width (a char[] is a packed
     /// char16_t buffer, a byte-backed enum[] a packed uint8_t one) and widened to
@@ -798,7 +758,7 @@ internal sealed partial class MethodCompiler
         var value = Pop();
         var array = Pop();
 
-        string arrCt = ArrayCppPtr(elem), elemCt = CppTypes.Of(elem);
+        string arrCt = CppTypes.ArrayCppType(elem), elemCt = CppTypes.Of(elem);
         string arrT = NewTemp(arrCt);
         Emit($"{arrT} = {Cast(array, arrCt)};");
         var valT = new StackEntry(NewTemp(elemCt), CppTypes.KindOf(elem), elemCt);
@@ -876,7 +836,7 @@ internal sealed partial class MethodCompiler
         var start = argc >= 4 ? Pop() : null;
         var value = Pop();
         var array = Pop();
-        string arrCt = ArrayCppPtr(elem), elemCt = CppTypes.Of(elem);
+        string arrCt = CppTypes.ArrayCppType(elem), elemCt = CppTypes.Of(elem);
         string arrT = NewTemp(arrCt);
         Emit($"{arrT} = {Cast(array, arrCt)};");
         string vt = NewTemp(elemCt);
@@ -1164,7 +1124,7 @@ internal sealed partial class MethodCompiler
 
         // Every operand is spilled: a stack entry is an arbitrary expression (an
         // xs.ToArray() receiver), and the range is read more than once below.
-        string arrCt = ArrayCppPtr(t);
+        string arrCt = CppTypes.ArrayCppType(t);
         string arrT = NewTemp(arrCt);
         Emit($"{arrT} = {Cast(arrE, arrCt)};");
         // .NET's argument checks, in its order: the array, then index, length and the
@@ -1209,7 +1169,7 @@ internal sealed partial class MethodCompiler
         if (pair)
         {
             var tv = methodArgs[1];
-            string itemsCt = ArrayCppPtr(tv);
+            string itemsCt = CppTypes.ArrayCppType(tv);
             string itemsT = NewTemp(itemsCt);
             Emit($"{itemsT} = {Cast(itemsE!, itemsCt)};");
             Emit($"if ({outOfRange} || ({itemsT} != nullptr && {startT} > ((Dn2CppArray*){itemsT})->length - {countT})) "
@@ -1387,7 +1347,7 @@ internal sealed partial class MethodCompiler
         // Every operand is spilled in IL push order before .NET's argument checks run,
         // in its order: the array, then index, length and the range the search loop
         // trusts.
-        string arrCt = ArrayCppPtr(t), elemCt = CppTypes.Of(t);
+        string arrCt = CppTypes.ArrayCppType(t), elemCt = CppTypes.Of(t);
         string arrT = NewTemp(arrCt);
         Emit($"{arrT} = {Cast(arrE, arrCt)};");
         string lo = NewTemp("int32_t"), hi = NewTemp("int32_t");
@@ -1807,60 +1767,64 @@ internal sealed partial class MethodCompiler
     /// The knob opts out of BOTH checks rather than only the range one:
     /// its contract is that the caller has proved the access, and a guard on the
     /// pointer that the proof already covers is the cost [HotPath] exists to shed.
-    /// Every ldelem/stelem/ldelema emission site routes through these five so the
-    /// knob cannot cover one rep and miss another. Duplicating
+    /// SZ Get and Set remain checked even in an unchecked body. Duplicating
     /// <c>arr.Expr</c>/<c>idx.Expr</c> is sound by the standing invariant these
     /// sites already rely on (bounds check + use): a popped entry's expression is
     /// stable and side-effect-free.</summary>
-    private string LdelemI4(StackEntry arr, StackEntry idx) => _method.SkipBoundsChecks
+    private bool SkipElementChecks(bool memberRef) => !memberRef && _method.SkipBoundsChecks;
+
+    private string LdelemI4(StackEntry arr, StackEntry idx, bool memberRef = false) => SkipElementChecks(memberRef)
         ? $"(({Cast(arr, "Dn2CppArrayI4*")})->data[{idx.Expr}])"
         : $"dn2cpp_ldelem_i4(({Cast(arr, "Dn2CppArrayI4*")}), {idx.Expr})";
 
-    private string LdelemRef(StackEntry arr, StackEntry idx) => _method.SkipBoundsChecks
+    private string LdelemRef(StackEntry arr, StackEntry idx, bool memberRef = false) => SkipElementChecks(memberRef)
         ? $"(({Cast(arr, "Dn2CppArrayRef*")})->data[{idx.Expr}])"
         : $"dn2cpp_ldelem_ref(({Cast(arr, "Dn2CppArrayRef*")}), {idx.Expr})";
 
-    private string StelemI4(StackEntry arr, StackEntry idx, string valExpr) => _method.SkipBoundsChecks
+    private string StelemI4(StackEntry arr, StackEntry idx, string valExpr, bool memberRef = false) => SkipElementChecks(memberRef)
         ? $"({Cast(arr, "Dn2CppArrayI4*")})->data[{idx.Expr}] = {valExpr};"
         : $"dn2cpp_stelem_i4(({Cast(arr, "Dn2CppArrayI4*")}), {idx.Expr}, {valExpr});";
 
-    private string StelemRef(StackEntry arr, StackEntry idx, string valExpr) => _method.SkipBoundsChecks
+    private string StelemRef(StackEntry arr, StackEntry idx, string valExpr, bool memberRef = false) => SkipElementChecks(memberRef)
         ? $"dn2cpp_stelem_ref_unchecked(({Cast(arr, "Dn2CppArrayRef*")}), {idx.Expr}, {valExpr});"
         : $"dn2cpp_stelem_ref(({Cast(arr, "Dn2CppArrayRef*")}), {idx.Expr}, {valExpr});";
 
-    private string ElemAddr(StackEntry arr, StackEntry idx) => _method.SkipBoundsChecks
+    private string ElemAddr(StackEntry arr, StackEntry idx, bool memberRef = false) => SkipElementChecks(memberRef)
         ? $"(({Cast(arr, "Dn2CppArrayN*")})->data + (size_t)({idx.Expr}) * ({Cast(arr, "Dn2CppArrayN*")})->elemSize)"
         : $"dn2cpp_elem_addr(({Cast(arr, "Dn2CppArrayN*")}), {idx.Expr})";
 
-    private void EmitLdelem(TypeDesc element)
+    // Get/Set resolve Of even for erased reference slots. For N they also
+    // use that spelling for the slot, including promoted narrow integers.
+    private static (string Stack, string Storage) ArrayValueTypes(TypeDesc element, string? memberType) =>
+        memberType is null ? (CppTypes.Of(element), CppTypes.StorageOf(element)) : (memberType, memberType);
+
+    private void EmitLdelem(TypeDesc element, bool memberRef = false)
     {
         var idx = Pop();
         var arr = Pop();
+        string? memberType = memberRef ? CppTypes.Of(element) : null;
         switch (RepOf(element))
         {
             case ArrRep.I4:
-                Push(StackKind.I4, "int32_t", LdelemI4(arr, idx));
+                Push(StackKind.I4, "int32_t", LdelemI4(arr, idx, memberRef));
                 break;
             case ArrRep.Ref:
             {
+                string load = LdelemRef(arr, idx, memberRef);
+                if (memberRef)
+                {
+                    Push(StackKind.Ref, "Dn2CppObject*", load);
+                    break;
+                }
+                // Typed ldelem restores a headerless payload from the managed wrapper.
                 string ct = CppTypes.Of(element);
-                // A headerless element (CultureInfo[], NumberFormatInfo[], …): the ref-array
-                // slot holds the interned wrapper the stelem's object conversion
-                // minted, so the typed read unwraps (tolerantly — a raw pointer
-                // stored through an erased context passes through unchanged).
-                Push(StackKind.Ref, ct, IsNfiCppType(ct)
-                    ? NfiUnwrapExpr(LdelemRef(arr, idx), ct)
-                    : $"({ct}){LdelemRef(arr, idx)}");
+                Push(StackKind.Ref, ct, IsNfiCppType(ct) ? NfiUnwrapExpr(load, ct) : $"({ct}){load}");
                 break;
             }
             default:
             {
-                string ct = CppTypes.Of(element);
-                string st = CppTypes.StorageOf(element);
-                // Packed sub-word storage: read the narrow slot then widen (sign/zero
-                // per the signedness of `st`) to the int32 stack type. When st == ct
-                // (every non-sub-word type) this is the original expression.
-                string addr = ElemAddr(arr, idx);
+                var (ct, st) = ArrayValueTypes(element, memberType);
+                string addr = ElemAddr(arr, idx, memberRef);
                 Push(CppTypes.KindOf(element), ct,
                     st == ct ? $"*({ct}*){addr}" : $"({ct})(*({st}*){addr})");
                 break;
@@ -1868,24 +1832,24 @@ internal sealed partial class MethodCompiler
         }
     }
 
-    private void EmitStelem(TypeDesc element)
+    private void EmitStelem(TypeDesc element, bool memberRef = false)
     {
         var val = Pop();
         var idx = Pop();
         var arr = Pop();
+        string? memberType = memberRef ? CppTypes.Of(element) : null;
         switch (RepOf(element))
         {
             case ArrRep.I4:
-                Emit(StelemI4(arr, idx, Cast(val, "int32_t")));
+                Emit(StelemI4(arr, idx, Cast(val, "int32_t"), memberRef));
                 break;
             case ArrRep.Ref:
-                Emit(StelemRef(arr, idx, Cast(val, "Dn2CppObject*")));
+                Emit(StelemRef(arr, idx, Cast(val, "Dn2CppObject*"), memberRef));
                 break;
             default:
             {
-                string ct = CppTypes.Of(element);
-                string st = CppTypes.StorageOf(element);
-                string addr = ElemAddr(arr, idx);
+                var (ct, st) = ArrayValueTypes(element, memberType);
+                string addr = ElemAddr(arr, idx, memberRef);
                 EmitArrayValueStore(element, ct, st, addr, val);
                 break;
             }

@@ -1549,12 +1549,7 @@ internal sealed partial class MethodCompiler
             var t = methodArgs[0];
             var newSize = Pop();
             var arrRef = Pop(); // ref T[] — a pointer to the array slot
-            string arrCpp = RepOf(t) switch
-            {
-                ArrRep.I4 => "Dn2CppArrayI4*",
-                ArrRep.Ref => "Dn2CppArrayRef*",
-                _ => "Dn2CppArrayN*",
-            };
+            string arrCpp = CppTypes.ArrayCppType(t);
             string slot = $"(*({arrCpp}*)({arrRef.Expr}))";
             string nsz = NewTemp("int32_t");
             // Resize screens newSize itself: the newarr below answers a negative
@@ -2125,25 +2120,26 @@ internal sealed partial class MethodCompiler
                 Push(StackKind.Struct, "Dn2CppParallelLoopResult", "Dn2CppParallelLoopResult{}");
                 return;
             }
-            (string fn, string arrType) = RepOf(elem) switch
+            var rep = RepOf(elem);
+            string fn = rep switch
             {
-                ArrRep.Ref => ("dn2cpp_parallel_foreach_ref", "Dn2CppArrayRef*"),
-                ArrRep.I4 => ("dn2cpp_parallel_foreach_i4", "Dn2CppArrayI4*"),
+                ArrRep.Ref => "dn2cpp_parallel_foreach_ref",
+                ArrRep.I4 => "dn2cpp_parallel_foreach_i4",
                 _ => elem switch // ArrRep.N — only the long / double / float primitive widths
                 {
                     { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Int64 or PrimitiveTypeCode.UInt64 }
-                        => ("dn2cpp_parallel_foreach_i8", "Dn2CppArrayN*"),
+                        => "dn2cpp_parallel_foreach_i8",
                     { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Double }
-                        => ("dn2cpp_parallel_foreach_r8", "Dn2CppArrayN*"),
+                        => "dn2cpp_parallel_foreach_r8",
                     { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Single }
-                        => ("dn2cpp_parallel_foreach_r4", "Dn2CppArrayN*"),
+                        => "dn2cpp_parallel_foreach_r4",
                     _ => throw new NotSupportedException(
                         $"{Method.DeclaringClass.FullName}.{Method.Name}: Parallel.ForEach over T={elem} " +
                         "element arrays is a follow-up (reference / int|uint|enum / long|ulong / float / " +
                         "double element arrays are supported; sub-word, value-struct and IntPtr are not)"),
                 },
             };
-            string srcCast = $"({arrType})({srcExpr}){countArg}";
+            string srcCast = $"({CppTypes.ArrayCppType(rep)})({srcExpr}){countArg}";
             if (withState)
             {
                 string res = NewTemp("Dn2CppParallelLoopResult");
@@ -2507,8 +2503,9 @@ internal sealed partial class MethodCompiler
     private void EmitArrayAppendJoin(TypeDesc elem, StackEntry values, StackEntry separator, StackEntry receiver)
     {
         string sb = AppendJoinReceiver(receiver);
-        string array = NewTemp(ArrayCppPtr(elem));
-        Emit($"{array} = {Cast(values, ArrayCppPtr(elem))};");
+        string arrayType = CppTypes.ArrayCppType(elem);
+        string array = NewTemp(arrayType);
+        Emit($"{array} = {Cast(values, arrayType)};");
         Emit($"if ({array} == nullptr) dn2cpp_throw_argument_null_param(\"values\");");
         if (!values.KnownNull)
         {

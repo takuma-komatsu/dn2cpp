@@ -470,51 +470,10 @@ internal sealed partial class MethodCompiler
         int rank = arrayType.Rank;
         if (arrayType.Kind == TypeKind.SZArray)
         {
-            rank = 1;
-        }
-
-        if (arrayType.Kind == TypeKind.SZArray)
-        {
             if (name == "Get")
-            {
-                var idx = Pop();
-                var arr = Pop();
-                string et = CppTypes.Of(arrayType.Element!);
-                switch (RepOf(arrayType.Element!))
-                {
-                    case ArrRep.I4:
-                        Push(StackKind.I4, "int32_t", $"dn2cpp_ldelem_i4(({Cast(arr, "Dn2CppArrayI4*")}), {idx.Expr})");
-                        break;
-                    case ArrRep.Ref:
-                        Push(StackKind.Ref, "Dn2CppObject*", $"dn2cpp_ldelem_ref(({Cast(arr, "Dn2CppArrayRef*")}), {idx.Expr})");
-                        break;
-                    default:
-                        Push(CppTypes.KindOf(arrayType.Element!), et, $"*({et}*)dn2cpp_elem_addr(({Cast(arr, "Dn2CppArrayN*")}), {idx.Expr})");
-                        break;
-                }
-            }
+                EmitLdelem(arrayType.Element!, memberRef: true);
             else if (name == "Set")
-            {
-                var value = Pop();
-                var idx = Pop();
-                var arr = Pop();
-                string et = CppTypes.Of(arrayType.Element!);
-                switch (RepOf(arrayType.Element!))
-                {
-                    case ArrRep.I4:
-                        Emit($"dn2cpp_stelem_i4(({Cast(arr, "Dn2CppArrayI4*")}), {idx.Expr}, {Cast(value, "int32_t")});");
-                        break;
-                    case ArrRep.Ref:
-                        Emit($"dn2cpp_stelem_ref(({Cast(arr, "Dn2CppArrayRef*")}), {idx.Expr}, {Cast(value, "Dn2CppObject*")});");
-                        break;
-                    default:
-                    {
-                        string addr = $"dn2cpp_elem_addr(({Cast(arr, "Dn2CppArrayN*")}), {idx.Expr})";
-                        EmitArrayValueStore(arrayType.Element!, et, et, addr, value);
-                        break;
-                    }
-                }
-            }
+                EmitStelem(arrayType.Element!, memberRef: true);
             else if (name == "Address")
             {
                 int token = System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(mr.Parent);
