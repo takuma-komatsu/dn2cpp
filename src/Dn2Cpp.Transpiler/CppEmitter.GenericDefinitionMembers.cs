@@ -116,16 +116,13 @@ internal sealed partial class CppEmitter
             var constructors = new List<MetadataRow>();
             var addresses = new Dictionary<MethodDefinitionHandle, string>();
             var provider = new ConstraintProvider(_c);
-            var lastBareCtor = TypeNameSnapshot.LastBareDefaultCtorHandle(reader, owner.Handle);
+            var lastBareCtor = RawConstructor.LastBareDefault(reader, owner.Handle).Handle;
             foreach (var handle in definition.GetMethods())
             {
-                var method = reader.GetMethodDefinition(handle);
+                var ctor = new RawConstructor(reader, handle);
+                var method = ctor.Method;
                 string name = reader.GetString(method.Name);
-                bool rtSpecial = (method.Attributes & System.Reflection.MethodAttributes.RTSpecialName) != 0;
-                bool isStatic = (method.Attributes & System.Reflection.MethodAttributes.Static) != 0;
-                bool instanceCtor = rtSpecial && !isStatic && name == ".ctor";
-                bool initializer = rtSpecial && isStatic && name == ".cctor";
-                bool constructor = instanceCtor || initializer;
+                bool constructor = ctor.IsInstance || ctor.IsInitializer;
                 if (!available && !constructor)
                     continue;
                 var signature = method.DecodeSignature(provider, null);
@@ -168,7 +165,7 @@ internal sealed partial class CppEmitter
                     addresses[handle] = rows.Count.ToString();
                 int attrs = MetadataMemberAttrs((int)method.Attributes) | (genericArity == 0 ? 0 : 0x40)
                     | ((method.Attributes & System.Reflection.MethodAttributes.SpecialName) != 0 ? 0x20 : 0);
-                if (instanceCtor && !method.Signature.IsNil && signature.ParameterTypes.Length == 0
+                if (ctor.IsInstance && !method.Signature.IsNil && signature.ParameterTypes.Length == 0
                     && handle != lastBareCtor)
                     attrs |= 0x8;
                 rows.Add(MethodRow(

@@ -143,6 +143,23 @@ internal static class ReflectionApis
     internal const int Declared = Everything | DeclaredOnly;
     internal const int TypeInitializerLookup = Public | NonPublic | Static;
 
+    // Only a successful query can use null for all kinds (subject to GetMember's
+    // MemberTypes mask). Interfaces and default members have their own selectors.
+    internal static bool TryGetMemberKind(ReflectionOp op, out LookupMemberKind? kind)
+    {
+        kind = op switch
+        {
+            ReflectionOp.GetMethod or ReflectionOp.GetMethods => LookupMemberKind.Method,
+            ReflectionOp.GetConstructor or ReflectionOp.GetConstructors or ReflectionOp.TypeInitializer => LookupMemberKind.Constructor,
+            ReflectionOp.GetProperty or ReflectionOp.GetProperties => LookupMemberKind.Property,
+            ReflectionOp.GetField or ReflectionOp.GetFields => LookupMemberKind.Field,
+            ReflectionOp.GetEvent or ReflectionOp.GetEvents => LookupMemberKind.Event,
+            ReflectionOp.GetNestedType or ReflectionOp.GetNestedTypes => LookupMemberKind.NestedType,
+            _ => null,
+        };
+        return kind is not null || op is ReflectionOp.GetMember or ReflectionOp.GetMembers;
+    }
+
     private const string TString = "System.String", TInt32 = "System.Int32", TBool = "System.Boolean";
     private const string TObject = "System.Object", TObjects = "System.Object[]";
     private const string TType = "System.Type", TTypes = "System.Type[]";

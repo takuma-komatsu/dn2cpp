@@ -172,7 +172,7 @@ internal sealed partial class AssemblyDiet
             {
                 if (!keptByType.TryGetValue(SRME.GetToken(tdHandle), out var keptMethods))
                     continue;
-                var lastBare = TypeNameSnapshot.LastBareDefaultCtorHandle(reader, tdHandle);
+                var lastBare = RawConstructor.LastBareDefault(reader, tdHandle).Handle;
                 if (lastBare.IsNil || keptMethods.Contains(SRME.GetToken(lastBare)))
                     continue;
                 stripped.Add((assemblyName, TypeNameSnapshot.RawTypeDefKey(reader, tdHandle)));
