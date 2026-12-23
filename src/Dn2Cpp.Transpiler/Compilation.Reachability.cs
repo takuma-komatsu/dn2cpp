@@ -2894,7 +2894,6 @@ internal sealed partial class Compilation
     private (ClassInfo Interface, MethodDefinitionHandle Body)?
         FindDerivedInterfaceGenericMethodTemplate(ClassInfo receiver, MethodInfo slot, out bool ambiguous)
     {
-        ambiguous = false;
         var candidates = new List<(ClassInfo Interface, MethodDefinitionHandle Body)>();
         foreach (var itf in GetInterfaceClosure(receiver).Ordered)
         {
@@ -2903,27 +2902,7 @@ internal sealed partial class Compilation
             if (FindInterfaceGenericMethodImpl(itf, slot) is { } body)
                 candidates.Add((itf, body));
         }
-        (ClassInfo Interface, MethodDefinitionHandle Body)? selected = null;
-        foreach (var candidate in candidates)
-        {
-            bool shadowed = false;
-            foreach (var other in candidates)
-                if (other.Interface != candidate.Interface
-                    && ImplementsInterface(other.Interface, candidate.Interface))
-                {
-                    shadowed = true;
-                    break;
-                }
-            if (shadowed)
-                continue;
-            if (selected is not null)
-            {
-                ambiguous = true;
-                return null;
-            }
-            selected = candidate;
-        }
-        return selected;
+        return SelectMostSpecificInterfaceOverride(candidates, out ambiguous);
     }
 
     // A covariant-return override has newslot metadata and a MethodImpl row
@@ -4924,7 +4903,6 @@ internal sealed partial class Compilation
     /// which answer null and set <paramref name="ambiguous"/>.</summary>
     private MethodInfo? DerivedInterfaceImplOrNull(ClassInfo c, MethodInfo itfMethod, out bool ambiguous)
     {
-        ambiguous = false;
         var candidates = new List<(ClassInfo Interface, MethodInfo Body)>();
         foreach (var itf in GetInterfaceClosure(c).Ordered)
         {
@@ -4935,7 +4913,16 @@ internal sealed partial class Compilation
             if (ExplicitInterfaceImplOrNull(itf, itfMethod) is { } body)
                 candidates.Add((itf, body));
         }
-        (ClassInfo Interface, MethodInfo Body)? selected = null;
+        return SelectMostSpecificInterfaceOverride(candidates, out ambiguous)?.Body;
+    }
+
+    // An abstract redeclaration still hides base overrides. Only the caller
+    // decides whether the selected declaration supplies a callable body.
+    private (ClassInfo Interface, TBody Body)? SelectMostSpecificInterfaceOverride<TBody>(
+        List<(ClassInfo Interface, TBody Body)> candidates, out bool ambiguous)
+    {
+        ambiguous = false;
+        (ClassInfo Interface, TBody Body)? selected = null;
         foreach (var candidate in candidates)
         {
             bool shadowed = false;
@@ -4955,7 +4942,7 @@ internal sealed partial class Compilation
             }
             selected = candidate;
         }
-        return selected?.Body;
+        return selected;
     }
 
     private static MethodInfo? ExplicitInterfaceImplOrNull(ClassInfo owner, MethodInfo declaration)
@@ -6280,15 +6267,23 @@ internal sealed partial class Compilation
             impls.AddRange(spec.BaseClass.Vtable);
         }
 
+        AssignClassVirtualSlots(spec, owners, impls);
+        spec.SlotOwners = owners;
+        spec.Vtable = impls;
+    }
+
+    private static void AssignClassVirtualSlots(ClassInfo cls, List<MethodInfo> owners, List<MethodInfo?> impls)
+    {
+        // Substitution can make a new slot look like an inherited override target.
         int inherited = owners.Count;
-        var classOverrides = ClassOverrideDecls(spec);
-        foreach (var m in spec.Methods)
+        var classOverrides = ClassOverrideDecls(cls);
+        foreach (var m in cls.Methods)
         {
             if (!m.IsVirtual)
                 continue;
-            int slot = ExplicitBaseSlot(spec, m, classOverrides, owners.Count);
+            int slot = ExplicitBaseSlot(cls, m, classOverrides, owners.Count);
             if (slot < 0 && !m.IsNewSlot)
-                slot = ImplicitBaseSlot(spec, m, owners, inherited);
+                slot = ImplicitBaseSlot(cls, m, owners, inherited);
             if (slot < 0)
             {
                 slot = owners.Count;
@@ -6299,8 +6294,6 @@ internal sealed partial class Compilation
             impls[slot] = m.IsAbstract ? null : m;
             m.VtableSlot = slot;
         }
-        spec.SlotOwners = owners;
-        spec.Vtable = impls;
     }
 
     /// <summary>The explicit <c>.override</c> rows of <paramref name="cls"/> whose
