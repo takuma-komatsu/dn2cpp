@@ -71,10 +71,10 @@ internal static class EmitCensus
         int bodyChunks, int metadataChunks, int dataChunks)
     {
         Head("emission complete (what the driver still has to write)");
-        Row("generated.h", 1, headerChars, "StringBuilder; ToString()d at write-files");
-        Row("generated.cpp", 1, dataChars, "StringBuilder; ToString()d at write-files");
+        Row(GeneratedFiles.Header, 1, headerChars, "StringBuilder; ToString()d at write-files");
+        Row(GeneratedFiles.Primary, 1, dataChars, "StringBuilder; ToString()d at write-files");
         Row("literal pool", literals, literalChars, "ldstr interning");
-        Row("enum ToString bodies", 1, enumToStringChars, "appended to generated.cpp");
+        Row("enum ToString bodies", 1, enumToStringChars, "appended to " + GeneratedFiles.Primary);
         Row("definedBodySymbols", definedBodySyms, definedBodySymChars,
             "cut-implies-route backstop, defined half");
         Row("definedTypeInfoSyms", definedTypeInfoSyms, definedTypeInfoSymChars,
