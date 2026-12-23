@@ -818,7 +818,7 @@ internal sealed partial class MethodCompiler
         // The raw ctor token, for rgctx slot keying (verified before use).
         _callSiteToken = insn.Token;
         var handle = SRME.EntityHandle(insn.Token);
-        TaintCanonicalVectorOperation(handle);
+        TaintCanonicalVectorOperation(handle, includeFixed: false);
         var promiseCtor = handle.Kind == HandleKind.MemberReference
             ? _c.TryResolveTaskLifecycleReference(_module, (MemberReferenceHandle)handle, _method.Context)
             : handle.Kind == HandleKind.MethodDefinition

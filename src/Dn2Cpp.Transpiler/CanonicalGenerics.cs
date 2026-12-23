@@ -98,9 +98,8 @@ internal sealed class RgctxRegistry
     public List<RgctxSlot> Slots { get; } = new();
     private readonly Dictionary<RgctxSlot, int> _index = new();
 
-    public int GetOrAdd(RgctxSlotKind kind, int token)
+    public int GetOrAdd(RgctxSlot slot)
     {
-        var slot = new RgctxSlot(kind, token);
         if (_index.TryGetValue(slot, out int i))
             return i;
         i = Slots.Count;

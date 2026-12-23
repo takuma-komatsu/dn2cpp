@@ -941,7 +941,7 @@ internal sealed partial class Compilation
     internal readonly Dictionary<MethodInfo, List<(MethodInfo Callee, bool RgctxPassable, int ForwardToken)>> SharedCallEdges = new();
     /// <summary>Canonical methods whose trial compile allocated at least one
     /// rgctx slot of their own (the roots of the context-use closure).</summary>
-    internal readonly HashSet<MethodInfo> SharedRgctxRoots = new();
+    private readonly HashSet<MethodInfo> _sharedRgctxRoots = new();
     /// <summary>Per canonical method, the canonical interfaces its trial body
     /// dispatches through (interface callvirt / constrained dispatch / the
     /// Dictionary comparer probe against a canonical handle). Resolved on real
@@ -963,14 +963,7 @@ internal sealed partial class Compilation
         if (Phase == EmitPhase.Emission)
             CanonicalInterfaceProbes.Add(itf);
     }
-    /// <summary>Per canonical method, the (owner class, slot) keys its trial
-    /// compile allocated — so a slot whose planning-pass fill failed to resolve
-    /// for some real instantiation taints exactly the bodies that use it.</summary>
-    internal readonly Dictionary<MethodInfo, List<(ClassInfo Owner, RgctxSlot Slot)>> SharedSlotKeys = new();
-    /// <summary>Method-dimension mirror of <see cref="SharedSlotKeys"/>: per
-    /// canonical generic-method instantiation body, the (owner method, slot)
-    /// keys its trial compile allocated in its own registry.</summary>
-    internal readonly Dictionary<MethodInfo, List<(MethodInfo Owner, RgctxSlot Slot)>> SharedMethodSlotKeys = new();
+
     /// <summary>Shared-generics stats for the CLI metrics line, filled by
     /// <see cref="FinalizeSharedGenerics"/>.</summary>
     internal (int Instantiations, int Groups, int SharedBodies, int EligibleBodies) SharedStats;
@@ -997,28 +990,8 @@ internal sealed partial class Compilation
     {
         // 0. A slot whose planning-pass fill failed to resolve for some real
         // instantiation is unusable group-wide: taint every body that uses it.
-        foreach (var kv in SharedSlotKeys)
-        {
-            if (taint.ContainsKey(kv.Key))
-                continue;
-            foreach (var key in kv.Value)
-                if (Rgctx.Classes.SlotKnownBad(key))
-                {
-                    taint[kv.Key] = "rgctx-fill";
-                    break;
-                }
-        }
-        foreach (var kv in SharedMethodSlotKeys)
-        {
-            if (taint.ContainsKey(kv.Key))
-                continue;
-            foreach (var key in kv.Value)
-                if (Rgctx.Methods.SlotKnownBad(key))
-                {
-                    taint[kv.Key] = "rgctx-fill";
-                    break;
-                }
-        }
+        Rgctx.Classes.TaintBadSlotUsers(taint);
+        Rgctx.Methods.TaintBadSlotUsers(taint);
 
         // 1. Joint fixpoint over the direct-call edges: cascade unshareability
         // (a caller of an unshareable/never-compiled callee is unshareable) and
@@ -1026,7 +999,7 @@ internal sealed partial class Compilation
         // callee must supply the table — through its own context or a forwarding
         // slot when the edge is passable, else it taints; a forwarding slot whose
         // fill failed taints like any other bad slot). All monotone, so one loop.
-        var uses = new HashSet<MethodInfo>(SharedRgctxRoots);
+        var uses = new HashSet<MethodInfo>(_sharedRgctxRoots);
         bool changed = true;
         while (changed)
         {
@@ -1081,16 +1054,15 @@ internal sealed partial class Compilation
 
     /// <summary>Whether the forwarding slot <paramref name="caller"/> would pass
     /// <paramref name="callee"/>'s table through failed its planning fill. Keyed
-    /// as MethodCompiler.RgctxSlotAccess keys it (see
-    /// <see cref="KeysMethodRgctxSlots"/>).</summary>
+    /// as in <see cref="TryUseRgctxSlot"/>.</summary>
     private bool ForwardSlotKnownBad(MethodInfo caller, MethodInfo callee, int token)
     {
         if (token == 0)
             return false;
-        var kind = ForwardSlotKind(callee);
+        var slot = new RgctxSlot(ForwardSlotKind(callee), token);
         return KeysMethodRgctxSlots(caller)
-            ? Rgctx.Methods.SlotKnownBad(caller, kind, token)
-            : Rgctx.Classes.SlotKnownBad(caller.DeclaringClass, kind, token);
+            ? Rgctx.Methods.SlotKnownBad(caller, slot)
+            : Rgctx.Classes.SlotKnownBad(caller.DeclaringClass, slot);
     }
 
     /// <summary>At a planning quiescence point, allocates the forwarding slot of
@@ -1117,17 +1089,10 @@ internal sealed partial class Compilation
             {
                 if (token == 0 || !uses.Contains(callee) || !WouldNeedRgctxParam(callee))
                     continue;
-                var kind = ForwardSlotKind(callee);
-                if (KeysMethodRgctxSlots(m))
-                {
-                    int before = Rgctx.Methods.SlotsOf(m)?.Count ?? 0;
-                    grew |= Rgctx.Methods.SlotIndex(m, kind, token) == before;
-                }
-                else
-                {
-                    int before = Rgctx.Classes.SlotsOf(m.DeclaringClass)?.Count ?? 0;
-                    grew |= Rgctx.Classes.SlotIndex(m.DeclaringClass, kind, token) == before;
-                }
+                var slot = new RgctxSlot(ForwardSlotKind(callee), token);
+                grew |= KeysMethodRgctxSlots(m)
+                    ? Rgctx.Methods.RegisterForwardingSlot(m, slot)
+                    : Rgctx.Classes.RegisterForwardingSlot(m.DeclaringClass, slot);
             }
         }
         return grew;
@@ -1588,27 +1553,17 @@ internal sealed partial class Compilation
         // every grouped instantiation in the program.
         || (user.MembersReady && user.Methods.Any(Reachable.Contains));
 
-    /// <summary>Allocates (or reuses) the rgctx slot of <paramref name="owner"/>
-    /// for the given kind + raw IL token, returning its table index.</summary>
-    internal int RgctxSlotIndex(ClassInfo owner, RgctxSlotKind kind, int token) =>
-        Rgctx.Classes.SlotIndex(owner, kind, token);
-
-    /// <summary>Whether the slot is known unresolvable (its planning-pass fill
-    /// failed for some group member) — the allocating body must taint.</summary>
-    internal bool RgctxSlotKnownBad(ClassInfo owner, RgctxSlotKind kind, int token) =>
-        Rgctx.Classes.SlotKnownBad(owner, kind, token);
-
-    /// <summary>Allocates (or reuses) the rgctx slot of the canonical
-    /// generic-method instantiation <paramref name="owner"/> for the given
-    /// kind + raw IL token, returning its table index. The method-dimension
-    /// mirror of <see cref="RgctxSlotIndex"/>.</summary>
-    internal int RgctxMethodSlotIndex(MethodInfo owner, RgctxSlotKind kind, int token) =>
-        Rgctx.Methods.SlotIndex(owner, kind, token);
-
-    /// <summary>Whether the method-registry slot is known unresolvable (its
-    /// planning-pass fill failed for some real instantiation).</summary>
-    internal bool RgctxMethodSlotKnownBad(MethodInfo owner, RgctxSlotKind kind, int token) =>
-        Rgctx.Methods.SlotKnownBad(owner, kind, token);
+    /// <summary>Only successful trial reads seed the closure, in first-use order
+    /// across both dimensions. Emission replays the retained reads.</summary>
+    internal bool TryUseRgctxSlot(MethodInfo body, RgctxSlot slot, bool planning, out int index)
+    {
+        bool used = KeysMethodRgctxSlots(body)
+            ? Rgctx.Methods.TryUseSlot(body, body, slot, planning, out index)
+            : Rgctx.Classes.TryUseSlot(body.DeclaringClass, body, slot, planning, out index);
+        if (used && planning)
+            _sharedRgctxRoots.Add(body);
+        return used;
+    }
 
     /// <summary>The shape-eligible runtime-instantiation templates, in trigger
     /// (first-typeof) order: (definition backtick name, $CnAny instantiation).
@@ -2150,7 +2105,7 @@ internal sealed partial class Compilation
     /// <summary>Whether <paramref name="m"/>'s rgctx slots live in its own
     /// method registry rather than its declaring class's. Every slot keying
     /// site asks this, so a slot is filled and read in one registry.</summary>
-    internal bool KeysMethodRgctxSlots(MethodInfo m) =>
+    private bool KeysMethodRgctxSlots(MethodInfo m) =>
         m.NameSuffix != "" && !IsTemplateLevelMethodInstance(m);
 
     /// <summary>Whether <paramref name="m"/> is an instance generic-method
@@ -2225,7 +2180,7 @@ internal sealed partial class Compilation
     {
         // Legal only in the Finalized window: this clears exactly the state
         // FinalizeSharedGenerics consumes (SharedCallEdges IS the canonical call graph,
-        // SharedTrialCompiled/SharedRgctxRoots/Shared*SlotKeys feed the taints). Cleared
+        // trial results and recorded slot uses feed the taints). Cleared
         // before the verdicts, no edge would cascade and no slot would taint — every
         // body would silently share.
         if (Phase is not EmitPhase.Finalized)
@@ -2233,9 +2188,9 @@ internal sealed partial class Compilation
                 $"emit protocol: ResetSharedPlanningState in phase {Phase} (legal: Finalized)");
         SharedCallEdges.Clear();
         SharedTrialCompiled.Clear();
-        SharedRgctxRoots.Clear();
-        SharedSlotKeys.Clear();
-        SharedMethodSlotKeys.Clear();
+        _sharedRgctxRoots.Clear();
+        Rgctx.Classes.ClearBodyUses();
+        Rgctx.Methods.ClearBodyUses();
     }
 
     /// <summary>Total distinct slots across the final registries (metrics).</summary>
