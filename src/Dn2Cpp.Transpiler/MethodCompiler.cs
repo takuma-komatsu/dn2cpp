@@ -86,6 +86,7 @@ internal sealed partial class MethodCompiler : IEvalStack
     // recorded, every one of them was statically elided). See step 5 in
     // Compile.
     private readonly HashSet<int> _backwardBranchTargets = new();
+    private HashSet<int>? _tryEntriesWithExternalBranches;
     /// <summary>ldftn offsets whose result feeds a delegate <c>newobj</c>, mapped to
     /// the delegate class being constructed (null when its token would not resolve).
     /// A static method's ldftn behind a delegate needs the target-slot adapter, while
@@ -858,7 +859,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 if (_liveness?.VerdictAt(insn.Offset) != false)
                 {
                     _labels.Add((int)insn.Operand);
-                    NoteBranchSource((int)insn.Operand, insn.Offset);
+                    NoteBranchSource((int)insn.Operand, insn);
                 }
             }
             if (insn.SwitchTargets is not null)
@@ -866,7 +867,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 foreach (int t in insn.SwitchTargets)
                 {
                     _labels.Add(t);
-                    NoteBranchSource(t, insn.Offset);
+                    NoteBranchSource(t, insn);
                 }
             }
         }
@@ -1028,13 +1029,19 @@ internal sealed partial class MethodCompiler : IEvalStack
             if (_liveness is not null && !_liveness.LiveAt(insn.Offset))
                 continue;
 
+            bool labelInsideTry = false;
             if (_labels.Contains(insn.Offset))
             {
                 if (!_unreachable)
                     BranchTo(insn.Offset, emitGoto: false);
                 bool hasEntry = _entryStacks.TryGetValue(insn.Offset, out var entry);
                 bool laterEdgeMayArrive = !hasEntry && _backwardBranchTargets.Contains(insn.Offset);
-                _body.AppendLine($"IL_{insn.Offset:X4}:;");
+                // Leaving and reentering the native EH region on every backedge differs
+                // from the IL and can crash MSVC's optimizer on large loops. Keep the
+                // label outside only if a jump from outside must also reach this start.
+                labelInsideTry = _async is null && _tryOpensAt.ContainsKey(insn.Offset)
+                    && _tryEntriesWithExternalBranches?.Contains(insn.Offset) != true;
+                if (!labelInsideTry) _body.AppendLine($"IL_{insn.Offset:X4}:;");
                 _stack = hasEntry ? new List<StackEntry>(entry!) : new List<StackEntry>();
                 _unreachable = !hasEntry && !laterEdgeMayArrive;
             }
@@ -1047,6 +1054,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                     _body.AppendLine("    try {");
                     _async?.Tries.Add(new RuntimeAsyncTry(tryStart, tryEnd, openAt, _body.Length));
                 }
+            if (labelInsideTry) _body.AppendLine($"IL_{insn.Offset:X4}:;");
 
             if (_unreachable)
                 continue;
@@ -2183,10 +2191,16 @@ internal sealed partial class MethodCompiler : IEvalStack
     /// <summary>Pre-scan bookkeeping for <see cref="_backwardBranchTargets"/>:
     /// record <paramref name="target"/> when the branch/switch instruction naming
     /// it sits at or after it (a backward or self edge).</summary>
-    private void NoteBranchSource(int target, int source)
+    private void NoteBranchSource(int target, Instruction branch)
     {
-        if (target <= source)
+        if (target <= branch.Offset)
             _backwardBranchTargets.Add(target);
+        // A leave can be dispatched by endfinally, not the leave instruction itself.
+        // For coincident starts, the jump must already be inside the innermost try.
+        if (_tryOpensAt.TryGetValue(target, out var starts) &&
+            (branch.OpCode is ILOpCode.Leave or ILOpCode.Leave_s
+                || branch.Offset < target || branch.Offset >= starts[^1].TryEnd))
+            (_tryEntriesWithExternalBranches ??= new()).Add(target);
     }
 
     // ---- stack helpers ----
