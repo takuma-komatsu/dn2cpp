@@ -499,17 +499,18 @@ internal sealed partial class MethodCompiler
             string eti = TypeInfoExpr(t)
                 ?? throw new NotSupportedException(
                     $"{Method.DeclaringClass.FullName}.{Method.Name}: joining {t} has no emitted type-info");
-            string arrCt = ArrayCppPtr(t);
+            string arrCt = CppTypes.ArrayCppType(t);
             string arrT = NewTemp(arrCt);
             Emit($"{arrT} = ({arrCt})({arrExpr});");
             var (data, stride) = ArrayDataStride(t, arrT);
             return $"dn2cpp_string_join_enum_n({sep}, {data}, {stride}, {count ?? arrT + "->length"}, {eti})";
         }
-        if (ArrayJoinHelper(t) is not { } h)
+        if (ArrayJoinHelper(t) is not { } helper)
             return null;
+        string arrayType = CppTypes.ArrayCppType(t);
         return count is null
-            ? $"{h.Helper}({sep}, ({h.ArrayType})({arrExpr}))"
-            : $"{h.Helper}_n({sep}, ({h.ArrayType})({arrExpr}), {count})";
+            ? $"{helper}({sep}, ({arrayType})({arrExpr}))"
+            : $"{helper}_n({sep}, ({arrayType})({arrExpr}), {count})";
     }
 
     private string? ArrayJoinCall(TypeDesc t, StackEntry array, string? separator) =>
@@ -517,21 +518,21 @@ internal sealed partial class MethodCompiler
             : ArrayJoinCall(t, array.Expr, null, separator);
 
     /// <summary>The runtime helper joining an array of the non-enum
-    /// <paramref name="t"/>, and the array representation it reads, or null.</summary>
-    private static (string Helper, string ArrayType)? ArrayJoinHelper(TypeDesc t) => t switch
+    /// <paramref name="t"/>, or null.</summary>
+    private static string? ArrayJoinHelper(TypeDesc t) => t switch
     {
         { Kind: TypeKind.Class, Class.IsEnum: true } => null,
         // Unsigned elements format unsigned: the signed helpers would print
         // uint.MaxValue as -1, and uint shares int's array representation.
-        { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.UInt32 } => ("dn2cpp_string_join_u4", "Dn2CppArrayI4*"),
-        { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.UInt64 } => ("dn2cpp_string_join_u8", "Dn2CppArrayN*"),
-        { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Int64 } => ("dn2cpp_string_join_i8", "Dn2CppArrayN*"),
-        { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Double } => ("dn2cpp_string_join_r8", "Dn2CppArrayN*"),
-        { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Char } => ("dn2cpp_string_join_ch", "Dn2CppArrayN*"),
+        { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.UInt32 } => "dn2cpp_string_join_u4",
+        { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.UInt64 } => "dn2cpp_string_join_u8",
+        { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Int64 } => "dn2cpp_string_join_i8",
+        { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Double } => "dn2cpp_string_join_r8",
+        { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Char } => "dn2cpp_string_join_ch",
         _ => RepOf(t) switch
         {
-            ArrRep.I4 => ("dn2cpp_string_join_i4", "Dn2CppArrayI4*"),
-            ArrRep.Ref => ("dn2cpp_string_join_ref", "Dn2CppArrayRef*"),
+            ArrRep.I4 => "dn2cpp_string_join_i4",
+            ArrRep.Ref => "dn2cpp_string_join_ref",
             _ => null,
         },
     };

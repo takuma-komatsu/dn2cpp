@@ -12,6 +12,8 @@ internal enum StackKind
     Ptr,    // managed pointer (ldloca/ldarga/ldflda)
 }
 
+internal enum ArrRep { I4, Ref, N }
+
 internal static class CppTypes
 {
     public static string Of(TypeDesc t) => t.Kind switch
@@ -752,21 +754,29 @@ internal static class CppTypes
         || (!isReturn && t.Kind == TypeKind.ByRef
             && (NativeAbiType(t.Element!) is not null || IsBlittableStruct(t.Element!)));
 
-    private static string ArrayCppType(TypeDesc element)
+    // Only int/uint and enums of that width use the I4 payload. Narrow integers
+    // also travel on the I4 stack, but their array slots retain the storage width.
+    public static ArrRep ArrayRepOf(TypeDesc element)
     {
-        // Must mirror MethodCompiler.RepOf.
         if (KindOf(element) == StackKind.Ref)
-            return "Dn2CppArrayRef*";
-        if (element.Kind == TypeKind.Primitive
-            && element.Primitive is PrimitiveTypeCode.Int32 or PrimitiveTypeCode.UInt32)
-            return "Dn2CppArrayI4*";
-        // An enum's array uses the i4 rep only for a 4-byte underlying (int/uint);
-        // a sub-word or 64-bit underlying packs into Dn2CppArrayN at its real width,
-        // matching the underlying-width ldelem/stelem opcodes Roslyn emits.
-        if (element.Kind == TypeKind.Class && element.Class!.IsEnum)
-            return EnumArrayIsI4(element.Class!.EnumUnderlying) ? "Dn2CppArrayI4*" : "Dn2CppArrayN*";
-        return "Dn2CppArrayN*";
+            return ArrRep.Ref;
+        var code = element.Kind switch
+        {
+            TypeKind.Primitive => element.Primitive,
+            TypeKind.Class when element.Class!.IsEnum => element.Class.EnumUnderlying,
+            _ => default,
+        };
+        return code is PrimitiveTypeCode.Int32 or PrimitiveTypeCode.UInt32 ? ArrRep.I4 : ArrRep.N;
     }
+
+    public static string ArrayCppType(TypeDesc element) => ArrayCppType(ArrayRepOf(element));
+
+    public static string ArrayCppType(ArrRep rep) => rep switch
+    {
+        ArrRep.I4 => "Dn2CppArrayI4*",
+        ArrRep.Ref => "Dn2CppArrayRef*",
+        _ => "Dn2CppArrayN*",
+    };
 
     /// <summary>An enum's underlying integer storage type for packed-array element
     /// access — its real width, not the int32 stack model. Char is not a
@@ -782,13 +792,6 @@ internal static class CppTypes
         PrimitiveTypeCode.UInt64 => "uint64_t",
         _ => "int32_t",   // Int32 (and any unexpected code) -> the int32 model
     };
-
-    /// <summary>True when an enum's array uses the dedicated 4-byte i4 representation
-    /// (Dn2CppArrayI4) — i.e. a 4-byte underlying (int/uint), whose elements Roslyn
-    /// accesses with ldelem.i4. Sub-word and 64-bit underlyings pack into
-    /// Dn2CppArrayN instead.</summary>
-    public static bool EnumArrayIsI4(PrimitiveTypeCode underlying) =>
-        underlying is PrimitiveTypeCode.Int32 or PrimitiveTypeCode.UInt32;
 
     /// <summary>The natural in-array storage type for an element. Sub-word
     /// integers (<c>byte</c>/<c>sbyte</c>/<c>short</c>/<c>ushort</c>/<c>char</c>/

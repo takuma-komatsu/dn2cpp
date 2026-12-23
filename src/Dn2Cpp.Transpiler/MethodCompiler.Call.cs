@@ -4018,14 +4018,8 @@ internal sealed partial class MethodCompiler
         };
     }
 
-    /// <summary>The one arm of the equality chain that needs the ADDRESS of its
-    /// operands (a struct's Equals takes <c>this</c> by reference, and the
-    /// Object-virtual fallback boxes the second operand from its storage): the
-    /// class of a non-intrinsic, non-enum value type. Null for every arm whose
-    /// operands are plain values. The spelling of the test mirrors the branch order
-    /// of <see cref="TryEqualityEqualsLValue"/> exactly — it is what tells a caller
-    /// holding stack values whether it must spill them to addressable temps first,
-    /// and what tells one already holding lvalues that it need not.</summary>
+    /// <summary>Struct operands need addressable storage before dispatch. This
+    /// includes Nullable whose value field can itself be a struct receiver.</summary>
     private static ClassInfo? EqualityStructArm(TypeDesc t) =>
         t is { Kind: TypeKind.Class, IsCanonPlaceholder: false, Class: { IsValueType: true, IsEnum: false, IntrinsicCppName: null } c }
         && !Compilation.ContainsCanonPlaceholder(c)
@@ -4052,141 +4046,153 @@ internal sealed partial class MethodCompiler
             || CoreIntrinsics.SpecialTypeCppName(c.FullName) == n) ? n : null;
     }
 
-    /// <summary>Whether <see cref="TryEqualityEqualsLValue"/> can compare two values
-    /// of <paramref name="t"/> — the same branch chain as a pure predicate, with none
-    /// of its side effects (a DirectCallSym records a shared-body call edge; a boxed
-    /// struct arm taints a canonical trial). A caller that must decide, before it has
-    /// popped its operands or opened its loop, whether an element type is comparable
-    /// at all asks THIS; it builds the expression later, once, at the emit position.
-    /// </summary>
-    private bool CanEqualityEquals(TypeDesc t)
+    private enum EqualityKind
     {
-        if (Comp.NullableUnderlying(t) is { } underlying)
-            return CanEqualityEquals(underlying);
-        return t.IsString
-            || (t.Kind == TypeKind.Primitive && !t.IsObject)
-            || t.IsCanonPlaceholder
-            || t is { Kind: TypeKind.Class, Class.IsEnum: true }
-            || IsReferenceKeyType(t)
-            || IntrinsicValueTypeFn(t) is not null
-            || IsCancellationTokenValue(t)
-            || CoreIntrinsics.IsVectorValueType(t)
-            || IsGCHandleValue(t)
-            || IntrinsicPointerValueType(t) is not null
-            || (EqualityStructArm(t) is { } sc
-                && (Compilation.EffectiveTypedEquals(sc) is not null
-                    || Compilation.EffectiveEquals(sc) is not null
-                    || _c.ReachedSynthesizedValueEquals(sc) is not null));
+        Unsupported, Nullable, Scalar, String, FloatingPoint, Vector, CancellationToken, GCHandle,
+        ErasedReference, Reference, IntrinsicCompare, TypedEquals, ObjectEquals, Synthesized,
     }
 
-    /// <summary>The devirtualized EqualityComparer&lt;T&gt;.Default.Equals for a
-    /// closed key type, as a pure expression over two operands that are already
-    /// C++ <em>lvalues</em> — nothing is emitted, so the result may be placed inside
-    /// a loop body whose locals it reads (the array/span scans do exactly that).
-    /// For the struct arm the operands must additionally be ADDRESSABLE (see
-    /// <see cref="EqualityStructArm"/>); every other arm is happy with any value
-    /// expression. Null when no comparison exists for the type — the loud
-    /// NotSupported belongs to the caller, which knows what it was scanning.</summary>
+    private readonly record struct EqualityStrategy(EqualityKind Kind, MethodInfo? Method = null,
+        string? Helper = null, TypeDesc? Underlying = null);
+
+    // Scans ask before popping operands. NullableLayout forces emission, and
+    // naming a call or a type can affect sharing, so defer both to the emitter.
+    private EqualityStrategy ClassifyEquality(TypeDesc t)
+    {
+        if (Comp.NullableUnderlying(t) is { } underlying)
+            return new(EqualityKind.Nullable, Underlying: underlying);
+        if (t.IsCanonPlaceholder && !t.IsObject)
+            return new(EqualityKind.Scalar);
+        if (t.IsString)
+            return new(EqualityKind.String);
+        if (t.Kind == TypeKind.Primitive && !t.IsObject)
+        {
+            // Floating Equals accepts paired NaNs, as does the boxed runtime helper.
+            return t.Primitive switch
+            {
+                PrimitiveTypeCode.Double => new(EqualityKind.FloatingPoint, Helper: "dn2cpp_double_equals"),
+                PrimitiveTypeCode.Single => new(EqualityKind.FloatingPoint, Helper: "dn2cpp_single_equals"),
+                _ => new(EqualityKind.Scalar),
+            };
+        }
+        if (t is { Kind: TypeKind.Class, Class.IsEnum: true })
+            return new(EqualityKind.Scalar);
+        if (CoreIntrinsics.IsVectorValueType(t))
+            return new(EqualityKind.Vector);
+        if (IsCancellationTokenValue(t))
+            return new(EqualityKind.CancellationToken);
+        if (IsGCHandleValue(t))
+            return new(EqualityKind.GCHandle);
+        if (IsReferenceKeyType(t))
+            return new(t.Kind is TypeKind.SZArray or TypeKind.MDArray or TypeKind.External
+                ? EqualityKind.ErasedReference : EqualityKind.Reference);
+        if (IntrinsicValueTypeFn(t) is { } helper)
+            return new(EqualityKind.IntrinsicCompare, Helper: helper);
+        if (IntrinsicPointerValueType(t) is not null)
+            return new(EqualityKind.Scalar);
+        if (EqualityStructArm(t) is { } sc)
+        {
+            if (Compilation.EffectiveTypedEquals(sc) is { } typed)
+                return new(EqualityKind.TypedEquals, typed);
+            if (Compilation.EffectiveEquals(sc) is { } obj)
+                return new(EqualityKind.ObjectEquals, obj);
+            if (_c.ReachedSynthesizedValueEquals(sc) is { } syn)
+                return new(EqualityKind.Synthesized, syn);
+        }
+        return new(EqualityKind.Unsupported);
+    }
+
+    private bool CanEqualityEquals(TypeDesc t)
+    {
+        var strategy = ClassifyEquality(t);
+        return strategy.Kind == EqualityKind.Nullable
+            ? CanEqualityEquals(strategy.Underlying!)
+            : strategy.Kind != EqualityKind.Unsupported;
+    }
+
+    /// <summary>Default equality over existing lvalues, suitable for a loop body.
+    /// Struct operands must be addressable. Null lets the caller diagnose an
+    /// unsupported comparison in the context of its operation.</summary>
     private string? TryEqualityEqualsLValue(TypeDesc keyType, StackEntry a, StackEntry b)
     {
-        // NullableEqualityComparer<U> compares presence before U's default equality.
-        // Nullable<U>.Equals(object) instead expects a null-or-U box, never its own box.
-        if (NullableLayout(keyType) is (var underlying, var hasValue, var value))
+        var strategy = ClassifyEquality(keyType);
+        switch (strategy.Kind)
         {
-            string ct = CppTypes.Of(underlying);
-            var x = new StackEntry($"({a.Expr}).{value}", CppTypes.KindOf(underlying), ct);
-            var y = new StackEntry($"({b.Expr}).{value}", CppTypes.KindOf(underlying), ct);
-            if (TryEqualityEqualsLValue(underlying, x, y) is not { } inner)
+            case EqualityKind.Unsupported:
                 return null;
-            return $"((({a.Expr}).{hasValue} ? 1 : 0) == (({b.Expr}).{hasValue} ? 1 : 0)"
-                + $" && (!({a.Expr}).{hasValue} || {inner}))";
-        }
-        if (keyType.IsCanonPlaceholder && !keyType.IsObject)
-        {
-            string ct = CppTypes.Of(keyType);
-            return $"(({Cast(a, ct)}) == ({Cast(b, ct)}) ? 1 : 0)";
-        }
-        if (keyType.IsString)
-            return $"dn2cpp_string_equals({Cast(a, "Dn2CppString*")}, {Cast(b, "Dn2CppString*")})";
-        if (keyType.Kind == TypeKind.Primitive && !keyType.IsObject)
-        {
-            string ct = CppTypes.Of(keyType);
-            // Double/Single.Equals is not `==`: NaN equals NaN. `==` says otherwise,
-            // so a Dictionary<double,V> keyed on NaN could never find its own key
-            // back, and a HashSet<float> would take NaN twice. (+0.0/-0.0 are equal
-            // under both.) Same runtime helper the boxed arm of dn2cpp_object_equals
-            // calls — see PrimitiveHashExpr for the hash half of the pair.
-            if (keyType.Primitive is PrimitiveTypeCode.Double)
-                return $"dn2cpp_double_equals({Cast(a, ct)}, {Cast(b, ct)})";
-            if (keyType.Primitive is PrimitiveTypeCode.Single)
-                return $"dn2cpp_single_equals({Cast(a, ct)}, {Cast(b, ct)})";
-            return $"(({Cast(a, ct)}) == ({Cast(b, ct)}) ? 1 : 0)";
-        }
-        // An enum compares at its own width: Of() is int64_t for a 64-bit-backed
-        // enum, and a fixed int32_t cast would compare only the low half of two
-        // values that differ in the high one.
-        if (keyType is { Kind: TypeKind.Class, Class.IsEnum: true })
-        {
-            string ect = CppTypes.Of(keyType);
-            return $"(({Cast(a, ect)}) == ({Cast(b, ect)}) ? 1 : 0)";
-        }
-        if (CoreIntrinsics.IsVectorValueType(keyType))
-            return $"dn2cpp_vec_value_equals<{CppTypes.StorageOf(keyType.Class!.Context.TypeArgs[0])}, {CoreIntrinsics.VectorValueWidth(keyType.Class)}>({Cast(a, keyType.Class.IntrinsicCppName!)}, {Cast(b, keyType.Class.IntrinsicCppName!)})";
-        if (IsCancellationTokenValue(keyType))
-            return $"((({Cast(a, "Dn2CppCancelToken")}).source == ({Cast(b, "Dn2CppCancelToken")}).source) ? 1 : 0)";
-        if (IsGCHandleValue(keyType))
-            return $"(dn2cpp_gchandle_to_intptr({Cast(a, "Dn2CppGCHandle")}) == dn2cpp_gchandle_to_intptr({Cast(b, "Dn2CppGCHandle")}) ? 1 : 0)";
-        // The closed element type decides whether GenericEqualityComparer<T> calls
-        // IEquatable<T>.Equals. A shared body reads that type from its call-site
-        // context; the receiver's runtime type may implement other instantiations.
-        // The runtime finds that interface among the element type's rows by name.
-        if (IsReferenceKeyType(keyType))
-        {
-            if (keyType.Kind is TypeKind.SZArray or TypeKind.MDArray or TypeKind.External)
-                return $"dn2cpp_object_equals_default({Cast(a, "Dn2CppObject*")}, {Cast(b, "Dn2CppObject*")})";
-            _c.NoteInterfaceDefinitionUse("System", "IEquatable`1");
-            string ti = SharedTrial && Compilation.ContainsCanonPlaceholder(keyType)
-                ? "(const Dn2CppTypeInfo*)" + RgctxSlotAccess(
-                    RgctxSlotKind.EqualityElementType, _callSiteToken, "equality element", keyType)
-                : TypeInfoExpr(keyType) ?? throw UnresolvedRuntimeType("default equality", keyType, _callSiteToken);
-            return $"dn2cpp_object_equals_default_t({Cast(a, "Dn2CppObject*")}, {Cast(b, "Dn2CppObject*")}, {ti})";
-        }
-        // An intrinsic value-type key (Decimal/TimeSpan/DateTime) compares by its
-        // runtime three-way compare — no emitted Equals.
-        if (IntrinsicValueTypeFn(keyType) is { } ie)
-        {
-            string ict = CppTypes.Of(keyType);
-            return $"({ie}_cmp({Cast(a, ict)}, {Cast(b, ict)}) == 0 ? 1 : 0)";
-        }
-        // A pointer-modeled intrinsic value type compares by identity — its .NET
-        // equality (same registration handle) and its whole representation.
-        if (IntrinsicPointerValueType(keyType) is { } ip)
-            return $"(({Cast(a, ip)}) == ({Cast(b, ip)}) ? 1 : 0)";
-        // A value-type (struct) key calls its typed IEquatable<T>.Equals(T) override
-        // on the two key values directly (the form EqualityComparer<T>.Default uses);
-        // falls back to the Object-virtual Equals(object) with the second operand
-        // boxed. Both reached at the comparer-dispatch scan site (use-site).
-        if (EqualityStructArm(keyType) is { } sc)
-        {
-            string ct = CppTypes.Of(keyType);
-            if (Compilation.EffectiveTypedEquals(sc) is { } teq)
-                return $"({GuardEnteredCall(teq, $"{DirectCallSym(teq)}({ArgsWithRgctx($"&{a.Expr}, {Cast(b, ct)}", teq)})")} ? 1 : 0)";
-            if (Compilation.EffectiveEquals(sc) is { } oeq)
+            case EqualityKind.Nullable:
             {
-                // Boxes the operand with the struct's own type-info — a
-                // placeholder-bearing struct key must not bake the owner's.
+                // Compare presence before reading the unboxed value fields.
+                var (underlying, hasValue, value) = NullableLayout(keyType)!.Value;
+                string ct = CppTypes.Of(underlying);
+                var x = new StackEntry($"({a.Expr}).{value}", CppTypes.KindOf(underlying), ct);
+                var y = new StackEntry($"({b.Expr}).{value}", CppTypes.KindOf(underlying), ct);
+                if (TryEqualityEqualsLValue(underlying, x, y) is not { } inner)
+                    return null;
+                return $"((({a.Expr}).{hasValue} ? 1 : 0) == (({b.Expr}).{hasValue} ? 1 : 0)"
+                    + $" && (!({a.Expr}).{hasValue} || {inner}))";
+            }
+            case EqualityKind.Scalar:
+            {
+                // Of preserves the high bits of wide enums and opaque handle identity.
+                string ct = CppTypes.Of(keyType);
+                return $"(({Cast(a, ct)}) == ({Cast(b, ct)}) ? 1 : 0)";
+            }
+            case EqualityKind.String:
+                return $"dn2cpp_string_equals({Cast(a, "Dn2CppString*")}, {Cast(b, "Dn2CppString*")})";
+            case EqualityKind.FloatingPoint:
+            {
+                string ct = CppTypes.Of(keyType);
+                return $"{strategy.Helper}({Cast(a, ct)}, {Cast(b, ct)})";
+            }
+            case EqualityKind.Vector:
+                return $"dn2cpp_vec_value_equals<{CppTypes.StorageOf(keyType.Class!.Context.TypeArgs[0])}, {CoreIntrinsics.VectorValueWidth(keyType.Class)}>({Cast(a, keyType.Class.IntrinsicCppName!)}, {Cast(b, keyType.Class.IntrinsicCppName!)})";
+            case EqualityKind.CancellationToken:
+                return $"((({Cast(a, "Dn2CppCancelToken")}).source == ({Cast(b, "Dn2CppCancelToken")}).source) ? 1 : 0)";
+            case EqualityKind.GCHandle:
+                return $"(dn2cpp_gchandle_to_intptr({Cast(a, "Dn2CppGCHandle")}) == dn2cpp_gchandle_to_intptr({Cast(b, "Dn2CppGCHandle")}) ? 1 : 0)";
+            case EqualityKind.ErasedReference:
+                return $"dn2cpp_object_equals_default({Cast(a, "Dn2CppObject*")}, {Cast(b, "Dn2CppObject*")})";
+            case EqualityKind.Reference:
+            {
+                // The closed element type selects IEquatable<T>. The receiver may
+                // implement other instantiations of the same interface.
+                _c.NoteInterfaceDefinitionUse("System", "IEquatable`1");
+                string ti = SharedTrial && Compilation.ContainsCanonPlaceholder(keyType)
+                    ? "(const Dn2CppTypeInfo*)" + RgctxSlotAccess(
+                        RgctxSlotKind.EqualityElementType, _callSiteToken, "equality element", keyType)
+                    : TypeInfoExpr(keyType) ?? throw UnresolvedRuntimeType("default equality", keyType, _callSiteToken);
+                return $"dn2cpp_object_equals_default_t({Cast(a, "Dn2CppObject*")}, {Cast(b, "Dn2CppObject*")}, {ti})";
+            }
+            case EqualityKind.IntrinsicCompare:
+            {
+                string ct = CppTypes.Of(keyType);
+                return $"({strategy.Helper}_cmp({Cast(a, ct)}, {Cast(b, ct)}) == 0 ? 1 : 0)";
+            }
+            case EqualityKind.TypedEquals:
+            {
+                var teq = strategy.Method!;
+                string ct = CppTypes.Of(keyType);
+                return $"({GuardEnteredCall(teq, $"{DirectCallSym(teq)}({ArgsWithRgctx($"&{a.Expr}, {Cast(b, ct)}", teq)})")} ? 1 : 0)";
+            }
+            case EqualityKind.ObjectEquals:
+            {
+                var oeq = strategy.Method!;
+                string ct = CppTypes.Of(keyType);
+                var sc = keyType.Class!;
                 TaintIfCanonical(sc, "typeinfo");
                 string tinfo = "&" + sc.CppTypeInfoName;
                 return $"({GuardEnteredCall(oeq, $"{DirectCallSym(oeq)}({ArgsWithRgctx($"&{a.Expr}, dn2cpp_box({tinfo}, &{b.Expr}, sizeof({ct}))", oeq)})")} ? 1 : 0)";
             }
-            // Neither: this key is what ValueType.Equals answers for, and that is a QCall
-            // extern over the runtime's MethodTable — nothing to transpile, so the field
-            // walk is synthesized. Both operands here are already values of T;
-            // pass their addresses without allocating boxes.
-            if (SynthesizedValueEquals(sc) is { } syn)
+            case EqualityKind.Synthesized:
+            {
+                var syn = strategy.Method!;
+                TaintIfCanonical(keyType.Class!, "valuetype-equality");
                 return $"({DirectCallSym(syn)}({ArgsWithRgctx($"&({a.Expr}), &({b.Expr})", syn)}) ? 1 : 0)";
+            }
+            default:
+                throw new InvalidOperationException($"Unknown equality strategy {strategy.Kind}");
         }
-        return null;
     }
 
     /// <summary>The devirtualized EqualityComparer&lt;T&gt;.Default.Equals over two
