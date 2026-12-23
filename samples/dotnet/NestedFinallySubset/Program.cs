@@ -129,8 +129,21 @@ namespace NestedFinallySubset
             return n;
         }
 
+        private static int ReenterLoopHead(int limit)
+        {
+            int n = 0;
+            try
+            {
+            head:
+                if (++n < limit) goto head;
+                return n;
+            }
+            finally { Console.WriteLine("loop finally " + n); }
+        }
+
         internal static void Main()
         {
+            Console.WriteLine(ReenterLoopHead(5));
             Console.WriteLine(Deep());      // f3, f2, f1, 1
             Console.WriteLine(Partial(1));  // inner, outer, 1000
             Console.WriteLine(Boom());      // b-inner, b-outer, 9

@@ -8,4 +8,26 @@
 # three core gates (sample/multiassembly/godot) remain the regression set.
 source "$(dirname "$0")/_common.sh"
 
+# A backedge entirely within a protected region must not leave and reenter
+# the native try. Both variants can print the same output; MSVC can ICE when
+# optimizing the outside-label form on a real, larger method.
+gate_extra_asserts() {
+    gate_python - "$1" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+for path in Path(sys.argv[1]).glob("generated*.cpp"):
+    body = re.search(r"^int32_t Program_ReenterLoopHead_m\d+\([^;\n]*\)\n\{(.*?)^\}",
+                     path.read_text(encoding="utf-8"), re.M | re.S)
+    if body:
+        target = re.search(r"\btry \{\s*(IL_[0-9a-fA-F]+):;", body[1])
+        if not target or not re.search(r"\bgoto " + target[1] + r";", body[1]):
+            raise SystemExit("loop backedge is not within its native try")
+        break
+else:
+    raise SystemExit("missing protected-loop fixture body")
+PY
+}
+
 corelib_diff_gate NestedFinallySubset
