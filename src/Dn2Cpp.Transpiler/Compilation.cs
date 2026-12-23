@@ -7531,25 +7531,7 @@ internal sealed partial class Compilation
                 impls.AddRange(cls.BaseClass.Vtable);
             }
 
-            int inherited = owners.Count;
-            var classOverrides = ClassOverrideDecls(cls);
-            foreach (var m in cls.Methods)
-            {
-                if (!m.IsVirtual)
-                    continue;
-                int slot = ExplicitBaseSlot(cls, m, classOverrides, owners.Count);
-                if (slot < 0 && !m.IsNewSlot)
-                    slot = ImplicitBaseSlot(cls, m, owners, inherited);
-                if (slot < 0)
-                {
-                    slot = owners.Count;
-                    owners.Add(m);
-                    impls.Add(null);
-                }
-                owners[slot] = m;
-                impls[slot] = m.IsAbstract ? null : m;
-                m.VtableSlot = slot;
-            }
+            AssignClassVirtualSlots(cls, owners, impls);
 
             slotOwners[cls] = owners;
             cls.SlotOwners = owners;
