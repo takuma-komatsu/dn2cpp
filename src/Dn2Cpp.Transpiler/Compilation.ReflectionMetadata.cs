@@ -354,33 +354,8 @@ internal sealed partial class Compilation
         }
         if (handle.Kind != HandleKind.TypeReference)
             return null;
-        var reference = module.Reader.GetTypeReference((TypeReferenceHandle)handle);
-        var key = (module.Reader.GetString(reference.Namespace), module.Reader.GetString(reference.Name));
-        if (!TypeIndex().TryGetValue(key, out var candidates))
-            return null;
-        if (reference.ResolutionScope.Kind == HandleKind.TypeReference)
-        {
-            if (RawMetadataTypeDefinition(module, reference.ResolutionScope, seen) is not { } declaring)
-                return null;
-            foreach (var (candidateModule, candidateHandle) in candidates)
-                if (candidateModule == declaring.Module
-                    && candidateModule.Reader.GetTypeDefinition(candidateHandle).GetDeclaringType() == declaring.Handle)
-                    return (candidateModule, candidateHandle);
-            return null;
-        }
-        Module? target = reference.ResolutionScope.Kind switch
-        {
-            HandleKind.AssemblyReference => Modules.FirstOrDefault(m => m.AssemblyName
-                == module.Reader.GetString(module.Reader.GetAssemblyReference(
-                    (AssemblyReferenceHandle)reference.ResolutionScope).Name)),
-            HandleKind.ModuleDefinition => module,
-            _ => null,
-        };
-        foreach (var (candidateModule, candidateHandle) in candidates)
-            if (candidateModule == target
-                && candidateModule.Reader.GetTypeDefinition(candidateHandle).GetDeclaringType().IsNil)
-                return (candidateModule, candidateHandle);
-        return null;
+        return RawTypeIdentity.ResolveDirectReference(module, (TypeReferenceHandle)handle, Modules, TypeIndex(),
+            static m => (m.AssemblyName, m.Reader), parent => RawMetadataTypeDefinition(module, parent, seen));
     }
 
     private bool? ReflectionMetadataOverride(string name, string assembly, string identity)

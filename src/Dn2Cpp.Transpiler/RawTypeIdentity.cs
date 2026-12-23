@@ -5,6 +5,51 @@ namespace Dn2Cpp;
 
 internal static class RawTypeIdentity
 {
+    // Attribute policies match only the exact, directly referenced assembly.
+    // Forwarders and facade fallback would let a different declaration set policy.
+    internal static (TModule Module, TypeDefinitionHandle Handle)? ResolveDirectReference<TModule>(
+        TModule source, TypeReferenceHandle handle, IReadOnlyList<TModule> modules,
+        Dictionary<(string, string), List<(TModule, TypeDefinitionHandle)>> typeIndex,
+        Func<TModule, (string AssemblyName, MetadataReader Reader)> metadata,
+        Func<TypeReferenceHandle, (TModule Module, TypeDefinitionHandle Handle)?> resolveDeclaring)
+        where TModule : class
+    {
+        var reader = metadata(source).Reader;
+        var reference = reader.GetTypeReference(handle);
+        var key = (reader.GetString(reference.Namespace), reader.GetString(reference.Name));
+        if (!typeIndex.TryGetValue(key, out var candidates))
+            return null;
+
+        var scope = reference.ResolutionScope;
+        TModule target;
+        TypeDefinitionHandle declaring = default;
+        if (scope.Kind == HandleKind.TypeReference)
+        {
+            // Re-enter the caller's walk so its cycle checks cover enclosing types.
+            if (resolveDeclaring((TypeReferenceHandle)scope) is not { } parent)
+                return null;
+            target = parent.Module;
+            declaring = parent.Handle;
+        }
+        else if (scope.Kind == HandleKind.AssemblyReference)
+        {
+            string assembly = reader.GetString(reader.GetAssemblyReference((AssemblyReferenceHandle)scope).Name);
+            if (modules.FirstOrDefault(m => metadata(m).AssemblyName == assembly) is not { } loaded)
+                return null;
+            target = loaded;
+        }
+        else if (scope.Kind == HandleKind.ModuleDefinition)
+            target = source;
+        else
+            return null;
+
+        var targetReader = metadata(target).Reader;
+        foreach (var (module, candidate) in candidates)
+            if (module == target && targetReader.GetTypeDefinition(candidate).GetDeclaringType() == declaring)
+                return (module, candidate);
+        return null;
+    }
+
     internal static (string Assembly, string Name) FromType(
         MetadataReader reader, EntityHandle handle, string assembly)
     {

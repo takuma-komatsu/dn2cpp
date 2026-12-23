@@ -222,40 +222,8 @@ internal sealed partial class PreservationReader
 
     private (PreservationModule Module, TypeDefinitionHandle Handle)? RawTypeReferenceDefinition(
         PreservationModule module, TypeReferenceHandle handle)
-    {
-        var tr = module.Reader.GetTypeReference(handle);
-        string name = module.Reader.GetString(tr.Name);
-        string ns = module.Reader.GetString(tr.Namespace);
-        if (!TypeIndex().TryGetValue((ns, name), out var candidates))
-            return null;
-        if (tr.ResolutionScope.Kind == HandleKind.TypeReference)
-        {
-            if (RawTypeReferenceDefinition(module, (TypeReferenceHandle)tr.ResolutionScope)
-                is not { } declaring)
-                return null;
-            foreach (var (candidateModule, candidate) in candidates)
-                if (candidateModule == declaring.Module
-                    && candidateModule.Reader.GetTypeDefinition(candidate).GetDeclaringType() == declaring.Handle)
-                    return (candidateModule, candidate);
-            return null;
-        }
-
-        PreservationModule? target = tr.ResolutionScope.Kind switch
-        {
-            HandleKind.AssemblyReference => Modules.FirstOrDefault(m => m.AssemblyName
-                == module.Reader.GetString(module.Reader.GetAssemblyReference(
-                    (AssemblyReferenceHandle)tr.ResolutionScope).Name)),
-            HandleKind.ModuleDefinition => module,
-            _ => null,
-        };
-        if (target is null)
-            return null;
-        foreach (var (candidateModule, candidate) in candidates)
-            if (candidateModule == target
-                && target.Reader.GetTypeDefinition(candidate).GetDeclaringType().IsNil)
-                return (target, candidate);
-        return null;
-    }
+        => RawTypeIdentity.ResolveDirectReference(module, handle, Modules, TypeIndex(),
+            static m => (m.AssemblyName, m.Reader), parent => RawTypeReferenceDefinition(module, parent));
 
     /// <summary>Whether an assembly is part of the framework rather than user code.
     /// Compilation.IsFrameworkAssemblyName documents which names belong here.</summary>

@@ -945,6 +945,28 @@ internal sealed record PInvokeInfo(
     }
 }
 
+internal readonly struct NamedAttributeTarget
+{
+    public readonly FieldInfo? Field;
+    public readonly MethodInfo? Setter;
+
+    public NamedAttributeTarget(ClassInfo attribute, CustomAttributeNamedArgument<TypeDesc> argument)
+    {
+        if (argument.Name is not { } name)
+            return;
+        if (argument.Kind == CustomAttributeNamedArgumentKind.Field)
+            Field = attribute.InstanceFieldOnBaseChain(name);
+        else if (argument.Kind == CustomAttributeNamedArgumentKind.Property)
+            Setter = attribute.InstanceMethodOnBaseChain("set_" + name);
+    }
+
+    // Resolving the declaration must leave signature decoding until after setter
+    // admission. An object slot boxes at the type encoded in the attribute blob.
+    public TypeDesc? DeclaredType => Field?.Type ?? Setter?.Signature.ParameterTypes[0];
+    public bool BoxesValue => (Setter is null || Setter.Signature.ParameterTypes.Length > 0)
+        && DeclaredType is { IsObject: true };
+}
+
 internal sealed class InterfaceClosure
 {
     public readonly HashSet<ClassInfo> Members = new();
@@ -1187,12 +1209,7 @@ internal sealed class ClassInfo
     }
 
     /// <summary>The first non-static method named <paramref name="name"/> on this class
-    /// or up its base chain (most-derived first), or null. The named-attribute-argument setter
-    /// lookup: a named property may be declared on an attribute BASE class, so the
-    /// declared-members list alone misses it and the whole attribute row silently drops. Used
-    /// by BOTH sides of the attribute pipeline — Compilation.ReachAttributesOf and
-    /// CppEmitter.RenderNamedArg — which must agree: an emit-side find whose reach side missed
-    /// fails the Reachable test and drops the attribute all the same.</summary>
+    /// or up its base chain (most-derived first), or null.</summary>
     public MethodInfo? InstanceMethodOnBaseChain(string name)
     {
         for (var c = this; c is not null; c = c.BaseClass)
@@ -1204,11 +1221,7 @@ internal sealed class ClassInfo
     }
 
     /// <summary>The first non-static field named <paramref name="name"/> on this class
-    /// or up its base chain (most-derived first), or null. The named-attribute-argument
-    /// field counterpart of <see cref="InstanceMethodOnBaseChain"/>: the emitted C++
-    /// struct chains through its base, so <c>o-&gt;f_…</c> reaches an inherited field
-    /// directly. Both sides of the attribute pipeline use it too, since an object-typed
-    /// field boxes its value.</summary>
+    /// or up its base chain (most-derived first), or null.</summary>
     public FieldInfo? InstanceFieldOnBaseChain(string name)
     {
         for (var c = this; c is not null; c = c.BaseClass)
