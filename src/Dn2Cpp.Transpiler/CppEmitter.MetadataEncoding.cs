@@ -246,7 +246,7 @@ internal sealed partial class CppEmitter
                 MetadataValue value = row[field];
                 if (shape >= 0 && (MethodShapeFields & (1UL << field)) != 0)
                 {
-                    if (field == 14)
+                    if (field == (int)MethodColumn.MetadataToken)
                     {
                         presence |= 1UL << field;
                         WriteMetadataUnsigned(payload, (ulong)shape * 2 + 1);
@@ -259,11 +259,11 @@ internal sealed partial class CppEmitter
                     if (value.Encoded == MetadataValue.Signed(MetadataFieldAttrs(ilAttrs)).Encoded)
                         continue;
                 }
-                if (rowType == "Dn2CppMethodInfo" && field == 5)
+                if (rowType == "Dn2CppMethodInfo" && field == (int)MethodColumn.Attrs)
                 {
-                    int ilAttrs = (int)((long)(row[12].Encoded >> 1) ^ -((long)row[12].Encoded & 1));
+                    int ilAttrs = (int)row[(int)MethodColumn.IlAttrs].SignedNumber;
                     int derived = MetadataMemberAttrs(ilAttrs) | ((ilAttrs & 0x800) != 0 ? 0x20 : 0)
-                        | (row[15].Encoded != 0 ? 0x40 : 0);
+                        | (row[(int)MethodColumn.GenericParamCount].Encoded != 0 ? 0x40 : 0);
                     if (value.Encoded == MetadataValue.Signed(derived).Encoded)
                         continue;
                 }
@@ -305,7 +305,7 @@ internal sealed partial class CppEmitter
             bytes.AddRange(payload);
             while (bytes.Count - start < totalLength)
                 bytes.Add(0);
-            ValidateMetadataRow(rowType, row, block, bytes, start);
+            ValidateMetadataRow(rowType, symbol, rowIndex, row, block, bytes, start);
         }
         _metadataRecordAddresses[symbol] = addresses;
         // A registered extent proves its records live as long as the image; the

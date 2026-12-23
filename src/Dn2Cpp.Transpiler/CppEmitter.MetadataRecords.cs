@@ -4,6 +4,106 @@ namespace Dn2Cpp;
 
 internal sealed partial class CppEmitter
 {
+    // Ordinals follow the packed schemas in dn2cpp_metadata.cpp and the native
+    // aggregate initializers. Both ordinary and open definition rows use them.
+    private enum ParameterColumn
+    {
+        ParamType, Name, CustomAttrs, CustomAttrCount, IlAttrs,
+        RequiredCustomModifiers, RequiredCustomModifierCount,
+        OptionalCustomModifiers, OptionalCustomModifierCount, CustomModifiersKnown,
+        GenericDefinitionKey, PassKind, PassType, DefaultValue, BindingPointeeType,
+        ReflectionSignature, Count,
+    }
+
+    private enum MethodColumn
+    {
+        Name, DeclaringType, ReturnType, Parameters, ParamCount, Attrs, VtableSlot,
+        FnPtr, Invoker, CustomAttrs, CustomAttrCount, SigShape, IlAttrs, IlImplAttrs,
+        MetadataToken, GenericParamCount, GenericArgs,
+        ReturnRequiredCustomModifiers, ReturnRequiredCustomModifierCount, Preservable,
+        ReturnOptionalCustomModifiers, ReturnOptionalCustomModifierCount, ReturnCustomModifiersKnown,
+        GenericDefinitionReturnKey, GvmRootDepth, GvmRootToken, ReturnPassType, GenericParameters,
+        ReturnSignatureType, ReturnBindingPointeeType, ReturnReflectionSignature, DefinitionSignature,
+        Initializer, ReturnCustomAttrs, ReturnCustomAttrCount, ConstructorBinding, Count,
+    }
+
+    private static MetadataRow ParameterRow(string paramType, string? name,
+        (string Expr, int Count) customAttrs, int ilAttrs,
+        (string? Expr, int Count) requiredModifiers, (string? Expr, int Count) optionalModifiers,
+        bool modifiersKnown, string? genericDefinitionKey, (int Kind, string? Type) pass,
+        string defaultValue, string? bindingPointeeType, string? reflectionSignature)
+    {
+        var row = new MetadataValue[(int)ParameterColumn.Count];
+        row[(int)ParameterColumn.ParamType] = MetadataValue.Ref(paramType);
+        row[(int)ParameterColumn.Name] = MetadataValue.Text(name);
+        row[(int)ParameterColumn.CustomAttrs] = MetadataValue.Ref(customAttrs.Expr);
+        row[(int)ParameterColumn.CustomAttrCount] = MetadataValue.Signed(customAttrs.Count);
+        row[(int)ParameterColumn.IlAttrs] = MetadataValue.Signed(ilAttrs);
+        row[(int)ParameterColumn.RequiredCustomModifiers] = MetadataValue.Ref(requiredModifiers.Expr);
+        row[(int)ParameterColumn.RequiredCustomModifierCount] = MetadataValue.Signed(requiredModifiers.Count);
+        row[(int)ParameterColumn.OptionalCustomModifiers] = MetadataValue.Ref(optionalModifiers.Expr);
+        row[(int)ParameterColumn.OptionalCustomModifierCount] = MetadataValue.Signed(optionalModifiers.Count);
+        row[(int)ParameterColumn.CustomModifiersKnown] = MetadataValue.Signed(modifiersKnown ? 1 : 0);
+        row[(int)ParameterColumn.GenericDefinitionKey] = MetadataValue.Text(genericDefinitionKey);
+        row[(int)ParameterColumn.PassKind] = MetadataValue.Signed(pass.Kind);
+        row[(int)ParameterColumn.PassType] = MetadataValue.Ref(pass.Type);
+        row[(int)ParameterColumn.DefaultValue] = MetadataValue.Ref(defaultValue);
+        row[(int)ParameterColumn.BindingPointeeType] = MetadataValue.Ref(bindingPointeeType);
+        row[(int)ParameterColumn.ReflectionSignature] = MetadataValue.Ref(reflectionSignature);
+        return new MetadataRow(row);
+    }
+
+    private static MetadataRow MethodRow(string name, string declaringType, string returnType,
+        (string Expr, int Count) parameters, int attrs, int vtableSlot, string? fnPtr, string? invoker,
+        (string Expr, int Count) customAttrs, string? sigShape, int ilAttrs, int ilImplAttrs,
+        int metadataToken, int genericParamCount, string? genericArgs,
+        (string? Expr, int Count) returnRequiredModifiers, int preservable,
+        (string? Expr, int Count) returnOptionalModifiers, bool returnModifiersKnown,
+        string? genericDefinitionReturnKey, int gvmRootDepth, int gvmRootToken,
+        string? returnPassType, string genericParameters, string? returnSignatureType,
+        string? returnBindingPointeeType, string? returnReflectionSignature, string definitionSignature,
+        string? initializer, (string Expr, int Count) returnCustomAttrs, int constructorBinding)
+    {
+        var row = new MetadataValue[(int)MethodColumn.Count];
+        row[(int)MethodColumn.Name] = MetadataValue.Text(name);
+        row[(int)MethodColumn.DeclaringType] = MetadataValue.Ref(declaringType);
+        row[(int)MethodColumn.ReturnType] = MetadataValue.Ref(returnType);
+        row[(int)MethodColumn.Parameters] = MetadataValue.Ref(parameters.Expr);
+        row[(int)MethodColumn.ParamCount] = MetadataValue.Signed(parameters.Count);
+        row[(int)MethodColumn.Attrs] = MetadataValue.ExplicitSigned(attrs);
+        row[(int)MethodColumn.VtableSlot] = MetadataValue.Signed(vtableSlot);
+        row[(int)MethodColumn.FnPtr] = MetadataValue.Ref(fnPtr);
+        row[(int)MethodColumn.Invoker] = MetadataValue.Ref(invoker);
+        row[(int)MethodColumn.CustomAttrs] = MetadataValue.Ref(customAttrs.Expr);
+        row[(int)MethodColumn.CustomAttrCount] = MetadataValue.Signed(customAttrs.Count);
+        row[(int)MethodColumn.SigShape] = MetadataValue.Text(sigShape);
+        row[(int)MethodColumn.IlAttrs] = MetadataValue.Signed(ilAttrs);
+        row[(int)MethodColumn.IlImplAttrs] = MetadataValue.Signed(ilImplAttrs);
+        row[(int)MethodColumn.MetadataToken] = MetadataValue.Signed(metadataToken);
+        row[(int)MethodColumn.GenericParamCount] = MetadataValue.Signed(genericParamCount);
+        row[(int)MethodColumn.GenericArgs] = MetadataValue.Ref(genericArgs);
+        row[(int)MethodColumn.ReturnRequiredCustomModifiers] = MetadataValue.Ref(returnRequiredModifiers.Expr);
+        row[(int)MethodColumn.ReturnRequiredCustomModifierCount] = MetadataValue.Signed(returnRequiredModifiers.Count);
+        row[(int)MethodColumn.Preservable] = MetadataValue.Signed(preservable);
+        row[(int)MethodColumn.ReturnOptionalCustomModifiers] = MetadataValue.Ref(returnOptionalModifiers.Expr);
+        row[(int)MethodColumn.ReturnOptionalCustomModifierCount] = MetadataValue.Signed(returnOptionalModifiers.Count);
+        row[(int)MethodColumn.ReturnCustomModifiersKnown] = MetadataValue.Signed(returnModifiersKnown ? 1 : 0);
+        row[(int)MethodColumn.GenericDefinitionReturnKey] = MetadataValue.Text(genericDefinitionReturnKey);
+        row[(int)MethodColumn.GvmRootDepth] = MetadataValue.Signed(gvmRootDepth);
+        row[(int)MethodColumn.GvmRootToken] = MetadataValue.Signed(gvmRootToken);
+        row[(int)MethodColumn.ReturnPassType] = MetadataValue.Ref(returnPassType);
+        row[(int)MethodColumn.GenericParameters] = MetadataValue.Ref(genericParameters);
+        row[(int)MethodColumn.ReturnSignatureType] = MetadataValue.Ref(returnSignatureType);
+        row[(int)MethodColumn.ReturnBindingPointeeType] = MetadataValue.Ref(returnBindingPointeeType);
+        row[(int)MethodColumn.ReturnReflectionSignature] = MetadataValue.Ref(returnReflectionSignature);
+        row[(int)MethodColumn.DefinitionSignature] = MetadataValue.Ref(definitionSignature);
+        row[(int)MethodColumn.Initializer] = MetadataValue.Ref(initializer);
+        row[(int)MethodColumn.ReturnCustomAttrs] = MetadataValue.Ref(returnCustomAttrs.Expr);
+        row[(int)MethodColumn.ReturnCustomAttrCount] = MetadataValue.Signed(returnCustomAttrs.Count);
+        row[(int)MethodColumn.ConstructorBinding] = MetadataValue.Signed(constructorBinding);
+        return new MetadataRow(row);
+    }
+
     private sealed class TypeMetadata
     {
         internal bool Native;

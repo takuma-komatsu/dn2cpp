@@ -4596,18 +4596,15 @@ internal sealed partial class CppEmitter
                         var pass = symbolic ? (Kind: 0, Type: "nullptr")
                             : _e.ReflectionPass(ps[i], _emittedEnums, FunctionPointerSpelling(m, i, ps[i]));
 
-                        prows.Add(new MetadataRow(new[] {
-                            MetadataValue.Ref(ptInfo), MetadataValue.Text(names[i] is { Length: > 0 } parameterName ? parameterName : null),
-                            MetadataValue.Ref(pca.Expr), MetadataValue.Signed(pca.Count), MetadataValue.Signed(pAttrs),
-                            MetadataValue.Ref(req.Expr), MetadataValue.Signed(req.Count), MetadataValue.Ref(opt.Expr), MetadataValue.Signed(opt.Count),
-                            MetadataValue.Signed(modifiersKnown ? 1 : 0),
-                            MetadataValue.Text(genericDefinition is { } pk ? pk.ParameterKeys[i] : null),
-                            MetadataValue.Signed(pass.Kind), MetadataValue.Ref(pass.Type),
-                            MetadataValue.Ref(defaultValue),
-                            MetadataValue.Ref(symbolic ? "nullptr" : _e.ReflectionBindingPointee(ps[i], _emittedEnums)),
-                            MetadataValue.Ref(_e.EmitReflectionSignature(_sb, m, i,
-                                keepUnavailableName: !symbolic && ptInfo == UnresolvedReflectionType)),
-                        }));
+                        prows.Add(ParameterRow(
+                            paramType: ptInfo, name: names[i] is { Length: > 0 } parameterName ? parameterName : null,
+                            customAttrs: pca, ilAttrs: pAttrs,
+                            requiredModifiers: req, optionalModifiers: opt, modifiersKnown: modifiersKnown,
+                            genericDefinitionKey: genericDefinition is { } pk ? pk.ParameterKeys[i] : null,
+                            pass: pass, defaultValue: defaultValue,
+                            bindingPointeeType: symbolic ? null : _e.ReflectionBindingPointee(ps[i], _emittedEnums),
+                            reflectionSignature: _e.EmitReflectionSignature(_sb, m, i,
+                                keepUnavailableName: !symbolic && ptInfo == UnresolvedReflectionType)));
                     }
                     // Intern byte-identical parameter tables across the whole
                     // emission (first definition wins; explicit `extern` because
@@ -4830,32 +4827,29 @@ internal sealed partial class CppEmitter
                         }
                 }
 
-                rows.Add(new MetadataRow(new[] {
-                    MetadataValue.Text(m.Name), MetadataValue.Ref(_e.TypeInfoRef(cls, "method/ctor row's declaring type")),
-                    MetadataValue.Ref(retInfo), MetadataValue.Ref(paramsExpr), MetadataValue.Signed(ps.Length), MetadataValue.ExplicitSigned(attrs),
-                    MetadataValue.Signed(_c.EmittedClassSlot(cls, m.VtableSlot)), MetadataValue.Ref(fnPtr), MetadataValue.Ref(invoker),
-                    MetadataValue.Ref(mca.Expr), MetadataValue.Signed(mca.Count), MetadataValue.Text(_e._hotUpdateBase && !definitionOnly ? AbiContract.ImportShape(m.Signature, m.Context.MethodArgs) : null),
-                    MetadataValue.Signed((int)m.Attributes), MetadataValue.Signed((int)m.ImplAttributes), MetadataValue.Signed(mdToken),
-                    MetadataValue.Signed(genericCount), MetadataValue.Ref(genArgsExpr),
-                    MetadataValue.Ref(retReq.Expr), MetadataValue.Signed(retReq.Count), MetadataValue.Signed(preservable),
-                    MetadataValue.Ref(retOpt.Expr), MetadataValue.Signed(retOpt.Count),
-                    MetadataValue.Signed(modifiersKnown ? 1 : 0),
-                    MetadataValue.Text(genericDefinition is { } rk ? rk.ReturnKey : null),
-                    MetadataValue.Signed(gvmRootDepth), MetadataValue.Signed(gvmRootToken),
-                    MetadataValue.Ref(retPass.Referent),
-                    MetadataValue.Ref(RenderGenericParameters(m)),
-                    MetadataValue.Ref(retPass.Signature),
-                    MetadataValue.Ref(symbolic ? "nullptr" : _e.ReflectionBindingPointee(m.Signature.ReturnType, _emittedEnums)),
-                    MetadataValue.Ref(_e.EmitReflectionSignature(_sb, m, -1)),
-                    MetadataValue.Ref(RenderMethodDefinitionSignature(m)),
-                    MetadataValue.Ref(initializer),
-                    MetadataValue.Ref(rca.Expr), MetadataValue.Signed(rca.Count),
+                rows.Add(MethodRow(
+                    name: m.Name, declaringType: _e.TypeInfoRef(cls, "method/ctor row's declaring type"),
+                    returnType: retInfo, parameters: (paramsExpr, ps.Length), attrs: attrs,
+                    vtableSlot: _c.EmittedClassSlot(cls, m.VtableSlot), fnPtr: fnPtr, invoker: invoker,
+                    customAttrs: mca, sigShape: _e._hotUpdateBase && !definitionOnly
+                        ? AbiContract.ImportShape(m.Signature, m.Context.MethodArgs) : null,
+                    ilAttrs: (int)m.Attributes, ilImplAttrs: (int)m.ImplAttributes, metadataToken: mdToken,
+                    genericParamCount: genericCount, genericArgs: genArgsExpr,
+                    returnRequiredModifiers: retReq, preservable: preservable,
+                    returnOptionalModifiers: retOpt, returnModifiersKnown: modifiersKnown,
+                    genericDefinitionReturnKey: genericDefinition is { } rk ? rk.ReturnKey : null,
+                    gvmRootDepth: gvmRootDepth, gvmRootToken: gvmRootToken,
+                    returnPassType: retPass.Referent, genericParameters: RenderGenericParameters(m),
+                    returnSignatureType: retPass.Signature,
+                    returnBindingPointeeType: symbolic ? null : _e.ReflectionBindingPointee(m.Signature.ReturnType, _emittedEnums),
+                    returnReflectionSignature: _e.EmitReflectionSignature(_sb, m, -1),
+                    definitionSignature: RenderMethodDefinitionSignature(m),
+                    initializer: initializer, returnCustomAttrs: rca,
                     // Named lookup can reuse a delegate row. Put DN2CPP_MTHB_NAMED_TYPED_ONLY
                     // on the member itself, in the existing binding word, regardless of its table.
-                    MetadataValue.Signed(_c.ListsNamedRuntimePrimitiveRow(m) ? 4 : ConstructorBindingFlags(m.Name, m.Signature.Header,
+                    constructorBinding: _c.ListsNamedRuntimePrimitiveRow(m) ? 4 : ConstructorBindingFlags(m.Name, m.Signature.Header,
                         ps.Length != 0 && ps[ps.Length - 1].Kind == TypeKind.SZArray,
-                        m.Module.Reader, paramHandles.GetValueOrDefault(ps.Length - 1))),
-                }));
+                        m.Module.Reader, paramHandles.GetValueOrDefault(ps.Length - 1))));
             }
             // The trim can empty a table the member list did not. A zero-length array is
             // ill-formed, and no _memberAddr entry survives to point into it, so report

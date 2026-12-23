@@ -4,8 +4,11 @@ internal sealed partial class CppEmitter
 {
     // The token holds the shape id; every field containing a local pointer or a
     // closed signature stays in the original row.
-    private const ulong MethodShapeFields = 1UL | (1UL << 4) | (1UL << 6) | (1UL << 12)
-        | (1UL << 13) | (1UL << 14) | (1UL << 15) | (1UL << 22);
+    private const ulong MethodShapeFields =
+        (1UL << (int)MethodColumn.Name) | (1UL << (int)MethodColumn.ParamCount)
+        | (1UL << (int)MethodColumn.VtableSlot) | (1UL << (int)MethodColumn.IlAttrs)
+        | (1UL << (int)MethodColumn.IlImplAttrs) | (1UL << (int)MethodColumn.MetadataToken)
+        | (1UL << (int)MethodColumn.GenericParamCount) | (1UL << (int)MethodColumn.ReturnCustomModifiersKnown);
     private readonly Dictionary<string, int> _methodShapeIds = new(System.StringComparer.Ordinal);
     private readonly List<MethodShape> _methodShapes = new();
 
@@ -16,36 +19,38 @@ internal sealed partial class CppEmitter
         internal MethodShape(int name, MetadataValue[] row)
         {
             Name = name;
-            Token = (int)row[14].SignedNumber;
-            Slot = (int)row[6].SignedNumber;
-            Flags = (int)row[12].SignedNumber;
-            ImplFlags = (int)row[13].SignedNumber;
-            Parameters = (int)row[4].SignedNumber;
-            Arity = (int)row[15].SignedNumber;
-            ModifiersKnown = (int)row[22].SignedNumber;
+            Token = (int)row[(int)MethodColumn.MetadataToken].SignedNumber;
+            Slot = (int)row[(int)MethodColumn.VtableSlot].SignedNumber;
+            Flags = (int)row[(int)MethodColumn.IlAttrs].SignedNumber;
+            ImplFlags = (int)row[(int)MethodColumn.IlImplAttrs].SignedNumber;
+            Parameters = (int)row[(int)MethodColumn.ParamCount].SignedNumber;
+            Arity = (int)row[(int)MethodColumn.GenericParamCount].SignedNumber;
+            ModifiersKnown = (int)row[(int)MethodColumn.ReturnCustomModifiersKnown].SignedNumber;
         }
 
         internal string Initializer => $"{(long)Name * 2 + ModifiersKnown}u, {Token}, {Slot}, {Flags}, {ImplFlags}, {Parameters}, {Arity}";
 
         internal void Expand(ulong[] values)
         {
-            values[0] = (ulong)Name;
-            values[4] = MetadataValue.Signed(Parameters).Encoded;
-            values[6] = MetadataValue.Signed(Slot).Encoded;
-            values[12] = MetadataValue.Signed(Flags).Encoded;
-            values[13] = MetadataValue.Signed(ImplFlags).Encoded;
-            values[14] = MetadataValue.Signed(Token).Encoded;
-            values[15] = MetadataValue.Signed(Arity).Encoded;
-            values[22] = MetadataValue.Signed(ModifiersKnown).Encoded;
+            values[(int)MethodColumn.Name] = (ulong)Name;
+            values[(int)MethodColumn.ParamCount] = MetadataValue.Signed(Parameters).Encoded;
+            values[(int)MethodColumn.VtableSlot] = MetadataValue.Signed(Slot).Encoded;
+            values[(int)MethodColumn.IlAttrs] = MetadataValue.Signed(Flags).Encoded;
+            values[(int)MethodColumn.IlImplAttrs] = MetadataValue.Signed(ImplFlags).Encoded;
+            values[(int)MethodColumn.MetadataToken] = MetadataValue.Signed(Token).Encoded;
+            values[(int)MethodColumn.GenericParamCount] = MetadataValue.Signed(Arity).Encoded;
+            values[(int)MethodColumn.ReturnCustomModifiersKnown] = MetadataValue.Signed(ModifiersKnown).Encoded;
         }
     }
 
     private int InternRepeatedMethodShape(MetadataValue[] row)
     {
-        if (row[0].StringValue is not { } name || row[14].SignedNumber <= 0
-            || (ulong)row[12].SignedNumber > ushort.MaxValue || (ulong)row[13].SignedNumber > ushort.MaxValue
-            || (ulong)row[4].SignedNumber > ushort.MaxValue || (ulong)row[15].SignedNumber > ushort.MaxValue
-            || (ulong)row[22].SignedNumber > 1)
+        if (row[(int)MethodColumn.Name].StringValue is not { } name || row[(int)MethodColumn.MetadataToken].SignedNumber <= 0
+            || (ulong)row[(int)MethodColumn.IlAttrs].SignedNumber > ushort.MaxValue
+            || (ulong)row[(int)MethodColumn.IlImplAttrs].SignedNumber > ushort.MaxValue
+            || (ulong)row[(int)MethodColumn.ParamCount].SignedNumber > ushort.MaxValue
+            || (ulong)row[(int)MethodColumn.GenericParamCount].SignedNumber > ushort.MaxValue
+            || (ulong)row[(int)MethodColumn.ReturnCustomModifiersKnown].SignedNumber > 1)
             return -1;
         var shape = new MethodShape(1 + InternMetadataNameId(name), row);
         string key = shape.Initializer;

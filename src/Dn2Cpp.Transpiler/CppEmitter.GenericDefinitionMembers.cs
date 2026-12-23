@@ -152,12 +152,12 @@ internal sealed partial class CppEmitter
                         owner.Module, parameter.GetCustomAttributes()) : (Expr: "nullptr", Count: 0);
                     string defaultValue = hasParameter ? RenderParameterDefault(owner.Module, parameterHandle,
                         signature.ParameterTypes[i].Primitive ?? TypeDesc.MakePrimitive(PrimitiveTypeCode.Object), symbol + "_default_" + i) : "nullptr";
-                    parameterRows.Add(new MetadataRow(new[] {
-                        MetadataValue.Ref("&dn2cpp_object_type"), MetadataValue.Text(parameterName), MetadataValue.Ref(parameterAttributes.Expr), MetadataValue.Signed(parameterAttributes.Count),
-                        MetadataValue.Signed(hasParameter ? (int)parameter.Attributes : 0), MetadataValue.Ref("nullptr"), MetadataValue.Signed(0), MetadataValue.Ref("nullptr"), MetadataValue.Signed(0),
-                        MetadataValue.Signed(0), MetadataValue.Text("symbolic"), MetadataValue.Signed(0), MetadataValue.Ref("nullptr"), MetadataValue.Ref(defaultValue),
-                        MetadataValue.Ref("nullptr"), MetadataValue.Ref("nullptr"),
-                    }));
+                    parameterRows.Add(ParameterRow(
+                        paramType: "&dn2cpp_object_type", name: parameterName,
+                        customAttrs: parameterAttributes, ilAttrs: hasParameter ? (int)parameter.Attributes : 0,
+                        requiredModifiers: default, optionalModifiers: default, modifiersKnown: false,
+                        genericDefinitionKey: "symbolic", pass: default, defaultValue: defaultValue,
+                        bindingPointeeType: null, reflectionSignature: null));
                 }
                 string parameterTable = parameterRows.Count == 0 ? "nullptr" : symbol + "_params";
                 if (parameterRows.Count > 0)
@@ -171,19 +171,23 @@ internal sealed partial class CppEmitter
                 if (instanceCtor && !method.Signature.IsNil && signature.ParameterTypes.Length == 0
                     && handle != lastBareCtor)
                     attrs |= 0x8;
-                rows.Add(new MetadataRow(new[] {
-                    MetadataValue.Text(name), MetadataValue.Ref(declaring), MetadataValue.Ref("&dn2cpp_object_type"), MetadataValue.Ref(parameterTable),
-                    MetadataValue.Signed(signature.ParameterTypes.Length), MetadataValue.ExplicitSigned(attrs), MetadataValue.Signed(-1), MetadataValue.Ref("nullptr"), MetadataValue.Ref("nullptr"),
-                    MetadataValue.Ref(methodAttributes.Expr), MetadataValue.Signed(methodAttributes.Count), MetadataValue.Text(null), MetadataValue.Signed((int)method.Attributes), MetadataValue.Signed((int)method.ImplAttributes),
-                    MetadataValue.Signed(System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(handle)), MetadataValue.Signed(genericArity), MetadataValue.Ref("nullptr"), MetadataValue.Ref("nullptr"), MetadataValue.Signed(0),
-                    MetadataValue.Signed(0), MetadataValue.Ref("nullptr"), MetadataValue.Signed(0), MetadataValue.Signed(0),
-                    MetadataValue.Text("symbolic"), MetadataValue.Signed(0), MetadataValue.Signed(0), MetadataValue.Ref("nullptr"),
-                    MetadataValue.Ref(RenderFormalParameters(owner.Module, method.GetGenericParameters(), ConstraintRecipeUse.MethodParameter)), MetadataValue.Ref("nullptr"), MetadataValue.Ref("nullptr"), MetadataValue.Ref("nullptr"), MetadataValue.Ref(definitionSignature),
-                    MetadataValue.Ref("nullptr"), MetadataValue.Ref(returnAttributes.Expr), MetadataValue.Signed(returnAttributes.Count),
-                    MetadataValue.Signed(ConstructorBindingFlags(name, signature.Header,
+                rows.Add(MethodRow(
+                    name: name, declaringType: declaring, returnType: "&dn2cpp_object_type",
+                    parameters: (parameterTable, signature.ParameterTypes.Length), attrs: attrs,
+                    vtableSlot: -1, fnPtr: null, invoker: null, customAttrs: methodAttributes, sigShape: null,
+                    ilAttrs: (int)method.Attributes, ilImplAttrs: (int)method.ImplAttributes,
+                    metadataToken: System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(handle),
+                    genericParamCount: genericArity, genericArgs: null,
+                    returnRequiredModifiers: default, preservable: 0,
+                    returnOptionalModifiers: default, returnModifiersKnown: false,
+                    genericDefinitionReturnKey: "symbolic", gvmRootDepth: 0, gvmRootToken: 0,
+                    returnPassType: null,
+                    genericParameters: RenderFormalParameters(owner.Module, method.GetGenericParameters(), ConstraintRecipeUse.MethodParameter),
+                    returnSignatureType: null, returnBindingPointeeType: null, returnReflectionSignature: null,
+                    definitionSignature: definitionSignature, initializer: null, returnCustomAttrs: returnAttributes,
+                    constructorBinding: ConstructorBindingFlags(name, signature.Header,
                         signature.ParameterTypes.Length != 0 && signature.ParameterTypes[signature.ParameterTypes.Length - 1].Kind == 6,
-                        reader, parameters.GetValueOrDefault(signature.ParameterTypes.Length - 1))),
-                }));
+                        reader, parameters.GetValueOrDefault(signature.ParameterTypes.Length - 1))));
             }
             if (methods.Count > 0)
                 _e.EmitMetadataTable(_sb, "Dn2CppMethodInfo", data.Methods = "definition_" + stem + "_methods", methods);
