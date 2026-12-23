@@ -786,6 +786,23 @@ internal sealed partial class CppEmitter
         // the renderers run, then back (see the loop comment there).
         private StringBuilder _sb;
 
+        // Only file-local definitions belong here. Extern pools and symbol
+        // sequences span the whole emission, including the return to Data.
+        private sealed class MetadataUnit
+        {
+            internal readonly int Number;
+            internal readonly HashSet<string> InvokerThunks = new(StringComparer.Ordinal);
+            internal readonly Dictionary<string, string> SlotStubs = new(StringComparer.Ordinal);
+            internal readonly Dictionary<string, string> InvokerMissStubs = new(StringComparer.Ordinal);
+            internal readonly Dictionary<string, string> Vtables = new(StringComparer.Ordinal);
+            internal readonly Dictionary<(ConstraintRecipeUse, ConstraintRecipeForm, string), string> ConstraintRecipes = new();
+            internal readonly Dictionary<string, string> NestedTypeTables = new(StringComparer.Ordinal);
+
+            internal MetadataUnit(int number) => Number = number;
+        }
+
+        private MetadataUnit _unit = new(0);
+
         // The grouped instantiations whose rgctx_ table was emitted (shared
         // generics), read by RenderTypeInfo to wire the type-info's trailing
         // rgctx member.
@@ -817,13 +834,6 @@ internal sealed partial class CppEmitter
         // A method's address within its emitted table ("&methtab_X[k]"), so a property's
         // accessor can reference its method-table entry.
         private readonly Dictionary<MethodInfo, string> _memberAddr = new();
-        // Signature-deduplicated invoker thunks: keyed by C++ ABI shape so
-        // every member with the same (static?, param/return ABI) shares one thunk.
-        // The thunks are file-local (static), so the dedup scope is one metadata
-        // chunk TU: the set is cleared whenever the class-major loop below rolls to
-        // a fresh chunk, making each chunk define every thunk it references
-        // (duplicate static definitions across TUs are legal and deterministic).
-        private readonly HashSet<string> _invokerThunks = new(System.StringComparer.Ordinal);
         // The CppNames of the delegate classes given a multicast invoker (dginvoke_*).
         // Membership only: a hash set's order must not reach the output.
         private HashSet<string>? _delegateInvokerNames;
@@ -855,30 +865,11 @@ internal sealed partial class CppEmitter
         // The global itfpool_ names let us compare rows across chunks.
         private readonly Dictionary<string, string> _itfsPools = new(System.StringComparer.Ordinal);
         private int _itfsPoolSeq;
-        // Per-slot named trap stubs (slotmiss_). A dispatch slot whose return type is a
-        // by-value struct cannot read its receiver out of argument 0 (an indirect return
-        // spends that register on the caller's hidden result buffer), so the shared
-        // receiver-reading traps would report "(unknown)"; the slot's descriptor is baked
-        // into a stub instead. The ambiguous-slot stubs (slotambig_) share the map.
-        // Deduplicated per chunk on (reporter, descriptor) text — the file-local statics
-        // reset on a chunk roll like the pools above — while the sequence counter stays
-        // monotonic across the emission so names are unique and deterministic.
-        private readonly Dictionary<string, string> _slotStubs = new(System.StringComparer.Ordinal);
+        // slotmiss_ and slotambig_ share a sequence across all units.
         private int _slotStubSeq;
-        private readonly Dictionary<string, string> _chunkVtables = new(StringComparer.Ordinal);
+        private int _invokerMissSeq;
         private readonly List<string> _ambiguousBindings = new();
         private readonly List<string> _virtualMethodTargets = new();
-        // Per-row invoker trap stubs (invmiss_), the reflection-invoker sibling of the
-        // slotmiss_ map above: a member-table row whose invoker thunk cannot be
-        // materialized (InvokerThunkBlocker — its signature names a by-value struct
-        // the emit set never declared) gets a stub with the invoker ABI that raises
-        // the catchable NotSupportedException naming the method and the missing type,
-        // so the row stays bindable by name (the hot-update loader requires a non-null
-        // invoker) and the failure moves from the C++ compile to the actual invoke.
-        // Same scoping rules as _slotStubs: per-chunk map (file-local statics),
-        // sequence counter monotonic across the emission.
-        private readonly Dictionary<string, string> _invokerMissStubs = new(System.StringComparer.Ordinal);
-        private int _invokerMissSeq;
         // The C++ struct names the layout emission declares (every emitted class's
         // CppStructName — the set EmitStructs defines), computed once on first use:
         // this emitter runs strictly after the emit set is final (see the class doc),
@@ -2185,32 +2176,10 @@ internal sealed partial class CppEmitter
             EmitReferencedIntrinsicTypeInfos();
             FreezeClassVtableLayout();
 
-            // Class-major metadata emission: each class's complete metadata — vtable,
-            // interface slot tables + unboxing thunks, field table + accessor thunks,
-            // method/ctor/param/property tables + attribute factories + invoker thunks, and
-            // finally its ti_/ty_ definitions — renders into one scratch block appended
-            // whole, so it overflows into metadata-only chunk TUs and is never split across
-            // a chunk boundary. File-local references resolve in the same translation
-            // unit; cross-TU references use the header externs. Two dedup scopes:
-            //
-            // - PER-CHUNK: static invoker thunks, slotmiss_/invmiss_ stubs,
-            //   constraint recipes, and nested-type vectors. Each chunk defines its own references.
-            //   Reset BEFORE rendering whenever the upcoming append opens a fresh chunk —
-            //   sound because MetadataWillRoll ignores the incoming block's size, so the
-            //   verdict cannot change between this check and the append.
-            // - GLOBAL (whole emission): the intern pools (parmpool_/itfpool_/itfspool_/
-            //   genargpool_), which deliberately survive the chunk roll below — duplicate
-            //   DATA would be duplicate bytes in the binary. Soundness argument at the
-            //   pool-map declarations above.
-            //
-            // Rendering order (TopoOrder) and the roll rule are deterministic, so chunk
-            // boundaries — and therefore the whole output — reproduce byte-identically (the
-            // self-host fixpoint relies on it). Rendering also interns string literals and
-            // attr-factory sequence numbers in class-major order; those indices are
-            // emission-order-significant but carry no cross-section invariant.
-            HashSet<string>? primaryInvokers = null;
-            Dictionary<string, string>? primarySlotStubs = null;
-            Dictionary<string, string>? primaryInvokerMissStubs = null;
+            // A class and its static helpers travel as one block. Select its TU
+            // before rendering, so unsplit scratch blocks share Data's helpers.
+            // Only the primary TU is revisited, by the catalogs after the loop.
+            var primary = _unit;
             var block = new StringBuilder();
             foreach (var cls in _e.TopoOrder())
             {
@@ -2225,20 +2194,9 @@ internal sealed partial class CppEmitter
                 if (CoreIntrinsics.RuntimeOwnsTypeInfo(cls))
                     continue;
                 block.Clear();
-                if (_o.MetadataWillRoll)
-                {
-                    // Intrinsic metadata has already emitted local helpers in Data.
-                    // Save that TU's state before entering the first separate chunk.
-                    primaryInvokers ??= new(_invokerThunks, StringComparer.Ordinal);
-                    primarySlotStubs ??= new(_slotStubs, StringComparer.Ordinal);
-                    primaryInvokerMissStubs ??= new(_invokerMissStubs, StringComparer.Ordinal);
-                    _invokerThunks.Clear();
-                    _slotStubs.Clear();
-                    _invokerMissStubs.Clear();
-                    _chunkVtables.Clear();
-                    _chunkConstraintRecipes.Clear();
-                    _chunkNestedTypeTables.Clear();
-                }
+                int destination = _o.NextMetadataUnit;
+                if (_unit.Number != destination)
+                    _unit = new MetadataUnit(destination);
                 _sb = block;
                 _e.BeginMetadataBlock(_c.UsesNativeReflectionMetadata(cls));
                 string vtable = RenderVtable(cls);
@@ -2247,24 +2205,12 @@ internal sealed partial class CppEmitter
                 RenderMemberTables(cls);
                 RenderTypeInfo(cls, vtable);
                 _e.EndMetadataBlock(block);
-                _sb = _o.Data;
                 if (block.Length > 0)
                     _o.AppendMetadata(block.ToString());
             }
 
-            // Catalogs return to Data, whose intrinsic helpers precede the chunks.
-            // With no chunk roll, the primary state has remained active throughout.
-            if (primaryInvokers is not null)
-            {
-                _invokerThunks.Clear();
-                _invokerThunks.UnionWith(primaryInvokers);
-                _invokerMissStubs.Clear();
-                foreach (var entry in primaryInvokerMissStubs!)
-                    _invokerMissStubs.Add(entry.Key, entry.Value);
-                _slotStubs.Clear();
-                foreach (var entry in primarySlotStubs!)
-                    _slotStubs.Add(entry.Key, entry.Value);
-            }
+            _sb = _o.Data;
+            _unit = primary;
             if (_e.HotUpdateBase)
                 EmitHotUpdateDelegateBindings();
             EmitDelegateMethodCatalog();
@@ -3122,12 +3068,12 @@ internal sealed partial class CppEmitter
             foreach (var kv in _itfTabSyms)
                 itfSymChars += kv.Value.Length;
             long stubChars = 0;
-            foreach (var kv in _slotStubs)
+            foreach (var kv in _unit.SlotStubs)
                 stubChars += kv.Key.Length + kv.Value.Length;
-            foreach (var kv in _invokerMissStubs)
+            foreach (var kv in _unit.InvokerMissStubs)
                 stubChars += kv.Key.Length + kv.Value.Length;
             long thunkChars = 0;
-            foreach (var k in _invokerThunks)
+            foreach (var k in _unit.InvokerThunks)
                 thunkChars += k.Length;
             EmitCensus.ReportMetadata(
                 _parmPools.Count, parmChars, _itfPools.Count, itfChars,
@@ -3135,8 +3081,8 @@ internal sealed partial class CppEmitter
                 _memberAddr.Count, memberAddrChars,
                 _fieldTabs.Count + _methodTabs.Count + _ctorTabs.Count + _propTabs.Count, tabChars,
                 _itfTabSyms.Count, itfSymChars,
-                _slotStubs.Count + _invokerMissStubs.Count, stubChars,
-                _invokerThunks.Count, thunkChars);
+                _unit.SlotStubs.Count + _unit.InvokerMissStubs.Count, stubChars,
+                _unit.InvokerThunks.Count, thunkChars);
         }
 
         // Keep the slot's exact C++ signature so a wasm call_indirect reaches
@@ -3144,9 +3090,8 @@ internal sealed partial class CppEmitter
         private string SlotMissStub(ClassInfo owner, ClassInfo? itf, MethodInfo decl)
         {
             var args = _e.NamedSlotMissArgs(_e.SlotDiagnosticOwner(owner), itf, decl);
-            int reportUnit = _o.MetadataChunks + (_o.MetadataWillRoll ? 1 : 0);
             return PooledSlotStub("slotmiss_", args.Text + "," + args.TypeMask, decl,
-                name => _e.NamedSlotMissStubDef(name, args, decl, reportUnit));
+                name => _e.NamedSlotMissStubDef(name, args, decl, _unit.Number));
         }
 
         // A boxed value type's override is entered through a type-info slot, where no
@@ -3190,34 +3135,27 @@ internal sealed partial class CppEmitter
         private string PooledSlotStub(string prefix, string text, MethodInfo decl, Func<string, string> define)
         {
             string key = _e.SlotStubKey(text, decl);
-            if (!_slotStubs.TryGetValue(key, out var name))
+            if (!_unit.SlotStubs.TryGetValue(key, out var name))
             {
                 name = prefix + _slotStubSeq++;
                 _sb.AppendLine(define(name));
-                _slotStubs[key] = name;
+                _unit.SlotStubs[key] = name;
             }
             return name;
         }
 
-        // Emit (once per chunk) the invoker-ABI trap stub standing in for a member-table
-        // row's invoker thunk that cannot be materialized (see _invokerMissStubs). Unlike a
-        // slotmiss_ stub this one is ENTERED through its real signature — the interpreter
-        // and MethodBase.Invoke both call invokers with the shared (fn, self, args, retType)
-        // ABI — so it carries that exact C++ signature and raises the CATCHABLE
-        // PlatformNotSupportedException instead of aborting: the caller is a program that
-        // asked to invoke a member, not a corrupted dispatch table, and the diagnosis has to
-        // reach it. Deduplicated per chunk on the descriptor text; the sequence counter stays
-        // monotonic across the emission.
+        // The hot-update loader needs a non-null invoker even for an unavailable
+        // layout. Keep the invoker ABI so Invoke can throw a catchable exception.
         private string InvokerMissStub(string desc)
         {
-            if (!_invokerMissStubs.TryGetValue(desc, out var name))
+            if (!_unit.InvokerMissStubs.TryGetValue(desc, out var name))
             {
                 name = $"invmiss_{_invokerMissSeq++}";
                 string lit = desc.Replace("\\", "\\\\").Replace("\"", "\\\"");
                 _sb.AppendLine($"static Dn2CppObject* {name}([[maybe_unused]] void* fn, "
                     + "[[maybe_unused]] Dn2CppObject* self, [[maybe_unused]] Dn2CppObject** args, "
                     + $"[[maybe_unused]] const Dn2CppTypeInfo* retType) {{ dn2cpp_throw_invoker_missing(\"{lit}\", (const void*)&{name}); }}");
-                _invokerMissStubs[desc] = name;
+                _unit.InvokerMissStubs[desc] = name;
             }
             return name;
         }
@@ -3618,9 +3556,9 @@ internal sealed partial class CppEmitter
             // HotUpdate also retains the original table per type. Other readers index slots.
             if (!_e.HotUpdateBase && targets.Count == 0)
             {
-                if (_chunkVtables.TryGetValue(initializer, out string? shared))
+                if (_unit.Vtables.TryGetValue(initializer, out string? shared))
                     return shared;
-                _chunkVtables.Add(initializer, cls.CppVtableName);
+                _unit.Vtables.Add(initializer, cls.CppVtableName);
             }
             _sb.AppendLine($"[[maybe_unused]] static const void* {cls.CppVtableName}[] = {{ {initializer} }};");
             if (targets.Count > 0)
@@ -4577,13 +4515,13 @@ internal sealed partial class CppEmitter
                     if (target is not null)
                     {
                         fnPtr = "(void*)&" + target;
-                        invoker = "(void*)&" + _e.EmitInvokerThunk(_sb, m, _invokerThunks);
+                        invoker = "(void*)&" + _e.EmitInvokerThunk(_sb, m, _unit.InvokerThunks);
                     }
                 }
                 else if (delegateInvoke)
                 {
                     fnPtr = $"(void*)&dginvoke_{cls.CppName}";
-                    invoker = "(void*)&" + RowInvoker(cls, m, () => _e.EmitInvokerThunk(_sb, m, _invokerThunks));
+                    invoker = "(void*)&" + RowInvoker(cls, m, () => _e.EmitInvokerThunk(_sb, m, _unit.InvokerThunks));
                 }
                 // Hot-update base build: a placeholder-bodied intrinsic surface
                 // (the backend's call intrinsics own every call site; the emitted
@@ -4617,7 +4555,7 @@ internal sealed partial class CppEmitter
                     // are declared (see InvokerThunkBlocker) — but the invariant "an
                     // invoker thunk is emitted only when its C++ compiles; otherwise
                     // the row's invoker traps" is asked at every mouth, not assumed.
-                    invoker = "(void*)&" + RowInvoker(cls, m, () => _e.EmitInvokerThunk(_sb, m, _invokerThunks, contextArg));
+                    invoker = "(void*)&" + RowInvoker(cls, m, () => _e.EmitInvokerThunk(_sb, m, _unit.InvokerThunks, contextArg));
                 }
                 // A bodyless interface or abstract class row needs a signature-only
                 // invoker only when a late-bound consumer resolves the receiver's slot
@@ -4636,7 +4574,7 @@ internal sealed partial class CppEmitter
                         // Span<char>), and a thunk over it is C++ that does not compile.
                         // Such a row gets the trapping stub instead: it stays bindable by
                         // name, and the actual invoke raises the catchable diagnosis.
-                        invoker = "(void*)&" + RowInvoker(cls, m, () => _e.EmitInvokerThunk(_sb, m, _invokerThunks));
+                        invoker = "(void*)&" + RowInvoker(cls, m, () => _e.EmitInvokerThunk(_sb, m, _unit.InvokerThunks));
                     }
                     // InstantiationBoundException IS a NotSupportedException, so the type
                     // alone does not filter out the must-escape set (Compilation.IsMustEscape).
@@ -4650,7 +4588,7 @@ internal sealed partial class CppEmitter
                         if (target == m && _e._emit.Contains(declaration.DeclaringClass))
                         {
                             string context = $"delegate_itf_invoke_{m.CppName}";
-                            string thunk = _e.EmitInvokerThunk(_sb, declaration, _invokerThunks);
+                            string thunk = _e.EmitInvokerThunk(_sb, declaration, _unit.InvokerThunks);
                             _sb.AppendLine($"static const Dn2CppDelegateInterfaceInvocation {context} = "
                                 + $"{{ {_e.TypeInfoRef(declaration.DeclaringClass, "delegate method invocation interface")}, {declaration.VtableSlot}, (void*)&{thunk} }};");
                             fnPtr = $"(void*)&{context}";

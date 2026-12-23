@@ -309,14 +309,14 @@ public static class TranspileDriver
                 (fileName, text) => File.WriteAllText(Path.Combine(outDir, fileName), text),
                 options.SplitBytes);
 
-            string outPath = Path.Combine(outDir, "generated.cpp");
+            string outPath = Path.Combine(outDir, GeneratedFiles.Primary);
             // What emission did not stream: the shared header and the primary TU. A build
             // compiles every generated*.cpp; generated.h is include-only. One at a time —
             // ToString() the builder, write it, drop it — so the two final strings never
             // coexist.
-            File.WriteAllText(Path.Combine(outDir, "generated.h"), sources.Header.ToString());
+            File.WriteAllText(Path.Combine(outDir, GeneratedFiles.Header), sources.Header.ToString());
             File.WriteAllText(outPath, sources.Data.ToString());
-            File.WriteAllText(Path.Combine(outDir, "generated-fp-mode.txt"),
+            File.WriteAllText(Path.Combine(outDir, GeneratedFiles.FloatingPointMode),
                 options.FloatingPointMode == FloatingPointMode.Precise ? "precise\n" : "strict\n");
 
             // Hot-update base build: the ABI-contract sidecar the patch converter
@@ -372,7 +372,9 @@ public static class TranspileDriver
             int emitted = compilation.Reachable.Count(m => m.Rva != 0);
             string asms = paths.Count == 1 ? "1 assembly" : $"{paths.Count} assemblies";
             int chunks = sources.BodyChunks + sources.MetadataChunks + sources.DataChunks + sources.HotPathChunks;
-            string splitNote = chunks > 0 ? $" (+{chunks} split TUs, generated.h)" : " (+generated.h)";
+            string splitNote = chunks > 0
+                ? $" (+{chunks} split TUs, {GeneratedFiles.Header})"
+                : $" (+{GeneratedFiles.Header})";
             Console.WriteLine($"dn2cpp: {asms}, {compilation.Classes.Count} types, {emitted} reachable methods -> {outPath}{splitNote}");
             ReportBoundedImports(compilation, options.Verbose);
             if (compilation.GodotClassTrimEnabled)
@@ -565,34 +567,15 @@ public static class TranspileDriver
     private static void RemoveGeneratedSources(string outDir)
     {
         // An interrupted cleanup can leave gaps in any chunk family.
-        foreach (string path in Directory.GetFiles(outDir, "generated_*.cpp"))
-            if (IsNumberedChunk(Path.GetFileName(path)))
+        foreach (string path in Directory.GetFiles(outDir, GeneratedFiles.ChunkPattern))
+            if (GeneratedFiles.IsNumberedChunk(Path.GetFileName(path)))
                 File.Delete(path);
 
-        foreach (string fixedName in new[]
-            {
-                CppOutput.HotFile, CppOutput.HotFastFile, CppOutput.FastFile, CppOutput.InlineCppFile,
-                "generated_platform_isa.cpp",
-                "generated.h", "generated.cpp", "generated-fp-mode.txt", "obfuscation-targets.json",
-            })
+        foreach (string fixedName in GeneratedFiles.FixedNames)
         {
             string path = Path.Combine(outDir, fixedName);
             if (File.Exists(path))
                 File.Delete(path);
         }
-    }
-
-    private static bool IsNumberedChunk(string name)
-    {
-        const string extension = ".cpp";
-        if (!name.EndsWith(extension, StringComparison.Ordinal))
-            return false;
-        int end = name.Length - extension.Length;
-        int start = end;
-        while (start > 0 && char.IsAsciiDigit(name[start - 1]))
-            start--;
-        return start < end && name[start] != '0'
-            && name[..start] is "generated_b" or "generated_m" or "generated_data_" or "generated_"
-            && int.TryParse(name[start..end], out _);
     }
 }

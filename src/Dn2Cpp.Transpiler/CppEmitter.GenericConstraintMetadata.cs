@@ -185,13 +185,9 @@ internal sealed partial class CppEmitter
         private enum ConstraintRecipeUse { TypeParameter, MethodParameter, Ancestry, MethodSignature, FieldType, EventHandler }
         private enum ConstraintRecipeForm { Node, Children, Vector, MethodDefinition }
 
-        private readonly Dictionary<(ConstraintRecipeUse, ConstraintRecipeForm, string), string> _primaryConstraintRecipes = new();
-        private readonly Dictionary<(ConstraintRecipeUse, ConstraintRecipeForm, string), string> _chunkConstraintRecipes = new();
-
         private string InternConstraintRecipe(ConstraintRecipeUse use, ConstraintRecipeForm form, string initializer)
         {
-            // In single-TU mode the class scratch block is appended to Data too.
-            var pool = _o.SplitData && _sb != _o.Data ? _chunkConstraintRecipes : _primaryConstraintRecipes;
+            var pool = _unit.ConstraintRecipes;
             var key = (use, form, initializer);
             if (pool.TryGetValue(key, out var reference))
                 return reference;
