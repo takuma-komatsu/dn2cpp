@@ -5526,58 +5526,28 @@ internal sealed partial class CppEmitter
         List<string> pre, ref int arrSeq, out MethodInfo? unreached)
     {
         unreached = null;
-        if (na.Name is not { } name)
-            return null;
-        // The named member may be declared on an attribute BASE class — walk the chain,
-        // most-derived first. The walk is paired with the reach-side one in
-        // Compilation.ReachAttributesOf: both sides must agree, or the Reachable test below
-        // drops the whole attribute row, or a boxed enum names a type-info reach never noted.
-        if (na.Kind == CustomAttributeNamedArgumentKind.Field)
-        {
-            // The C++ struct chains through its base, so o-> reaches an inherited
-            // field directly.
-            var f = cls.InstanceFieldOnBaseChain(name);
-            if (f is null || RenderNamedArgValue(f.Type, na, pre, ref arrSeq) is not { } val)
-                return null;
-            string cppT = CppTypes.Of(f.Type);
-            string store = cppT.EndsWith("*")
-                ? $"o->{f.CppName} = ({cppT})({val});"
-                : $"o->{f.CppName} = {val};";
-            return f.Type.ContainsGcReferences()
-                ? store + " dn2cpp_gc_write_barrier((void*)o);"
-                : store;
-        }
-        var setter = cls.InstanceMethodOnBaseChain("set_" + name);
-        if (setter is null)
-            return null;
-        if (!_c.Reachable.Contains(setter) || _backend.ShouldSkipMethodBody(setter.DeclaringClass, setter))
+        var target = new NamedAttributeTarget(cls, na);
+        if (target.Setter is { } setter
+            && (!_c.Reachable.Contains(setter) || _backend.ShouldSkipMethodBody(setter.DeclaringClass, setter)))
         {
             unreached = setter;
             return null;
         }
-        var paramType = setter.Signature.ParameterTypes[0];
-        if (RenderNamedArgValue(paramType, na, pre, ref arrSeq) is not { } pval)
+        if (target.DeclaredType is not { } declared || !AttrEncodingMatches(declared, na.Type)
+            || RenderAttrValue(declared, na.Type, na.Value, pre, ref arrSeq) is not { } value)
             return null;
-        // A pointer-typed value takes the same cast as a positional argument.
-        string paramT = CppTypes.Of(paramType);
-        return paramT.EndsWith("*")
-            ? $"{setter.Emittable.CppName}(o, ({paramT})({pval}));"
-            : $"{setter.Emittable.CppName}(o, {pval});";
-    }
+        string cppType = CppTypes.Of(declared);
+        if (cppType.EndsWith("*"))
+            value = $"({cppType})({value})";
+        if (target.Field is not { } field)
+            return $"{target.Setter!.Emittable.CppName}(o, {value});";
 
-    /// <summary>An attribute argument value (positional or named) as an unboxed C++
-    /// expression of the target type's C++ representation. Supports string, the
-    /// integer/floating primitives, bool/char, enums (their underlying integer),
-    /// System.Type (a typeof handle to an emitted type) and single-dimensional arrays
-    /// of those same element shapes (Type[]/string[]/primitive[]/enum[] — built via
-    /// pre-statements appended to <paramref name="pre"/>). Returns null for an
-    /// unsupported shape (object-typed args, an unemitted Type) so the attribute is
-    /// dropped.</summary>
-    private string? RenderNamedArgValue(TypeDesc declared, CustomAttributeNamedArgument<TypeDesc> na,
-        List<string> pre, ref int arrSeq) =>
-        AttrEncodingMatches(declared, na.Type)
-            ? RenderAttrValue(declared, na.Type, na.Value, pre, ref arrSeq)
-            : null;
+        // The C++ struct chains through its base, so o-> also reaches inherited fields.
+        string store = $"o->{field.CppName} = {value};";
+        return declared.ContainsGcReferences()
+            ? store + " dn2cpp_gc_write_barrier((void*)o);"
+            : store;
+    }
 
     private static bool AttrEncodingMatches(TypeDesc declared, TypeDesc encoded)
     {

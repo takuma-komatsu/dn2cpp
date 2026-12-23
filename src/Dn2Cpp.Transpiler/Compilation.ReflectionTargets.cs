@@ -2238,22 +2238,16 @@ internal sealed partial class Compilation
         }
         foreach (var na in da.Named)
         {
-            bool boxed = false;
-            if (na.Kind == CustomAttributeNamedArgumentKind.Property && na.Name is { } pn
-                && da.AttrClass.InstanceMethodOnBaseChain("set_" + pn) is { } sm)
+            var target = new NamedAttributeTarget(da.AttrClass, na);
+            if (target.Setter is { } setter)
             {
-                Reach(sm);
+                Reach(setter);
                 if (na.Value is TypeDesc type)
-                    ReachAccessedType(type, AttributePropertyMembers(sm));
-                boxed = sm.Signature.ParameterTypes.Length > 0 && sm.Signature.ParameterTypes[0].IsObject;
+                    ReachAccessedType(type, AttributePropertyMembers(setter));
             }
-            else if (na.Kind == CustomAttributeNamedArgumentKind.Field && na.Name is { } fn
-                && da.AttrClass.InstanceFieldOnBaseChain(fn) is { } f)
-            {
-                NoteDynamicDependencySource(f.DeclaringClass, f.Handle);
-                boxed = f.Type.IsObject;
-            }
-            NoteAttrArg(na.Type, na.Value, boxed, true);
+            else if (target.Field is { } field)
+                NoteDynamicDependencySource(field.DeclaringClass, field.Handle);
+            NoteAttrArg(na.Type, na.Value, target.BoxesValue, true);
         }
     }
 

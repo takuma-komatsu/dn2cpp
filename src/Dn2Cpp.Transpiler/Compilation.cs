@@ -6210,23 +6210,10 @@ internal sealed partial class Compilation
             }
             foreach (var na in da.Named)
             {
-                // The member may be declared on an attribute BASE class — walk the
-                // chain, paired with the emit-side lookup in CppEmitter.RenderNamedArg: a
-                // setter emit finds but reach never reached fails its Reachable test and
-                // silently drops the whole attribute row, and an object-typed member boxes
-                // its value there.
-                bool boxed = false;
-                if (na.Kind == CustomAttributeNamedArgumentKind.Property && na.Name is { } pn
-                    && da.AttrClass.InstanceMethodOnBaseChain("set_" + pn) is { } sm)
-                {
-                    if (reach)
-                        Reach(sm);
-                    boxed = sm.Signature.ParameterTypes.Length > 0 && sm.Signature.ParameterTypes[0].IsObject;
-                }
-                else if (na.Kind == CustomAttributeNamedArgumentKind.Field && na.Name is { } fn
-                    && da.AttrClass.InstanceFieldOnBaseChain(fn) is { } f)
-                    boxed = f.Type.IsObject;
-                NoteAttrArg(na.Type, na.Value, boxed, keep);
+                var target = new NamedAttributeTarget(da.AttrClass, na);
+                if (reach && target.Setter is { } setter)
+                    Reach(setter);
+                NoteAttrArg(na.Type, na.Value, target.BoxesValue, keep);
             }
         }
     }
