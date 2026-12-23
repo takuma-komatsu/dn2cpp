@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The REAL UniTask 2.5.11 — Cysharp's .NET build from nuget.org (package id
+# The REAL UniTask 2.5.12 — Cysharp's .NET build from nuget.org (package id
 # `UniTask`, MIT), the netstandard/net lane usable outside Unity — transpiled from
 # its OWN shipped IL and run as a native console binary, byte-diffed against the
 # same program on real .NET.
@@ -38,10 +38,10 @@
 #
 # WHY A SEPARATE GATE: a real third-party library transpiled from its own
 # shipped IL needs its own .csproj, because the acquisition path IS under test —
-# a plain <PackageReference Include="UniTask" Version="2.5.11" /> restored from
+# a plain <PackageReference Include="UniTask" Version="2.5.12" /> restored from
 # nuget.org; no DLL is vendored. WHAT is transpiled is pinned by content hash
 # (gates/expected/unitask-dll.sha256, the gdtask discipline): a re-published
-# 2.5.11, a poisoned cache or an accidental version bump fails there, not as a
+# 2.5.12, a poisoned cache or an accidental version bump fails there, not as a
 # mystified gap count. The package's net7.0 lib is its highest TFM, so that is
 # what the sample app restores.
 source "$(dirname "$0")/_common.sh"
@@ -62,9 +62,9 @@ echo "== 2/7 Building the driver against the real NuGet UniTask =="
 # The restore needs nuget.org exactly once per machine; with the package neither
 # cached nor reachable the prerequisite is absent, which is a SKIP, not a pass.
 nuget_packages="$(nuget_global_packages_root)"
-if [ ! -d "$nuget_packages/unitask/2.5.11" ] \
+if [ ! -d "$nuget_packages/unitask/2.5.12" ] \
     && ! curl -fsI --max-time 15 https://api.nuget.org/v3/index.json >/dev/null 2>&1; then
-    gate_skip "UniTask 2.5.11 is not in the NuGet cache and nuget.org is unreachable"
+    gate_skip "UniTask 2.5.12 is not in the NuGet cache and nuget.org is unreachable"
 fi
 # Package acquisition is part of this gate's subject. run-all-gates excludes the
 # project from its prebuild, so this build must run under DN2CPP_SKIP_BUILD too.
@@ -78,13 +78,13 @@ unitask="samples/dotnet/$project/bin/$CONFIG/$TFM/UniTask.dll"
 # gate transpiles is pinned by hash.
 unitask_sha="$(shasum -a 256 "$unitask" | awk '{print $1}')"
 if [ "$unitask_sha" != "$(cat "$UNITASK_SHA_EXPECTED")" ]; then
-    echo "FAIL: UniTask.dll is not the pinned 2.5.11 net7.0 build" >&2
+    echo "FAIL: UniTask.dll is not the pinned 2.5.12 net7.0 build" >&2
     echo "      expected: $(cat "$UNITASK_SHA_EXPECTED")  ($UNITASK_SHA_EXPECTED)" >&2
     echo "      actual:   $unitask_sha" >&2
     echo "      A different UniTask means different IL — re-audit before re-freezing." >&2
     exit 1
 fi
-echo "UniTask.dll: $unitask_sha (pinned 2.5.11)"
+echo "UniTask.dll: $unitask_sha (pinned 2.5.12)"
 
 echo "== 3/7 Transpiling for real (tier 2: NO flags — the adoption must auto-decline) =="
 prepare_cli
@@ -192,5 +192,5 @@ if [ "$assertions_failed" -ne 0 ]; then
     exit 1
 fi
 gate_cache_commit
-echo "OK — the real UniTask 2.5.11, transpiled from its own IL with zero flags,"
+echo "OK — the real UniTask 2.5.12, transpiled from its own IL with zero flags,"
 echo "     ran byte-identically to real .NET."

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The real MessagePack-CSharp 4.0.0 NuGet packages and source generator:
+# The real MessagePack-CSharp 4.1.2 NuGet packages and source generator:
 # indexed and map-keyed objects, ignored members and serialization constructors,
 # collection formatters, interface unions, a composite factory with a custom
 # formatter, direct reader/writer use, ReadOnlySequence input and Lz4BlockArray
@@ -23,7 +23,7 @@ echo "corelib: $corelib"
 
 echo "== 2/7 Building the driver against the real NuGet MessagePack-CSharp =="
 nuget_packages="$(nuget_global_packages_root)"
-packages=(messagepack/4.0.0 messagepack.lz4/4.0.0 serializerfoundation/1.4.2
+packages=(messagepack/4.1.2 messagepack.lz4/4.1.2 serializerfoundation/1.4.2
     nativecompressions.lz4{,.core,.runtime}/1.3.4
     nativecompressions.lz4.runtime.{android-arm,android-arm64,android-x64,ios-arm64,ios-x64}/1.3.4
     nativecompressions.lz4.runtime.{linux,linux-musl,maccatalyst,osx,win}-{arm64,x64}/1.3.4)
@@ -146,4 +146,4 @@ if [ "$assertions_failed" -ne 0 ]; then
 fi
 echo "stderr: empty on both sides"
 gate_cache_commit
-echo "OK — the real MessagePack-CSharp 4.0.0 ran byte-identically to real .NET."
+echo "OK — the real MessagePack-CSharp 4.1.2 ran byte-identically to real .NET."

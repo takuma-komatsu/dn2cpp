@@ -19,7 +19,7 @@
          MemoryPack.Core (the only runtime assembly) plus the source generator, whose
          output is part of what the gate transpiles. The DLL's content is pinned by
          gates/expected/memorypack-dll.sha256. -->
-    <PackageReference Include="MemoryPack" Version="1.21.4" />
+    <PackageReference Include="MemoryPack" Version="1.22.0" />
   </ItemGroup>
 
 </Project>

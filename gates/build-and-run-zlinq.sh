@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The real ZLinq 1.5.6 core NuGet package: zero-allocation LINQ pipeline,
+# The real ZLinq 1.6.1 core NuGet package: zero-allocation LINQ pipeline,
 # where/select/select2, take/skip/takeWhile/skipWhile, aggregations (sum/min/max/average),
 # chunk, orderby, groupby, set operations (distinct/union/intersect/except),
 # zip, join, dictionary/array/list materialization, exact-diffed against real .NET.
@@ -17,9 +17,9 @@ echo "corelib: $corelib"
 
 echo "== 2/7 Building the driver against the real NuGet ZLinq =="
 nuget_packages="$(nuget_global_packages_root)"
-if [ ! -d "$nuget_packages/zlinq/1.5.6" ] \
+if [ ! -d "$nuget_packages/zlinq/1.6.1" ] \
     && ! curl -fsI --max-time 15 https://api.nuget.org/v3/index.json >/dev/null 2>&1; then
-    gate_skip "ZLinq 1.5.6 is not in the NuGet cache and nuget.org is unreachable"
+    gate_skip "ZLinq 1.6.1 is not in the NuGet cache and nuget.org is unreachable"
 fi
 build_gate_proj "samples/dotnet/$project/$project.csproj"
 app="samples/dotnet/$project/bin/$CONFIG/$TFM/$project.dll"
@@ -30,12 +30,12 @@ zlinq="samples/dotnet/$project/bin/$CONFIG/$TFM/ZLinq.dll"
 zlinq_sha="$(shasum -a 256 "$zlinq" | awk '{print $1}')"
 if [ "$zlinq_sha" != "$(cat "$ZLINQ_SHA_EXPECTED")" ]; then
     # The package ships a net10.0 lib, so that is what the sample app restores.
-    echo "FAIL: ZLinq.dll is not the pinned 1.5.6 net10.0 build" >&2
+    echo "FAIL: ZLinq.dll is not the pinned 1.6.1 net10.0 build" >&2
     echo "      expected: $(cat "$ZLINQ_SHA_EXPECTED")  ($ZLINQ_SHA_EXPECTED)" >&2
     echo "      actual:   $zlinq_sha" >&2
     exit 1
 fi
-echo "ZLinq.dll: $zlinq_sha (pinned 1.5.6)"
+echo "ZLinq.dll: $zlinq_sha (pinned 1.6.1)"
 
 echo "== 3/7 Transpiling the real package =="
 prepare_cli
@@ -125,4 +125,4 @@ if [ "$assertions_failed" -ne 0 ]; then
 fi
 echo "stderr: empty on both sides"
 gate_cache_commit
-echo "OK — the real ZLinq 1.5.6 ran byte-identically to real .NET."
+echo "OK — the real ZLinq 1.6.1 ran byte-identically to real .NET."

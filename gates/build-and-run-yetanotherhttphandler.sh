@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# YetAnotherHttpHandler 1.11.5's unmodified managed source and official native
+# YetAnotherHttpHandler 1.11.7's unmodified managed source and official native
 # asset: exact P/Invoke token discovery, native-asset link, Rust-thread async
 # callbacks, and response-body delivery under incremental GC.
 source "$(dirname "$0")/_common.sh"

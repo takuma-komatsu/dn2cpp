@@ -1,16 +1,16 @@
 // Generated gRPC client+server stub code, checked in rather than regenerated at
 // build time so neither the probe nor the gate-infrastructure server csproj
 // carries a permanent Grpc.Tools reference. Produced by the grpc_csharp_plugin
-// bundled with Grpc.Tools 2.83.0 (protoc libprotoc 35.1) from
+// bundled with Grpc.Tools 2.86.0 (protoc libprotoc 35.1) from
 // ../protos/greet.proto with GrpcServices="Both": the client stub
 // (GreeterClient, used by GrpcProbe and samples/dotnet/GrpcUnary) and the server
 // base (GreeterBase, BindService, used by samples/dotnet/GrpcUnaryServer) both
 // come from this one shared file.
 //
 // To regenerate: from a throwaway project referencing
-//   <PackageReference Include="Grpc.Tools" Version="2.83.0" PrivateAssets="All" />
-//   <PackageReference Include="Grpc.Net.Client" Version="2.80.0" />
-//   <PackageReference Include="Google.Protobuf" Version="3.35.1" />
+//   <PackageReference Include="Grpc.Tools" Version="2.86.0" PrivateAssets="All" />
+//   <PackageReference Include="Grpc.Net.Client" Version="2.85.0" />
+//   <PackageReference Include="Google.Protobuf" Version="3.37.1" />
 //   <Protobuf Include="greet.proto" GrpcServices="Both" />
 // run `dotnet build -c Release`, then copy obj/Release/<tfm>/Greet.cs and
 // obj/Release/<tfm>/GreetGrpc.cs here (re-adding this header comment).

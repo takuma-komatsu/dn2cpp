@@ -17,12 +17,12 @@ YAHA_MODULE=Cysharp.Net.Http.YetAnotherHttpHandler.Native
 
 require_aspnetcore_runtime
 nuget_packages=$(nuget_global_packages_root)
-if { [ ! -d "$nuget_packages/magiconion.client/7.10.2" ] \
-        || [ ! -d "$nuget_packages/magiconion.serialization.messagepack/7.10.2" ] \
-        || [ ! -d "$nuget_packages/messagepack/3.1.7" ] \
-        || [ ! -d "$nuget_packages/messagepackanalyzer/3.1.7" ]; } \
+if { [ ! -d "$nuget_packages/magiconion.client/7.12.0" ] \
+        || [ ! -d "$nuget_packages/magiconion.serialization.messagepack/7.12.0" ] \
+        || [ ! -d "$nuget_packages/messagepack/3.1.12" ] \
+        || [ ! -d "$nuget_packages/messagepackanalyzer/3.1.12" ]; } \
     && ! curl -fsI --max-time 15 https://api.nuget.org/v3/index.json >/dev/null 2>&1; then
-    gate_skip "MagicOnion.Client 7.10.2 and its source-generator/MessagePack dependencies are not all in the NuGet cache and nuget.org is unreachable"
+    gate_skip "MagicOnion.Client 7.12.0 and its source-generator/MessagePack dependencies are not all in the NuGet cache and nuget.org is unreachable"
 fi
 
 echo "== 1/7 Acquiring and building the pinned YetAnotherHttpHandler source =="

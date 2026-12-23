@@ -13,7 +13,7 @@
     <!-- The REAL .NET UniTask from nuget.org (Cysharp, MIT) — the acquisition path is
          part of what the gate tests; no DLL is vendored. The DLL's content is pinned
          by gates/expected/unitask-dll.sha256. -->
-    <PackageReference Include="UniTask" Version="2.5.11" />
+    <PackageReference Include="UniTask" Version="2.5.12" />
   </ItemGroup>
 
 </Project>
