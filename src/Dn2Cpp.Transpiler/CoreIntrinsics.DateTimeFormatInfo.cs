@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Reflection.Metadata;
+using ManagedMember = Dn2Cpp.DateTimeFormatInfoManagedBodyContract.Member;
 
 namespace Dn2Cpp;
 
@@ -7,25 +8,51 @@ internal static partial class CoreIntrinsics
 {
     // Keep the algorithms above the frozen DTFI storage boundary in CoreLib IL.
     internal static bool IsDateTimeFormatInfoManagedBody(MethodInfo method) =>
-        DateTimeFormatInfoManagedBodyContract.IsName(method.DeclaringClass.FullName, method.Name)
-        && !method.Handle.IsNil
-        && DateTimeFormatInfoManagedBodyContract.IsDefinition(method.Module.Reader, method.Handle,
-            method.DeclaringClass.FullName, method.Name)
-        && (IsDateTimeFormatInfoDayName(method)
-        || IsDateTimeFormatInfoDayArrayGetter(method)
-        || IsDateTimeFormatInfoMonthName(method)
-        || IsDateTimeFormatInfoMonthArrayGetter(method)
-        || IsDateTimeFormatInfoInternalMonthName(method)
-        || IsDateTimeFormatInfoAllDateTimePatterns(method)
-        || IsDateTimeFormatInfoPatternCombinator(method)
-        || IsDateTimeFormatInfoAllPatternGetter(method)
-        || IsDateTimeFormatInfoParserFlagGetter(method)
-        || IsDateTimeFormatInfoYearMonthAdjustment(method));
+        TryGetDateTimeFormatInfoManagedBody(method, out _);
+
+    private static bool TryGetDateTimeFormatInfoManagedBody(MethodInfo method, out ManagedMember member)
+    {
+        member = ManagedMember.None;
+        if (method.DeclaringClass.FullName != DateTimeFormatInfoManagedBodyContract.Owner || method.Handle.IsNil
+            || !DateTimeFormatInfoManagedBodyContract.TryGetDefinition(method.Module.Reader, method.Handle,
+                method.Name, out member, out var attributes)
+            || !IsDateTimeFormatInfoMethodOwner(method, attributes))
+            return false;
+        var reader = method.Module.Reader;
+        var definition = reader.GetMethodDefinition(method.Handle);
+        return IsDateTimeFormatInfoManagedSignature(member, reader.GetBlobReader(definition.Signature),
+            method.Signature, method.Module);
+    }
+
+    private static bool IsDateTimeFormatInfoManagedSignature(ManagedMember member, BlobReader blob,
+        MethodSignature<TypeDesc> signature, Module module) => member switch
+    {
+        ManagedMember.DayName => IsDateTimeFormatInfoDayNameSignature(blob)
+            && IsDateTimeFormatInfoDayNameDecodedSignature(signature, module),
+        ManagedMember.MonthName => IsDateTimeFormatInfoMonthNameSignature(blob)
+            && IsDateTimeFormatInfoMonthNameDecodedSignature(signature),
+        ManagedMember.InternalMonthName => IsDateTimeFormatInfoInternalMonthNameSignature(blob)
+            && IsDateTimeFormatInfoInternalMonthNameDecodedSignature(signature, module),
+        ManagedMember.NameArrayGetter or ManagedMember.AllPatternGetter =>
+            IsDateTimeFormatInfoArraySignature(blob, hasBoolean: false)
+            && IsDateTimeFormatInfoArrayDecodedSignature(signature, hasBoolean: false),
+        ManagedMember.AllDateTimePatterns => IsDateTimeFormatInfoAllDateTimePatternsSignature(blob)
+            && IsDateTimeFormatInfoAllDateTimePatternsDecodedSignature(signature),
+        ManagedMember.CombinedPatterns or ManagedMember.MergedPatterns =>
+            IsDateTimeFormatInfoPatternCombinatorSignature(blob, member == ManagedMember.CombinedPatterns)
+            && IsDateTimeFormatInfoPatternCombinatorDecodedSignature(signature, member == ManagedMember.CombinedPatterns),
+        ManagedMember.ParserFlagGetter => IsDateTimeFormatInfoParserFlagGetterSignature(blob)
+            && IsDateTimeFormatInfoParserFlagGetterDecodedSignature(signature),
+        ManagedMember.YearMonthAdjustment => IsDateTimeFormatInfoYearMonthAdjustmentSignature(blob)
+            && IsDateTimeFormatInfoYearMonthAdjustmentDecodedSignature(signature),
+        _ => false,
+    };
 
     internal static bool IsDateTimeFormatInfoBoundary(MethodInfo method) =>
-        IsDateTimeFormatInfoDayArray(method)
-        || IsDateTimeFormatInfoMonthArray(method)
-        || IsDateTimeFormatInfoUnclonedPatternGetter(method)
+        IsDateTimeFormatInfoBoundary(method, out _);
+
+    private static bool IsDateTimeFormatInfoBoundary(MethodInfo method, out DateTimeFormatArray array) =>
+        TryGetDateTimeFormatInfoArray(method, out array)
         || IsDateTimeFormatInfoEraName(method)
         || IsDateTimeFormatInfoFormatFlags(method)
         || IsDateTimeFormatInfoHasForceTwoDigitYears(method)
@@ -35,64 +62,43 @@ internal static partial class CoreIntrinsics
         || IsDateTimeFormatInfoCalendarSetter(method)
         || IsDateTimeFormatInfoTokenize(method);
 
-    internal static bool IsDateTimeFormatInfoSupportedName(string name) => name is
-        "GetAbbreviatedDayName" or "GetDayName" or "GetShortestDayName"
-        or "get_AbbreviatedDayNames" or "get_DayNames" or "get_ShortestDayNames"
-        or "InternalGetAbbreviatedDayOfWeekNames" or "InternalGetDayOfWeekNames" or "InternalGetSuperShortDayNames"
-        or "GetAbbreviatedMonthName" or "GetMonthName" or "InternalGetMonthName"
-        or "get_AbbreviatedMonthNames" or "get_MonthNames" or "get_AbbreviatedMonthGenitiveNames" or "get_MonthGenitiveNames"
-        or "InternalGetAbbreviatedMonthNames" or "InternalGetMonthNames"
-        or "InternalGetGenitiveMonthNames" or "InternalGetLeapYearMonthNames"
-        or "GetAllDateTimePatterns" or "GetCombinedPatterns" or "GetMergedPatterns"
-        or "get_AllYearMonthPatterns" or "get_AllShortDatePatterns" or "get_AllLongDatePatterns"
-        or "get_AllShortTimePatterns" or "get_AllLongTimePatterns"
-        or "get_UnclonedYearMonthPatterns" or "get_UnclonedShortDatePatterns" or "get_UnclonedLongDatePatterns"
-        or "get_UnclonedShortTimePatterns" or "get_UnclonedLongTimePatterns"
-        or "GetEraName" or "GetAbbreviatedEraName" or "get_FormatFlags" or "get_HasForceTwoDigitYears"
-        or "get_GeneralShortTimePattern" or "get_GeneralLongTimePattern" or "get_DateTimeOffsetPattern"
-        or "get_FullTimeSpanPositivePattern" or "get_FullTimeSpanNegativePattern"
-        or "get_Calendar" or "set_Calendar" or "Tokenize" or "YearMonthAdjustment"
-        || IsDateTimeFormatInfoSpanName(name) || IsDateTimeFormatInfoParserFlagGetterName(name);
+    internal static bool IsDateTimeFormatInfoSupportedName(string name) =>
+        DateTimeFormatInfoManagedBodyContract.Classify(name) != ManagedMember.None
+        || ClassifyDateTimeFormatInfoArray(name).Kind != DateTimeFormatArrayKind.None
+        || name is "GetEraName" or "GetAbbreviatedEraName" or "get_FormatFlags" or "get_HasForceTwoDigitYears"
+            or "get_GeneralShortTimePattern" or "get_GeneralLongTimePattern" or "get_DateTimeOffsetPattern"
+            or "get_FullTimeSpanPositivePattern" or "get_FullTimeSpanNegativePattern"
+            or "get_Calendar" or "set_Calendar" or "Tokenize"
+        || IsDateTimeFormatInfoSpanName(name);
 
     // A reference must preserve the declaration's raw calling convention and
     // decoded types before the intrinsic-mapped owner's normal fallback runs.
     internal static bool IsDateTimeFormatInfoReference(MethodInfo method,
         MethodSignature<TypeDesc> signature, BlobReader blob)
     {
-        if ((!IsDateTimeFormatInfoManagedBody(method) && !IsDateTimeFormatInfoBoundary(method))
+        bool managed = TryGetDateTimeFormatInfoManagedBody(method, out var member);
+        DateTimeFormatArray array = default;
+        if ((!managed && !IsDateTimeFormatInfoBoundary(method, out array))
             || signature.Header.RawValue != method.Signature.Header.RawValue
             || signature.GenericParameterCount != method.Signature.GenericParameterCount
             || signature.ParameterTypes.Length != method.Signature.ParameterTypes.Length
             || signature.RequiredParameterCount != signature.ParameterTypes.Length)
             return false;
+        if (managed)
+            return IsDateTimeFormatInfoManagedSignature(member, blob, signature, method.Module);
+        if (array.Kind != DateTimeFormatArrayKind.None)
+            return IsDateTimeFormatInfoArraySignature(blob, array.HasBoolean)
+                && IsDateTimeFormatInfoArrayDecodedSignature(signature, array.HasBoolean);
         string name = method.Name;
-        if (name is "GetAbbreviatedDayName" or "GetDayName" or "GetShortestDayName")
-            return IsDateTimeFormatInfoDayNameSignature(blob)
-                && IsDateTimeFormatInfoDayNameDecodedSignature(signature, method.Module);
-        if (name is "GetAbbreviatedMonthName" or "GetMonthName")
-            return IsDateTimeFormatInfoMonthNameSignature(blob)
-                && IsDateTimeFormatInfoMonthNameDecodedSignature(signature, method.Module);
         if (name is "GetEraName" or "GetAbbreviatedEraName")
             return IsDateTimeFormatInfoEraNameSignature(blob)
                 && IsDateTimeFormatInfoEraNameDecodedSignature(signature, method.Module);
-        if (name == "InternalGetMonthName")
-            return IsDateTimeFormatInfoInternalMonthNameSignature(blob)
-                && IsDateTimeFormatInfoInternalMonthNameDecodedSignature(signature, method.Module);
-        if (name == "GetAllDateTimePatterns")
-            return IsDateTimeFormatInfoAllDateTimePatternsSignature(blob)
-                && IsDateTimeFormatInfoAllDateTimePatternsDecodedSignature(signature);
-        if (name is "GetCombinedPatterns" or "GetMergedPatterns")
-            return IsDateTimeFormatInfoPatternCombinatorSignature(blob, name == "GetCombinedPatterns")
-                && IsDateTimeFormatInfoPatternCombinatorDecodedSignature(signature, name == "GetCombinedPatterns");
         if (name == "get_FormatFlags")
             return IsDateTimeFormatInfoFormatFlagsSignature(blob)
                 && IsDateTimeFormatInfoFormatFlagsDecodedSignature(signature, method.Module);
-        if (name == "YearMonthAdjustment")
-            return IsDateTimeFormatInfoYearMonthAdjustmentSignature(blob)
-                && IsDateTimeFormatInfoYearMonthAdjustmentDecodedSignature(signature);
-        if (name == "get_HasForceTwoDigitYears" || IsDateTimeFormatInfoParserFlagGetterName(name))
-            return IsDateTimeFormatInfoParserFlagGetterSignature(blob)
-                && IsDateTimeFormatInfoParserFlagGetterDecodedSignature(signature);
+        if (name == "get_HasForceTwoDigitYears")
+            return IsDateTimeFormatInfoHasForceTwoDigitYearsSignature(blob)
+                && IsDateTimeFormatInfoHasForceTwoDigitYearsDecodedSignature(signature);
         if (name is "get_GeneralShortTimePattern" or "get_GeneralLongTimePattern" or "get_DateTimeOffsetPattern"
             or "get_FullTimeSpanPositivePattern" or "get_FullTimeSpanNegativePattern")
             return IsDateTimeFormatInfoGeneralTimePatternSignature(blob)
@@ -109,16 +115,14 @@ internal static partial class CoreIntrinsics
         if (name == "Tokenize")
             return IsDateTimeFormatInfoTokenizeSignature(blob)
                 && IsDateTimeFormatInfoTokenizeDecodedSignature(signature, method.Module);
-        bool hasBoolean = name == "InternalGetGenitiveMonthNames";
-        return IsDateTimeFormatInfoMonthArraySignature(blob, hasBoolean)
-            && IsDateTimeFormatInfoMonthArrayDecodedSignature(signature, hasBoolean);
+        return false;
     }
 
     private static bool IsDateTimeFormatInfoMethodOwner(MethodInfo method, MethodAttributes attributes,
         int genericArity = 0)
     {
         var cls = method.DeclaringClass;
-        if (cls.FullName != "System.Globalization.DateTimeFormatInfo"
+        if (cls.FullName != DateTimeFormatInfoManagedBodyContract.Owner
             || method.Module.AssemblyName != "System.Private.CoreLib" || cls.Module != method.Module
             || cls.Handle.IsNil || method.Handle.IsNil || method.IsSynthetic || cls.IsValueType || cls.IsInterface
             || cls.GenericArity != 0 || cls.Context.TypeArgs.Length != 0 || cls.Context.MethodArgs.Length != 0

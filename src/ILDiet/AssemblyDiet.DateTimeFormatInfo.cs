@@ -13,7 +13,7 @@ internal sealed partial class AssemblyDiet
             || method.MetadataToken.TokenType != TokenType.Method || method.MetadataToken.RID == 0
             || !_byModule.TryGetValue(method.Module, out var assembly))
             return false;
-        return DateTimeFormatInfoManagedBodyContract.IsDefinition(MetadataReaderExtensions.GetMetadataReader(assembly.PE),
-            MetadataTokens.MethodDefinitionHandle((int)method.MetadataToken.RID), owner, method.Name);
+        return DateTimeFormatInfoManagedBodyContract.TryGetDefinition(MetadataReaderExtensions.GetMetadataReader(assembly.PE),
+            MetadataTokens.MethodDefinitionHandle((int)method.MetadataToken.RID), method.Name, out _, out _);
     }
 }
