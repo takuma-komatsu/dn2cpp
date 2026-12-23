@@ -794,16 +794,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 Emit($"{argument.Name} = {CoerceToSlot(new StackEntry(argument.Name, argument.Kind, argument.CppType), argument.Type, argument.CppType)};");
         SetupNoAliasSpanLocals(insns);
 
-        // The reachability scanner computed the identical pass with the same
-        // Compilation-backed callbacks (Compilation.ScanBodyForGenerics), so
-        // the folds and elisions here mirror the reachable set exactly.
-        // Memoized per method: the reachability scan fills, both the planning and
-        // the emission compile hit — soundness argument at
-        // BranchLiveness.ComputeCached.
-        _liveness = BranchLiveness.ComputeCached(_method, insns, bodyBlock,
-            tok => _c.ConstFoldedCallTarget(_module, tok),
-            tok => _c.ClassifyTypeIdentityCall(_module, tok),
-            (tokA, tokB) => _c.TypeEqualityVerdict(_module, tokA, tokB, _method.Context));
+        _liveness = _c.GetBranchLiveness(_method, insns, bodyBlock);
 
         foreach (var insn in insns)
         {
@@ -814,7 +805,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 continue;
             if (ILDecoder.IsBranch(insn.OpCode))
             {
-                if (_liveness?.VerdictAt(insn.Offset) != false)
+                if (_liveness?.VerdictAt(insn.Offset)?.Taken != false)
                 {
                     _labels.Add((int)insn.Operand);
                     NoteBranchSource((int)insn.Operand, insn);
@@ -1016,12 +1007,8 @@ internal sealed partial class MethodCompiler : IEvalStack
 
             if (_unreachable)
                 continue;
-            // A folded type-identity window (ldtoken..op_Equality) is
-            // elided wholesale — nothing is pushed, no type-info is referenced,
-            // and the closing branch (not elided; handled by its VerdictAt arm)
-            // emits the single live edge popping nothing. The window is
-            // stack-neutral, so the entry stack recorded at its start is
-            // exactly the stack the branch continues with.
+            // The first instruction of an elided window can still be a join.
+            // Its entry stack carries through to the closing branch.
             if (_liveness?.ElidedAt(insn.Offset) == true)
                 continue;
             // Text emitted since the last translated instruction is a label or an
@@ -2945,64 +2932,35 @@ internal sealed partial class MethodCompiler : IEvalStack
                 _unreachable = true;
                 break;
             case ILOpCode.Brtrue: case ILOpCode.Brtrue_s:
-            {
-                // A folded-guard branch (BranchLiveness): the operand is a
-                // const-folded getter's constant or a folded typeof comparison,
-                // so emit only the live edge — taken becomes an unconditional
-                // goto with a dead fall-through, not-taken falls through
-                // recording no edge to the (dead) target. A folded getter's
-                // constant WAS pushed and comes off the stack; a folded
-                // type-identity window was elided wholesale and pushed
-                // nothing, so its branch pops nothing.
-                if (_liveness?.VerdictAt(insn.Offset) is bool taken)
-                {
-                    if (!_liveness.FoldedWindowBranch(insn.Offset))
-                        Pop();
-                    if (taken)
-                    {
-                        BranchTo((int)insn.Operand, emitGoto: true);
-                        _unreachable = true;
-                    }
-                    break;
-                }
-                var a = Pop();
-                // Statically non-null operand (a non-nullable value-type box): the
-                // branch is always taken. Emitting it unconditionally and marking the
-                // fall-through dead lets the never-executed reference-type path drop
-                // out — that path otherwise merges a value-local address against a
-                // span byref at the comparand and trips the stack-consistency check.
-                if (a.NonNull)
-                {
-                    BranchTo((int)insn.Operand, emitGoto: true);
-                    _unreachable = true;
-                    break;
-                }
-                string cond = a.Kind is StackKind.Ref or StackKind.Ptr ? $"{a.Expr} != nullptr" : $"{a.Expr} != 0";
-                BranchTo((int)insn.Operand, emitGoto: true, cond);
-                break;
-            }
             case ILOpCode.Brfalse: case ILOpCode.Brfalse_s:
             {
-                // Folded-guard branch: same single-live-edge emission (and the
-                // same pop rule) as brtrue.
-                if (_liveness?.VerdictAt(insn.Offset) is bool takenF)
+                if (_liveness?.VerdictAt(insn.Offset) is { } fold)
                 {
-                    if (!_liveness.FoldedWindowBranch(insn.Offset))
+                    if (fold.PopCondition)
                         Pop();
-                    if (takenF)
+                    if (fold.Taken)
                     {
                         BranchTo((int)insn.Operand, emitGoto: true);
                         _unreachable = true;
                     }
                     break;
                 }
+                bool branchOnTrue = op is ILOpCode.Brtrue or ILOpCode.Brtrue_s;
                 var a = Pop();
-                // Statically non-null operand: brfalse is never taken — fall through
-                // and do not record the target as reachable from here.
+                // A non-nullable box takes only the true edge. Recording both
+                // can merge a value-local address with a span byref at the join.
                 if (a.NonNull)
+                {
+                    if (branchOnTrue)
+                    {
+                        BranchTo((int)insn.Operand, emitGoto: true);
+                        _unreachable = true;
+                    }
                     break;
-                string cond = a.Kind is StackKind.Ref or StackKind.Ptr ? $"{a.Expr} == nullptr" : $"{a.Expr} == 0";
-                BranchTo((int)insn.Operand, emitGoto: true, cond);
+                }
+                string test = branchOnTrue ? "!=" : "==";
+                string zero = a.Kind is StackKind.Ref or StackKind.Ptr ? "nullptr" : "0";
+                BranchTo((int)insn.Operand, emitGoto: true, $"{a.Expr} {test} {zero}");
                 break;
             }
             case ILOpCode.Beq: case ILOpCode.Beq_s: CondBranch(insn, "==", false); break;

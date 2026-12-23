@@ -13,6 +13,9 @@ internal enum TypeIdentityCall
     OpInequality,
 }
 
+/// <summary>A folded getter still pushes its condition. An elided window pushes nothing.</summary>
+internal readonly record struct FoldedBranch(bool Taken, bool PopCondition);
+
 /// <summary>Branch-granular liveness for a body whose branch verdict folds at compile time.
 /// Reachability is method-granular with no branch pruning, so once a guard folds to a
 /// constant its dead arm would still pull its callees into the tree — where an unmapped
@@ -27,12 +30,9 @@ internal enum TypeIdentityCall
 ///    `if (typeof(A) ==/!= typeof(B))` — when both tokens resolve to closed types
 ///    (<c>Compilation.TypeEqualityVerdict</c>). The five pre-branch instructions of such a
 ///    window are additionally ELIDED (<see cref="ElidedAt"/>) and the branch then pops
-///    nothing (<see cref="FoldedWindowBranch"/>), so no dead type-info loads are emitted.
-/// Both consumers share this pass — the reachability scanner
-/// (Compilation.ScanBodyForGenerics) and the emitter (MethodCompiler.Compile) skip the same
-/// instructions and fold the same branches — so the emitted call graph and the reachable set
-/// agree exactly. That agreement holds only because both sides compute THIS pass with the
-/// same Compilation-backed callbacks; never give one side a private variant.
+///    nothing, so no dead type-info loads are emitted.
+/// Reachability, shared-body validation and emission use <see cref="Compilation.GetBranchLiveness"/>
+/// so they agree on the live edges in each method context.
 ///
 /// Conservative bail-outs (Compute returns null, callers treat the body as fully live, and
 /// any dead-arm leaf falls back to the bounded-method cut):
@@ -49,20 +49,15 @@ internal enum TypeIdentityCall
 internal sealed partial class BranchLiveness
 {
     private readonly HashSet<int> _liveOffsets;
-    private readonly Dictionary<int, bool> _verdicts;
-    // Offsets of the pre-branch instructions of each folded window
-    // (skipped by emission), and branches whose condition was elided
-    // (they pop nothing).
+    private readonly Dictionary<int, FoldedBranch> _verdicts;
     private readonly HashSet<int>? _elided;
-    private readonly HashSet<int>? _windowBranches;
 
-    private BranchLiveness(HashSet<int> liveOffsets, Dictionary<int, bool> verdicts,
-        HashSet<int>? elided, HashSet<int>? windowBranches)
+    private BranchLiveness(HashSet<int> liveOffsets, Dictionary<int, FoldedBranch> verdicts,
+        HashSet<int>? elided)
     {
         _liveOffsets = liveOffsets;
         _verdicts = verdicts;
         _elided = elided;
-        _windowBranches = windowBranches;
     }
 
     internal static HashSet<int> NonFallthroughEntries(List<Instruction> insns, MethodBodyBlock body)
@@ -87,19 +82,12 @@ internal sealed partial class BranchLiveness
 
     public bool LiveAt(int offset) => _liveOffsets.Contains(offset);
 
-    /// <summary>For a brtrue/brfalse whose operand is a folded constant: whether
-    /// the branch is taken. Null for every dynamic branch.</summary>
-    public bool? VerdictAt(int offset) => _verdicts.TryGetValue(offset, out bool taken) ? taken : null;
+    public FoldedBranch? VerdictAt(int offset) => _verdicts.TryGetValue(offset, out var fold) ? fold : null;
 
     /// <summary>Whether the (live) instruction at this offset belongs to a folded
     /// window: the emitter skips it entirely — nothing is pushed,
     /// no type-info is referenced.</summary>
     public bool ElidedAt(int offset) => _elided is not null && _elided.Contains(offset);
-
-    /// <summary>Whether the folded branch at this offset closes a
-    /// window: its condition operand was never pushed, so the emitter must not
-    /// pop one (a folded GETTER's constant push is real and does come off).</summary>
-    public bool FoldedWindowBranch(int offset) => _windowBranches is not null && _windowBranches.Contains(offset);
 
     /// <summary>Compute liveness for one body, or null when the pass does not
     /// apply (see the class remarks). <paramref name="foldedConst"/> resolves a
@@ -115,9 +103,27 @@ internal sealed partial class BranchLiveness
         // 1. Verdicts: every folded pattern whose result directly feeds the next
         // branch. The constant decides the edge; brtrue takes it when true,
         // brfalse when false.
-        Dictionary<int, bool>? verdicts = null;
-        List<(int Start, int Branch)>? windows = null; // instruction INDICES
+        Dictionary<int, FoldedBranch>? verdicts = null;
+        HashSet<int>? elided = null;
         HashSet<int>? targets = null;
+
+        void Fold(int start, int branch, FoldedBranch decision)
+        {
+            // Entry at the first producer is safe. Any later entry, including
+            // the branch itself, can supply a different condition.
+            targets ??= NonFallthroughEntries(insns, body);
+            for (int k = start + 1; k <= branch; k++)
+                if (targets.Contains(insns[k].Offset))
+                    return;
+
+            (verdicts ??= new())[insns[branch].Offset] = decision;
+            if (decision.PopCondition)
+                return;
+            elided ??= new();
+            for (int k = start; k < branch; k++)
+                elided.Add(insns[k].Offset);
+        }
+
         var binder = CoreLibBinderTrace.ClassifyGuardCaller(method, body);
         for (int i = 0; i + 1 < insns.Count; i++)
         {
@@ -130,16 +136,12 @@ internal sealed partial class BranchLiveness
             if (binder != CoreLibBinderTrace.Kind.None && !isTrue
                 && CoreLibBinderTrace.IsTelemetryWindow(method, binder, insns, i))
             {
-                (verdicts ??= new())[insns[i + 1].Offset] = true;
-                (windows ??= new()).Add((i, i + 1)); // no argument or bool remains on the stack
+                Fold(i, i + 1, new FoldedBranch(Taken: true, PopCondition: false));
                 continue;
             }
             if (foldedConst(insns[i].Token) is bool c)
             {
-                // Another edge into the conditional can supply a different operand.
-                targets ??= NonFallthroughEntries(insns, body);
-                if (!targets.Contains(insns[i + 1].Offset))
-                    (verdicts ??= new())[insns[i + 1].Offset] = isTrue == c;
+                Fold(i, i + 1, new FoldedBranch(isTrue == c, PopCondition: true));
                 continue;
             }
             // Type-identity window. Cheapest test outermost: opcode shape (free), then the
@@ -160,38 +162,9 @@ internal sealed partial class BranchLiveness
                 continue;
             if (op == TypeIdentityCall.OpInequality)
                 eq = !eq;
-            (verdicts ??= new())[insns[i + 1].Offset] = isTrue == eq;
-            (windows ??= new()).Add((i - 4, i + 1));
+            Fold(i - 4, i + 1, new FoldedBranch(isTrue == eq, PopCondition: false));
         }
-
-        // 1b. A branch/switch/handler entering a window PAST its first
-        // instruction would reach the folded branch with an operand the verdict
-        // knows nothing about — drop such a window (its comparison stays
-        // dynamic on both sides). Entering AT the window start is an ordinary
-        // join: the window is stack-neutral and consumes nothing beneath it, so
-        // the fold holds however control arrives there.
-        HashSet<int>? elided = null;
-        HashSet<int>? windowBranches = null;
-        if (windows is not null)
-        {
-            targets ??= NonFallthroughEntries(insns, body);
-            foreach (var (start, branch) in windows)
-            {
-                bool enteredMidWindow = false;
-                for (int k = start + 1; k <= branch && !enteredMidWindow; k++)
-                    enteredMidWindow = targets.Contains(insns[k].Offset);
-                if (enteredMidWindow)
-                {
-                    verdicts!.Remove(insns[branch].Offset);
-                    continue;
-                }
-                elided ??= new();
-                for (int k = start; k < branch; k++)
-                    elided.Add(insns[k].Offset);
-                (windowBranches ??= new()).Add(insns[branch].Offset);
-            }
-        }
-        if (verdicts is null || verdicts.Count == 0)
+        if (verdicts is null)
             return null;
 
         // 2. Live-offset walk. Handlers and filters are entered exceptionally,
@@ -223,9 +196,9 @@ internal sealed partial class BranchLiveness
                 Visit(insn.NextOffset);
                 continue;
             }
-            if (verdicts.TryGetValue(insn.Offset, out bool taken))
+            if (verdicts.TryGetValue(insn.Offset, out var fold))
             {
-                Visit(taken ? (int)insn.Operand : insn.NextOffset);
+                Visit(fold.Taken ? (int)insn.Operand : insn.NextOffset);
                 continue;
             }
             if (ILDecoder.IsBranch(insn.OpCode))
@@ -257,6 +230,6 @@ internal sealed partial class BranchLiveness
                     return null;
             }
         }
-        return new BranchLiveness(live, verdicts, elided, windowBranches);
+        return new BranchLiveness(live, verdicts, elided);
     }
 }

@@ -212,11 +212,11 @@ internal sealed partial class MethodCompiler
         if (t.Kind != TypeKind.Class || t.Class is not { IsEnum: true } enumClass)
             throw new NotSupportedException(
                 $"{_method.DeclaringClass.FullName}.{_method.Name}: Enum.{name}<T> requires a concrete enum type argument");
-        // Model width, not int32: a long/ulong-underlying enum's members do not survive
-        // the int32 table, and its dedupe collapses distinct members.
         bool wide = IsWideEnum(enumClass);
         string cty = wide ? "int64_t" : "int32_t";
-        var members = EnumMembersModel(enumClass);
+        var members = name is "GetNames" or "GetValues"
+            ? SortedEnumMembers(enumClass)
+            : EnumMembersModel(enumClass);
 
         // The instantiated call signature, to disambiguate overloads by parameter count.
         var sig = MethodSpecSig(msh, methodArgs);
@@ -239,9 +239,6 @@ internal sealed partial class MethodCompiler
             return ic;
         }
 
-        List<(long value, string name)> SortedMembers() =>
-            EnumMetadataMembersModel(enumClass).OrderBy(EnumSortKey(enumClass)).ToList();
-
         switch (name)
         {
             // GetValues<T> -> T[]: an array of the declared values, typed as the enum
@@ -251,23 +248,22 @@ internal sealed partial class MethodCompiler
             // Dn2CppArrayN, matching how the runtime reads the elements.
             case "GetValues":
             {
-                EmitPackedEnumValuesArray(t, enumClass);
+                EmitPackedEnumValuesArray(t, members, wide);
                 return;
             }
             // GetNames<T> -> string[]: the member names as string literals.
             case "GetNames":
             {
-                var ordered = SortedMembers();
                 // Precisely typed for the same reason as GetValues above: a string[] is a
                 // reference array either way, but the shared handle makes GetType() answer
                 // "System.Object[]".
                 var strElem = TypeDesc.MakePrimitive(PrimitiveTypeCode.String);
                 _c.NoteArrayElementType(strElem);
                 string arr = NewTemp("Dn2CppArrayRef*");
-                Emit($"{arr} = dn2cpp_newarr_ref_t({ordered.Count}, {PreciseArrayTypeInfoExpr(strElem)});");
-                for (int i = 0; i < ordered.Count; i++)
-                    Emit($"{arr}->data[{i}] = (Dn2CppObject*){_literals.GetOrAdd(ordered[i].name)};");
-                if (ordered.Count > 0)
+                Emit($"{arr} = dn2cpp_newarr_ref_t({members.Count}, {PreciseArrayTypeInfoExpr(strElem)});");
+                for (int i = 0; i < members.Count; i++)
+                    Emit($"{arr}->data[{i}] = (Dn2CppObject*){_literals.GetOrAdd(members[i].name)};");
+                if (members.Count > 0)
                     Emit($"dn2cpp_gc_write_barrier((void*)({arr}));");
                 Push(StackKind.Ref, "Dn2CppArrayRef*", arr);
                 _stack[^1] = _stack[^1] with { StaticType = TypeDesc.MakeSZArray(strElem) };
@@ -358,10 +354,8 @@ internal sealed partial class MethodCompiler
     /// (MethodCompiler.EmitIntrinsic.EnumArray.cs). The array representation
     /// follows the enum's underlying width: 4-byte -> Dn2CppArrayI4, else packed
     /// Dn2CppArrayN.</summary>
-    private void EmitPackedEnumValuesArray(TypeDesc t, ClassInfo enumClass)
+    private void EmitPackedEnumValuesArray(TypeDesc t, List<(long value, string name)> ordered, bool wide)
     {
-        bool wide = IsWideEnum(enumClass);
-        var ordered = EnumMetadataMembersModel(enumClass).OrderBy(EnumSortKey(enumClass)).ToList();
         // The PRECISE per-element handle, not the untyped allocator's shared one. This
         // materialization has no newarr site token, so it taints a canonical trial and falls
         // back per instantiation. The enumerable map too: the non-generic caller's result is
@@ -453,11 +447,9 @@ internal sealed partial class MethodCompiler
     /// sign-extended sub-word member's two keys disagree.</summary>
     private static ulong EnumFlagKey(long value, bool wide) => wide ? (ulong)value : (uint)(int)value;
 
-    /// <summary>The Enum.GetValues/GetNames sort key: the constants' *unsigned* underlying
-    /// magnitude, not declaration order — a sbyte -5 sorts as 251, a short -5 as 65531.
-    /// One copy, because the generic lowering, the packed-array materialization and
-    /// CppEmitter.SortedEnumMembers must agree on the order they hand back.</summary>
-    internal static Func<(long value, string name), ulong> EnumSortKey(ClassInfo enumClass) =>
+    /// <summary>GetValues and GetNames sort by unsigned underlying magnitude.
+    /// A signed byte of -5 sorts as 251, a short of -5 as 65531.</summary>
+    private static Func<(long value, string name), ulong> EnumSortKey(ClassInfo enumClass) =>
         enumClass.EnumUnderlying switch
         {
             PrimitiveTypeCode.Byte or PrimitiveTypeCode.SByte => m => (byte)m.value,
@@ -518,19 +510,26 @@ internal sealed partial class MethodCompiler
         return sb.ToString();
     }
 
-    /// <summary>The (value, name) of an enum's declared members, in declaration order,
-    /// deduped by value by default (first wins, so aliases do not emit duplicate C++
-    /// case labels) — read as int32, which is the model width of every underlying
-    /// narrower than 64 bits (a UInt32 constant reads as its int bit pattern, which is
-    /// what the payload carries).
-    ///
-    /// <para><b>Call <see cref="EnumMembersModel"/> or <see cref="EnumMetadataMembersModel"/>.</b> On a 64-bit-underlying
-    /// enum the truncation here is silent and the dedupe then collapses distinct members
-    /// onto one value; only those model-width readers may take the narrow table.</para></summary>
-    internal static List<(int value, string name)> EnumMembers(ClassInfo enumClass, bool distinctValues = true)
+    /// <summary>Decode at the constant's own width. UInt64 uses its signed bit
+    /// pattern and non-integer codes contribute zero to enum member tables.</summary>
+    internal static long ReadIntegerConstant(ConstantTypeCode code, BlobReader blob) => code switch
     {
-        var result = new List<(int, string)>();
-        var seen = new HashSet<int>();
+        ConstantTypeCode.SByte => blob.ReadSByte(),
+        ConstantTypeCode.Byte => blob.ReadByte(),
+        ConstantTypeCode.Int16 => blob.ReadInt16(),
+        ConstantTypeCode.UInt16 => blob.ReadUInt16(),
+        ConstantTypeCode.Int32 => blob.ReadInt32(),
+        ConstantTypeCode.UInt32 => blob.ReadUInt32(),
+        ConstantTypeCode.Int64 => blob.ReadInt64(),
+        ConstantTypeCode.UInt64 => unchecked((long)blob.ReadUInt64()),
+        _ => 0,
+    };
+
+    private static List<(long value, string name)> ReadEnumMembers(ClassInfo enumClass, bool distinctValues)
+    {
+        var result = new List<(long, string)>();
+        var seen = distinctValues ? new HashSet<long>() : null;
+        bool wide = IsWideEnum(enumClass);
         var reader = enumClass.Module.Reader;
         var td = reader.GetTypeDefinition(enumClass.Handle);
         foreach (var fdh in td.GetFields())
@@ -542,20 +541,11 @@ internal sealed partial class MethodCompiler
             if (ch.IsNil)
                 continue;
             var constant = reader.GetConstant(ch);
-            var blob = reader.GetBlobReader(constant.Value);
-            int value = constant.TypeCode switch
-            {
-                ConstantTypeCode.SByte => blob.ReadSByte(),
-                ConstantTypeCode.Byte => blob.ReadByte(),
-                ConstantTypeCode.Int16 => blob.ReadInt16(),
-                ConstantTypeCode.UInt16 => blob.ReadUInt16(),
-                ConstantTypeCode.Int32 => blob.ReadInt32(),
-                ConstantTypeCode.UInt32 => unchecked((int)blob.ReadUInt32()),
-                ConstantTypeCode.Int64 => unchecked((int)blob.ReadInt64()),
-                ConstantTypeCode.UInt64 => unchecked((int)blob.ReadUInt64()),
-                _ => 0,
-            };
-            if (!distinctValues || seen.Add(value))
+            long raw = ReadIntegerConstant(constant.TypeCode, reader.GetBlobReader(constant.Value));
+            // Compare at the signed model width so UInt32 keeps its int bit
+            // pattern and wide values with the same low bits remain distinct.
+            long value = wide ? raw : unchecked((int)raw);
+            if (seen is null || seen.Add(value))
                 result.Add((value, reader.GetString(fd.Name)));
         }
         return result;
@@ -566,22 +556,18 @@ internal sealed partial class MethodCompiler
     internal static bool IsWideEnum(ClassInfo enumClass) =>
         enumClass.EnumUnderlying is PrimitiveTypeCode.Int64 or PrimitiveTypeCode.UInt64;
 
-    /// <summary>The member table at the enum's MODEL width: <see cref="EnumMembers64"/>
-    /// for a 64-bit underlying, the int32 <see cref="EnumMembers"/> widened otherwise.
-    /// Value-deduplicating consumers read through this — the int32 table
-    /// truncates a wide member AND dedupes on the truncation, so two distinct members
-    /// collapse onto one C++ case label.</summary>
+    /// <summary>Switches and generic parsing use the first declared name for each value.</summary>
     internal static List<(long value, string name)> EnumMembersModel(ClassInfo enumClass) =>
-        IsWideEnum(enumClass)
-            ? EnumMembers64(enumClass)
-            : EnumMembers(enumClass).Select(m => ((long)m.value, m.name)).ToList();
+        ReadEnumMembers(enumClass, distinctValues: true);
 
-    /// <summary>All declared enum names at model width, in FieldDef order. Metadata
-    /// preserves equal-valued aliases; the switch reader remains separate.</summary>
+    /// <summary>All declared names at model width in FieldDef order, including aliases.</summary>
     internal static List<(long value, string name)> EnumMetadataMembersModel(ClassInfo enumClass) =>
-        IsWideEnum(enumClass)
-            ? EnumMembers64(enumClass, distinctValues: false)
-            : EnumMembers(enumClass, distinctValues: false).Select(m => ((long)m.value, m.name)).ToList();
+        ReadEnumMembers(enumClass, distinctValues: false);
+
+    // Stable ordering keeps equal-valued aliases in declaration order in both
+    // the inline arrays and the runtime metadata.
+    internal static List<(long value, string name)> SortedEnumMembers(ClassInfo enumClass) =>
+        EnumMetadataMembersModel(enumClass).OrderBy(EnumSortKey(enumClass)).ToList();
 
     /// <summary>A C++ literal for a model-width member constant. long.MinValue has no
     /// negative literal form in C++ (the token is an unsigned literal under a unary
@@ -590,43 +576,6 @@ internal sealed partial class MethodCompiler
         !wide ? ((int)value).ToString()
         : value == long.MinValue ? "(-INT64_C(9223372036854775807) - 1)"
         : $"INT64_C({value})";
-
-    /// <summary>Like <see cref="EnumMembers"/> at full 64-bit width, for the
-    /// 64-bit-underlying enums whose member values do not survive the int32
-    /// truncation (a UInt64 constant reads as its long bit pattern).</summary>
-    internal static List<(long value, string name)> EnumMembers64(ClassInfo enumClass, bool distinctValues = true)
-    {
-        var result = new List<(long, string)>();
-        var seen = new HashSet<long>();
-        var reader = enumClass.Module.Reader;
-        var td = reader.GetTypeDefinition(enumClass.Handle);
-        foreach (var fdh in td.GetFields())
-        {
-            var fd = reader.GetFieldDefinition(fdh);
-            if ((fd.Attributes & System.Reflection.FieldAttributes.Literal) == 0)
-                continue; // skip the instance value__ field
-            var ch = fd.GetDefaultValue();
-            if (ch.IsNil)
-                continue;
-            var constant = reader.GetConstant(ch);
-            var blob = reader.GetBlobReader(constant.Value);
-            long value = constant.TypeCode switch
-            {
-                ConstantTypeCode.SByte => blob.ReadSByte(),
-                ConstantTypeCode.Byte => blob.ReadByte(),
-                ConstantTypeCode.Int16 => blob.ReadInt16(),
-                ConstantTypeCode.UInt16 => blob.ReadUInt16(),
-                ConstantTypeCode.Int32 => blob.ReadInt32(),
-                ConstantTypeCode.UInt32 => blob.ReadUInt32(),
-                ConstantTypeCode.Int64 => blob.ReadInt64(),
-                ConstantTypeCode.UInt64 => unchecked((long)blob.ReadUInt64()),
-                _ => 0,
-            };
-            if (!distinctValues || seen.Add(value))
-                result.Add((value, reader.GetString(fd.Name)));
-        }
-        return result;
-    }
 
     private static (int byteWidth, bool isSigned) EnumUnderlyingInfo(ClassInfo enumClass) =>
         enumClass.EnumUnderlying switch

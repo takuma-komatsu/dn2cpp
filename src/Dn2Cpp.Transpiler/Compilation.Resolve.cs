@@ -2875,6 +2875,13 @@ internal sealed partial class Compilation
     internal bool? ConstFoldedGetterValue(MethodInfo method) =>
         ConstFoldedGetter(method.DeclaringClass.FullName, method.Name) ?? method.FeatureGuardValue;
 
+    internal BranchLiveness? GetBranchLiveness(
+        MethodInfo method, List<Instruction> instructions, MethodBodyBlock body) =>
+        BranchLiveness.ComputeCached(method, instructions, body,
+            token => ConstFoldedCallTarget(method.Module, token),
+            token => ClassifyTypeIdentityCall(method.Module, token),
+            (left, right) => TypeEqualityVerdict(method.Module, left, right, method.Context));
+
     /// <summary>The folded compile-time constant for a call token targeting a
     /// const-folded getter (see <see cref="CoreIntrinsics.ConstFoldedGetter"/>),
     /// or null for any other call. Works on raw metadata only — it must
@@ -2883,7 +2890,7 @@ internal sealed partial class Compilation
     /// is asked first and always wins; the platform-ISA fold only answers a
     /// <c>get_IsSupported</c> that table has no row for, so a row it gains by that
     /// name can never be shadowed.</summary>
-    internal bool? ConstFoldedCallTarget(Module module, int token)
+    private bool? ConstFoldedCallTarget(Module module, int token)
     {
         if (token == 0 || (uint)token >> 24 == 0x70)
             return null;
@@ -3029,13 +3036,8 @@ internal sealed partial class Compilation
 
     /// <summary>The compile-time verdict for <c>typeof(A) == typeof(B)</c>
     /// over two ldtoken type tokens, or null when it must stay a runtime
-    /// <c>dn2cpp_type_equals</c>. THE one shared predicate for the fold: both the
-    /// reachability scanner and the emitter feed it (via the identical
-    /// <see cref="BranchLiveness.ComputeCached"/> callbacks — memoized, so the
-    /// scan's fill is the verdict the compiles read), which is what keeps the
-    /// cut and the route in lockstep — never give one side a private variant.
-    ///
-    /// Null (no fold) whenever a side is open, unresolved, External, or carries a
+    /// <c>dn2cpp_type_equals</c>.</summary>
+    /// <remarks>Null (no fold) whenever a side is open, unresolved, External, or carries a
     /// canonical placeholder (a shared body must not bake a per-instantiation
     /// answer — the poisoned-typeof taint then forces per-instantiation bodies,
     /// where the tokens are concrete and the verdict returns). Wrong sharing is
@@ -3046,8 +3048,8 @@ internal sealed partial class Compilation
     /// through <see cref="WellKnownPrimitive"/> so <c>typeof(bool)</c> (a
     /// TypeRef resolving to the Boolean class) and a substituted
     /// <c>typeof(T)</c> (the interned Boolean primitive) agree.
-    /// Disabled wholesale in the hot-update world (see <see cref="_hotUpdatePosture"/>).</summary>
-    internal bool? TypeEqualityVerdict(Module module, int tokenA, int tokenB, GenericContext ctx)
+    /// Disabled wholesale in the hot-update world (see <see cref="_hotUpdatePosture"/>).</remarks>
+    private bool? TypeEqualityVerdict(Module module, int tokenA, int tokenB, GenericContext ctx)
     {
         if (_hotUpdatePosture)
             return null;

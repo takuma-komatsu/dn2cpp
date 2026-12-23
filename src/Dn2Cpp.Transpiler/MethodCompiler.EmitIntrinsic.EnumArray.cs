@@ -60,7 +60,7 @@ internal sealed partial class MethodCompiler
                 var t = Pop();
                 if (t.TypeToken is { Kind: TypeKind.Class, Class: { IsEnum: true } ec } et)
                 {
-                    EmitPackedEnumValuesArray(et, ec);
+                    EmitPackedEnumValuesArray(et, SortedEnumMembers(ec), IsWideEnum(ec));
                     return true;
                 }
                 var objElem = TypeDesc.MakePrimitive(PrimitiveTypeCode.Object);

@@ -2621,10 +2621,7 @@ internal sealed partial class Compilation
             return symbols;
         var body = method.Module.PE.GetMethodBody(method.Rva);
         var instructions = ILDecoder.Decode(body.GetILBytes()!.ToImmutableArrayCompat());
-        var liveness = BranchLiveness.ComputeCached(method, instructions, body,
-            token => ConstFoldedCallTarget(method.Module, token),
-            token => ClassifyTypeIdentityCall(method.Module, token),
-            (left, right) => TypeEqualityVerdict(method.Module, left, right, method.Context));
+        var liveness = GetBranchLiveness(method, instructions, body);
         foreach (var instruction in instructions)
         {
             if (liveness is not null && !liveness.LiveAt(instruction.Offset))
