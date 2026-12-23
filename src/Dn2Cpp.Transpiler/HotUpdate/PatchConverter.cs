@@ -289,7 +289,7 @@ internal static class PatchConverter
                 {
                     if (f.IsLiteral)
                         continue;
-                    uint typeRef = SlotRefOf(w, typeImports, typeIndex, f.Type, c.FullName,
+                    var (typeRef, kind) = EncodeSlot(compilation, w, typeImports, typeIndex, f.Type, c.FullName,
                         $"{(f.IsStatic ? "static " : "")}field {f.Name}");
                     uint fieldIdx = f.IsStatic
                         ? w.AddField(
@@ -309,7 +309,7 @@ internal static class PatchConverter
                         FieldIdx = fieldIdx,
                         TypeIdx = (uint)t,
                         IsStatic = f.IsStatic,
-                        Kind = KindOfType(compilation, f.Type)!.Value,
+                        Kind = kind,
                     };
                 }
                 fieldRuns[t] = (fieldStart, w.FieldCount - fieldStart);
@@ -361,7 +361,7 @@ internal static class PatchConverter
                     if (compilation.EntryPoint == m)
                         entryMethodIdx = idx;
                     if (itfImplsByType.Values.Any(entries => entries.Any(entry => entry.Slots.Any(slot => slot.Impl == m))))
-                        BakeInterfaceMethodMetadata(w, typeImports, typeIndex, m, idx);
+                        BakeInterfaceMethodMetadata(compilation, w, typeImports, typeIndex, m, idx);
 
                 }
 
@@ -702,149 +702,116 @@ internal static class PatchConverter
         foreach (var p in m.Signature.ParameterTypes)
             if (KindOfType(compilation, p) is null)
                 throw new NotSupportedException($"emit-patch: {full} — parameter type {p} is not supported yet (scalars, string, and reference types only)");
-        if (!m.Signature.ReturnType.IsVoid && KindOfType(compilation, m.Signature.ReturnType) is null)
-            throw new NotSupportedException($"emit-patch: {full} — return type {m.Signature.ReturnType} is not supported yet (scalars, string, reference types, or void only)");
+        ReturnKindOf(compilation, m);
     }
 
-    /// <summary>The eval-stack kind of a supported arg/local/return/field slot
-    /// type, or null when the type is outside the fence: the six scalars,
-    /// String, a cross-assembly (AOT base image) reference type, a
-    /// patch-defined class, or an SZArray over one of those. Object,
-    /// jagged/multi-dimensional arrays, byrefs, pointers, and value types
-    /// stay out.</summary>
+    private static SlotKind? ReturnKindOf(Compilation compilation, MethodInfo m)
+    {
+        var type = m.Signature.ReturnType;
+        if (type.IsVoid)
+            return null;
+        return KindOfType(compilation, type)
+            ?? throw new NotSupportedException($"emit-patch: {m.DeclaringClass.FullName}.{m.Name} — return type {type} is not supported yet (scalars, string, reference types, or void only)");
+    }
+
+    private enum SlotReference { Primitive, Import, Patch }
+
+    // Boolean and Char occupy I32 slots but keep their packed array widths.
+    private readonly record struct SlotType(SlotReference Reference, ElemKind Storage,
+        string? ElementName, PrimitiveTypeCode Primitive = default)
+    {
+        public SlotKind Kind => ElemSlotKind((uint)Storage);
+    }
+
+    private static SlotType? ClassifyPrimitive(PrimitiveTypeCode code) => code switch
+    {
+        PrimitiveTypeCode.Boolean => new(SlotReference.Primitive, ElemKind.U1, "System.Boolean", code),
+        PrimitiveTypeCode.Char => new(SlotReference.Primitive, ElemKind.U2, "System.Char", code),
+        PrimitiveTypeCode.Int32 => new(SlotReference.Primitive, ElemKind.I4, "System.Int32", code),
+        PrimitiveTypeCode.Int64 => new(SlotReference.Primitive, ElemKind.I8, "System.Int64", code),
+        PrimitiveTypeCode.Single => new(SlotReference.Primitive, ElemKind.R4, "System.Single", code),
+        PrimitiveTypeCode.Double => new(SlotReference.Primitive, ElemKind.R8, "System.Double", code),
+        PrimitiveTypeCode.String => new(SlotReference.Primitive, ElemKind.Ref, "System.String", code),
+        _ => null,
+    };
+
+    // Non-array slots and array elements share this fence. A closed generic's
+    // mangled name binds a type import but cannot name a synthetic array.
+    private static SlotType? ClassifyValue(Compilation compilation, TypeDesc t) => t.Kind switch
+    {
+        TypeKind.Primitive => ClassifyPrimitive(t.Primitive),
+        TypeKind.External when t.IsString => ClassifyPrimitive(PrimitiveTypeCode.String),
+        TypeKind.External when !t.IsObject => new(SlotReference.Import, ElemKind.Ref, t.ExternalName),
+        TypeKind.ExternalGeneric => new(SlotReference.Import, ElemKind.Ref, null),
+        TypeKind.Class when t.Class!.Module == compilation.AppModule && !t.Class.IsValueType
+            => new(SlotReference.Patch, ElemKind.Ref, t.Class.FullName),
+        _ => null,
+    };
+
+    // Signature checks run before all patch indices exist. Only encoding needs
+    // a baked patch index or a CLR name for the synthetic array import.
     private static SlotKind? KindOfType(Compilation compilation, TypeDesc t)
     {
-        if (t.IsString)
-            return SlotKind.Ref;
-        if (t.Kind == TypeKind.Primitive)
-            return t.Primitive switch
-            {
-                PrimitiveTypeCode.Boolean or PrimitiveTypeCode.Char or PrimitiveTypeCode.Int32 => SlotKind.I32,
-                PrimitiveTypeCode.Int64 => SlotKind.I64,
-                PrimitiveTypeCode.Single => SlotKind.F32,
-                PrimitiveTypeCode.Double => SlotKind.F64,
-                _ => null,
-            };
-        if (t.Kind == TypeKind.External && !t.IsObject)
-            return SlotKind.Ref;
-        // A closed generic instantiation of a base-image reference type is bound
-        // by its mangled registry name, exactly like a non-generic AOT type.
-        if (t.Kind == TypeKind.ExternalGeneric)
-            return SlotKind.Ref;
-        if (t.Kind == TypeKind.Class && t.Class!.Module == compilation.AppModule && !t.Class.IsValueType)
-            return SlotKind.Ref;
-        if (t.Kind == TypeKind.SZArray && t.Element is { } el
-            && el.Kind is not (TypeKind.SZArray or TypeKind.MDArray)
-            && KindOfType(compilation, el) is not null)
-        {
-            return SlotKind.Ref;
-        }
-        return null;
+        if (t.Kind == TypeKind.SZArray)
+            return t.Element is { } elem && ClassifyValue(compilation, elem) is not null ? SlotKind.Ref : null;
+        return ClassifyValue(compilation, t)?.Kind;
     }
 
-    /// <summary>Encodes a supported slot type as a LocalSigTable/signature
-    /// EntityRef: a Primitive-tagged code for scalars/String, an Import-tagged
-    /// type-import index for an AOT reference type (or a synthetic SZArray
-    /// type import for an array over the fence), or a PatchEntity-tagged
-    /// TypeTable index for a baked patch class. Throws outside the fence.</summary>
-    private static uint SlotRefOf(BpiWriter w, Dictionary<string, uint> typeImports,
-        Dictionary<ClassInfo, uint> typeIndex, TypeDesc t, string site, string what)
+    private static (uint EntityRef, SlotKind Kind) EncodeSlot(Compilation compilation, BpiWriter w,
+        Dictionary<string, uint> typeImports, Dictionary<ClassInfo, uint> typeIndex,
+        TypeDesc t, string site, string what)
     {
-        if (t.IsString)
-            return PrimRef(PrimitiveTypeCode.String);
-        if (t.Kind == TypeKind.Primitive && t.Primitive is PrimitiveTypeCode.Boolean
-            or PrimitiveTypeCode.Char or PrimitiveTypeCode.Int32 or PrimitiveTypeCode.Int64
-            or PrimitiveTypeCode.Single or PrimitiveTypeCode.Double)
-        {
-            return PrimRef(t.Primitive);
-        }
-        if (t.Kind == TypeKind.External && !t.IsObject)
-            return ImportRef(TypeImportOf(w, typeImports, t.ExternalName!));
-        // A base-image generic instantiation: its mangled registry name is a
-        // plain type import the loader binds against the type-name registry.
-        if (t.Kind == TypeKind.ExternalGeneric)
-            return ImportRef(TypeImportOf(w, typeImports, t.ExternalName!));
-        if (t.Kind == TypeKind.Class && !t.Class!.IsValueType
-            && typeIndex.TryGetValue(t.Class, out uint patchTypeIdx))
-        {
-            return patchTypeIdx; // PatchEntity tag (0) + TypeTable index
-        }
         if (t.Kind == TypeKind.SZArray)
-            return ImportRef(ArrayImportOf(w, typeImports, typeIndex, t.Element!, site, what));
+        {
+            var array = EncodeArray(compilation, w, typeImports, typeIndex, t.Element!, site, what);
+            return (array.EntityRef, SlotKind.Ref);
+        }
+        var (typeRef, slot) = EncodeValue(compilation, w, typeImports, typeIndex, t, site, what);
+        return (typeRef, slot.Kind);
+    }
+
+    private static (uint EntityRef, SlotType Slot) EncodeValue(Compilation compilation, BpiWriter w,
+        Dictionary<string, uint> typeImports, Dictionary<ClassInfo, uint> typeIndex,
+        TypeDesc t, string site, string what)
+    {
+        if (ClassifyValue(compilation, t) is { } slot)
+        {
+            switch (slot.Reference)
+            {
+                case SlotReference.Primitive:
+                    return (PrimRef(slot.Primitive), slot);
+                case SlotReference.Import:
+                    return (ImportRef(TypeImportOf(w, typeImports, t.ExternalName!)), slot);
+                case SlotReference.Patch when typeIndex.TryGetValue(t.Class!, out uint patchTypeIdx):
+                    return (patchTypeIdx, slot);
+            }
+        }
         throw new NotSupportedException($"emit-patch: {site} — {what} type {t} is not supported yet (scalars, string, and reference types only)");
     }
 
-    /// <summary>Interns (deduped by CLR array name) the synthetic SZArray type
-    /// import for an array of <paramref name="elem"/>: an ImportTable Type
-    /// record whose aux0 bit0 marks it as an SZArray and whose aux1 carries the
-    /// element type's EntityRef (docs/BPI-FORMAT.md "ImportTable"). The loader
-    /// binds it by name to the base image's per-element array type-info when
-    /// one exists, and otherwise constructs an array type-info from the element
-    /// reference — after patch-type construction, so a patch-class element
-    /// resolves too. The element must itself be inside the slot fence; jagged
-    /// and multi-dimensional arrays are rejected.</summary>
-    private static uint ArrayImportOf(BpiWriter w, Dictionary<string, uint> typeImports,
-        Dictionary<ClassInfo, uint> typeIndex, TypeDesc elem, string site, string what)
+    private static (uint EntityRef, uint Storage) EncodeArray(Compilation compilation, BpiWriter w,
+        Dictionary<string, uint> typeImports, Dictionary<ClassInfo, uint> typeIndex,
+        TypeDesc elem, string site, string what)
     {
         if (elem.Kind is TypeKind.SZArray or TypeKind.MDArray)
             throw new NotSupportedException($"emit-patch: {site} — {what}: jagged or multi-dimensional array type {elem}[] is not supported yet");
-        uint elemRef = SlotRefOf(w, typeImports, typeIndex, elem, site, what);
-        string name = ElemClrName(elem, site, what) + "[]";
+        // Intern the element first, even when the array already has an import.
+        var (elemRef, slot) = EncodeValue(compilation, w, typeImports, typeIndex, elem, site, what);
+        if (slot.ElementName is null)
+            throw new NotSupportedException($"emit-patch: {site} — {what} type {elem}[] is not supported yet");
+        string name = slot.ElementName + "[]";
         if (!typeImports.TryGetValue(name, out uint arrImport))
         {
             arrImport = w.AddImport(1, w.InternName(name), 0xFFFFFFFFu, w.InternName(""), 1, elemRef);
             typeImports[name] = arrImport;
         }
-        return arrImport;
+        return (ImportRef(arrImport), (uint)slot.Storage);
     }
 
-    /// <summary>The CLR FullName an SZArray element contributes to the array's
-    /// registry name (what typeof(T[]).FullName prefixes before "[]").</summary>
-    private static string ElemClrName(TypeDesc t, string site, string what)
-    {
-        if (t.IsString)
-            return "System.String";
-        if (t.Kind == TypeKind.Primitive)
-        {
-            return t.Primitive switch
-            {
-                PrimitiveTypeCode.Boolean => "System.Boolean",
-                PrimitiveTypeCode.Char => "System.Char",
-                PrimitiveTypeCode.Int32 => "System.Int32",
-                PrimitiveTypeCode.Int64 => "System.Int64",
-                PrimitiveTypeCode.Single => "System.Single",
-                PrimitiveTypeCode.Double => "System.Double",
-                _ => throw new NotSupportedException($"emit-patch: {site} — {what} type {t}[] is not supported yet"),
-            };
-        }
-        if (t.Kind == TypeKind.External)
-            return t.ExternalName!;
-        if (t.Kind == TypeKind.Class)
-            return t.Class!.FullName;
-        throw new NotSupportedException($"emit-patch: {site} — {what} type {t}[] is not supported yet");
-    }
-
-    /// <summary>The element storage kind baked into newarr/ldelem/stelem for
-    /// an SZArray of <paramref name="elem"/> (docs/BPI-FORMAT.md "element
-    /// storage kinds"): Boolean/Char store at their packed 1/2-byte widths
-    /// (the AOT array layouts), the other scalars at their natural widths,
-    /// and every reference type as a pointer element.</summary>
     private static uint ElemKindOf(Compilation compilation, TypeDesc elem, string site, int offset)
     {
-        if (elem.Kind == TypeKind.Primitive)
-        {
-            switch (elem.Primitive)
-            {
-                case PrimitiveTypeCode.Boolean: return (uint)ElemKind.U1;
-                case PrimitiveTypeCode.Char: return (uint)ElemKind.U2;
-                case PrimitiveTypeCode.Int32: return (uint)ElemKind.I4;
-                case PrimitiveTypeCode.Int64: return (uint)ElemKind.I8;
-                case PrimitiveTypeCode.Single: return (uint)ElemKind.R4;
-                case PrimitiveTypeCode.Double: return (uint)ElemKind.R8;
-            }
-        }
-        if (KindOfType(compilation, elem) == SlotKind.Ref && elem.Kind != TypeKind.SZArray)
-            return (uint)ElemKind.Ref;
+        if (ClassifyValue(compilation, elem) is { } slot)
+            return (uint)slot.Storage;
         throw new NotSupportedException($"emit-patch: {site} — array element type {elem} is not supported yet at IL_{offset:X4}");
     }
 
@@ -894,19 +861,12 @@ internal static class PatchConverter
             case HandleKind.TypeReference:
             {
                 var t = compilation.SigProvider.GetTypeFromReference(module.Reader, (TypeReferenceHandle)handle, 0);
-                if (t.Kind == TypeKind.External)
-                {
-                    switch (t.ExternalName)
-                    {
-                        case "System.Boolean": return TypeDesc.MakePrimitive(PrimitiveTypeCode.Boolean);
-                        case "System.Char": return TypeDesc.MakePrimitive(PrimitiveTypeCode.Char);
-                        case "System.Int32": return TypeDesc.MakePrimitive(PrimitiveTypeCode.Int32);
-                        case "System.Int64": return TypeDesc.MakePrimitive(PrimitiveTypeCode.Int64);
-                        case "System.Single": return TypeDesc.MakePrimitive(PrimitiveTypeCode.Single);
-                        case "System.Double": return TypeDesc.MakePrimitive(PrimitiveTypeCode.Double);
-                        case "System.String": return TypeDesc.MakePrimitive(PrimitiveTypeCode.String);
-                    }
-                }
+                // Normalize only BPI primitives in token operands. Applying this
+                // to signatures would turn raw external scalars into primitives.
+                if (t.Kind == TypeKind.External
+                    && CoreIntrinsicTypeMaps.WellKnownPrimitiveCode(t.ExternalName) is { } code
+                    && ClassifyPrimitive(code) is not null)
+                    return TypeDesc.MakePrimitive(code);
                 return t;
             }
             case HandleKind.TypeSpecification:
@@ -929,7 +889,7 @@ internal static class PatchConverter
         return typeImport;
     }
 
-    private static void BakeInterfaceMethodMetadata(BpiWriter writer,
+    private static void BakeInterfaceMethodMetadata(Compilation compilation, BpiWriter writer,
         Dictionary<string, uint> typeImports, Dictionary<ClassInfo, uint> typeIndex,
         MethodInfo method, uint methodIdx)
     {
@@ -952,14 +912,15 @@ internal static class PatchConverter
         for (int i = 0; i < parameters.Length; i++)
         {
             uint index = writer.AddParameterMetadata(
-                SlotRefOf(writer, typeImports, typeIndex, parameters[i], method.Name, "parameter"),
+                EncodeSlot(compilation, writer, typeImports, typeIndex, parameters[i], method.Name, "parameter").EntityRef,
                 names[i] is { Length: > 0 } name ? writer.InternName(name) : 0xFFFFFFFFu,
                 attrs[i]);
             if (i == 0)
                 parameterStart = index;
         }
         uint returnRef = method.Signature.ReturnType.IsVoid ? PrimRef(PrimitiveTypeCode.Void)
-            : SlotRefOf(writer, typeImports, typeIndex, method.Signature.ReturnType, method.Name, "return");
+            : EncodeSlot(compilation, writer, typeImports, typeIndex,
+                method.Signature.ReturnType, method.Name, "return").EntityRef;
         writer.AddMethodMetadata(methodIdx, (uint)SRME.GetToken(method.Handle),
             (uint)definition.Attributes, (uint)definition.ImplAttributes, returnRef,
             parameterStart, (uint)parameters.Length);
@@ -993,20 +954,13 @@ internal static class PatchConverter
         }
         for (int i = 0; i < ps.Length; i++)
         {
-            slotRefs[self + i] = SlotRefOf(w, typeImports, typeIndex, ps[i], full, "parameter");
-            argKinds[self + i] = KindOfType(compilation, ps[i])!.Value;
+            (slotRefs[self + i], argKinds[self + i]) =
+                EncodeSlot(compilation, w, typeImports, typeIndex, ps[i], full, "parameter");
         }
         for (int i = 0; i < locals.Length; i++)
         {
-            slotRefs[self + ps.Length + i] = SlotRefOf(w, typeImports, typeIndex, locals[i], full, "local");
-            localKinds[i] = KindOfType(compilation, locals[i])!.Value;
-        }
-
-        SlotKind? returnKind = null;
-        if (!m.Signature.ReturnType.IsVoid)
-        {
-            returnKind = KindOfType(compilation, m.Signature.ReturnType)
-                ?? throw new NotSupportedException($"emit-patch: {full} — return type {m.Signature.ReturnType} is not supported yet (scalars, string, reference types, or void only)");
+            (slotRefs[self + ps.Length + i], localKinds[i]) =
+                EncodeSlot(compilation, w, typeImports, typeIndex, locals[i], full, "local");
         }
 
         return new FrameShape
@@ -1014,7 +968,7 @@ internal static class PatchConverter
             ArgKinds = argKinds,
             LocalKinds = localKinds,
             SlotRefs = slotRefs,
-            ReturnKind = returnKind,
+            ReturnKind = ReturnKindOf(compilation, m),
         };
     }
 
@@ -1990,9 +1944,9 @@ internal static class PatchConverter
                                 throw new NotSupportedException($"emit-patch: {site} — instance-call receiver is not a reference at IL_{insn.Offset:X4}");
                             bBits |= 2;
                         }
-                        if (!target.Signature.ReturnType.IsVoid)
+                        if (ReturnKindOf(compilation, target) is { } resultKind)
                         {
-                            Push(KindOfType(compilation, target.Signature.ReturnType)!.Value);
+                            Push(resultKind);
                             bBits |= 1;
                         }
                         bool virtCall = insn.OpCode == ILOpCode.Callvirt && target.IsVirtual;
@@ -2308,8 +2262,8 @@ internal static class PatchConverter
                         // element assignability (string[] is object[], a
                         // patch-derived-element array is its AOT-base-element
                         // array, value elements exact).
-                        testRef = ImportRef(ArrayImportOf(w, typeImports, typeIndex, arrTest.Element!,
-                            site, "type-test element"));
+                        testRef = EncodeSlot(compilation, w, typeImports, typeIndex, arrTest,
+                            site, "type-test element").EntityRef;
                     }
                     else
                     {
@@ -2333,8 +2287,8 @@ internal static class PatchConverter
                     // type-info — the allocation's header stamp), `b` = the
                     // element storage kind selecting the array representation.
                     var elem = DecodeTypeToken(compilation, m, insn.Token, site);
-                    uint arrRef = ImportRef(ArrayImportOf(w, typeImports, typeIndex, elem, site, "newarr element"));
-                    uint elemKind = ElemKindOf(compilation, elem, site, insn.Offset);
+                    var (arrRef, elemKind) = EncodeArray(compilation, w, typeImports, typeIndex,
+                        elem, site, "newarr element");
                     if (Pop(insn.Offset) != SlotKind.I32)
                         throw new NotSupportedException($"emit-patch: {site} — newarr length is not an int32 at IL_{insn.Offset:X4}");
                     if (regCode) // r1 = length; the array overwrites its temp
@@ -2504,9 +2458,7 @@ internal static class PatchConverter
     /// converter rejects wider external calls up front.</summary>
     private const int MaxImportArgs = 8;
 
-    /// <summary>Import signatures reference base-image types only — never a
-    /// patch table — so their SlotRefOf calls get an empty patch-type index
-    /// and a patch type surfacing there hits the standard fence message.</summary>
+    // Imported signatures cannot refer to patch classes, including array elements.
     private static readonly Dictionary<ClassInfo, uint> NoPatchTypes = new();
 
     /// <summary>Reads a MemberReference's declaring-type name, the member name,
@@ -2653,17 +2605,15 @@ internal static class PatchConverter
         var paramRefs = new uint[sig.ParameterTypes.Length];
         for (int i = 0; i < sig.ParameterTypes.Length; i++)
         {
-            paramRefs[i] = SlotRefOf(w, typeImports, NoPatchTypes, sig.ParameterTypes[i], site,
-                $"external call {typeName}.{methodName} argument");
-            argKinds[i] = KindOfType(compilation, sig.ParameterTypes[i])!.Value;
+            (paramRefs[i], argKinds[i]) = EncodeSlot(compilation, w, typeImports, NoPatchTypes,
+                sig.ParameterTypes[i], site, $"external call {typeName}.{methodName} argument");
         }
         SlotKind? retKind = null;
         uint retRef = 0xFFFFFFFFu;
         if (!sig.ReturnType.IsVoid)
         {
-            retRef = SlotRefOf(w, typeImports, NoPatchTypes, sig.ReturnType, site,
-                $"external call {typeName}.{methodName} return");
-            retKind = KindOfType(compilation, sig.ReturnType)!.Value;
+            (retRef, retKind) = EncodeSlot(compilation, w, typeImports, NoPatchTypes,
+                sig.ReturnType, site, $"external call {typeName}.{methodName} return");
         }
 
         uint typeImport = TypeImportOf(w, typeImports, typeName);
@@ -2707,8 +2657,8 @@ internal static class PatchConverter
             compilation, m, SRME.EntityHandle(token), site, "field");
 
         var fieldType = mr.DecodeFieldSignature(compilation.SigProvider, declCtx);
-        uint typeRef = SlotRefOf(w, typeImports, NoPatchTypes, fieldType, site, $"field {typeName}.{fieldName}");
-        var kind = KindOfType(compilation, fieldType)!.Value;
+        var (typeRef, kind) = EncodeSlot(compilation, w, typeImports, NoPatchTypes,
+            fieldType, site, $"field {typeName}.{fieldName}");
 
         uint typeImport = TypeImportOf(w, typeImports, typeName);
         string key = typeName + "::" + fieldName;
