@@ -1206,33 +1206,34 @@ void dn2cpp_timer_principal_mark_self()
 // machine and still be invisible to the GC. Every cont enqueued on any scheduler and
 // every timer entry is therefore also linked into one of these doubly-linked lists
 // (their heads are `static`, and the static data segment IS scanned) and unlinked when
-// it is consumed. Both locks are leaves: they are never held while taking any other
-// lock.
+// it is consumed. The shared mutex is a leaf. Never acquire another lock under it.
 static std::mutex& g_sched_pending_mtx = dn2cpp_never_destroyed<std::mutex>();
 static DN2CPP_GC_STATIC_ROOT Dn2CppCont* g_pending_conts = nullptr;
 static DN2CPP_GC_STATIC_ROOT Dn2CppTimer* g_pending_timers = nullptr;
 
-static void dn2cpp_pending_cont_link(Dn2CppCont* c)
+template<auto& Head, class Node>
+static void dn2cpp_pending_link(Node* node)
 {
     std::lock_guard<std::mutex> lk(g_sched_pending_mtx);
-    c->gcprev = nullptr;
-    dn2cpp_gc_store_ref(&c->gcnext, g_pending_conts);
-    if (g_pending_conts != nullptr)
-        dn2cpp_gc_store_ref(&g_pending_conts->gcprev, c);
-    g_pending_conts = c;
+    node->gcprev = nullptr;
+    dn2cpp_gc_store_ref(&node->gcnext, Head);
+    if (Head != nullptr)
+        dn2cpp_gc_store_ref(&Head->gcprev, node);
+    Head = node;
 }
 
-static void dn2cpp_pending_cont_unlink(Dn2CppCont* c)
+template<auto& Head, class Node>
+static void dn2cpp_pending_unlink(Node* node)
 {
     std::lock_guard<std::mutex> lk(g_sched_pending_mtx);
-    if (c->gcprev != nullptr)
-        dn2cpp_gc_store_ref(&c->gcprev->gcnext, c->gcnext);
+    if (node->gcprev != nullptr)
+        dn2cpp_gc_store_ref(&node->gcprev->gcnext, node->gcnext);
     else
-        g_pending_conts = c->gcnext;
-    if (c->gcnext != nullptr)
-        dn2cpp_gc_store_ref(&c->gcnext->gcprev, c->gcprev);
-    dn2cpp_gc_store_ref(&c->gcprev, static_cast<Dn2CppCont*>(nullptr));
-    dn2cpp_gc_store_ref(&c->gcnext, static_cast<Dn2CppCont*>(nullptr));
+        Head = node->gcnext;
+    if (node->gcnext != nullptr)
+        dn2cpp_gc_store_ref(&node->gcnext->gcprev, node->gcprev);
+    dn2cpp_gc_store_ref(&node->gcprev, static_cast<Node*>(nullptr));
+    dn2cpp_gc_store_ref(&node->gcnext, static_cast<Node*>(nullptr));
 }
 
 // Wake a pool worker waiting on either a global item or its owner-local scheduler.
@@ -1374,7 +1375,7 @@ static void dn2cpp_sched_enqueue(Dn2CppScheduler* s, Dn2CppCont* c)
         return;
     }
 #endif
-    dn2cpp_pending_cont_link(c); // rooted before the queue makes it poppable
+    dn2cpp_pending_link<g_pending_conts>(c); // rooted before the queue makes it poppable
     bool wakePool;
     {
         std::lock_guard<std::mutex> lk(s->mtx);
@@ -1433,7 +1434,7 @@ static bool dn2cpp_sched_run_one()
             s->tail = nullptr;
     }
     // `c` (and through it the state) is now rooted by this frame; drop the global link.
-    dn2cpp_pending_cont_unlink(c);
+    dn2cpp_pending_unlink<g_pending_conts>(c);
     dn2cpp_sched_invoke_cont(c);
     return true;
 }
@@ -2099,29 +2100,6 @@ struct Dn2CppTimer
 static std::atomic<uint64_t> g_timer_sequence{0};
 static std::atomic<uint64_t> g_timer_observer_generation{0};
 
-static void dn2cpp_pending_timer_link(Dn2CppTimer* e)
-{
-    std::lock_guard<std::mutex> lk(g_sched_pending_mtx);
-    e->gcprev = nullptr;
-    dn2cpp_gc_store_ref(&e->gcnext, g_pending_timers);
-    if (g_pending_timers != nullptr)
-        dn2cpp_gc_store_ref(&g_pending_timers->gcprev, e);
-    g_pending_timers = e;
-}
-
-static void dn2cpp_pending_timer_unlink(Dn2CppTimer* e)
-{
-    std::lock_guard<std::mutex> lk(g_sched_pending_mtx);
-    if (e->gcprev != nullptr)
-        dn2cpp_gc_store_ref(&e->gcprev->gcnext, e->gcnext);
-    else
-        g_pending_timers = e->gcnext;
-    if (e->gcnext != nullptr)
-        dn2cpp_gc_store_ref(&e->gcnext->gcprev, e->gcprev);
-    dn2cpp_gc_store_ref(&e->gcprev, static_cast<Dn2CppTimer*>(nullptr));
-    dn2cpp_gc_store_ref(&e->gcnext, static_cast<Dn2CppTimer*>(nullptr));
-}
-
 // Claimed timers stay on the GC root list until publication. A wall-clock
 // observer and the owner can append batches concurrently, but the same thread
 // publishes them in claim order, including their native join notifications.
@@ -2165,7 +2143,7 @@ static void dn2cpp_sched_fire_timer(Dn2CppTimer* timer)
         ~ReleaseTimer()
         {
             dn2cpp_gc_store_ref(&timer->task->delayTimer, static_cast<Dn2CppTimer*>(nullptr));
-            dn2cpp_pending_timer_unlink(timer);
+            dn2cpp_pending_unlink<g_pending_timers>(timer);
         }
     } release{timer};
     dn2cpp_task_try_set_result(timer->task, 0);
@@ -2393,7 +2371,7 @@ static void dn2cpp_expire_task_timer(void* p)
 
 static void dn2cpp_task_timer_schedule(Dn2CppTimer* e, Dn2CppTask* target)
 {
-    dn2cpp_pending_timer_link(e);
+    dn2cpp_pending_link<g_pending_timers>(e);
     Dn2CppScheduler* s = e->owner;
     {
         std::lock_guard<std::mutex> lk(s->mtx);
@@ -2445,7 +2423,7 @@ static void dn2cpp_task_timer_cancel(Dn2CppTimer* timer)
     {
         // Never nest the scheduler and global-root locks. A timer already
         // detached for firing is unrooted by its owner instead.
-        dn2cpp_pending_timer_unlink(timer);
+        dn2cpp_pending_unlink<g_pending_timers>(timer);
         dn2cpp_gc_store_ref(&timer->task->delayTimer, static_cast<Dn2CppTimer*>(nullptr));
         if (!dn2cpp_is_deadline_callback_owner(s))
             dn2cpp_pool_wake_for_scheduler();
@@ -3682,6 +3660,17 @@ struct Dn2CppCancelReg
 // code and cross-thread cancellation cannot self-deadlock.
 static std::mutex& g_cts_mtx = dn2cpp_never_destroyed<std::mutex>();
 
+// Under g_cts_mtx, either Cancel owns the callback through the LIFO list
+// or the caller must handle cancellation after dropping the lock.
+static DN2CPP_FORCE_INLINE bool dn2cpp_cts_try_publish_locked(Dn2CppCancelSource* source, Dn2CppCancelReg* registration)
+{
+    if (source->canceled)
+        return false;
+    dn2cpp_gc_store_ref(&registration->next, source->regs);
+    dn2cpp_gc_store_ref(&source->regs, registration);
+    return true;
+}
+
 static bool dn2cpp_delay_claim_cancellation(Dn2CppCancelReg* registration)
 {
     std::lock_guard<std::mutex> lock(g_cts_mtx);
@@ -3875,12 +3864,8 @@ static void dn2cpp_cts_link_one(Dn2CppCancelSource* child, Dn2CppCancelSource* p
     r->next = nullptr;
     {
         std::lock_guard<std::mutex> lk(g_cts_mtx);
-        if (!parent->canceled)
-        {
-            dn2cpp_gc_store_ref(&r->next, parent->regs);
-            dn2cpp_gc_store_ref(&parent->regs, r);
+        if (dn2cpp_cts_try_publish_locked(parent, r))
             return;
-        }
     }
     // Already canceled: cascade now, outside the lock (same shape as dn2cpp_cts_register's
     // already-canceled arm — the decision is taken under the lock, so a racing Cancel()
@@ -3965,12 +3950,8 @@ Dn2CppCancelReg* dn2cpp_cts_register(Dn2CppCancelSource* src, Dn2CppObject* call
     r->next = nullptr;
     {
         std::lock_guard<std::mutex> lk(g_cts_mtx);
-        if (!src->canceled)
-        {
-            dn2cpp_gc_store_ref(&r->next, src->regs);
-            dn2cpp_gc_store_ref(&src->regs, r);
+        if (dn2cpp_cts_try_publish_locked(src, r))
             return r;
-        }
     }
     // Already canceled: run synchronously on the caller's thread, outside the lock.
     // The `canceled` decision is taken under the lock, so a concurrent Cancel() runs
@@ -3999,12 +3980,8 @@ Dn2CppCancelReg* dn2cpp_cts_register_state(Dn2CppCancelSource* src, Dn2CppObject
     r->next = nullptr;
     {
         std::lock_guard<std::mutex> lk(g_cts_mtx);
-        if (!src->canceled)
-        {
-            dn2cpp_gc_store_ref(&r->next, src->regs);
-            dn2cpp_gc_store_ref(&src->regs, r);
+        if (dn2cpp_cts_try_publish_locked(src, r))
             return r;
-        }
     }
     dn2cpp_paramthread_invoke(callback, state);
     return nullptr;
@@ -4049,12 +4026,8 @@ Dn2CppCancelReg* dn2cpp_cts_register_state_token(Dn2CppCancelSource* src, Dn2Cpp
     r->next = nullptr;
     {
         std::lock_guard<std::mutex> lk(g_cts_mtx);
-        if (!src->canceled)
-        {
-            dn2cpp_gc_store_ref(&r->next, src->regs);
-            dn2cpp_gc_store_ref(&src->regs, r);
+        if (dn2cpp_cts_try_publish_locked(src, r))
             return r;
-        }
     }
     dn2cpp_tokenthread_invoke(callback, state, Dn2CppCancelToken{ src });
     return nullptr;
@@ -4374,12 +4347,7 @@ Dn2CppTask* dn2cpp_task_delay_ct(int64_t ms, Dn2CppCancelSource* src)
         bool raced;
         {
             std::lock_guard<std::mutex> lk(g_cts_mtx);
-            raced = src->canceled != 0;  // a Cancel() between the check above and here
-            if (!raced)
-            {
-                dn2cpp_gc_store_ref(&r->next, src->regs);
-                dn2cpp_gc_store_ref(&src->regs, r);
-            }
+            raced = !dn2cpp_cts_try_publish_locked(src, r);
         }
         dn2cpp_task_on_completed_sync(t, &dn2cpp_delay_unregister, r);
         if (raced && dn2cpp_delay_claim_cancellation(r))
@@ -4681,7 +4649,7 @@ static bool dn2cpp_task_drain_timed(Dn2CppTask* t, int32_t ms)
         if (auto* c = canDispatch ? dn2cpp_sched_take_unbound_locked(s) : nullptr)
         {
             lock.unlock();
-            dn2cpp_pending_cont_unlink(c);
+            dn2cpp_pending_unlink<g_pending_conts>(c);
             if (c->resumeMode == Dn2CppResumeMode::Cooperative)
                 c->resumeMode = Dn2CppResumeMode::Wall;
             dn2cpp_sched_queue_pool_cont(c);
@@ -4851,7 +4819,7 @@ void dn2cpp_sched_pump()
     while (c != nullptr)
     {
         Dn2CppCont* next = c->next;
-        dn2cpp_pending_cont_unlink(c);
+        dn2cpp_pending_unlink<g_pending_conts>(c);
         try
         {
             dn2cpp_sched_invoke_cont(c);
@@ -5369,7 +5337,7 @@ static void dn2cpp_sched_abandon_pool_local(Dn2CppScheduler* s)
     while (conts != nullptr)
     {
         Dn2CppCont* next = conts->next;
-        dn2cpp_pending_cont_unlink(conts);
+        dn2cpp_pending_unlink<g_pending_conts>(conts);
         dn2cpp_gc_store_ref(&conts->next, static_cast<Dn2CppCont*>(nullptr));
         conts = next;
     }
@@ -5377,7 +5345,7 @@ static void dn2cpp_sched_abandon_pool_local(Dn2CppScheduler* s)
     {
         Dn2CppTimer* next = timers->next;
         dn2cpp_gc_store_ref(&timers->task->delayTimer, static_cast<Dn2CppTimer*>(nullptr));
-        dn2cpp_pending_timer_unlink(timers);
+        dn2cpp_pending_unlink<g_pending_timers>(timers);
         dn2cpp_gc_store_ref(&timers->next, static_cast<Dn2CppTimer*>(nullptr));
         timers = next;
     }
@@ -5739,27 +5707,47 @@ int32_t dn2cpp_environment_processor_count()
     return n == 0 ? 1 : static_cast<int32_t>(n);
 }
 
-// Queue an existing pending task's work on the pool: the shared tail of the
-// dn2cpp_pool_submit* allocate-and-enqueue entry points and of Task.Start on a
-// cold task (whose Dn2CppTask was allocated at the newobj site). Exactly one of
-// invoke/invoke2 is set; the 2-arg thunk form reads del + state from the holder.
+static DN2CPP_FORCE_INLINE Dn2CppPoolNode* dn2cpp_pool_task_node(Dn2CppTask* task, Dn2CppObject* del, Dn2CppObject* state)
+{
+    // A caller holding the task also keeps its worker delegate reachable.
+    dn2cpp_gc_store_ref(&task->workerKeepAlive, static_cast<void*>(del));
+    return dn2cpp_pool_node_new(task, del, state);
+}
+
+enum class Dn2CppPoolSubmission { Delegate, Unwrap, Nested, FireAndForget };
+
+static DN2CPP_FORCE_INLINE void dn2cpp_pool_publish(Dn2CppPoolNode* node, Dn2CppPoolSubmission kind,
+    uint64_t (*invoke)(Dn2CppObject*) = nullptr,
+    uint64_t (*invoke2)(Dn2CppObject*, Dn2CppObject*) = nullptr)
+{
+    bool ff = kind == Dn2CppPoolSubmission::FireAndForget;
+    if (!ff)
+        g_inflight_async_tasks.fetch_add(1, std::memory_order_acq_rel);
+    dn2cpp_pool_ensure_started();
+    {
+        std::lock_guard<std::mutex> lk(g_pool_mtx);
+        // A failed startup must leave no fire-and-forget principal behind.
+        // Count it before a worker can pop it and decrement the counter.
+        if (ff)
+            g_inflight_async_tasks.fetch_add(1, std::memory_order_acq_rel);
+        dn2cpp_pool_link(node);
+        // Construction captures the submitting thread's resume mode under the lock.
+        Dn2CppWorkItem wi{ node->task, ff ? nullptr : node->del, invoke, node };
+        wi.invoke2 = invoke2;
+        wi.ff = ff;
+        wi.unwrap = kind == Dn2CppPoolSubmission::Unwrap;
+        wi.nested = kind == Dn2CppPoolSubmission::Nested;
+        g_pool_q.push_back(wi);
+    }
+    g_pool_cv.notify_one();
+}
+
 static void dn2cpp_pool_enqueue(Dn2CppTask* t, Dn2CppObject* del, Dn2CppObject* state,
                                 uint64_t (*invoke)(Dn2CppObject*),
                                 uint64_t (*invoke2)(Dn2CppObject*, Dn2CppObject*))
 {
-    // A caller holding the task also keeps its worker delegate reachable.
-    dn2cpp_gc_store_ref(&t->workerKeepAlive, static_cast<void*>(del));
-    Dn2CppPoolNode* node = dn2cpp_pool_node_new(t, del, state);
-    g_inflight_async_tasks.fetch_add(1, std::memory_order_acq_rel);
-    dn2cpp_pool_ensure_started();
-    {
-        std::lock_guard<std::mutex> lk(g_pool_mtx);
-        dn2cpp_pool_link(node); // rooted before the work item is visible to a worker
-        Dn2CppWorkItem wi{ t, del, invoke, node };
-        wi.invoke2 = invoke2;
-        g_pool_q.push_back(wi);
-    }
-    g_pool_cv.notify_one();
+    auto* node = dn2cpp_pool_task_node(t, del, state);
+    dn2cpp_pool_publish(node, Dn2CppPoolSubmission::Delegate, invoke, invoke2);
 }
 
 static void dn2cpp_task_queue_managed(Dn2CppTask* task, Dn2CppObject* scheduler, const Dn2CppTaskSchedulerQueue* queue);
@@ -5832,20 +5820,9 @@ static Dn2CppTask* dn2cpp_pool_submit_unwrap(Dn2CppObject* del, Dn2CppCancelSour
     if (source != nullptr && dn2cpp_cts_is_cancelled(source))
         return dn2cpp_task_from_canceled(source);
     Dn2CppTask* t = dn2cpp_task_alloc();
-    // A caller holding the task also keeps its worker delegate reachable.
-    dn2cpp_gc_store_ref(&t->workerKeepAlive, static_cast<void*>(del));
-    Dn2CppPoolNode* node = dn2cpp_pool_node_new(t, del, nullptr);
+    auto* node = dn2cpp_pool_task_node(t, del, nullptr);
     dn2cpp_gc_store_ref(&node->cancellationSource, source);
-    g_inflight_async_tasks.fetch_add(1, std::memory_order_acq_rel);
-    dn2cpp_pool_ensure_started();
-    {
-        std::lock_guard<std::mutex> lk(g_pool_mtx);
-        dn2cpp_pool_link(node); // rooted before the work item is visible to a worker
-        Dn2CppWorkItem wi{ t, del, nullptr, node };
-        wi.unwrap = true;
-        g_pool_q.push_back(wi);
-    }
-    g_pool_cv.notify_one();
+    dn2cpp_pool_publish(node, Dn2CppPoolSubmission::Unwrap);
     return t;
 }
 
@@ -5858,19 +5835,8 @@ static Dn2CppTask* dn2cpp_pool_submit_unwrap(Dn2CppObject* del, Dn2CppCancelSour
 static Dn2CppTask* dn2cpp_pool_submit_nested(Dn2CppObject* del, int32_t options, Dn2CppCancelSource* source, Dn2CppTaskDispatch dispatch)
 {
     Dn2CppTask* t = dn2cpp_scheduled_task(options, source, dispatch);
-    // A caller holding the task also keeps its worker delegate reachable.
-    dn2cpp_gc_store_ref(&t->workerKeepAlive, static_cast<void*>(del));
-    Dn2CppPoolNode* node = dn2cpp_pool_node_new(t, del, nullptr);
-    g_inflight_async_tasks.fetch_add(1, std::memory_order_acq_rel);
-    dn2cpp_pool_ensure_started();
-    {
-        std::lock_guard<std::mutex> lk(g_pool_mtx);
-        dn2cpp_pool_link(node); // rooted before the work item is visible to a worker
-        Dn2CppWorkItem wi{ t, del, nullptr, node };
-        wi.nested = true;
-        g_pool_q.push_back(wi);
-    }
-    g_pool_cv.notify_one();
+    auto* node = dn2cpp_pool_task_node(t, del, nullptr);
+    dn2cpp_pool_publish(node, Dn2CppPoolSubmission::Nested);
     return t;
 }
 
@@ -5991,6 +5957,9 @@ static uint64_t dn2cpp_run_void_state(Dn2CppObject* del, Dn2CppObject* state)
     dn2cpp_paramthread_invoke(del, state);
     return 0;
 }
+
+// Stateful tasks and ContinueWith pass one object in the same argument slot.
+// Invoke earlier handlers first so only the last result reaches the task.
 static uint64_t dn2cpp_run_i4_state(Dn2CppObject* del, Dn2CppObject* state)
 {
     auto* d = reinterpret_cast<Dn2CppDelegate*>(del);
@@ -6078,13 +6047,9 @@ static void dn2cpp_register_delegate_cancellation(Dn2CppTask* task, Dn2CppCancel
     bool alreadyCanceled;
     {
         std::lock_guard<std::mutex> lock(g_cts_mtx);
-        alreadyCanceled = source->canceled;
-        if (!alreadyCanceled)
-        {
-            if (source->disposed) return;
-            dn2cpp_gc_store_ref(&registration->next, source->regs);
-            dn2cpp_gc_store_ref(&source->regs, registration);
-        }
+        if (!source->canceled && source->disposed)
+            return;
+        alreadyCanceled = !dn2cpp_cts_try_publish_locked(source, registration);
     }
     dn2cpp_task_on_completed_sync(task, &dn2cpp_unregister_delegate_cancellation, registration);
     if (alreadyCanceled)
@@ -6642,51 +6607,6 @@ static void dn2cpp_task_release_action_locked(Dn2CppTask* t)
     }
 }
 
-// The ContinueWith result-kind thunks: the two-argument mirror of the dn2cpp_run_*
-// family above — the same prev-first multicast walk and result packing, with the
-// settled antecedent as every handler's argument. The void kinds get their walk from
-// dn2cpp_paramthread_invoke.
-static uint64_t dn2cpp_contwith_i4(Dn2CppObject* del, Dn2CppObject* ante)
-{
-    auto* d = reinterpret_cast<Dn2CppDelegate*>(del);
-    if (d->prev != nullptr)
-        dn2cpp_contwith_i4(d->prev, ante);
-    return static_cast<uint64_t>(static_cast<uint32_t>(
-        reinterpret_cast<int32_t (*)(Dn2CppObject*, Dn2CppObject*)>(d->method)(d->target, ante)));
-}
-static uint64_t dn2cpp_contwith_i8(Dn2CppObject* del, Dn2CppObject* ante)
-{
-    auto* d = reinterpret_cast<Dn2CppDelegate*>(del);
-    if (d->prev != nullptr)
-        dn2cpp_contwith_i8(d->prev, ante);
-    return static_cast<uint64_t>(
-        reinterpret_cast<int64_t (*)(Dn2CppObject*, Dn2CppObject*)>(d->method)(d->target, ante));
-}
-static uint64_t dn2cpp_contwith_r4(Dn2CppObject* del, Dn2CppObject* ante)
-{
-    auto* d = reinterpret_cast<Dn2CppDelegate*>(del);
-    if (d->prev != nullptr)
-        dn2cpp_contwith_r4(d->prev, ante);
-    return dn2cpp_r8_bits(static_cast<double>(
-        reinterpret_cast<float (*)(Dn2CppObject*, Dn2CppObject*)>(d->method)(d->target, ante)));
-}
-static uint64_t dn2cpp_contwith_r8(Dn2CppObject* del, Dn2CppObject* ante)
-{
-    auto* d = reinterpret_cast<Dn2CppDelegate*>(del);
-    if (d->prev != nullptr)
-        dn2cpp_contwith_r8(d->prev, ante);
-    return dn2cpp_r8_bits(
-        reinterpret_cast<double (*)(Dn2CppObject*, Dn2CppObject*)>(d->method)(d->target, ante));
-}
-static uint64_t dn2cpp_contwith_ref(Dn2CppObject* del, Dn2CppObject* ante)
-{
-    auto* d = reinterpret_cast<Dn2CppDelegate*>(del);
-    if (d->prev != nullptr)
-        dn2cpp_contwith_ref(d->prev, ante);
-    return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(
-        reinterpret_cast<Dn2CppObject* (*)(Dn2CppObject*, Dn2CppObject*)>(d->method)(d->target, ante)));
-}
-
 // The three TaskContinuationOptions bits that FILTER rather than schedule. .NET spells
 // the six combinations with both polarities — OnlyOnRanToCompletion is
 // NotOnFaulted|NotOnCanceled, and so on — so reading the NotOn* trio covers the whole
@@ -6808,12 +6728,12 @@ static uint64_t dn2cpp_cont_with_invoke(Dn2CppObject* state)
         case DN2CPP_CONTWITH_VOID_STATE:
             dn2cpp_paramthread_invoke_state(c->del, ante, c->state);
             return 0;
-        case DN2CPP_CONTWITH_I4: return dn2cpp_contwith_i4(c->del, ante);
-        case DN2CPP_CONTWITH_I8: return dn2cpp_contwith_i8(c->del, ante);
-        case DN2CPP_CONTWITH_R4: return dn2cpp_contwith_r4(c->del, ante);
-        case DN2CPP_CONTWITH_R8: return dn2cpp_contwith_r8(c->del, ante);
+        case DN2CPP_CONTWITH_I4: return dn2cpp_run_i4_state(c->del, ante);
+        case DN2CPP_CONTWITH_I8: return dn2cpp_run_i8_state(c->del, ante);
+        case DN2CPP_CONTWITH_R4: return dn2cpp_run_r4_state(c->del, ante);
+        case DN2CPP_CONTWITH_R8: return dn2cpp_run_r8_state(c->del, ante);
         case DN2CPP_CONTWITH_STRUCT: return c->invokeStruct(c->del, ante);
-        default: return dn2cpp_contwith_ref(c->del, ante);
+        default: return dn2cpp_run_ref_state(c->del, ante);
     }
 }
 
@@ -6967,12 +6887,7 @@ Dn2CppTask* dn2cpp_task_wait_async(Dn2CppTask* t, Dn2CppCancelSource* src)
             bool raced;
             {
                 std::lock_guard<std::mutex> lk(g_cts_mtx);
-                raced = src->canceled != 0;  // a Cancel() between the poll above and here
-                if (!raced)
-                {
-                    dn2cpp_gc_store_ref(&r->next, src->regs);
-                    dn2cpp_gc_store_ref(&src->regs, r);
-                }
+                raced = !dn2cpp_cts_try_publish_locked(src, r);
             }
             if (raced)
                 dn2cpp_task_try_set_canceled(wt, src);
@@ -7057,12 +6972,7 @@ Dn2CppTask* dn2cpp_task_wait_async_timeout(Dn2CppTask* t, int64_t ticks,
         bool canceled;
         {
             std::lock_guard<std::mutex> lk(g_cts_mtx);
-            canceled = src->canceled != 0;
-            if (!canceled)
-            {
-                dn2cpp_gc_store_ref(&r->next, src->regs);
-                dn2cpp_gc_store_ref(&src->regs, r);
-            }
+            canceled = !dn2cpp_cts_try_publish_locked(src, r);
         }
         if (canceled)
             dn2cpp_task_try_set_canceled(task, src);
@@ -7115,21 +7025,7 @@ int32_t dn2cpp_threadpool_queue(Dn2CppObject* callback, Dn2CppObject* state)
     if (callback == nullptr)
         dn2cpp_throw_argument_null_param("callBack");
     Dn2CppPoolNode* node = dn2cpp_pool_node_new(nullptr, callback, state);
-    dn2cpp_pool_ensure_started();
-    {
-        std::lock_guard<std::mutex> lk(g_pool_mtx);
-        // Under g_pool_mtx and before the push, so no worker can pop this item — and so
-        // decrement it — before the count is visible. After dn2cpp_pool_ensure_started for
-        // the reason the CancelAfter spawn undoes its own increment: a pool that fails to
-        // start throws from there, and a +1 nothing will ever take down disarms the
-        // defeated-wait report for the rest of the process.
-        g_inflight_async_tasks.fetch_add(1, std::memory_order_acq_rel);
-        dn2cpp_pool_link(node);
-        Dn2CppWorkItem wi{ nullptr, nullptr, nullptr, node };
-        wi.ff = true;
-        g_pool_q.push_back(wi);
-    }
-    g_pool_cv.notify_one();
+    dn2cpp_pool_publish(node, Dn2CppPoolSubmission::FireAndForget);
     return 1;
 }
 
