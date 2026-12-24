@@ -5472,31 +5472,75 @@ int32_t dn2cpp_methodref_is_specialname(Dn2CppMethodRef* m)
     return (dn2cpp_methodref_require(m)->attrs & DN2CPP_MTHA_SPECIALNAME) != 0 ? 1 : 0;
 }
 
-Dn2CppArrayRef* dn2cpp_methodref_get_parameters(Dn2CppMethodRef* m)
+namespace {
+struct Dn2CppParameterProjection
 {
-    const Dn2CppMethodInfo row = *dn2cpp_methodref_require(m);
-    int32_t n = row.paramCount;
-    Dn2CppArrayRef* arr = dn2cpp_newarr_ref(n);
-    for (int32_t i = 0; i < n; i++)
+    Dn2CppMetadataHandle<Dn2CppMethodInfo> method;
+    const Dn2CppTypeInfo* declaring;
+    bool definition;
+
+    DN2CPP_FORCE_INLINE Dn2CppType* type(const Dn2CppParamInfo& parameter, int32_t position) const
     {
-        Dn2CppMetadataHandle<Dn2CppParamInfo> param = row.parameters[i];
+        return dn2cpp_get_type_from_handle(definition && parameter.genericDefinitionKey != nullptr
+            ? dn2cpp_method_definition_type(method, parameter.genericDefinitionKey, parameter.paramType, declaring, position)
+            : dn2cpp_reflection_parameter_type(parameter, declaring));
+    }
+};
+
+struct Dn2CppParameterOwner
+{
+    Dn2CppMetadataHandle<Dn2CppMethodInfo> method;
+    const Dn2CppTypeInfo* reflected;
+    int32_t genericDefView;
+
+    static Dn2CppParameterOwner from_method(Dn2CppMethodRef* m)
+    {
+        return { dn2cpp_methodref_require(m), m->reflectedType, m->isGenericDefView };
+    }
+
+    DN2CPP_FORCE_INLINE Dn2CppParameterProjection projection(const Dn2CppTypeInfo* declaring) const
+    {
+        // The original declaration selects the definition view even when reflected on a closed type.
+        return { method, method ? dn2cpp_invoke_declaring(declaring, reflected) : nullptr,
+            genericDefView != 0 || (method && (declaring->flags & DN2CPP_TF_GENERICDEF) != 0) };
+    }
+
+    Dn2CppObject* wrap(Dn2CppMetadataHandle<Dn2CppParamInfo> parameter, int32_t position) const
+    {
         auto* p = static_cast<Dn2CppParamRef*>(dn2cpp_alloc(sizeof(Dn2CppParamRef)));
         p->type = &dn2cpp_parameterinfo_type;
-        p->param = param;
-        p->position = i;
-        p->owner = m->method;
-        p->ownerReflected = m->reflectedType;
-        p->ownerGenericDefView = m->isGenericDefView;
-        dn2cpp_gc_store_ref(&arr->data[i], reinterpret_cast<Dn2CppObject*>(p));
+        p->param = parameter;
+        p->position = position;
+        p->owner = method;
+        p->ownerReflected = reflected;
+        p->ownerGenericDefView = genericDefView;
+        return p;
     }
-    return arr;
+
+    DN2CPP_FORCE_INLINE Dn2CppArrayRef* wrap_parameters(
+        Dn2CppMetadataTable<Dn2CppParamInfo> parameters, int32_t count) const
+    {
+        auto* arr = dn2cpp_newarr_ref(count);
+        for (int32_t i = 0; i < count; ++i)
+            dn2cpp_gc_store_ref(&arr->data[i], wrap(parameters[i], i));
+        return arr;
+    }
+};
+}
+
+Dn2CppArrayRef* dn2cpp_methodref_get_parameters(Dn2CppMethodRef* m)
+{
+    const auto owner = Dn2CppParameterOwner::from_method(m);
+    const Dn2CppMethodInfo row = *owner.method;
+    return owner.wrap_parameters(row.parameters, row.paramCount);
 }
 
 // MethodInfo.ReturnParameter: a synthesized ParameterInfo over the return type
 // (Position -1, Name null — matching real .NET's return pseudo-parameter).
 Dn2CppObject* dn2cpp_methodref_return_parameter(Dn2CppMethodRef* m)
 {
-    const Dn2CppMethodInfo row = *dn2cpp_methodref_require(m);
+    const auto owner = Dn2CppParameterOwner::from_method(m);
+    const Dn2CppMethodInfo row = *owner.method;
     auto* pi = static_cast<Dn2CppParamInfo*>(dn2cpp_alloc(sizeof(Dn2CppParamInfo)));
     *pi = Dn2CppParamInfo{};
     pi->paramType = row.returnType;
@@ -5509,23 +5553,15 @@ Dn2CppObject* dn2cpp_methodref_return_parameter(Dn2CppMethodRef* m)
     pi->optionalCustomModifiers = row.returnOptionalCustomModifiers;
     pi->optionalCustomModifierCount = row.returnOptionalCustomModifierCount;
     pi->customModifiersKnown = row.returnCustomModifiersKnown;
-    auto* p = static_cast<Dn2CppParamRef*>(dn2cpp_alloc(sizeof(Dn2CppParamRef)));
-    p->type = &dn2cpp_parameterinfo_type;
-    p->param = pi;
-    p->position = -1;
-    p->owner = m->method;
-    p->ownerReflected = m->reflectedType;
-    p->ownerGenericDefView = m->isGenericDefView;
-    return reinterpret_cast<Dn2CppObject*>(p);
+    return owner.wrap(pi, -1);
 }
 
 Dn2CppType* dn2cpp_paramref_parameter_type(Dn2CppParamRef* p)
 {
     const Dn2CppParamInfo parameter = *dn2cpp_paramref_require(p)->param;
-    const auto* declaring = p->owner ? dn2cpp_invoke_declaring(p->owner->declaringType, p->ownerReflected) : nullptr;
-    return dn2cpp_get_type_from_handle((p->ownerGenericDefView != 0 || (p->owner && (p->owner->declaringType->flags & DN2CPP_TF_GENERICDEF) != 0)) && parameter.genericDefinitionKey != nullptr
-        ? dn2cpp_method_definition_type(p->owner, parameter.genericDefinitionKey, parameter.paramType, declaring, p->position)
-        : dn2cpp_reflection_parameter_type(parameter, declaring));
+    const Dn2CppParameterOwner owner{ p->owner, p->ownerReflected, p->ownerGenericDefView };
+    const auto projection = owner.projection(owner.method ? owner.method->declaringType : nullptr);
+    return projection.type(parameter, p->position);
 }
 
 int32_t dn2cpp_paramref_position(Dn2CppParamRef* p)
@@ -5740,7 +5776,7 @@ static Dn2CppObject* dn2cpp_invoke_check_arg(Dn2CppObject* arg, const Dn2CppType
 {
     if (dn2cpp_invoke_headerless_param(expected))
         return arg;
-    if (dn2cpp_typeinfo_assignable(arg->type, expected) != 0)
+    if (arg->type == expected || dn2cpp_typeinfo_assignable(arg->type, expected) != 0)
         return arg;
     if ((expected->flags & DN2CPP_TF_VALUETYPE) != 0)
     {
@@ -6886,6 +6922,37 @@ static bool dn2cpp_is_ranked_array_ctor(void* invoker)
     return invoker == reinterpret_cast<void*>(dn2cpp_ranked_array_ctor_invoker);
 }
 
+struct Dn2CppInvokeArguments
+{
+    const Dn2CppInvokePlan& plan;
+    Dn2CppObject** caller;
+    int32_t count;
+    Dn2CppObject** values = caller;
+    Dn2CppArrayI4* defaultCopyBack = nullptr;
+    bool passArgs = false;
+
+    DN2CPP_FORCE_INLINE void prepare(Dn2CppMetadataHandle<Dn2CppMethodInfo> method,
+        const Dn2CppTypeInfo* declaring, bool wrapExceptions)
+    {
+        // Keep the out parameter separate so the rest of the call state stays in registers.
+        Dn2CppArrayI4* defaults = nullptr;
+        passArgs = (plan.flags & Dn2CppInvokePlan::kPassArgs) != 0;
+        values = passArgs
+            ? dn2cpp_invoke_pass_args(plan.parameters, caller, count, wrapExceptions, &defaults, declaring)
+            : dn2cpp_invoke_check_args(method, plan.checkedTypes(), caller, count, &defaults, declaring);
+        defaultCopyBack = defaults;
+    }
+
+    // Copy back only after both the target and any result conversion have succeeded.
+    DN2CPP_FORCE_INLINE void copy_back() const
+    {
+        if (passArgs)
+            dn2cpp_invoke_write_back(values, caller, count);
+        if (defaultCopyBack != nullptr)
+            dn2cpp_invoke_write_defaults(plan.parameters, values, caller, defaultCopyBack, count);
+    }
+};
+
 static Dn2CppObject* dn2cpp_invoke_row(Dn2CppMetadataHandle<Dn2CppMethodInfo> mi,
     const Dn2CppInvokePlan& row, Dn2CppObject* obj, Dn2CppObject** args, int32_t argc, bool wrapExceptions,
     Dn2CppInvokeMode mode, const Dn2CppTypeInfo* reflected)
@@ -6894,9 +6961,7 @@ static Dn2CppObject* dn2cpp_invoke_row(Dn2CppMetadataHandle<Dn2CppMethodInfo> mi
     bool isStatic = (row.attrs & DN2CPP_MTHA_STATIC) != 0;
     // A CreateDelegate trampoline passes by-ref and pointer arguments raw and reads
     // a by-ref result raw; only Invoke builds and dereferences them.
-    Dn2CppObject** callerArgs = args;
-    Dn2CppArrayI4* defaultCopyBack = nullptr;
-    const bool passArgs = invoke && (row.flags & Dn2CppInvokePlan::kPassArgs) != 0;
+    Dn2CppInvokeArguments arguments{ row, args, argc };
     const Dn2CppTypeInfo* referent = nullptr;
     if (invoke)
     {
@@ -6911,10 +6976,7 @@ static Dn2CppObject* dn2cpp_invoke_row(Dn2CppMetadataHandle<Dn2CppMethodInfo> mi
         obj = dn2cpp_invoke_receiver(row, obj, reflected);
         if (argc != row.paramCount)
             dn2cpp_throw_invoke_parameter_count();
-        args = passArgs ? dn2cpp_invoke_pass_args(row.parameters, args, argc, wrapExceptions, &defaultCopyBack,
-                            dn2cpp_invoke_declaring(row.declaringType, reflected))
-                        : dn2cpp_invoke_check_args(mi, row.checkedTypes(), args, argc, &defaultCopyBack,
-                            dn2cpp_invoke_declaring(row.declaringType, reflected));
+        arguments.prepare(mi, dn2cpp_invoke_declaring(row.declaringType, reflected), wrapExceptions);
         if (isStatic && (row.ilAttrs & DN2CPP_MA_ABSTRACT) != 0
             && (row.declaringType->flags & DN2CPP_TF_INTERFACE) != 0)
             dn2cpp_throw_invoke_static_abstract(wrapExceptions);
@@ -6978,7 +7040,7 @@ static Dn2CppObject* dn2cpp_invoke_row(Dn2CppMetadataHandle<Dn2CppMethodInfo> mi
     Dn2CppObject* result;
     {
         Dn2CppReflectiveSlotScope entered(fn, obj != nullptr ? obj->type : nullptr, mi);
-        result = dn2cpp_invoke_target(row.invoker, fn, self, args, row.returnType, wrapExceptions,
+        result = dn2cpp_invoke_target(row.invoker, fn, self, arguments.values, row.returnType, wrapExceptions,
             &entered.slot, row.initializer);
     }
     if (!invoke)
@@ -6987,9 +7049,7 @@ static Dn2CppObject* dn2cpp_invoke_row(Dn2CppMetadataHandle<Dn2CppMethodInfo> mi
         ? dn2cpp_invoke_pointer_result(row.attrs, row.returnPassType, result, wrapExceptions)
         : referent != nullptr ? dn2cpp_invoke_deref_result(referent, result, wrapExceptions)
         : dn2cpp_invoke_box_result(row.returnType, result);
-    if (passArgs)
-        dn2cpp_invoke_write_back(args, callerArgs, argc);
-    dn2cpp_invoke_write_defaults(row.parameters, args, callerArgs, defaultCopyBack, argc);
+    arguments.copy_back();
     return result;
 }
 
@@ -9476,16 +9536,11 @@ static Dn2CppObject* dn2cpp_ctor_invoke_argv(Dn2CppMetadataHandle<Dn2CppMethodIn
         dn2cpp_throw_reflection_fault(&dn2cpp_target_exception_type, nullptr, 0x80131603u);
     if (argc != plan.paramCount)
         dn2cpp_throw_invoke_parameter_count();
-    Dn2CppObject** callerArgs = args;
-    const bool passArgs = (plan.flags & Dn2CppInvokePlan::kPassArgs) != 0;
-    Dn2CppArrayI4* defaultCopyBack = nullptr;
-    args = passArgs ? dn2cpp_invoke_pass_args(plan.parameters, args, argc, wrapExceptions, &defaultCopyBack,
-                        plan.declaringType)
-                    : dn2cpp_invoke_check_args(mi, plan.checkedTypes(), args, argc, &defaultCopyBack,
-                        plan.declaringType);
+    Dn2CppInvokeArguments arguments{ plan, args, argc };
+    arguments.prepare(mi, plan.declaringType, wrapExceptions);
     // The array allocator chooses the layout and can return an SZ array for rank one.
     if (dn2cpp_is_ranked_array_ctor(plan.invoker))
-        return dn2cpp_invoke_target(plan.invoker, &argc, nullptr, args, plan.declaringType, wrapExceptions);
+        return dn2cpp_invoke_target(plan.invoker, &argc, nullptr, arguments.values, plan.declaringType, wrapExceptions);
     // The image refuses only a call .NET would make, before anything is allocated.
     if (plan.invoker == nullptr || plan.fnPtr == nullptr)
         dn2cpp_throw_invoke_unavailable(mi, plan.declaringType);
@@ -9514,12 +9569,56 @@ static Dn2CppObject* dn2cpp_ctor_invoke_argv(Dn2CppMetadataHandle<Dn2CppMethodIn
     Dn2CppObject* self = isValue
         ? reinterpret_cast<Dn2CppObject*>(reinterpret_cast<char*>(obj) + sizeof(Dn2CppObject))
         : obj;
-    dn2cpp_invoke_target(plan.invoker, plan.fnPtr, self, args, nullptr, wrapExceptions, nullptr,
+    dn2cpp_invoke_target(plan.invoker, plan.fnPtr, self, arguments.values, nullptr, wrapExceptions, nullptr,
         plan.initializer);
-    if (passArgs)
-        dn2cpp_invoke_write_back(args, callerArgs, argc);
-    dn2cpp_invoke_write_defaults(plan.parameters, args, callerArgs, defaultCopyBack, argc);
+    arguments.copy_back();
     return obj;
+}
+
+struct Dn2CppDefaultCtor
+{
+    enum Kind { Absent, Inaccessible, Omitted, Bodiless, Retained } kind;
+    Dn2CppMetadataHandle<Dn2CppMethodInfo> method{};
+    // Keep the call targets for in-place construction without borrowing a packed view.
+    void* invoker = nullptr;
+    void* fnPtr = nullptr;
+    void (*initializer)() = nullptr;
+};
+
+static DN2CPP_FORCE_INLINE Dn2CppDefaultCtor dn2cpp_find_default_ctor(
+    const Dn2CppTypeReflection& reflection, bool allowNonPublic)
+{
+    constexpr int32_t omitted = DN2CPP_TA_OMITTED_PUBLIC_DEFAULT_CTOR | DN2CPP_TA_OMITTED_NONPUBLIC_DEFAULT_CTOR;
+    constexpr int32_t bodiless = DN2CPP_TA_BODILESS_PUBLIC_DEFAULT_CTOR | DN2CPP_TA_BODILESS_NONPUBLIC_DEFAULT_CTOR;
+    constexpr int32_t publicCtor = DN2CPP_TA_OMITTED_PUBLIC_DEFAULT_CTOR | DN2CPP_TA_BODILESS_PUBLIC_DEFAULT_CTOR;
+    if ((reflection.activation & (omitted | bodiless)) != 0)
+    {
+        const int32_t visible = allowNonPublic ? reflection.activation : reflection.activation & publicCtor;
+        if ((visible & omitted) != 0)
+            return { Dn2CppDefaultCtor::Omitted };
+        if ((visible & bodiless) != 0)
+            return { Dn2CppDefaultCtor::Bodiless };
+        return { Dn2CppDefaultCtor::Inaccessible };
+    }
+
+    // Visibility applies to the last bare declaration. A hidden row still ends the search.
+    for (int32_t i = reflection.ctorCount - 1; i >= 0; --i)
+    {
+        const auto method = reflection.ctors[i];
+        const auto row = method.operator->();
+        if (!dn2cpp_is_bare_default_ctor_row(row.operator->()))
+            continue;
+        if (!allowNonPublic && (row->attrs & DN2CPP_MTHA_PUBLIC) == 0)
+            return { Dn2CppDefaultCtor::Inaccessible };
+        return { Dn2CppDefaultCtor::Retained, method, row->invoker, row->fnPtr, row->initializer };
+    }
+    return { Dn2CppDefaultCtor::Absent };
+}
+
+[[noreturn]] static void dn2cpp_throw_bodiless_default_ctor(const Dn2CppTypeInfo* ti)
+{
+    const std::string message = dn2cpp_unretained_subject(ti, "Void .ctor()") + ": constructor has no IL body";
+    dn2cpp_throw_platform_not_supported(message.c_str());
 }
 
 // Array.Initialize over a receiver whose element type only the object states. The
@@ -9554,28 +9653,20 @@ void dn2cpp_array_initialize(Dn2CppObject* a)
     }
     if (count == 0)
         return;
-    const auto reflection = el->reflection();
-    if ((reflection.activation & (DN2CPP_TA_OMITTED_PUBLIC_DEFAULT_CTOR | DN2CPP_TA_OMITTED_NONPUBLIC_DEFAULT_CTOR)) != 0)
+    const auto ctor = dn2cpp_find_default_ctor(el->reflection(), true);
+    if (ctor.kind == Dn2CppDefaultCtor::Omitted)
         dn2cpp_throw_omitted_ctor(el, "Void .ctor()");
-    if ((reflection.activation & (DN2CPP_TA_BODILESS_PUBLIC_DEFAULT_CTOR | DN2CPP_TA_BODILESS_NONPUBLIC_DEFAULT_CTOR)) != 0)
-    {
-        const std::string message = dn2cpp_unretained_subject(el, "Void .ctor()") + ": constructor has no IL body";
-        dn2cpp_throw_platform_not_supported(message.c_str());
-    }
-    for (int32_t i = reflection.ctorCount - 1; i >= 0; i--)
-    {
-        const auto row = reflection.ctors[i].operator->();
-        if (!dn2cpp_is_bare_default_ctor_row(row.operator->()))
-            continue;
-        if (row->invoker == nullptr || row->fnPtr == nullptr)
-            dn2cpp_throw_invoke_unavailable(reflection.ctors[i], el);
-        dn2cpp_run_initializer(row->initializer);
-        for (int32_t j = 0; j < count; j++)
-            dn2cpp_invoke_target(row->invoker, row->fnPtr,
-                reinterpret_cast<Dn2CppObject*>(data + static_cast<size_t>(j) * static_cast<size_t>(size)),
-                nullptr, nullptr, false);
+    if (ctor.kind == Dn2CppDefaultCtor::Bodiless)
+        dn2cpp_throw_bodiless_default_ctor(el);
+    if (ctor.kind == Dn2CppDefaultCtor::Absent)
         return;
-    }
+    if (ctor.invoker == nullptr || ctor.fnPtr == nullptr)
+        dn2cpp_throw_invoke_unavailable(ctor.method, el);
+    dn2cpp_run_initializer(ctor.initializer);
+    for (int32_t j = 0; j < count; j++)
+        dn2cpp_invoke_target(ctor.invoker, ctor.fnPtr,
+            reinterpret_cast<Dn2CppObject*>(data + static_cast<size_t>(j) * static_cast<size_t>(size)),
+            nullptr, nullptr, false);
 }
 
 // Collects a type's own constructors (no base walk — ctors are never inherited,
@@ -9738,44 +9829,18 @@ static Dn2CppObject* dn2cpp_activator_create_default(Dn2CppType* t, bool allowNo
         dn2cpp_throw_platform_not_supported("Reflection: the constraint type has no runtime layout");
     if ((ti->flags & (DN2CPP_TF_ABSTRACT | DN2CPP_TF_INTERFACE)) != 0)
         dn2cpp_throw_missing_abstract_or_interface(ti);
-    const auto reflection = ti->reflection();
-    const bool omittedPublic = (reflection.activation & DN2CPP_TA_OMITTED_PUBLIC_DEFAULT_CTOR) != 0;
-    const bool omittedNonPublic = (reflection.activation & DN2CPP_TA_OMITTED_NONPUBLIC_DEFAULT_CTOR) != 0;
-    const bool bodilessPublic = (reflection.activation & DN2CPP_TA_BODILESS_PUBLIC_DEFAULT_CTOR) != 0;
-    const bool bodilessNonPublic = (reflection.activation & DN2CPP_TA_BODILESS_NONPUBLIC_DEFAULT_CTOR) != 0;
-    const bool hasOmittedOrBodiless = omittedPublic || omittedNonPublic || bodilessPublic || bodilessNonPublic;
-    bool hasDefaultConstructor = hasOmittedOrBodiless;
-    Dn2CppMetadataHandle<Dn2CppMethodInfo> selected;
-    if (!hasOmittedOrBodiless)
-    {
-        for (int32_t i = reflection.ctorCount - 1; i >= 0; i--)
-        {
-            const auto ci = reflection.ctors[i];
-            const auto row = ci.operator->();
-            if (!dn2cpp_is_bare_default_ctor_row(row.operator->()))
-                continue;
-            hasDefaultConstructor = true;
-            if ((row->attrs & DN2CPP_MTHA_PUBLIC) != 0 || allowNonPublic)
-                selected = ci;
-            break;
-        }
-    }
-    const bool selectedOmitted = omittedPublic || (allowNonPublic && omittedNonPublic);
-    const bool selectedBodiless = bodilessPublic || (allowNonPublic && bodilessNonPublic);
-    const bool canDefaultValue = !hasDefaultConstructor && (ti->flags & DN2CPP_TF_VALUETYPE) != 0;
-    if (!selected && !selectedOmitted && !selectedBodiless && !canDefaultValue)
-        dn2cpp_throw_missing_default_constructor(ti, hasDefaultConstructor);
+    const auto ctor = dn2cpp_find_default_ctor(ti->reflection(), allowNonPublic);
+    if (ctor.kind == Dn2CppDefaultCtor::Inaccessible
+        || (ctor.kind == Dn2CppDefaultCtor::Absent && (ti->flags & DN2CPP_TF_VALUETYPE) == 0))
+        dn2cpp_throw_missing_default_constructor(ti, ctor.kind == Dn2CppDefaultCtor::Inaccessible);
     if ((ti->flags & DN2CPP_TF_BYREFLIKE) != 0)
         dn2cpp_throw_invoke_not_supported("Cannot create boxed ByRef-like values.");
-    if (selected)
-        return dn2cpp_ctor_invoke_argv(selected, nullptr, 0, wrapExceptions);
-    if (selectedOmitted)
+    if (ctor.kind == Dn2CppDefaultCtor::Retained)
+        return dn2cpp_ctor_invoke_argv(ctor.method, nullptr, 0, wrapExceptions);
+    if (ctor.kind == Dn2CppDefaultCtor::Omitted)
         dn2cpp_throw_omitted_ctor(ti, "Void .ctor()");
-    if (selectedBodiless)
-    {
-        const std::string message = dn2cpp_unretained_subject(ti, "Void .ctor()") + ": constructor has no IL body";
-        dn2cpp_throw_platform_not_supported(message.c_str());
-    }
+    if (ctor.kind == Dn2CppDefaultCtor::Bodiless)
+        dn2cpp_throw_bodiless_default_ctor(ti);
     // Implicit value construction zero-initializes the box without running an initializer.
     if (dn2cpp_unallocated(ti))
         dn2cpp_throw_unallocated(ti, dn2cpp_unretained_subject(ti, "Void .ctor()"), "constructing it");
@@ -9864,41 +9929,22 @@ void dn2cpp_runtime_type_call_default_struct_constructor(Dn2CppType* t, uint8_t*
     dn2cpp_require_layout(ti);
     const auto reflection = ti->reflection();
     dn2cpp_check_initializer_declaration(ti);
-    const bool omittedPublic = (reflection.activation & DN2CPP_TA_OMITTED_PUBLIC_DEFAULT_CTOR) != 0;
-    const bool omittedNonPublic = (reflection.activation & DN2CPP_TA_OMITTED_NONPUBLIC_DEFAULT_CTOR) != 0;
-    const bool bodilessPublic = (reflection.activation & DN2CPP_TA_BODILESS_PUBLIC_DEFAULT_CTOR) != 0;
-    const bool bodilessNonPublic = (reflection.activation & DN2CPP_TA_BODILESS_NONPUBLIC_DEFAULT_CTOR) != 0;
-    if (omittedPublic || omittedNonPublic || bodilessPublic || bodilessNonPublic)
-    {
-        if (omittedPublic)
-            dn2cpp_throw_omitted_ctor(ti, "Void .ctor()");
-        if (bodilessPublic)
-        {
-            const std::string message = dn2cpp_unretained_subject(ti, "Void .ctor()") + ": constructor has no IL body";
-            dn2cpp_throw_platform_not_supported(message.c_str());
-        }
+    const auto ctor = dn2cpp_find_default_ctor(reflection, false);
+    if (ctor.kind == Dn2CppDefaultCtor::Omitted)
+        dn2cpp_throw_omitted_ctor(ti, "Void .ctor()");
+    if (ctor.kind == Dn2CppDefaultCtor::Bodiless)
+        dn2cpp_throw_bodiless_default_ctor(ti);
+    if (ctor.kind == Dn2CppDefaultCtor::Inaccessible)
         dn2cpp_throw_missing_default_constructor(ti, true);
-    }
-    for (int32_t i = reflection.ctorCount - 1; i >= 0; i--)
-    {
-        const auto ci = reflection.ctors[i];
-        const auto row = ci.operator->();
-        if (!dn2cpp_is_bare_default_ctor_row(row.operator->()))
-            continue;
-        if ((row->attrs & DN2CPP_MTHA_PUBLIC) == 0)
-            dn2cpp_throw_missing_default_constructor(ti, true);
-        if (row->invoker == nullptr || row->fnPtr == nullptr)
-            dn2cpp_throw_invoke_unavailable(ci, ti);
-        // Invalid explicit-constructor storage is a native boundary refusal, not
-        // a claim about unsafe private-VM null-buffer exception behavior.
-        if (data == nullptr)
-            dn2cpp_throw_platform_not_supported("RuntimeType: null constructor storage is not supported");
-        // The constructor row's initializer hook runs first, as a call to the
-        // constructor triggers its type's initializer.
-        dn2cpp_invoke_target(row->invoker, row->fnPtr, reinterpret_cast<Dn2CppObject*>(data),
-            nullptr, nullptr, true, nullptr, row->initializer);
+    if (ctor.kind == Dn2CppDefaultCtor::Absent)
         return;
-    }
+    if (ctor.invoker == nullptr || ctor.fnPtr == nullptr)
+        dn2cpp_throw_invoke_unavailable(ctor.method, ti);
+    // Only an explicit constructor needs caller-provided storage.
+    if (data == nullptr)
+        dn2cpp_throw_platform_not_supported("RuntimeType: null constructor storage is not supported");
+    dn2cpp_invoke_target(ctor.invoker, ctor.fnPtr, reinterpret_cast<Dn2CppObject*>(data),
+        nullptr, nullptr, true, nullptr, ctor.initializer);
 }
 
 Dn2CppObject* dn2cpp_activator_create_instance_nonpublic(Dn2CppType* t, int32_t nonPublic)
@@ -10309,19 +10355,8 @@ Dn2CppArrayRef* dn2cpp_propref_get_index_parameters(Dn2CppPropRef* p)
     const auto acc = row->getter != nullptr ? row->getter : row->setter;
     int32_t n;
     const auto parameters = dn2cpp_prop_index_parameters(row.operator->(), &n);
-    Dn2CppArrayRef* arr = dn2cpp_newarr_ref(n);
-    for (int32_t i = 0; i < n; i++)
-    {
-        auto* pr = static_cast<Dn2CppParamRef*>(dn2cpp_alloc(sizeof(Dn2CppParamRef)));
-        pr->type = &dn2cpp_parameterinfo_type;
-        pr->param = parameters[i];
-        pr->position = i;
-        pr->owner = acc;
-        pr->ownerReflected = p->reflectedType;
-        pr->ownerGenericDefView = 0;
-        dn2cpp_gc_store_ref(&arr->data[i], reinterpret_cast<Dn2CppObject*>(pr));
-    }
-    return arr;
+    const Dn2CppParameterOwner owner{ acc, p->reflectedType, 0 };
+    return owner.wrap_parameters(parameters, n);
 }
 
 // PropertyInfo.GetValue(obj, object[] index) / SetValue(obj, value, object[]
@@ -12801,16 +12836,17 @@ Dn2CppMethodRef* dn2cpp_methodref_get_base_definition(Dn2CppMethodRef* m)
 
 Dn2CppArrayRef* dn2cpp_methodref_get_parameter_types(Dn2CppMethodRef* m)
 {
-    const Dn2CppMethodInfo row = *dn2cpp_methodref_require(m);
-    Dn2CppArrayRef* arr = dn2cpp_newarr_ref(row.paramCount);
-    for (int32_t i = 0; i < row.paramCount; i++)
+    const auto owner = Dn2CppParameterOwner::from_method(m);
+    const Dn2CppMethodInfo row = *owner.method;
+    auto* arr = dn2cpp_newarr_ref(row.paramCount);
+    if (row.paramCount == 0)
+        return arr;
+    const auto projection = owner.projection(row.declaringType);
+    auto parameters = row.parameters.scan(row.paramCount);
+    for (int32_t i = 0; i < row.paramCount; ++i, ++parameters)
     {
-        const Dn2CppParamInfo parameter = *row.parameters[i];
-        dn2cpp_gc_store_ref(&arr->data[i], reinterpret_cast<Dn2CppObject*>(
-            dn2cpp_get_type_from_handle((m->isGenericDefView != 0 || (row.declaringType->flags & DN2CPP_TF_GENERICDEF) != 0) && parameter.genericDefinitionKey != nullptr
-                ? dn2cpp_method_definition_type(m->method, parameter.genericDefinitionKey, parameter.paramType,
-                    dn2cpp_invoke_declaring(row.declaringType, m->reflectedType), i)
-                : dn2cpp_reflection_parameter_type(parameter, dn2cpp_invoke_declaring(row.declaringType, m->reflectedType)))));
+        const auto parameter = *parameters;
+        dn2cpp_gc_store_ref(&arr->data[i], static_cast<Dn2CppObject*>(projection.type(*parameter, i)));
     }
     return arr;
 }

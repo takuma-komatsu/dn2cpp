@@ -1944,16 +1944,27 @@ static Dn2CppStackTrace* dn2cpp_stacktrace_empty(const Dn2CppTypeInfo* frameArrT
     return dn2cpp_stacktrace_wrap(dn2cpp_array_empty_ref(frameArrTi), 0);
 }
 
-// The current-stack capture — contract in the header. skipFrames consumes the
-// innermost end of the LOGICAL stack: the logical stack is [depth - cap
-// overflowed frames, counted but never stored] + the stored frames, so skip
-// eats the overflow count first, then stored frames; whatever overflow
-// remains un-skipped is the trace's `dropped`. A negative skip clamps to 0
-// and a skip past the depth yields an empty trace (real .NET throws
-// ArgumentOutOfRangeException on negative — declared divergence, this family
-// never throws). The innermost entry is the body that executed the `newobj`:
-// its guard ran at its prologue and this runtime ctor pushes no frame — the
-// same window start as real .NET's StackTrace().
+// Capacity drops the innermost frames first. A negative skip consumes nothing,
+// and a skip beyond the logical depth leaves an empty trace.
+template<class NameAt>
+static DN2CPP_FORCE_INLINE Dn2CppStackTrace* dn2cpp_stacktrace_shadow(
+    const Dn2CppTypeInfo* frameArrTi, int32_t stored, int32_t dropped, int32_t skipFrames, NameAt nameAt)
+{
+    const int32_t skip = skipFrames < 0 ? 0 : skipFrames;
+    const int32_t skipDropped = std::min(skip, dropped);
+    const int32_t skipStored = std::min(skip - skipDropped, stored);
+    const int32_t count = stored - skipStored;
+    auto* frames = count > 0 ? dn2cpp_newarr_ref_t(count, frameArrTi) : dn2cpp_array_empty_ref(frameArrTi);
+    for (int32_t i = 0; i < count; ++i)
+    {
+        const char* name = nameAt(skipStored + i);
+        dn2cpp_gc_store_ref(&frames->data[i],
+            reinterpret_cast<Dn2CppObject*>(dn2cpp_stackframe_of_text(name, std::strlen(name))));
+    }
+    return dn2cpp_stacktrace_wrap(frames, dropped - skipDropped);
+}
+
+// The caller's guard is the innermost live frame. This constructor pushes no frame.
 Dn2CppStackTrace* dn2cpp_stacktrace_new(const Dn2CppTypeInfo* frameArrTi, int32_t skipFrames)
 {
     // No live shadow frames (flag-off, or a thread that has run no guarded
@@ -1961,25 +1972,10 @@ Dn2CppStackTrace* dn2cpp_stacktrace_new(const Dn2CppTypeInfo* frameArrTi, int32_
     const Dn2CppShadowStack* ss = dn2cpp_shadow_tls;
     if (ss == nullptr || ss->depth <= 0)
         return dn2cpp_stacktrace_empty(frameArrTi);
-    int32_t skip = skipFrames < 0 ? 0 : skipFrames;
-    int32_t stored = ss->depth < ss->cap ? ss->depth : ss->cap;
-    int32_t overflowed = ss->depth - stored; // innermost, counted but never stored
-    int32_t skipOverflow = skip < overflowed ? skip : overflowed;
-    int32_t skipStored = skip - skipOverflow;
-    if (skipStored > stored)
-        skipStored = stored;
-    int32_t n = stored - skipStored;
-    Dn2CppArrayRef* frames = n > 0 ? dn2cpp_newarr_ref_t(n, frameArrTi)
-                                   : dn2cpp_array_empty_ref(frameArrTi);
-    for (int32_t i = 0; i < n; i++)
-    {
-        // ss->frames[] is push order (outermost first); mirror the stamp
-        // loop's reversal so entry 0 is the innermost un-skipped frame.
-        const char* name = ss->frames[stored - 1 - skipStored - i];
-        dn2cpp_gc_store_ref(&frames->data[i],
-            reinterpret_cast<Dn2CppObject*>(dn2cpp_stackframe_of_text(name, std::strlen(name))));
-    }
-    return dn2cpp_stacktrace_wrap(frames, overflowed - skipOverflow);
+    const int32_t stored = std::min(ss->depth, ss->cap);
+    // Live frames are in push order, outermost first.
+    return dn2cpp_stacktrace_shadow(frameArrTi, stored, ss->depth - stored, skipFrames,
+        [ss, stored](int32_t i) { return ss->frames[stored - 1 - i]; });
 }
 
 // new StackTrace(Exception[, skipFrames]) — contract in the header. Runs
@@ -1999,26 +1995,13 @@ Dn2CppStackTrace* dn2cpp_stacktrace_of_exception(const Dn2CppTypeInfo* frameArrT
     const Dn2CppExcTrace* trace = static_cast<Dn2CppExceptionObject*>(ex)->trace;
     if (trace == nullptr)
         return dn2cpp_stacktrace_empty(frameArrTi);
-    int32_t skip = skipFrames < 0 ? 0 : skipFrames;
     if (trace->kind == 1)
     {
-        // Shadow names, innermost first. skip consumes the logical innermost
-        // end: the capacity-dropped count first, then the stored entries.
-        int32_t skipDropped = skip < trace->dropped ? skip : trace->dropped;
-        int32_t skipEntries = skip - skipDropped;
-        if (skipEntries > trace->count)
-            skipEntries = trace->count;
-        int32_t n = trace->count - skipEntries;
-        Dn2CppArrayRef* frames = n > 0 ? dn2cpp_newarr_ref_t(n, frameArrTi)
-                                       : dn2cpp_array_empty_ref(frameArrTi);
-        for (int32_t i = 0; i < n; i++)
-        {
-            const auto* name = static_cast<const char*>(trace->entries[skipEntries + i]);
-            dn2cpp_gc_store_ref(&frames->data[i],
-                reinterpret_cast<Dn2CppObject*>(dn2cpp_stackframe_of_text(name, std::strlen(name))));
-        }
-        return dn2cpp_stacktrace_wrap(frames, trace->dropped - skipDropped);
+        // The stamp already stores names innermost first.
+        return dn2cpp_stacktrace_shadow(frameArrTi, trace->count, trace->dropped, skipFrames,
+            [trace](int32_t i) { return static_cast<const char*>(trace->entries[i]); });
     }
+    const int32_t skip = skipFrames < 0 ? 0 : skipFrames;
     // Kind 0: resolve each entry through the same helper the render uses, dropping
     // what does not resolve exactly as the render drops it — so skip counts only
     // frames a caller could observe (FrameCount and ToString stay consistent
