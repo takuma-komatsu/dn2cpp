@@ -32,6 +32,7 @@
 //   - currency parsing permits one symbol in the leading or trailing affix;
 //     ordinary separators are a fallback only before a symbol has been read.
 #include "dn2cpp_core.h"
+#include "dn2cpp_utf8_internal.h"
 
 #include <cmath>
 #include <cstdint>
@@ -845,17 +846,8 @@ static bool ns_integer_utf8_valid(const char* p, int32_t n)
         unsigned char c = static_cast<unsigned char>(p[i]);
         if (c < 0x80u) { ++i; continue; }
         int32_t width;
-        unsigned char lo = 0x80u, hi = 0xBFu;
-        if (c < 0xC2u) return false;
-        if (c < 0xE0u) width = 2;
-        else if (c == 0xE0u) { width = 3; lo = 0xA0u; }
-        else if (c < 0xEDu) width = 3;
-        else if (c == 0xEDu) { width = 3; hi = 0x9Fu; }
-        else if (c < 0xF0u) width = 3;
-        else if (c == 0xF0u) { width = 4; lo = 0x90u; }
-        else if (c < 0xF4u) width = 4;
-        else if (c == 0xF4u) { width = 4; hi = 0x8Fu; }
-        else return false;
+        unsigned char lo, hi;
+        if (!dn2cpp_utf8_classify_lead(c, width, lo, hi)) return false;
         if (n - i < width) return false;
         unsigned char second = static_cast<unsigned char>(p[i + 1]);
         if (second < lo || second > hi) return false;
