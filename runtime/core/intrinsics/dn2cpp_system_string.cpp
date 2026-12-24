@@ -1957,16 +1957,26 @@ static Dn2CppString* dn2cpp_join_strings(Dn2CppString* sep, Dn2CppString** elems
     return dn2cpp_string_concat_n(parts, pc);
 }
 
-// Join over the first `n` elements. The non-`_n` forms join the whole
-// array; the `_n` forms join a List<T>'s live prefix (`n` = Count) since its
-// backing array's allocated length is the capacity (≥ Count).
+// Each conversion can trigger GC. Publish its result in scanned storage
+// before converting the next element.
+template <typename Convert>
+static Dn2CppString* dn2cpp_join_converted(Dn2CppString* sep, int32_t n, Convert convert)
+{
+    auto** elems = static_cast<Dn2CppString**>(dn2cpp_alloc(sizeof(Dn2CppString*) * (n > 0 ? n : 1)));
+    for (int32_t i = 0; i < n; i++)
+    {
+        Dn2CppString* value = convert(i);
+        dn2cpp_gc_store_ref(&elems[i], value);
+    }
+    return dn2cpp_join_strings(sep, elems, n);
+}
+
+// The _n overloads receive a List<T>'s Count, which can be smaller than
+// the capacity of its backing array.
 Dn2CppString* dn2cpp_string_join_i4_n(Dn2CppString* sep, Dn2CppArrayI4* a, int32_t n)
 {
     if (a == nullptr || n < 0) n = 0;
-    auto** e = static_cast<Dn2CppString**>(dn2cpp_alloc(sizeof(Dn2CppString*) * (n > 0 ? n : 1)));
-    for (int32_t i = 0; i < n; i++)
-        dn2cpp_gc_store_ref(&e[i], dn2cpp_int_to_string(a->data[i]));
-    return dn2cpp_join_strings(sep, e, n);
+    return dn2cpp_join_converted(sep, n, [a](int32_t i) { return dn2cpp_int_to_string(a->data[i]); });
 }
 
 Dn2CppString* dn2cpp_string_join_i4(Dn2CppString* sep, Dn2CppArrayI4* a)
@@ -1977,11 +1987,9 @@ Dn2CppString* dn2cpp_string_join_i4(Dn2CppString* sep, Dn2CppArrayI4* a)
 Dn2CppString* dn2cpp_string_join_i8_n(Dn2CppString* sep, Dn2CppArrayN* a, int32_t n)
 {
     if (a == nullptr || n < 0) n = 0;
-    auto* d = reinterpret_cast<int64_t*>(a->data);
-    auto** e = static_cast<Dn2CppString**>(dn2cpp_alloc(sizeof(Dn2CppString*) * (n > 0 ? n : 1)));
-    for (int32_t i = 0; i < n; i++)
-        dn2cpp_gc_store_ref(&e[i], dn2cpp_long_to_string(d[i]));
-    return dn2cpp_join_strings(sep, e, n);
+    return dn2cpp_join_converted(sep, n, [a](int32_t i) {
+        return dn2cpp_long_to_string(reinterpret_cast<const int64_t*>(a->data)[i]);
+    });
 }
 
 Dn2CppString* dn2cpp_string_join_i8(Dn2CppString* sep, Dn2CppArrayN* a)
@@ -1994,10 +2002,9 @@ Dn2CppString* dn2cpp_string_join_i8(Dn2CppString* sep, Dn2CppArrayN* a)
 Dn2CppString* dn2cpp_string_join_u4_n(Dn2CppString* sep, Dn2CppArrayI4* a, int32_t n)
 {
     if (a == nullptr || n < 0) n = 0;
-    auto** e = static_cast<Dn2CppString**>(dn2cpp_alloc(sizeof(Dn2CppString*) * (n > 0 ? n : 1)));
-    for (int32_t i = 0; i < n; i++)
-        dn2cpp_gc_store_ref(&e[i], dn2cpp_format_uint(static_cast<uint32_t>(a->data[i]), 4, nullptr));
-    return dn2cpp_join_strings(sep, e, n);
+    return dn2cpp_join_converted(sep, n, [a](int32_t i) {
+        return dn2cpp_format_uint(static_cast<uint32_t>(a->data[i]), 4, nullptr);
+    });
 }
 
 Dn2CppString* dn2cpp_string_join_u4(Dn2CppString* sep, Dn2CppArrayI4* a)
@@ -2008,11 +2015,9 @@ Dn2CppString* dn2cpp_string_join_u4(Dn2CppString* sep, Dn2CppArrayI4* a)
 Dn2CppString* dn2cpp_string_join_u8_n(Dn2CppString* sep, Dn2CppArrayN* a, int32_t n)
 {
     if (a == nullptr || n < 0) n = 0;
-    auto* d = reinterpret_cast<uint64_t*>(a->data);
-    auto** e = static_cast<Dn2CppString**>(dn2cpp_alloc(sizeof(Dn2CppString*) * (n > 0 ? n : 1)));
-    for (int32_t i = 0; i < n; i++)
-        dn2cpp_gc_store_ref(&e[i], dn2cpp_format_uint(d[i], 8, nullptr));
-    return dn2cpp_join_strings(sep, e, n);
+    return dn2cpp_join_converted(sep, n, [a](int32_t i) {
+        return dn2cpp_format_uint(reinterpret_cast<const uint64_t*>(a->data)[i], 8, nullptr);
+    });
 }
 
 Dn2CppString* dn2cpp_string_join_u8(Dn2CppString* sep, Dn2CppArrayN* a)
@@ -2023,11 +2028,9 @@ Dn2CppString* dn2cpp_string_join_u8(Dn2CppString* sep, Dn2CppArrayN* a)
 Dn2CppString* dn2cpp_string_join_r8_n(Dn2CppString* sep, Dn2CppArrayN* a, int32_t n)
 {
     if (a == nullptr || n < 0) n = 0;
-    auto* d = reinterpret_cast<double*>(a->data);
-    auto** e = static_cast<Dn2CppString**>(dn2cpp_alloc(sizeof(Dn2CppString*) * (n > 0 ? n : 1)));
-    for (int32_t i = 0; i < n; i++)
-        dn2cpp_gc_store_ref(&e[i], dn2cpp_double_to_string(d[i]));
-    return dn2cpp_join_strings(sep, e, n);
+    return dn2cpp_join_converted(sep, n, [a](int32_t i) {
+        return dn2cpp_double_to_string(reinterpret_cast<const double*>(a->data)[i]);
+    });
 }
 
 Dn2CppString* dn2cpp_string_join_r8(Dn2CppString* sep, Dn2CppArrayN* a)
@@ -2038,14 +2041,11 @@ Dn2CppString* dn2cpp_string_join_r8(Dn2CppString* sep, Dn2CppArrayN* a)
 Dn2CppString* dn2cpp_string_join_ch_n(Dn2CppString* sep, Dn2CppArrayN* a, int32_t n)
 {
     if (a == nullptr || n < 0) n = 0;
-    auto* d = reinterpret_cast<char16_t*>(a->data);
+    auto* d = a != nullptr ? reinterpret_cast<const char16_t*>(a->data) : nullptr;
     // Empty separator (string.Concat over chars) is a straight code-unit copy.
     if (sep == nullptr || sep->length == 0)
         return dn2cpp_string_from_chars(d, n);
-    auto** e = static_cast<Dn2CppString**>(dn2cpp_alloc(sizeof(Dn2CppString*) * (n > 0 ? n : 1)));
-    for (int32_t i = 0; i < n; i++)
-        dn2cpp_gc_store_ref(&e[i], dn2cpp_char_to_string(d[i]));
-    return dn2cpp_join_strings(sep, e, n);
+    return dn2cpp_join_converted(sep, n, [d](int32_t i) { return dn2cpp_char_to_string(d[i]); });
 }
 
 Dn2CppString* dn2cpp_string_join_ch(Dn2CppString* sep, Dn2CppArrayN* a)
@@ -2056,10 +2056,7 @@ Dn2CppString* dn2cpp_string_join_ch(Dn2CppString* sep, Dn2CppArrayN* a)
 Dn2CppString* dn2cpp_string_join_ref_n(Dn2CppString* sep, Dn2CppArrayRef* a, int32_t n)
 {
     if (a == nullptr || n < 0) n = 0;
-    auto** e = static_cast<Dn2CppString**>(dn2cpp_alloc(sizeof(Dn2CppString*) * (n > 0 ? n : 1)));
-    for (int32_t i = 0; i < n; i++)
-        dn2cpp_gc_store_ref(&e[i], dn2cpp_object_tostring(a->data[i]));
-    return dn2cpp_join_strings(sep, e, n);
+    return dn2cpp_join_converted(sep, n, [a](int32_t i) { return dn2cpp_object_tostring(a->data[i]); });
 }
 
 Dn2CppString* dn2cpp_string_join_ref(Dn2CppString* sep, Dn2CppArrayRef* a)
@@ -2072,9 +2069,7 @@ Dn2CppString* dn2cpp_string_join_enum_n(Dn2CppString* sep, const void* data, int
 {
     if (data == nullptr || n < 0) n = 0;
     const Dn2CppTypeInfo* u = eti->enum_underlying();
-    auto** e = static_cast<Dn2CppString**>(dn2cpp_alloc(sizeof(Dn2CppString*) * (n > 0 ? n : 1)));
-    for (int32_t i = 0; i < n; i++)
-    {
+    return dn2cpp_join_converted(sep, n, [data, stride, eti, u](int32_t i) {
         const unsigned char* p = static_cast<const unsigned char*>(data) + static_cast<size_t>(i) * stride;
         Dn2CppObject* box;
         if (stride == 8)
@@ -2098,9 +2093,8 @@ Dn2CppString* dn2cpp_string_join_enum_n(Dn2CppString* sep, const void* data, int
                 v = u == &dn2cpp_sbyte_type ? static_cast<int8_t>(*p) : static_cast<int32_t>(*p);
             box = dn2cpp_box(eti, &v, sizeof v);
         }
-        dn2cpp_gc_store_ref(&e[i], dn2cpp_object_tostring(box));
-    }
-    return dn2cpp_join_strings(sep, e, n);
+        return dn2cpp_object_tostring(box);
+    });
 }
 
 // Join/Concat over a span's data pointer + length — the params
@@ -2199,45 +2193,41 @@ Dn2CppArrayRef* dn2cpp_newarr_ref_t(int32_t length, const Dn2CppTypeInfo* ti)
     return arr;
 }
 
-Dn2CppArrayN* dn2cpp_newarr_n_t(int32_t length, int32_t elemSize, const Dn2CppTypeInfo* ti)
+template <bool Atomic>
+static Dn2CppArrayN* dn2cpp_newarr_n_impl(int32_t length, int32_t elemSize, const Dn2CppTypeInfo* ti)
 {
     if (length < 0)
         dn2cpp_overflow();
     // Header size up to the element storage (data is over-aligned to 16).
-    size_t header = (sizeof(Dn2CppArray) + sizeof(int32_t) + 15u) & ~static_cast<size_t>(15u);
+    constexpr size_t header = (sizeof(Dn2CppArray) + sizeof(int32_t) + 15u) & ~static_cast<size_t>(15u);
     size_t size = dn2cpp_array_allocation_size(header, length, elemSize);
     if (size < sizeof(Dn2CppArrayN))
         size = sizeof(Dn2CppArrayN);
-    auto* arr = static_cast<Dn2CppArrayN*>(dn2cpp_alloc(size));
-    // Without a precise type-info, fall back to the imprecise PACKED tag: a ref tag
-    // here would lie about the layout to every runtime-ti reader.
+    Dn2CppArrayN* arr;
+    if constexpr (Atomic)
+    {
+        // Only the scanned allocator supplies zeroed storage.
+        arr = static_cast<Dn2CppArrayN*>(dn2cpp_alloc_atomic(size));
+        std::memset(arr, 0, size);
+    }
+    else
+        arr = static_cast<Dn2CppArrayN*>(dn2cpp_alloc(size));
+    // An unknown element still needs the packed tag for runtime layout readers.
     arr->type = ti != nullptr ? ti : &dn2cpp_array_n_type;
     arr->length = length;
     arr->elemSize = elemSize;
     return arr;
 }
 
-// As dn2cpp_newarr_n_t, but for element storage that provably holds no managed
-// pointers (primitives, enums, reference-free structs): allocate it unscanned so
-// the GC never walks these buffers as if they held pointers. The atomic allocator
-// does not clear, but .NET arrays are zero-initialized, so zero the block before
-// stamping the header (same end state the scanned, auto-cleared dn2cpp_alloc produced).
+Dn2CppArrayN* dn2cpp_newarr_n_t(int32_t length, int32_t elemSize, const Dn2CppTypeInfo* ti)
+{
+    return dn2cpp_newarr_n_impl<false>(length, elemSize, ti);
+}
+
+// Callers must prove the elements contain no managed references.
 Dn2CppArrayN* dn2cpp_newarr_n_atomic_t(int32_t length, int32_t elemSize, const Dn2CppTypeInfo* ti)
 {
-    if (length < 0)
-        dn2cpp_overflow();
-    // Header size up to the element storage (data is over-aligned to 16).
-    size_t header = (sizeof(Dn2CppArray) + sizeof(int32_t) + 15u) & ~static_cast<size_t>(15u);
-    size_t size = dn2cpp_array_allocation_size(header, length, elemSize);
-    if (size < sizeof(Dn2CppArrayN))
-        size = sizeof(Dn2CppArrayN);
-    auto* arr = static_cast<Dn2CppArrayN*>(dn2cpp_alloc_atomic(size));
-    std::memset(arr, 0, size);
-    // Same imprecise PACKED fallback as dn2cpp_newarr_n_t.
-    arr->type = ti != nullptr ? ti : &dn2cpp_array_n_type;
-    arr->length = length;
-    arr->elemSize = elemSize;
-    return arr;
+    return dn2cpp_newarr_n_impl<true>(length, elemSize, ti);
 }
 
 // ---- Array.Empty<T> singletons ----
@@ -2333,33 +2323,28 @@ Dn2CppArrayN* dn2cpp_array_clone_n(Dn2CppArrayN* src)
     return dst;
 }
 
-// Array.Clone() on a receiver whose STATIC C++ type degraded to Dn2CppObject*
-// (e.g. the `?.` null-propagation merge in HashAlgorithm.get_Hash unifies the
-// byte[] arm with the null arm as object) — discover the rep from the runtime
-// type-info instead, mirroring dn2cpp_pinned_data_addr's discrimination.
-//
-// The non-array abort here — and the shared one in dn2cpp_array_rep_dyn below, which
-// every _dyn copy/clear helper funnels through — stays an abort. IL is type-checked and
-// the transpiler only routes Array member calls here, so a user's
-// `((Array)(object)notAnArray).Clone()` already threw InvalidCastException at the
-// castclass — the claim build-and-run-array-core.sh's NonArrayOperandSubset section
-// asserts. Failing the flags test means the emitter routed a call it should not have:
-// a transpiler bug with no catchable interpretation, so the "InvalidCastException" in
-// the text is a flavour, not a type anything raises.
+enum class Dn2CppArrayRep { MD, Ref, I4, Packed };
+
+// A non-array reaching this point is an emitter error. Managed casts already checked it.
+static Dn2CppArrayRep dn2cpp_array_rep_dyn(const Dn2CppTypeInfo* t, const char* who)
+{
+    if (t == nullptr || (t->flags & DN2CPP_TF_ARRAY) == 0)
+        dn2cpp_fail(who);
+    // Rank-one non-SZ arrays also keep their elements in a detached MD payload.
+    if (dn2cpp_is_md_array(t))
+        return Dn2CppArrayRep::MD;
+    if (dn2cpp_is_ref_array(t))
+        return Dn2CppArrayRep::Ref;
+    return dn2cpp_array_is_i4_elem(t->elementType) ? Dn2CppArrayRep::I4 : Dn2CppArrayRep::Packed;
+}
+
+// Object.MemberwiseClone and Array.Clone share the runtime layout dispatch.
 Dn2CppObject* dn2cpp_array_clone_dyn(Dn2CppObject* src)
 {
     if (src == nullptr)
         dn2cpp_throw_null_reference();
-    const Dn2CppTypeInfo* t = src->type;
-    if (t == nullptr || (t->flags & DN2CPP_TF_ARRAY) == 0)
-        dn2cpp_fail("InvalidCastException (Array.Clone receiver is not an array)");
-    // arrayRank is 1 for an emitted ti_arr_<T> and 0 for the shared reference-
-    // element fallback header; both mean an SZ rep. Only a rank above that is the
-    // Dn2CppMDArray layout, whose data block is a separate field — the rep casts
-    // below would read its header words as a length. One copy of this arm serves
-    // both Clone mouths: Object.MemberwiseClone's array case and the
-    // System.Array-typed Array.Clone intrinsic.
-    if (dn2cpp_is_md_array(t))
+    const auto rep = dn2cpp_array_rep_dyn(src->type, "InvalidCastException (Array.Clone receiver is not an array)");
+    if (rep == Dn2CppArrayRep::MD)
     {
         auto* mdSrc = reinterpret_cast<Dn2CppMDArray*>(src);
         Dn2CppMDArray* dst = dn2cpp_newmdarr(mdSrc->type, mdSrc->rank, mdSrc->lengths, mdSrc->elemSize, mdSrc->lowerBounds);
@@ -2367,39 +2352,11 @@ Dn2CppObject* dn2cpp_array_clone_dyn(Dn2CppObject* src)
             static_cast<size_t>(dn2cpp_md_total_length(mdSrc)) * static_cast<size_t>(mdSrc->elemSize));
         return dst;
     }
-    const Dn2CppTypeInfo* el = t->elementType;
-    bool isRef = el == nullptr ? (t == &dn2cpp_array_ref_type)
-                               : dn2cpp_array_element_is_reference(el);
-    if (isRef)
-        return reinterpret_cast<Dn2CppObject*>(dn2cpp_array_clone_ref(static_cast<Dn2CppArrayRef*>(src)));
-    bool isI4 = el == &dn2cpp_int32_type || el == &dn2cpp_uint32_type
-        || (el != nullptr && (el->flags & DN2CPP_TF_ENUM) != 0
-            && (el->enum_underlying() == &dn2cpp_int32_type
-                || el->enum_underlying() == &dn2cpp_uint32_type));
-    if (isI4)
-        return reinterpret_cast<Dn2CppObject*>(dn2cpp_array_clone_i4(static_cast<Dn2CppArrayI4*>(src)));
-    return reinterpret_cast<Dn2CppObject*>(dn2cpp_array_clone_n(static_cast<Dn2CppArrayN*>(src)));
-}
-
-// The clone_dyn / pinned_data_addr TypeInfo discrimination as an ArrRep-style
-// answer: 0 = ref-element (Dn2CppArrayRef), 1 = int32-width (Dn2CppArrayI4),
-// 2 = packed element-sized (Dn2CppArrayN). Shared by the copy/clear _dyn
-// helpers below.
-static int dn2cpp_array_rep_dyn(Dn2CppObject* o, const char* who)
-{
-    const Dn2CppTypeInfo* t = o->type;
-    if (t == nullptr || (t->flags & DN2CPP_TF_ARRAY) == 0)
-        dn2cpp_fail(who);
-    const Dn2CppTypeInfo* el = t->elementType;
-    bool isRef = el == nullptr ? (t == &dn2cpp_array_ref_type)
-                               : dn2cpp_array_element_is_reference(el);
-    if (isRef)
-        return 0;
-    bool isI4 = el == &dn2cpp_int32_type || el == &dn2cpp_uint32_type
-        || (el != nullptr && (el->flags & DN2CPP_TF_ENUM) != 0
-            && (el->enum_underlying() == &dn2cpp_int32_type
-                || el->enum_underlying() == &dn2cpp_uint32_type));
-    return isI4 ? 1 : 2;
+    if (rep == Dn2CppArrayRep::Ref)
+        return dn2cpp_array_clone_ref(static_cast<Dn2CppArrayRef*>(src));
+    if (rep == Dn2CppArrayRep::I4)
+        return dn2cpp_array_clone_i4(static_cast<Dn2CppArrayI4*>(src));
+    return dn2cpp_array_clone_n(static_cast<Dn2CppArrayN*>(src));
 }
 
 // Array.Copy on operands whose STATIC C++ type degraded to a non-concrete array (a
@@ -2436,32 +2393,28 @@ static void dn2cpp_array_copy_dyn_impl(Dn2CppObject* src, int32_t srcIdx,
         dn2cpp_array_copy_checked(src, srcIdx, dst, dstIdx, len, reliable);
         return;
     }
-    // The MD layout first, for the same header-vs-length reason as the clone
-    // above. Elements are flat in the separate data block, in the row-major
-    // order .NET's own MD Copy moves them in, so one byte-wise window serves
-    // every element type and every pair of dimension shapes of that rank.
-    if (dn2cpp_is_md_array(src->type))
+    switch (dn2cpp_array_rep_dyn(src->type, "InvalidCastException (Array.Copy source is not an SZArray)"))
     {
-        auto* ms = reinterpret_cast<Dn2CppMDArray*>(src);
-        auto* md = reinterpret_cast<Dn2CppMDArray*>(dst);
-        dn2cpp_gc_memmove_refs(md->data + static_cast<size_t>(dstIdx) * md->elemSize,
-                               ms->data + static_cast<size_t>(srcIdx) * ms->elemSize,
-                               static_cast<size_t>(len) * ms->elemSize);
-        return;
-    }
-    switch (dn2cpp_array_rep_dyn(src, "InvalidCastException (Array.Copy source is not an SZArray)"))
-    {
-        case 0:
+        case Dn2CppArrayRep::MD:
+        {
+            auto* ms = reinterpret_cast<Dn2CppMDArray*>(src);
+            auto* md = reinterpret_cast<Dn2CppMDArray*>(dst);
+            dn2cpp_gc_memmove_refs(md->data + static_cast<size_t>(dstIdx) * md->elemSize,
+                                   ms->data + static_cast<size_t>(srcIdx) * ms->elemSize,
+                                   static_cast<size_t>(len) * ms->elemSize);
+            return;
+        }
+        case Dn2CppArrayRep::Ref:
             dn2cpp_gc_memmove_refs(&static_cast<Dn2CppArrayRef*>(dst)->data[dstIdx],
                                    &static_cast<Dn2CppArrayRef*>(src)->data[srcIdx],
                                    static_cast<size_t>(len) * sizeof(Dn2CppObject*));
             return;
-        case 1:
+        case Dn2CppArrayRep::I4:
             std::memmove(&static_cast<Dn2CppArrayI4*>(dst)->data[dstIdx],
                          &static_cast<Dn2CppArrayI4*>(src)->data[srcIdx],
                          static_cast<size_t>(len) * sizeof(int32_t));
             return;
-        default:
+        case Dn2CppArrayRep::Packed:
         {
             Dn2CppArrayN* cs = static_cast<Dn2CppArrayN*>(src);
             Dn2CppArrayN* cd = static_cast<Dn2CppArrayN*>(dst);
@@ -2505,28 +2458,24 @@ void dn2cpp_array_clear_dyn(Dn2CppObject* arr, int32_t idx, int32_t len)
     int32_t lower = dn2cpp_array_get_lower_bound_dyn(arr, 0);
     dn2cpp_array_clear_range(dn2cpp_array_total_length(arr), idx, len, lower);
     idx = static_cast<int32_t>(static_cast<int64_t>(idx) - lower);
-    // The MD layout first, for the same header-vs-length reason as the clone
-    // above: elements are flat in the separate data block, so a (flat idx, len)
-    // window zeroes byte-wise. Reached by Array.Clear over a System.Array-typed
-    // MD receiver.
-    if (dn2cpp_is_md_array(arr->type))
+    switch (dn2cpp_array_rep_dyn(arr->type, "InvalidCastException (Array.Clear target is not an SZArray)"))
     {
-        auto* md = reinterpret_cast<Dn2CppMDArray*>(arr);
-        std::memset(md->data + static_cast<size_t>(idx) * static_cast<size_t>(md->elemSize), 0,
-                    static_cast<size_t>(len) * static_cast<size_t>(md->elemSize));
-        return;
-    }
-    switch (dn2cpp_array_rep_dyn(arr, "InvalidCastException (Array.Clear target is not an SZArray)"))
-    {
-        case 0:
+        case Dn2CppArrayRep::MD:
+        {
+            auto* md = reinterpret_cast<Dn2CppMDArray*>(arr);
+            std::memset(md->data + static_cast<size_t>(idx) * static_cast<size_t>(md->elemSize), 0,
+                        static_cast<size_t>(len) * static_cast<size_t>(md->elemSize));
+            return;
+        }
+        case Dn2CppArrayRep::Ref:
             std::memset(&static_cast<Dn2CppArrayRef*>(arr)->data[idx], 0,
                         static_cast<size_t>(len) * sizeof(Dn2CppObject*));
             return;
-        case 1:
+        case Dn2CppArrayRep::I4:
             std::memset(&static_cast<Dn2CppArrayI4*>(arr)->data[idx], 0,
                         static_cast<size_t>(len) * sizeof(int32_t));
             return;
-        default:
+        case Dn2CppArrayRep::Packed:
         {
             Dn2CppArrayN* ca = static_cast<Dn2CppArrayN*>(arr);
             std::memset(ca->data + static_cast<size_t>(idx) * ca->elemSize, 0,
