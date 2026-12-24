@@ -3030,6 +3030,293 @@ Slot* patch_static_addr(const Dn2CppInterpImage* img, uint32_t a, uint32_t b, in
     return &img->statics[slot];
 }
 
+void store_patch_static(Slot* addr, Slot value)
+{
+    *addr = value;
+    dn2cpp_gc_write_barrier(addr);
+}
+
+// Validate the field before consuming either operand from the evaluation stack.
+uint32_t patch_instance_index(const Dn2CppInterpImage* img, uint32_t operand, bool store)
+{
+    uint32_t idx = DN2CPP_BPI_REF_INDEX(operand);
+    if (idx >= img->fieldCount)
+        interp_fail("BPI: patch field index out of bounds");
+    if (img->fields[idx].staticSlot != DN2CPP_BPI_REF_NONE)
+        interp_fail(store ? "interp: stfld on a static patch field"
+                          : "interp: ldfld on a static patch field");
+    return idx;
+}
+
+Dn2CppObject* field_receiver(void* ref)
+{
+    if (ref == nullptr)
+        dn2cpp_throw_null_reference();
+    return static_cast<Dn2CppObject*>(ref);
+}
+
+char* patch_instance_addr(const Dn2CppInterpImage* img, uint32_t idx, void* receiver)
+{
+    auto* obj = field_receiver(receiver);
+    return reinterpret_cast<char*>(obj) + img->instFieldOffsets[idx];
+}
+
+DN2CPP_FORCE_INLINE Slot load_patch_field(const Dn2CppInterpImage* img, uint32_t idx, void* receiver)
+{
+    const char* p = patch_instance_addr(img, idx, receiver);
+    Slot v{};
+    switch (img->instFieldKinds[idx])
+    {
+        case kMarshalI32:
+        {
+            int32_t x;
+            std::memcpy(&x, p, sizeof(x));
+            v.i = x; // sign-extended: the i32 slot invariant
+            break;
+        }
+        case kMarshalI64:
+            std::memcpy(&v.i, p, sizeof(int64_t));
+            break;
+        case kMarshalF32:
+        {
+            float x;
+            std::memcpy(&x, p, sizeof(x));
+            v.f = x; // widened: the f32 slot invariant
+            break;
+        }
+        case kMarshalF64:
+            std::memcpy(&v.f, p, sizeof(double));
+            break;
+        case kMarshalRef:
+            std::memcpy(&v.ref, p, sizeof(void*));
+            break;
+        default:
+            interp_fail("interp: bad patch field kind");
+    }
+    return v;
+}
+
+DN2CPP_FORCE_INLINE void store_patch_field(const Dn2CppInterpImage* img, uint32_t idx,
+    void* receiver, Slot v)
+{
+    char* p = patch_instance_addr(img, idx, receiver);
+    switch (img->instFieldKinds[idx])
+    {
+        case kMarshalI32:
+        {
+            int32_t x = static_cast<int32_t>(v.i);
+            std::memcpy(p, &x, sizeof(x));
+            break;
+        }
+        case kMarshalI64:
+            std::memcpy(p, &v.i, sizeof(int64_t));
+            break;
+        case kMarshalF32:
+        {
+            float x = static_cast<float>(v.f);
+            std::memcpy(p, &x, sizeof(x));
+            break;
+        }
+        case kMarshalF64:
+            std::memcpy(p, &v.f, sizeof(double));
+            break;
+        case kMarshalRef:
+            std::memcpy(p, &v.ref, sizeof(void*));
+            dn2cpp_gc_write_barrier(p);
+            break;
+        default:
+            interp_fail("interp: bad patch field kind");
+    }
+}
+
+// Staticness precedes operand reads. Return the owning view so a packed
+// field stays decoded until its accessor runs, after the receiver check.
+DN2CPP_FORCE_INLINE auto import_field_view(const ImportBinding& b, bool isStatic)
+{
+    auto fi = b.field.operator->();
+    if (((fi->attrs & DN2CPP_FLDA_STATIC) != 0) != isStatic)
+        interp_fail("interp: field import staticness mismatch");
+    return fi;
+}
+
+DN2CPP_FORCE_INLINE Slot load_import_field(const MarshalDesc& type,
+    decltype(Dn2CppFieldInfo::getter) getter, Dn2CppObject* obj)
+{
+    if (getter == nullptr)
+        interp_fail("interp: field has no reflectable storage");
+    return marshal_object_to_slot(type, getter(obj));
+}
+
+void store_import_field(const MarshalDesc& type, decltype(Dn2CppFieldInfo::setter) setter,
+    Dn2CppObject* obj, const Slot& value)
+{
+    if (setter == nullptr)
+        interp_fail("interp: field has no reflectable storage");
+    setter(obj, marshal_slot_to_object(type, value));
+}
+
+// Resolve the array type before taking the length operand. A negative length
+// in turn faults before the allocation kind is checked.
+const Dn2CppTypeInfo* newarr_type_at(const Dn2CppInterpImage* img, uint32_t operand)
+{
+    const Dn2CppTypeInfo* ti = type_ref_at(img, operand);
+    if ((ti->flags & DN2CPP_TF_ARRAY) == 0)
+        interp_fail("BPI: newarr type reference is not an array type");
+    return ti;
+}
+
+// I4 and reference arrays have their own layouts. Only ArrayN carries a
+// packed width, shared by allocation and the check against the live header.
+int32_t packed_element_width(uint32_t kind)
+{
+    switch (kind)
+    {
+        case kElemI1:
+        case kElemU1: return 1;
+        case kElemI2:
+        case kElemU2: return 2;
+        case kElemR4: return 4;
+        case kElemI8:
+        case kElemR8: return 8;
+        default: return 0;
+    }
+}
+
+DN2CPP_FORCE_INLINE Slot new_array(const Dn2CppTypeInfo* ti, int32_t len, uint32_t kind)
+{
+    if (len < 0)
+        dn2cpp_overflow();
+    Slot v{};
+    if (kind == kElemI4)
+        v.ref = dn2cpp_newarr_i4_t(len, ti);
+    else if (kind == kElemRef)
+        v.ref = dn2cpp_newarr_ref_t(len, ti);
+    else
+    {
+        int32_t width = packed_element_width(kind);
+        if (width == 0)
+            interp_fail("interp: bad newarr element kind");
+        v.ref = dn2cpp_newarr_n_t(len, width, ti);
+    }
+    return v;
+}
+
+char* packed_element_addr(Dn2CppArray* arr, int32_t idx, uint32_t kind)
+{
+    int32_t width = packed_element_width(kind);
+    if (width == 0)
+        interp_fail("interp: bad array element kind");
+    auto* an = static_cast<Dn2CppArrayN*>(arr);
+    if (an->elemSize != width)
+        interp_fail("interp: array element width mismatch");
+    return an->data + static_cast<size_t>(idx) * width;
+}
+
+// Both formats check null and bounds before selecting storage. The stack
+// pops the index first, while the register loop reads it after the null check.
+DN2CPP_FORCE_INLINE Slot load_array_element(Dn2CppArray* arr, int32_t idx, uint32_t kind)
+{
+    Slot v{};
+    if (kind == kElemI4)
+        v.i = static_cast<Dn2CppArrayI4*>(arr)->data[idx];
+    else if (kind == kElemRef)
+        v.ref = static_cast<Dn2CppArrayRef*>(arr)->data[idx];
+    else
+    {
+        const char* p = packed_element_addr(arr, idx, kind);
+        switch (kind)
+        {
+            case kElemI1:
+            {
+                int8_t x;
+                std::memcpy(&x, p, 1);
+                v.i = x; // sign-extended
+                break;
+            }
+            case kElemU1:
+            {
+                uint8_t x;
+                std::memcpy(&x, p, 1);
+                v.i = x; // zero-extended
+                break;
+            }
+            case kElemI2:
+            {
+                int16_t x;
+                std::memcpy(&x, p, 2);
+                v.i = x;
+                break;
+            }
+            case kElemU2:
+            {
+                uint16_t x;
+                std::memcpy(&x, p, 2);
+                v.i = x;
+                break;
+            }
+            case kElemR4:
+            {
+                float x;
+                std::memcpy(&x, p, 4);
+                v.f = x; // widened: the f32 slot invariant
+                break;
+            }
+            case kElemI8:
+                std::memcpy(&v.i, p, 8);
+                break;
+            default: // kElemR8
+                std::memcpy(&v.f, p, 8);
+                break;
+        }
+    }
+    return v;
+}
+
+DN2CPP_FORCE_INLINE void store_array_element(Dn2CppArray* arr, int32_t idx, uint32_t kind, Slot val)
+{
+    if (kind == kElemI4)
+        static_cast<Dn2CppArrayI4*>(arr)->data[idx] = static_cast<int32_t>(val.i);
+    else if (kind == kElemRef)
+    {
+        // BPI stelem publishes the reference without a covariance check.
+        dn2cpp_gc_store_ref(&static_cast<Dn2CppArrayRef*>(arr)->data[idx],
+            static_cast<Dn2CppObject*>(val.ref));
+    }
+    else
+    {
+        char* p = packed_element_addr(arr, idx, kind);
+        switch (kind)
+        {
+            case kElemI1:
+            case kElemU1:
+            {
+                uint8_t x = static_cast<uint8_t>(val.i);
+                std::memcpy(p, &x, 1);
+                break;
+            }
+            case kElemI2:
+            case kElemU2:
+            {
+                uint16_t x = static_cast<uint16_t>(val.i);
+                std::memcpy(p, &x, 2);
+                break;
+            }
+            case kElemR4:
+            {
+                float x = static_cast<float>(val.f);
+                std::memcpy(p, &x, 4);
+                break;
+            }
+            case kElemI8:
+                std::memcpy(p, &val.i, 8);
+                break;
+            default: // kElemR8
+                std::memcpy(p, &val.f, 8);
+                break;
+        }
+    }
+}
+
 // (receiver patch type, vtable slot) -> the overriding patch MethodTable
 // index, walking the receiver's patch base chain within the image: a type
 // that does not re-override the slot inherits the override its nearest patch
@@ -3941,143 +4228,46 @@ ExecResult interp_run(InterpFrame& f, uint32_t pc)
                     case 0x7B: // ldfld  (a = field import / patch field)
                     case 0x7E: // ldsfld
                     {
-                        // A PatchEntity operand is a patch-declared field. A
-                        // static is a plain Slot copy from the image's static
-                        // storage, behind the declaring type's cctor guard; an
-                        // instance field reads at its loader-assigned offset.
+                        bool isStatic = insn.op == 0x7E;
                         if (DN2CPP_BPI_REF_TAG(insn.a) == DN2CPP_BPI_TAG_PATCH)
                         {
-                            if (insn.op == 0x7E)
+                            if (isStatic)
                             {
                                 push(*patch_static_addr(img, insn.a, insn.b, depth));
                                 break;
                             }
-                            uint32_t idx = DN2CPP_BPI_REF_INDEX(insn.a);
-                            if (idx >= img->fieldCount)
-                                interp_fail("BPI: patch field index out of bounds");
-                            if (img->fields[idx].staticSlot != DN2CPP_BPI_REF_NONE)
-                                interp_fail("interp: ldfld on a static patch field");
-                            auto* obj = static_cast<Dn2CppObject*>(pop().ref);
-                            if (obj == nullptr)
-                                dn2cpp_throw_null_reference();
-                            const char* p = reinterpret_cast<const char*>(obj)
-                                + img->instFieldOffsets[idx];
-                            Slot v{};
-                            switch (img->instFieldKinds[idx])
-                            {
-                                case kMarshalI32:
-                                {
-                                    int32_t x;
-                                    std::memcpy(&x, p, sizeof(x));
-                                    v.i = x; // sign-extended: the i32 slot invariant
-                                    break;
-                                }
-                                case kMarshalI64:
-                                    std::memcpy(&v.i, p, sizeof(int64_t));
-                                    break;
-                                case kMarshalF32:
-                                {
-                                    float x;
-                                    std::memcpy(&x, p, sizeof(x));
-                                    v.f = x; // widened: the f32 slot invariant
-                                    break;
-                                }
-                                case kMarshalF64:
-                                    std::memcpy(&v.f, p, sizeof(double));
-                                    break;
-                                case kMarshalRef:
-                                    std::memcpy(&v.ref, p, sizeof(void*));
-                                    break;
-                                default:
-                                    interp_fail("interp: bad patch field kind");
-                            }
-                            push(v);
+                            uint32_t idx = patch_instance_index(img, insn.a, false);
+                            push(load_patch_field(img, idx, pop().ref));
                             break;
                         }
                         const ImportBinding& b = import_at(img, insn.a, DN2CPP_BPI_IMPORT_FIELD);
-                        const auto fi = b.field.operator->();
-                        bool isStatic = insn.op == 0x7E;
-                        if (((fi->attrs & DN2CPP_FLDA_STATIC) != 0) != isStatic)
-                            interp_fail("interp: field import staticness mismatch");
-                        Dn2CppObject* obj = nullptr;
-                        if (!isStatic)
-                        {
-                            obj = static_cast<Dn2CppObject*>(pop().ref);
-                            if (obj == nullptr)
-                                dn2cpp_throw_null_reference();
-                        }
-                        if (fi->getter == nullptr)
-                            interp_fail("interp: field has no reflectable storage");
-                        push(marshal_object_to_slot(b.fieldVal, fi->getter(obj)));
+                        const auto fi = import_field_view(b, isStatic);
+                        auto* obj = isStatic ? nullptr : field_receiver(pop().ref);
+                        push(load_import_field(b.fieldVal, fi->getter, obj));
                         break;
                     }
                     case 0x7D: // stfld  (a = field import / patch field)
                     case 0x80: // stsfld
                     {
+                        bool isStatic = insn.op == 0x80;
                         if (DN2CPP_BPI_REF_TAG(insn.a) == DN2CPP_BPI_TAG_PATCH)
                         {
-                            if (insn.op == 0x80)
+                            if (isStatic)
                             {
                                 Slot* addr = patch_static_addr(img, insn.a, insn.b, depth);
-                                *addr = pop();
-                                dn2cpp_gc_write_barrier(addr);
+                                store_patch_static(addr, pop());
                                 break;
                             }
-                            uint32_t idx = DN2CPP_BPI_REF_INDEX(insn.a);
-                            if (idx >= img->fieldCount)
-                                interp_fail("BPI: patch field index out of bounds");
-                            if (img->fields[idx].staticSlot != DN2CPP_BPI_REF_NONE)
-                                interp_fail("interp: stfld on a static patch field");
+                            uint32_t idx = patch_instance_index(img, insn.a, true);
                             Slot v = pop();
-                            auto* obj = static_cast<Dn2CppObject*>(pop().ref);
-                            if (obj == nullptr)
-                                dn2cpp_throw_null_reference();
-                            char* p = reinterpret_cast<char*>(obj) + img->instFieldOffsets[idx];
-                            switch (img->instFieldKinds[idx])
-                            {
-                                case kMarshalI32:
-                                {
-                                    int32_t x = static_cast<int32_t>(v.i);
-                                    std::memcpy(p, &x, sizeof(x));
-                                    break;
-                                }
-                                case kMarshalI64:
-                                    std::memcpy(p, &v.i, sizeof(int64_t));
-                                    break;
-                                case kMarshalF32:
-                                {
-                                    float x = static_cast<float>(v.f);
-                                    std::memcpy(p, &x, sizeof(x));
-                                    break;
-                                }
-                                case kMarshalF64:
-                                    std::memcpy(p, &v.f, sizeof(double));
-                                    break;
-                                case kMarshalRef:
-                                    std::memcpy(p, &v.ref, sizeof(void*));
-                                    dn2cpp_gc_write_barrier(p);
-                                    break;
-                                default:
-                                    interp_fail("interp: bad patch field kind");
-                            }
+                            store_patch_field(img, idx, pop().ref, v);
                             break;
                         }
                         const ImportBinding& b = import_at(img, insn.a, DN2CPP_BPI_IMPORT_FIELD);
-                        const auto fi = b.field.operator->();
-                        bool isStatic = insn.op == 0x80;
-                        if (((fi->attrs & DN2CPP_FLDA_STATIC) != 0) != isStatic)
-                            interp_fail("interp: field import staticness mismatch");
+                        const auto fi = import_field_view(b, isStatic);
                         Slot v = pop();
-                        Dn2CppObject* obj = nullptr;
-                        if (!isStatic)
-                        {
-                            obj = static_cast<Dn2CppObject*>(pop().ref);
-                            if (obj == nullptr)
-                                dn2cpp_throw_null_reference();
-                        }
-                        if (fi->setter == nullptr)
-                            interp_fail("interp: field has no reflectable storage");
-                        fi->setter(obj, marshal_slot_to_object(b.fieldVal, v));
+                        auto* obj = isStatic ? nullptr : field_receiver(pop().ref);
+                        store_import_field(b.fieldVal, fi->setter, obj, v);
                         break;
                     }
                     case 0x74: // castclass (a = type EntityRef — import or patch type)
@@ -4097,47 +4287,11 @@ ExecResult interp_run(InterpFrame& f, uint32_t pc)
                         push(v);
                         break;
                     }
-                    case 0x8D: // newarr (a = SZArray type EntityRef, b = element
-                               // storage kind) — allocate through the AOT array
-                               // allocators (the same three layouts AOT code
-                               // uses, headed by the bound array type-info), so
-                               // the array passes into AOT methods unconverted
-                               // and GetType()/covariance see a real array type.
+                    case 0x8D: // newarr (a = SZArray type EntityRef, b = element kind)
                     {
-                        const Dn2CppTypeInfo* ti = type_ref_at(img, insn.a);
-                        if ((ti->flags & DN2CPP_TF_ARRAY) == 0)
-                            interp_fail("BPI: newarr type reference is not an array type");
+                        const Dn2CppTypeInfo* ti = newarr_type_at(img, insn.a);
                         int32_t len = static_cast<int32_t>(pop().i);
-                        if (len < 0)
-                            dn2cpp_overflow(); // catchable, the .NET newarr semantics
-                        Slot v{};
-                        switch (insn.b)
-                        {
-                            case kElemI4:
-                                v.ref = dn2cpp_newarr_i4_t(len, ti);
-                                break;
-                            case kElemRef:
-                                v.ref = dn2cpp_newarr_ref_t(len, ti);
-                                break;
-                            case kElemI1:
-                            case kElemU1:
-                                v.ref = dn2cpp_newarr_n_t(len, 1, ti);
-                                break;
-                            case kElemI2:
-                            case kElemU2:
-                                v.ref = dn2cpp_newarr_n_t(len, 2, ti);
-                                break;
-                            case kElemR4:
-                                v.ref = dn2cpp_newarr_n_t(len, 4, ti);
-                                break;
-                            case kElemI8:
-                            case kElemR8:
-                                v.ref = dn2cpp_newarr_n_t(len, 8, ti);
-                                break;
-                            default:
-                                interp_fail("interp: bad newarr element kind");
-                        }
-                        push(v);
+                        push(new_array(ti, len, insn.b));
                         break;
                     }
                     case 0x8E: // ldlen
@@ -4152,150 +4306,18 @@ ExecResult interp_run(InterpFrame& f, uint32_t pc)
                     }
                     case 0xA3: // ldelem (a = element storage kind; typed short
                                // forms are canonicalized at bake time)
-                    case 0xA4: // stelem — a reference-element store skips the
-                               // covariance check, matching the AOT stelem
-                               // helpers (a documented carve-out vs .NET's
-                               // ArrayTypeMismatchException)
+                    case 0xA4: // stelem
                     {
                         Slot val{};
                         if (insn.op == 0xA4)
                             val = pop();
                         int32_t idx = static_cast<int32_t>(pop().i);
                         auto* arr = static_cast<Dn2CppArray*>(pop().ref);
-                        if (arr == nullptr)
-                            dn2cpp_throw_null_reference();
-                        if (idx < 0 || idx >= arr->length)
-                            dn2cpp_throw_index_out_of_range(); // catchable, like the AOT ThrowHelper trap
-                        // Element access at the baked storage kind, converting
-                        // to/from the slot invariants (i32 sign-extended, f32
-                        // widened) — the same layouts the AOT lane reads and
-                        // writes, so arrays flow across the boundary intact.
-                        // The packed layouts double-check the element width
-                        // against the live header (BPI/receiver mismatch).
-                        Slot v{};
-                        switch (insn.a)
-                        {
-                            case kElemI4:
-                            {
-                                auto* a4 = static_cast<Dn2CppArrayI4*>(arr);
-                                if (insn.op == 0xA4)
-                                    a4->data[idx] = static_cast<int32_t>(val.i);
-                                else
-                                {
-                                    v.i = a4->data[idx];
-                                    push(v);
-                                }
-                                break;
-                            }
-                            case kElemRef:
-                            {
-                                auto* ar = static_cast<Dn2CppArrayRef*>(arr);
-                                if (insn.op == 0xA4)
-                                    dn2cpp_gc_store_ref(
-                                        &ar->data[idx], static_cast<Dn2CppObject*>(val.ref));
-                                else
-                                {
-                                    v.ref = ar->data[idx];
-                                    push(v);
-                                }
-                                break;
-                            }
-                            default:
-                            {
-                                uint32_t w = (insn.a == kElemI1 || insn.a == kElemU1) ? 1u
-                                    : (insn.a == kElemI2 || insn.a == kElemU2)        ? 2u
-                                    : (insn.a == kElemR4)                             ? 4u
-                                    : (insn.a == kElemI8 || insn.a == kElemR8)        ? 8u
-                                                                                      : 0u;
-                                if (w == 0)
-                                    interp_fail("interp: bad array element kind");
-                                auto* an = static_cast<Dn2CppArrayN*>(arr);
-                                if (an->elemSize != static_cast<int32_t>(w))
-                                    interp_fail("interp: array element width mismatch");
-                                char* p = an->data + static_cast<size_t>(idx) * w;
-                                if (insn.op == 0xA4)
-                                {
-                                    switch (insn.a)
-                                    {
-                                        case kElemI1:
-                                        case kElemU1:
-                                        {
-                                            uint8_t x = static_cast<uint8_t>(val.i);
-                                            std::memcpy(p, &x, 1);
-                                            break;
-                                        }
-                                        case kElemI2:
-                                        case kElemU2:
-                                        {
-                                            uint16_t x = static_cast<uint16_t>(val.i);
-                                            std::memcpy(p, &x, 2);
-                                            break;
-                                        }
-                                        case kElemR4:
-                                        {
-                                            float x = static_cast<float>(val.f);
-                                            std::memcpy(p, &x, 4);
-                                            break;
-                                        }
-                                        case kElemI8:
-                                            std::memcpy(p, &val.i, 8);
-                                            break;
-                                        default: // kElemR8
-                                            std::memcpy(p, &val.f, 8);
-                                            break;
-                                    }
-                                }
-                                else
-                                {
-                                    switch (insn.a)
-                                    {
-                                        case kElemI1:
-                                        {
-                                            int8_t x;
-                                            std::memcpy(&x, p, 1);
-                                            v.i = x; // sign-extended
-                                            break;
-                                        }
-                                        case kElemU1:
-                                        {
-                                            uint8_t x;
-                                            std::memcpy(&x, p, 1);
-                                            v.i = x; // zero-extended
-                                            break;
-                                        }
-                                        case kElemI2:
-                                        {
-                                            int16_t x;
-                                            std::memcpy(&x, p, 2);
-                                            v.i = x;
-                                            break;
-                                        }
-                                        case kElemU2:
-                                        {
-                                            uint16_t x;
-                                            std::memcpy(&x, p, 2);
-                                            v.i = x;
-                                            break;
-                                        }
-                                        case kElemR4:
-                                        {
-                                            float x;
-                                            std::memcpy(&x, p, 4);
-                                            v.f = x; // widened: the f32 slot invariant
-                                            break;
-                                        }
-                                        case kElemI8:
-                                            std::memcpy(&v.i, p, 8);
-                                            break;
-                                        default: // kElemR8
-                                            std::memcpy(&v.f, p, 8);
-                                            break;
-                                    }
-                                    push(v);
-                                }
-                                break;
-                            }
-                        }
+                        dn2cpp_bounds_check(arr, idx);
+                        if (insn.op == 0xA4)
+                            store_array_element(arr, idx, insn.a, val);
+                        else
+                            push(load_array_element(arr, idx, insn.a));
                         break;
                     }
                     case 0x2A: // ret (a = 1 when returning a value)
@@ -5005,58 +5027,14 @@ ExecResult interp_run_reg(InterpFrame& f, uint32_t pc)
                     {
                         if (DN2CPP_BPI_REF_TAG(insn.a) == DN2CPP_BPI_TAG_PATCH)
                         {
-                            uint32_t idx = DN2CPP_BPI_REF_INDEX(insn.a);
-                            if (idx >= img->fieldCount)
-                                interp_fail("BPI: patch field index out of bounds");
-                            if (img->fields[idx].staticSlot != DN2CPP_BPI_REF_NONE)
-                                interp_fail("interp: ldfld on a static patch field");
-                            auto* obj = static_cast<Dn2CppObject*>(regs[r1].ref);
-                            if (obj == nullptr)
-                                dn2cpp_throw_null_reference();
-                            const char* p = reinterpret_cast<const char*>(obj)
-                                + img->instFieldOffsets[idx];
-                            Slot v{};
-                            switch (img->instFieldKinds[idx])
-                            {
-                                case kMarshalI32:
-                                {
-                                    int32_t x;
-                                    std::memcpy(&x, p, sizeof(x));
-                                    v.i = x; // sign-extended: the i32 slot invariant
-                                    break;
-                                }
-                                case kMarshalI64:
-                                    std::memcpy(&v.i, p, sizeof(int64_t));
-                                    break;
-                                case kMarshalF32:
-                                {
-                                    float x;
-                                    std::memcpy(&x, p, sizeof(x));
-                                    v.f = x; // widened: the f32 slot invariant
-                                    break;
-                                }
-                                case kMarshalF64:
-                                    std::memcpy(&v.f, p, sizeof(double));
-                                    break;
-                                case kMarshalRef:
-                                    std::memcpy(&v.ref, p, sizeof(void*));
-                                    break;
-                                default:
-                                    interp_fail("interp: bad patch field kind");
-                            }
-                            regs[r0] = v;
+                            uint32_t idx = patch_instance_index(img, insn.a, false);
+                            regs[r0] = load_patch_field(img, idx, regs[r1].ref);
                             break;
                         }
                         const ImportBinding& b = import_at(img, insn.a, DN2CPP_BPI_IMPORT_FIELD);
-                        const auto fi = b.field.operator->();
-                        if ((fi->attrs & DN2CPP_FLDA_STATIC) != 0)
-                            interp_fail("interp: field import staticness mismatch");
-                        auto* obj = static_cast<Dn2CppObject*>(regs[r1].ref);
-                        if (obj == nullptr)
-                            dn2cpp_throw_null_reference();
-                        if (fi->getter == nullptr)
-                            interp_fail("interp: field has no reflectable storage");
-                        regs[r0] = marshal_object_to_slot(b.fieldVal, fi->getter(obj));
+                        const auto fi = import_field_view(b, false);
+                        auto* obj = field_receiver(regs[r1].ref);
+                        regs[r0] = load_import_field(b.fieldVal, fi->getter, obj);
                         break;
                     }
                     case R_STFLD: // r0 = obj, r1 = value; a/b = the stack encoding's
@@ -5064,55 +5042,15 @@ ExecResult interp_run_reg(InterpFrame& f, uint32_t pc)
                     {
                         if (DN2CPP_BPI_REF_TAG(insn.a) == DN2CPP_BPI_TAG_PATCH)
                         {
-                            uint32_t idx = DN2CPP_BPI_REF_INDEX(insn.a);
-                            if (idx >= img->fieldCount)
-                                interp_fail("BPI: patch field index out of bounds");
-                            if (img->fields[idx].staticSlot != DN2CPP_BPI_REF_NONE)
-                                interp_fail("interp: stfld on a static patch field");
+                            uint32_t idx = patch_instance_index(img, insn.a, true);
                             Slot v = regs[r1];
-                            auto* obj = static_cast<Dn2CppObject*>(regs[r0].ref);
-                            if (obj == nullptr)
-                                dn2cpp_throw_null_reference();
-                            char* p = reinterpret_cast<char*>(obj) + img->instFieldOffsets[idx];
-                            switch (img->instFieldKinds[idx])
-                            {
-                                case kMarshalI32:
-                                {
-                                    int32_t x = static_cast<int32_t>(v.i);
-                                    std::memcpy(p, &x, sizeof(x));
-                                    break;
-                                }
-                                case kMarshalI64:
-                                    std::memcpy(p, &v.i, sizeof(int64_t));
-                                    break;
-                                case kMarshalF32:
-                                {
-                                    float x = static_cast<float>(v.f);
-                                    std::memcpy(p, &x, sizeof(x));
-                                    break;
-                                }
-                                case kMarshalF64:
-                                    std::memcpy(p, &v.f, sizeof(double));
-                                    break;
-                                case kMarshalRef:
-                                    std::memcpy(p, &v.ref, sizeof(void*));
-                                    dn2cpp_gc_write_barrier(p);
-                                    break;
-                                default:
-                                    interp_fail("interp: bad patch field kind");
-                            }
+                            store_patch_field(img, idx, regs[r0].ref, v);
                             break;
                         }
                         const ImportBinding& b = import_at(img, insn.a, DN2CPP_BPI_IMPORT_FIELD);
-                        const auto fi = b.field.operator->();
-                        if ((fi->attrs & DN2CPP_FLDA_STATIC) != 0)
-                            interp_fail("interp: field import staticness mismatch");
-                        auto* obj = static_cast<Dn2CppObject*>(regs[r0].ref);
-                        if (obj == nullptr)
-                            dn2cpp_throw_null_reference();
-                        if (fi->setter == nullptr)
-                            interp_fail("interp: field has no reflectable storage");
-                        fi->setter(obj, marshal_slot_to_object(b.fieldVal, regs[r1]));
+                        const auto fi = import_field_view(b, false);
+                        auto* obj = field_receiver(regs[r0].ref);
+                        store_import_field(b.fieldVal, fi->setter, obj, regs[r1]);
                         break;
                     }
                     case R_LDSFLD: // r0 = dst; a/b = the stack encoding's static-field
@@ -5124,12 +5062,8 @@ ExecResult interp_run_reg(InterpFrame& f, uint32_t pc)
                             break;
                         }
                         const ImportBinding& b = import_at(img, insn.a, DN2CPP_BPI_IMPORT_FIELD);
-                        const auto fi = b.field.operator->();
-                        if ((fi->attrs & DN2CPP_FLDA_STATIC) == 0)
-                            interp_fail("interp: field import staticness mismatch");
-                        if (fi->getter == nullptr)
-                            interp_fail("interp: field has no reflectable storage");
-                        regs[r0] = marshal_object_to_slot(b.fieldVal, fi->getter(nullptr));
+                        const auto fi = import_field_view(b, true);
+                        regs[r0] = load_import_field(b.fieldVal, fi->getter, nullptr);
                         break;
                     }
                     case R_STSFLD: // r0 = value; a/b = the stack encoding's
@@ -5138,17 +5072,12 @@ ExecResult interp_run_reg(InterpFrame& f, uint32_t pc)
                         if (DN2CPP_BPI_REF_TAG(insn.a) == DN2CPP_BPI_TAG_PATCH)
                         {
                             Slot* addr = patch_static_addr(img, insn.a, insn.b, depth);
-                            *addr = regs[r0];
-                            dn2cpp_gc_write_barrier(addr);
+                            store_patch_static(addr, regs[r0]);
                             break;
                         }
                         const ImportBinding& b = import_at(img, insn.a, DN2CPP_BPI_IMPORT_FIELD);
-                        const auto fi = b.field.operator->();
-                        if ((fi->attrs & DN2CPP_FLDA_STATIC) == 0)
-                            interp_fail("interp: field import staticness mismatch");
-                        if (fi->setter == nullptr)
-                            interp_fail("interp: field has no reflectable storage");
-                        fi->setter(nullptr, marshal_slot_to_object(b.fieldVal, regs[r0]));
+                        const auto fi = import_field_view(b, true);
+                        store_import_field(b.fieldVal, fi->setter, nullptr, regs[r0]);
                         break;
                     }
                     case R_CASTCLASS: // r0 = dst, r1 = src; a = type EntityRef
@@ -5161,43 +5090,11 @@ ExecResult interp_run_reg(InterpFrame& f, uint32_t pc)
                         break;
                     }
                     case R_NEWARR: // r0 = dst, r1 = length; a = SZArray type EntityRef,
-                                   // b = element storage kind — the stack loop's
-                                   // newarr arm
+                                   // b = element storage kind
                     {
-                        const Dn2CppTypeInfo* ti = type_ref_at(img, insn.a);
-                        if ((ti->flags & DN2CPP_TF_ARRAY) == 0)
-                            interp_fail("BPI: newarr type reference is not an array type");
+                        const Dn2CppTypeInfo* ti = newarr_type_at(img, insn.a);
                         int32_t len = static_cast<int32_t>(regs[r1].i);
-                        if (len < 0)
-                            dn2cpp_overflow(); // catchable, the .NET newarr semantics
-                        Slot v{};
-                        switch (insn.b)
-                        {
-                            case kElemI4:
-                                v.ref = dn2cpp_newarr_i4_t(len, ti);
-                                break;
-                            case kElemRef:
-                                v.ref = dn2cpp_newarr_ref_t(len, ti);
-                                break;
-                            case kElemI1:
-                            case kElemU1:
-                                v.ref = dn2cpp_newarr_n_t(len, 1, ti);
-                                break;
-                            case kElemI2:
-                            case kElemU2:
-                                v.ref = dn2cpp_newarr_n_t(len, 2, ti);
-                                break;
-                            case kElemR4:
-                                v.ref = dn2cpp_newarr_n_t(len, 4, ti);
-                                break;
-                            case kElemI8:
-                            case kElemR8:
-                                v.ref = dn2cpp_newarr_n_t(len, 8, ti);
-                                break;
-                            default:
-                                interp_fail("interp: bad newarr element kind");
-                        }
-                        regs[r0] = v;
+                        regs[r0] = new_array(ti, len, insn.b);
                         break;
                     }
                     case R_LDLEN: // r0 = dst, r1 = array
@@ -5215,146 +5112,20 @@ ExecResult interp_run_reg(InterpFrame& f, uint32_t pc)
                             dn2cpp_throw_null_reference();
                         int32_t idx = static_cast<int32_t>(regs[r2].i);
                         if (idx < 0 || idx >= arr->length)
-                            dn2cpp_throw_index_out_of_range(); // catchable, like the AOT ThrowHelper trap
-                        Slot v{};
-                        switch (insn.b)
-                        {
-                            case kElemI4:
-                                v.i = static_cast<Dn2CppArrayI4*>(arr)->data[idx];
-                                break;
-                            case kElemRef:
-                                v.ref = static_cast<Dn2CppArrayRef*>(arr)->data[idx];
-                                break;
-                            default:
-                            {
-                                uint32_t w = (insn.b == kElemI1 || insn.b == kElemU1) ? 1u
-                                    : (insn.b == kElemI2 || insn.b == kElemU2)        ? 2u
-                                    : (insn.b == kElemR4)                             ? 4u
-                                    : (insn.b == kElemI8 || insn.b == kElemR8)        ? 8u
-                                                                                      : 0u;
-                                if (w == 0)
-                                    interp_fail("interp: bad array element kind");
-                                auto* an = static_cast<Dn2CppArrayN*>(arr);
-                                if (an->elemSize != static_cast<int32_t>(w))
-                                    interp_fail("interp: array element width mismatch");
-                                const char* p = an->data + static_cast<size_t>(idx) * w;
-                                switch (insn.b)
-                                {
-                                    case kElemI1:
-                                    {
-                                        int8_t x;
-                                        std::memcpy(&x, p, 1);
-                                        v.i = x; // sign-extended
-                                        break;
-                                    }
-                                    case kElemU1:
-                                    {
-                                        uint8_t x;
-                                        std::memcpy(&x, p, 1);
-                                        v.i = x; // zero-extended
-                                        break;
-                                    }
-                                    case kElemI2:
-                                    {
-                                        int16_t x;
-                                        std::memcpy(&x, p, 2);
-                                        v.i = x;
-                                        break;
-                                    }
-                                    case kElemU2:
-                                    {
-                                        uint16_t x;
-                                        std::memcpy(&x, p, 2);
-                                        v.i = x;
-                                        break;
-                                    }
-                                    case kElemR4:
-                                    {
-                                        float x;
-                                        std::memcpy(&x, p, 4);
-                                        v.f = x; // widened: the f32 slot invariant
-                                        break;
-                                    }
-                                    case kElemI8:
-                                        std::memcpy(&v.i, p, 8);
-                                        break;
-                                    default: // kElemR8
-                                        std::memcpy(&v.f, p, 8);
-                                        break;
-                                }
-                                break;
-                            }
-                        }
-                        regs[r0] = v;
+                            dn2cpp_throw_index_out_of_range();
+                        regs[r0] = load_array_element(arr, idx, insn.b);
                         break;
                     }
-                    case R_STELEM: // r0 = array, r1 = index, r2 = value; b = element
-                                   // kind. A reference-element store skips the
-                                   // covariance check, matching the AOT stelem helpers.
+                    case R_STELEM: // r0 = array, r1 = index, r2 = value; b = element kind
                     {
                         auto* arr = static_cast<Dn2CppArray*>(regs[r0].ref);
                         if (arr == nullptr)
                             dn2cpp_throw_null_reference();
                         int32_t idx = static_cast<int32_t>(regs[r1].i);
                         if (idx < 0 || idx >= arr->length)
-                            dn2cpp_throw_index_out_of_range(); // catchable, like the AOT ThrowHelper trap
+                            dn2cpp_throw_index_out_of_range();
                         Slot val = regs[r2];
-                        switch (insn.b)
-                        {
-                            case kElemI4:
-                                static_cast<Dn2CppArrayI4*>(arr)->data[idx] =
-                                    static_cast<int32_t>(val.i);
-                                break;
-                            case kElemRef:
-                                dn2cpp_gc_store_ref(
-                                    &static_cast<Dn2CppArrayRef*>(arr)->data[idx],
-                                    static_cast<Dn2CppObject*>(val.ref));
-                                break;
-                            default:
-                            {
-                                uint32_t w = (insn.b == kElemI1 || insn.b == kElemU1) ? 1u
-                                    : (insn.b == kElemI2 || insn.b == kElemU2)        ? 2u
-                                    : (insn.b == kElemR4)                             ? 4u
-                                    : (insn.b == kElemI8 || insn.b == kElemR8)        ? 8u
-                                                                                      : 0u;
-                                if (w == 0)
-                                    interp_fail("interp: bad array element kind");
-                                auto* an = static_cast<Dn2CppArrayN*>(arr);
-                                if (an->elemSize != static_cast<int32_t>(w))
-                                    interp_fail("interp: array element width mismatch");
-                                char* p = an->data + static_cast<size_t>(idx) * w;
-                                switch (insn.b)
-                                {
-                                    case kElemI1:
-                                    case kElemU1:
-                                    {
-                                        uint8_t x = static_cast<uint8_t>(val.i);
-                                        std::memcpy(p, &x, 1);
-                                        break;
-                                    }
-                                    case kElemI2:
-                                    case kElemU2:
-                                    {
-                                        uint16_t x = static_cast<uint16_t>(val.i);
-                                        std::memcpy(p, &x, 2);
-                                        break;
-                                    }
-                                    case kElemR4:
-                                    {
-                                        float x = static_cast<float>(val.f);
-                                        std::memcpy(p, &x, 4);
-                                        break;
-                                    }
-                                    case kElemI8:
-                                        std::memcpy(p, &val.i, 8);
-                                        break;
-                                    default: // kElemR8
-                                        std::memcpy(p, &val.f, 8);
-                                        break;
-                                }
-                                break;
-                            }
-                        }
+                        store_array_element(arr, idx, insn.b, val);
                         break;
                     }
                     case R_RET_VOID:
