@@ -53,14 +53,16 @@ if(DN2CPP_DECLANG_ANDROID)
     # The identity changes every compile command, including runtime objects and
     # PCH, when the compiler, its resources, or NDK inputs change.
     add_compile_definitions("DN2CPP_DECLANG_TOOLCHAIN_ID=${_declang_identity}")
-    file(GLOB_RECURSE _declang_inputs CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE "${ANDROID_TOOLCHAIN_ROOT}/lib/clang/*" "${ANDROID_TOOLCHAIN_ROOT}/sysroot/usr/include/*" "${ANDROID_TOOLCHAIN_ROOT}/sysroot/usr/lib/aarch64-linux-android/*" "${ANDROID_NDK}/build/cmake/*")
-    execute_process(COMMAND "${DN2CPP_DECLANG_COMPILER}" -print-resource-dir OUTPUT_VARIABLE _declang_resources OUTPUT_STRIP_TRAILING_WHITESPACE)
-    string(REPLACE "\\" "/" _declang_resources "${_declang_resources}")
-    file(GLOB_RECURSE _declang_resource_inputs FOLLOW_SYMLINKS CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE "${_declang_resources}/*")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${DN2CPP_DECLANG_COMPILER}" "${ANDROID_NDK}/source.properties" "${CMAKE_CURRENT_LIST_DIR}/declang_probe.cmake" "${CMAKE_CURRENT_LIST_DIR}/declang_launcher.cmake" "${CMAKE_CURRENT_LIST_DIR}/android-declang.toolchain.cmake" "${CMAKE_CURRENT_LIST_DIR}/declang_android_link.cmake" ${_declang_inputs} ${_declang_resource_inputs})
-    foreach(tool clang clang++ ld.lld llvm-ar llvm-ranlib llvm-readelf llvm-strip)
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ANDROID_TOOLCHAIN_ROOT}/bin/${tool}${DN2CPP_DECLANG_HOST_SUFFIX}")
-    endforeach()
+    include("${CMAKE_CURRENT_LIST_DIR}/declang_inputs.cmake")
+    _dn2cpp_declang_ndk_inputs(_declang_ndk_fixed _declang_ndk_files
+        "${ANDROID_NDK}" "${ANDROID_TOOLCHAIN_ROOT}" "${DN2CPP_DECLANG_HOST_SUFFIX}")
+    _dn2cpp_declang_resources(_declang_resources _declang_resource_files "${DN2CPP_DECLANG_COMPILER}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${DN2CPP_DECLANG_COMPILER}"
+        "${CMAKE_CURRENT_LIST_DIR}/declang_probe.cmake"
+        "${CMAKE_CURRENT_LIST_DIR}/declang_launcher.cmake"
+        "${CMAKE_CURRENT_LIST_DIR}/declang_inputs.cmake"
+        ${_declang_ndk_fixed} ${_declang_ndk_files} ${_declang_resource_files})
 endif()
 set(_declang_launcher "${CMAKE_CURRENT_LIST_DIR}/declang_launcher.cmake")
 set(_declang_timestamp "${CMAKE_CURRENT_LIST_DIR}/declang_timestamp.ps1")
