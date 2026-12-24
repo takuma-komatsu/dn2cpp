@@ -2662,6 +2662,16 @@ int64_t dn2cpp_gc_free_bytes()
 #endif
 }
 
+// Live slots store GCHandleType + 1 so a cleared pool entry has its own kind.
+enum class Dn2CppHandleKind : int32_t
+{
+    Released = 0,
+    Weak,
+    WeakTrackResurrection,
+    Normal,
+    Pinned
+};
+
 // Raw handles are aligned slot addresses: WeakReference reserves their low bits.
 // Weak slots are atomic GC allocations. Normal and pinned slots use the public
 // handle pool so their targets stay rooted even when only native code owns a token.
@@ -2672,7 +2682,7 @@ struct Dn2CppHandleSlot
         Dn2CppObject* target;
         intptr_t hiddenTarget;
     };
-    int32_t kind; // GCHandleType + 1; zero after a pooled slot is released
+    Dn2CppHandleKind kind;
 };
 
 struct Dn2CppGCHandleCell : Dn2CppHandleSlot
@@ -2682,7 +2692,23 @@ struct Dn2CppGCHandleCell : Dn2CppHandleSlot
 };
 namespace
 {
+constexpr Dn2CppHandleKind dn2cpp_handle_kind(int32_t handleType)
+{
+    // Use unsigned addition because InternalAlloc can receive any int32_t.
+    return static_cast<Dn2CppHandleKind>(handleType + 1u);
+}
+
+constexpr bool dn2cpp_handle_is_weak(Dn2CppHandleKind kind)
+{
+    return kind == Dn2CppHandleKind::Weak || kind == Dn2CppHandleKind::WeakTrackResurrection;
+}
+
 #ifdef DN2CPP_USE_BOEHM_GC
+constexpr bool dn2cpp_handle_uses_long_link(Dn2CppHandleKind kind)
+{
+    return kind == Dn2CppHandleKind::WeakTrackResurrection;
+}
+
 // The body of dn2cpp_weakcell_read, run while holding Boehm's allocator lock.
 void* dn2cpp_weakcell_read_locked(void* p)
 {
@@ -2732,7 +2758,7 @@ void dn2cpp_weakcell_write_and_link(Dn2CppHandleSlot* cell, Dn2CppObject* target
     if (target == nullptr || GC_base(target) == nullptr)
         return;
     void** link = reinterpret_cast<void**>(&cell->hiddenTarget);
-    if (cell->kind == 2)
+    if (dn2cpp_handle_uses_long_link(cell->kind))
         GC_register_long_link(link, target);
     else
         GC_general_register_disappearing_link(link, target);
@@ -2747,7 +2773,7 @@ void dn2cpp_weakcell_unlink(Dn2CppHandleSlot* cell)
 {
 #ifdef DN2CPP_USE_BOEHM_GC
     void** link = reinterpret_cast<void**>(&cell->hiddenTarget);
-    if (cell->kind == 2)
+    if (dn2cpp_handle_uses_long_link(cell->kind))
         GC_unregister_long_link(link);
     else
         GC_unregister_disappearing_link(link);
@@ -2757,22 +2783,19 @@ void dn2cpp_weakcell_unlink(Dn2CppHandleSlot* cell)
 
 intptr_t dn2cpp_gchandle_internal_alloc(Dn2CppObject* target, int32_t handleType)
 {
-    if (handleType == 2 || handleType == 3)
+    const auto kind = dn2cpp_handle_kind(handleType);
+    if (kind == Dn2CppHandleKind::Normal || kind == Dn2CppHandleKind::Pinned)
     {
-        auto h = dn2cpp_gchandle_alloc(target, handleType == 3 ? dn2cpp_pinned_data_addr(target) : nullptr, handleType);
+        void* dataAddr = kind == Dn2CppHandleKind::Pinned ? dn2cpp_pinned_data_addr(target) : nullptr;
+        auto h = dn2cpp_gchandle_alloc(target, dataAddr, handleType);
         return reinterpret_cast<intptr_t>(static_cast<Dn2CppHandleSlot*>(h.cell));
     }
-    if (handleType != 0 && handleType != 1)
+    if (!dn2cpp_handle_is_weak(kind))
         dn2cpp_fail("GCHandle.InternalAlloc: invalid handle type");
     auto* cell = static_cast<Dn2CppHandleSlot*>(dn2cpp_alloc_atomic(sizeof(Dn2CppHandleSlot)));
-    cell->kind = handleType + 1;
+    cell->kind = kind;
     dn2cpp_weakcell_write_and_link(cell, target);
     return reinterpret_cast<intptr_t>(cell);
-}
-
-static bool dn2cpp_handle_slot_is_weak(const Dn2CppHandleSlot* cell)
-{
-    return cell->kind == 1 || cell->kind == 2;
 }
 
 Dn2CppObject* dn2cpp_gchandle_internal_get(intptr_t handle)
@@ -2780,7 +2803,7 @@ Dn2CppObject* dn2cpp_gchandle_internal_get(intptr_t handle)
     auto* cell = reinterpret_cast<Dn2CppHandleSlot*>(handle);
     if (cell == nullptr)
         return nullptr;
-    if (dn2cpp_handle_slot_is_weak(cell))
+    if (dn2cpp_handle_is_weak(cell->kind))
         return dn2cpp_weakcell_read(cell);
     std::lock_guard<std::mutex> lk(g_internal_handle_mtx);
     return cell->target;
@@ -2788,7 +2811,7 @@ Dn2CppObject* dn2cpp_gchandle_internal_get(intptr_t handle)
 
 static void dn2cpp_handle_slot_set_locked(Dn2CppHandleSlot* cell, Dn2CppObject* target)
 {
-    if (dn2cpp_handle_slot_is_weak(cell))
+    if (dn2cpp_handle_is_weak(cell->kind))
     {
         dn2cpp_weakcell_unlink(cell);
         dn2cpp_weakcell_write_and_link(cell, target);
@@ -2810,7 +2833,7 @@ void dn2cpp_gchandle_internal_free(intptr_t handle)
     auto* cell = reinterpret_cast<Dn2CppHandleSlot*>(handle);
     if (cell == nullptr)
         return;
-    if (!dn2cpp_handle_slot_is_weak(cell))
+    if (!dn2cpp_handle_is_weak(cell->kind))
     {
         dn2cpp_gchandle_free_value({static_cast<Dn2CppGCHandleCell*>(cell)});
         return;
@@ -2826,7 +2849,7 @@ Dn2CppObject* dn2cpp_gchandle_internal_compare_exchange(intptr_t handle, Dn2CppO
     if (cell == nullptr)
         return nullptr;
     std::lock_guard<std::mutex> lk(g_internal_handle_mtx);
-    Dn2CppObject* prev = dn2cpp_handle_slot_is_weak(cell) ? dn2cpp_weakcell_read(cell) : cell->target;
+    Dn2CppObject* prev = dn2cpp_handle_is_weak(cell->kind) ? dn2cpp_weakcell_read(cell) : cell->target;
     if (prev == oldValue)
         dn2cpp_handle_slot_set_locked(cell, value);
     return prev;
@@ -2941,6 +2964,15 @@ std::mutex& g_gchandle_pool_mtx = dn2cpp_never_destroyed<std::mutex>();
         dn2cpp_string_from_utf8(msg, static_cast<int32_t>(std::strlen(msg))), nullptr));
 }
 
+// A stale copy can still read a null Target. Writes and address queries must
+// reject it before touching dataAddr, which holds the free-list link.
+Dn2CppGCHandleCell* dn2cpp_gchandle_require_live(Dn2CppGCHandle h)
+{
+    if (h.cell == nullptr || h.cell->kind == Dn2CppHandleKind::Released)
+        dn2cpp_gchandle_throw_not_initialized();
+    return h.cell;
+}
+
 // Real .NET's exact wording (measured) for AddrOfPinnedObject on a live non-Pinned
 // (Normal/Weak/WeakTrackResurrection) handle.
 [[noreturn]] void dn2cpp_gchandle_throw_not_pinned()
@@ -2958,26 +2990,24 @@ std::mutex& g_gchandle_pool_mtx = dn2cpp_never_destroyed<std::mutex>();
 void dn2cpp_gchandle_cell_release(Dn2CppGCHandleCell* cell)
 {
     intptr_t weak = 0;
-    int32_t kind;
+    Dn2CppHandleKind kind;
     {
         std::lock_guard<std::mutex> lk(g_gchandle_pool_mtx);
         kind = cell->kind;
-        if (kind == 0)
+        if (kind == Dn2CppHandleKind::Released)
             return;
         weak = cell->weakCell;
-        cell->kind = 0;
+        cell->kind = Dn2CppHandleKind::Released;
         cell->target = nullptr;
         cell->weakCell = 0;
         cell->dataAddr = g_gchandle_cell_pool;
         g_gchandle_cell_pool = cell;
     }
-    if (kind == 1 || kind == 2)
+    if (dn2cpp_handle_is_weak(kind))
         dn2cpp_gchandle_internal_free(weak);
 }
 } // namespace
 
-// handleType is the raw GCHandleType (0=Weak, 1=WeakTrackResurrection, 2=Normal,
-// 3=Pinned); cell kind = handleType + 1.
 Dn2CppGCHandle dn2cpp_gchandle_alloc(Dn2CppObject* target, void* dataAddr, int32_t handleType)
 {
     Dn2CppGCHandleCell* cell = nullptr;
@@ -2992,7 +3022,8 @@ Dn2CppGCHandle dn2cpp_gchandle_alloc(Dn2CppObject* target, void* dataAddr, int32
     }
     if (cell == nullptr) // uncollectable + zero-filled (see dn2cpp_alloc_pinned)
         cell = static_cast<Dn2CppGCHandleCell*>(dn2cpp_alloc_pinned(sizeof(Dn2CppGCHandleCell)));
-    if (handleType <= 1) // Weak or WeakTrackResurrection: no strong ref in the cell
+    const auto kind = dn2cpp_handle_kind(handleType);
+    if (handleType < 0 || dn2cpp_handle_is_weak(kind)) // InternalAlloc rejects negative inputs.
     {
         // An uncollectable cell is marked from birth, so it is black by
         // definition: this store is only ever seen through the barrier.
@@ -3004,7 +3035,7 @@ Dn2CppGCHandle dn2cpp_gchandle_alloc(Dn2CppObject* target, void* dataAddr, int32
         dn2cpp_gc_store_ref(&cell->target, target);
         cell->dataAddr = dataAddr;
     }
-    cell->kind = handleType + 1;
+    cell->kind = kind;
     return Dn2CppGCHandle{cell};
 }
 
@@ -3013,7 +3044,7 @@ Dn2CppObject* dn2cpp_gchandle_target(Dn2CppGCHandle h)
     Dn2CppGCHandleCell* cell = h.cell;
     if (cell == nullptr)
         dn2cpp_gchandle_throw_not_initialized(); // default(GCHandle) / the copy Free zeroed
-    if (cell->kind == 1 || cell->kind == 2)      // weak: the referent may already be gone
+    if (dn2cpp_handle_is_weak(cell->kind))
         return dn2cpp_gchandle_internal_get(cell->weakCell);
     // A freed cell (kind 0) reads null WITHOUT throwing — measured: a stale copy of a
     // Free'd handle returns a null Target on real .NET (the invalidated slot).
@@ -3022,17 +3053,13 @@ Dn2CppObject* dn2cpp_gchandle_target(Dn2CppGCHandle h)
 
 void dn2cpp_gchandle_set_target(Dn2CppGCHandle h, Dn2CppObject* value)
 {
-    Dn2CppGCHandleCell* cell = h.cell;
-    // kind 0 (a stale copy of a Free'd handle) throws too: real .NET's write to an
-    // invalidated slot is undefined, and writing here would clobber the pool link.
-    if (cell == nullptr || cell->kind == 0)
-        dn2cpp_gchandle_throw_not_initialized();
-    if (cell->kind == 1 || cell->kind == 2)
+    Dn2CppGCHandleCell* cell = dn2cpp_gchandle_require_live(h);
+    if (dn2cpp_handle_is_weak(cell->kind))
     {
         dn2cpp_gchandle_internal_set(cell->weakCell, value);
         return;
     }
-    if (cell->kind == 4)
+    if (cell->kind == Dn2CppHandleKind::Pinned)
     {
         // Pinned re-pins (measured: real .NET allows the set and AddrOfPinnedObject
         // then reports the NEW referent). The rep is not statically known here, so
@@ -3044,10 +3071,8 @@ void dn2cpp_gchandle_set_target(Dn2CppGCHandle h, Dn2CppObject* value)
 
 void* dn2cpp_gchandle_addr(Dn2CppGCHandle h)
 {
-    Dn2CppGCHandleCell* cell = h.cell;
-    if (cell == nullptr || cell->kind == 0)
-        dn2cpp_gchandle_throw_not_initialized();
-    if (cell->kind != 4)
+    Dn2CppGCHandleCell* cell = dn2cpp_gchandle_require_live(h);
+    if (cell->kind != Dn2CppHandleKind::Pinned)
         dn2cpp_gchandle_throw_not_pinned(); // live Normal/Weak handle: not pinned
     return cell->dataAddr;
 }

@@ -3,10 +3,12 @@
 // transcode leaves, P/Invoke marshalling, and native-library symbol lookup.
 
 #include "dn2cpp_core.h"
+#include "dn2cpp_utf8_internal.h"
 #include <algorithm>
 #include <chrono>  // DateTime.Now/UtcNow wall clock
 #include <ctime>   // localtime_r for DateTime.Now local components
 #include <string>  // Path/File/Environment helpers
+#include <type_traits>
 #include <vector>  // Path.GetFullPath segment stack
 #ifndef _WIN32
 #include <dlfcn.h> // dlsym for dn2cpp_native_library_get_symbol
@@ -454,22 +456,15 @@ Dn2CppString* dn2cpp_string_decode_utf8(const char* bytes, int32_t count)
     while (i < count)
     {
         unsigned char c = static_cast<unsigned char>(bytes[i]);
-        // Determine the expected sequence length and the valid range of the
-        // SECOND byte (the third/fourth are always 0x80..0xBF). C0/C1 and
-        // F5..FF can never start a sequence.
+        if (c < 0x80u) { buf[out++] = static_cast<char16_t>(c); i++; continue; }
         int32_t seqLen;
         unsigned char lo2, hi2;
-        if (c < 0x80u) { buf[out++] = static_cast<char16_t>(c); i++; continue; }
-        else if (c < 0xC2u) { buf[out++] = 0xFFFDu; i++; continue; } // 0x80..0xC1 (cont or overlong lead)
-        else if (c < 0xE0u) { seqLen = 2; lo2 = 0x80u; hi2 = 0xBFu; }
-        else if (c == 0xE0u) { seqLen = 3; lo2 = 0xA0u; hi2 = 0xBFu; }
-        else if (c < 0xEDu) { seqLen = 3; lo2 = 0x80u; hi2 = 0xBFu; }
-        else if (c == 0xEDu) { seqLen = 3; lo2 = 0x80u; hi2 = 0x9Fu; } // exclude surrogates
-        else if (c < 0xF0u) { seqLen = 3; lo2 = 0x80u; hi2 = 0xBFu; }
-        else if (c == 0xF0u) { seqLen = 4; lo2 = 0x90u; hi2 = 0xBFu; }
-        else if (c < 0xF4u) { seqLen = 4; lo2 = 0x80u; hi2 = 0xBFu; }
-        else if (c == 0xF4u) { seqLen = 4; lo2 = 0x80u; hi2 = 0x8Fu; }
-        else { buf[out++] = 0xFFFDu; i++; continue; } // 0xF5..0xFF
+        if (!dn2cpp_utf8_classify_lead(c, seqLen, lo2, hi2))
+        {
+            buf[out++] = 0xFFFDu;
+            i++;
+            continue;
+        }
         // Validate the continuation bytes; the second byte uses the type-specific
         // [lo2, hi2] range, the rest use 0x80..0xBF. The maximal subpart is every
         // byte that DID continue: on a break, only those bytes collapse to one
@@ -944,52 +939,41 @@ Dn2CppArrayN* dn2cpp_pinvoke_byvalarr_out_n(const void* src, int32_t n, int32_t 
     return a;
 }
 
-// P/Invoke string[] marshalling. A string[] marshals as an array of
-// NUL-terminated buffer pointers — UTF-8 (default/Ansi) or UTF-16 (CharSet.Unicode) —
-// one per element (a null element -> a null pointer). The pointer array is GC-allocated
-// and roots the per-element buffers across the native call — but only if every fill
-// store is barrier'd, an unbarriered slot being invisible to an incremental cycle. It
-// is never null even for an empty array, matching real .NET. copyIn != 0 ([In]/[In,Out])
-// encodes each element in; copyIn == 0 ([Out]-only) zeroes the slots (no input read).
-void** dn2cpp_pinvoke_strarr_to_utf8(Dn2CppArrayRef* arr, int32_t copyIn)
+// Even an empty string[] needs a non-null pointer. Both the argument and its
+// snapshot are scanned so the original element buffers survive the native call.
+static void** dn2cpp_pinvoke_alloc_ptrarr(int32_t n)
+{
+    return static_cast<void**>(dn2cpp_alloc(static_cast<size_t>(n > 0 ? n : 1) * sizeof(void*)));
+}
+
+template <auto Encode>
+static void** dn2cpp_pinvoke_strarr_to_native(Dn2CppArrayRef* arr, int32_t copyIn)
 {
     if (arr == nullptr)
         return nullptr;
     int32_t n = arr->length;
-    void** buf = static_cast<void**>(dn2cpp_alloc(static_cast<size_t>(n > 0 ? n : 1) * sizeof(void*)));
+    void** buf = dn2cpp_pinvoke_alloc_ptrarr(n);
+    // [Out] must not read the inputs. Publish each slot through the incremental barrier.
     for (int32_t i = 0; i < n; i++)
         dn2cpp_gc_store_ref(&buf[i], copyIn
-            ? static_cast<void*>(dn2cpp_pinvoke_str_to_utf8(reinterpret_cast<Dn2CppString*>(arr->data[i])))
+            ? static_cast<void*>(Encode(reinterpret_cast<Dn2CppString*>(arr->data[i])))
             : nullptr);
     return buf;
+}
+
+void** dn2cpp_pinvoke_strarr_to_utf8(Dn2CppArrayRef* arr, int32_t copyIn)
+{
+    return dn2cpp_pinvoke_strarr_to_native<dn2cpp_pinvoke_str_to_utf8>(arr, copyIn);
 }
 
 void** dn2cpp_pinvoke_strarr_to_utf16(Dn2CppArrayRef* arr, int32_t copyIn)
 {
-    if (arr == nullptr)
-        return nullptr;
-    int32_t n = arr->length;
-    void** buf = static_cast<void**>(dn2cpp_alloc(static_cast<size_t>(n > 0 ? n : 1) * sizeof(void*)));
-    for (int32_t i = 0; i < n; i++)
-        dn2cpp_gc_store_ref(&buf[i], copyIn
-            ? static_cast<void*>(dn2cpp_pinvoke_str_to_utf16(reinterpret_cast<Dn2CppString*>(arr->data[i])))
-            : nullptr);
-    return buf;
+    return dn2cpp_pinvoke_strarr_to_native<dn2cpp_pinvoke_str_to_utf16>(arr, copyIn);
 }
 
-// The default/Ansi-CharSet sibling of _to_utf8: each element is encoded to the host
-// default narrow encoding (CP_ACP + best-fit on Windows, UTF-8 on Unix).
 void** dn2cpp_pinvoke_strarr_to_ansi(Dn2CppArrayRef* arr, int32_t copyIn)
 {
-    if (arr == nullptr)
-        return nullptr;
-    int32_t n = arr->length;
-    void** buf = static_cast<void**>(dn2cpp_alloc(static_cast<size_t>(n > 0 ? n : 1) * sizeof(void*)));
-    for (int32_t i = 0; i < n; i++)
-        dn2cpp_gc_store_ref(&buf[i], copyIn
-            ? static_cast<void*>(dn2cpp_pinvoke_str_to_ansi(reinterpret_cast<Dn2CppString*>(arr->data[i])))
-            : nullptr);
-    return buf;
+    return dn2cpp_pinvoke_strarr_to_native<dn2cpp_pinvoke_str_to_ansi>(arr, copyIn);
 }
 
 // A GC-allocated snapshot of a P/Invoke pointer-array's contents, taken just before the
@@ -1002,77 +986,59 @@ void** dn2cpp_pinvoke_ptrarr_dup(void** buf, int32_t n)
 {
     if (buf == nullptr)
         return nullptr;
-    void** copy = static_cast<void**>(
-        dn2cpp_alloc(static_cast<size_t>(n > 0 ? n : 1) * sizeof(void*)));
+    void** copy = dn2cpp_pinvoke_alloc_ptrarr(n);
     if (n > 0)
         dn2cpp_gc_memmove_refs(copy, buf, static_cast<size_t>(n) * sizeof(void*));
     return copy;
 }
 
-// [In,Out]/[Out] write-back: decode each slot's (possibly native-replaced) pointer into a
-// fresh managed string written back into the array. Only a slot the native REPLACED
-// (buf[i] != inbuf[i]) is freed after decoding — that is a native heap pointer, matching
-// .NET's CoTaskMemFree-on-Unix ownership. A slot the native LEFT (buf[i] == inbuf[i]) still
-// holds our GC-allocated [In] buffer (or both are null) and is decoded but NEVER freed, so
-// the Boehm heap is never corrupted by free()ing a GC pointer. A null slot decodes to a
-// null managed string. A null array is a no-op.
-void dn2cpp_pinvoke_strarr_from_utf8(Dn2CppArrayRef* arr, void** buf, void** inbuf)
+// Native code can edit a buffer in place. Always write back its contents.
+// The snapshot determines only whether to free it, after a successful store.
+template <typename Char, Dn2CppString* (*Decode)(const Char*, int32_t)>
+static void dn2cpp_pinvoke_strarr_from_native(Dn2CppArrayRef* arr, void** buf, void** inbuf)
 {
     if (arr == nullptr || buf == nullptr)
         return;
     int32_t n = arr->length;
     for (int32_t i = 0; i < n; i++)
     {
-        char* p = static_cast<char*>(buf[i]);
-        dn2cpp_gc_store_ref(&arr->data[i], p == nullptr
-            ? static_cast<Dn2CppObject*>(nullptr)
-            : reinterpret_cast<Dn2CppObject*>(
-                  dn2cpp_string_from_utf8(p, static_cast<int32_t>(std::strlen(p)))));
-        if (p != nullptr && (inbuf == nullptr || p != inbuf[i]))
+        Char* p = static_cast<Char*>(buf[i]);
+        if (p == nullptr)
+        {
+            if constexpr (std::is_same_v<Char, char16_t>)
+                arr->data[i] = nullptr;
+            else
+                dn2cpp_gc_store_ref(&arr->data[i], static_cast<Dn2CppObject*>(nullptr));
+            continue;
+        }
+
+        int32_t len = 0;
+        if constexpr (std::is_same_v<Char, char16_t>)
+        {
+            while (p[len] != u'\0')
+                len++;
+        }
+        else
+            len = static_cast<int32_t>(std::strlen(p));
+        dn2cpp_gc_store_ref(&arr->data[i], reinterpret_cast<Dn2CppObject*>(Decode(p, len)));
+        if (inbuf == nullptr || p != inbuf[i])
             std::free(p);
     }
 }
 
-// The default/Ansi-CharSet sibling of _from_utf8: each slot decodes from the host
-// default narrow encoding, with the identical free-only-if-native-replaced discipline.
+void dn2cpp_pinvoke_strarr_from_utf8(Dn2CppArrayRef* arr, void** buf, void** inbuf)
+{
+    dn2cpp_pinvoke_strarr_from_native<char, dn2cpp_string_from_utf8>(arr, buf, inbuf);
+}
+
 void dn2cpp_pinvoke_strarr_from_ansi(Dn2CppArrayRef* arr, void** buf, void** inbuf)
 {
-    if (arr == nullptr || buf == nullptr)
-        return;
-    int32_t n = arr->length;
-    for (int32_t i = 0; i < n; i++)
-    {
-        char* p = static_cast<char*>(buf[i]);
-        dn2cpp_gc_store_ref(&arr->data[i], p == nullptr
-            ? static_cast<Dn2CppObject*>(nullptr)
-            : reinterpret_cast<Dn2CppObject*>(
-                  dn2cpp_string_from_ansi(p, static_cast<int32_t>(std::strlen(p)))));
-        if (p != nullptr && (inbuf == nullptr || p != inbuf[i]))
-            std::free(p);
-    }
+    dn2cpp_pinvoke_strarr_from_native<char, dn2cpp_string_from_ansi>(arr, buf, inbuf);
 }
 
 void dn2cpp_pinvoke_strarr_from_utf16(Dn2CppArrayRef* arr, void** buf, void** inbuf)
 {
-    if (arr == nullptr || buf == nullptr)
-        return;
-    int32_t n = arr->length;
-    for (int32_t i = 0; i < n; i++)
-    {
-        char16_t* p = static_cast<char16_t*>(buf[i]);
-        if (p == nullptr)
-        {
-            arr->data[i] = nullptr;
-            continue;
-        }
-        int32_t len = 0;
-        while (p[len] != u'\0')
-            len++;
-        dn2cpp_gc_store_ref(&arr->data[i],
-            reinterpret_cast<Dn2CppObject*>(dn2cpp_string_from_chars(p, len)));
-        if (inbuf == nullptr || p != inbuf[i])
-            std::free(p);
-    }
+    dn2cpp_pinvoke_strarr_from_native<char16_t, dn2cpp_string_from_chars>(arr, buf, inbuf);
 }
 
 // P/Invoke StringBuilder marshalling, default [In,Out]. _to_buffer
