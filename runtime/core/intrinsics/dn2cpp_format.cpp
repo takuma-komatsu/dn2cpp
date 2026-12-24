@@ -567,35 +567,33 @@ static Dn2CppString* dn2cpp_format_custom_real(double v, int precision, Dn2CppSt
                                   true, fmt, nfi);
 }
 
-// Signed integral hole (sbyte/short/int/long/nint). `byteWidth` (1/2/4/8) is the
-// declared type width, used by hex to size the two's-complement pattern.
-Dn2CppString* dn2cpp_format_int_c(int64_t v, int32_t byteWidth, Dn2CppString* fmt, const Dn2CppNumberFormatInfo* nfi)
+// Keep the original value typed for the floating-point and default fallbacks.
+// X/B use its bits at the declared width, including for negative values.
+template<typename T>
+static DN2CPP_FORCE_INLINE Dn2CppString* dn2cpp_format_integral(T value, bool neg, uint64_t mag,
+    int32_t byteWidth, Dn2CppString* fmt, const Dn2CppNumberFormatInfo* nfi)
 {
-    nfi = dn2cpp_integral_format_uses_provider(fmt, v < 0)
+    nfi = dn2cpp_integral_format_uses_provider(fmt, neg)
         ? dn2cpp_nfi_or_current(nfi) : dn2cpp_nfi_invariant();
-    bool neg = v < 0;
-    // Modular negation gives the right magnitude even for INT64_MIN.
-    unsigned long long mag = neg
-        ? (0ULL - static_cast<unsigned long long>(v))
-        : static_cast<unsigned long long>(v);
     if (!dn2cpp_is_standard_fmt(fmt))
         return dn2cpp_format_custom_int(neg, mag, fmt, nfi);
     char letter;
     int prec;
     dn2cpp_parse_fmt(fmt, &letter, &prec);
     if (letter == 0 || ((letter == 'g' || letter == 'G') && prec < 1))
-        return dn2cpp_decimal_padded(mag, neg, -1, nfi->negativeSign);
+        return dn2cpp_decimal_padded(mag, neg, -1, std::is_signed_v<T> ? nfi->negativeSign : nullptr);
+    const uint64_t bits = static_cast<uint64_t>(value);
     switch (letter)
     {
         case 'x':
         case 'X':
-            return dn2cpp_hex(static_cast<uint64_t>(v), byteWidth, letter == 'X', prec);
+            return dn2cpp_hex(bits, byteWidth, letter == 'X', prec);
         case 'b':
         case 'B':
-            return dn2cpp_binary(static_cast<uint64_t>(v), byteWidth, prec);
+            return dn2cpp_binary(bits, byteWidth, prec);
         case 'd':
         case 'D':
-            return dn2cpp_decimal_padded(mag, neg, prec, nfi->negativeSign);
+            return dn2cpp_decimal_padded(mag, neg, prec, std::is_signed_v<T> ? nfi->negativeSign : nullptr);
         case 'e':
         case 'E':
         case 'p':
@@ -613,10 +611,25 @@ Dn2CppString* dn2cpp_format_int_c(int64_t v, int32_t byteWidth, Dn2CppString* fm
             // the double path is exact enough there.
             if (Dn2CppString* r = dn2cpp_format_int_exact(mag, neg, letter, prec, nfi))
                 return r;
-            return dn2cpp_format_r8_c(static_cast<double>(v), fmt, nfi);
+            return dn2cpp_format_r8_c(static_cast<double>(value), fmt, nfi);
         default:
-            return dn2cpp_long_to_string(v);
+            if constexpr (std::is_signed_v<T>)
+                return dn2cpp_long_to_string(value);
+            else
+            {
+                char buf[24];
+                int len = std::snprintf(buf, sizeof(buf), "%llu", static_cast<unsigned long long>(value));
+                return dn2cpp_string_from_ascii(buf, len);
+            }
     }
+}
+
+Dn2CppString* dn2cpp_format_int_c(int64_t v, int32_t byteWidth, Dn2CppString* fmt, const Dn2CppNumberFormatInfo* nfi)
+{
+    const bool neg = v < 0;
+    // Modular negation gives the right magnitude even for INT64_MIN.
+    const uint64_t bits = static_cast<uint64_t>(v);
+    return dn2cpp_format_integral(v, neg, neg ? 0ULL - bits : bits, byteWidth, fmt, nfi);
 }
 
 Dn2CppString* dn2cpp_format_int(int64_t v, int32_t byteWidth, Dn2CppString* fmt)
@@ -624,52 +637,9 @@ Dn2CppString* dn2cpp_format_int(int64_t v, int32_t byteWidth, Dn2CppString* fmt)
     return dn2cpp_format_int_c(v, byteWidth, fmt, nullptr);
 }
 
-// Unsigned integral hole (byte/ushort/uint/ulong/nuint).
 Dn2CppString* dn2cpp_format_uint_c(uint64_t v, int32_t byteWidth, Dn2CppString* fmt, const Dn2CppNumberFormatInfo* nfi)
 {
-    nfi = dn2cpp_integral_format_uses_provider(fmt, false)
-        ? dn2cpp_nfi_or_current(nfi) : dn2cpp_nfi_invariant();
-    if (!dn2cpp_is_standard_fmt(fmt))
-        return dn2cpp_format_custom_int(false, v, fmt, nfi);
-    char letter;
-    int prec;
-    dn2cpp_parse_fmt(fmt, &letter, &prec);
-    if (letter == 0 || ((letter == 'g' || letter == 'G') && prec < 1))
-        return dn2cpp_decimal_padded(v, false, -1, nullptr);
-    switch (letter)
-    {
-        case 'x':
-        case 'X':
-            return dn2cpp_hex(v, byteWidth, letter == 'X', prec);
-        case 'b':
-        case 'B':
-            return dn2cpp_binary(v, byteWidth, prec);
-        case 'd':
-        case 'D':
-            return dn2cpp_decimal_padded(v, false, prec, nullptr);
-        case 'e':
-        case 'E':
-        case 'p':
-        case 'P':
-        case 'c':
-        case 'C':
-        case 'f':
-        case 'F':
-        case 'n':
-        case 'N':
-        case 'g':
-        case 'G':
-            if (Dn2CppString* r = dn2cpp_format_int_exact(v, false, letter, prec, nfi))
-                return r;
-            return dn2cpp_format_r8_c(static_cast<double>(v), fmt, nfi);
-        default:
-        {
-            char buf[24];
-            int len = std::snprintf(buf, sizeof(buf), "%llu",
-                static_cast<unsigned long long>(v));
-            return dn2cpp_string_from_ascii(buf, len);
-        }
-    }
+    return dn2cpp_format_integral(v, false, v, byteWidth, fmt, nfi);
 }
 
 Dn2CppString* dn2cpp_format_uint(uint64_t v, int32_t byteWidth, Dn2CppString* fmt)
