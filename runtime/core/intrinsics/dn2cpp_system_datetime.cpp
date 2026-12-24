@@ -338,13 +338,18 @@ Dn2CppDateTime dn2cpp_datetime_add_unit(Dn2CppDateTime a, double value, int64_t 
         + static_cast<int64_t>((value - integral) * static_cast<double>(ticksPerUnit));
     return dn2cpp_datetime_add_ticks(a, ticks, "value");
 }
-// AddMonths names "months" for both of its rejections.
-Dn2CppDateTime dn2cpp_datetime_add_months(Dn2CppDateTime a, int32_t months)
+static int64_t dn2cpp_dt_calendar_ticks(Dn2CppDateTime dt) { return dt.ticks(); }
+static int64_t dn2cpp_dt_calendar_ticks(Dn2CppDateOnly dd) { return static_cast<int64_t>(dd.dayNumber) * DN2CPP_TPD; }
+
+// Validate the offset before decomposing either representation. The caller
+// restores the time and Kind or converts midnight back to a day number.
+template <typename Date>
+static DN2CPP_FORCE_INLINE int64_t dn2cpp_dt_add_months_at_midnight(Date date, int32_t months)
 {
     if (months < -120000 || months > 120000)
         dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_DATE_TIME_BAD_MONTHS, "months");
-    int y, mo, d; dn2cpp_dt_datepart(a.ticks(), &y, &mo, &d, nullptr);
-    int64_t tod = a.ticks() % DN2CPP_TPD;
+    int y, mo, d;
+    dn2cpp_dt_datepart(dn2cpp_dt_calendar_ticks(date), &y, &mo, &d, nullptr);
     int i = mo - 1 + months;
     if (i >= 0) { mo = i % 12 + 1; y += i / 12; }
     else { mo = 12 + (i + 1) % 12; y += (i - 11) / 12; }
@@ -353,17 +358,30 @@ Dn2CppDateTime dn2cpp_datetime_add_months(Dn2CppDateTime a, int32_t months)
     const int* days = dn2cpp_dt_isleap(y) ? s_daysToMonth366 : s_daysToMonth365;
     int dim = days[mo] - days[mo - 1];
     if (d > dim) d = dim; // clamp (e.g. Jan 31 + 1 month -> Feb 28)
-    return dn2cpp_dt_word(dn2cpp_dt_date_to_ticks(y, mo, d) + tod, static_cast<uint64_t>(a._dateData) >> 62);
+    return dn2cpp_dt_date_to_ticks(y, mo, d);
 }
+
 // AddYears names "value" for both of its rejections, so they precede the month walk.
-Dn2CppDateTime dn2cpp_datetime_add_years(Dn2CppDateTime a, int32_t years)
+template <typename Date>
+static DN2CPP_FORCE_INLINE int32_t dn2cpp_dt_years_to_months(Date date, int32_t years)
 {
     if (years < -10000 || years > 10000)
         dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_DATE_TIME_BAD_YEARS, "value");
-    int y; dn2cpp_dt_datepart(a.ticks(), &y, nullptr, nullptr, nullptr);
+    int y;
+    dn2cpp_dt_datepart(dn2cpp_dt_calendar_ticks(date), &y, nullptr, nullptr, nullptr);
     if (y + years < 1 || y + years > 9999)
         dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_DATE_ARITHMETIC, "value");
-    return dn2cpp_datetime_add_months(a, years * 12);
+    return years * 12;
+}
+
+Dn2CppDateTime dn2cpp_datetime_add_months(Dn2CppDateTime a, int32_t months)
+{
+    int64_t midnight = dn2cpp_dt_add_months_at_midnight(a, months);
+    return dn2cpp_dt_word(midnight + a.ticks() % DN2CPP_TPD, static_cast<uint64_t>(a._dateData) >> 62);
+}
+Dn2CppDateTime dn2cpp_datetime_add_years(Dn2CppDateTime a, int32_t years)
+{
+    return dn2cpp_datetime_add_months(a, dn2cpp_dt_years_to_months(a, years));
 }
 int32_t dn2cpp_datetime_cmp(Dn2CppDateTime a, Dn2CppDateTime b)
 { return a.ticks() < b.ticks() ? -1 : (a.ticks() > b.ticks() ? 1 : 0); }
@@ -947,27 +965,35 @@ void dn2cpp_dtfi_init_literal_array(Dn2CppArrayRef** root, const Dn2CppTypeInfo*
         dn2cpp_gc_store_ref(&(*root)->data[i], reinterpret_cast<Dn2CppObject*>(
             dn2cpp_string_literal(values[i], static_cast<int32_t>(std::char_traits<char16_t>::length(values[i])))));
 }
+
+template <size_t Variants, size_t Width>
+DN2CPP_FORCE_INLINE Dn2CppArrayRef* dn2cpp_dtfi_get_literal_array(Dn2CppDateTimeFormatPool& pool,
+    const Dn2CppTypeInfo* arrType, int32_t index, const char16_t* const (&values)[Variants][Width],
+    const int32_t* counts = nullptr)
+{
+    std::lock_guard<std::mutex> lock(pool.mutex);
+    auto found = pool.entries.find(arrType);
+    if (found != pool.entries.end())
+        return found->second[index];
+
+    auto** roots = static_cast<Dn2CppArrayRef**>(dn2cpp_alloc_pinned(Variants * sizeof(Dn2CppArrayRef*)));
+    for (size_t variant = 0; variant < Variants; ++variant)
+    {
+        int32_t count = counts ? counts[variant] : static_cast<int32_t>(Width);
+        dn2cpp_dtfi_init_literal_array(&roots[variant], arrType, values[variant], count);
+    }
+    pool.entries.emplace(arrType, roots);
+    return roots[index];
+}
 }
 
 Dn2CppArrayRef* dn2cpp_dtfi_invariant_month_names(const Dn2CppTypeInfo* arrType, bool abbreviated)
 {
     static Dn2CppDateTimeFormatPool& pool = dn2cpp_never_destroyed<Dn2CppDateTimeFormatPool>();
-    std::lock_guard<std::mutex> lock(pool.mutex);
-    auto found = pool.entries.find(arrType);
-    if (found != pool.entries.end())
-        return found->second[abbreviated ? 1 : 0];
-    static const char16_t* const full[13] = {
-        u"January",u"February",u"March",u"April",u"May",u"June",u"July",u"August",u"September",u"October",u"November",u"December",u""};
-    static const char16_t* const shortNames[13] = {
-        u"Jan",u"Feb",u"Mar",u"Apr",u"May",u"Jun",u"Jul",u"Aug",u"Sep",u"Oct",u"Nov",u"Dec",u""};
-    auto** roots = static_cast<Dn2CppArrayRef**>(dn2cpp_alloc_pinned(2 * sizeof(Dn2CppArrayRef*)));
-    for (int variant = 0; variant < 2; ++variant)
-    {
-        const char16_t* const* names = variant == 0 ? full : shortNames;
-        dn2cpp_dtfi_init_literal_array(&roots[variant], arrType, names, 13);
-    }
-    pool.entries.emplace(arrType, roots);
-    return roots[abbreviated ? 1 : 0];
+    static const char16_t* const names[2][13] = {
+        {u"January",u"February",u"March",u"April",u"May",u"June",u"July",u"August",u"September",u"October",u"November",u"December",u""},
+        {u"Jan",u"Feb",u"Mar",u"Apr",u"May",u"Jun",u"Jul",u"Aug",u"Sep",u"Oct",u"Nov",u"Dec",u""}};
+    return dn2cpp_dtfi_get_literal_array(pool, arrType, abbreviated ? 1 : 0, names);
 }
 
 Dn2CppArrayRef* dn2cpp_dtfi_invariant_day_names(const Dn2CppTypeInfo* arrType, int32_t width)
@@ -975,19 +1001,11 @@ Dn2CppArrayRef* dn2cpp_dtfi_invariant_day_names(const Dn2CppTypeInfo* arrType, i
     if (static_cast<uint32_t>(width) >= 3)
         dn2cpp_throw_invalid_operation_msg("Invalid invariant day-name table");
     static Dn2CppDateTimeFormatPool& pool = dn2cpp_never_destroyed<Dn2CppDateTimeFormatPool>();
-    std::lock_guard<std::mutex> lock(pool.mutex);
-    auto found = pool.entries.find(arrType);
-    if (found != pool.entries.end())
-        return found->second[width];
     static const char16_t* const names[3][7] = {
         {u"Sunday",u"Monday",u"Tuesday",u"Wednesday",u"Thursday",u"Friday",u"Saturday"},
         {u"Sun",u"Mon",u"Tue",u"Wed",u"Thu",u"Fri",u"Sat"},
         {u"Su",u"Mo",u"Tu",u"We",u"Th",u"Fr",u"Sa"}};
-    auto** roots = static_cast<Dn2CppArrayRef**>(dn2cpp_alloc_pinned(3 * sizeof(Dn2CppArrayRef*)));
-    for (int variant = 0; variant < 3; ++variant)
-        dn2cpp_dtfi_init_literal_array(&roots[variant], arrType, names[variant], 7);
-    pool.entries.emplace(arrType, roots);
-    return roots[width];
+    return dn2cpp_dtfi_get_literal_array(pool, arrType, width, names);
 }
 
 static const char16_t* const s_dtInvariantPatterns[5][4] = {
@@ -1003,15 +1021,7 @@ Dn2CppArrayRef* dn2cpp_dtfi_invariant_patterns(const Dn2CppTypeInfo* arrType, in
     if (static_cast<uint32_t>(kind) >= 5)
         dn2cpp_throw_invalid_operation_msg("Invalid invariant date/time pattern table");
     static Dn2CppDateTimeFormatPool& pool = dn2cpp_never_destroyed<Dn2CppDateTimeFormatPool>();
-    std::lock_guard<std::mutex> lock(pool.mutex);
-    auto found = pool.entries.find(arrType);
-    if (found != pool.entries.end())
-        return found->second[kind];
-    auto** roots = static_cast<Dn2CppArrayRef**>(dn2cpp_alloc_pinned(5 * sizeof(Dn2CppArrayRef*)));
-    for (int variant = 0; variant < 5; ++variant)
-        dn2cpp_dtfi_init_literal_array(&roots[variant], arrType, s_dtInvariantPatterns[variant], s_dtInvariantPatternCounts[variant]);
-    pool.entries.emplace(arrType, roots);
-    return roots[kind];
+    return dn2cpp_dtfi_get_literal_array(pool, arrType, kind, s_dtInvariantPatterns, s_dtInvariantPatternCounts);
 }
 
 Dn2CppArrayRef* dn2cpp_dtfi_invariant_abbrev_day_names(const Dn2CppTypeInfo* arrType)
@@ -2562,27 +2572,12 @@ Dn2CppDateOnly dn2cpp_dateonly_add_days(Dn2CppDateOnly dd, int32_t days)
 }
 Dn2CppDateOnly dn2cpp_dateonly_add_months(Dn2CppDateOnly dd, int32_t months)
 {
-    if (months < -120000 || months > 120000)
-        dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_DATE_TIME_BAD_MONTHS, "months");
-    int y, mo, d; dn2cpp_dt_datepart((int64_t)dd.dayNumber * DN2CPP_TPD, &y, &mo, &d, nullptr);
-    int i = mo - 1 + months;
-    if (i >= 0) { mo = i % 12 + 1; y += i / 12; }
-    else { mo = 12 + (i + 1) % 12; y += (i - 11) / 12; }
-    if (y < 1 || y > 9999)
-        dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_DATE_ARITHMETIC, "months");
-    const int* days = dn2cpp_dt_isleap(y) ? s_daysToMonth366 : s_daysToMonth365;
-    int dim = days[mo] - days[mo - 1];
-    if (d > dim) d = dim; // clamp (Jan 31 + 1 month -> Feb 28), like DateTime
-    return Dn2CppDateOnly{ (int32_t)(dn2cpp_dt_date_to_ticks(y, mo, d) / DN2CPP_TPD) };
+    int64_t midnight = dn2cpp_dt_add_months_at_midnight(dd, months);
+    return Dn2CppDateOnly{ static_cast<int32_t>(midnight / DN2CPP_TPD) };
 }
 Dn2CppDateOnly dn2cpp_dateonly_add_years(Dn2CppDateOnly dd, int32_t years)
 {
-    if (years < -10000 || years > 10000)
-        dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_DATE_TIME_BAD_YEARS, "value");
-    int y; dn2cpp_dt_datepart((int64_t)dd.dayNumber * DN2CPP_TPD, &y, nullptr, nullptr, nullptr);
-    if (y + years < 1 || y + years > 9999)
-        dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_DATE_ARITHMETIC, "value");
-    return dn2cpp_dateonly_add_months(dd, years * 12);
+    return dn2cpp_dateonly_add_months(dd, dn2cpp_dt_years_to_months(dd, years));
 }
 int32_t dn2cpp_dateonly_cmp(Dn2CppDateOnly a, Dn2CppDateOnly b)
 { return a.dayNumber < b.dayNumber ? -1 : (a.dayNumber > b.dayNumber ? 1 : 0); }
