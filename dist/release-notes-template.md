@@ -7,22 +7,20 @@
 
 ## 前回リリース（@@PREV_VERSION@@）からの変更
 
-### Compile-time method evaluation
+### Vector and runtime compatibility
 
-- Added `[ConstExpr]` and `[ConstEval]` for eligible static methods with literal arguments and integer results. `[ConstExpr]` folds supported calls during dn2cpp transpilation but keeps a runtime fallback. `[ConstEval]` requires folding and emits no runtime method body. This does not change what C# accepts as a `const` initializer. ([dn2cpp#1122](https://github.com/takuma-komatsu/dn2cpp/pull/1122))
+- Expanded portable .NET SIMD support, including concrete vector scalar access, geometry, square roots, scalar division, vector constants, sequences, permutations, conversions, aligned memory access and formatting. Improved signedness, floating-point rounding and exception behavior across native and Web backends. ([dn2cpp#1135](https://github.com/takuma-komatsu/dn2cpp/pull/1135), [#1136](https://github.com/takuma-komatsu/dn2cpp/pull/1136))
+- Improved compatibility with current .NET libraries: bounded `SemaphoreSlim.WaitAsync(int)`, asynchronous task scheduling and cancellation, span-based `DateTimeOffset.TryParse`, and retained delegate wrappers. Fixed protected-loop backedge lowering. ([dn2cpp#1138](https://github.com/takuma-komatsu/dn2cpp/pull/1138))
 
-### Bug fixes
+### Internal maintainability and verification
 
-- Fixed incorrect numeric results from some integer-to-floating-point and checked conversions by honoring the signedness encoded in IL. ([dn2cpp#1128](https://github.com/takuma-komatsu/dn2cpp/pull/1128))
-- Fixed generic `new T()` when `T` is `System.Object`: it now creates an actual object. ([dn2cpp#1126](https://github.com/takuma-komatsu/dn2cpp/pull/1126))
-
-### Documentation
-
-- Clarified reflection trimming: a retained table enumerates only the rows that were kept, and querying a removed table still fails. This documents the existing behavior. ([dn2cpp#1130](https://github.com/takuma-komatsu/dn2cpp/pull/1130))
+- Consolidated shared logic throughout the transpiler, ILDiet, native runtime, reflection, threading, marshalling, HotUpdate and Godot bindings. Completed 68 targeted maintenance issues, reducing duplicated rules without intentionally changing public behavior. ([transpiler stack](https://github.com/takuma-komatsu/dn2cpp/stack/1178), [runtime stack](https://github.com/takuma-komatsu/dn2cpp/stack/1232))
+- Updated third-party library versions in the compatibility gates, including gRPC, MagicOnion, MemoryPack, MessagePack, LuaCSharp, UniTask, ZLinq, GDTask and CAPCOM.REDox. These are verification dependencies, not additional libraries bundled with exported games. ([dn2cpp#1137](https://github.com/takuma-komatsu/dn2cpp/pull/1137))
+- Hardened release packaging and toolchain preflight, and pinned Android tools for nightly smoke tests. ([dn2cpp#1132](https://github.com/takuma-komatsu/dn2cpp/pull/1132), [#1133](https://github.com/takuma-komatsu/dn2cpp/pull/1133), [#1134](https://github.com/takuma-komatsu/dn2cpp/pull/1134))
 
 **HotUpdate:** Rebuild the base and bake patches with the same dn2cpp version.
 
-See the [full dn2cpp commit diff](https://github.com/takuma-komatsu/dn2cpp/compare/6d496ed1aa6ce8a9c45d1015542b2c974cd1ca2c...@@DOCS_REF@@).
+See the [full dn2cpp commit diff](https://github.com/takuma-komatsu/dn2cpp/compare/712ae100c4268e5e59018e0335863051ef36580f...@@DOCS_REF@@).
 
 ## ダウンロード
 
