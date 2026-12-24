@@ -3,6 +3,7 @@
 // isinst / castclass (incl. variance), box/unbox, and delegates.
 
 #include "dn2cpp_core.h"
+#include "dn2cpp_interface_index.h"
 #include <algorithm>
 #include <chrono>  // DateTime.Now/UtcNow wall clock
 #include <ctime>   // localtime_r for DateTime.Now local components
@@ -112,57 +113,21 @@ const Dn2CppInterfaceEntry* dn2cpp_array_nongeneric_interfaces(
     return g_array_nongeneric_itfs;
 }
 
-// The relation rows, indexed by type-info: open addressing over a power-of-two table kept
-// at most half full, so every probe chain ends at an empty slot. Built once by the init
-// prologue before any managed code runs and never written again, which keeps the isinst
-// pair cache's purity argument below intact. Before the install the index is null and
-// every lookup misses.
-static const Dn2CppRelationRows* const* g_relation_index = nullptr;
-static uint32_t g_relation_index_mask = 0;
-
-static inline uint32_t dn2cpp_relation_slot(const Dn2CppTypeInfo* type, uint32_t mask)
-{
-    uint64_t h = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(type)) * UINT64_C(0x9E3779B97F4A7C15);
-    return static_cast<uint32_t>(h >> 32) & mask;
-}
+// Relation-only rows participate in type tests and enumeration, never dispatch.
+static Dn2CppInterfaceIndex g_relation_index;
 
 void dn2cpp_set_relation_rows(const Dn2CppRelationRows* sets, int32_t count)
 {
-    if (count <= 0)
-        return;
-    uint32_t size = 2;
-    while (size < 2u * static_cast<uint32_t>(count))
-        size <<= 1;
-    // Immortal: the readers hold no lock and the table is never replaced.
-    auto** index = new const Dn2CppRelationRows*[size]();
-    uint32_t mask = size - 1;
-    for (int32_t k = 0; k < count; k++)
-    {
-        uint32_t i = dn2cpp_relation_slot(sets[k].type, mask);
-        for (; index[i] != nullptr; i = (i + 1) & mask)
-            if (index[i]->type == sets[k].type)
-                dn2cpp_fail("dn2cpp_set_relation_rows: two relation row sets for one type-info");
-        index[i] = &sets[k];
-    }
-    g_relation_index_mask = mask;
-    g_relation_index = index;
+    g_relation_index.install(sets, count, "dn2cpp_set_relation_rows: two relation row sets for one type-info");
 }
 
 const Dn2CppInterfaceEntry* dn2cpp_relation_interfaces(const Dn2CppTypeInfo* type, int32_t* count)
 {
-    if (g_relation_index != nullptr)
-        for (uint32_t i = dn2cpp_relation_slot(type, g_relation_index_mask);;
-             i = (i + 1) & g_relation_index_mask)
-        {
-            const Dn2CppRelationRows* r = g_relation_index[i];
-            if (r == nullptr)
-                break;
-            if (r->type == type)
-            {
-                *count = r->count;
-                return r->entries;
-            }
-        }
+    if (const auto* rows = g_relation_index.find(type))
+    {
+        *count = rows->count;
+        return rows->entries;
+    }
     *count = 0;
     return nullptr;
 }

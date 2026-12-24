@@ -1,6 +1,7 @@
 #include "dn2cpp_core.h"
 #include "dn2cpp_metadata_native.h"
 #include <iterator>
+#include <limits>
 
 const uint8_t dn2cpp_metadata_row_layout_v10 = 1;
 
@@ -162,6 +163,35 @@ constexpr Schema schemas[] = {
     { Dn2CppEnumMember_fields, sizeof(Dn2CppEnumMember_fields) / sizeof(Field), sizeof(Dn2CppEnumMember) },
     { Dn2CppEventInfo_fields, sizeof(Dn2CppEventInfo_fields) / sizeof(Field), sizeof(Dn2CppEventInfo) },
 };
+static_assert([] {
+    for (const auto& schema : schemas)
+        if (schema.count > std::numeric_limits<uint64_t>::digits)
+            return false;
+    return true;
+}(), "Packed metadata columns must fit the presence mask");
+
+// A special decoding rule needs exactly one signed column at the native offset.
+template<std::size_t N>
+constexpr std::size_t signed32_column(const Field (&fields)[N], std::size_t offset)
+{
+    std::size_t column = N;
+    for (std::size_t i = 0; i < N; i++)
+    {
+        if (fields[i].offset != offset)
+            continue;
+        if (column != N || fields[i].encoding != Encoding::Signed32)
+            return N;
+        column = i;
+    }
+    return column;
+}
+
+constexpr auto methodTokenColumn = signed32_column(Dn2CppMethodInfo_fields, offsetof(Dn2CppMethodInfo, metadataToken));
+constexpr auto methodAttrsColumn = signed32_column(Dn2CppMethodInfo_fields, offsetof(Dn2CppMethodInfo, attrs));
+constexpr auto fieldAttrsColumn = signed32_column(Dn2CppFieldInfo_fields, offsetof(Dn2CppFieldInfo, attrs));
+static_assert(methodTokenColumn < std::size(Dn2CppMethodInfo_fields));
+static_assert(methodAttrsColumn < std::size(Dn2CppMethodInfo_fields));
+static_assert(fieldAttrsColumn < std::size(Dn2CppFieldInfo_fields));
 
 // Relative records and native rows can cross subobject boundaries. Resolve
 // their addresses as checked integers rather than out-of-array pointer offsets.
@@ -374,7 +404,7 @@ void dn2cpp_metadata_decode(void* destination, Dn2CppMetadataKind kind, const vo
                     dn2cpp_throw_invalid_operation();
                 // MethodDef tokens are nonnegative. Static packed rows use the odd
                 // zigzag encodings at this field to index pointer-free shared data.
-                if (kind == Dn2CppMetadataKind::Method && i == 14 && (value & 1) != 0 && localBlock == nullptr)
+                if (kind == Dn2CppMetadataKind::Method && i == methodTokenColumn && (value & 1) != 0 && localBlock == nullptr)
                 {
                     if (text == nullptr || (value >> 1) >= text->methodShapeCount)
                         dn2cpp_throw_invalid_operation();
@@ -413,14 +443,14 @@ void dn2cpp_metadata_decode(void* destination, Dn2CppMetadataKind kind, const vo
             }
         }
     }
-    if (kind == Dn2CppMetadataKind::Field && (presence & (uint64_t(1) << 3)) == 0)
+    if (kind == Dn2CppMetadataKind::Field && (presence & (uint64_t(1) << fieldAttrsColumn)) == 0)
     {
         auto* field = static_cast<Dn2CppFieldInfo*>(destination);
         field->attrs = access_flags(field->ilAttrs)
             | ((field->ilAttrs & 0x20) != 0 ? DN2CPP_FLDA_INITONLY : 0)
             | ((field->ilAttrs & 0x40) != 0 ? DN2CPP_FLDA_LITERAL : 0);
     }
-    if (kind == Dn2CppMetadataKind::Method && (presence & (uint64_t(1) << 5)) == 0)
+    if (kind == Dn2CppMetadataKind::Method && (presence & (uint64_t(1) << methodAttrsColumn)) == 0)
     {
         auto* method = static_cast<Dn2CppMethodInfo*>(destination);
         method->attrs = access_flags(method->ilAttrs)
