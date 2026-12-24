@@ -112,7 +112,7 @@ def identity_check(cached):
 previous = identity_check(False)
 assert identity_check(True) == previous
 for path in (resource_overlay / "dn2cpp-identity-marker", cmake_copy / "declang_android_link.cmake",
-             overlay / "source.properties"):
+             cmake_copy / "declang_inputs.cmake", overlay / "source.properties"):
     with path.open("a") as stream:
         stream.write("\n# dn2cpp identity mutation\n")
     current = identity_check(False)

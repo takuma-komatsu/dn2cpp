@@ -1,22 +1,46 @@
+# The manifest already names the module. Only file names lose a lib prefix.
+function(_dn2cpp_pinvoke_module_key out_var name)
+    if(WIN32)
+        string(TOLOWER "${name}" name)
+    endif()
+    set(${out_var} "${name}" PARENT_SCOPE)
+endfunction()
+
+# DLL/import pairing strips only the final suffix. An embedded .so stays in the stem.
+function(_dn2cpp_windows_import_key out_var asset)
+    get_filename_component(_name "${asset}" NAME)
+    string(REGEX REPLACE "\\.([dD][lL][lL]|[lL][iI][bB])$" "" _name "${_name}")
+    string(REGEX REPLACE "^lib" "" _name "${_name}")
+    string(TOLOWER "${_name}" _key)
+    set(${out_var} "${_key}" PARENT_SCOPE)
+endfunction()
+
+function(_dn2cpp_native_link_key out_var basename)
+    string(REGEX REPLACE "\\.so(\\..*)?$" "" _name "${basename}")
+    string(REGEX REPLACE "\\.(dylib|bundle|[dD][lL][lL]|[lL][iI][bB]|a)$" "" _name "${_name}")
+    string(REGEX REPLACE "^lib" "" _name "${_name}")
+    _dn2cpp_pinvoke_module_key(_key "${_name}")
+    set(${out_var} "${_key}" PARENT_SCOPE)
+endfunction()
+
+function(_dn2cpp_macos_asset_keys out_package out_name asset)
+    string(REGEX REPLACE "[/\\\\]runtimes[/\\\\][^/\\\\]+[/\\\\]native[/\\\\].*$" "" _package "${asset}")
+    get_filename_component(_name "${asset}" NAME)
+    string(REGEX REPLACE "\\.(dylib|bundle|a)$" "" _name "${_name}")
+    string(REGEX REPLACE "^lib" "" _name "${_name}")
+    set(${out_package} "${_package}" PARENT_SCOPE)
+    set(${out_name} "${_name}" PARENT_SCOPE)
+endfunction()
+
 function(dn2cpp_prefer_macos_exact_native_assets out_var)
     set(_preferred "")
     foreach(_asset IN LISTS ARGN)
         set(_universal_shadowed FALSE)
         if(_asset MATCHES "[/\\\\]runtimes[/\\\\]osx-universal[/\\\\]native[/\\\\]")
-            string(REGEX REPLACE
-                "[/\\\\]runtimes[/\\\\][^/\\\\]+[/\\\\]native[/\\\\].*$" ""
-                _universal_package_dir "${_asset}")
-            get_filename_component(_universal_name "${_asset}" NAME)
-            string(REGEX REPLACE "\\.(dylib|bundle|a)$" "" _universal_name "${_universal_name}")
-            string(REGEX REPLACE "^lib" "" _universal_name "${_universal_name}")
+            _dn2cpp_macos_asset_keys(_universal_package_dir _universal_name "${_asset}")
             foreach(_exact_asset IN LISTS ARGN)
                 if(NOT _exact_asset MATCHES "[/\\\\]runtimes[/\\\\]osx-universal[/\\\\]native[/\\\\]")
-                    string(REGEX REPLACE
-                        "[/\\\\]runtimes[/\\\\][^/\\\\]+[/\\\\]native[/\\\\].*$" ""
-                        _exact_package_dir "${_exact_asset}")
-                    get_filename_component(_exact_name "${_exact_asset}" NAME)
-                    string(REGEX REPLACE "\\.(dylib|bundle|a)$" "" _exact_name "${_exact_name}")
-                    string(REGEX REPLACE "^lib" "" _exact_name "${_exact_name}")
+                    _dn2cpp_macos_asset_keys(_exact_package_dir _exact_name "${_exact_asset}")
                     if(_universal_package_dir STREQUAL _exact_package_dir
                             AND _universal_name STREQUAL _exact_name)
                         set(_universal_shadowed TRUE)
