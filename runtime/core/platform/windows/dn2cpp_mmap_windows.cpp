@@ -7,8 +7,7 @@
 // fd the cross-platform Dn2CppMappedFile carries) and sizes it via `_filelengthi64`/
 // `_chsize_s`; CreateViewAccessor maps a (allocation-granularity-aligned) range via
 // CreateFileMappingA + MapViewOfFile; Flush maps to FlushViewOfFile; Dispose maps to
-// UnmapViewOfFile / `_close`. The read/write element-copy helpers touch only the
-// mapped bytes (no OS call), so they are byte-identical to the POSIX file.
+// UnmapViewOfFile / `_close`.
 //
 // No extra handle registry is needed despite Dn2CppMappedFile/Dn2CppMappedView
 // having no spare field for the CreateFileMappingA HANDLE: per Win32 docs, once
@@ -30,7 +29,6 @@
 #include <windows.h>
 
 #include <string>   // managed path strings as NUL-terminated UTF-8 std::string
-#include <cstring>  // std::memcpy
 #include <cerrno>   // EACCES from _sopen_s
 #include <fcntl.h>  // _O_RDONLY / _O_RDWR / _O_CREAT / _O_BINARY
 #include <io.h>     // _sopen_s / _close / _chsize_s / _filelengthi64 / _get_osfhandle
@@ -294,30 +292,4 @@ void dn2cpp_mmap_view_dispose(Dn2CppMappedView v)
 {
     if (v.mapBase != nullptr && v.mapLen > 0)
         ::UnmapViewOfFile(v.mapBase);
-}
-
-int32_t dn2cpp_mmap_read_into(Dn2CppMappedView v, int64_t pos, void* dst, int32_t count, int32_t elemSize)
-{
-    if (pos < 0)
-        dn2cpp_throw_argument_out_of_range_bound(DN2CPP_SR_MUST_BE_NON_NEGATIVE, "position", pos, 0, 8);
-    int64_t avail = v.capacity - pos;
-    if (avail < 0) avail = 0;
-    int64_t maxElems = avail / elemSize;
-    int32_t n = (static_cast<int64_t>(count) <= maxElems) ? count : static_cast<int32_t>(maxElems);
-    if (n > 0) std::memcpy(dst, v.addr + pos, static_cast<size_t>(n) * static_cast<size_t>(elemSize));
-    return n;
-}
-
-void dn2cpp_mmap_write_from(Dn2CppMappedView v, int64_t pos, const void* src, int32_t count, int32_t elemSize)
-{
-    if (pos < 0)
-        dn2cpp_throw_argument_out_of_range_bound(DN2CPP_SR_MUST_BE_NON_NEGATIVE, "position", pos, 0, 8);
-    if ((pos + static_cast<int64_t>(count) * elemSize) > v.capacity)
-    {
-        if (pos >= v.capacity)
-            dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_POSITION_LESS_THAN_CAPACITY_REQUIRED,
-                "position");
-        dn2cpp_throw_sr0(&dn2cpp_argument_exception_type, DN2CPP_SR_BUFFER_TOO_SMALL);
-    }
-    if (count > 0) std::memcpy(v.addr + pos, src, static_cast<size_t>(count) * static_cast<size_t>(elemSize));
 }

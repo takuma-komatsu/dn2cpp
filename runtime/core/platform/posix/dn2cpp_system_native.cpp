@@ -38,6 +38,8 @@
 // platform/wasm/dn2cpp_system_native_wasm.cpp — adding one here adds it nowhere else.
 
 #include "dn2cpp_core.h" // dn2cpp_gc_kernel_write_unsafe (the incremental-GC bounce)
+#include "platform/dn2cpp_unix_abi.h"
+#include "platform/dn2cpp_unix_errno.h"
 
 #include <cerrno>
 #include <climits> // IOV_MAX, INT_MAX
@@ -53,7 +55,6 @@
 #include <net/if.h>
 #include <poll.h>
 #include <pthread.h> // the LowLevelMonitor section (CoreLib's own mutex+condvar)
-#include <pwd.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -163,197 +164,15 @@ ssize_t bounced_read(void* buffer, size_t count, Io io)
 extern "C" {
 
 // ============================ PAL error codes ==============================
-// Interop.Error (managed) values: 0x1XXXX per errno, ENONSTANDARD for an errno
-// with no PAL equivalent (the managed ErrorInfo keeps the raw errno alongside,
-// so StrError / round-trips still work).
-
-#define DN2CPP_PAL_ENONSTANDARD 0x1FFFF
 
 int32_t SystemNative_ConvertErrorPlatformToPal(int32_t platformErrno)
 {
-    switch (platformErrno)
-    {
-        case 0: return 0x0;
-        case E2BIG: return 0x10001;
-        case EACCES: return 0x10002;
-        case EADDRINUSE: return 0x10003;
-        case EADDRNOTAVAIL: return 0x10004;
-        case EAFNOSUPPORT: return 0x10005;
-        case EWOULDBLOCK: return 0x10006; // == EAGAIN
-        case EALREADY: return 0x10007;
-        case EBADF: return 0x10008;
-        case EBADMSG: return 0x10009;
-        case EBUSY: return 0x1000A;
-        case ECANCELED: return 0x1000B;
-        case ECHILD: return 0x1000C;
-        case ECONNABORTED: return 0x1000D;
-        case ECONNREFUSED: return 0x1000E;
-        case ECONNRESET: return 0x1000F;
-        case EDEADLK: return 0x10010;
-        case EDESTADDRREQ: return 0x10011;
-        case EDOM: return 0x10012;
-        case EDQUOT: return 0x10013;
-        case EEXIST: return 0x10014;
-        case EFAULT: return 0x10015;
-        case EFBIG: return 0x10016;
-        case EHOSTUNREACH: return 0x10017;
-        case EIDRM: return 0x10018;
-        case EILSEQ: return 0x10019;
-        case EINPROGRESS: return 0x1001A;
-        case EINTR: return 0x1001B;
-        case EINVAL: return 0x1001C;
-        case EIO: return 0x1001D;
-        case EISCONN: return 0x1001E;
-        case EISDIR: return 0x1001F;
-        case ELOOP: return 0x10020;
-        case EMFILE: return 0x10021;
-        case EMLINK: return 0x10022;
-        case EMSGSIZE: return 0x10023;
-        case EMULTIHOP: return 0x10024;
-        case ENAMETOOLONG: return 0x10025;
-        case ENETDOWN: return 0x10026;
-        case ENETRESET: return 0x10027;
-        case ENETUNREACH: return 0x10028;
-        case ENFILE: return 0x10029;
-        case ENOBUFS: return 0x1002A;
-        case ENODEV: return 0x1002C;
-        case ENOENT: return 0x1002D;
-        case ENOEXEC: return 0x1002E;
-        case ENOLCK: return 0x1002F;
-        case ENOLINK: return 0x10030;
-        case ENOMEM: return 0x10031;
-        case ENOMSG: return 0x10032;
-        case ENOPROTOOPT: return 0x10033;
-        case ENOSPC: return 0x10034;
-        case ENOSYS: return 0x10037;
-        case ENOTCONN: return 0x10038;
-        case ENOTDIR: return 0x10039;
-#if ENOTEMPTY != EEXIST // identical on some SysV-descended platforms
-        case ENOTEMPTY: return 0x1003A;
-#endif
-#ifdef ENOTRECOVERABLE
-        case ENOTRECOVERABLE: return 0x1003B;
-#endif
-        case ENOTSOCK: return 0x1003C;
-        case ENOTSUP: return 0x1003D; // == EOPNOTSUPP
-        case ENOTTY: return 0x1003E;
-        case ENXIO: return 0x1003F;
-        case EOVERFLOW: return 0x10040;
-#ifdef EOWNERDEAD
-        case EOWNERDEAD: return 0x10041;
-#endif
-        case EPERM: return 0x10042;
-        case EPIPE: return 0x10043;
-        case EPROTO: return 0x10044;
-        case EPROTONOSUPPORT: return 0x10045;
-        case EPROTOTYPE: return 0x10046;
-        case ERANGE: return 0x10047;
-        case EROFS: return 0x10048;
-        case ESPIPE: return 0x10049;
-        case ESRCH: return 0x1004A;
-        case ESTALE: return 0x1004B;
-        case ETIMEDOUT: return 0x1004D;
-        case ETXTBSY: return 0x1004E;
-        case EXDEV: return 0x1004F;
-#ifdef ESOCKTNOSUPPORT
-        case ESOCKTNOSUPPORT: return 0x1005E;
-#endif
-        case EPFNOSUPPORT: return 0x10060;
-        case ESHUTDOWN: return 0x1006C;
-        case EHOSTDOWN: return 0x10070;
-#ifdef ENODATA
-        case ENODATA: return 0x10071;
-#endif
-        default: return DN2CPP_PAL_ENONSTANDARD;
-    }
+    return dn2cpp_pal_error_from_platform(platformErrno);
 }
 
 int32_t SystemNative_ConvertErrorPalToPlatform(int32_t palError)
 {
-    switch (palError)
-    {
-        case 0x0: return 0;
-        case 0x10001: return E2BIG;
-        case 0x10002: return EACCES;
-        case 0x10003: return EADDRINUSE;
-        case 0x10004: return EADDRNOTAVAIL;
-        case 0x10005: return EAFNOSUPPORT;
-        case 0x10006: return EWOULDBLOCK;
-        case 0x10007: return EALREADY;
-        case 0x10008: return EBADF;
-        case 0x10009: return EBADMSG;
-        case 0x1000A: return EBUSY;
-        case 0x1000B: return ECANCELED;
-        case 0x1000C: return ECHILD;
-        case 0x1000D: return ECONNABORTED;
-        case 0x1000E: return ECONNREFUSED;
-        case 0x1000F: return ECONNRESET;
-        case 0x10010: return EDEADLK;
-        case 0x10011: return EDESTADDRREQ;
-        case 0x10012: return EDOM;
-        case 0x10013: return EDQUOT;
-        case 0x10014: return EEXIST;
-        case 0x10015: return EFAULT;
-        case 0x10016: return EFBIG;
-        case 0x10017: return EHOSTUNREACH;
-        case 0x10018: return EIDRM;
-        case 0x10019: return EILSEQ;
-        case 0x1001A: return EINPROGRESS;
-        case 0x1001B: return EINTR;
-        case 0x1001C: return EINVAL;
-        case 0x1001D: return EIO;
-        case 0x1001E: return EISCONN;
-        case 0x1001F: return EISDIR;
-        case 0x10020: return ELOOP;
-        case 0x10021: return EMFILE;
-        case 0x10022: return EMLINK;
-        case 0x10023: return EMSGSIZE;
-        case 0x10024: return EMULTIHOP;
-        case 0x10025: return ENAMETOOLONG;
-        case 0x10026: return ENETDOWN;
-        case 0x10027: return ENETRESET;
-        case 0x10028: return ENETUNREACH;
-        case 0x10029: return ENFILE;
-        case 0x1002A: return ENOBUFS;
-        case 0x1002C: return ENODEV;
-        case 0x1002D: return ENOENT;
-        case 0x1002E: return ENOEXEC;
-        case 0x1002F: return ENOLCK;
-        case 0x10030: return ENOLINK;
-        case 0x10031: return ENOMEM;
-        case 0x10032: return ENOMSG;
-        case 0x10033: return ENOPROTOOPT;
-        case 0x10034: return ENOSPC;
-        case 0x10037: return ENOSYS;
-        case 0x10038: return ENOTCONN;
-        case 0x10039: return ENOTDIR;
-        case 0x1003A: return ENOTEMPTY;
-#ifdef ENOTRECOVERABLE
-        case 0x1003B: return ENOTRECOVERABLE;
-#endif
-        case 0x1003C: return ENOTSOCK;
-        case 0x1003D: return ENOTSUP;
-        case 0x1003E: return ENOTTY;
-        case 0x1003F: return ENXIO;
-        case 0x10040: return EOVERFLOW;
-#ifdef EOWNERDEAD
-        case 0x10041: return EOWNERDEAD;
-#endif
-        case 0x10042: return EPERM;
-        case 0x10043: return EPIPE;
-        case 0x10044: return EPROTO;
-        case 0x10045: return EPROTONOSUPPORT;
-        case 0x10046: return EPROTOTYPE;
-        case 0x10047: return ERANGE;
-        case 0x10048: return EROFS;
-        case 0x10049: return ESPIPE;
-        case 0x1004A: return ESRCH;
-        case 0x1004B: return ESTALE;
-        case 0x1004D: return ETIMEDOUT;
-        case 0x1004E: return ETXTBSY;
-        case 0x1004F: return EXDEV;
-        default: return -1; // ENONSTANDARD / unknown: no platform equivalent
-    }
+    return dn2cpp_pal_error_to_platform(palError);
 }
 
 int32_t SystemNative_GetErrNo(void)
@@ -616,19 +435,8 @@ int32_t SystemNative_PWrite(intptr_t fd, const void* buffer, int32_t bufferSize,
     return (int32_t)n;
 }
 
-// One scatter/gather segment — layout-compatible with the managed
-// Interop.Sys.IOVector { Base, Count } (which itself mirrors struct iovec).
-// Reached from RandomAccess.ReadScatterAtOffset / WriteGatherAtOffset on the
-// file-backed async Stream path (ThreadPoolValueTaskSource.Execute). Mirrors
-// pal_io.c's no-preadv/pwritev emulation arm (a
-// per-segment pread/pwrite loop, stopping at the first short transfer) —
-// portable to every POSIX host regardless of preadv availability.
-struct Dn2CppIOVector
-{
-    uint8_t* base;
-    uintptr_t count;
-};
-
+// Emulate preadv/pwritev with one transfer per segment. RandomAccess expects
+// the loop to stop on the first short read or write.
 int64_t SystemNative_PReadV(intptr_t fd, void* vectors, int32_t vectorCount, int64_t fileOffset)
 {
     auto* vs = static_cast<Dn2CppIOVector*>(vectors);
@@ -674,11 +482,6 @@ int64_t SystemNative_PWriteV(intptr_t fd, void* vectors, int32_t vectorCount, in
     }
     return total;
 }
-
-static_assert(sizeof(Dn2CppIOVector) == sizeof(struct iovec)
-                  && offsetof(Dn2CppIOVector, base) == offsetof(struct iovec, iov_base)
-                  && offsetof(Dn2CppIOVector, count) == offsetof(struct iovec, iov_len),
-              "Interop.Sys.IOVector is passed to readv/writev as struct iovec");
 
 // readv/writev take at most IOV_MAX segments, and Darwin rejects a combined length
 // above INT_MAX. Transferring only the leading segments is a short transfer, which
@@ -1099,28 +902,8 @@ int32_t SystemNative_Access(const char* path, int32_t mode)
 // Function-for-function reproduction of pal_io.c / pal_time.c — the same
 // style as dn2cpp_zlib_native.cpp reproducing pal_zlib.c.
 
-// Managed Interop.Sys.DirectoryEntry (pal_io.h `DirectoryEntry`), as the
-// shipped .NET 11.0.0 System.Private.CoreLib declares it: LayoutKind.Sequential,
-// Marshal.SizeOf = 16 —
-//   Byte*    Name       @ offset 0   (pointer into the DIR stream's dirent)
-//   Int32    NameLength @ offset 8   (-1 = managed side walks to the NUL)
-//   NodeType InodeType  @ offset 12  (Int32 enum)
-// The managed NodeType values (DT_UNKNOWN=0, DT_FIFO=1, DT_CHR=2, DT_DIR=4,
-// DT_BLK=6, DT_REG=8, DT_LNK=10, DT_SOCK=12, DT_WHT=14) equal the BSD/Linux
-// dirent d_type constants, so d_type passes through unconverted (pal_io.c
-// does the same direct cast).
-struct Dn2CppPalDirectoryEntry
-{
-    const char* Name;
-    int32_t NameLength;
-    int32_t InodeType;
-};
-static_assert(sizeof(Dn2CppPalDirectoryEntry) == 16, "managed DirectoryEntry is 16 bytes");
-static_assert(offsetof(Dn2CppPalDirectoryEntry, NameLength) == 8, "NameLength at 8");
-static_assert(offsetof(Dn2CppPalDirectoryEntry, InodeType) == 12, "InodeType at 12");
-
-// pal_io.c ConvertDirent: hand back a pointer into the caller's dirent (the
-// managed enumerator copies the name out before the next ReadDir).
+// Managed NodeType values match BSD/Linux d_type. The managed enumerator
+// copies the name out of the dirent before the next ReadDir.
 static void dn2cpp_pal_convert_dirent(const struct dirent* entry, Dn2CppPalDirectoryEntry* outputEntry)
 {
     outputEntry->Name = entry->d_name;
@@ -1208,19 +991,6 @@ int32_t SystemNative_FChMod(intptr_t fd, int32_t mode)
     }
     return result;
 }
-
-// Managed Interop.Sys.TimeSpec (pal_time.h `TimeSpec`), as the shipped .NET
-// 11.0.0 System.Private.CoreLib declares it: LayoutKind.Sequential, 16 bytes —
-//   Int64 TvSec  @ offset 0
-//   Int64 TvNsec @ offset 8
-// The UTimensat/FUTimens callers pass `TimeSpec[2]` = { atime, mtime }.
-struct Dn2CppPalTimeSpec
-{
-    int64_t tv_sec;
-    int64_t tv_nsec;
-};
-static_assert(sizeof(Dn2CppPalTimeSpec) == 16, "managed TimeSpec is 16 bytes");
-static_assert(offsetof(Dn2CppPalTimeSpec, tv_nsec) == 8, "TvNsec at 8");
 
 // pal_time.c SystemNative_UTimensat (HAVE_UTIMENSAT arm — macOS >= 10.13 and
 // Linux both have utimensat; the lutimes/utimes fallback is not needed here).
@@ -1355,25 +1125,8 @@ int32_t SystemNative_FUTimens(intptr_t fd, Dn2CppPalTimeSpec* times)
 
 // ======================= Darwin setattrlist bridge =========================
 
-// Managed Interop.libc.AttrList as the transpiler emits it: sub-int32 struct
-// fields are emitted at int32 width, so the u_short bitmapCount/reserved pair
-// widens to two int32s (28 bytes total, attribute groups from offset 8). The
-// real Darwin `struct attrlist` packs the pair into 4 bytes — a direct libc
-// bind would hand the kernel a misaligned bitmap (EINVAL), so the transpiler
-// reroutes the libc [f]setattrlist imports here (Compilation.ReadPInvoke) and
-// this bridge re-packs per call. FileStatus's macOS creation-time restore
-// (SetCreationTimeCore) is the only CoreLib caller.
-struct Dn2CppLibcAttrList
-{
-    int32_t bitmapCount;
-    int32_t reserved;
-    uint32_t commonAttr;
-    uint32_t volAttr;
-    uint32_t dirAttr;
-    uint32_t fileAttr;
-    uint32_t forkAttr;
-};
-
+// Direct libc binding would misalign the attribute bitmap. Repack the
+// managed fields for FileStatus.SetCreationTimeCore on Darwin.
 extern "C" int32_t dn2cpp_setattrlist(
     const char* path, Dn2CppLibcAttrList* attrList, void* attrBuf,
     intptr_t attrBufSize, unsigned long options)
@@ -1707,107 +1460,9 @@ int32_t SystemNative_GetPlatformSIGSTOP(void)
     return SIGSTOP;
 }
 
-// Managed Interop.Sys.Passwd (Interop.GetPwUid.cs), as the shipped .NET
-// 11.0.0 System.Private.CoreLib declares it: LayoutKind.Sequential, no ClassLayout
-// row at all (no explicit Pack, no explicit Size), Marshal.SizeOf = 48 on LP64 —
-//   byte*  Name          @ 0
-//   byte*  Password      @ 8
-//   uint   UserId        @ 16
-//   uint   GroupId       @ 20
-//   byte*  UserInfo      @ 24
-//   byte*  HomeDirectory @ 32
-//   byte*  Shell         @ 40
-// The two uints fill one pointer-sized slot exactly, so the struct carries no
-// internal padding and the layout is Pack-independent — there is structurally no
-// room for the packing mistake that makes this class of bug silent. The asserts
-// are written against sizeof(void*) so they hold on an ILP32 target too
-// (0/4/8/12/16/20/24, 28 bytes), which is not measured, only derived.
-struct Dn2CppPalPasswd
-{
-    const char* Name;
-    const char* Password;
-    uint32_t UserId;
-    uint32_t GroupId;
-    const char* UserInfo;
-    const char* HomeDirectory;
-    const char* Shell;
-};
-static_assert(offsetof(Dn2CppPalPasswd, Name) == 0, "Name first");
-static_assert(offsetof(Dn2CppPalPasswd, Password) == sizeof(void*), "Password after Name");
-static_assert(offsetof(Dn2CppPalPasswd, UserId) == 2 * sizeof(void*), "UserId after Password");
-static_assert(offsetof(Dn2CppPalPasswd, GroupId) == 2 * sizeof(void*) + 4, "GroupId packs beside UserId");
-static_assert(offsetof(Dn2CppPalPasswd, UserInfo) == 2 * sizeof(void*) + 8, "UserInfo after the two uints");
-static_assert(offsetof(Dn2CppPalPasswd, HomeDirectory) == 3 * sizeof(void*) + 8, "HomeDirectory after UserInfo");
-static_assert(offsetof(Dn2CppPalPasswd, Shell) == 4 * sizeof(void*) + 8, "Shell last");
-static_assert(sizeof(Dn2CppPalPasswd) == 5 * sizeof(void*) + 8, "no tail padding");
-
-// pal_uid.c ConvertNativePasswdToPalPasswd: hand back pointers INTO the caller's
-// `buf`, which is why the buffer is a parameter at all.
-static int32_t dn2cpp_pal_convert_passwd(
-    int error, const struct passwd* nativePwd, const struct passwd* result, Dn2CppPalPasswd* pwd)
-{
-    // A positive return is an errno — a failure other than entry-not-found. The
-    // managed out param must be initialized on every path (Interop.GetPwUid.cs
-    // reads pwd.Name only after error == 0, but the PAL zeroes it regardless and
-    // a transpiled `out` local is not zero-initialized for free).
-    if (error != 0)
-    {
-        std::memset(pwd, 0, sizeof(*pwd));
-        return error;
-    }
-    if (result == nullptr)
-    {
-        std::memset(pwd, 0, sizeof(*pwd));
-        return -1; // shim convention for entry-not-found
-    }
-    pwd->Name = nativePwd->pw_name;
-    pwd->Password = nativePwd->pw_passwd;
-    pwd->UserId = (uint32_t)nativePwd->pw_uid;
-    pwd->GroupId = (uint32_t)nativePwd->pw_gid;
-    pwd->UserInfo = nativePwd->pw_gecos;
-    pwd->HomeDirectory = nativePwd->pw_dir;
-    pwd->Shell = nativePwd->pw_shell;
-    return 0;
-}
-
-// pal_uid.h SystemNative_GetPwUidR: "Returns 0 for success, -1 if no entry
-// found, positive error number for any other failure." That is NOT this file's
-// usual errno convention: the declaration is SetLastError=false, so the managed
-// side reads the RETURN value and wraps a positive one in Interop.ErrorInfo.
-// ERANGE specifically means "buffer too small" and drives the growth loop in
-// Interop.Sys.GetUserNameFromPasswd (256-byte stackalloc, then a pinned byte[]
-// doubling until it fits) — answering anything else for a short buffer turns a
-// retry into a thrown IOException.
-//
-// `buf` is handed to getpwuid_r UNBOUNCED, and that is a decision, not an
-// oversight. Two reasons, both needed:
-//   - The bounce above exists for syscalls the KERNEL writes through. getpwuid_r
-//     is libc, and its fill is a user-space copy out of the name-service
-//     backend's own buffer — a store that faults into Boehm's handler, is
-//     unprotected, and retries. That is the designed path, not the broken one.
-//   - Bouncing would be WRONG here without also rebasing every returned pointer,
-//     because the Passwd fields point into whatever buffer was filled. A bounce
-//     that copied scratch→buf and left pwd->Name aimed at the thread-local
-//     scratch would read correctly today and corrupt on the next bounced call.
-// Reach path: Environment.UserName and Environment.GetFolderPath /
-// SystemDirectory (via System.IO.PersistedFiles.TryGetHomeDirectoryFromPasswd).
 int32_t SystemNative_GetPwUidR(uint32_t uid, Dn2CppPalPasswd* pwd, char* buf, int32_t buflen)
 {
-    // The real PAL asserts pwd/buf non-null (compiled away in release) and
-    // returns EINVAL for a negative length. Keep the length check verbatim and
-    // make the pointer checks real: a null deref inside a shipped game's
-    // username lookup is a worse trade than a divergence no correct caller can
-    // reach, since the managed side always passes a live local and a live buffer.
-    if (pwd == nullptr || buf == nullptr || buflen < 0)
-        return EINVAL;
-
-    struct passwd nativePwd;
-    struct passwd* result = nullptr;
-    int error;
-    while ((error = ::getpwuid_r((uid_t)uid, &nativePwd, buf, (size_t)buflen, &result)) == EINTR)
-    {
-    }
-    return dn2cpp_pal_convert_passwd(error, &nativePwd, result, pwd);
+    return dn2cpp_pal_getpwuid_r(uid, pwd, buf, buflen);
 }
 
 // ================ sysconf / boot time / OS release =========================
