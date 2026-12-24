@@ -2249,16 +2249,36 @@ static bool dn2cpp_rwlock_read_precheck(Dn2CppRwLock* r, std::thread::id self)
     return false;
 }
 
-void dn2cpp_rwlock_enter_read(Dn2CppObject* o)
+// Only indefinite waits park the entry thread. Inline through the mode helpers
+// so Enter can discard the timed path entirely.
+template<class Predicate>
+static DN2CPP_FORCE_INLINE bool dn2cpp_rwlock_wait(Dn2CppWaitCondition& cv,
+    std::unique_lock<std::mutex>& lk, int32_t ms, Predicate ready)
+{
+    if (ms < 0)
+    {
+        cv.wait(lk, ready);
+        return true;
+    }
+    return cv.wait_for(lk, std::chrono::milliseconds(ms), ready);
+}
+
+static DN2CPP_FORCE_INLINE int32_t dn2cpp_rwlock_acquire_read(Dn2CppObject* o, int32_t ms)
 {
     auto* r = static_cast<Dn2CppRwLock*>(o);
     std::unique_lock<std::mutex> lk(r->m);
     std::thread::id self = std::this_thread::get_id();
     if (dn2cpp_rwlock_read_precheck(r, self))
-        return;
-    // writer preference: yield to an active or waiting writer
-    r->readersCv.wait(lk, [r] { return !r->writer && r->waitingWriters == 0; });
+        return 1;
+    if (!dn2cpp_rwlock_wait(r->readersCv, lk, ms, [r] { return !r->writer && r->waitingWriters == 0; }))
+        return 0;
     r->readHolds.push_back({ self, 1 });
+    return 1;
+}
+
+void dn2cpp_rwlock_enter_read(Dn2CppObject* o)
+{
+    dn2cpp_rwlock_acquire_read(o, -1);
 }
 
 void dn2cpp_rwlock_exit_read(Dn2CppObject* o)
@@ -2301,24 +2321,37 @@ static bool dn2cpp_rwlock_write_precheck(Dn2CppRwLock* r, std::thread::id self)
     return false;
 }
 
-void dn2cpp_rwlock_enter_write(Dn2CppObject* o)
+static DN2CPP_FORCE_INLINE int32_t dn2cpp_rwlock_acquire_write(Dn2CppObject* o, int32_t ms)
 {
     auto* r = static_cast<Dn2CppRwLock*>(o);
     std::unique_lock<std::mutex> lk(r->m);
     std::thread::id self = std::this_thread::get_id();
     if (dn2cpp_rwlock_write_precheck(r, self))
-        return;
+        return 1;
     // The upgradeable holder upgrading to write: its own upgradeable hold must
     // not block it — it only waits for the plain readers to drain.
     bool upgrading = r->upgradeable && r->upgradeableOwner == self;
     r->waitingWriters++;
-    r->writersCv.wait(lk, [r, upgrading] {
+    bool acquired = dn2cpp_rwlock_wait(r->writersCv, lk, ms, [r, upgrading] {
         return !r->writer && r->readHolds.empty() && (upgrading || !r->upgradeable);
     });
     r->waitingWriters--;
+    if (!acquired)
+    {
+        // A timed-out writer may have been the last thing blocking readers.
+        lk.unlock();
+        r->readersCv.notify_all();
+        return 0;
+    }
     r->writer = true;
     r->writeCount = 1;
     r->writeOwner = self;
+    return 1;
+}
+
+void dn2cpp_rwlock_enter_write(Dn2CppObject* o)
+{
+    dn2cpp_rwlock_acquire_write(o, -1);
 }
 
 void dn2cpp_rwlock_exit_write(Dn2CppObject* o)
@@ -2363,18 +2396,24 @@ static bool dn2cpp_rwlock_upgradeable_precheck(Dn2CppRwLock* r, std::thread::id 
     return false;
 }
 
-void dn2cpp_rwlock_enter_upgradeable(Dn2CppObject* o)
+static DN2CPP_FORCE_INLINE int32_t dn2cpp_rwlock_acquire_upgradeable(Dn2CppObject* o, int32_t ms)
 {
     auto* r = static_cast<Dn2CppRwLock*>(o);
     std::unique_lock<std::mutex> lk(r->m);
     std::thread::id self = std::this_thread::get_id();
     if (dn2cpp_rwlock_upgradeable_precheck(r, self))
-        return;
-    // at most one upgradeable holder; it coexists with plain readers but excludes writers
-    r->readersCv.wait(lk, [r] { return !r->writer && !r->upgradeable; });
+        return 1;
+    if (!dn2cpp_rwlock_wait(r->readersCv, lk, ms, [r] { return !r->writer && !r->upgradeable; }))
+        return 0;
     r->upgradeable = true;
     r->upgradeCount = 1;
     r->upgradeableOwner = self;
+    return 1;
+}
+
+void dn2cpp_rwlock_enter_upgradeable(Dn2CppObject* o)
+{
+    dn2cpp_rwlock_acquire_upgradeable(o, -1);
 }
 
 void dn2cpp_rwlock_exit_upgradeable(Dn2CppObject* o)
@@ -2402,76 +2441,21 @@ int32_t dn2cpp_rwlock_try_enter_read(Dn2CppObject* o, int32_t ms)
 {
     dn2cpp_timeout_require_ms(ms);
     dn2cpp_null_check(o);
-    auto* r = static_cast<Dn2CppRwLock*>(o);
-    std::unique_lock<std::mutex> lk(r->m);
-    std::thread::id self = std::this_thread::get_id();
-    if (dn2cpp_rwlock_read_precheck(r, self))
-        return 1;
-    auto pred = [r] { return !r->writer && r->waitingWriters == 0; };
-    if (ms < 0)
-        r->readersCv.wait(lk, pred);
-    else if (!r->readersCv.wait_for(lk, std::chrono::milliseconds(ms), pred))
-        return 0;
-    r->readHolds.push_back({ self, 1 });
-    return 1;
+    return dn2cpp_rwlock_acquire_read(o, ms);
 }
 
 int32_t dn2cpp_rwlock_try_enter_write(Dn2CppObject* o, int32_t ms)
 {
     dn2cpp_timeout_require_ms(ms);
     dn2cpp_null_check(o);
-    auto* r = static_cast<Dn2CppRwLock*>(o);
-    std::unique_lock<std::mutex> lk(r->m);
-    std::thread::id self = std::this_thread::get_id();
-    if (dn2cpp_rwlock_write_precheck(r, self))
-        return 1;
-    bool upgrading = r->upgradeable && r->upgradeableOwner == self;
-    auto pred = [r, upgrading] {
-        return !r->writer && r->readHolds.empty() && (upgrading || !r->upgradeable);
-    };
-    r->waitingWriters++;
-    bool ok;
-    if (ms < 0)
-    {
-        r->writersCv.wait(lk, pred);
-        ok = true;
-    }
-    else
-    {
-        ok = r->writersCv.wait_for(lk, std::chrono::milliseconds(ms), pred);
-    }
-    r->waitingWriters--;
-    if (!ok)
-    {
-        // a timed-out writer no longer blocks readers; release any held off by it
-        lk.unlock();
-        r->readersCv.notify_all();
-        return 0;
-    }
-    r->writer = true;
-    r->writeCount = 1;
-    r->writeOwner = self;
-    return 1;
+    return dn2cpp_rwlock_acquire_write(o, ms);
 }
 
 int32_t dn2cpp_rwlock_try_enter_upgradeable(Dn2CppObject* o, int32_t ms)
 {
     dn2cpp_timeout_require_ms(ms);
     dn2cpp_null_check(o);
-    auto* r = static_cast<Dn2CppRwLock*>(o);
-    std::unique_lock<std::mutex> lk(r->m);
-    std::thread::id self = std::this_thread::get_id();
-    if (dn2cpp_rwlock_upgradeable_precheck(r, self))
-        return 1;
-    auto pred = [r] { return !r->writer && !r->upgradeable; };
-    if (ms < 0)
-        r->readersCv.wait(lk, pred);
-    else if (!r->readersCv.wait_for(lk, std::chrono::milliseconds(ms), pred))
-        return 0;
-    r->upgradeable = true;
-    r->upgradeCount = 1;
-    r->upgradeableOwner = self;
-    return 1;
+    return dn2cpp_rwlock_acquire_upgradeable(o, ms);
 }
 
 int32_t dn2cpp_rwlock_current_read_count(Dn2CppObject* o)
