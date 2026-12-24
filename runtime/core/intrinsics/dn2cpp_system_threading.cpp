@@ -656,63 +656,46 @@ int32_t dn2cpp_lock_try_enter_timeout(Dn2CppObject* lock, int32_t ms)
     return dn2cpp_monitor_acquire_timeout(lock, ms, g_lock_table);
 }
 
-// Monitor.Wait: the caller must own the monitor. Fully release the lock (saving the
-// recursion depth), enqueue this waiter's identity for Pulse/PulseAll, then
-// re-acquire the lock to the saved depth. The no-timeout form always wakes on a
-// notification, so it reacquires and returns 1 (true).
-int32_t dn2cpp_monitor_wait(Dn2CppObject* o)
+static DN2CPP_FORCE_INLINE int32_t dn2cpp_monitor_wait_core(Dn2CppObject* o, int32_t ms)
 {
-    dn2cpp_monitor_require_obj(o);
     std::unique_lock<std::mutex> lk;
     Dn2CppMonitor* mon = dn2cpp_monitor_owned_or_throw(o, lk, DN2CPP_SR_SYNCHRONIZATION_LOCK);
     std::thread::id self = std::this_thread::get_id();
     uint32_t saved = mon->count;
     Dn2CppMonitorWaiter waiter;
-    // Fully release the lock — including the whole recursion depth — and let an
-    // enter-waiter in.
+
+    // Publish the waiter under the same mutex that releases ownership, even for Wait(0).
     mon->count = 0;
     mon->has_owner = false;
     dn2cpp_monitor_enqueue_waiter(mon, &waiter);
     mon->lock_cv.notify_one();
-    waiter.cv.wait(lk, [&] { return waiter.released; });
-    // Re-acquire the lock (re-block if the pulser still holds it), restoring depth.
+
+    // Pulse and PulseAll unlink before signaling. Only a timeout leaves us linked.
+    auto released = [&waiter] { return waiter.released; };
+    if (ms < 0)
+        waiter.cv.wait(lk, released);
+    else if (!waiter.cv.wait_for(lk, std::chrono::milliseconds(ms), released))
+        dn2cpp_monitor_unlink_waiter(mon, &waiter);
+
+    // The timeout limits the wait for a pulse, never the return to the saved depth.
     mon->lock_cv.wait(lk, [&] { return !mon->has_owner; });
     mon->has_owner = true;
     mon->owner = self;
     mon->count = saved;
-    return 1;
+    return waiter.released ? 1 : 0;
 }
 
-// Monitor.Wait(obj, int)/(obj, TimeSpan): as above, but park for at most ms. Returns 1 if
-// woken by Pulse/PulseAll, 0 on timeout. Either way the waiter
-// re-acquires the monitor to its saved recursion depth before returning (the .NET
-// contract — a timed-out waiter still owns the lock on return). A negative ms is an
-// infinite wait.
+int32_t dn2cpp_monitor_wait(Dn2CppObject* o)
+{
+    dn2cpp_monitor_require_obj(o);
+    return dn2cpp_monitor_wait_core(o, -1);
+}
+
 int32_t dn2cpp_monitor_wait_timeout(Dn2CppObject* o, int32_t ms)
 {
     dn2cpp_monitor_require_obj(o);
     dn2cpp_monitor_require_timeout(ms, "millisecondsTimeout");
-    if (ms < 0)
-        return dn2cpp_monitor_wait(o);
-    std::unique_lock<std::mutex> lk;
-    Dn2CppMonitor* mon = dn2cpp_monitor_owned_or_throw(o, lk, DN2CPP_SR_SYNCHRONIZATION_LOCK);
-    std::thread::id self = std::this_thread::get_id();
-    uint32_t saved = mon->count;
-    Dn2CppMonitorWaiter waiter;
-    mon->count = 0;
-    mon->has_owner = false;
-    dn2cpp_monitor_enqueue_waiter(mon, &waiter);
-    mon->lock_cv.notify_one();
-    int32_t acquired = waiter.cv.wait_for(
-        lk, std::chrono::milliseconds(ms), [&] { return waiter.released; }) ? 1 : 0;
-    if (acquired == 0)
-        dn2cpp_monitor_unlink_waiter(mon, &waiter);
-    // A timed-out waiter must still re-acquire the monitor before returning.
-    mon->lock_cv.wait(lk, [&] { return !mon->has_owner; });
-    mon->has_owner = true;
-    mon->owner = self;
-    mon->count = saved;
-    return acquired;
+    return dn2cpp_monitor_wait_core(o, ms);
 }
 
 // Monitor.Pulse: wake at most one thread from the wait set that exists now.
