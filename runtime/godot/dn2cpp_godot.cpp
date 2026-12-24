@@ -89,18 +89,27 @@ namespace
     GDExtensionTypeFromVariantConstructorFunc gd_aabb_from_variant = nullptr;
     GDExtensionPtrDestructor gd_string_destroy = nullptr;
 
-    // Packed-array element accessors. Each returns a pointer to
-    // element [i]; for POD types the storage is contiguous, so &elem[0] is the base.
-    GDExtensionInterfacePackedByteArrayOperatorIndex gd_pba_index = nullptr;
-    GDExtensionInterfacePackedInt32ArrayOperatorIndex gd_pi32a_index = nullptr;
-    GDExtensionInterfacePackedInt64ArrayOperatorIndex gd_pi64a_index = nullptr;
-    GDExtensionInterfacePackedFloat32ArrayOperatorIndex gd_pf32a_index = nullptr;
-    GDExtensionInterfacePackedFloat64ArrayOperatorIndex gd_pf64a_index = nullptr;
-    GDExtensionInterfacePackedStringArrayOperatorIndex gd_psa_index = nullptr;
-    GDExtensionInterfacePackedVector2ArrayOperatorIndex gd_pv2a_index = nullptr;
-    GDExtensionInterfacePackedVector3ArrayOperatorIndex gd_pv3a_index = nullptr;
-    GDExtensionInterfacePackedVector4ArrayOperatorIndex gd_pv4a_index = nullptr;
-    GDExtensionInterfacePackedColorArrayOperatorIndex gd_pca_index = nullptr;
+    // The engine orders Color and Vector4 differently from the shim. Match by
+    // name and keep each operator's native return type. A zero stride means
+    // element-wise String conversion instead of a contiguous POD copy.
+#define DN2CPP_PACKED_ARRAYS(X) \
+    X(BYTE,    Byte,    byte,     1) \
+    X(INT32,   Int32,   int32,    4) \
+    X(INT64,   Int64,   int64,    8) \
+    X(FLOAT32, Float32, float32,  4) \
+    X(FLOAT64, Float64, float64,  8) \
+    X(STRING,  String,  string,   0) \
+    X(VECTOR2, Vector2, vector2,  8) \
+    X(VECTOR3, Vector3, vector3, 12) \
+    X(VECTOR4, Vector4, vector4, 16) \
+    X(COLOR,   Color,   color,   16)
+
+#define DECLARE_PACKED_INDEX(tag, type, name, stride) \
+    static_assert(DN2CPP_GDV_PACKED_##tag == DN2CPP_GD_PACKED_##tag + DN2CPP_GDV_PACKED_TAG_OFFSET); \
+    GDExtensionInterfacePacked##type##ArrayOperatorIndex gd_packed_##name##_index = nullptr;
+    DN2CPP_PACKED_ARRAYS(DECLARE_PACKED_INDEX)
+#undef DECLARE_PACKED_INDEX
+
     GDExtensionInterfaceArrayOperatorIndex gd_array_index = nullptr; // heterogeneous Array element access
     GDExtensionInterfaceDictionaryOperatorIndex gd_dict_index = nullptr; // Dictionary key->value slot (inserts a nil for a missing key)
     GDExtensionInterfaceDictionaryOperatorIndexConst gd_dict_index_const = nullptr; // non-mutating read (null for a missing key)
@@ -136,16 +145,10 @@ namespace
             case DN2CPP_GD_QUATERNION: return GDEXTENSION_VARIANT_TYPE_QUATERNION;
             case DN2CPP_GD_PLANE: return GDEXTENSION_VARIANT_TYPE_PLANE;
             case DN2CPP_GD_AABB: return GDEXTENSION_VARIANT_TYPE_AABB;
-            case DN2CPP_GD_PACKED_BYTE: return GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY;
-            case DN2CPP_GD_PACKED_INT32: return GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY;
-            case DN2CPP_GD_PACKED_INT64: return GDEXTENSION_VARIANT_TYPE_PACKED_INT64_ARRAY;
-            case DN2CPP_GD_PACKED_FLOAT32: return GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY;
-            case DN2CPP_GD_PACKED_FLOAT64: return GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT64_ARRAY;
-            case DN2CPP_GD_PACKED_STRING: return GDEXTENSION_VARIANT_TYPE_PACKED_STRING_ARRAY;
-            case DN2CPP_GD_PACKED_VECTOR2: return GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR2_ARRAY;
-            case DN2CPP_GD_PACKED_VECTOR3: return GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY;
-            case DN2CPP_GD_PACKED_VECTOR4: return GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR4_ARRAY;
-            case DN2CPP_GD_PACKED_COLOR: return GDEXTENSION_VARIANT_TYPE_PACKED_COLOR_ARRAY;
+#define PACKED_VARIANT_TYPE(tag, type, name, stride) \
+            case DN2CPP_GD_PACKED_##tag: return GDEXTENSION_VARIANT_TYPE_PACKED_##tag##_ARRAY;
+            DN2CPP_PACKED_ARRAYS(PACKED_VARIANT_TYPE)
+#undef PACKED_VARIANT_TYPE
             case DN2CPP_GD_ARRAY: return GDEXTENSION_VARIANT_TYPE_ARRAY;
             case DN2CPP_GD_DICTIONARY: return GDEXTENSION_VARIANT_TYPE_DICTIONARY;
             case DN2CPP_GD_GODOT_ARRAY: return GDEXTENSION_VARIANT_TYPE_ARRAY;
@@ -512,6 +515,8 @@ namespace
         dn2cpp_gc_ensure_thread_registered();
     }
 
+#define DN2CPP_PACKED_CASE(tag, type, name, stride) case DN2CPP_GD_PACKED_##tag:
+
     // Generic Variant-call thunk shared by all bound methods.
     void GenericCall(void* method_userdata, GDExtensionClassInstancePtr instance,
                      const GDExtensionConstVariantPtr* p_args, GDExtensionInt p_argument_count,
@@ -605,16 +610,7 @@ namespace
                 case DN2CPP_GD_AABB:
                     gd_aabb_from_variant(args[i].big, arg);
                     break;
-                case DN2CPP_GD_PACKED_BYTE:
-                case DN2CPP_GD_PACKED_INT32:
-                case DN2CPP_GD_PACKED_INT64:
-                case DN2CPP_GD_PACKED_FLOAT32:
-                case DN2CPP_GD_PACKED_FLOAT64:
-                case DN2CPP_GD_PACKED_STRING:
-                case DN2CPP_GD_PACKED_VECTOR2:
-                case DN2CPP_GD_PACKED_VECTOR3:
-                case DN2CPP_GD_PACKED_VECTOR4:
-                case DN2CPP_GD_PACKED_COLOR:
+                DN2CPP_PACKED_ARRAYS(DN2CPP_PACKED_CASE)
                     args[i].arr = PackedVariantToManaged(m->argTypes[i], arg);
                     break;
                 case DN2CPP_GD_ARRAY:
@@ -696,16 +692,7 @@ namespace
             case DN2CPP_GD_AABB:
                 gd_variant_from_aabb(r_return, ret.big);
                 break;
-            case DN2CPP_GD_PACKED_BYTE:
-            case DN2CPP_GD_PACKED_INT32:
-            case DN2CPP_GD_PACKED_INT64:
-            case DN2CPP_GD_PACKED_FLOAT32:
-            case DN2CPP_GD_PACKED_FLOAT64:
-            case DN2CPP_GD_PACKED_STRING:
-            case DN2CPP_GD_PACKED_VECTOR2:
-            case DN2CPP_GD_PACKED_VECTOR3:
-            case DN2CPP_GD_PACKED_VECTOR4:
-            case DN2CPP_GD_PACKED_COLOR:
+            DN2CPP_PACKED_ARRAYS(DN2CPP_PACKED_CASE)
                 ManagedToPackedVariant(m->returnType, r_return, ret.arr);
                 break;
             case DN2CPP_GD_ARRAY:
@@ -769,16 +756,7 @@ namespace
                 case DN2CPP_GD_AABB:
                     std::memcpy(args[i].big, p_args[i], BigTypeByteSize(m->argTypes[i]));
                     break;
-                case DN2CPP_GD_PACKED_BYTE:
-                case DN2CPP_GD_PACKED_INT32:
-                case DN2CPP_GD_PACKED_INT64:
-                case DN2CPP_GD_PACKED_FLOAT32:
-                case DN2CPP_GD_PACKED_FLOAT64:
-                case DN2CPP_GD_PACKED_STRING:
-                case DN2CPP_GD_PACKED_VECTOR2:
-                case DN2CPP_GD_PACKED_VECTOR3:
-                case DN2CPP_GD_PACKED_VECTOR4:
-                case DN2CPP_GD_PACKED_COLOR:
+                DN2CPP_PACKED_ARRAYS(DN2CPP_PACKED_CASE)
                     args[i].arr = PackedToManaged(m->argTypes[i], p_args[i]);
                     break;
                 case DN2CPP_GD_ARRAY:
@@ -841,16 +819,7 @@ namespace
             case DN2CPP_GD_AABB:
                 std::memcpy(r_ret, ret.big, BigTypeByteSize(m->returnType));
                 break;
-            case DN2CPP_GD_PACKED_BYTE:
-            case DN2CPP_GD_PACKED_INT32:
-            case DN2CPP_GD_PACKED_INT64:
-            case DN2CPP_GD_PACKED_FLOAT32:
-            case DN2CPP_GD_PACKED_FLOAT64:
-            case DN2CPP_GD_PACKED_STRING:
-            case DN2CPP_GD_PACKED_VECTOR2:
-            case DN2CPP_GD_PACKED_VECTOR3:
-            case DN2CPP_GD_PACKED_VECTOR4:
-            case DN2CPP_GD_PACKED_COLOR:
+            DN2CPP_PACKED_ARRAYS(DN2CPP_PACKED_CASE)
                 ManagedToPackedValue(m->returnType, r_ret, ret.arr);
                 break;
             case DN2CPP_GD_ARRAY:
@@ -875,6 +844,8 @@ namespace
                 break;
         }
     }
+
+#undef DN2CPP_PACKED_CASE
 
     // Every class name this library handed to ClassDB, in registration order, so
     // deinit can unregister them in reverse. Deliberately NO cap: the number of
@@ -1648,16 +1619,11 @@ namespace
     {
         switch (tag)
         {
-            case DN2CPP_GD_PACKED_BYTE: return 1;
-            case DN2CPP_GD_PACKED_INT32: return 4;
-            case DN2CPP_GD_PACKED_INT64: return 8;
-            case DN2CPP_GD_PACKED_FLOAT32: return 4;
-            case DN2CPP_GD_PACKED_FLOAT64: return 8;
-            case DN2CPP_GD_PACKED_VECTOR2: return 8;  // 2 floats
-            case DN2CPP_GD_PACKED_VECTOR3: return 12; // 3 floats
-            case DN2CPP_GD_PACKED_VECTOR4: return 16; // 4 floats
-            case DN2CPP_GD_PACKED_COLOR: return 16;   // RGBA floats
-            default: return 0; // string is marshalled element-wise
+#define PACKED_STRIDE(tag, type, name, stride) \
+            case DN2CPP_GD_PACKED_##tag: return stride;
+            DN2CPP_PACKED_ARRAYS(PACKED_STRIDE)
+#undef PACKED_STRIDE
+            default: return 0;
         }
     }
 
@@ -1665,16 +1631,10 @@ namespace
     {
         switch (tag)
         {
-            case DN2CPP_GD_PACKED_BYTE: return gd_pba_index(p, i);
-            case DN2CPP_GD_PACKED_INT32: return gd_pi32a_index(p, i);
-            case DN2CPP_GD_PACKED_INT64: return gd_pi64a_index(p, i);
-            case DN2CPP_GD_PACKED_FLOAT32: return gd_pf32a_index(p, i);
-            case DN2CPP_GD_PACKED_FLOAT64: return gd_pf64a_index(p, i);
-            case DN2CPP_GD_PACKED_STRING: return gd_psa_index(p, i);
-            case DN2CPP_GD_PACKED_VECTOR2: return gd_pv2a_index(p, i);
-            case DN2CPP_GD_PACKED_VECTOR3: return gd_pv3a_index(p, i);
-            case DN2CPP_GD_PACKED_VECTOR4: return gd_pv4a_index(p, i);
-            case DN2CPP_GD_PACKED_COLOR: return gd_pca_index(p, i);
+#define PACKED_INDEX(tag, type, name, stride) \
+            case DN2CPP_GD_PACKED_##tag: return gd_packed_##name##_index(p, i);
+            DN2CPP_PACKED_ARRAYS(PACKED_INDEX)
+#undef PACKED_INDEX
             default: return nullptr;
         }
     }
@@ -1713,7 +1673,7 @@ namespace
             Dn2CppArrayRef* arr = dn2cpp_newarr_ref_t(len, dn2cpp_array_ti(&dn2cpp_string_type, 1));
             for (int32_t i = 0; i < len; i++)
                 dn2cpp_gc_store_ref(&arr->data[i], reinterpret_cast<Dn2CppObject*>(
-                    ManagedStringFromGd(static_cast<const GdString*>(PackedElemPtr(tag, p, i)))));
+                    ManagedStringFromGd(static_cast<const GdString*>(gd_packed_string_index(p, i)))));
             return arr;
         }
         int32_t es = PackedElemSize(tag);
@@ -1759,7 +1719,7 @@ namespace
             {
                 // The resized slot is a default (empty) String; gd_string_new_utf8
                 // overwrites it (an empty String's CowData is null — nothing leaked).
-                auto* slot = static_cast<GdString*>(PackedElemPtr(tag, outPacked, i));
+                auto* slot = static_cast<GdString*>(gd_packed_string_index(outPacked, i));
                 GdStringFromManaged(slot, reinterpret_cast<Dn2CppString*>(a->data[i]));
             }
             return;
@@ -1920,16 +1880,10 @@ namespace
     {
         switch (t)
         {
-            case GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY: return DN2CPP_GDV_PACKED_BYTE;
-            case GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY: return DN2CPP_GDV_PACKED_INT32;
-            case GDEXTENSION_VARIANT_TYPE_PACKED_INT64_ARRAY: return DN2CPP_GDV_PACKED_INT64;
-            case GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY: return DN2CPP_GDV_PACKED_FLOAT32;
-            case GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT64_ARRAY: return DN2CPP_GDV_PACKED_FLOAT64;
-            case GDEXTENSION_VARIANT_TYPE_PACKED_STRING_ARRAY: return DN2CPP_GDV_PACKED_STRING;
-            case GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR2_ARRAY: return DN2CPP_GDV_PACKED_VECTOR2;
-            case GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY: return DN2CPP_GDV_PACKED_VECTOR3;
-            case GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR4_ARRAY: return DN2CPP_GDV_PACKED_VECTOR4;
-            case GDEXTENSION_VARIANT_TYPE_PACKED_COLOR_ARRAY: return DN2CPP_GDV_PACKED_COLOR;
+#define PACKED_KIND(tag, type, name, stride) \
+            case GDEXTENSION_VARIANT_TYPE_PACKED_##tag##_ARRAY: return DN2CPP_GDV_PACKED_##tag;
+            DN2CPP_PACKED_ARRAYS(PACKED_KIND)
+#undef PACKED_KIND
             default: return 0;
         }
     }
@@ -2895,6 +2849,75 @@ void dn2cpp_godot_call_ptrcall_ret_signal(void* obj, const char* cls, const char
     gd_variant_get_ptr_destructor(GDEXTENSION_VARIANT_TYPE_SIGNAL)(sv);
 }
 
+namespace
+{
+    struct alignas(8) GdCallVariant { uint8_t data[24]; };
+    static_assert(sizeof(GdCallVariant) == 24 && alignof(GdCallVariant) == 8);
+
+    class VariantCallBuffer
+    {
+        static constexpr int32_t kStackArgs = 8;
+        GdCallVariant stackArgs[kStackArgs];
+        const void* stackPtrs[kStackArgs];
+        std::vector<GdCallVariant> heapArgs;
+        std::vector<const void*> heapPtrs;
+        GdCallVariant* args = stackArgs;
+
+        void EncodeRange(const Dn2CppGodotVariant* src, int32_t n, int32_t start)
+        {
+            GdCallVariant* dst = args + start;
+            const void** dstPtrs = ptrs + start;
+            for (int32_t i = 0; i < n; i++)
+            {
+                dst[i] = {}; // EncodeVariant leaves NIL slots untouched.
+                EncodeVariant(&src[i], dst[i].data);
+                dstPtrs[i] = dst[i].data;
+            }
+        }
+
+    public:
+        const void** ptrs = stackPtrs;
+        int32_t count;
+        GdCallVariant ret = {};
+        GDExtensionCallError err = {};
+
+        VariantCallBuffer(const Dn2CppGodotVariant* fixedArgs, int32_t fixedCount, void* variantArgs)
+        {
+            const auto* tail = static_cast<const Dn2CppArrayN*>(variantArgs);
+            int32_t tailCount = tail != nullptr ? tail->length : 0;
+            if (fixedCount < 0) fixedCount = 0;
+            count = fixedCount + tailCount;
+
+            // Finalize both allocations before taking any slot addresses.
+            if (count > kStackArgs)
+            {
+                heapArgs.resize(static_cast<size_t>(count));
+                heapPtrs.resize(static_cast<size_t>(count));
+                args = heapArgs.data();
+                ptrs = heapPtrs.data();
+            }
+            if (fixedCount > 0)
+                EncodeRange(fixedArgs, fixedCount, 0);
+            if (tailCount > 0)
+                EncodeRange(reinterpret_cast<const Dn2CppGodotVariant*>(tail->data), tailCount, fixedCount);
+        }
+
+        VariantCallBuffer(const VariantCallBuffer&) = delete;
+        VariantCallBuffer& operator=(const VariantCallBuffer&) = delete;
+
+        // Release the engine values before the caller tears down its receiver.
+        void Finish(Dn2CppGodotVariant* out)
+        {
+            if (err.error == GDEXTENSION_CALL_OK)
+                DecodeVariant(ret.data, out);
+            gd_variant_destroy(ret.data);
+            GdCallVariant* slots = args;
+            for (int32_t i = 0, n = count; i < n; i++)
+                gd_variant_destroy(slots[i].data);
+        }
+    };
+}
+
 void dn2cpp_godot_callable_call(const Dn2CppGodotCallableShim* shim, void* variantArgs, Dn2CppGodotVariant* out)
 {
     *out = {};
@@ -2905,45 +2928,13 @@ void dn2cpp_godot_callable_call(const Dn2CppGodotCallableShim* shim, void* varia
     // custom callable back into the managed dispatch trampoline.
     alignas(8) uint8_t cv[16] = {};
     BuildCallableValue(cv, shim);
-    struct alignas(8) GdVariant { uint8_t data[24]; };
-    GdVariant self = {};
+    GdCallVariant self = {};
     gd_get_variant_from_type(GDEXTENSION_VARIANT_TYPE_CALLABLE)(self.data, cv);
 
-    auto* arr = static_cast<Dn2CppArrayN*>(variantArgs);
-    int32_t n = arr != nullptr ? arr->length : 0;
-    // Call args overwhelmingly fit the stack buffers; the heap vectors only
-    // kick in beyond them (spares two allocations on the common per-call path).
-    constexpr int32_t kStackArgs = 8;
-    GdVariant vbuf[kStackArgs];
-    const void* pbuf[kStackArgs];
-    std::vector<GdVariant> vheap;
-    std::vector<const void*> pheap;
-    GdVariant* vargs = vbuf;
-    const void** aptrs = pbuf;
-    if (n > kStackArgs)
-    {
-        vheap.resize(static_cast<size_t>(n));
-        pheap.resize(static_cast<size_t>(n));
-        vargs = vheap.data();
-        aptrs = pheap.data();
-    }
-    auto* src = arr != nullptr ? reinterpret_cast<Dn2CppGodotVariant*>(arr->data) : nullptr;
-    for (int32_t i = 0; i < n; i++)
-    {
-        vargs[i] = {}; // zeroed slot is a valid NIL for EncodeVariant to build into
-        EncodeVariant(&src[i], vargs[i].data);
-        aptrs[i] = vargs[i].data;
-    }
-
+    VariantCallBuffer call(nullptr, 0, variantArgs);
     GdStringName snCall = MakeStringName("call");
-    GdVariant ret = {};
-    GDExtensionCallError err = {};
-    gd_variant_call(self.data, &snCall, aptrs, n, ret.data, &err);
-    if (err.error == GDEXTENSION_CALL_OK)
-        DecodeVariant(ret.data, out);
-    gd_variant_destroy(ret.data);
-    for (int32_t i = 0; i < n; i++)
-        gd_variant_destroy(vargs[i].data);
+    gd_variant_call(self.data, &snCall, call.ptrs, call.count, call.ret.data, &call.err);
+    call.Finish(out);
     gd_string_name_destroy(&snCall);
     gd_variant_destroy(self.data);
     gd_variant_get_ptr_destructor(GDEXTENSION_VARIANT_TYPE_CALLABLE)(cv);
@@ -3005,54 +2996,9 @@ void dn2cpp_godot_call_vararg(void* obj, const char* cls, const char* method, in
     if (bind == nullptr)
         return;
 
-    // The full argument list is the pre-encoded fixed args followed by the
-    // managed Variant[] tail (layout-identical to Dn2CppGodotVariant, like the
-    // Callable.Call path); each is built into an engine Variant via the codec.
-    auto* tail = static_cast<Dn2CppArrayN*>(variantArgs);
-    int32_t tailCount = tail != nullptr ? tail->length : 0;
-    if (fixedCount < 0) fixedCount = 0;
-    int32_t total = fixedCount + tailCount;
-
-    struct alignas(8) GdVariant { uint8_t data[24]; };
-    // Same stack-first buffering as dn2cpp_godot_callable_call above.
-    constexpr int32_t kStackArgs = 8;
-    GdVariant vbuf[kStackArgs];
-    const void* pbuf[kStackArgs];
-    std::vector<GdVariant> vheap;
-    std::vector<const void*> pheap;
-    GdVariant* vargs = vbuf;
-    const void** aptrs = pbuf;
-    if (total > kStackArgs)
-    {
-        vheap.resize(static_cast<size_t>(total));
-        pheap.resize(static_cast<size_t>(total));
-        vargs = vheap.data();
-        aptrs = pheap.data();
-    }
-
-    for (int32_t i = 0; i < fixedCount; i++)
-    {
-        vargs[i] = {}; // zeroed slot is a valid NIL for EncodeVariant to build into
-        EncodeVariant(&fixedArgs[i], vargs[i].data);
-        aptrs[i] = vargs[i].data;
-    }
-    auto* src = tail != nullptr ? reinterpret_cast<Dn2CppGodotVariant*>(tail->data) : nullptr;
-    for (int32_t i = 0; i < tailCount; i++)
-    {
-        GdVariant* v = &vargs[static_cast<size_t>(fixedCount) + i];
-        *v = {};
-        EncodeVariant(&src[i], v->data);
-        aptrs[fixedCount + i] = v->data;
-    }
-
-    GdVariant ret = {};
-    GDExtensionCallError err = {};
-    gd_method_bind_call(bind, inst, aptrs, total, ret.data, &err);
-    if (err.error == GDEXTENSION_CALL_OK)
-        DecodeVariant(ret.data, out);
-    gd_variant_destroy(ret.data);
-    for (int32_t i = 0; i < total; i++)
-        gd_variant_destroy(vargs[i].data);
+    VariantCallBuffer call(fixedArgs, fixedCount, variantArgs);
+    gd_method_bind_call(bind, inst, call.ptrs, call.count, call.ret.data, &call.err);
+    call.Finish(out);
 }
 
 void dn2cpp_godot_call_ptrcall(void* obj, const char* cls, const char* method, int64_t hash, const void** args, void* r_ret)
@@ -3548,16 +3494,12 @@ extern "C" DN2CPP_RT_EXPORT GDExtensionBool dn2cpp_gdext_init(
     gd_callable_custom_get_userdata = reinterpret_cast<GDExtensionInterfaceCallableCustomGetUserdata>(load("callable_custom_get_userdata"));
     gd_variant_call = reinterpret_cast<GDExtensionInterfaceVariantCall>(load("variant_call"));
     gd_print_error = reinterpret_cast<GDExtensionInterfacePrintError>(load("print_error"));
-    gd_pba_index = reinterpret_cast<GDExtensionInterfacePackedByteArrayOperatorIndex>(load("packed_byte_array_operator_index"));
-    gd_pi32a_index = reinterpret_cast<GDExtensionInterfacePackedInt32ArrayOperatorIndex>(load("packed_int32_array_operator_index"));
-    gd_pi64a_index = reinterpret_cast<GDExtensionInterfacePackedInt64ArrayOperatorIndex>(load("packed_int64_array_operator_index"));
-    gd_pf32a_index = reinterpret_cast<GDExtensionInterfacePackedFloat32ArrayOperatorIndex>(load("packed_float32_array_operator_index"));
-    gd_pf64a_index = reinterpret_cast<GDExtensionInterfacePackedFloat64ArrayOperatorIndex>(load("packed_float64_array_operator_index"));
-    gd_psa_index = reinterpret_cast<GDExtensionInterfacePackedStringArrayOperatorIndex>(load("packed_string_array_operator_index"));
-    gd_pv2a_index = reinterpret_cast<GDExtensionInterfacePackedVector2ArrayOperatorIndex>(load("packed_vector2_array_operator_index"));
-    gd_pv3a_index = reinterpret_cast<GDExtensionInterfacePackedVector3ArrayOperatorIndex>(load("packed_vector3_array_operator_index"));
-    gd_pv4a_index = reinterpret_cast<GDExtensionInterfacePackedVector4ArrayOperatorIndex>(load("packed_vector4_array_operator_index"));
-    gd_pca_index = reinterpret_cast<GDExtensionInterfacePackedColorArrayOperatorIndex>(load("packed_color_array_operator_index"));
+#define LOAD_PACKED_INDEX(tag, type, name, stride) \
+    gd_packed_##name##_index = reinterpret_cast<decltype(gd_packed_##name##_index)>( \
+        load("packed_" #name "_array_operator_index"));
+    DN2CPP_PACKED_ARRAYS(LOAD_PACKED_INDEX)
+#undef LOAD_PACKED_INDEX
+#undef DN2CPP_PACKED_ARRAYS
     gd_array_index = reinterpret_cast<GDExtensionInterfaceArrayOperatorIndex>(load("array_operator_index"));
     gd_dict_index = reinterpret_cast<GDExtensionInterfaceDictionaryOperatorIndex>(load("dictionary_operator_index"));
     gd_dict_index_const = reinterpret_cast<GDExtensionInterfaceDictionaryOperatorIndexConst>(load("dictionary_operator_index_const"));
