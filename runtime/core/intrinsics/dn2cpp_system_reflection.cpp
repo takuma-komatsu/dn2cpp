@@ -3084,22 +3084,15 @@ static int32_t dn2cpp_meta_collect_family(const Dn2CppTypeInfo* type, int32_t fl
 static Dn2CppMetadataHandle<Dn2CppMethodInfo> dn2cpp_meta_object_base(
     Dn2CppMetadataHandle<Dn2CppMethodInfo> mi, const Dn2CppMethodInfo& row);
 
-
-// Walk the type and its base chain (stopping at DeclaredOnly), collecting matching
-// methods. A virtual method (vtableSlot >= 0) is reported only at its most-derived
-// override: once a slot is seen walking derived→base, the inherited definition at the
-// same slot is skipped, and a generic virtual row is hidden by Dn2CppGvmHiding.
-// Non-virtual methods (slot -1, includes `new` hiding and overloads) are all kept.
-// `pattern` lets a trailing '*' in `name` match every name it starts.
-// With out==nullptr only counts; otherwise fills out[].
-static int32_t dn2cpp_collect_methods(const Dn2CppTypeInfo* type, int32_t flags,
-    Dn2CppObject** out, Dn2CppString* name = nullptr, bool pattern = false)
+// Mixed member listings filter names before generic virtual hiding. Only
+// method listings supply a family list to record overrides before filtering.
+static DN2CPP_FORCE_INLINE int32_t dn2cpp_collect_method_rows(const Dn2CppTypeInfo* type, int32_t flags,
+    Dn2CppObject** out, Dn2CppString* name, bool pattern, Dn2CppMethodCandidates* family)
 {
     int32_t n = 0;
     Dn2CppSeenSlots seen;
     Dn2CppGvmHiding gvm;
     gvm.reflected = type;
-    Dn2CppMethodCandidates family;
     for (const Dn2CppTypeInfo* ti = type; ti != nullptr; ti = dn2cpp_reflection_base(ti))
     {
         dn2cpp_require_metadata(ti);
@@ -3121,12 +3114,18 @@ static int32_t dn2cpp_collect_methods(const Dn2CppTypeInfo* type, int32_t flags,
                     continue;
                 definitions.push_back(row->metadataToken);
             }
-            if ((row->vtableSlot >= 0 && seen.seen(row->vtableSlot)) || gvm.hides(mi, *row.operator->()))
+            bool hidden = row->vtableSlot >= 0 && seen.seen(row->vtableSlot);
+            if (hidden || (family == nullptr && !dn2cpp_member_name_matches(row->name, name, flags, pattern)))
                 continue;
-            if (dn2cpp_meta_family_name(*row.operator->()))
-                family.push_back(mi);
-            if (name != nullptr && !dn2cpp_member_name_matches(row->name, name, flags, pattern))
+            if (gvm.hides(mi, *row.operator->()))
                 continue;
+            if (family != nullptr)
+            {
+                if (dn2cpp_meta_family_name(*row.operator->()))
+                    family->push_back(mi);
+                if (name != nullptr && !dn2cpp_member_name_matches(row->name, name, flags, pattern))
+                    continue;
+            }
             if (out != nullptr)
                 dn2cpp_gc_store_ref(&out[n],
                     reinterpret_cast<Dn2CppObject*>(row->genericParamCount > 0
@@ -3137,7 +3136,16 @@ static int32_t dn2cpp_collect_methods(const Dn2CppTypeInfo* type, int32_t flags,
             break;
         gvm.next_type();
     }
-    return n + dn2cpp_meta_collect_family(type, flags, family, out != nullptr ? out + n : nullptr, name, pattern);
+    if (family != nullptr)
+        n += dn2cpp_meta_collect_family(type, flags, *family, out != nullptr ? out + n : nullptr, name, pattern);
+    return n;
+}
+
+static int32_t dn2cpp_collect_methods(const Dn2CppTypeInfo* type, int32_t flags,
+    Dn2CppObject** out, Dn2CppString* name = nullptr, bool pattern = false)
+{
+    Dn2CppMethodCandidates family;
+    return dn2cpp_collect_method_rows(type, flags, out, name, pattern, &family);
 }
 
 Dn2CppArrayRef* dn2cpp_type_get_methods(Dn2CppType* t, int32_t bindingFlags)
@@ -5205,6 +5213,35 @@ static bool dn2cpp_named_row_listed(const Dn2CppMethodCandidates& cands,
     return false;
 }
 
+// The early name probe can stop on another row. Only prefiltered rows
+// can skip the name check, and only the general table suppresses listed rows.
+enum class Dn2CppNamedRowCheck { Prechecked, Name, Unlisted };
+
+struct Dn2CppNamedMethodLookup
+{
+    const Dn2CppTypeInfo* queried;
+    Dn2CppString* name;
+    int32_t genericParamCount;
+    Dn2CppArrayRef* paramTypes;
+    int32_t bindingFlags;
+    Dn2CppMethodCandidates& cands;
+
+    DN2CPP_FORCE_INLINE void add(const Dn2CppTypeInfo* ti, const Dn2CppMetadataHandle<Dn2CppMethodInfo>& method,
+        Dn2CppNamedRowCheck check = Dn2CppNamedRowCheck::Prechecked) const
+    {
+        if (check == Dn2CppNamedRowCheck::Name && method == nullptr)
+            return;
+        const auto row = method.operator->();
+        if (row->declaringType == ti
+            && (check != Dn2CppNamedRowCheck::Name || dn2cpp_member_name_matches(row->name, name, bindingFlags, false))
+            && dn2cpp_member_matches(row->attrs, bindingFlags, ti != queried)
+            && (genericParamCount < 0 || row->genericParamCount == genericParamCount)
+            && (paramTypes == nullptr || dn2cpp_params_match_types(method, paramTypes, queried))
+            && (check != Dn2CppNamedRowCheck::Unlisted || !dn2cpp_named_row_listed(cands, method, queried)))
+            cands.push_back(method);
+    }
+};
+
 // The named-lookup hook: appends the rows a lookup on `queried` finds after the
 // emitted candidates, so dn2cpp_resolve_method_candidates lets an emitted override
 // hide the Object or ValueType member it overrides and reports an overload beside one
@@ -5268,6 +5305,7 @@ static void dn2cpp_meta_lookup(const Dn2CppTypeInfo* queried, Dn2CppString* name
         named = dn2cpp_member_name_matches(g_meta_members[k].methodName, name, bindingFlags, false);
     if (!named)
         return;
+    const Dn2CppNamedMethodLookup lookup{ queried, name, genericParamCount, paramTypes, bindingFlags, cands };
     bool gatedOpen = true;
     for (const Dn2CppTypeInfo* ti = queried; ti != nullptr; ti = dn2cpp_meta_next_level(ti))
     {
@@ -5278,11 +5316,7 @@ static void dn2cpp_meta_lookup(const Dn2CppTypeInfo* queried, Dn2CppString* name
             {
                 if (!taskSchedulerNamed[i]) continue;
                 const auto method = g_task_scheduler_rows[i];
-                const auto row = method.operator->();
-                if (row->declaringType == ti && dn2cpp_member_matches(row->attrs, bindingFlags, inherited)
-                    && (genericParamCount < 0 || row->genericParamCount == genericParamCount)
-                    && (paramTypes == nullptr || dn2cpp_params_match_types(method, paramTypes, queried)))
-                    cands.push_back(method);
+                lookup.add(ti, method);
             }
         }
         if (ti == &dn2cpp_task_type)
@@ -5291,93 +5325,33 @@ static void dn2cpp_meta_lookup(const Dn2CppTypeInfo* queried, Dn2CppString* name
             {
                 if (!taskPrivateNamed[i]) continue;
                 const auto method = g_task_private_rows[i];
-                const auto row = method.operator->();
-                if (row->declaringType == ti && dn2cpp_member_matches(row->attrs, bindingFlags, inherited)
-                    && (genericParamCount < 0 || row->genericParamCount == genericParamCount)
-                    && (paramTypes == nullptr || dn2cpp_params_match_types(method, paramTypes, queried)))
-                    cands.push_back(method);
+                lookup.add(ti, method);
             }
         }
         if (ti == &dn2cpp_thread_type || ti == &dn2cpp_lock_type || ti == &dn2cpp_semaphore_type)
-        {
-            for (int32_t i = 0; i < 6; i++)
-            {
-                const auto method = g_threading_private_rows[i];
-                if (method == nullptr) continue;
-                const auto row = method.operator->();
-                if (row->declaringType == ti && dn2cpp_member_name_matches(row->name, name, bindingFlags, false)
-                    && dn2cpp_member_matches(row->attrs, bindingFlags, inherited)
-                    && (genericParamCount < 0 || row->genericParamCount == genericParamCount)
-                    && (paramTypes == nullptr || dn2cpp_params_match_types(method, paramTypes, queried)))
-                    cands.push_back(method);
-            }
-        }
+            for (const auto method : g_threading_private_rows)
+                lookup.add(ti, method, Dn2CppNamedRowCheck::Name);
         if (ti == &dn2cpp_string_type)
-        {
-            for (int32_t i = 0; i < 2; i++)
-            {
-                const auto method = g_string_private_rows[i];
-                if (method == nullptr) continue;
-                const auto row = method.operator->();
-                if (row->declaringType == ti && dn2cpp_member_name_matches(row->name, name, bindingFlags, false)
-                    && dn2cpp_member_matches(row->attrs, bindingFlags, inherited)
-                    && (genericParamCount < 0 || row->genericParamCount == genericParamCount)
-                    && (paramTypes == nullptr || dn2cpp_params_match_types(method, paramTypes, queried)))
-                    cands.push_back(method);
-            }
-        }
+            for (const auto method : g_string_private_rows)
+                lookup.add(ti, method, Dn2CppNamedRowCheck::Name);
+        // The third DateTime row is a constructor.
         for (int32_t i = 0; i < 2; i++)
         {
             const auto method = g_datetime_parser_rows[i];
-            if (method == nullptr) continue;
-            const auto row = method.operator->();
-            if (row->declaringType == ti && dn2cpp_member_name_matches(row->name, name, bindingFlags, false)
-                && dn2cpp_member_matches(row->attrs, bindingFlags, inherited)
-                && (genericParamCount < 0 || row->genericParamCount == genericParamCount)
-                && (paramTypes == nullptr || dn2cpp_params_match_types(method, paramTypes, queried)))
-                cands.push_back(method);
+            lookup.add(ti, method, Dn2CppNamedRowCheck::Name);
         }
         if (cultureCompareInfoNamed)
-        {
-            const auto row = cultureCompareInfo.operator->();
-            if (row->declaringType == ti && dn2cpp_member_matches(row->attrs, bindingFlags, inherited)
-                && (genericParamCount < 0 || row->genericParamCount == genericParamCount)
-                && (paramTypes == nullptr || dn2cpp_params_match_types(cultureCompareInfo, paramTypes, queried)))
-                cands.push_back(cultureCompareInfo);
-        }
+            lookup.add(ti, cultureCompareInfo);
         if (cultureNameValidatorNamed)
-        {
-            const auto row = cultureNameValidator.operator->();
-            if (row->declaringType == ti && dn2cpp_member_matches(row->attrs, bindingFlags, inherited)
-                && (genericParamCount < 0 || row->genericParamCount == genericParamCount)
-                && (paramTypes == nullptr || dn2cpp_params_match_types(cultureNameValidator, paramTypes, queried)))
-                cands.push_back(cultureNameValidator);
-        }
+            lookup.add(ti, cultureNameValidator);
         if (resourceManagerNamed)
-        {
-            const auto row = resourceManager.operator->();
-            if (row->declaringType == ti && dn2cpp_member_matches(row->attrs, bindingFlags, inherited)
-                && (genericParamCount < 0 || row->genericParamCount == genericParamCount)
-                && (paramTypes == nullptr || dn2cpp_params_match_types(resourceManager, paramTypes, queried)))
-                cands.push_back(resourceManager);
-        }
+            lookup.add(ti, resourceManager);
         if (dateOnlyNamed)
-        {
-            const auto row = dateOnly.operator->();
-            if (row->declaringType == ti && dn2cpp_member_matches(row->attrs, bindingFlags, inherited)
-                && (genericParamCount < 0 || row->genericParamCount == genericParamCount)
-                && (paramTypes == nullptr || dn2cpp_params_match_types(dateOnly, paramTypes, queried)))
-                cands.push_back(dateOnly);
-        }
+            lookup.add(ti, dateOnly);
         for (int32_t i = 0; i < namedTypeMethods.size(); i++)
         {
-            const auto namedTypeMethod = namedTypeMethods[i];
-            const auto row = namedTypeMethod.operator->();
-            if (row->declaringType == ti && dn2cpp_member_matches(row->attrs, bindingFlags, inherited)
-                && (genericParamCount < 0 || row->genericParamCount == genericParamCount)
-                && (paramTypes == nullptr || dn2cpp_params_match_types(namedTypeMethod, paramTypes, queried))
-                && !dn2cpp_named_row_listed(cands, namedTypeMethod, queried))
-                cands.push_back(namedTypeMethod);
+            const auto method = namedTypeMethods[i];
+            lookup.add(ti, method, Dn2CppNamedRowCheck::Unlisted);
         }
         for (int32_t k = 0; k < g_meta_member_count; k++)
         {
@@ -10594,47 +10568,7 @@ static int32_t dn2cpp_collect_member_matches(const Dn2CppTypeInfo* type, Dn2CppS
 {
     int32_t n = 0;
     if (memberTypes & DN2CPP_MT_METHOD)
-    {
-        Dn2CppSeenSlots seen;
-        Dn2CppGvmHiding gvm;
-        gvm.reflected = type;
-        for (const Dn2CppTypeInfo* ti = type; ti != nullptr; ti = dn2cpp_reflection_base(ti))
-        {
-            dn2cpp_require_metadata(ti);
-            const auto reflection = ti->reflection();
-            bool inherited = (ti != type);
-            std::vector<int32_t> definitions;
-            for (auto rows = reflection.methods.scan(reflection.methodCount); rows; ++rows)
-            {
-                const auto mi = *rows;
-                const auto row = mi.operator->();
-                if (!dn2cpp_member_matches(row->attrs, flags, inherited))
-                    continue;
-                if (row->genericParamCount > 0 && row->metadataToken != 0)
-                {
-                    bool duplicate = false;
-                    for (int32_t token : definitions)
-                        if (token == row->metadataToken) { duplicate = true; break; }
-                    if (duplicate)
-                        continue;
-                    definitions.push_back(row->metadataToken);
-                }
-                bool hidden = row->vtableSlot >= 0 && seen.seen(row->vtableSlot);
-                if (hidden || !dn2cpp_member_name_matches(row->name, name, flags, true))
-                    continue;
-                if (gvm.hides(mi, *row.operator->()))
-                    continue;
-                if (out != nullptr)
-                    dn2cpp_gc_store_ref(&out[n],
-                        reinterpret_cast<Dn2CppObject*>(row->genericParamCount > 0
-                            ? dn2cpp_make_methodref_defview(mi, type) : dn2cpp_make_methodref(mi, type)));
-                n++;
-            }
-            if (flags & DN2CPP_BF_DECLAREDONLY)
-                break;
-            gvm.next_type();
-        }
-    }
+        n = dn2cpp_collect_method_rows(type, flags, out, name, true, nullptr);
     if (memberTypes & DN2CPP_MT_CONSTRUCTOR)
         n += dn2cpp_collect_ctors(type, flags, out != nullptr ? out + n : nullptr, name);
     if (memberTypes & DN2CPP_MT_PROPERTY)
