@@ -1,6 +1,8 @@
 #include "dn2cpp_metadata_native.h"
 #include "dn2cpp_core.h"
 
+#include <cstring>
+
 static void dn2cpp_mappedfile_finalize(Dn2CppObject* obj)
 {
     auto* f = static_cast<Dn2CppMappedFile*>(obj);
@@ -224,6 +226,32 @@ void dn2cpp_mmap_check_array_run(Dn2CppArray* array, int32_t offset, int32_t cou
         dn2cpp_throw_argument_out_of_range_bound(DN2CPP_SR_MUST_BE_NON_NEGATIVE, "count", count, 0, 4);
     if (array->length - offset < count)
         dn2cpp_throw_sr0(&dn2cpp_argument_exception_type, DN2CPP_SR_INVALID_OFF_LEN);
+}
+
+int32_t dn2cpp_mmap_read_into(Dn2CppMappedView v, int64_t pos, void* dst, int32_t count, int32_t elemSize)
+{
+    if (pos < 0)
+        dn2cpp_throw_argument_out_of_range_bound(DN2CPP_SR_MUST_BE_NON_NEGATIVE, "position", pos, 0, 8);
+    int64_t avail = v.capacity - pos;
+    if (avail < 0) avail = 0;
+    int64_t maxElems = avail / elemSize;
+    int32_t n = (static_cast<int64_t>(count) <= maxElems) ? count : static_cast<int32_t>(maxElems);
+    if (n > 0) std::memcpy(dst, v.addr + pos, static_cast<size_t>(n) * static_cast<size_t>(elemSize));
+    return n;
+}
+
+void dn2cpp_mmap_write_from(Dn2CppMappedView v, int64_t pos, const void* src, int32_t count, int32_t elemSize)
+{
+    if (pos < 0)
+        dn2cpp_throw_argument_out_of_range_bound(DN2CPP_SR_MUST_BE_NON_NEGATIVE, "position", pos, 0, 8);
+    if ((pos + static_cast<int64_t>(count) * elemSize) > v.capacity)
+    {
+        if (pos >= v.capacity)
+            dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_POSITION_LESS_THAN_CAPACITY_REQUIRED,
+                "position");
+        dn2cpp_throw_sr0(&dn2cpp_argument_exception_type, DN2CPP_SR_BUFFER_TOO_SMALL);
+    }
+    if (count > 0) std::memcpy(v.addr + pos, src, static_cast<size_t>(count) * static_cast<size_t>(elemSize));
 }
 
 int32_t dn2cpp_mmap_read_array(Dn2CppMappedViewObject* view, int64_t position, void* dst,

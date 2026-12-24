@@ -237,7 +237,9 @@ POSIX PAL, admitting import libraries, or a third thing.
 
 ### 2.3 The memory-mapped-file seam
 
-Eight entry points, declared in `runtime/core/dn2cpp_core.h`, implemented twice:
+Six entry points, declared in `runtime/core/dn2cpp_core.h`, have separate
+POSIX and Windows implementations. Array reads and writes operate directly
+on the mapped view in `runtime/core/intrinsics/dn2cpp_system_io_mmap.cpp`.
 
 ```bash
 for f in posix/dn2cpp_mmap_posix windows/dn2cpp_mmap_windows; do
