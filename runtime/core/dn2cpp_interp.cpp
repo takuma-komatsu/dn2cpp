@@ -853,8 +853,6 @@ bool import_receiver_ok(const ImportBinding& b, const Dn2CppObject* self)
     return receiver_is_a(b.type, self);
 }
 
-// One constant for eight arms: three shapes across both dispatch loops, plus the
-// AOT-delegate capture at both `newobj` arms.
 const char* const kImportRecvFail
     = "interp: call receiver is not an instance of the import's declared type";
 
@@ -872,12 +870,8 @@ const char* const kImportRecvFail
     dn2cpp_throw(fault);
 }
 
-// `ldftn` is a SECOND mouth onto every bound fnPtr: an import's function pointer
-// becomes an AOT delegate's `method` and is called later with the captured
-// `this`, never crossing a dispatch loop's call arm — so every receiver test
-// those arms perform is re-openable here. Both `ldftn` arms go through this one
-// transcription, so a field a later capture-time test reads cannot reach half
-// the closures.
+// An AOT delegate bypasses the interpreter's call checks. Carry the import's
+// receiver and signature through `ldftn` until `newobj` can validate both.
 //
 // The call-shape gate is not decoration: an AOT delegate's `method` is invoked
 // through the delegate's OWN Invoke ABI, and only these two shapes hold a plain
@@ -913,15 +907,11 @@ void dg_ftn_bind_aot(Dn2CppInterpDgFtn* c, const ImportBinding& b)
     c->aotArgCount = b.argCount;
 }
 
-// The capture-time test both delegate `newobj` arms run, asked of whichever of
-// the two records the binding left (see Dn2CppInterpDgFtn). Construction is the
-// only interceptable point: an Invoke re-enters through the delegate's own
-// thunk, which knows nothing about the import the pointer came from — the same
-// reason the null-'this' refusal sits here.
+// Invoke enters the delegate's own thunk, which has no import information.
 bool dg_aot_target_ok(const Dn2CppInterpDgFtn* c, const Dn2CppObject* target)
 {
     if (target == nullptr)
-        return false; // the arms refuse null first (throw_delegate_null_this)
+        return false;
     if (c->aotRecvKind != kRecvUnspecified)
         return intrinsic_receiver_ok(c->aotRecvKind, target);
     return receiver_is_a(c->aotDeclType, target);
@@ -960,8 +950,6 @@ bool dg_sig_position_ok(const Dn2CppTypeInfo* from, const Dn2CppTypeInfo* to)
     return dn2cpp_typeinfo_assignable(from, to) != 0;
 }
 
-// The whole test, asked at both delegate `newobj` arms of a kDgFtnAot closure.
-//
 // An ABSENT Invoke row is a REFUSAL here, where the null-'this' test degrades on
 // the same absence — the asymmetry is deliberate. That one asks "is this patch
 // method static?", whose unknown answer has a legitimate reading, so refusing
@@ -1041,10 +1029,6 @@ const Dn2CppDelegateMethodIdentity* dg_aot_identity(const Dn2CppInterpDgFtn* c)
             }
     }
 }
-
-// One constant for the two `newobj` arms, as kImportRecvFail is for the eight.
-const char* const kDgSigFail
-    = "interp: the delegate target's signature is not the delegate's Invoke signature";
 
 // The patch-side receiver test. A patch method's receiver is arg0 of its frame,
 // and what follows a patch call is `ldfld`/`stfld` at a LOADER-ASSIGNED offset of
@@ -1972,6 +1956,31 @@ void verify_reg_code(const Dn2CppInterpImage* img)
     }
 }
 
+// Directory scans skip incompatible headers. Once the header passes, section
+// and binding errors are fatal in both loaders.
+struct BpiHeaderCheck
+{
+    const char* loadError;
+    const char* skipReason;
+};
+
+BpiHeaderCheck check_bpi_header(const Dn2CppBpiHeader* h, size_t len)
+{
+    if (len < sizeof(Dn2CppBpiHeader))
+        return { "BPI: blob shorter than the header", "shorter than a BPI header" };
+    if (std::memcmp(h->magic, DN2CPP_BPI_MAGIC, sizeof(h->magic)) != 0)
+        return { "BPI: bad magic", "bad BPI magic" };
+    if (h->formatVersion != DN2CPP_BPI_VERSION)
+        return { "BPI: unsupported format version", "unsupported BPI format version" };
+    if ((h->flags & ~DN2CPP_BPI_FLAGS_SUPPORTED) != 0)
+        return { "BPI: unsupported header flags (patch baked for a newer runtime)",
+            "unsupported BPI header flags" };
+    if (h->baseImageAbiHash != dn2cpp_base_image_abi_hash)
+        return { "BPI/base ABI mismatch: rebuild the patch against this base image",
+            "stale BPI (base ABI hash mismatch)" };
+    return {};
+}
+
 } // namespace
 
 // The interner can publish the type-info. Establish the external slot before that
@@ -1988,17 +1997,9 @@ Dn2CppInterpImage* dn2cpp_patch_load(const void* blobPtr, size_t len)
     const uint8_t* blob = static_cast<const uint8_t*>(blobPtr);
     if (blob == nullptr || (reinterpret_cast<uintptr_t>(blob) & 7) != 0)
         interp_fail("BPI: blob must be 8-byte-aligned non-null memory");
-    if (len < sizeof(Dn2CppBpiHeader))
-        interp_fail("BPI: blob shorter than the header");
     const Dn2CppBpiHeader* h = reinterpret_cast<const Dn2CppBpiHeader*>(blob);
-    if (std::memcmp(h->magic, DN2CPP_BPI_MAGIC, sizeof(h->magic)) != 0)
-        interp_fail("BPI: bad magic");
-    if (h->formatVersion != DN2CPP_BPI_VERSION)
-        interp_fail("BPI: unsupported format version");
-    if ((h->flags & ~DN2CPP_BPI_FLAGS_SUPPORTED) != 0)
-        interp_fail("BPI: unsupported header flags (patch baked for a newer runtime)");
-    if (h->baseImageAbiHash != dn2cpp_base_image_abi_hash)
-        interp_fail("BPI/base ABI mismatch: rebuild the patch against this base image");
+    if (const char* error = check_bpi_header(h, len).loadError)
+        interp_fail(error);
     if (h->sectionTableOff + static_cast<uint64_t>(h->sectionCount) * sizeof(Dn2CppBpiSection) > len)
         interp_fail("BPI: section table out of bounds");
 
@@ -2587,6 +2588,81 @@ const ImportBinding& import_at(const Dn2CppInterpImage* img, uint32_t operand, u
     return b;
 }
 
+DN2CPP_FORCE_INLINE Dn2CppInterpDgFtn* load_delegate_method(const Dn2CppInterpImage* img,
+    uint32_t operand)
+{
+    auto* c = static_cast<Dn2CppInterpDgFtn*>(dn2cpp_alloc(sizeof(Dn2CppInterpDgFtn)));
+    c->magic = kDgFtnMagic;
+    c->boundThis = nullptr;
+    if (DN2CPP_BPI_REF_TAG(operand) == DN2CPP_BPI_TAG_PATCH)
+    {
+        uint32_t idx = DN2CPP_BPI_REF_INDEX(operand);
+        if (idx >= img->methodCount)
+            interp_fail("BPI: ldftn patch method index out of bounds");
+        c->kind = kDgFtnPatch;
+        c->img = img;
+        c->methodIdx = idx;
+    }
+    else
+    {
+        dg_ftn_bind_aot(c, import_at(img, operand, DN2CPP_BPI_IMPORT_METHOD));
+    }
+    return c;
+}
+
+// Only a Type import selects delegate construction. Validate it before
+// consuming operands and leave all other references to the constructor path.
+const Dn2CppTypeInfo* delegate_newobj_type(const Dn2CppInterpImage* img, uint32_t operand)
+{
+    if (DN2CPP_BPI_REF_TAG(operand) != DN2CPP_BPI_TAG_IMPORT)
+        return nullptr;
+    uint32_t idx = DN2CPP_BPI_REF_INDEX(operand);
+    if (idx >= img->importCount || img->bindings[idx].kind != DN2CPP_BPI_IMPORT_TYPE)
+        return nullptr;
+    const Dn2CppTypeInfo* dti = img->bindings[idx].type;
+    if (dti == nullptr || (dti->flags & DN2CPP_TF_DELEGATE) == 0)
+        interp_fail("BPI bind: delegate newobj type import is not a delegate");
+    return dti;
+}
+
+DN2CPP_FORCE_INLINE Dn2CppDelegate* bind_delegate(const Dn2CppInterpImage* img,
+    const Dn2CppTypeInfo* dti, Slot targetSlot, Slot ftnSlot)
+{
+    auto* c = static_cast<Dn2CppInterpDgFtn*>(ftnSlot.ref);
+    if (c == nullptr || c->magic != kDgFtnMagic)
+        interp_fail("interp: delegate newobj without a method reference (ldftn)");
+    auto* target = static_cast<Dn2CppObject*>(targetSlot.ref);
+    auto* dg = static_cast<Dn2CppDelegate*>(dn2cpp_alloc(sizeof(Dn2CppDelegate)));
+    dg->type = dti;
+    dg->prev = nullptr;
+    if (c->kind == kDgFtnPatch)
+    {
+        // A static patch method legitimately captures null. Invoke arity
+        // distinguishes it from an instance method with a missing receiver.
+        check_patch_delegate_null_this(img, c->methodIdx, dti, target);
+        dn2cpp_gc_store_ref(&c->boundThis, target);
+        const void* thunk = find_dg_thunk(dti);
+        if (thunk == nullptr)
+            interp_fail("BPI bind: no delegate thunk (Invoke signature outside the bridged surface)");
+        dn2cpp_gc_store_ref(&dg->target, reinterpret_cast<Dn2CppObject*>(c));
+        dg->method = const_cast<void*>(thunk);
+    }
+    else
+    {
+        // AOT targets are always bound instance methods.
+        if (target == nullptr)
+            throw_delegate_null_this();
+        if (!dg_aot_target_ok(c, target))
+            interp_fail(kImportRecvFail);
+        if (!dg_aot_signature_ok(c, dti))
+            interp_fail("interp: the delegate target's signature is not the delegate's Invoke signature");
+        dn2cpp_gc_store_ref(&dg->target, target);
+        dg->method = c->aotFn;
+        dg->identity = dg_aot_identity(c);
+    }
+    return dg;
+}
+
 // Resolves a type-operand EntityRef (isinst/castclass) to a live type-info: an
 // Import-tagged reference to its bound base-image type, a PatchEntity-tagged
 // reference to the loader-constructed patch type-info. Both feed the shared
@@ -3039,6 +3115,98 @@ uint32_t resolve_itf_override(const Dn2CppInterpImage* img, uint32_t typeIdx,
     }
 }
 
+// An override must accept the argument window sized for the named method.
+struct PatchCall
+{
+    uint32_t methodIdx;
+    uint32_t argCount;
+};
+
+PatchCall decode_patch_call(const Dn2CppInterpImage* img, uint32_t operand)
+{
+    uint32_t idx = DN2CPP_BPI_REF_INDEX(operand);
+    if (idx >= img->methodCount)
+        interp_fail("BPI: call method index out of bounds");
+    return { idx, img->methods[idx].argCount };
+}
+
+// A static call can have an empty argument window. A callvirt always needs
+// a receiver, even if the image cleared the instance bit.
+DN2CPP_FORCE_INLINE uint32_t resolve_patch_call(const Dn2CppInterpImage* img, PatchCall call,
+    const Slot* args, uint32_t flags, bool callvirt)
+{
+    if ((flags & 2) == 0 && !callvirt)
+        return call.methodIdx;
+    auto* self = static_cast<Dn2CppObject*>(args[0].ref);
+    if (self == nullptr)
+        dn2cpp_throw_null_reference();
+
+    uint32_t target = call.methodIdx;
+    if (callvirt)
+    {
+        const auto* iti = try_interp_type_info(self->type);
+        if (iti == nullptr || iti->magic != kInterpTypeInfoMagic || iti->img != img)
+            interp_fail("interp: virtual patch dispatch on a non-patch receiver");
+        uint32_t slot = img->methods[call.methodIdx].vtableSlot;
+        if (slot == 0xFFFF)
+            interp_fail("interp: callvirt target occupies no vtable slot");
+        target = resolve_override_method(img, iti->typeIdx, slot);
+        if (target == DN2CPP_BPI_REF_NONE || target >= img->methodCount
+            || img->methods[target].argCount != call.argCount)
+            interp_fail("interp: vtable slot has no interpreted override");
+    }
+    // Field offsets belong to the selected body's declaring type.
+    if (!patch_receiver_ok(img, target, self))
+        interp_fail(kPatchRecvFail);
+    return target;
+}
+
+DN2CPP_FORCE_INLINE void* resolve_import_call(const ImportBinding& b, Dn2CppObject* self,
+    bool callvirt)
+{
+    void* fn = b.fnPtr;
+    if (!b.isInstance)
+        return fn;
+
+    // A direct call needs the named body even on null. Only callvirt faults
+    // on null before entry and dispatches through the receiver's slots.
+    if (fn == nullptr && !callvirt)
+        throw_call_without_body(b);
+    if (self == nullptr)
+    {
+        if (callvirt)
+            dn2cpp_throw_null_reference();
+        return fn;
+    }
+    if (!import_receiver_ok(b, self))
+        interp_fail(kImportRecvFail);
+    if (!callvirt)
+        return fn;
+
+    if (b.isInterface)
+    {
+        if (self->type == nullptr)
+            interp_fail("interp: interface dispatch on a typeless receiver");
+        const void** slots = dn2cpp_resolve_interface(self->type, b.type);
+        fn = const_cast<void*>(slots[b.vtableSlot]);
+        if (fn == nullptr)
+            interp_fail("interp: interface slot is empty");
+    }
+    else if (b.vtableSlot >= 0)
+    {
+        if (self->type == nullptr || self->type->vtable == nullptr)
+            interp_fail("interp: receiver type has no vtable");
+        fn = const_cast<void*>(self->type->vtable[b.vtableSlot]);
+        if (fn == nullptr)
+            interp_fail("interp: receiver vtable slot is empty");
+    }
+    else if (b.gvmDispatcher != nullptr)
+    {
+        fn = b.gvmDispatcher;
+    }
+    return fn;
+}
+
 // Whether a thrown object matches a catch clause: resolve the clause's bound
 // type import and walk the exception's type-info base chain (dn2cpp_isinst).
 // catch (Exception) / catch (object) are catch-all — the same root-type rule
@@ -3457,36 +3625,10 @@ ExecResult interp_run(InterpFrame& f, uint32_t pc)
                         push(v);
                         break;
                     }
-                    case 0xFE06: // ldftn — push a delegate-method closure for the
-                                 // following delegate newobj. A PatchEntity operand
-                                 // is a baked patch method (image + index; the
-                                 // receiver is captured at newobj); an Import operand
-                                 // is a base-image instance method (its AOT pointer
-                                 // becomes the delegate's f_method directly).
+                    case 0xFE06: // ldftn
                     {
-                        auto* c = static_cast<Dn2CppInterpDgFtn*>(
-                            dn2cpp_alloc(sizeof(Dn2CppInterpDgFtn)));
-                        c->magic = kDgFtnMagic;
-                        c->boundThis = nullptr;
-                        if (DN2CPP_BPI_REF_TAG(insn.a) == DN2CPP_BPI_TAG_PATCH)
-                        {
-                            uint32_t idx = DN2CPP_BPI_REF_INDEX(insn.a);
-                            if (idx >= img->methodCount)
-                                interp_fail("BPI: ldftn patch method index out of bounds");
-                            c->kind = kDgFtnPatch;
-                            c->img = img;
-                            c->methodIdx = idx;
-                        }
-                        else
-                        {
-                            // One transcription for both ldftn arms: it carries
-                            // the import's declared receiver forward to the
-                            // delegate newobj, where the receiver exists.
-                            dg_ftn_bind_aot(c,
-                                import_at(img, insn.a, DN2CPP_BPI_IMPORT_METHOD));
-                        }
                         Slot v{};
-                        v.ref = c;
+                        v.ref = load_delegate_method(img, insn.a);
                         push(v);
                         break;
                     }
@@ -3498,77 +3640,15 @@ ExecResult interp_run(InterpFrame& f, uint32_t pc)
                                // callvirt on a NON-virtual patch method canonicalizes
                                // to call at bake time (exact dispatch either way).
                     {
-                        uint32_t tag = DN2CPP_BPI_REF_TAG(insn.a);
-                        if (tag == DN2CPP_BPI_TAG_PATCH)
+                        if (DN2CPP_BPI_REF_TAG(insn.a) == DN2CPP_BPI_TAG_PATCH)
                         {
-                            uint32_t idx = DN2CPP_BPI_REF_INDEX(insn.a);
-                            if (idx >= img->methodCount)
-                                interp_fail("BPI: call method index out of bounds");
-                            int32_t n = static_cast<int32_t>(img->methods[idx].argCount);
+                            PatchCall call = decode_patch_call(img, insn.a);
+                            int32_t n = static_cast<int32_t>(call.argCount);
                             if (sp < n)
                                 interp_fail("interp: eval stack underflow at call");
-                            // &stack[sp - n] holds the arguments in parameter order;
-                            // the callee copies them into its frame before this
-                            // frame's stack is touched again. b bit1 = instance:
-                            // arg0 is the receiver, null-checked here (the C#
-                            // callvirt contract).
-                            //
-                            // Every null guard in the two dispatch loops raises
-                            // the catchable NullReferenceException rather than a
-                            // dn2cpp_fail abort, so an interpreted try/catch
-                            // around a null dereference behaves as on real .NET.
-                            // The throw lands in the dispatch loop's own catch
-                            // below, which discards the half-consumed eval stack
-                            // (sp = 0) before running this frame's handlers.
                             sp -= n;
-                            // The instance bit OR the opcode: a callvirt has a
-                            // receiver by definition, and the virtual-dispatch
-                            // arm below reads self->type unconditionally, so
-                            // leaving the guard to a bit the image carries makes
-                            // an image that clears it a segfault rather than a
-                            // throw. The converter always sets it, so this costs
-                            // nothing on a well-formed image.
-                            if (((insn.b & 2) || insn.op == 0x6F) && stack[sp].ref == nullptr)
-                                dn2cpp_throw_null_reference();
-                            uint32_t target = idx;
-                            if (insn.op == 0x6F)
-                            {
-                                // Interpreted virtual dispatch: the receiver of a
-                                // virtual patch method is a patch instance (its
-                                // static type is a patch class), so its type-info
-                                // is an extended interp record; the baked method's
-                                // frozen slot re-resolves down the receiver's
-                                // patch chain, landing on a re-override when the
-                                // receiver is a derived patch type.
-                                auto* self = static_cast<Dn2CppObject*>(stack[sp].ref);
-                                const auto* iti = try_interp_type_info(self->type);
-                                if (iti == nullptr || iti->magic != kInterpTypeInfoMagic
-                                    || iti->img != img)
-                                    interp_fail("interp: virtual patch dispatch on a non-patch receiver");
-                                if (img->methods[idx].vtableSlot == 0xFFFF)
-                                    interp_fail("interp: callvirt target occupies no vtable slot");
-                                target = resolve_override_method(img, iti->typeIdx,
-                                    img->methods[idx].vtableSlot);
-                                if (target == DN2CPP_BPI_REF_NONE || target >= img->methodCount
-                                    || img->methods[target].argCount != static_cast<uint32_t>(n))
-                                    interp_fail("interp: vtable slot has no interpreted override");
-                            }
-                            // The first call into a patch type from outside it
-                            // runs the callee type's static constructor first
-                            // (lazy, exactly once).
-                            // The receiver's TYPE, which only the virtual arm
-                            // above states (magic stamp plus a re-resolve down
-                            // the receiver's own chain). The body a call enters
-                            // reads fields at the DECLARING type's
-                            // loader-assigned offsets: off the end of a shorter
-                            // object that is an out-of-range write, not a
-                            // misread. Asked under the same condition as the
-                            // null test, so a static call's arg0 is never
-                            // mistaken for a receiver.
-                            if (((insn.b & 2) || insn.op == 0x6F)
-                                && !patch_receiver_ok(img, target,
-                                    static_cast<Dn2CppObject*>(stack[sp].ref)))
-                                interp_fail(kPatchRecvFail);
+                            uint32_t target = resolve_patch_call(img, call, &stack[sp],
+                                insn.b, insn.op == 0x6F);
                             if (img->methods[target].declTypeIdx != m.declTypeIdx)
                                 interp_ensure_cctor(img, img->methods[target].declTypeIdx, depth);
                             Slot r = interp_call(img, target, &stack[sp], depth + 1);
@@ -3696,73 +3776,14 @@ ExecResult interp_run(InterpFrame& f, uint32_t pc)
                             }
                             case kShapeInvoker:
                             {
-                                // The generic path: scalars box into the invoker
-                                // thunk's Dn2CppObject** args (it unboxes payloads at
-                                // its precise C++ widths), references pass through. A
-                                // callvirt on a virtual method fetches the target from
-                                // the live receiver's vtable or interface map — the
-                                // same slot the AOT call site would dispatch — or, on
-                                // a generic virtual one, enters the dispatcher the AOT
-                                // call site would; call (and a non-virtual callvirt)
-                                // uses the bound fnPtr directly: the named row's own
-                                // body, an interface's default one included. A ctor
-                                // import reached by `call` is the base-ctor chain
-                                // of an inheriting patch constructor — an ordinary
-                                // instance call on the half-built receiver.
+                                // Reject virtual construction before boxing any arguments.
                                 if (b.isCtor && insn.op == 0x6F)
                                     interp_fail("interp: a constructor import is not a callvirt target");
                                 Dn2CppObject* callArgs[kMaxImportArgs];
                                 for (uint32_t j = b.argCount; j-- > 0;)
                                     callArgs[j] = marshal_slot_to_object(b.args[j], pop());
-                                Dn2CppObject* self = nullptr;
-                                void* fn = b.fnPtr;
-                                if (b.isInstance)
-                                {
-                                    self = static_cast<Dn2CppObject*>(pop().ref);
-                                    if (fn == nullptr && insn.op != 0x6F)
-                                        throw_call_without_body(b);
-                                    // A call passes null into the named body;
-                                    // callvirt faults before entering it.
-                                    if (self == nullptr && insn.op == 0x6F)
-                                        dn2cpp_throw_null_reference();
-                                    // The vtable index below came from the
-                                    // DECLARED type, and a receiver that is not
-                                    // one carries no length for it: an
-                                    // out-of-range read, then a call through
-                                    // whatever it held. The non-virtual path is
-                                    // milder and still wrong: the bound body
-                                    // reads fields at the declared offsets.
-                                    if (self != nullptr && !import_receiver_ok(b, self))
-                                        interp_fail(kImportRecvFail);
-                                    if (insn.op == 0x6F && b.isInterface)
-                                    {
-                                        // Interface dispatch: resolve the slot fn
-                                        // from the receiver's live interface map
-                                        // (an AOT implementation, or an N2M
-                                        // interface trampoline into an interpreted
-                                        // one). resolve_interface fails loudly if
-                                        // the receiver does not implement it.
-                                        if (self->type == nullptr)
-                                            interp_fail("interp: interface dispatch on a typeless receiver");
-                                        const void** slots =
-                                            dn2cpp_resolve_interface(self->type, b.type);
-                                        fn = const_cast<void*>(slots[b.vtableSlot]);
-                                        if (fn == nullptr)
-                                            interp_fail("interp: interface slot is empty");
-                                    }
-                                    else if (insn.op == 0x6F && b.vtableSlot >= 0)
-                                    {
-                                        if (self->type == nullptr || self->type->vtable == nullptr)
-                                            interp_fail("interp: receiver type has no vtable");
-                                        fn = const_cast<void*>(self->type->vtable[b.vtableSlot]);
-                                        if (fn == nullptr)
-                                            interp_fail("interp: receiver vtable slot is empty");
-                                    }
-                                    else if (insn.op == 0x6F && b.gvmDispatcher != nullptr)
-                                    {
-                                        fn = b.gvmDispatcher;
-                                    }
-                                }
+                                auto* self = b.isInstance ? static_cast<Dn2CppObject*>(pop().ref) : nullptr;
+                                void* fn = resolve_import_call(b, self, insn.op == 0x6F);
                                 dn2cpp_run_initializer(b.initializer);
                                 Dn2CppObject* r =
                                     reinterpret_cast<InvokerFn>(b.invoker)(fn, self, callArgs, b.retType);
@@ -3858,90 +3879,16 @@ ExecResult interp_run(InterpFrame& f, uint32_t pc)
                             push(v);
                             break;
                         }
-                        // A Type import operand is a delegate construction (the ctor
-                        // is a base-image delegate's `.ctor(object, native int)`): pop
-                        // the method closure `ldftn` built and the target below it, and
-                        // build a real Dn2CppDelegate over the uniform delegate layout.
-                        // A patch-method closure captures the receiver and takes the
-                        // delegate's pre-emitted thunk as f_method (so Invoke lands on
-                        // the interpreter); a base-image-method closure yields the
-                        // natural AOT delegate (f_method = the method pointer).
-                        if (DN2CPP_BPI_REF_TAG(insn.a) == DN2CPP_BPI_TAG_IMPORT)
+                        if (const auto* dti = delegate_newobj_type(img, insn.a))
                         {
-                            uint32_t ti = DN2CPP_BPI_REF_INDEX(insn.a);
-                            if (ti < img->importCount
-                                && img->bindings[ti].kind == DN2CPP_BPI_IMPORT_TYPE)
-                            {
-                                const Dn2CppTypeInfo* dti = img->bindings[ti].type;
-                                if (dti == nullptr || (dti->flags & DN2CPP_TF_DELEGATE) == 0)
-                                    interp_fail("BPI bind: delegate newobj type import is not a delegate");
-                                if (sp < 2)
-                                    interp_fail("interp: eval stack underflow at delegate newobj");
-                                Slot ftnSlot = pop();
-                                Slot targetSlot = pop();
-                                auto* c = static_cast<Dn2CppInterpDgFtn*>(ftnSlot.ref);
-                                if (c == nullptr || c->magic != kDgFtnMagic)
-                                    interp_fail("interp: delegate newobj without a method reference (ldftn)");
-                                auto* dg = static_cast<Dn2CppDelegate*>(
-                                    dn2cpp_alloc(sizeof(Dn2CppDelegate)));
-                                dg->type = dti;
-                                dg->prev = nullptr;
-                                if (c->kind == kDgFtnPatch)
-                                {
-                                    // Refuse a null 'this' when the patch method
-                                    // is an INSTANCE method, at construction as
-                                    // real .NET does. Instance-ness is derived
-                                    // from the delegate's Invoke arity; a table
-                                    // that cannot answer degrades.
-                                    check_patch_delegate_null_this(img, c->methodIdx, dti,
-                                        static_cast<Dn2CppObject*>(targetSlot.ref));
-                                    dn2cpp_gc_store_ref(&c->boundThis, static_cast<Dn2CppObject*>(targetSlot.ref));
-                                    const void* thunk = find_dg_thunk(dti);
-                                    if (thunk == nullptr)
-                                        interp_fail("BPI bind: no delegate thunk (Invoke signature outside the bridged surface)");
-                                    dn2cpp_gc_store_ref(
-                                        &dg->target, reinterpret_cast<Dn2CppObject*>(c));
-                                    dg->method = const_cast<void*>(thunk);
-                                }
-                                else
-                                {
-                                    // Unconditional, where the arm above is not:
-                                    // a null captured receiver is legitimate for
-                                    // a STATIC patch method, so that arm derives
-                                    // instance-ness from the Invoke arity.
-                                    // kDgFtnAot is always a bound INSTANCE
-                                    // method (the ldftn arm rejects static AOT
-                                    // targets), so a null target can mean
-                                    // nothing else. Refuse at construction, like
-                                    // real .NET.
-                                    if (targetSlot.ref == nullptr)
-                                        throw_delegate_null_this();
-                                    // The capture is the only point at which the
-                                    // receiver of an AOT delegate's method is
-                                    // visible to the interpreter: Invoke
-                                    // re-enters through the delegate's own thunk,
-                                    // so a bad `this` bound here reaches the
-                                    // method with nothing in between.
-                                    if (!dg_aot_target_ok(c,
-                                            static_cast<Dn2CppObject*>(targetSlot.ref)))
-                                        interp_fail(kImportRecvFail);
-                                    // And the rest of the call: the pointer is
-                                    // invoked through the delegate's own Invoke
-                                    // ABI, so a target whose real signature is a
-                                    // different one is called with registers the
-                                    // caller never set.
-                                    if (!dg_aot_signature_ok(c, dti))
-                                        interp_fail(kDgSigFail);
-                                    dn2cpp_gc_store_ref(
-                                        &dg->target, static_cast<Dn2CppObject*>(targetSlot.ref));
-                                    dg->method = c->aotFn;
-                                    dg->identity = dg_aot_identity(c);
-                                }
-                                Slot v{};
-                                v.ref = dg;
-                                push(v);
-                                break;
-                            }
+                            if (sp < 2)
+                                interp_fail("interp: eval stack underflow at delegate newobj");
+                            Slot ftnSlot = pop();
+                            Slot targetSlot = pop();
+                            Slot v{};
+                            v.ref = bind_delegate(img, dti, targetSlot, ftnSlot);
+                            push(v);
+                            break;
                         }
                         const ImportBinding& b = import_at(img, insn.a, DN2CPP_BPI_IMPORT_METHOD);
                         if (sp < static_cast<int32_t>(b.argCount))
@@ -4801,32 +4748,9 @@ ExecResult interp_run_reg(InterpFrame& f, uint32_t pc)
                     DN2CPP_REG_BRCMP(R_BLT_UN_F64, kKindF64, CmpOp::Lt, true)
                     DN2CPP_REG_BRCMP(R_BEQ_REF, kKindRef, CmpOp::Eq, false)
                     DN2CPP_REG_BRCMP(R_BNE_UN_REF, kKindRef, CmpOp::Ne, true)
-                    case R_LDFTN: // the delegate-method closure for the following
-                                  // delegate newobj — the stack loop's ldftn arm,
-                                  // dst = regs[r0]
-                    {
-                        auto* c = static_cast<Dn2CppInterpDgFtn*>(
-                            dn2cpp_alloc(sizeof(Dn2CppInterpDgFtn)));
-                        c->magic = kDgFtnMagic;
-                        c->boundThis = nullptr;
-                        if (DN2CPP_BPI_REF_TAG(insn.a) == DN2CPP_BPI_TAG_PATCH)
-                        {
-                            uint32_t idx = DN2CPP_BPI_REF_INDEX(insn.a);
-                            if (idx >= img->methodCount)
-                                interp_fail("BPI: ldftn patch method index out of bounds");
-                            c->kind = kDgFtnPatch;
-                            c->img = img;
-                            c->methodIdx = idx;
-                        }
-                        else
-                        {
-                            // As the stack loop's arm.
-                            dg_ftn_bind_aot(c,
-                                import_at(img, insn.a, DN2CPP_BPI_IMPORT_METHOD));
-                        }
-                        regs[r0].ref = c;
+                    case R_LDFTN:
+                        regs[r0].ref = load_delegate_method(img, insn.a);
                         break;
-                    }
                     case R_CALL:     // r0 = window base; a = method EntityRef; b bit0 =
                     case R_CALLVIRT: // hasResult (into regs[r0]), bit1 = null-check —
                                      // the stack loop's call/callvirt arms over a
@@ -4835,53 +4759,10 @@ ExecResult interp_run_reg(InterpFrame& f, uint32_t pc)
                     {
                         if (DN2CPP_BPI_REF_TAG(insn.a) == DN2CPP_BPI_TAG_PATCH)
                         {
-                            uint32_t idx = DN2CPP_BPI_REF_INDEX(insn.a);
-                            if (idx >= img->methodCount)
-                                interp_fail("BPI: call method index out of bounds");
-                            uint32_t n = img->methods[idx].argCount;
-                            // &regs[r0] holds the arguments in parameter order;
-                            // the callee copies them into its own frame. b bit1 =
-                            // instance: window[0] is the receiver, null-checked
-                            // here (the C# callvirt contract).
+                            PatchCall call = decode_patch_call(img, insn.a);
                             Slot* window = &regs[r0];
-                            // As the stack loop's arm: the instance bit OR the
-                            // opcode, so the virtual-dispatch read of self->type
-                            // below cannot be reached with a null receiver by an
-                            // image that clears the bit.
-                            if (((insn.b & 2) || insn.op == R_CALLVIRT) && window[0].ref == nullptr)
-                                dn2cpp_throw_null_reference();
-                            uint32_t target = idx;
-                            if (insn.op == R_CALLVIRT)
-                            {
-                                // Interpreted virtual dispatch: as in the stack
-                                // loop, the baked method's frozen slot re-resolves
-                                // down the receiver's patch chain.
-                                auto* self = static_cast<Dn2CppObject*>(window[0].ref);
-                                const auto* iti = try_interp_type_info(self->type);
-                                if (iti == nullptr || iti->magic != kInterpTypeInfoMagic
-                                    || iti->img != img)
-                                    interp_fail("interp: virtual patch dispatch on a non-patch receiver");
-                                if (img->methods[idx].vtableSlot == 0xFFFF)
-                                    interp_fail("interp: callvirt target occupies no vtable slot");
-                                target = resolve_override_method(img, iti->typeIdx,
-                                    img->methods[idx].vtableSlot);
-                                if (target == DN2CPP_BPI_REF_NONE || target >= img->methodCount
-                                    || img->methods[target].argCount != n)
-                                    interp_fail("interp: vtable slot has no interpreted override");
-                            }
-                            // The receiver's TYPE, which only the virtual arm
-                            // above states (magic stamp plus a re-resolve down
-                            // the receiver's own chain). The body a call enters
-                            // reads fields at the DECLARING type's
-                            // loader-assigned offsets: off the end of a shorter
-                            // object that is an out-of-range write, not a
-                            // misread. Asked under the same condition as the
-                            // null test, so a static call's arg0 is never
-                            // mistaken for a receiver.
-                            if (((insn.b & 2) || insn.op == R_CALLVIRT)
-                                && !patch_receiver_ok(img, target,
-                                    static_cast<Dn2CppObject*>(window[0].ref)))
-                                interp_fail(kPatchRecvFail);
+                            uint32_t target = resolve_patch_call(img, call, window,
+                                insn.b, insn.op == R_CALLVIRT);
                             if (img->methods[target].declTypeIdx != m.declTypeIdx)
                                 interp_ensure_cctor(img, img->methods[target].declTypeIdx, depth);
                             Slot r = interp_call(img, target, window, depth + 1);
@@ -4995,41 +4876,8 @@ ExecResult interp_run_reg(InterpFrame& f, uint32_t pc)
                                 Dn2CppObject* callArgs[kMaxImportArgs];
                                 for (uint32_t j = 0; j < b.argCount; j++)
                                     callArgs[j] = marshal_slot_to_object(b.args[j], window[argBase + j]);
-                                Dn2CppObject* self = nullptr;
-                                void* fn = b.fnPtr;
-                                if (b.isInstance)
-                                {
-                                    self = static_cast<Dn2CppObject*>(window[0].ref);
-                                    if (fn == nullptr && insn.op != R_CALLVIRT)
-                                        throw_call_without_body(b);
-                                    if (self == nullptr && insn.op == R_CALLVIRT)
-                                        dn2cpp_throw_null_reference();
-                                    // As the stack loop's arm above.
-                                    if (self != nullptr && !import_receiver_ok(b, self))
-                                        interp_fail(kImportRecvFail);
-                                    if (insn.op == R_CALLVIRT && b.isInterface)
-                                    {
-                                        if (self->type == nullptr)
-                                            interp_fail("interp: interface dispatch on a typeless receiver");
-                                        const void** slots =
-                                            dn2cpp_resolve_interface(self->type, b.type);
-                                        fn = const_cast<void*>(slots[b.vtableSlot]);
-                                        if (fn == nullptr)
-                                            interp_fail("interp: interface slot is empty");
-                                    }
-                                    else if (insn.op == R_CALLVIRT && b.vtableSlot >= 0)
-                                    {
-                                        if (self->type == nullptr || self->type->vtable == nullptr)
-                                            interp_fail("interp: receiver type has no vtable");
-                                        fn = const_cast<void*>(self->type->vtable[b.vtableSlot]);
-                                        if (fn == nullptr)
-                                            interp_fail("interp: receiver vtable slot is empty");
-                                    }
-                                    else if (insn.op == R_CALLVIRT && b.gvmDispatcher != nullptr)
-                                    {
-                                        fn = b.gvmDispatcher;
-                                    }
-                                }
+                                auto* self = b.isInstance ? static_cast<Dn2CppObject*>(window[0].ref) : nullptr;
+                                void* fn = resolve_import_call(b, self, insn.op == R_CALLVIRT);
                                 dn2cpp_run_initializer(b.initializer);
                                 Dn2CppObject* r =
                                     reinterpret_cast<InvokerFn>(b.invoker)(fn, self, callArgs, b.retType);
@@ -5104,76 +4952,12 @@ ExecResult interp_run_reg(InterpFrame& f, uint32_t pc)
                             regs[r0].ref = obj;
                             break;
                         }
-                        // A Type import operand is a delegate construction; the
-                        // window is [target, ftn] (the stack loop's arm pops
-                        // ftn, then target).
-                        if (DN2CPP_BPI_REF_TAG(insn.a) == DN2CPP_BPI_TAG_IMPORT)
+                        if (const auto* dti = delegate_newobj_type(img, insn.a))
                         {
-                            uint32_t ti = DN2CPP_BPI_REF_INDEX(insn.a);
-                            if (ti < img->importCount
-                                && img->bindings[ti].kind == DN2CPP_BPI_IMPORT_TYPE)
-                            {
-                                const Dn2CppTypeInfo* dti = img->bindings[ti].type;
-                                if (dti == nullptr || (dti->flags & DN2CPP_TF_DELEGATE) == 0)
-                                    interp_fail("BPI bind: delegate newobj type import is not a delegate");
-                                Slot targetSlot = regs[r0];
-                                Slot ftnSlot = regs[r0 + 1];
-                                auto* c = static_cast<Dn2CppInterpDgFtn*>(ftnSlot.ref);
-                                if (c == nullptr || c->magic != kDgFtnMagic)
-                                    interp_fail("interp: delegate newobj without a method reference (ldftn)");
-                                auto* dg = static_cast<Dn2CppDelegate*>(
-                                    dn2cpp_alloc(sizeof(Dn2CppDelegate)));
-                                dg->type = dti;
-                                dg->prev = nullptr;
-                                if (c->kind == kDgFtnPatch)
-                                {
-                                    // Refuse a null 'this' when the patch method
-                                    // is an INSTANCE method, at construction as
-                                    // real .NET does. Instance-ness is derived
-                                    // from the delegate's Invoke arity; a table
-                                    // that cannot answer degrades.
-                                    check_patch_delegate_null_this(img, c->methodIdx, dti,
-                                        static_cast<Dn2CppObject*>(targetSlot.ref));
-                                    dn2cpp_gc_store_ref(&c->boundThis, static_cast<Dn2CppObject*>(targetSlot.ref));
-                                    const void* thunk = find_dg_thunk(dti);
-                                    if (thunk == nullptr)
-                                        interp_fail("BPI bind: no delegate thunk (Invoke signature outside the bridged surface)");
-                                    dn2cpp_gc_store_ref(
-                                        &dg->target, reinterpret_cast<Dn2CppObject*>(c));
-                                    dg->method = const_cast<void*>(thunk);
-                                }
-                                else
-                                {
-                                    // As the stack loop's arm: a kDgFtnAot target is a
-                                    // bound instance method, so null is never
-                                    // legitimate — refuse at construction,
-                                    // like real .NET (throw_delegate_null_this).
-                                    // Unconditional here, where the kDgFtnPatch
-                                    // arm above must first derive instance-ness:
-                                    // the ldftn arm rejects a static AOT target
-                                    // outright, so there is nothing a null could
-                                    // legitimately mean.
-                                    if (targetSlot.ref == nullptr)
-                                        throw_delegate_null_this();
-                                    // As the stack loop's arm above.
-                                    if (!dg_aot_target_ok(c,
-                                            static_cast<Dn2CppObject*>(targetSlot.ref)))
-                                        interp_fail(kImportRecvFail);
-                                    // And the rest of the call: the pointer is
-                                    // invoked through the delegate's own Invoke
-                                    // ABI, so a target whose real signature is a
-                                    // different one is called with registers the
-                                    // caller never set.
-                                    if (!dg_aot_signature_ok(c, dti))
-                                        interp_fail(kDgSigFail);
-                                    dn2cpp_gc_store_ref(
-                                        &dg->target, static_cast<Dn2CppObject*>(targetSlot.ref));
-                                    dg->method = c->aotFn;
-                                    dg->identity = dg_aot_identity(c);
-                                }
-                                regs[r0].ref = dg;
-                                break;
-                            }
+                            Slot targetSlot = regs[r0];
+                            Slot ftnSlot = regs[r0 + 1];
+                            regs[r0].ref = bind_delegate(img, dti, targetSlot, ftnSlot);
+                            break;
                         }
                         const ImportBinding& b = import_at(img, insn.a, DN2CPP_BPI_IMPORT_METHOD);
                         if (b.callShape == kShapeExceptionNew)
@@ -6249,20 +6033,9 @@ int32_t dn2cpp_hotupdate_load_dir(Dn2CppString* dirPath)
         size_t len = 0;
         const char* skip = nullptr;
         uint8_t* blob = hotupdate_read_file(full, &len, &skip);
+        const auto* h = reinterpret_cast<const Dn2CppBpiHeader*>(blob);
         if (blob != nullptr)
-        {
-            const auto* h = reinterpret_cast<const Dn2CppBpiHeader*>(blob);
-            if (len < sizeof(Dn2CppBpiHeader))
-                skip = "shorter than a BPI header";
-            else if (std::memcmp(h->magic, DN2CPP_BPI_MAGIC, sizeof(h->magic)) != 0)
-                skip = "bad BPI magic";
-            else if (h->formatVersion != DN2CPP_BPI_VERSION)
-                skip = "unsupported BPI format version";
-            else if ((h->flags & ~DN2CPP_BPI_FLAGS_SUPPORTED) != 0)
-                skip = "unsupported BPI header flags";
-            else if (h->baseImageAbiHash != dn2cpp_base_image_abi_hash)
-                skip = "stale BPI (base ABI hash mismatch)";
-        }
+            skip = check_bpi_header(h, len).skipReason;
         if (skip != nullptr)
         {
             std::fprintf(stderr, "dn2cpp hotupdate: skipping %s: %s\n", full, skip);
@@ -6280,7 +6053,7 @@ int32_t dn2cpp_hotupdate_load_dir(Dn2CppString* dirPath)
         std::memcpy(nameCopy, name, nameLen + 1);
         cands[count].blob = blob;
         cands[count].len = len;
-        cands[count].version = reinterpret_cast<const Dn2CppBpiHeader*>(blob)->patchVersion;
+        cands[count].version = h->patchVersion;
         cands[count].name = nameCopy;
         dn2cpp_gc_write_barrier(&cands[count]); // `name` above is a plain store
         count++;
