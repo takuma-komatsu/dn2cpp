@@ -9207,6 +9207,11 @@ Dn2CppString* dn2cpp_format_int_c(int64_t v, int32_t byteWidth, Dn2CppString* fm
 Dn2CppString* dn2cpp_format_uint_c(uint64_t v, int32_t byteWidth, Dn2CppString* fmt, const Dn2CppNumberFormatInfo* n);
 Dn2CppString* dn2cpp_format_r8_c(double v, Dn2CppString* fmt, const Dn2CppNumberFormatInfo* n);
 Dn2CppString* dn2cpp_format_r4_c(float v, Dn2CppString* fmt, const Dn2CppNumberFormatInfo* n);
+// The most digits a floating-point precision prints; the formatters' buffers are sized by it.
+#define DN2CPP_MAX_REAL_PRECISION 999
+// "G" with a precision of 1 to DN2CPP_MAX_REAL_PRECISION.
+Dn2CppString* dn2cpp_double_to_string_precision_c(double v, int precision, bool lowerExponent,
+                                                  const Dn2CppNumberFormatInfo* n);
 // A custom format of digits[0..count) x 10^-scale (count <= 29); nullptr when
 // `fmt` is standard. Decimal formats its exact digits, never a double's.
 Dn2CppString* dn2cpp_format_decimal_custom_c(const char* digits, int32_t count, int32_t scale,

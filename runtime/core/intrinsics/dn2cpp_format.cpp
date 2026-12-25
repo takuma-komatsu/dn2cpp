@@ -9,7 +9,9 @@
 // matches real .NET.
 #include "dn2cpp_core.h"
 
+#include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -339,11 +341,12 @@ static Dn2CppCustomDigits dn2cpp_custom_digits_real(double mag, int precision)
     if (mag != 0.0)
     {
         char eb[40];
-        int len = std::snprintf(eb, sizeof(eb), "%.*e", precision - 1, mag);
-        int i = 0;
-        for (; i < len && eb[i] != 'e'; i++)
-            if (eb[i] != '.') x.d[x.n++] = eb[i];
-        x.scale = std::atoi(eb + i + 1) + 1;
+        const char* end = std::to_chars(eb, eb + sizeof(eb), mag, std::chars_format::scientific, precision - 1).ptr;
+        const char* p = eb;
+        for (; *p != 'e'; p++)
+            if (*p != '.') x.d[x.n++] = *p;
+        std::from_chars(p + (p[1] == '+' ? 2 : 1), end, x.scale);
+        x.scale++;
     }
     dn2cpp_custom_digits_trim(x);
     return x;
@@ -860,9 +863,8 @@ static int dn2cpp_group_width(int n, const unsigned char* sepAfter, Dn2CppString
     return w;
 }
 
-// The widest integer part either renderer below can produce: %.0f of a finite
-// double is at most 309 digits, and the exact-integer path at most 20.
-#define DN2CPP_MAX_INT_DIGITS 320
+// The widest integer part of a finite double.
+#define DN2CPP_MAX_INT_DIGITS 309
 
 // Render a non-negative magnitude `mag` with `prec` fraction digits, inserting
 // the culture group separator at the culture's group sizes and using `dec` for
@@ -873,13 +875,11 @@ static Dn2CppString* dn2cpp_localize_fixed_mag(double mag, int prec, Dn2CppStrin
                                                Dn2CppString* dec, const int8_t* sizes,
                                                int sizeCount, bool doGroup)
 {
-    char buf[DN2CPP_MAX_INT_DIGITS + 192];
-    int len = std::snprintf(buf, sizeof(buf), "%.*f", prec, mag);
-    if (len < 0) len = 0;
-    if (len > static_cast<int>(sizeof(buf)) - 1) len = static_cast<int>(sizeof(buf)) - 1;
-    int dot = len;
-    for (int i = 0; i < len; i++) if (buf[i] == '.') { dot = i; break; }
-    unsigned char sepAfter[DN2CPP_MAX_INT_DIGITS + 192];
+    char buf[DN2CPP_MAX_INT_DIGITS + 1 + DN2CPP_MAX_REAL_PRECISION];
+    char* end = std::to_chars(buf, buf + sizeof(buf), mag, std::chars_format::fixed, prec).ptr;
+    int len = static_cast<int>(end - buf);
+    int dot = static_cast<int>(std::find(buf, end, '.') - buf);
+    unsigned char sepAfter[DN2CPP_MAX_INT_DIGITS];
     // .NET skips grouping when the rounded number has no integer digits.
     if (doGroup && !(dot == 1 && buf[0] == '0'))
         dn2cpp_group_marks(dot, sizes, sizeCount, sepAfter);
@@ -971,25 +971,6 @@ static Dn2CppString* dn2cpp_lay_pattern(const char16_t* tpl, char16_t symCh, Dn2
         else dst[o++] = c;
     }
     return s;
-}
-
-// Normalize a printf exponential ("1.05E+03") to .NET's >=3-digit exponent
-// ("1.05E+003") in-place into `out` (ASCII); returns the new length. printf emits
-// a min-2-digit exponent, .NET a min-3-digit one.
-static int dn2cpp_pad_exponent_buf(const char* buf, int len, char* out)
-{
-    int e = 0;
-    while (e < len && buf[e] != 'e' && buf[e] != 'E') e++;
-    if (e >= len) { std::memcpy(out, buf, len); return len; } // no exponent marker
-    int sign = e + 1;             // '+'/'-' position
-    int firstDigit = sign + 1;
-    int digits = len - firstDigit;
-    int zeros = digits < 3 ? 3 - digits : 0;
-    int o = 0;
-    for (int i = 0; i <= sign; i++) out[o++] = buf[i];
-    for (int z = 0; z < zeros; z++) out[o++] = '0';
-    for (int i = firstDigit; i < len; i++) out[o++] = buf[i];
-    return o;
 }
 
 static const char16_t* const s_numberNeg[5] = { u"(n)", u"-n", u"- n", u"n-", u"n -" };
@@ -1152,80 +1133,6 @@ Dn2CppString* dn2cpp_format_decimal_standard_c(const char* digits, int32_t count
     return neg ? dn2cpp_string_concat2(nfi->negativeSign, result) : result;
 }
 
-// General format ("G"/"g") with `prec` >= 1 significant digits, choosing fixed or
-// scientific notation by .NET's rule: scientific when the decimal exponent is < -4
-// or >= the precision. Scientific uses a >=2-digit exponent (unlike `:E`'s >=3) and
-// trims trailing mantissa zeros.
-static Dn2CppString* dn2cpp_format_g(double v, int prec, bool upper, const Dn2CppNumberFormatInfo* nfi)
-{
-    if (v == 0.0)
-        return std::signbit(v) ? dn2cpp_localize_ascii("-0", 2, nfi)
-                               : dn2cpp_string_from_ascii("0", 1);
-    bool neg = v < 0.0;
-    double mag = neg ? -v : v;
-    // Correctly-rounded `prec` significant digits + the decimal exponent.
-    char eb[64];
-    std::snprintf(eb, sizeof(eb), "%.*e", prec - 1, mag);
-    char digits[20];
-    int nd = 0, i = 0;
-    for (; eb[i] != '\0' && eb[i] != 'e' && eb[i] != 'E'; i++)
-        if (eb[i] != '.')
-            digits[nd++] = eb[i];
-    int E = std::atoi(eb + i + 1);
-    bool sci = (E < -4) || (E >= prec);
-    char out[80];
-    int o = 0;
-    if (neg)
-        out[o++] = '-';
-    if (sci)
-    {
-        out[o++] = digits[0];
-        int last = nd;
-        while (last > 1 && digits[last - 1] == '0')
-            last--;
-        if (last > 1)
-        {
-            out[o++] = '.';
-            for (int k = 1; k < last; k++)
-                out[o++] = digits[k];
-        }
-        out[o++] = upper ? 'E' : 'e';
-        out[o++] = E < 0 ? '-' : '+';
-        char ex[8];
-        int xl = std::snprintf(ex, sizeof(ex), "%02d", E < 0 ? -E : E);
-        for (int k = 0; k < xl; k++)
-            out[o++] = ex[k];
-    }
-    else if (E >= 0)
-    {
-        int intDigits = E + 1;
-        for (int k = 0; k < intDigits; k++)
-            out[o++] = k < nd ? digits[k] : '0';
-        int last = nd;
-        while (last > intDigits && digits[last - 1] == '0')
-            last--;
-        if (last > intDigits)
-        {
-            out[o++] = '.';
-            for (int k = intDigits; k < last; k++)
-                out[o++] = digits[k];
-        }
-    }
-    else
-    {
-        out[o++] = '0';
-        out[o++] = '.';
-        for (int k = 0; k < -E - 1; k++)
-            out[o++] = '0';
-        int last = nd;
-        while (last > 1 && digits[last - 1] == '0')
-            last--;
-        for (int k = 0; k < last; k++)
-            out[o++] = digits[k];
-    }
-    return dn2cpp_localize_ascii(out, o, nfi);
-}
-
 Dn2CppString* dn2cpp_format_r8_c(double v, Dn2CppString* fmt, const Dn2CppNumberFormatInfo* nfi)
 {
     nfi = dn2cpp_nfi_or_current(nfi);
@@ -1237,8 +1144,7 @@ Dn2CppString* dn2cpp_format_r8_c(double v, Dn2CppString* fmt, const Dn2CppNumber
     // NaN/±Infinity render as the culture symbols for every standard numeric spec.
     if (std::isnan(v)) return nfi->nan;
     if (std::isinf(v)) return v < 0 ? nfi->negInf : nfi->posInf;
-    char buf[80];
-    int len;
+    prec = std::min(prec, DN2CPP_MAX_REAL_PRECISION);
     bool neg = std::signbit(v);
     double mag = neg ? -v : v;
     switch (letter)
@@ -1264,16 +1170,22 @@ Dn2CppString* dn2cpp_format_r8_c(double v, Dn2CppString* fmt, const Dn2CppNumber
             // Scientific notation: default 6 mantissa digits, exponent padded to 3.
             // dn2cpp_localize_ascii maps '.'->decimal and the (mantissa/exponent)
             // '-' sign(s) -> the culture negative sign.
-            len = std::snprintf(buf, sizeof(buf),
-                letter == 'E' ? "%.*E" : "%.*e", prec < 0 ? 6 : prec, v);
-            char padded[96];
-            int plen = dn2cpp_pad_exponent_buf(buf, len, padded);
-            return dn2cpp_localize_ascii(padded, plen, nfi);
+            char buf[DN2CPP_MAX_REAL_PRECISION + 9];
+            char* end = std::to_chars(buf, buf + sizeof(buf), v, std::chars_format::scientific, prec < 0 ? 6 : prec).ptr;
+            char* mark = std::find(buf, end, 'e');
+            *mark = letter;
+            if (end - mark == 4) // "E+05"
+            {
+                *end++ = mark[3];
+                mark[3] = mark[2];
+                mark[2] = '0';
+            }
+            return dn2cpp_localize_ascii(buf, static_cast<int>(end - buf), nfi);
         }
         case 'g':
         case 'G':
             if (prec >= 1)
-                return dn2cpp_format_g(v, prec, letter == 'G', nfi);
+                return dn2cpp_double_to_string_precision_c(v, prec, letter == 'g', nfi);
             [[fallthrough]];
         case 'r':
         case 'R':

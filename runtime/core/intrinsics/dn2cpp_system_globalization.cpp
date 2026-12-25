@@ -2535,10 +2535,11 @@ Dn2CppString* dn2cpp_localize_ascii(const char* buf, int len, const Dn2CppNumber
     return result;
 }
 
-// The default, "G" and "R" text of a floating-point value: the fewest digits that
-// round-trip at the value's own precision (`single` = float). Scientific below 1E-04
-// and from the digit count that always round-trips, 17 for double and 9 for float.
-static Dn2CppString* dn2cpp_float_format(double v, bool single, bool lowerExponent,
+// The default, "G" and "R" text of a floating-point value: `precision` digits without
+// trailing zeros, or for 0 the fewest digits that round-trip at the value's own
+// precision (`single` = float). Scientific below 1E-04 and from `precision` digits, for
+// 0 from the digit count that always round-trips, 17 for double and 9 for float.
+static Dn2CppString* dn2cpp_float_format(double v, bool single, int precision, bool lowerExponent,
                                          const Dn2CppNumberFormatInfo* nfi)
 {
     nfi = dn2cpp_nfi_or_current(nfi);
@@ -2546,21 +2547,32 @@ static Dn2CppString* dn2cpp_float_format(double v, bool single, bool lowerExpone
     if (std::isinf(v)) return v < 0 ? nfi->negInf : nfi->posInf;
 
     // "[-]d[.ddd]e+XX", the layout of .NET's scientific form as well.
-    char sci[32];
-    char* end = (single
+    char sci[DN2CPP_MAX_REAL_PRECISION + 8];
+    char* end = (precision > 0
+        ? std::to_chars(sci, sci + sizeof(sci), v, std::chars_format::scientific, precision - 1)
+        : single
         ? std::to_chars(sci, sci + sizeof(sci), static_cast<float>(v), std::chars_format::scientific)
         : std::to_chars(sci, sci + sizeof(sci), v, std::chars_format::scientific)).ptr;
     char* mark = std::find(sci, end, 'e');
+    if (precision > 1) // a single digit has no point to stop at
+    {
+        char* last = mark;
+        while (last[-1] == '0') last--;
+        if (last[-1] == '.') last--;
+        std::memmove(last, mark, static_cast<size_t>(end - mark));
+        end -= mark - last;
+        mark = last;
+    }
     int exponent = 0;
     for (const char* p = mark + 2; p < end; p++) exponent = exponent * 10 + (*p - '0');
     if (mark[1] == '-') exponent = -exponent;
-    if (exponent < -4 || exponent >= (single ? 9 : 17))
+    if (exponent < -4 || exponent >= (precision > 0 ? precision : single ? 9 : 17))
     {
         if (!lowerExponent) *mark = 'E';
         return dn2cpp_localize_ascii(sci, static_cast<int>(end - sci), nfi);
     }
 
-    char out[32];
+    char out[DN2CPP_MAX_REAL_PRECISION + 6]; // a sign and "0.000" before the digits
     int pos = 0;
     char* digit = sci;
     if (*digit == '-') out[pos++] = *digit++;
@@ -2579,32 +2591,38 @@ static Dn2CppString* dn2cpp_float_format(double v, bool single, bool lowerExpone
 
 Dn2CppString* dn2cpp_double_to_string(double v)
 {
-    return dn2cpp_float_format(v, false, false, nullptr);
+    return dn2cpp_float_format(v, false, 0, false, nullptr);
 }
 
 Dn2CppString* dn2cpp_float_to_string(float v)
 {
-    return dn2cpp_float_format(v, true, false, nullptr);
+    return dn2cpp_float_format(v, true, 0, false, nullptr);
 }
 
 Dn2CppString* dn2cpp_double_to_string_c(double v, const Dn2CppNumberFormatInfo* n)
 {
-    return dn2cpp_float_format(v, false, false, n);
+    return dn2cpp_float_format(v, false, 0, false, n);
 }
 
 Dn2CppString* dn2cpp_float_to_string_c(float v, const Dn2CppNumberFormatInfo* n)
 {
-    return dn2cpp_float_format(v, true, false, n);
+    return dn2cpp_float_format(v, true, 0, false, n);
 }
 
 Dn2CppString* dn2cpp_double_to_string_lower_c(double v, const Dn2CppNumberFormatInfo* n)
 {
-    return dn2cpp_float_format(v, false, true, n);
+    return dn2cpp_float_format(v, false, 0, true, n);
 }
 
 Dn2CppString* dn2cpp_float_to_string_lower_c(float v, const Dn2CppNumberFormatInfo* n)
 {
-    return dn2cpp_float_format(v, true, true, n);
+    return dn2cpp_float_format(v, true, 0, true, n);
+}
+
+Dn2CppString* dn2cpp_double_to_string_precision_c(double v, int precision, bool lowerExponent,
+                                                  const Dn2CppNumberFormatInfo* n)
+{
+    return dn2cpp_float_format(v, false, precision, lowerExponent, n);
 }
 
 Dn2CppString* dn2cpp_bool_to_string(int32_t v)
