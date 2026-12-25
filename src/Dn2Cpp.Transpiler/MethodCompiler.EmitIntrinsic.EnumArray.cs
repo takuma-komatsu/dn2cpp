@@ -499,7 +499,8 @@ internal sealed partial class MethodCompiler
                 return true;
 
             // EqualityComparer<T> is intrinsic. The JIT devirtualizes
-            // Default.Equals/GetHashCode to type-specialized ops; do the same. The runtime
+            // Default.Equals/GetHashCode to type-specialized ops; do the same, without the
+            // object where nothing else reads it (TryKeepDefaultComparer). The runtime
             // singleton carries a synthetic concrete subtype and both comparer interface
             // relations. Their relation-only rows deliberately have no slots because the
             // generic calls lower through TryEmitComparerDispatch, while non-generic calls
@@ -558,8 +559,8 @@ internal sealed partial class MethodCompiler
             // Equals/GetHashCode on an EqualityComparer<T>. Two receivers can reach here,
             // and they are answered differently:
             //
-            //  * The Default singleton (get_Default above). Its IEqualityComparer<T> row
-            //    is relation-only, so object dispatch falls back to T's default equality.
+            //  * The Default singleton (get_Default above), known by its place on the stack
+            //    or by its flag: T's default equality.
             //
             //  * A real `class MyCmp : EqualityComparer<T>` receiver (constructible — its
             //    base .ctor is mapped above). Discarding it and answering default equality
@@ -575,7 +576,8 @@ internal sealed partial class MethodCompiler
                 var key = Pop();
                 var recv = Pop();
                 recv = ComparerReceiverNullChecked(recv);
-                if (Comp.UserComparerInterfaceMethod(sig.ParameterTypes[0], "GetHashCode") is not { } gm)
+                if (recv.DefaultComparer
+                    || Comp.UserComparerInterfaceMethod(sig.ParameterTypes[0], "GetHashCode") is not { } gm)
                     Push(StackKind.I4, "int32_t", EqualityHashExpr(sig.ParameterTypes[0], key));
                 else
                     EmitComparerObjectDispatch(gm, sig.ParameterTypes[0], recv, key, null);
@@ -588,7 +590,8 @@ internal sealed partial class MethodCompiler
                 var a = Pop();
                 var recv = Pop();
                 recv = ComparerReceiverNullChecked(recv);
-                if (Comp.UserComparerInterfaceMethod(sig.ParameterTypes[0], "Equals") is not { } em)
+                if (recv.DefaultComparer
+                    || Comp.UserComparerInterfaceMethod(sig.ParameterTypes[0], "Equals") is not { } em)
                     Push(StackKind.I4, "int32_t", EqualityEqualsExpr(sig.ParameterTypes[0], a, b));
                 else
                     EmitComparerObjectDispatch(em, sig.ParameterTypes[0], recv, a, b);

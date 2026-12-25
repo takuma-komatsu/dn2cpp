@@ -42,7 +42,9 @@ internal sealed partial class MethodCompiler
 
         var nullable = NullableLayout(boxed);
         // Keep the existing type-info validation, shared slots and conservative
-        // roots even when this site will not materialize the object.
+        // roots even when this site will not materialize the object. No code reads
+        // such a slot, so it does not make the body load its generic context.
+        bool usedRgctx = _usedRgctx;
         if (nullable is { Underlying: var element })
         {
             _ = TypeArg0TypeInfoExpr(element, token)
@@ -55,6 +57,7 @@ internal sealed partial class MethodCompiler
                 ?? throw new NotSupportedException($"box of {boxed} is not supported yet");
             _c.AddConservativeArraySearchType(boxed);
         }
+        _usedRgctx = usedRgctx;
 
         var cppType = CppTypes.Of(boxed);
         string operand = Cast(Pop(), cppType);

@@ -138,34 +138,29 @@ internal sealed partial class MethodCompiler
         }
     }
 
-    /// <summary>Pushes a fresh instance of the comparer class
-    /// <c>Comparer&lt;T&gt;.Default</c> would create
-    /// (<see cref="Compilation.DefaultComparerClassFor"/>).</summary>
+    /// <summary>Pushes the object <c>Comparer&lt;T&gt;.Default</c> returns
+    /// (<see cref="Compilation.DefaultComparerObject"/>). For a placeholder element the
+    /// shared body reads the real instantiation's out of an rgctx slot keyed on the
+    /// get_Default call token; any other element's comparer class is known here, so a
+    /// Compare on the value binds that class's body.</summary>
     private void EmitComparerDefault(MethodInfo getter)
     {
         var elem = getter.DeclaringClass.Context.TypeArgs[0];
-        var comparer = _c.DefaultComparerClassFor(elem)
-            ?? throw new InvalidOperationException($"{getter.DeclaringClass.FullName} has no default comparer class");
-        var ctor = Compilation.ParameterlessCtor(comparer)
-            ?? throw new InvalidOperationException($"{comparer.FullName} has no parameterless constructor");
-        // The comparer is stamped with the closed element's comparer type-info — for a
-        // placeholder element the shared body reads the real instantiation's out of an
-        // rgctx slot keyed on the get_Default call token. The layout and ctor are
-        // group-shared, and serve every comparer class the slot can name.
-        string typeInfo = "&" + comparer.CppTypeInfoName;
+        string ct = getter.DeclaringClass.CppStructPtrName;
         if (SharedTrial && Compilation.ContainsCanonPlaceholder(elem))
         {
             if (!CallTokenResolvesTo(getter))
                 ThrowSharedTaint("comparer-default", getter.DeclaringClass.FullName);
-            typeInfo = "(const Dn2CppTypeInfo*)" + RgctxSlotAccess(
+            string slot = RgctxSlotAccess(
                 RgctxSlotKind.ComparerDefault, _callSiteToken, "comparer-default",
                 getter.DeclaringClass.FullName);
+            Push(StackKind.Ref, ct, $"({ct}){slot}");
+            return;
         }
-        string o = NewTemp(comparer.CppStructName + "*");
-        Emit($"{o} = ({comparer.CppStructName}*)dn2cpp_alloc(sizeof({comparer.CppStructName}));");
-        Emit($"((Dn2CppObject*){o})->type = {typeInfo};");
-        Emit($"{DirectCallSym(ctor)}({ArgsWithRgctx(o, ctor)});");
-        Push(StackKind.Ref, comparer.CppStructName + "*", o);
+        var comparer = _c.DefaultComparerClassFor(elem)
+            ?? throw new InvalidOperationException($"{getter.DeclaringClass.FullName} has no default comparer class");
+        Push(StackKind.Ref, ct, $"({ct}){_c.DefaultComparerObject(comparer)}");
+        Top = Top with { StaticType = TypeDesc.MakeClass(comparer) };
     }
 
     /// <summary>Match-and-route for one MemberReference-arm descriptor row
@@ -1915,6 +1910,17 @@ internal sealed partial class MethodCompiler
 
         if (TryEmitMethodDefIntercept(CoreIntrinsics.MdComparerDefault, callee))
             return;
+
+        // On a receiver TryKeepDefaultComparer left out.
+        if (isCallvirt && callee.Name == "Compare" && _stack.Count >= 3 && _stack[^3].DefaultComparer
+            && CoreIntrinsics.IsComparerClass(callee.DeclaringClass))
+        {
+            var y = Pop();
+            var x = Pop();
+            Pop();
+            Push(StackKind.I4, "int32_t", CompareExpr(callee.DeclaringClass.Context.TypeArgs[0], x, y));
+            return;
+        }
 
         // Portable element support is independent of acceleration. Unsupported closed
         // elements keep their throwing bodies behind a false IsSupported guard, while
@@ -3805,6 +3811,24 @@ internal sealed partial class MethodCompiler
         _ => false,
     };
 
+    /// <summary>Folds <c>typeof(T).IsValueType</c> of a class type parameter without fetching
+    /// the Type, which a shared body would look up in its dictionary for nothing. An
+    /// any-placeholder stands for value and reference arguments alike, so its read stays.</summary>
+    private bool TryFoldValueTypeTest(List<Instruction> insns, int index)
+    {
+        if (index + 2 >= insns.Count
+            || insns[index + 1].OpCode != ILOpCode.Call || insns[index + 2].OpCode is not (ILOpCode.Call or ILOpCode.Callvirt)
+            || !ClassTypeParameters.IsBare(_reader, SRME.EntityHandle(insns[index].Token))
+            || _c.ClassifyTypeIdentityCall(_module, insns[index + 1].Token) != TypeIdentityCall.GetTypeFromHandle
+            || _c.ClassifyTypeIdentityCall(_module, insns[index + 2].Token) != TypeIdentityCall.IsValueType
+            || !CanConsumeBoxInstruction(insns[index + 1]) || !CanConsumeBoxInstruction(insns[index + 2])
+            || ResolveTypeToken(insns[index].Token) is not { Kind: TypeKind.Primitive or TypeKind.Class } type
+            || Compilation.ContainsCanonAny(type))
+            return false;
+        Push(StackKind.I4, "int32_t", IsValueTypeStatic(type) ? "1" : "0");
+        return true;
+    }
+
     /// <summary>Whether a statically known type is an interface (used to fold
     /// <c>typeof(T).IsClass</c>, which is "reference type and not interface").</summary>
     private static bool IsInterfaceStatic(TypeDesc t) =>
@@ -4189,12 +4213,19 @@ internal sealed partial class MethodCompiler
             {
                 // The closed element type selects IEquatable<T>. The receiver may
                 // implement other instantiations of the same interface.
-                _c.NoteInterfaceDefinitionUse("System", "IEquatable`1");
-                string ti = SharedTrial && Compilation.ContainsCanonPlaceholder(keyType)
-                    ? "(const Dn2CppTypeInfo*)" + RgctxSlotAccess(
-                        RgctxSlotKind.EqualityElementType, _callSiteToken, "equality element", keyType)
-                    : TypeInfoExpr(keyType) ?? throw UnresolvedRuntimeType("default equality", keyType, _callSiteToken);
-                return $"dn2cpp_object_equals_default_t({Cast(a, "Dn2CppObject*")}, {Cast(b, "Dn2CppObject*")}, {ti})";
+                string equatable;
+                if (SharedTrial && Compilation.ContainsCanonPlaceholder(keyType))
+                    equatable = "(const Dn2CppTypeInfo*)" + RgctxSlotAccess(
+                        RgctxSlotKind.EquatableInterface, _callSiteToken, "equality element", keyType);
+                else if (_c.EquatableInterfaceOf(keyType) is { } itf)
+                {
+                    NoteReferencedType(itf);
+                    equatable = TypeInfoExpr(TypeDesc.MakeClass(itf))
+                        ?? throw UnresolvedRuntimeType("default equality", keyType, _callSiteToken);
+                }
+                else
+                    return $"dn2cpp_object_equals_default({Cast(a, "Dn2CppObject*")}, {Cast(b, "Dn2CppObject*")})";
+                return $"dn2cpp_object_equals_default_t({Cast(a, "Dn2CppObject*")}, {Cast(b, "Dn2CppObject*")}, {equatable})";
             }
             case EqualityKind.IntrinsicCompare:
             {
@@ -4437,13 +4468,44 @@ internal sealed partial class MethodCompiler
         }
     }
 
+    /// <summary>Leaves out the object of an <c>EqualityComparer&lt;T&gt;.Default</c> whose
+    /// only use is the receiver of its own Equals or GetHashCode in the same straight line,
+    /// and of a <c>Comparer&lt;T&gt;.Default</c> used that way by Compare where T orders
+    /// inline: the call runs <c>T</c>'s default op and reads no comparer. A default comparer
+    /// that is stored, duplicated or joined is an object like any other.</summary>
+    private bool TryKeepDefaultComparer(List<Instruction> insns, int index)
+    {
+        if (_async is not null || SRME.EntityHandle(insns[index].Token) is not { Kind: HandleKind.MemberReference } handle)
+            return false;
+        var getter = _reader.GetMemberReference((MemberReferenceHandle)handle);
+        if (getter.Parent.Kind != HandleKind.TypeSpecification || !_reader.StringComparer.Equals(getter.Name, "get_Default"))
+            return false;
+        int call = CppEmitter.ConsumerOf(_reader, insns, index, out int above);
+        if (call < 0 || insns[call].OpCode != ILOpCode.Callvirt
+            || SRME.EntityHandle(insns[call].Token) is not { Kind: HandleKind.MemberReference } user)
+            return false;
+        var use = _reader.GetMemberReference((MemberReferenceHandle)user);
+        if (use.Parent != getter.Parent
+            || _reader.GetTypeSpecification((TypeSpecificationHandle)getter.Parent).DecodeSignature(_c.SigProvider, _method.Context)
+                is not { Kind: TypeKind.Class, Class: { } comparer }
+            || !(_reader.GetString(use.Name) switch
+            {
+                "Equals" => above == 2 && _c.GenericDefFullName(comparer) == "System.Collections.Generic.EqualityComparer",
+                "GetHashCode" => above == 1 && _c.GenericDefFullName(comparer) == "System.Collections.Generic.EqualityComparer",
+                "Compare" => above == 2 && CoreIntrinsics.IsComparerClass(comparer)
+                    && Compilation.HasInlineOrder(comparer.Context.TypeArgs[0]),
+                _ => false,
+            }))
+            return false;
+        for (int i = index + 1; i <= call; i++)
+            if (!CanConsumeBoxInstruction(insns[i]))
+                return false;
+        PushEntry(new StackEntry("nullptr", StackKind.Ref, "Dn2CppObject*", NonNull: true, DefaultComparer: true));
+        return true;
+    }
+
     /// <summary>Null-checks an <c>EqualityComparer&lt;T&gt;</c> receiver into a temp, unless
-    /// it is statically non-null. On the dominant <c>Default.Equals(a, b)</c> shape the answer
-    /// comes from <c>T</c>'s default op and the check is the receiver's ONLY use, so emitting
-    /// it pins a whole <c>get_Default</c> call the C++ compiler may not delete —
-    /// <c>dn2cpp_null_check</c> can throw. Safe for the other arm because
-    /// <see cref="EmitComparerObjectDispatch"/> materializes the receiver itself, so the
-    /// unchecked expression is still evaluated once.</summary>
+    /// it is statically non-null.</summary>
     private StackEntry ComparerReceiverNullChecked(StackEntry recv)
     {
         if (recv.NonNull)
@@ -4479,8 +4541,10 @@ internal sealed partial class MethodCompiler
             bt = NewTemp(keyCpp);
             Emit($"{bt} = {Cast(bv, keyCpp)};");
         }
+        // The default comparer has no slots for the interface; its flag says so first.
         string slots = NewTemp("const void**");
-        Emit($"{slots} = {cmp} ? dn2cpp_try_resolve_interface({cmp}->type, {itf}) : nullptr;");
+        Emit($"{slots} = {cmp} && !dn2cpp_is_default_equality_comparer({cmp}) "
+            + $"? dn2cpp_try_resolve_interface({cmp}->type, {itf}) : nullptr;");
         string res = NewTemp("int32_t");
         var aEntry = new StackEntry(at, CppTypes.KindOf(keyType), keyCpp);
         if (b is null)

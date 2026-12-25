@@ -48,6 +48,7 @@
 # Parameterless Activator binding respects constructor visibility and declared type initializers.
 # A lookup by name selects invocable rows for intrinsic types' members, bound to their call lowering.
 # Int32.GetTypeCode uses the same value directly and through a boxed reflection result.
+# typeof(T).IsValueType in a runtime-template body answers for each argument the body serves.
 # The metadata codec probe checks shared missing-body/invoker refusals through every entry,
 # and that a stripped type's named field rows answer only an exact-name lookup.
 # Generic method lookups and enumeration return one definition with stable parameter identities.
@@ -2314,7 +2315,8 @@ gate_output byte-witness "$_CG_OUT/gate.native.stdout" --count 1 --policy crlf \
     'runtime Int16.CompareTo(Int16): 4' 'runtime Byte.Parse(String): 42' \
     'runtime IntPtr.ToInt64(): -17' 'runtime Byte.Parse by name: no unique overload' \
     'runtime Task.FromResult<int>: 73/True/True/True' \
-    'new T() type=System.Object same=False'
+    'new T() type=System.Object same=False' \
+    'value-type predicate of a runtime argument: int=True string=False'
 for axis in native dotnet; do
     if [ "$axis" = native ]; then
         gate_capture_ok "$_CG_OUT/private-accessors-before.$axis" run_bounded "$_CG_OUT/ReflectInvoke$EXE_EXT" before-inherited-private-accessors

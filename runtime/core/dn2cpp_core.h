@@ -6988,10 +6988,11 @@ int32_t dn2cpp_array_search_equals(Dn2CppObject* element, Dn2CppObject* value, i
 // EqualityComparer<T>.Default.Equals for a reference T: null equals only null, and two
 // non-null operands run the first one's Equals(object), an identical pair included.
 int32_t dn2cpp_object_equals_default(Dn2CppObject* a, Dn2CppObject* b);
-// The closed T selects IEquatable<T>; a receiver's other IEquatable interfaces
-// must not change EqualityComparer<T>.Default semantics.
+// The same where T decides the path: `equatable` is the closed IEquatable<T> of a T that
+// has one, whose Equals runs, String for a string T, and null for any other T. The
+// closed T selects it, never the receiver, which may have other IEquatable interfaces.
 int32_t dn2cpp_object_equals_default_t(Dn2CppObject* a, Dn2CppObject* b,
-                                       const Dn2CppTypeInfo* elementType);
+                                       const Dn2CppTypeInfo* equatable);
 int32_t dn2cpp_default_equality_comparer_equals_nongeneric(Dn2CppObject* comparer,
                                                              Dn2CppObject* a, Dn2CppObject* b);
 // Three-way ordering of two boxed values by runtime type, whose sign is the order — the

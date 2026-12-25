@@ -24,6 +24,7 @@ namespace ListCollections
             ComparerDefaultSubset.Program.__GateEntry();
             CustomComparerSubset.Program.__GateEntry();
             ListSortComparerSubset.Program.ArrayElementEntry();
+            ComparerDefaultSubset.Program.ObjectEntry();
         }
     }
 }

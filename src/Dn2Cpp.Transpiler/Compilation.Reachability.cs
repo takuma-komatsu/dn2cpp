@@ -1381,18 +1381,13 @@ internal sealed partial class Compilation
         if (MethodCompiler.IsReferenceKeyType(keyType))
         {
             NoteObjectEqualityDispatch();
-            if (keyType is { Kind: TypeKind.Class, Class: { IsValueType: false } rc })
-                foreach (var itf in GetInterfaceClosure(rc).Ordered)
-                    if (GenericDefFullName(itf) == "System.IEquatable"
-                        && itf.Context.TypeArgs is [{ Kind: TypeKind.Class, Class: { } arg }]
-                        && arg == rc)
-                    {
-                        itf.EnsureMembers();
-                        foreach (var slot in itf.Methods)
-                            if (!slot.IsStatic)
-                                ReachUsedVirtual(slot);
-                        break;
-                    }
+            if (EquatableInterfaceOf(keyType) is { } itf)
+            {
+                itf.EnsureMembers();
+                foreach (var slot in itf.Methods)
+                    if (!slot.IsStatic)
+                        ReachUsedVirtual(slot);
+            }
         }
         if (keyType is not { Kind: TypeKind.Class, Class: { IsValueType: true, IsEnum: false } sc })
             return;
@@ -1421,6 +1416,21 @@ internal sealed partial class Compilation
         ReachSynthesizedValueEquality(sc,
             includeHash: includeHash && EffectiveGetHashCode(sc) is null,
             includeEquals: EffectiveTypedEquals(sc) is null && EffectiveEquals(sc) is null);
+    }
+
+    /// <summary>The closed <c>IEquatable&lt;T&gt;</c> a class or interface T has, its own or
+    /// inherited, whose Equals is what <c>EqualityComparer&lt;T&gt;.Default</c> runs. Null for
+    /// a T compared by Equals(object): IEquatable is invariant, so another instantiation
+    /// does not count.</summary>
+    internal ClassInfo? EquatableInterfaceOf(TypeDesc t)
+    {
+        if (t is { Kind: TypeKind.Class, Class: { IsValueType: false } c })
+            foreach (var itf in GetInterfaceClosure(c).Ordered)
+                if (GenericDefFullName(itf) == "System.IEquatable"
+                    && itf.Context.TypeArgs is [{ Kind: TypeKind.Class, Class: { } arg }]
+                    && arg == c)
+                    return itf;
+        return null;
     }
 
     // ---- synthesized structural equality/hash for a value type that overrides neither ----
@@ -3314,9 +3324,7 @@ internal sealed partial class Compilation
         if (elem is { Kind: TypeKind.Class, Class: { IsValueType: true } sc }
             && TranspiledTypedCompareTo(sc) is { } tct)
             ReachEntered(tct);
-        if (ParameterlessCtor(gc) is { } gctor)
-            Reach(gctor);
-        ReachAllocatedType(gc);
+        ReachDefaultComparerClass(gc);
         // The comparer object is dispatched through IComparer<T> by an emitted thunk, not an
         // IL callvirt — mark the slot used, or the allocated comparer's Compare is never
         // emitted and the interface row stays nullptr.
@@ -3608,14 +3616,16 @@ internal sealed partial class Compilation
     }
 
     /// <summary>Reaches what the <see cref="CoreIntrinsics.MdComparerDefault"/> lowering
-    /// allocates in place of the getter: the comparer's constructor, and its type, whose
-    /// Compare slot the comparer dispatches.</summary>
-    private void ReachDefaultComparer(MethodInfo getter)
+    /// returns in place of calling the getter.</summary>
+    private void ReachDefaultComparer(MethodInfo getter) =>
+        ReachDefaultComparerClass(DefaultComparerClassFor(getter.DeclaringClass.Context.TypeArgs[0])
+            ?? throw new InvalidOperationException($"{getter.DeclaringClass.FullName} has no default comparer class"));
+
+    /// <summary>Reaches the type of a <see cref="DefaultComparerObject"/>, whose Compare slot
+    /// the comparer dispatches. The object is data, so no constructor runs.</summary>
+    private void ReachDefaultComparerClass(ClassInfo comparer)
     {
-        var comparer = DefaultComparerClassFor(getter.DeclaringClass.Context.TypeArgs[0])
-            ?? throw new InvalidOperationException($"{getter.DeclaringClass.FullName} has no default comparer class");
-        if (ParameterlessCtor(comparer) is { } ctor)
-            Reach(ctor);
+        NoteForceEmit(comparer);
         ReachAllocatedType(comparer);
     }
 
@@ -3840,6 +3850,19 @@ internal sealed partial class Compilation
         return !elem.IsObject && (HasInlineOrder(elem) || IsComparableOfSelf(elem))
             ? GenericComparerFor(elem)
             : CoreLibGenericFor("ObjectComparer`1", elem);
+    }
+
+    /// <summary>The comparer classes whose <see cref="DefaultComparerObject"/> a body or
+    /// dictionary slot names.</summary>
+    internal HashSet<ClassInfo> DefaultComparerObjects { get; } = new();
+
+    /// <summary>The address of the one object <c>Comparer&lt;T&gt;.Default</c> returns for the T
+    /// that has <paramref name="comparer"/> as its <see cref="DefaultComparerClassFor"/>.
+    /// The class has no fields, so the image holds the object as constant data.</summary>
+    internal string DefaultComparerObject(ClassInfo comparer)
+    {
+        DefaultComparerObjects.Add(comparer);
+        return "&" + comparer.CppDefaultComparerName;
     }
 
     /// <summary>Whether <paramref name="t"/> is assignable to <c>IComparable&lt;T&gt;</c> —
@@ -7006,7 +7029,7 @@ internal sealed partial class Compilation
                             constrained = null;
                             continue;
                         }
-                        // Comparer<T>.Default: the row's lowering allocates the comparer in
+                        // Comparer<T>.Default: the row's lowering names the comparer object in
                         // place of the getter, and an address binds the getter's replay of it.
                         if (t is not null && CoreIntrinsics.MdComparerDefault.Matches(t))
                         {

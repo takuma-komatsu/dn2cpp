@@ -956,23 +956,14 @@ internal sealed partial class MethodCompiler
              + $"[{compare.VtableSlot}])(({itf.CppStructName}*)_o, _a, _b); }}";
     }
 
-    /// <summary>A freshly allocated <c>Comparer&lt;T&gt;.Default</c> — the concrete
-    /// <see cref="Compilation.DefaultComparerClassFor"/> object the real (reflection-based)
-    /// getter would hand back. Same shape as the <c>Comparer&lt;T&gt;.get_Default</c> intrinsic, minus
-    /// its rgctx slot: there is no get_Default call token at a sort site to key one on,
-    /// so a placeholder-bearing element drops the body to per-instantiation instead —
-    /// where T is real and its type-info can be named.</summary>
-    private string DefaultComparerObject(TypeDesc elem, ClassInfo gc)
+    /// <summary>The object <c>Comparer&lt;T&gt;.Default</c> returns
+    /// (<see cref="Compilation.DefaultComparerObject"/>), at a sort site. There is no
+    /// get_Default call token to key an rgctx slot on, so a placeholder-bearing element
+    /// drops the body to per-instantiation, where T is real.</summary>
+    private string DefaultComparerObject(TypeDesc elem, ClassInfo comparer)
     {
         TaintIfCanonical(elem, "sort-default-comparer");
-        var gctor = Compilation.ParameterlessCtor(gc)
-            ?? throw new NotSupportedException(
-                $"{_method.DeclaringClass.FullName}.{_method.Name}: {gc.FullName} has no parameterless ctor");
-        string o = NewTemp(gc.CppStructName + "*");
-        Emit($"{o} = ({gc.CppStructName}*)dn2cpp_alloc(sizeof({gc.CppStructName}));");
-        Emit($"((Dn2CppObject*){o})->type = &{gc.CppTypeInfoName};");
-        Emit($"{DirectCallSym(gctor)}({ArgsWithRgctx(o, gctor)});");
-        return o;
+        return _c.DefaultComparerObject(comparer);
     }
 
     /// <summary>The DEFAULT (<c>Comparer&lt;T&gt;.Default</c>) order of an element type as
@@ -992,8 +983,7 @@ internal sealed partial class MethodCompiler
     /// is entitled to.</item>
     /// </list>
     ///
-    /// Null only without CoreLib's comparers. Emits (the allocation), so call it at the emit
-    /// position.</summary>
+    /// Null only without CoreLib's comparers.</summary>
     private (string Thunk, string Ctx, (string Obj, string Text)? Named)? DefaultOrderCallback(
         TypeDesc elem, bool byAddr = false, bool pair = false)
     {

@@ -31,13 +31,15 @@ namespace Dn2Cpp;
 // come straight from <c>ConfigureAwait</c>); only a runtime-async
 // <c>AsyncHelpers.Await</c> directly consuming the awaitable reads it, to shape the
 // site at compile time.
+// <c>DefaultComparer</c> marks a default comparer nothing fetches, because the call it is
+// the receiver of never reads it (<see cref="MethodCompiler.TryKeepDefaultComparer"/>).
 /// <summary>One evaluation-stack slot. <c>Expr</c> is the C++ text that reads it —
 /// almost always a single-assignment temp, since <see cref="MethodCompiler.Push"/>
 /// materializes one for every push, so the ORIGIN of a value is not recoverable
 /// from its text and any consumer that needs the origin must carry it here.
 /// <c>ArgSlot</c> is that for <c>ldarga</c>: the IL argument number whose address
 /// this entry holds.</summary>
-internal sealed record StackEntry(string Expr, StackKind Kind, string CppType, TypeDesc? TypeToken = null, TypeDesc? StaticType = null, int? BlobLen = null, string? StrLiteral = null, bool NonNull = false, bool SlotAddr = false, bool KnownNull = false, int? ArgSlot = null, MethodInfo? DelegateMethod = null, bool DelegateVirtual = false, string? DelegateTag = null, bool DelegateAddressReady = false, bool SpilledSingle = false, int? AwaitOptions = null)
+internal sealed record StackEntry(string Expr, StackKind Kind, string CppType, TypeDesc? TypeToken = null, TypeDesc? StaticType = null, int? BlobLen = null, string? StrLiteral = null, bool NonNull = false, bool SlotAddr = false, bool KnownNull = false, int? ArgSlot = null, MethodInfo? DelegateMethod = null, bool DelegateVirtual = false, string? DelegateTag = null, bool DelegateAddressReady = false, bool SpilledSingle = false, int? AwaitOptions = null, bool DefaultComparer = false)
 {
     // The IL F kind is shared; a join may store a known binary32 value in the common double slot.
     public bool IsSinglePrecision => Kind == StackKind.R8 && (CppType == "float" || SpilledSingle);
@@ -1021,7 +1023,10 @@ internal sealed partial class MethodCompiler : IEvalStack
             if (simplifyBoxUses && insn.OpCode == ILOpCode.Box
                 && TryEmitNonescapingBox(insns, index, out int consumed))
                 index += consumed;
-            else if (insn.OpCode != ILOpCode.Box || !TryKeepHasFlagOperand(insns, index))
+            else if (insn.OpCode == ILOpCode.Ldtoken && TryFoldValueTypeTest(insns, index))
+                index += 2;
+            else if (insn.OpCode == ILOpCode.Box ? !TryKeepHasFlagOperand(insns, index)
+                : insn.OpCode != ILOpCode.Call || !TryKeepDefaultComparer(insns, index))
                 TranslateWithPendingReferenceBarriers(insn);
             if (numberResults is not null && numberResults.TryGetValue(insn.Offset, out int narrow))
                 Push(StackKind.I4, "int32_t", $"(sizeof(uintptr_t) == 4 ? {narrow} : {Pop().Expr})");

@@ -686,13 +686,24 @@ int32_t dn2cpp_object_equals_default(Dn2CppObject* a, Dn2CppObject* b)
 }
 
 int32_t dn2cpp_object_equals_default_t(Dn2CppObject* a, Dn2CppObject* b,
-                                       const Dn2CppTypeInfo* elementType)
+                                       const Dn2CppTypeInfo* equatable)
 {
     if (a == nullptr || b == nullptr)
         return a == b ? 1 : 0;
-    if (elementType == &dn2cpp_string_type)
+    if (equatable == nullptr)
+        return dn2cpp_object_equals_virtual(a, b);
+    if (equatable == &dn2cpp_string_type)
         return dn2cpp_string_equals(reinterpret_cast<Dn2CppString*>(a),
                                     reinterpret_cast<Dn2CppString*>(b));
+    const void** slots = dn2cpp_resolve_interface(a->type, equatable);
+    return ((int32_t (*)(Dn2CppObject*, Dn2CppObject*))slots[0])(a, b);
+}
+
+// What dn2cpp_object_equals_default_t takes for a T known only at run time.
+static const Dn2CppTypeInfo* dn2cpp_equatable_interface_of(const Dn2CppTypeInfo* elementType)
+{
+    if (elementType == &dn2cpp_string_type)
+        return elementType;
     for (const Dn2CppTypeInfo* owner = elementType; owner != nullptr; owner = owner->base)
     {
         int32_t count;
@@ -700,16 +711,14 @@ int32_t dn2cpp_object_equals_default_t(Dn2CppObject* a, Dn2CppObject* b,
         for (int32_t i = 0; i < count; i++)
         {
             const Dn2CppTypeInfo* itf = entries[i].itf;
-            if (itf == nullptr || itf->genericDef == nullptr || itf->genericDef->name == nullptr
-                || itf->genericArgCount != 1 || itf->genericArgs == nullptr
-                || itf->genericArgs[0] != elementType
-                || std::strcmp(itf->genericDef->name, "System.IEquatable`1") != 0)
-                continue;
-            const void** slots = dn2cpp_resolve_interface(a->type, itf);
-            return ((int32_t (*)(Dn2CppObject*, Dn2CppObject*))slots[0])(a, b);
+            if (itf != nullptr && itf->genericDef != nullptr && itf->genericDef->name != nullptr
+                && itf->genericArgCount == 1 && itf->genericArgs != nullptr
+                && itf->genericArgs[0] == elementType
+                && std::strcmp(itf->genericDef->name, "System.IEquatable`1") == 0)
+                return itf;
         }
     }
-    return dn2cpp_object_equals_virtual(a, b);
+    return nullptr;
 }
 
 int32_t dn2cpp_default_equality_comparer_equals_nongeneric(Dn2CppObject* comparer,
@@ -727,7 +736,7 @@ int32_t dn2cpp_default_equality_comparer_equals_nongeneric(Dn2CppObject* compare
     if (!dn2cpp_typeinfo_assignable(a->type, element)
         || !dn2cpp_typeinfo_assignable(b->type, element))
         dn2cpp_throw_sr0(&dn2cpp_argument_exception_type, DN2CPP_SR_INVALID_ARGUMENT_FOR_COMPARISON);
-    return dn2cpp_object_equals_default_t(a, b, element);
+    return dn2cpp_object_equals_default_t(a, b, dn2cpp_equatable_interface_of(element));
 }
 
 namespace {

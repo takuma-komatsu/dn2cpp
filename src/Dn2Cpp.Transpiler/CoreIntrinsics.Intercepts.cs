@@ -166,8 +166,8 @@ internal enum InterceptEmitArm
     /// One arm because it is one lowering, reached twice.</summary>
     ComparerCompare,
     /// <summary>Comparer&lt;T&gt;.Default — <c>MethodCompiler.EmitComparerDefault</c>
-    /// allocates the comparer the real getter would create; a body the getter's own
-    /// symbol needs replays the same allocation.</summary>
+    /// names T's one comparer object; a body the getter's own symbol needs returns the
+    /// same one.</summary>
     ComparerDefault,
     /// <summary>ExecutionContext.Capture() — push the null "nothing to flow"
     /// encoding every consumer already handles.</summary>
@@ -1191,7 +1191,9 @@ internal static partial class CoreIntrinsics
 
     internal static bool IsComparerDefaultGetter(MethodInfo method) =>
         method.IsStatic && method.Name == "get_Default" && !method.DeclaringClass.IsInterface
-        && IsCoreLibCollectionOfOne(method.DeclaringClass, "Comparer`1");
+        && IsComparerClass(method.DeclaringClass);
+
+    internal static bool IsComparerClass(ClassInfo cls) => IsCoreLibCollectionOfOne(cls, "Comparer`1");
 
     private static bool IsCoreLibCollectionOfOne(ClassInfo owner, string name)
     {
@@ -3470,9 +3472,8 @@ internal static partial class CoreIntrinsics
         extra: static mi => LoweredComparerCompare(mi.DeclaringClass.FullName, mi.Name));
 
     /// <summary>Comparer&lt;T&gt;.Default (<see cref="IsComparerDefaultGetter"/>). The real
-    /// getter creates its comparer through reflection, so a call allocates the comparer
-    /// class it would create (<c>Compilation.DefaultComparerClassFor</c>) instead, which
-    /// can be stored and dispatched virtually.</summary>
+    /// getter creates its comparer through reflection, so a call returns the image's object
+    /// of the class it would create (<c>Compilation.DefaultComparerObject</c>) instead.</summary>
     public static readonly MethodDefIntercept MdComparerDefault = new(
         InterceptCutKind.Cut, InterceptEmitArm.ComparerDefault,
         nameGate: "get_Default", extra: static mi => IsComparerDefaultGetter(mi));

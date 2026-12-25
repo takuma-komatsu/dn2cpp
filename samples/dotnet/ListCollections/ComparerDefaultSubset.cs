@@ -4,14 +4,15 @@ using System.Collections.Generic;
 
 namespace ComparerDefaultSubset
 {
-    // Comparer<T>.Default, an intrinsic sentinel (get_Default -> nullptr)
-    // whose Compare lowers to a type-specialized three-way compare — the real one
-    // routes through reflection + CreateInstanceForAnotherGenericParameter, which
-    // is unsupported. Tested directly and through a generic helper (the real use
+    // Comparer<T>.Default, whose real getter routes through reflection +
+    // CreateInstanceForAnotherGenericParameter; the emitter names T's one comparer
+    // object instead. Tested directly and through a generic helper (the real use
     // case: T closed by monomorphization to int/string/double/enum).
     internal static class Program
     {
         private enum Color { Red = 2, Green = 5, Blue = 9 }
+
+        private enum Mask : uint { Low = 1, High = 0x80000000 }
 
         // The canonical pattern that needs Comparer<T>.Default in generic code.
         private static T MinOf<T>(IList<T> items)
@@ -46,6 +47,20 @@ namespace ComparerDefaultSubset
             Console.WriteLine((int)MinOf(new List<Color> { Color.Blue, Color.Red, Color.Green })); // 2
 
             return 0;
+        }
+
+        // A body that several T share must still return T's own object and order by T.
+        private static string Shared<T>(Comparer<T> direct, T low, T high) =>
+            ReferenceEquals(direct, Comparer<T>.Default) + "/" + Comparer<T>.Default.Compare(low, high);
+
+        internal static void ObjectEntry()
+        {
+            Console.WriteLine("one default comparer per T: " + Shared(Comparer<int>.Default, -1, 1) + " "
+                + Shared(Comparer<Color>.Default, Color.Red, Color.Blue) + " "
+                + Shared(Comparer<Mask>.Default, Mask.Low, Mask.High) + " "
+                + Shared(Comparer<string>.Default, "a", "b") + " "
+                + Shared(Comparer<Version>.Default, new Version(1, 0), new Version(2, 0)) + " "
+                + Shared(Comparer<int?>.Default, null, 1));
         }
     }
 }
