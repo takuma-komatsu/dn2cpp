@@ -3009,9 +3009,10 @@ the static analysis.** `dn2cpp_null_check(p)` returns `p`;
 single-assignment temps, so where the receiver is provably non-null or the divisor
 constant clang deletes the branch and a loop-invariant check hoists out — hence no
 transpiler-side constant-divisor analysis, and a non-null one only for what a body's
-own text cannot prove: its `this` (below). Trapping on the hardware fault instead is
-not available: on arm64 integer division does not trap, a null deref the optimizer
-can *see* is undefined behaviour rather than a fault, and wasm has no signals.
+own text cannot prove: its `this` and the array of a `List<T>` (below). Trapping on
+the hardware fault instead is not available: on arm64 integer division does not
+trap, a null deref the optimizer can *see* is undefined behaviour rather than a
+fault, and wasm has no signals.
 
 Two rules for adding a guard of this kind:
 
@@ -3042,6 +3043,13 @@ can be null tests it first. An image without a planning pass
 reflection or by a patch (`NullReceiverRgctx`), keeps every test. The address of a
 virtual slot names no body, so an image with IL that hands one to `calli` keeps the
 tests of its virtual bodies.
+
+**The array of a `List<T>` is never null.** The constructors set one and the members
+only replace it, so a load of `_items` states `DN2CPP_ASSUME`, which removes the test
+inside the array helpers as well. The planning pass turns this off for an image that
+may allocate a list without running a constructor
+(`RuntimeHelpers.GetUninitializedObject`), and a patch could, so a `--hotupdate-base`
+image keeps the test too (`Compilation.ListArrayNeverNull`).
 
 `--hotupdate-base` applies the same receiver rule to interpreted method imports.
 `Compilation.ReachPatchCallableInterfaceBodies` keeps the named default bodies

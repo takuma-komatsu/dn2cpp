@@ -1,6 +1,8 @@
 #if KNOWN_NULL_JOINS_ONLY
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 
 internal static class KnownNullJoinsOnlyProgram
 {
@@ -95,6 +97,8 @@ internal static class NullReceivers
             + Result(() => PlainCalls.Make(new Maker<Link>())) + "/" + Result(() => PlainCalls.Make(null)));
         string text = null;
         Console.WriteLine("string enumerator=" + Result(() => text.GetEnumerator()));
+        Console.WriteLine("list without an array=" + Result(() =>
+            ((List<int>)RuntimeHelpers.GetUninitializedObject(typeof(List<int>))).Capacity));
         Console.WriteLine("null receivers end");
     }
 }

@@ -23,6 +23,7 @@ internal sealed partial class Compilation
     private readonly List<MethodInfo> _maybeNullReceivers = new();
     private readonly Dictionary<MethodInfo, List<MethodInfo>> _handedOnReceivers = new();
     private HashSet<MethodInfo>? _nullReceiverBodies;
+    private bool _uninitializedLists;
     private bool _calledSlotAddresses;
 
     /// <summary>Records what <paramref name="caller"/> knows about the receiver it enters
@@ -98,4 +99,35 @@ internal sealed partial class Compilation
     internal bool EntersUnchecked(MethodInfo caller, MethodInfo callee, ReceiverFact receiver) =>
         receiver != ReceiverFact.NonNull && ReceiverNeverNull(callee)
         && !(receiver == ReceiverFact.Own && ReceiverNeverNull(caller));
+
+    /// <summary>Whether every <c>List&lt;T&gt;</c> holds an array: its constructors set one and
+    /// its members only replace it. A list allocated without a constructor does not; this image
+    /// allocates none, and no patch can.</summary>
+    internal bool ListArrayNeverNull => _nullReceiverBodies is not null && !_uninitializedLists && !_hotUpdateBase;
+
+    /// <summary>Records an allocation without a constructor whose result may be a list.</summary>
+    internal void NoteUninitializedList()
+    {
+        if (ListArrayNeverNull)
+            throw new InvalidOperationException(
+                "emit protocol: a list without an array was first allocated by the emission pass, "
+                + "after bodies that rely on the array were rendered");
+        _uninitializedLists = true;
+    }
+
+    internal bool IsList(ClassInfo cls) => cls.Module.AssemblyName == "System.Private.CoreLib"
+        && GenericDefFullName(cls) == "System.Collections.Generic.List";
+
+    /// <summary>Whether a cast to <paramref name="target"/> refuses every list: a class that is
+    /// neither <c>System.Object</c> nor a list.</summary>
+    internal bool CastRefusesLists(TypeDesc target)
+    {
+        if (target is not { Kind: TypeKind.Class, Class: { IsInterface: false } cls }
+            || cls.FullName == "System.Object" || ContainsCanonPlaceholder(cls))
+            return false;
+        for (var level = cls; level is not null; level = EnsureShape(level).BaseClass)
+            if (IsList(level))
+                return false;
+        return true;
+    }
 }
