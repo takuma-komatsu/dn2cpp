@@ -162,7 +162,7 @@ check_loaded_type_identity() {
     invoke_cli "$tma_app" -r "$corelib" -r "$numerics_dll" -o "$identity_out" >/dev/null
     grep -q "ti_System_Numerics_Complex" "$identity_out"/generated*.cpp "$identity_out"/generated.h \
         || { echo "FAIL: with the reference supplied, typeof(Complex) named no type-info" >&2; return 1; }
-    grep -q 'dn2cpp_isinst(.*&ti_System_Numerics_Complex' "$identity_out"/generated*.cpp "$identity_out"/generated.h \
+    grep -q 'dn2cpp_isinst_sealed(.*&ti_System_Numerics_Complex' "$identity_out"/generated*.cpp "$identity_out"/generated.h \
         || { echo "FAIL: with the reference supplied, the cast did not test Complex" >&2; return 1; }
     # The normal refusal stops at the first error. Measure must also diagnose the
     # independent isinst body, where omitting the check silently answers true.

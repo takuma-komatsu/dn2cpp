@@ -646,6 +646,13 @@ internal sealed partial class MethodCompiler
     /// <summary>The <c>byte[]</c> handle — see <see cref="PrimArrayTypeInfoExpr"/>.</summary>
     internal string ByteArrayTypeInfoExpr() => PrimArrayTypeInfoExpr(PrimitiveTypeCode.Byte);
 
+    /// <summary>The runtime call for a <c>castclass</c> or <c>isinst</c> of
+    /// <paramref name="obj"/> against <paramref name="ti"/>, the type-info expression of
+    /// <paramref name="target"/>. A type-info that is not a known symbol, such as an rgctx
+    /// slot, takes the full rule.</summary>
+    private string TypeTest(string op, TypeDesc target, string obj, string ti) =>
+        $"dn2cpp_{op}{(ti.StartsWith('&') ? _c.TypeTestSuffix(target) : "")}({obj}, {ti})";
+
     /// <summary>The Dn2CppTypeInfo* expression for a <c>castclass</c>/<c>isinst</c>
     /// target: the precise per-element array handle for an SZArray target (noting
     /// the element so the symbol is emitted), so an array cast checks element covariance

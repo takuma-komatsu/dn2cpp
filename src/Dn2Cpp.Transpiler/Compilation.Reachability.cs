@@ -4736,6 +4736,25 @@ internal sealed partial class Compilation
         return mask;
     }
 
+    /// <summary>The suffix of the runtime helper that decides <c>castclass</c> and
+    /// <c>isinst</c> for the type-info of <paramref name="t"/>. No type-info names a sealed
+    /// type as its base, so that target takes one compare; any other class takes the base
+    /// chain. The empty suffix is the full rule, for everything the runtime also matches
+    /// another way: arrays, interfaces, variant delegates, Nullable, Array, ValueType and
+    /// the types whose type-info the runtime defines.</summary>
+    internal string TypeTestSuffix(TypeDesc t)
+    {
+        if (t.Kind == TypeKind.Primitive)
+            return IsExactRuntimeType(t) ? "_sealed" : "";
+        if (t is not { Kind: TypeKind.Class, Class: { IsInterface: false } cls }
+            || GenericVarianceMask(cls) != 0
+            || CoreIntrinsics.RuntimeTypeInfoSymbol(cls) is not null
+            || cls.FullName is "System.Array" or "System.ValueType"
+            || GenericDefFullName(cls) == "System.Nullable")
+            return "";
+        return IsExactRuntimeType(t) ? "_sealed" : "_class";
+    }
+
     internal static bool DerivesFromOrIs(ClassInfo c, ClassInfo baseCls)
     {
         for (var b = c; b is not null; b = b.BaseClass)
