@@ -226,7 +226,8 @@ fi
 echo "== 5/5 Fixpoint: native binary re-transpiles dn2cpp.dll, diff vs managed =="
 native_out="$OUT/native-retranspile"
 rm -rf "$native_out"; mkdir -p "$native_out"
-"./$OUT/dn2cpp$EXE_EXT" "$CLI" "${refs[@]}" ${transpile_args[@]+"${transpile_args[@]}"} --auto-ref --ildiet-output "$native_out/stripped" -o "$native_out"
+# A host culture that writes U+2212 before negative numbers must not reach the emitted text.
+LC_ALL=sv_SE.UTF-8 "./$OUT/dn2cpp$EXE_EXT" "$CLI" "${refs[@]}" ${transpile_args[@]+"${transpile_args[@]}"} --auto-ref --ildiet-output "$native_out/stripped" -o "$native_out"
 [ -f "$native_out/generated.cpp" ] || { echo "error: native re-transpile produced no output" >&2; exit 1; }
 fail=0
 for f in generated.h "${tus[@]##*/}"; do

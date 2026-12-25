@@ -2,6 +2,10 @@ using Dn2Cpp;
 using Dn2Cpp.DotnetModule;
 using Dn2Cpp.Godot;
 
+// A native build of this CLI starts with the host's culture, which must not reach the
+// emitted text: U+2212 before a negative number, for one, is not C++.
+System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+
 bool generateBindings = false;
 bool checkWasmImports = false;
 string checkWasmSide = "";
