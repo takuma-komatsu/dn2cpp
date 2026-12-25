@@ -65,6 +65,17 @@ static inline Dn2CppVec<N> map2(const Dn2CppVec<N>& a, const Dn2CppVec<N>& b, Op
     return r;
 }
 
+template <class T, int N>
+static inline Dn2CppVec<N> vec_create_broadcast(T value) {
+    Dn2CppVec<N> r;
+    const hn::CappedTag<lane_t<T>, (size_t)(N / (int)sizeof(T))> d;
+    const size_t total = (size_t)N / sizeof(T), step = hn::Lanes(d);
+    const auto lanes = hn::Set(d, (lane_t<T>)value);
+    for (size_t i = 0; i < total; i += step)
+        hn::StoreU(lanes, d, reinterpret_cast<lane_t<T>*>(r.b) + i);
+    return r;
+}
+
 // --- arithmetic ---
 template <class T, int N>
 static inline Dn2CppVec<N> vec_add(const Dn2CppVec<N>& a, const Dn2CppVec<N>& b) {
@@ -544,6 +555,16 @@ static inline Dn2CppVec<N> vec_narrow_saturate(const Dn2CppVec<N>& lower, const 
         hn::StoreU(hn::OrderedDemote2To(dst, load(i), load(i + step)),
             dst, reinterpret_cast<lane_t<TDst>*>(r.b) + i);
     }
+    return r;
+}
+
+static inline Dn2CppVec<16> vec_shuffle_bytes(const Dn2CppVec<16>& v, const Dn2CppVec<16>& indices) {
+    Dn2CppVec<16> r;
+    const hn::Full128<uint8_t> d;
+    const auto idx = hn::LoadU(d, indices.b);
+    // The lookup result for an index of 16 or more is target-dependent.
+    const auto in_range = hn::Lt(idx, hn::Set(d, uint8_t{16}));
+    hn::StoreU(hn::IfThenElseZero(in_range, hn::TableLookupBytes(hn::LoadU(d, v.b), idx)), d, r.b);
     return r;
 }
 #endif

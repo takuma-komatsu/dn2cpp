@@ -283,6 +283,11 @@ static inline Dn2CppVec<N> dn2cpp_vec_all_bits_set() {
 
 template <class T, int N>
 static inline Dn2CppVec<N> dn2cpp_vec_create_broadcast(T value) {
+#if defined(DN2CPP_USE_HIGHWAY)
+    // Apple's clang turns a lane loop over a constant into memset_pattern16,
+    // which hides constant operands and shuffle indices from later folding.
+    return dn2cpp_hwy::vec_create_broadcast<T, N>(value);
+#endif
     Dn2CppVec<N> r;
     const int lanes = N / (int)sizeof(T);
     for (int i = 0; i < lanes; ++i) {
@@ -665,19 +670,29 @@ static inline T dn2cpp_vec_dot(const Dn2CppVec<N>& a, const Dn2CppVec<N>& b) {
     }
 }
 
-// Estimate uses the deterministic software profile, independent of Highway.
-// The volatile product rounds before addition and prevents FMA contraction.
-// Explicit FastMath callers retain their relaxed floating-point contract.
+// The product rounds before a later addition can absorb it into an FMA. Clang
+// contracts only within one expression by default. GCC also contracts across
+// statements and vector intrinsics, so elsewhere each lane passes through a
+// volatile. Explicit FastMath callers retain their relaxed contract.
 template <class T, int N>
-static inline Dn2CppVec<N> dn2cpp_vec_multiply_add_estimate(const Dn2CppVec<N>& a, const Dn2CppVec<N>& b, const Dn2CppVec<N>& c) {
-    static_assert(std::is_floating_point<T>::value, "MultiplyAddEstimate requires floating-point lanes");
-    Dn2CppVec<N> result;
+static inline Dn2CppVec<N> dn2cpp_vec_multiply_rounded(const Dn2CppVec<N>& a, const Dn2CppVec<N>& b) {
+    static_assert(std::is_floating_point<T>::value, "A rounded product requires floating-point lanes");
+#if defined(__clang__)
+    return dn2cpp_vec_multiply<T, N>(a, b);
+#else
+    Dn2CppVec<N> r;
     for (int i = 0; i < N / (int)sizeof(T); ++i) {
         volatile T product = dn2cpp_vec_get<T>(a, i) * dn2cpp_vec_get<T>(b, i);
-        T value = product + dn2cpp_vec_get<T>(c, i);
-        dn2cpp_vec_set<T>(result, i, value);
+        dn2cpp_vec_set<T>(r, i, product);
     }
-    return result;
+    return r;
+#endif
+}
+
+// Estimate uses the deterministic software profile, independent of Highway.
+template <class T, int N>
+static inline Dn2CppVec<N> dn2cpp_vec_multiply_add_estimate(const Dn2CppVec<N>& a, const Dn2CppVec<N>& b, const Dn2CppVec<N>& c) {
+    return dn2cpp_vec_add<T, N>(dn2cpp_vec_multiply_rounded<T, N>(a, b), c);
 }
 
 template <class T, int N>
@@ -1882,6 +1897,10 @@ static inline Dn2CppVec<N> dn2cpp_vec_shuffle(const Dn2CppVec<N>& v, const Dn2Cp
     // includes any index whose high bit is set) yields a zero lane. The index
     // is read as the unsigned integer occupying the same byte-width as T, so
     // the high-bit / negative semantics work uniformly across element types.
+#if defined(DN2CPP_USE_HIGHWAY) && HWY_TARGET != HWY_SCALAR
+    if constexpr (sizeof(T) == 1 && N == 16)
+        return dn2cpp_hwy::vec_shuffle_bytes(v, indices);
+#endif
     Dn2CppVec<N> r;
     std::memset(r.b, 0, sizeof(r.b));
     const int lanes = N / (int)sizeof(T);
