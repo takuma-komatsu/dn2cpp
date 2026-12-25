@@ -55,4 +55,21 @@ scanIl.Emit(OpCodes.Br, loop);
 scanIl.Append(consumeComparer);
 scanIl.Emit(OpCodes.Ret);
 
+foreach (var method in module.GetType("PlainCalls").Methods)
+    foreach (var instruction in method.Body.Instructions)
+        if (instruction.OpCode == OpCodes.Callvirt)
+            instruction.OpCode = OpCodes.Call;
+
+var slotCall = module.GetType("SlotCalls").Methods.Single();
+var slot = (MethodReference)slotCall.Body.Instructions.Single(i => i.OpCode == OpCodes.Callvirt).Operand;
+slotCall.Body = new MethodBody(slotCall);
+var slotIl = slotCall.Body.GetILProcessor();
+var slotSite = new CallSite(slotCall.ReturnType);
+slotSite.Parameters.Add(new ParameterDefinition(slot.DeclaringType));
+slotIl.Emit(OpCodes.Ldarg_1);
+slotIl.Emit(OpCodes.Ldarg_0);
+slotIl.Emit(OpCodes.Ldvirtftn, slot);
+slotIl.Emit(OpCodes.Calli, slotSite);
+slotIl.Emit(OpCodes.Ret);
+
 assembly.Write(path);

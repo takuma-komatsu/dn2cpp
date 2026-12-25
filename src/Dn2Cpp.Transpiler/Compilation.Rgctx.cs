@@ -527,8 +527,10 @@ internal sealed partial class Compilation
     /// emitted, and costs nothing at all while the audit is off. First caller wins — one
     /// witness is all a diagnostic needs, and the compile order it is picked out of is
     /// already content-derived, so the message stays a function of the input.</summary>
-    internal void NoteNamedBodySymbol(MethodInfo caller, MethodInfo callee)
+    internal void NoteNamedBodySymbol(MethodInfo caller, MethodInfo callee,
+        ReceiverFact receiver = ReceiverFact.MayBeNull)
     {
+        NoteReceiver(caller, callee, receiver);
         NamedBodySymbols?.TryAdd(callee, caller);
         ForceInlineGraph?.Record(caller, callee);
         // The same funnel is the direct-call closure the NoAlloc BFS walks. Keyed by
@@ -1274,6 +1276,8 @@ internal sealed partial class Compilation
             .ToList();
         DelegateAdapters.Clear();
         DelegateAdapters.AddRange(adapters);
+
+        CloseNullReceivers();
 
         SharedStats = (instantiations, groups.Count, shared.Count, eligible.Count);
     }

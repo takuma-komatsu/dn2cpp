@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Forward null facts skip unreachable formatters; backedges retain custom comparers.
+# A body that a plain call or the address of its slot can enter with null throws .NET's
+# NullReferenceException.
 set -euo pipefail
 source "$(dirname "$0")/_common.sh"
 
@@ -23,7 +25,9 @@ gate_extra_asserts() {
 
     gate_output witness "$native" --count any --policy crlf '== known null stack joins ==' \
         'join-null-forward=values/values' 'mixed-comparer=False/True' 'backedge-comparer=False/True' \
-        'known null stack joins end' || exit 1
+        'known null stack joins end' '== null receivers ==' \
+        'plain calls=null reference/null/null reference' 'joins=null reference/null reference' \
+        'shared body=2/2/null reference' 'string enumerator=null reference' 'null receivers end' || exit 1
 }
 for null_join_sharing in --shared-generics --no-shared-generics; do
     DN2CPP_OUT_SUFFIX="-$CONFIG-${null_join_sharing#--}"

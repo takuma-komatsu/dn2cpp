@@ -434,7 +434,7 @@ internal sealed partial class MethodCompiler
                 if (Comp.ReachStringMethod("Clone", static ps => ps.Length == 0) is not { } clone)
                     return false;
                 var receiver = Pop();
-                Comp.NoteNamedBodySymbol(Method, clone.Emittable);
+                Comp.NoteNamedBodySymbol(Method, clone.Emittable, VirtualReceiverFact);
                 Push(StackKind.Ref, "Dn2CppObject*", $"{clone.Emittable.CppName}({VirtualReceiver(receiver)})");
                 return true;
             }
@@ -449,9 +449,9 @@ internal sealed partial class MethodCompiler
                 if (Comp.ReachStringMethod("GetEnumerator", ps => ps.Length == 0) is not { } ge)
                     return false;
                 var str = Pop();
-                Comp.NoteNamedBodySymbol(Method, ge.Emittable);
+                Comp.NoteNamedBodySymbol(Method, ge.Emittable, VirtualReceiverFact);
                 Push(StackKind.Ref, CppTypes.Of(ge.Signature.ReturnType),
-                    $"{ge.Emittable.CppName}({Cast(str, "Dn2CppString*")})");
+                    $"{ge.Emittable.CppName}({VirtualReceiver(str)})");
                 return true;
             }
             // string.CompareTo(string) — ordinal three-way compare, matching every other
@@ -475,7 +475,7 @@ internal sealed partial class MethodCompiler
                     return false;
                 var arg = Pop();
                 var self = Pop();
-                Comp.NoteNamedBodySymbol(Method, ct.Emittable);
+                Comp.NoteNamedBodySymbol(Method, ct.Emittable, VirtualReceiverFact);
                 Push(StackKind.I4, "int32_t",
                     $"{ct.Emittable.CppName}({VirtualReceiver(self)}, {Cast(arg, "Dn2CppObject*")})");
                 return true;
@@ -2041,4 +2041,6 @@ internal sealed partial class MethodCompiler
         CallIsVirtual
             ? $"dn2cpp_null_check({Cast(receiver, "Dn2CppString*")})"
             : Cast(receiver, "Dn2CppString*");
+
+    private ReceiverFact VirtualReceiverFact => CallIsVirtual ? ReceiverFact.NonNull : ReceiverFact.MayBeNull;
 }

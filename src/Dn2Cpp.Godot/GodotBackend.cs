@@ -189,8 +189,9 @@ internal sealed class GodotBackend : IEmitBackend
             sb.AppendLine($"static void gw_{i}(void* inst, [[maybe_unused]] const Dn2CppValue* a, [[maybe_unused]] Dn2CppValue* r)");
             sb.AppendLine("{");
             var callArgs = new List<string>();
+            // A detached binding passes a null instance, which the body does not test.
             if (!m.IsStatic)
-                callArgs.Add($"({m.DeclaringClass.CppStructName}*)inst");
+                callArgs.Add($"dn2cpp_null_check(({m.DeclaringClass.CppStructName}*)inst)");
 
             for (int ai = 0; ai < argGds.Count; ai++)
             {

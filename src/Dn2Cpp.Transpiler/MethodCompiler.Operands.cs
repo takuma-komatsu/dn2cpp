@@ -256,7 +256,7 @@ internal sealed partial class MethodCompiler
     /// guard is an inline function over a single-assignment temp, so clang folds a
     /// provably-null argument into the unconditional call on its own.</summary>
     private string NullCheckReceiver(StackEntry obj) =>
-        obj.Kind == StackKind.Ref ? $"dn2cpp_null_check({obj.Expr})" : obj.Expr;
+        obj.Kind == StackKind.Ref && !NeverNull(obj) ? $"dn2cpp_null_check({obj.Expr})" : obj.Expr;
 
     /// <summary>The C++ spelling of an instance field as it is actually declared
     /// in the emitted struct layout. When the declaring class shares its struct

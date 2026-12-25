@@ -831,7 +831,7 @@ internal sealed partial class MethodCompiler
             Emit($"{task} = (Dn2CppTask*)dn2cpp_alloc(sizeof(Dn2CppTask));");
             Emit($"{task}->type = {TaskTypeInfo(TypeDesc.MakeClass(promiseCtor.DeclaringClass))};");
             arguments.Insert(0, task);
-            Emit($"{DirectCall(promiseCtor, arguments)};");
+            Emit($"{DirectCall(promiseCtor, arguments, ReceiverFact.NonNull)};");
             _stack.Add(new StackEntry(task, StackKind.Ref, "Dn2CppTask*",
                 StaticType: TypeDesc.MakeClass(promiseCtor.DeclaringClass)));
             return;
@@ -2104,9 +2104,9 @@ internal sealed partial class MethodCompiler
                 Emit($"dn2cpp_register_finalizer((Dn2CppObject*){derived});");
             var derivedCallArgs = new List<string> { derived };
             derivedCallArgs.AddRange(ctorArgExprs);
-            Emit($"{DirectCall(ctor, derivedCallArgs)};");
+            Emit($"{DirectCall(ctor, derivedCallArgs, ReceiverFact.NonNull)};");
             _stack.Add(new StackEntry(derived, StackKind.Ref, cls.CppStructName + "*",
-                StaticType: TypeDesc.MakeClass(cls)));
+                StaticType: TypeDesc.MakeClass(cls), Receiver: ReceiverFact.NonNull));
             return;
         }
 
@@ -2223,6 +2223,8 @@ internal sealed partial class MethodCompiler
                     if (literal && origin.Key.ToString() != tag)
                         continue;
                     var (method, isVirtual, fromVirtFtn) = origin.Value;
+                    if (!ClosesOverInstance(method))
+                        _c.NoteReceiver(_method, method, ReceiverFact.MayBeNull);
                     if (UnsupportedSchedulerOpen(method))
                     {
                         if (literal) throw new NotSupportedException(unsupportedSchedulerOpen);
@@ -2268,8 +2270,13 @@ internal sealed partial class MethodCompiler
                     Emit($"{dg}->f_method = {SchedulerOperationAdapter(openMethod)};");
                 }
             }
-            if (!originsSelected && fnPtr.DelegateMethod is { } boundMethod && ClosesOverInstance(boundMethod))
-                Emit(nullTargetCheck);
+            if (!originsSelected && fnPtr.DelegateMethod is { } boundMethod)
+            {
+                if (ClosesOverInstance(boundMethod))
+                    Emit(nullTargetCheck);
+                else
+                    _c.NoteReceiver(_method, boundMethod, ReceiverFact.MayBeNull);
+            }
             // The identity is emitted with the method rows, spelled as they spell the
             // declaring type and arguments; the arguments only need type-infos.
             // An own-instance template identity is normalized through its receiver.
@@ -2360,12 +2367,13 @@ internal sealed partial class MethodCompiler
             Emit($"dn2cpp_register_finalizer((Dn2CppObject*){obj});");
         var allArgs = new List<string> { obj };
         allArgs.AddRange(ctorArgs);
-        Emit($"{DirectCall(ctor, allArgs)};");
+        Emit($"{DirectCall(ctor, allArgs, ReceiverFact.NonNull)};");
         // Thread the constructed type as StaticType so a `new List<T>{...}` passed
         // straight into string.Join/Concat (no local binding) is recognised by
         // TryListBacking — the same lift as for call results / fields.
         _c.AddConservativeArraySearchType(TypeDesc.MakeClass(cls));
-        _stack.Add(new StackEntry(obj, StackKind.Ref, cls.CppStructName + "*", StaticType: TypeDesc.MakeClass(cls)));
+        _stack.Add(new StackEntry(obj, StackKind.Ref, cls.CppStructName + "*", StaticType: TypeDesc.MakeClass(cls),
+            Receiver: ReceiverFact.NonNull));
     }
 
     private string PopTaskSourceState(System.Collections.Immutable.ImmutableArray<TypeDesc> parameters, out string options)

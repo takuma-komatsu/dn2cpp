@@ -770,7 +770,7 @@ internal sealed partial class MethodCompiler
                 // does not register against a null slot.
                 if (Compilation.EffectiveFinalize(cls) is { } fin && Comp.Reachable.Contains(fin))
                     Emit($"dn2cpp_register_finalizer((Dn2CppObject*){obj});");
-                EmitActivatorCtorCall($"{DirectCallSym(ctor)}({ArgsWithRgctx(obj, ctor)});", ctor);
+                EmitActivatorCtorCall($"{DirectCallSym(ctor, ReceiverFact.NonNull)}({ArgsWithRgctx(obj, ctor)});", ctor);
                 PushEntry(new StackEntry(obj, StackKind.Ref, cls.CppStructName + "*", StaticType: TypeDesc.MakeClass(cls)));
                 return;
             }
@@ -2333,8 +2333,14 @@ internal sealed partial class MethodCompiler
                 NoteReferencedType(dCls);
             string tiExpr = TypeInfoExpr(dT)
                 ?? throw new NotSupportedException("CreateDelegate<T>: T has no runtime type-info");
-            Comp.NeedsReflectionDelegateBind = true;
             var cdSig = MethodSpecSig(msh, methodArgs);
+            // Without a target the binder takes a receiver from a by-value first argument only.
+            if (cdSig.ParameterTypes.Length == 0 && dT.Class is { IsDelegate: true } dg
+                && dg.EnsureMembers().Methods.FirstOrDefault(m => m.Name == "Invoke")?.Signature.ParameterTypes
+                    is [] or [{ Kind: TypeKind.ByRef }, ..])
+                Comp.NoteReceiverlessDelegateBind();
+            else
+                Comp.NeedsReflectionDelegateBind = true;
             string cdTarget = "nullptr";
             int closedForm = 0;
             if (cdSig.ParameterTypes.Length == 1)

@@ -33,13 +33,17 @@ namespace Dn2Cpp;
 // site at compile time.
 // <c>DefaultComparer</c> marks a default comparer nothing fetches, because the call it is
 // the receiver of never reads it (<see cref="MethodCompiler.TryKeepDefaultComparer"/>).
+// <c>Receiver</c> is what the body knows about the value as the receiver of a member access
+// or call. Unlike <c>NonNull</c> it folds no branch, only the null check: whether a body can
+// be entered with null is known only after the planning pass, and both passes must translate
+// the same instructions.
 /// <summary>One evaluation-stack slot. <c>Expr</c> is the C++ text that reads it —
 /// almost always a single-assignment temp, since <see cref="MethodCompiler.Push"/>
 /// materializes one for every push, so the ORIGIN of a value is not recoverable
 /// from its text and any consumer that needs the origin must carry it here.
 /// <c>ArgSlot</c> is that for <c>ldarga</c>: the IL argument number whose address
 /// this entry holds.</summary>
-internal sealed record StackEntry(string Expr, StackKind Kind, string CppType, TypeDesc? TypeToken = null, TypeDesc? StaticType = null, int? BlobLen = null, string? StrLiteral = null, bool NonNull = false, bool SlotAddr = false, bool KnownNull = false, int? ArgSlot = null, MethodInfo? DelegateMethod = null, bool DelegateVirtual = false, string? DelegateTag = null, bool DelegateAddressReady = false, bool SpilledSingle = false, int? AwaitOptions = null, bool DefaultComparer = false)
+internal sealed record StackEntry(string Expr, StackKind Kind, string CppType, TypeDesc? TypeToken = null, TypeDesc? StaticType = null, int? BlobLen = null, string? StrLiteral = null, bool NonNull = false, bool SlotAddr = false, bool KnownNull = false, int? ArgSlot = null, MethodInfo? DelegateMethod = null, bool DelegateVirtual = false, string? DelegateTag = null, bool DelegateAddressReady = false, bool SpilledSingle = false, int? AwaitOptions = null, bool DefaultComparer = false, ReceiverFact Receiver = ReceiverFact.MayBeNull)
 {
     // The IL F kind is shared; a join may store a known binary32 value in the common double slot.
     public bool IsSinglePrecision => Kind == StackKind.R8 && (CppType == "float" || SpilledSingle);
@@ -373,13 +377,13 @@ internal sealed partial class MethodCompiler : IEvalStack
     /// <paramref name="target"/> — the shared canonical implementation when one
     /// is assigned, else the method itself — recording the cascade edge when a
     /// shared-body candidate binds another canonical method by symbol.</summary>
-    private string DirectCallSym(MethodInfo target)
+    private string DirectCallSym(MethodInfo target, ReceiverFact receiver = ReceiverFact.MayBeNull)
     {
         var impl = _c.SharedDonor(target).Emittable;
         if (SharedDirectCallees is not null && Compilation.IsCanonicalMethod(impl))
             SharedDirectCallees.Add(SharedCallEdge(impl));
         // This body is about to spell impl's symbol out; some body must define it.
-        _c.NoteNamedBodySymbol(_method, impl);
+        _c.NoteNamedBodySymbol(_method, impl, receiver);
         return impl.CppName;
     }
 
@@ -412,10 +416,16 @@ internal sealed partial class MethodCompiler : IEvalStack
     /// methods/ctors; the receiver needs no cast (grouped struct names redirect
     /// to the owner's). Value-type and scalar parameters never differ (layout
     /// identity is the grouping invariant), so only pointer spellings cast.</summary>
-    private string DirectCall(MethodInfo target, IReadOnlyList<string> args)
+    private string DirectCall(MethodInfo target, IReadOnlyList<string> args,
+        ReceiverFact receiver = ReceiverFact.MayBeNull)
     {
         var impl = _c.SharedDonor(target).Emittable;
         var text = args as List<string> ?? args.ToList();
+        if (_c.EntersUnchecked(_method, impl, receiver))
+        {
+            text[0] = $"dn2cpp_null_check({text[0]})";
+            receiver = ReceiverFact.NonNull;
+        }
         if (!ReferenceEquals(impl, target))
         {
             var real = target.Signature.ParameterTypes;
@@ -436,7 +446,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                     text[off + i] = ErasedBoundaryCast(text[off + i], CppTypes.Of(real[i]), real[i], s);
             }
         }
-        return $"{DirectCallSym(target)}({ArgsWithRgctx(string.Join(", ", text), target)})";
+        return $"{DirectCallSym(target, receiver)}({ArgsWithRgctx(string.Join(", ", text), target)})";
     }
 
     /// <summary>Joins already-built argument text with the callee's hidden
@@ -797,6 +807,7 @@ internal sealed partial class MethodCompiler : IEvalStack
             if (IsNarrowEnumSlot(argument.Type))
                 Emit($"{argument.Name} = {CoerceToSlot(new StackEntry(argument.Name, argument.Kind, argument.CppType), argument.Type, argument.CppType)};");
         SetupNoAliasSpanLocals(insns);
+        SetupReceiverFacts(insns);
 
         _liveness = _c.GetBranchLiveness(_method, insns, bodyBlock);
 
@@ -825,6 +836,8 @@ internal sealed partial class MethodCompiler : IEvalStack
             }
         }
 
+        _testedLoads = TestedLoads(insns, bodyBlock.ExceptionRegions);
+
         // Classify each ldftn as a delegate creation (its result feeds a delegate
         // `newobj`) vs a function-pointer use (everything else — stored in a
         // delegate*<...>, passed as an arg, invoked by calli). Only the delegate
@@ -838,6 +851,9 @@ internal sealed partial class MethodCompiler : IEvalStack
                 && insns[i + 1].OpCode == ILOpCode.Newobj
                 && NewobjTargetIsDelegate(insns[i + 1], out var dgClass))
                 _ftnDelegateUse[insns[i].Offset] = dgClass;
+            else if (insns[i].OpCode == ILOpCode.Ldvirtftn
+                && !(insns[i + 1].OpCode == ILOpCode.Newobj && NewobjTargetIsDelegate(insns[i + 1], out _)))
+                _c.NoteCalledSlotAddress();
 
         // A pointer may be stored or selected by a branch before a delegate
         // constructor consumes it. Give each address load a stable runtime tag;
@@ -1030,6 +1046,8 @@ internal sealed partial class MethodCompiler : IEvalStack
             else if (insn.OpCode == ILOpCode.Box ? !TryKeepHasFlagOperand(insns, index)
                 : insn.OpCode != ILOpCode.Call || !TryKeepDefaultComparer(insns, index))
                 TranslateWithPendingReferenceBarriers(insn);
+            if (_testedLoads?.Contains(insn.Offset) == true)
+                Top = Top with { Receiver = ReceiverFact.NonNull };
             if (numberResults is not null && numberResults.TryGetValue(insn.Offset, out int narrow))
                 Push(StackKind.I4, "int32_t", $"(sizeof(uintptr_t) == 4 ? {narrow} : {Pop().Expr})");
             insnBodyEnd = _body.Length;
@@ -1208,18 +1226,21 @@ internal sealed partial class MethodCompiler : IEvalStack
     // taking the hidden parameter: derive it from the receiver's dynamic
     // type at this class's declaring level. Emitted only when a slot was
     // actually used (the lazy prologue), and only in the emission pass
-    // (planning text is discarded, and its flags are not final yet). Only a
-    // null-bound reflection delegate enters the body without a receiver, so
-    // only an image that can bind one tests for it.
+    // (planning text is discarded, and its flags are not final yet). A
+    // null-bound reflection delegate supplies the context without a receiver,
+    // so only an image that can bind one asks for that. A body that a plain
+    // `call` may enter with null throws here, where the CLR does at its first
+    // use of the context.
     private void AppendRgctxAnchor(StringBuilder sb, string? rgctxAnchor)
     {
         if (rgctxAnchor is null)
             return;
-        string receiverContext = $"dn2cpp_rgctx(((const Dn2CppObject*)a0)->type, &{rgctxAnchor})";
+        string receiver = _c.NullReceiverRgctx || _c.ReceiverNeverNull(_method) ? "a0" : "dn2cpp_null_check(a0)";
+        string receiverContext = $"dn2cpp_rgctx(((const Dn2CppObject*){receiver})->type, &{rgctxAnchor})";
         string nullContext = $"dn2cpp_null_receiver_rgctx(&{rgctxAnchor})";
         if (_c.EligibleRuntimeTemplateLevels.Contains(_method.DeclaringClass))
         {
-            receiverContext = $"dn2cpp_rgctx_template(((const Dn2CppObject*)a0)->type, &{_method.DeclaringClass.CppTypeInfoName})";
+            receiverContext = $"dn2cpp_rgctx_template(((const Dn2CppObject*){receiver})->type, &{_method.DeclaringClass.CppTypeInfoName})";
             nullContext = $"dn2cpp_null_receiver_rgctx(&{rgctxAnchor}, &{_method.DeclaringClass.CppTypeInfoName})";
         }
         sb.AppendLine("    const void* const* __rgctx = " + (_c.NullReceiverRgctx
@@ -2369,7 +2390,7 @@ internal sealed partial class MethodCompiler : IEvalStack
 
     /// <summary>Spill the current stack into canonical per-depth variables and
     /// record/verify the entry stack of the given target block.</summary>
-    private void BranchTo(int targetOffset, bool emitGoto, string? condition = null)
+    private void BranchTo(int targetOffset, bool emitGoto, string? condition = null, string? nonNull = null)
     {
         _entryStacks.TryGetValue(targetOffset, out var recorded);
         var canonical = new List<StackEntry>();
@@ -2410,7 +2431,8 @@ internal sealed partial class MethodCompiler : IEvalStack
             // Only forward joins may use the null fact to remove a lowering.
             canonical.Add(new StackEntry(name, e.Kind, type, StaticType: e.StaticType,
                 KnownNull: e.KnownNull && forwardOnly, DelegateTag: delegateTag,
-                SpilledSingle: e.IsSinglePrecision && forwardOnly));
+                SpilledSingle: e.IsSinglePrecision && forwardOnly, Receiver: !forwardOnly ? ReceiverFact.MayBeNull
+                    : e.Expr == nonNull ? ReceiverFact.NonNull : e.Receiver));
         }
 
         if (recorded is { } existing)
@@ -2461,6 +2483,8 @@ internal sealed partial class MethodCompiler : IEvalStack
                     existing[i] = existing[i] with { KnownNull = false };
                 if (existing[i].SpilledSingle && !canonical[i].SpilledSingle)
                     existing[i] = existing[i] with { SpilledSingle = false };
+                if (canonical[i].Receiver < existing[i].Receiver)
+                    existing[i] = existing[i] with { Receiver = canonical[i].Receiver };
             }
             // Continue below with the recorded entry stack (existing wins), so the
             // fallthrough path stays consistent with what the target block reads.
@@ -2478,14 +2502,18 @@ internal sealed partial class MethodCompiler : IEvalStack
                 : $"if ({condition}) goto IL_{targetOffset:X4};");
         }
 
-        // A not-taken conditional edge still carries this predecessor's precision,
-        // even when the branch target merges it with a wider or unvisited path.
+        // A not-taken conditional edge still carries this predecessor's precision and
+        // null facts, even when the branch target merges them with another path's.
         var fallthrough = new List<StackEntry>(canonical);
         if (condition is not null)
         {
             for (int i = 0; i < fallthrough.Count; i++)
+            {
                 if (fallthrough[i].Kind == StackKind.R8 && _stack[i].IsSinglePrecision)
                     fallthrough[i] = fallthrough[i] with { SpilledSingle = true };
+                if (fallthrough[i].Receiver != _stack[i].Receiver)
+                    fallthrough[i] = fallthrough[i] with { Receiver = _stack[i].Receiver };
+            }
         }
         _stack = fallthrough;
     }
@@ -2777,15 +2805,12 @@ internal sealed partial class MethodCompiler : IEvalStack
             case ILOpCode.Ldarg_0: case ILOpCode.Ldarg_1: case ILOpCode.Ldarg_2: case ILOpCode.Ldarg_3:
             {
                 int index = (int)op - (int)ILOpCode.Ldarg_0;
-                PushVar(_args[index]);
+                PushArg(index);
                 break;
             }
             case ILOpCode.Ldarg_s: case ILOpCode.Ldarg:
-            {
-                int index = (int)insn.Operand;
-                PushVar(_args[index]);
+                PushArg((int)insn.Operand);
                 break;
-            }
             case ILOpCode.Starg_s: case ILOpCode.Starg:
             {
                 int index = (int)insn.Operand;
@@ -2967,7 +2992,8 @@ internal sealed partial class MethodCompiler : IEvalStack
                 }
                 string test = branchOnTrue ? "!=" : "==";
                 string zero = a.Kind is StackKind.Ref or StackKind.Ptr ? "nullptr" : "0";
-                BranchTo((int)insn.Operand, emitGoto: true, $"{a.Expr} {test} {zero}");
+                BranchTo((int)insn.Operand, emitGoto: true, $"{a.Expr} {test} {zero}",
+                    nonNull: branchOnTrue ? a.Expr : null);
                 break;
             }
             case ILOpCode.Beq: case ILOpCode.Beq_s: CondBranch(insn, "==", false); break;
@@ -4380,9 +4406,10 @@ internal sealed partial class MethodCompiler : IEvalStack
         // A raw calli has no delegate target slot. An unresolved delegate still
         // needs that slot, so dictionary membership determines the consumer.
         var impl = m.Emittable;
-        NoteNamedFtnTarget(impl);
-        if (_ftnDelegateUse.TryGetValue(insn.Offset, out var delegateClass)
-            && DelegateAdapterName(m, delegateClass) is { } adapter)
+        bool delegateUse = _ftnDelegateUse.TryGetValue(insn.Offset, out var delegateClass);
+        // The delegate's constructor is lowered next and records a target it does not test.
+        NoteNamedFtnTarget(impl, delegateUse ? ReceiverFact.NonNull : ReceiverFact.MayBeNull);
+        if (delegateUse && DelegateAdapterName(m, delegateClass) is { } adapter)
             return $"(void*)&{adapter}";
         return $"(void*)&{impl.CppName}";
     }
@@ -4446,10 +4473,10 @@ internal sealed partial class MethodCompiler : IEvalStack
         return adapter.CppName;
     }
 
-    private void NoteNamedFtnTarget(MethodInfo impl)
+    private void NoteNamedFtnTarget(MethodInfo impl, ReceiverFact receiver = ReceiverFact.MayBeNull)
     {
         NoteFtnTargetBody(impl);
-        _c.NoteNamedBodySymbol(_method, impl);
+        _c.NoteNamedBodySymbol(_method, impl, receiver);
     }
 
     /// <summary>Translates an instruction that may reach the collector, then keeps
