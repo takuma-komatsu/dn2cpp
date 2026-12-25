@@ -1649,6 +1649,8 @@ static const Dn2CppNumberFormatInfo* dn2cpp_culture_user_number_overrides(
     // ICU data must remain immutable for the no-override and LCID caches.
     auto* result = dn2cpp_culture_copy(data, data->isReadOnly);
     auto copyString = [](const char16_t* value) {
+        if (value[0] >= u'0' && value[0] <= u'9')
+            dn2cpp_nfi_digit_symbol.store(true, std::memory_order_relaxed);
         return dn2cpp_string_from_chars(value, static_cast<int32_t>(std::char_traits<char16_t>::length(value)));
     };
     dn2cpp_gc_store_ref(&result->positiveSign, copyString(values.positiveSign[0] == u'\0' ? u"+" : values.positiveSign));
@@ -2372,6 +2374,8 @@ Dn2CppObject* dn2cpp_nfi_wrap(const Dn2CppNumberFormatInfo* n, int32_t kind)
     return &node->box;
 }
 
+std::atomic<bool> dn2cpp_nfi_digit_symbol{false};
+
 // String properties preserve CLR's validation order around the readonly guard.
 static void dn2cpp_nfi_set_string(Dn2CppNumberFormatInfo* n, Dn2CppString** slot,
     Dn2CppString* value, bool separator, bool decimal)
@@ -2386,6 +2390,8 @@ static void dn2cpp_nfi_set_string(Dn2CppNumberFormatInfo* n, Dn2CppString** slot
         dn2cpp_nfi_verify_writable(n);
     if (decimal && value->length == 0)
         dn2cpp_throw_argument_param(DN2CPP_SR_EMPTY_STRING, "value");
+    if (value->length != 0 && value->chars[0] >= u'0' && value->chars[0] <= u'9')
+        dn2cpp_nfi_digit_symbol.store(true, std::memory_order_relaxed);
     dn2cpp_gc_store_ref(slot, value);
 }
 

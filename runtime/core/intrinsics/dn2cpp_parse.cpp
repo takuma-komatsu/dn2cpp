@@ -353,6 +353,35 @@ int32_t dn2cpp_parse_number_styles(const char16_t* p, int32_t n, int32_t styles,
     return 0;
 }
 
+// Status: 0 ok, 2 overflow, which leaves `*out` alone.
+static int32_t ns_int_from_magnitude(uint64_t value, bool negative, int32_t bitWidth, int32_t isSigned,
+                                     int64_t* out)
+{
+    if (isSigned)
+    {
+        uint64_t negMax = 1ULL << (bitWidth - 1);
+        if (negative)
+        {
+            if (value > negMax)
+                return 2;
+            *out = (int64_t)(0 - value);
+        }
+        else
+        {
+            if (value > negMax - 1)
+                return 2;
+            *out = (int64_t)value;
+        }
+    }
+    else
+    {
+        if ((negative && value != 0) || (bitWidth < 64 && value > ((1ULL << bitWidth) - 1)))
+            return 2;
+        *out = (int64_t)value;
+    }
+    return 0;
+}
+
 // digits+scale+sign -> integer of the given width. Status: 0 ok, 2 overflow.
 // A scale below the significant digit count means non-zero fractional digits
 // — .NET reports that as overflow, not format.
@@ -373,29 +402,34 @@ static int32_t ns_int_from_number(const Dn2CppNumberParse* num, int32_t bitWidth
             return 2;
         value = value * 10 + d;
     }
-    if (isSigned)
+    return ns_int_from_magnitude(value, num->negative != 0, bitWidth, isSigned, out);
+}
+
+// ASCII digits alone, after any sign, read the same under every style but hex and binary, and
+// under every culture while no symbol starts with a digit.
+// Status: as ns_int_from_magnitude, or -1 to leave the input to the scanner.
+template<typename TChar>
+static int32_t ns_int_from_digits(const TChar* p, int32_t n, bool negative, int32_t styles,
+                                  const Dn2CppNumberFormatInfo* nfi, int32_t bitWidth,
+                                  int32_t isSigned, int64_t* out)
+{
+    // 19 digits always fit 64 bits.
+    if (n < 1 || n > 19 || (styles & (NS_HEX | NS_BINARY)) != 0
+        || dn2cpp_nfi_digit_symbol.load(std::memory_order_relaxed))
+        return -1;
+    uint64_t value = 0;
+    for (int32_t i = 0; i < n; i++)
     {
-        uint64_t negMax = 1ULL << (bitWidth - 1);
-        if (num->negative)
-        {
-            if (value > negMax)
-                return 2;
-            *out = (int64_t)(0 - value);
-        }
-        else
-        {
-            if (value > negMax - 1)
-                return 2;
-            *out = (int64_t)value;
-        }
+        uint32_t digit = (uint32_t)p[i] - u'0';
+        if (digit > 9)
+            return -1;
+        value = value * 10 + digit;
     }
-    else
-    {
-        if (bitWidth < 64 && value > ((1ULL << bitWidth) - 1))
-            return 2;
-        *out = (int64_t)value;
-    }
-    return 0;
+    // The number format is not looked up. Only a neutral culture lets that show: the lookup
+    // creates the format that its ReadOnly copy then shares, or throws where there is none.
+    if ((nfi != nullptr ? nfi : dn2cpp_culture_current())->isNeutralCulture != 0)
+        return -1;
+    return ns_int_from_magnitude(value, negative, bitWidth, isSigned, out);
 }
 
 // AllowHexSpecifier / AllowBinarySpecifier scanner: optional whitespace per
@@ -471,11 +505,19 @@ static int32_t ns_integer_core(const char16_t* p, int32_t n, int32_t styles,
 {
     dn2cpp_parse_validate_integer_styles(styles);
     *out = 0;
+    int32_t status = ns_int_from_digits(p, n, false, styles, nfi, bitWidth, isSigned, out);
+    if (status >= 0)
+        return status;
     nfi = dn2cpp_nfi_or_current(nfi);
     if ((styles & NS_HEX) != 0)
         return ns_hexbin_from_chars(p, n, styles, bitWidth, isSigned, true, out);
     if ((styles & NS_BINARY) != 0)
         return ns_hexbin_from_chars(p, n, styles, bitWidth, isSigned, false, out);
+    bool negative;
+    if (n > 1 && p[0] == u'-' && (styles & NS_LEADSIGN) != 0
+        && ns_match_sign(p, n, 0, nfi, utf8, &negative) == 1
+        && (status = ns_int_from_digits(p + 1, n - 1, negative, styles, nfi, bitWidth, isSigned, out)) >= 0)
+        return status;
     Dn2CppNumberParse num;
     if (!dn2cpp_parse_number_styles(p, n, styles, nfi, 0, utf8, &num))
         return 1;
@@ -866,7 +908,12 @@ int32_t dn2cpp_integer_tryparse_utf8(const char* p, int32_t n, int32_t styles,
                                      int32_t isSigned, int64_t* out)
 {
     dn2cpp_parse_validate_integer_styles(styles);
-    if (!ns_integer_utf8_valid(p, n)) { *out = 0; return 0; }
+    *out = 0;
+    int32_t status = ns_int_from_digits(p, n, false, styles, nfi, bitWidth, isSigned, out);
+    if (status >= 0)
+        return status == 0 ? 1 : 0;
+    if (!ns_integer_utf8_valid(p, n))
+        return 0;
     Dn2CppString* s = ns_utf8_widen(p, n);
     return ns_integer_core(s->chars, s->length, styles, nfi, bitWidth, isSigned, true, out) == 0 ? 1 : 0;
 }
@@ -876,6 +923,9 @@ int64_t dn2cpp_integer_parse_utf8(const char* p, int32_t n, int32_t styles,
                                   int32_t isSigned)
 {
     dn2cpp_parse_validate_integer_styles(styles);
+    int64_t v;
+    if (ns_int_from_digits(p, n, false, styles, nfi, bitWidth, isSigned, &v) == 0)
+        return v;
     if (!ns_integer_utf8_valid(p, n))
         dn2cpp_throw_sr0(&dn2cpp_format_exception_type, DN2CPP_SR_FORMAT_INVALID_STRING);
     Dn2CppString* s = ns_utf8_widen(p, n);

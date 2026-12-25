@@ -18,6 +18,11 @@ namespace ConvertParse
                 NumberStylesSubset.Program.RunCurrencySymbol();
                 return;
             }
+            if (args.Length > 0 && args[0] == "digit-cultures-only")
+            {
+                NumberStylesSubset.Program.RunDigitCultures();
+                return;
+            }
 
             ConvertSubset.Program.__GateEntry();
             ConvertBaseSubset.Program.__GateEntry();
