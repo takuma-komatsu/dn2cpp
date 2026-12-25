@@ -18,6 +18,7 @@ namespace TaskRunUnwrap
             UnwrapThrow.Program.__GateEntry();
             UnwrapNested.Program.__GateEntry();
             NonUnwrapMix.Program.__GateEntry();
+            IdleWorkerHandoff.Program.__GateEntry();
         }
     }
 }
