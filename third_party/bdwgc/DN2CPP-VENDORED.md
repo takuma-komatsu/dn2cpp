@@ -40,6 +40,9 @@ snapshot as a development-only alternate backend, selected with
   the record and its lists are no longer the thread's by then.
 - `os_dep.c` tests a dirty bit before setting it. Threads that store into the
   same pages would otherwise contend for the bitmap on every recorded store.
+- `dyn_load.c` excludes its `load_segs` table from the roots during `GC_INIT`.
+  Unity's code does so in the scan of loaded libraries, which dn2cpp turns off
+  on ELF targets, and every collection would then scan the table.
 
 These modifications retain a notice at the source site as required by the
 collector's license.

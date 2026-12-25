@@ -3810,14 +3810,6 @@ void dn2cpp_gc_set_incremental_default(int on);
 // dn2cpp_runtime_init. Passing 0 or 1 selects the mode, while any other value
 // clears the override. The platform's force-off policy still applies last.
 void dn2cpp_gc_set_incremental_startup_override(int on);
-// Default the collector to Apple self-roots mode (default off): disable Boehm's
-// dynamic-library scanning and register only the runtime image's __DATA as
-// static roots. The Godot hosts call this with 1 before managed init — a
-// windowed engine process loads hundreds of frameworks, which overflows the
-// collector's root-set table ("Too many root sets" abort). Overridable at
-// runtime via DN2CPP_GC_SELF_ROOTS=0/1; no-op off Apple platforms and under
-// DN2CPP_NO_GC. Call before dn2cpp_runtime_init runs.
-void dn2cpp_gc_set_self_roots_default(int on);
 // Enable manual finalizer-drain mode (default off). When off, a dedicated
 // background thread runs managed Finalize() bodies. When on, that thread is never
 // started; the ring is instead drained on whatever thread calls

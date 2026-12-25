@@ -572,6 +572,16 @@ STATIC int GC_register_dynlib_callback(struct dl_phdr_info * info,
 /* Do we need to separately register the main static data segment? */
 GC_INNER GC_bool GC_register_main_static_data(void)
 {
+# ifdef PT_GNU_RELRO
+    /* Modified by dn2cpp: exclude load_segs also when GC_no_dls keeps  */
+    /* GC_register_dynamic_libraries from running.                      */
+    static GC_bool excluded_segs = FALSE;
+    if (!EXPECT(excluded_segs, TRUE)) {
+      GC_exclude_static_roots_inner((ptr_t)load_segs,
+                                    (ptr_t)load_segs + sizeof(load_segs));
+      excluded_segs = TRUE;
+    }
+# endif
 # ifdef DL_ITERATE_PHDR_STRONG
     /* If dl_iterate_phdr is not a weak symbol then don't test against  */
     /* zero (otherwise a compiler might issue a warning).               */
@@ -589,16 +599,8 @@ STATIC GC_bool GC_register_dynamic_libraries_dl_iterate_phdr(void)
     return FALSE;
 
 # ifdef PT_GNU_RELRO
-    {
-      static GC_bool excluded_segs = FALSE;
-      n_load_segs = 0;
-      load_segs_overflow = FALSE;
-      if (!EXPECT(excluded_segs, TRUE)) {
-        GC_exclude_static_roots_inner((ptr_t)load_segs,
-                                      (ptr_t)load_segs + sizeof(load_segs));
-        excluded_segs = TRUE;
-      }
-    }
+    n_load_segs = 0;
+    load_segs_overflow = FALSE;
 # endif
 
   did_something = 0;

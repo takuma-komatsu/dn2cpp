@@ -17,6 +17,8 @@
 #include <dlfcn.h>          // dladdr — locate the image holding the runtime
 #include <mach-o/getsect.h> // getsegmentdata — its __DATA segment bounds
 #include <mach-o/loader.h>  // mach_header_64
+#elif defined(DN2CPP_USE_BOEHM_GC) && defined(__linux__)
+#include <link.h>           // dl_iterate_phdr — the segments of that image
 #endif
 #include <cstdio>   // File read/write (fopen/fread/fwrite)
 #include <cerrno>   // File.Delete errno/ENOENT
@@ -247,27 +249,6 @@ void dn2cpp_gc_set_incremental_startup_override(int on)
     g_gc_incremental_startup_override = on == 0 || on == 1 ? on : -1;
 }
 
-// Apple static-roots mode default. Off, a binary keeps Boehm's stock
-// dynamic-library scanning (every loaded image's data segments become roots
-// via the dyld callbacks). The Godot hosts flip this on before managed init:
-// a windowed engine process loads hundreds of system frameworks, which
-// overflows the collector's root-set table (bdwgc aborts with "Too many root
-// sets", MAX_ROOT_SETS = 2048) and makes every full mark scan framework data
-// that can never hold managed pointers — so there the runtime disables the
-// scanning and registers only its own image's __DATA instead (see
-// dn2cpp_gc_register_host_image_roots). Scoped to the hosts that need it
-// rather than applied always-on: console processes load few images, and the
-// full parallel gate suite showed a saturation-only GC_stop_world abort in
-// the dlopen-host gate with the mode always-on that never reproduced under
-// any targeted load. Either default is overridable at runtime via
-// DN2CPP_GC_SELF_ROOTS (see dn2cpp_runtime_init).
-static int g_gc_self_roots_default = 0;
-
-void dn2cpp_gc_set_self_roots_default(int on)
-{
-    g_gc_self_roots_default = on ? 1 : 0;
-}
-
 // Finalizer drain mode. Console (and anything that never flips this) keeps the
 // dedicated finalizer thread: the GC callback enqueues onto the ring and a
 // background thread runs each managed Finalize() body. A host with a main-thread
@@ -344,8 +325,8 @@ void dn2cpp_native_callback_prologue()
     // signals every entry of its own thread table, so a short-lived foreign thread that
     // never unregistered leaves a stale entry and every later collection signals a dead
     // TID until the collector aborts ("Signals delivery fails constantly"); pthread_t
-    // reuse defeats the ESRCH check. macOS is immune only because darwin_stop_world
-    // enumerates live threads from the kernel.
+    // reuse defeats the ESRCH check. On macOS the next collection aborts at once
+    // ("thread_suspend failed").
     //
     // So mirror Dn2CppGCThread: a thread_local guard whose destructor drops the
     // thread-static block and unregisters at thread exit. We latch only when *we*
@@ -431,33 +412,71 @@ void dn2cpp_gc_ensure_thread_registered()
 #endif
 }
 
-#if defined(DN2CPP_USE_BOEHM_GC) && defined(__APPLE__)
-// Register the writable Mach-O segments of the image holding the runtime (and
-// with it the transpiler's generated statics — plain C++ globals in __DATA) as
-// the collector's only static roots. On Apple targets the collector's default
-// dynamic-library scanning registers every loaded image's data segments via
-// dyld callbacks; a windowed engine process loads hundreds of system
-// frameworks, which both overflows the root-set table (bdwgc's MAX_ROOT_SETS
-// abort: "Too many root sets") and makes every full mark scan framework data
-// that can never hold managed pointers. Managed references live only in this
-// image's globals, registered thread stacks, and the GC heap itself — so, like
-// Mono, dynamic-library scanning is disabled (GC_set_no_dls before GC_INIT)
-// and this image's __DATA (data/bss/common) is registered explicitly.
-static void dn2cpp_gc_register_host_image_roots()
+#if defined(DN2CPP_USE_BOEHM_GC) && (defined(__APPLE__) || defined(__linux__))
+// The static roots on Apple and ELF targets: the writable data of the image this code is in.
+// The runtime and the generated code are always linked into one image, and no static data
+// elsewhere holds a managed reference. The collector's own scan would add every loaded
+// library to each pause, and in a windowed process on Apple the system frameworks overflow
+// its root-set table ("Too many root sets").
+#define DN2CPP_GC_OWN_IMAGE_ROOTS
+#ifdef __APPLE__
+static bool dn2cpp_gc_register_own_image_roots()
 {
     Dl_info info;
     if (dladdr(reinterpret_cast<void*>(&dn2cpp_runtime_init), &info) == 0
         || info.dli_fbase == nullptr)
-        return;
+        return false;
+    bool found = false;
     const auto* hdr = static_cast<const struct mach_header_64*>(info.dli_fbase);
     for (const char* seg : { "__DATA", "__DATA_DIRTY" })
     {
         unsigned long size = 0;
         uint8_t* data = getsegmentdata(hdr, seg, &size);
         if (data != nullptr && size != 0)
+        {
             GC_add_roots(data, data + size);
+            found = true;
+        }
     }
+    return found;
 }
+#else
+static int dn2cpp_gc_register_if_own_image(struct dl_phdr_info* info, size_t, void*)
+{
+    const ElfW(Addr) self = reinterpret_cast<ElfW(Addr)>(&dn2cpp_gc_register_if_own_image) - info->dlpi_addr;
+    const ElfW(Phdr)* const begin = info->dlpi_phdr;
+    const ElfW(Phdr)* const end = begin + info->dlpi_phnum;
+    const ElfW(Phdr)* relro = nullptr;
+    bool own = false;
+    for (const ElfW(Phdr)* p = begin; p != end; ++p)
+    {
+        if (p->p_type == PT_GNU_RELRO)
+            relro = p;
+        else if (p->p_type == PT_LOAD && self - p->p_vaddr < p->p_memsz)
+            own = true;
+    }
+    if (!own)
+        return 0;
+    for (const ElfW(Phdr)* p = begin; p != end; ++p)
+    {
+        if (p->p_type != PT_LOAD || (p->p_flags & PF_W) == 0)
+            continue;
+        // Constants that the loader relocates (type tables, mostly) and then makes read-only
+        // hold no managed reference. GNU ld starts the data segment with them, lld gives them
+        // a segment of their own.
+        const auto constants = relro != nullptr && relro->p_vaddr == p->p_vaddr
+            ? std::min(relro->p_memsz, p->p_memsz) : 0;
+        char* const data = reinterpret_cast<char*>(info->dlpi_addr + p->p_vaddr);
+        GC_add_roots(data + constants, data + p->p_memsz);
+    }
+    return 1;
+}
+
+static bool dn2cpp_gc_register_own_image_roots()
+{
+    return dl_iterate_phdr(&dn2cpp_gc_register_if_own_image, nullptr) != 0;
+}
+#endif
 #endif
 
 void dn2cpp_runtime_init(Dn2CppCpuFeaturesInit initCpuFeatures)
@@ -489,14 +508,11 @@ void dn2cpp_runtime_init(Dn2CppCpuFeaturesInit initCpuFeatures)
     _setmode(_fileno(stderr), _O_BINARY);
 #endif
 #ifdef DN2CPP_USE_BOEHM_GC
-#ifdef __APPLE__
-    // Self-roots mode (default from the host via dn2cpp_gc_set_self_roots_default,
-    // overridable via DN2CPP_GC_SELF_ROOTS=0/1). Decided before GC_INIT: init
-    // installs the dyld image callbacks that would otherwise register (and keep
-    // registering, at every later dlopen) each loaded image's data segments —
-    // see dn2cpp_gc_register_host_image_roots.
-    bool selfRoots = dn2cpp_env_bool("DN2CPP_GC_SELF_ROOTS", g_gc_self_roots_default != 0);
-    if (selfRoots)
+#ifdef DN2CPP_GC_OWN_IMAGE_ROOTS
+    // Before GC_INIT, which installs the scan of every loaded library that
+    // DN2CPP_GC_SELF_ROOTS=0 brings back.
+    const bool ownImageRoots = dn2cpp_env_bool("DN2CPP_GC_SELF_ROOTS", true);
+    if (ownImageRoots)
         GC_set_no_dls(1);
 #endif
     // Manual mode owns callback dispatch as well as managed-body execution.
@@ -513,9 +529,9 @@ void dn2cpp_runtime_init(Dn2CppCpuFeaturesInit initCpuFeatures)
     // keeps only the finalizable object itself: a finalizer that reads an array
     // field can observe storage the same collection already reclaimed.
     GC_set_java_finalization(1);
-#ifdef __APPLE__
-    if (selfRoots)
-        dn2cpp_gc_register_host_image_roots();
+#ifdef DN2CPP_GC_OWN_IMAGE_ROOTS
+    if (ownImageRoots && !dn2cpp_gc_register_own_image_roots())
+        dn2cpp_fail("GC: found no writable data of the image that holds the runtime");
 #endif
 #ifdef __EMSCRIPTEN__
     // bdwgc's EMSCRIPTEN arm reports an empty static-data root range

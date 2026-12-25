@@ -1272,11 +1272,6 @@ namespace
         // register-on-entry (RAII unregister at thread exit) for every such
         // entry point.
         dn2cpp_set_native_callback_gc_registration(1);
-        // A windowed engine process loads hundreds of system frameworks; Boehm's
-        // stock per-image root scanning overflows its root-set table ("Too many
-        // root sets" abort). Register only our image's roots instead;
-        // DN2CPP_GC_SELF_ROOTS=0 still opts out.
-        dn2cpp_gc_set_self_roots_default(1);
         // Run managed finalizers (RefCounted teardown: engine object destroy /
         // unreference / set_instance) on the engine's main thread, not a background
         // finalizer thread — Godot object lifecycle is main-thread-affine. The ring
