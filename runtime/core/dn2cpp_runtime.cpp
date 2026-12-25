@@ -267,9 +267,8 @@ Dn2CppString* dn2cpp_object_tostring_nonvirtual(Dn2CppObject* obj)
 //                        address the SOURCE — two arrays sharing one element
 //                        block, which reads as a clone until somebody writes to
 //                        it. Rebuilt through the allocator instead.
-//   string               a fixed header over an out-of-line UTF-16 buffer, so the
-//                        header copy alone would be a valid object; the buffer is
-//                        copied anyway (see below).
+//   string               one block again: a copied header would still address the
+//                        SOURCE's code units. Rebuilt through the allocator instead.
 //
 // Nonempty string cloning deliberately copies the full buffer: reflective
 // MemberwiseClone can corrupt the CLR heap, so content and collection safety
