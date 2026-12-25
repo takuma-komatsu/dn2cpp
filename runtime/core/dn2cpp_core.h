@@ -3946,6 +3946,8 @@ int64_t dn2cpp_gc_free_bytes();
 // GC.GetAllocatedBytesForCurrentThread / GC.GetTotalAllocatedBytes(precise): cumulative
 // allocation counters, never decreasing. The per-thread one counts REQUESTED bytes (no
 // granule rounding); pinned blocks are included, so both sit slightly above real .NET.
+// The total counts a page of objects at once when a thread fetches it, so it can lead by a
+// page for each size and need not move with every small allocation.
 int64_t dn2cpp_gc_allocated_bytes_current_thread();
 int64_t dn2cpp_gc_total_allocated_bytes();
 
@@ -9545,10 +9547,13 @@ void dn2cpp_gchandle_free_value(Dn2CppGCHandle h);        // rvalue receiver: cl
 intptr_t dn2cpp_gchandle_to_intptr(Dn2CppGCHandle h);     // the cell address (stable); 0 for a zeroed handle
 Dn2CppGCHandle dn2cpp_gchandle_from_intptr(intptr_t v);   // 0 -> InvalidOperationException
 
-// Raw handle tokens used by WeakReference and PinnedGCHandle<T>. Weak slots use
-// unscanned storage and Boehm short/long disappearing links. Normal and pinned
-// tokens keep a scanned, uncollectable strong slot until InternalFree.
+// Raw handle tokens used by WeakReference, WeakGCHandle<T> and PinnedGCHandle<T>.
+// Weak slots use Boehm short/long disappearing links. A token names an uncollectable
+// slot until InternalFree, so it can be kept as a plain integer.
 intptr_t dn2cpp_gchandle_internal_alloc(Dn2CppObject* target, int32_t handleType);
+// The weak slot of a holder that never frees it, such as WeakReference. It is
+// collectible: its holder is scanned and records the token's store like a reference's.
+intptr_t dn2cpp_weakslot_alloc(Dn2CppObject* target, int32_t handleType);
 Dn2CppObject* dn2cpp_gchandle_internal_get(intptr_t handle);
 void dn2cpp_gchandle_internal_set(intptr_t handle, Dn2CppObject* target);
 void dn2cpp_gchandle_internal_free(intptr_t handle);

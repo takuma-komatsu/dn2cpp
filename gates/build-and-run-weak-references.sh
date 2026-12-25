@@ -28,6 +28,8 @@
 # edge is that array, so the Entry[] must come from the scanned allocator even
 # though the handle is one pointer-sized word in IL. The generated allocation is
 # asserted directly, and the section looks its keys up again after a collection.
+# WeakHandleStore keeps weak handles, integers in IL, only in the elements of an
+# array and in the fields of objects that a collection has already marked.
 # Image-resident Type objects retain weak identity without entering Boehm's
 # heap-only disappearing-link table. Literal string headers live on the GC
 # heap even though their character data is in the image; target replacement

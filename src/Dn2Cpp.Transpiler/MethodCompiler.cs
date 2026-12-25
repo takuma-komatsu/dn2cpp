@@ -3308,7 +3308,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 }
                 else
                     Emit($"{FieldAccess(cls, fld, obj)} = {Cast(val, storeType)};");
-                if (fld.Type.ContainsGcReferences() && StoresReference(val))
+                if ((fld.Type.ContainsGcReferences() || CoreIntrinsics.HoldsWeakSlot(fld)) && StoresReference(val))
                 {
                     string barrier = obj.Kind == StackKind.Ref
                         ? "dn2cpp_gc_write_barrier"

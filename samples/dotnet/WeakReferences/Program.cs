@@ -35,6 +35,7 @@ namespace WeakReferences
             if (Environment.GetEnvironmentVariable("DN2CPP_BEFORE_LOCAL_CALL") == "1")
                 return;
             LocalCallArgumentSubset.Program.__GateEntry();
+            WeakHandleStoreSubset.Program.__GateEntry();
         }
     }
 }

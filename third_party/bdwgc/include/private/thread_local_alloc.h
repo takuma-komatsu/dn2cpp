@@ -89,6 +89,8 @@ EXTERN_C_BEGIN
 /* One of these should be declared as the tlfs field in the     */
 /* structure pointed to by a GC_thread.                         */
 typedef struct thread_local_freelists {
+  /* Modified by dn2cpp: see GC_get_thread_requested_bytes. */
+  unsigned long long requested_bytes;
   void * _freelists[THREAD_FREELISTS_KINDS][TINY_FREELISTS];
 # define ptrfree_freelists _freelists[PTRFREE]
 # define normal_freelists _freelists[NORMAL]
@@ -129,7 +131,9 @@ typedef struct thread_local_freelists {
 # define GC_getspecific(x) (x)
 # define GC_setspecific(key, v) ((key) = (v), 0)
 # define GC_key_create(key, d) 0
-# define GC_remove_specific(key)  /* No need for cleanup on exit. */
+/* Modified by dn2cpp: a thread may still allocate after unregistering, */
+/* when its lists are already returned.                                 */
+# define GC_remove_specific(key) ((key) = 0)
 # define GC_remove_specific_after_fork(key, t) (void)0
   typedef void * GC_key_t;
 #elif defined(USE_WIN32_SPECIFIC)
@@ -149,7 +153,8 @@ typedef struct thread_local_freelists {
 # endif
 # define GC_key_create(key, d) \
         ((d) != 0 || (*(key) = TlsAlloc()) == TLS_OUT_OF_INDEXES ? -1 : 0)
-# define GC_remove_specific(key)  /* No need for cleanup on exit. */
+/* Modified by dn2cpp: as in the compiler TLS case above. */
+# define GC_remove_specific(key) (void)TlsSetValue(key, 0)
         /* Need TlsFree on process exit/detach?   */
 # define GC_remove_specific_after_fork(key, t) (void)0
   typedef DWORD GC_key_t;

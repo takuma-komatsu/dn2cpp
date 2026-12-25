@@ -708,6 +708,11 @@ GC_API size_t GC_CALL GC_get_expl_freed_bytes_since_gc(void);
 /* getter (see GC_get_heap_size comment regarding thread-safety).       */
 GC_API size_t GC_CALL GC_get_total_bytes(void);
 
+/* Modified by dn2cpp: added.  The bytes that the calling thread has    */
+/* requested from GC_malloc, GC_malloc_atomic and GC_malloc_kind since  */
+/* it was registered, not rounded.  Needs THREAD_LOCAL_ALLOC.           */
+GC_API unsigned long long GC_CALL GC_get_thread_requested_bytes(void);
+
 /* Return the heap usage information.  This is a thread-safe (atomic)   */
 /* alternative for the five above getters.   (This function acquires    */
 /* the allocator lock thus preventing data racing and returning the     */

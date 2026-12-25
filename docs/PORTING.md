@@ -556,6 +556,9 @@ Every item here produces a wrong answer or a crash, never a build error.
 - **Conservative scanning needs the pointers to be in memory.** On wasm, Binaryen's
   SpillPointers pass spills pointer-typed locals but finds `__stack_pointer` by name,
   and emcc strips the name section before invoking wasm-opt — so it needs `-g2`.
+- **The per-thread free lists need compiler thread-local storage**
+  (`USE_COMPILER_TLS`). With a pthread key instead, a host that unloads the library
+  calls the key's destructor in an image that is gone.
 - **A threadless target may not define `GC_THREADS`** (bdwgc `#error`s under it on
   Emscripten), the define must stay off the PUBLIC interface too, and finalizers then
   drain manually.

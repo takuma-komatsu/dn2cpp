@@ -1015,6 +1015,8 @@ void dn2cpp_cctor_run_startup(void (*ensure)(), const char* type, bool propagate
 
 // GC.GetAllocatedBytesForCurrentThread accounting: per-thread cumulative REQUESTED
 // bytes (no granule rounding), pinned blocks included — slightly above real .NET.
+// A collector with THREAD_LOCAL_ALLOC counts the two hot allocators itself, in the
+// record it looks up anyway: a second thread-local access shows in every small object.
 static thread_local uint64_t t_gc_bytes_allocated;
 #ifndef DN2CPP_USE_BOEHM_GC
 // Process total for GC.GetTotalAllocatedBytes when Boehm's own lifetime counter
@@ -1041,7 +1043,9 @@ void* dn2cpp_alloc(size_t size)
 #endif
     if (p == nullptr)
         dn2cpp_fail("OutOfMemoryException");
+#ifndef THREAD_LOCAL_ALLOC
     gc_account_alloc(size);
+#endif
     return p;
 }
 
@@ -1146,7 +1150,9 @@ void* dn2cpp_alloc_atomic(size_t size)
 #endif
     if (p == nullptr)
         dn2cpp_fail("OutOfMemoryException");
+#ifndef THREAD_LOCAL_ALLOC
     gc_account_alloc(size);
+#endif
     return p;
 }
 
@@ -2598,7 +2604,11 @@ int64_t dn2cpp_gc_get_total_memory(int32_t forceFullCollection)
 
 int64_t dn2cpp_gc_allocated_bytes_current_thread()
 {
-    return static_cast<int64_t>(t_gc_bytes_allocated);
+    uint64_t bytes = t_gc_bytes_allocated;
+#ifdef THREAD_LOCAL_ALLOC
+    bytes += GC_get_thread_requested_bytes();
+#endif
+    return static_cast<int64_t>(bytes);
 }
 
 int64_t dn2cpp_gc_total_allocated_bytes()
@@ -2667,8 +2677,8 @@ enum class Dn2CppHandleKind : int32_t
 };
 
 // Raw handles are aligned slot addresses: WeakReference reserves their low bits.
-// Weak slots are atomic GC allocations. Normal and pinned slots use the public
-// handle pool so their targets stay rooted even when only native code owns a token.
+// A slot from the public handle pool stays valid until it is freed, even when only
+// native code owns the token. A collectible weak slot is an atomic GC allocation.
 struct Dn2CppHandleSlot
 {
     union
@@ -2677,6 +2687,7 @@ struct Dn2CppHandleSlot
         intptr_t hiddenTarget;
     };
     Dn2CppHandleKind kind;
+    bool pooled; // the slot is a Dn2CppGCHandleCell
 };
 
 struct Dn2CppGCHandleCell : Dn2CppHandleSlot
@@ -2775,6 +2786,8 @@ void dn2cpp_weakcell_unlink(Dn2CppHandleSlot* cell)
 }
 } // namespace
 
+static Dn2CppGCHandleCell* dn2cpp_gchandle_cell_take();
+
 intptr_t dn2cpp_gchandle_internal_alloc(Dn2CppObject* target, int32_t handleType)
 {
     const auto kind = dn2cpp_handle_kind(handleType);
@@ -2786,10 +2799,22 @@ intptr_t dn2cpp_gchandle_internal_alloc(Dn2CppObject* target, int32_t handleType
     }
     if (!dn2cpp_handle_is_weak(kind))
         dn2cpp_fail("GCHandle.InternalAlloc: invalid handle type");
-    auto* cell = static_cast<Dn2CppHandleSlot*>(dn2cpp_alloc_atomic(sizeof(Dn2CppHandleSlot)));
-    cell->kind = kind;
-    dn2cpp_weakcell_write_and_link(cell, target);
-    return reinterpret_cast<intptr_t>(cell);
+    Dn2CppHandleSlot* slot = dn2cpp_gchandle_cell_take();
+    slot->kind = kind;
+    dn2cpp_weakcell_write_and_link(slot, target);
+    return reinterpret_cast<intptr_t>(slot);
+}
+
+intptr_t dn2cpp_weakslot_alloc(Dn2CppObject* target, int32_t handleType)
+{
+    const auto kind = dn2cpp_handle_kind(handleType);
+    if (!dn2cpp_handle_is_weak(kind))
+        dn2cpp_fail("GCHandle.InternalAlloc: invalid handle type");
+    auto* slot = static_cast<Dn2CppHandleSlot*>(dn2cpp_alloc_atomic(sizeof(Dn2CppHandleSlot)));
+    slot->kind = kind;
+    slot->pooled = false;
+    dn2cpp_weakcell_write_and_link(slot, target);
+    return reinterpret_cast<intptr_t>(slot);
 }
 
 Dn2CppObject* dn2cpp_gchandle_internal_get(intptr_t handle)
@@ -2827,14 +2852,14 @@ void dn2cpp_gchandle_internal_free(intptr_t handle)
     auto* cell = reinterpret_cast<Dn2CppHandleSlot*>(handle);
     if (cell == nullptr)
         return;
-    if (!dn2cpp_handle_is_weak(cell->kind))
+    if (dn2cpp_handle_is_weak(cell->kind))
     {
-        dn2cpp_gchandle_free_value({static_cast<Dn2CppGCHandleCell*>(cell)});
-        return;
+        std::lock_guard<std::mutex> lk(g_internal_handle_mtx);
+        dn2cpp_weakcell_unlink(cell);
+        cell->hiddenTarget = 0;
     }
-    std::lock_guard<std::mutex> lk(g_internal_handle_mtx);
-    dn2cpp_weakcell_unlink(cell);
-    cell->hiddenTarget = 0;
+    if (cell->pooled)
+        dn2cpp_gchandle_free_value({static_cast<Dn2CppGCHandleCell*>(cell)});
 }
 
 Dn2CppObject* dn2cpp_gchandle_internal_compare_exchange(intptr_t handle, Dn2CppObject* value, Dn2CppObject* oldValue)
@@ -2857,7 +2882,7 @@ Dn2CppObject* dn2cpp_gchandle_internal_compare_exchange(intptr_t handle, Dn2CppO
 Dn2CppDependentHandle dn2cpp_dependenthandle_alloc(Dn2CppObject* target, Dn2CppObject* dependent)
 {
     auto* cell = static_cast<Dn2CppDependentCell*>(dn2cpp_alloc(sizeof(Dn2CppDependentCell)));
-    cell->targetWeak = dn2cpp_gchandle_internal_alloc(target, 0); // 0 = Weak (short link)
+    cell->targetWeak = dn2cpp_weakslot_alloc(target, 0); // 0 = Weak (short link)
     dn2cpp_gc_store_ref(&cell->dependent, dependent);
     return Dn2CppDependentHandle{cell};
 }
@@ -3002,26 +3027,32 @@ void dn2cpp_gchandle_cell_release(Dn2CppGCHandleCell* cell)
 }
 } // namespace
 
-Dn2CppGCHandle dn2cpp_gchandle_alloc(Dn2CppObject* target, void* dataAddr, int32_t handleType)
+static Dn2CppGCHandleCell* dn2cpp_gchandle_cell_take()
 {
-    Dn2CppGCHandleCell* cell = nullptr;
     {
         std::lock_guard<std::mutex> lk(g_gchandle_pool_mtx);
-        if (g_gchandle_cell_pool != nullptr)
+        if (Dn2CppGCHandleCell* cell = g_gchandle_cell_pool)
         {
-            cell = g_gchandle_cell_pool;
             g_gchandle_cell_pool = static_cast<Dn2CppGCHandleCell*>(cell->dataAddr);
             cell->dataAddr = nullptr;
+            return cell;
         }
     }
-    if (cell == nullptr) // uncollectable + zero-filled (see dn2cpp_alloc_pinned)
-        cell = static_cast<Dn2CppGCHandleCell*>(dn2cpp_alloc_pinned(sizeof(Dn2CppGCHandleCell)));
+    // uncollectable + zero-filled (see dn2cpp_alloc_pinned)
+    auto* cell = static_cast<Dn2CppGCHandleCell*>(dn2cpp_alloc_pinned(sizeof(Dn2CppGCHandleCell)));
+    cell->pooled = true;
+    return cell;
+}
+
+Dn2CppGCHandle dn2cpp_gchandle_alloc(Dn2CppObject* target, void* dataAddr, int32_t handleType)
+{
+    Dn2CppGCHandleCell* cell = dn2cpp_gchandle_cell_take();
     const auto kind = dn2cpp_handle_kind(handleType);
     if (handleType < 0 || dn2cpp_handle_is_weak(kind)) // InternalAlloc rejects negative inputs.
     {
         // An uncollectable cell is marked from birth, so it is black by
         // definition: this store is only ever seen through the barrier.
-        cell->weakCell = dn2cpp_gchandle_internal_alloc(target, handleType);
+        cell->weakCell = dn2cpp_weakslot_alloc(target, handleType);
         dn2cpp_gc_write_barrier(&cell->weakCell);
     }
     else // Normal or Pinned: a strong pointer + (Pinned) the pinned data address

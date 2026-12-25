@@ -1669,6 +1669,14 @@ internal static partial class CoreIntrinsics
         _ => false,
     };
 
+    /// <summary>Whether <paramref name="field"/> is the integer through which a
+    /// WeakReference holds its slot. The slot is collectible and has no other edge, so the
+    /// store needs a write barrier.</summary>
+    public static bool HoldsWeakSlot(FieldInfo field) =>
+        field.Name == "_taggedHandle"
+        && field.DeclaringClass.Module is { AssemblyName: "System.Private.CoreLib" } module
+        && module.Owner.GenericDefFullName(field.DeclaringClass) == "System.WeakReference";
+
     /// <summary>An entry of <see cref="s_specialTypeCpp"/> whose value the loaded-Class
     /// path already owns via <see cref="IntrinsicGenericCppType"/> (every TypeDef is
     /// stamped with it as IntrinsicCppName, which <c>CppTypes.Of</c>'s Class arm probes

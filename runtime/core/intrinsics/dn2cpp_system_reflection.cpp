@@ -5553,7 +5553,9 @@ Dn2CppObject* dn2cpp_methodref_return_parameter(Dn2CppMethodRef* m)
     pi->optionalCustomModifiers = row.returnOptionalCustomModifiers;
     pi->optionalCustomModifierCount = row.returnOptionalCustomModifierCount;
     pi->customModifiersKnown = row.returnCustomModifiersKnown;
-    return owner.wrap(pi, -1);
+    Dn2CppObject* parameter = owner.wrap(pi, -1);
+    dn2cpp_gc_write_barrier(parameter); // unlike a declared parameter's, this row is collectible
+    return parameter;
 }
 
 Dn2CppType* dn2cpp_paramref_parameter_type(Dn2CppParamRef* p)
