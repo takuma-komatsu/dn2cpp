@@ -538,10 +538,9 @@ implies it.
 
 Every item here produces a wrong answer or a crash, never a build error.
 
-- **A stale thread-table entry aborts the collector — on Linux only**, because
-  `pthread_stop_world` signals an entry that never acks while `darwin_stop_world`
-  enumerates live threads from the kernel. Unregister with a `thread_local` RAII
-  guard.
+- **A stale thread-table entry aborts the collector**, which suspends every thread in
+  its table: on Linux an ended thread never acks the signal, on Apple
+  `thread_suspend` fails. Unregister with a `thread_local` RAII guard.
 - **The incremental collector mprotects the heap, and the kernel does not trap into
   its handler**, so `::pread` into a managed `byte[]` returns `EFAULT` and surfaces
   as an `IOException`; kernel writes are bounced through memory the collector never
@@ -553,6 +552,9 @@ Every item here produces a wrong answer or a crash, never a build error.
   roots**: such globals go into a named `dn2cpp_roots` section registered at init via
   the linker-synthesized `__start_`/`__stop_` symbols, strong references on purpose
   so losing the section is a link error rather than silent premature collection.
+  On Apple and ELF targets the runtime registers the writable data of its own image
+  instead of letting the collector scan every loaded library; another object format
+  needs the same walk, or keeps that scan.
 - **Conservative scanning needs the pointers to be in memory.** On wasm, Binaryen's
   SpillPointers pass spills pointer-typed locals but finds `__stack_pointer` by name,
   and emcc strips the name section before invoking wasm-opt — so it needs `-g2`.
