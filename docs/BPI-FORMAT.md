@@ -1067,16 +1067,16 @@ supported.
 
 ## N2M trampolines (interpreted virtual overrides)
 
-An AOT `callvirt` site loads `receiver->type->vtable[slot]` as a raw function
-pointer and calls it with the slot's AOT C++ signature, so pointing a slot at an
-interpreted method needs a native bridge with exactly that ABI. A
-`--hotupdate-base` build pre-emits one **N2M trampoline per distinct (slot,
-signature shape) pair** over the emitted classes' vtables — a set known and
-finite at base-build time (the contract's V lines), with the slot number safely
-baked in under the slot-freeze rule. Each trampoline (receiver typed as the base
-object pointer) packs its arguments into interpreter slots (i32 sign-extended,
-f32 widened, references as-is; the array is a native-stack local, so the
-conservative collector sees the references) and forwards to
+An AOT `callvirt` site a patch can override loads `receiver->type->vtable[slot]`
+as a raw function pointer and calls it with the slot's AOT C++ signature, so
+pointing a slot at an interpreted method needs a native bridge with exactly that
+ABI. A `--hotupdate-base` build pre-emits one **N2M trampoline per distinct
+(slot, signature shape) pair** over the emitted classes' vtables — a set known
+and finite at base-build time (the contract's V lines), with the slot number
+safely baked in under the slot-freeze rule. Each trampoline (receiver typed as
+the base object pointer) packs its arguments into interpreter slots (i32
+sign-extended, f32 widened, references as-is; the array is a native-stack local,
+so the conservative collector sees the references) and forwards to
 `dn2cpp_interp_vcall(slot, args, argCount)`, converting the result slot back to
 the AOT return type.
 

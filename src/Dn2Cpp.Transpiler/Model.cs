@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Reflection.Metadata;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using SRME = System.Reflection.Metadata.Ecma335.MetadataTokens;
 
 namespace Dn2Cpp;
 
@@ -785,7 +786,7 @@ internal sealed class MethodInfo
     private const int TinyInlineIlBytes = 16;
 
     // Every translation unit parses the shared header. The cap retains hot per-element
-    // helpers while keeping large AggressiveInlining generic instantiations out of it.
+    // helpers, marked or leaf, while keeping large generic instantiations out of it.
     private const int PromoteInlineIlBytes = 128;
     private MethodInlining? _requestedInlining;
 
@@ -806,7 +807,52 @@ internal sealed class MethodInfo
             || (HotPathBits & ExplicitForceInlining) != 0)
             // Forcing alloca into a loop can extend its stack storage to the caller's return.
             return MayContainLocalloc(body) ? MethodInlining.Inline : MethodInlining.ForceInline;
-        return ilBytes <= TinyInlineIlBytes ? MethodInlining.Inline : MethodInlining.Default;
+        return ilBytes <= TinyInlineIlBytes || (ilBytes <= PromoteInlineIlBytes && IsLeaf(Module, body))
+            ? MethodInlining.Inline : MethodInlining.Default;
+    }
+
+    /// <summary>Whether inlining the body leaves its caller no call on the normal path, as for
+    /// an indexer, an enumerator step or a struct operator. A box, a cast and an allocation call
+    /// the runtime, a static field can run a type initializer, and a loop outweighs the call.</summary>
+    private static bool IsLeaf(Module module, MethodBodyBlock body)
+    {
+        if (ILDecoder.TryDecode(body.GetILBytes()!.ToImmutableArrayCompat()) is not { } instructions)
+            return false;
+        foreach (var insn in instructions)
+        {
+            if (ILDecoder.IsBranch(insn.OpCode) && insn.Operand <= insn.Offset)
+                return false;
+            switch (insn.OpCode)
+            {
+                case ILOpCode.Call or ILOpCode.Newobj:
+                    if (!IsLeafCallee(module, SRME.EntityHandle(insn.Token)))
+                        return false;
+                    break;
+                case ILOpCode.Callvirt or ILOpCode.Calli or ILOpCode.Jmp or ILOpCode.Throw or ILOpCode.Localloc
+                    or ILOpCode.Newarr or ILOpCode.Box or ILOpCode.Unbox or ILOpCode.Unbox_any
+                    or ILOpCode.Castclass or ILOpCode.Isinst or ILOpCode.Ldtoken or ILOpCode.Ldftn or ILOpCode.Ldvirtftn
+                    or ILOpCode.Ldsfld or ILOpCode.Ldsflda or ILOpCode.Stsfld:
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>Whether a leaf may call <paramref name="callee"/>: a method of its own module that
+    /// never returns, or a struct constructor there, which is normally a leaf itself.</summary>
+    private static bool IsLeafCallee(Module module, EntityHandle callee)
+    {
+        if (callee.Kind != HandleKind.MethodDefinition)
+            return false;
+        var reader = module.Reader;
+        var method = reader.GetMethodDefinition((MethodDefinitionHandle)callee);
+        if (reader.StringComparer.Equals(method.Name, ".ctor"))
+            return Compilation.IsValueTypeDef(reader, reader.GetTypeDefinition(method.GetDeclaringType()));
+        foreach (var attribute in method.GetCustomAttributes())
+            if (Compilation.AttributeTypeName(reader, reader.GetCustomAttribute(attribute))
+                == "System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute")
+                return true;
+        return false;
     }
 
     private static bool MayContainLocalloc(MethodBodyBlock body)

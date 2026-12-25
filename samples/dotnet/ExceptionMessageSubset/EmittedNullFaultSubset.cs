@@ -33,10 +33,11 @@ namespace ExceptionMessageSubset
 
         // Sealed, so a callvirt against it is DEVIRTUALIZED to a direct call —
         // the Thrive shape, and the one where the receiver used to reach the
-        // callee body untested.
+        // callee body untested. The body never touches the receiver, so nothing
+        // but the check at the call can raise the fault.
         private sealed class Square : Shape
         {
-            public override int Area() => Side * Side * 2;
+            public override int Area() => 2;
         }
 
         private struct Holder { internal Shape Inner; }
@@ -84,7 +85,8 @@ namespace ExceptionMessageSubset
         {
             // ── the four call mouths ─────────────────────────────────────────
             // A devirtualized callvirt (sealed override): the receiver used to
-            // reach the callee body raw.
+            // reach the callee body raw. Only an allocated type binds its override.
+            s_sink = new Square();
             Catches("null-sealed.Area()", () => { s_sink = NullSquare().Area(); });
             // A real vtable dispatch: the load is off the receiver's header.
             Catches("null-virtual.Area()", () => { s_sink = NullShape().Area(); });

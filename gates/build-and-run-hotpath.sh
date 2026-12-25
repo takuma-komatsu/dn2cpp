@@ -18,7 +18,7 @@
 #     reference-type instantiations compiled monomorphic instead of binding a
 #     shared canonical body ("hotpath" taint);
 #   - the header declarations agree with definitions for capped AggressiveInlining,
-#     uncapped ForceInlining, automatic tiny-body promotion, stackalloc,
+#     uncapped ForceInlining, automatic tiny-body and leaf promotion, stackalloc,
 #     recursion through a known function pointer and Speed placement;
 #   - every SkipBoundsChecks body names no checked element helper (raw indexing
 #     replaced the dn2cpp_bounds_check/wrapper family), the span-indexer bodies
@@ -207,6 +207,7 @@ check(header, "HotPathGenericSubset.Program::__GateEntry", "DN2CPP_FORCE_INLINE 
 check(ordinary, "HotPathBasicSubset.Program::__GateEntry", "void ")
 check(header, "HotPathInlineSubset.Program::ColdTinyAdd", "DN2CPP_FORCE_INLINE int32_t ")
 check(header, "HotPathMixedSubset.Triangle::Sides", "inline int32_t ")
+check(header, "List_Enumerator_$CnRef::MoveNext", "inline int32_t ")
 check(header, "HotPathInlineSubset.Program::LastStackValue", "inline int32_t ")
 check(header, "HotPathInlineSubset.Program::Fibonacci", "inline int32_t ")
 check(header, "HotPathInlineSubset.Program::SumPrevious", "inline int32_t ")

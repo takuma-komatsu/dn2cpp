@@ -2488,6 +2488,8 @@ internal sealed partial class MethodCompiler
             return;
         }
 
+        var slotBody = isCallvirt && callee.IsVirtual
+            ? OnlySlotBody(callee, _stack[^(callee.Signature.ParameterTypes.Length + 1)].StaticType) : null;
         var args = PopArgs(callee, hasThis: !callee.IsStatic);
         if (CoreIntrinsics.BrActivatorNamed.Matches(callee))
         {
@@ -2501,7 +2503,7 @@ internal sealed partial class MethodCompiler
         // ECMA-335 attaches the null test to `callvirt`, not to instance calls in
         // general, and this is where it is easy to lose: the C# compiler emits
         // `callvirt` for EVERY instance call on a reference type precisely to get
-        // that test, and the four arms below then devirtualize most of them to a
+        // that test, and the arms below then devirtualize most of them to a
         // direct call. Without the guard a null receiver reaches the callee as
         // nullptr and dies with a SIGSEGV naming nothing, where .NET raises a
         // catchable NRE that an engine trampoline can log.
@@ -2616,6 +2618,13 @@ internal sealed partial class MethodCompiler
         {
             call = ReflectionManagedVirtualCall(callee, args);
         }
+        else if (slotBody is not null)
+        {
+            if (!ReferenceEquals(slotBody, callee))
+                args[0] = $"(({ReceiverCppType(slotBody.DeclaringClass)}){args[0]})";
+            call = DirectCall(slotBody, args);
+            callee = slotBody;
+        }
         else if (isCallvirt && callee.IsVirtual)
         {
             // The receiver is cast to the declaring class's struct pointer in FnPtrType,
@@ -2669,6 +2678,35 @@ internal sealed partial class MethodCompiler
         EmitCallResult(callee, call);
         EmitByRefSlotFixups();
     }
+
+    /// <summary>The body every receiver of a virtual <paramref name="callee"/> holds in its
+    /// slot, or null when the call must read the slot. No type, a hot-update patch's included,
+    /// overrides a final method or derives from a sealed class, so the body is the callee's own
+    /// or the one in a sealed <paramref name="receiver"/> type's table. The table names a body
+    /// only once it is reached, and binding it must not reach it. A shared body keeps the slot:
+    /// a direct call there adds an edge that can taint it.</summary>
+    private MethodInfo? OnlySlotBody(MethodInfo callee, TypeDesc? receiver)
+    {
+        var owner = callee.DeclaringClass;
+        if (SharedTrial || !HasManagedVtable(owner))
+            return null;
+        if ((callee.Attributes & System.Reflection.MethodAttributes.Final) != 0 || owner.IsSealed)
+            return _c.Reachable.Contains(callee) ? callee : null;
+        // A covariant override returns another C++ type than the call site's.
+        return receiver is { Kind: TypeKind.Class, Class: { IsSealed: true } cls }
+            && _c.IsAllocated(cls) && HasManagedVtable(cls) && Compilation.DerivesFromOrIs(cls, owner)
+            && callee.VtableSlot >= 0 && callee.VtableSlot < cls.Vtable.Count
+            && cls.Vtable[callee.VtableSlot] is { } body && _c.Reachable.Contains(body)
+            && HasManagedVtable(body.DeclaringClass)
+            && CppTypes.Of(body.Signature.ReturnType) == CppTypes.Of(callee.Signature.ReturnType)
+            ? body : null;
+    }
+
+    /// <summary>Whether <paramref name="cls"/>'s instances carry the emitted class table and
+    /// struct layout, rather than none or the runtime's own.</summary>
+    private static bool HasManagedVtable(ClassInfo cls) =>
+        !cls.IsValueType && !cls.IsEnum && !cls.IsInterface && !cls.IsDelegate && cls.IntrinsicCppName is null
+        && !CoreIntrinsics.IsIntrinsicType(cls.FullName) && !CoreIntrinsics.RuntimeOwnsTypeInfo(cls);
 
     /// <summary>A bounded target has no emitted body. Drop the already evaluated
     /// operands and supply the call site's default result (or the import's loud

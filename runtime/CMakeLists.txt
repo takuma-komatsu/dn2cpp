@@ -80,6 +80,7 @@ if(MSVC)
     add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 
+include(CheckCXXCompilerFlag)
 include(CheckCXXSourceCompiles)
 include(CheckLinkerFlag)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/dn2cpp_native_assets.cmake")
@@ -970,6 +971,18 @@ else()
             APPEND PROPERTY COMPILE_DEFINITIONS DN2CPP_POSIX_FILE_WRITE)
     endif()
     _dn2cpp_compile_options_warn(dn2cpp_runtime)
+    # A shared body stores an out argument as Dn2CppObject*, and its caller reads the same
+    # local as Dn2CppString*, so pointers of unrelated types must be assumed to alias.
+    # GCC has no switch for pointers alone; a clang that rejects this one needs none.
+    # PUBLIC reaches every unit that includes the runtime headers.
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(dn2cpp_runtime PUBLIC -fno-strict-aliasing)
+    elseif(NOT MSVC)
+        check_cxx_compiler_flag(-fno-pointer-tbaa DN2CPP_HAS_NO_POINTER_TBAA)
+        if(DN2CPP_HAS_NO_POINTER_TBAA)
+            target_compile_options(dn2cpp_runtime PUBLIC -fno-pointer-tbaa)
+        endif()
+    endif()
     _dn2cpp_stack_frame_limit(dn2cpp_runtime)
     target_include_directories(dn2cpp_runtime PUBLIC
         "${DN2CPP_ROOT}/runtime/core"
