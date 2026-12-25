@@ -1255,7 +1255,7 @@ static Dn2CppString* dn2cpp_datetime_format_pattern(Dn2CppDateTime a, const char
     int32_t o = 0;
     int32_t offset = localRoundtrip ? dn2cpp_local_offset_minutes(a) : 0;
     dn2cpp_dt_format_custom(pat, plen, y, mo, d, dow, h, mi, s, frac7, a.kind(), offset, localRoundtrip, out, o);
-    res->length = o; out[o] = u'\0';
+    res->length = static_cast<Dn2CppLength>(o); out[o] = u'\0';
     return res;
 }
 
@@ -1382,7 +1382,7 @@ Dn2CppString* dn2cpp_datetimeoffset_format(Dn2CppDateTimeOffset d, Dn2CppString*
     // For the universal specifiers the pattern uses a literal 'Z'/'GMT', so no z/K offset
     // is rendered (hasOffset=false); every other case shows the value's offset.
     dn2cpp_dt_format_custom(pat, plen, y, mo, dd, dow, h, mi, s, frac7, 0, d.offsetMinutes, !universal, out, o);
-    res->length = o; out[o] = u'\0';
+    res->length = static_cast<Dn2CppLength>(o); out[o] = u'\0';
     return res;
 }
 
@@ -1460,7 +1460,7 @@ static Dn2CppString* dn2cpp_ts_format_custom(Dn2CppTimeSpan a, const char16_t* p
         if (handled) i += cnt;
         else { out[o++] = c; i++; }
     }
-    res->length = o; out[o] = u'\0';
+    res->length = static_cast<Dn2CppLength>(o); out[o] = u'\0';
     return res;
 }
 
@@ -2637,7 +2637,7 @@ Dn2CppString* dn2cpp_dateonly_format(Dn2CppDateOnly dd, Dn2CppString* fmt)
     int32_t o = 0;
     // Date-only: zero the time components (a time specifier in a custom format renders 0).
     dn2cpp_dt_format_custom(pat, plen, y, mo, d, dow, 0, 0, 0, 0, 0, 0, false, out, o);
-    res->length = o; out[o] = u'\0';
+    res->length = static_cast<Dn2CppLength>(o); out[o] = u'\0';
     return res;
 }
 // Parse reuses the DateTime parser and keeps the date part (a time component is dropped —
@@ -2748,7 +2748,7 @@ Dn2CppString* dn2cpp_timeonly_format(Dn2CppTimeOnly t, Dn2CppString* fmt)
     // Time-only: placeholder date (0001-01-01, Monday); a date specifier in a custom format
     // renders that placeholder (a carve-out; .NET TimeOnly throws on date specifiers).
     dn2cpp_dt_format_custom(pat, plen, 1, 1, 1, 1, h, mi, s, frac7, 0, 0, false, out, o);
-    res->length = o; out[o] = u'\0';
+    res->length = static_cast<Dn2CppLength>(o); out[o] = u'\0';
     return res;
 }
 // Parse the invariant time forms [H]H:mm[:ss[.fffffff]] with an optional trailing AM/PM. The

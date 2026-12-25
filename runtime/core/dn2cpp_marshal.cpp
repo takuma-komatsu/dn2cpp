@@ -440,7 +440,7 @@ Dn2CppString* dn2cpp_string_decode_ascii(const char* bytes, int32_t count)
         buf[i] = b <= 0x7Fu ? static_cast<char16_t>(b) : u'?';
     }
     buf[count < 0 ? 0 : count] = u'\0';
-    s->length = count < 0 ? 0 : count;
+    s->length = static_cast<Dn2CppLength>(count < 0 ? 0 : count);
     return s;
 }
 
@@ -499,7 +499,7 @@ Dn2CppString* dn2cpp_string_decode_utf16le(const char* bytes, int32_t count)
     if (((count < 0 ? 0 : count) & 1) != 0)
         buf[out++] = 0xFFFDu; // odd trailing byte
     buf[out] = u'\0';
-    s->length = out;
+    s->length = static_cast<Dn2CppLength>(out);
     return s;
 }
 
@@ -540,7 +540,7 @@ Dn2CppString* dn2cpp_string_decode_utf32le(const char* bytes, int32_t count)
     if (((count < 0 ? 0 : count) & 3) != 0)
         buf[out++] = 0xFFFDu; // trailing partial unit
     buf[out] = u'\0';
-    s->length = out;
+    s->length = static_cast<Dn2CppLength>(out);
     return s;
 }
 

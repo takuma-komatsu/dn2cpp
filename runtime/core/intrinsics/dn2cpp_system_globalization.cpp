@@ -353,7 +353,7 @@ static const Dn2CppCultureRow* dn2cpp_culture_find_metadata_row(Dn2CppString* na
     if (const char16_t* fallback = dn2cpp_culture_compatibility_name(name))
     {
         compatible.chars = fallback;
-        compatible.length = static_cast<int32_t>(std::char_traits<char16_t>::length(fallback));
+        compatible.length = static_cast<Dn2CppLength>(std::char_traits<char16_t>::length(fallback));
         name = &compatible;
     }
     return dn2cpp_culture_find_row(name);
@@ -812,7 +812,7 @@ static Dn2CppString* dn2cpp_culture_normalize_name(Dn2CppString* name,
         languageEnd = canonical.size();
     Dn2CppString language{};
     language.chars = canonical.data();
-    language.length = static_cast<int32_t>(languageEnd);
+    language.length = static_cast<Dn2CppLength>(languageEnd);
     for (const Dn2CppCultureNameMapping& alias : kCultureLanguageAliases)
         if (dn2cpp_culture_name_eq_ci(&language, alias.name))
         {
@@ -853,7 +853,7 @@ static Dn2CppString* dn2cpp_culture_normalize_name(Dn2CppString* name,
         // Validate the modern resource name without replacing public identity.
         Dn2CppString resolved{};
         resolved.chars = canonical.data();
-        resolved.length = static_cast<int32_t>(canonical.size());
+        resolved.length = static_cast<Dn2CppLength>(canonical.size());
         const char16_t* fallback = dn2cpp_culture_compatibility_name(&resolved);
         if (fallback == nullptr || !dn2cpp_pal_locale_name_supported(fallback,
             static_cast<int32_t>(std::char_traits<char16_t>::length(fallback))))
@@ -1010,7 +1010,7 @@ static bool dn2cpp_culture_is_posix(Dn2CppString* name)
     if (name->length < 11)
         return false;
     Dn2CppString base = *name;
-    base.length = 11;
+    base.length = static_cast<Dn2CppLength>(11);
     return dn2cpp_culture_name_eq_ci(&base, u"en-US-POSIX")
         && (name->length == 11 || (name->length > 12 && name->chars[11] == u'_')
             || (name->length > 13
@@ -1028,7 +1028,7 @@ static const Dn2CppCultureRow* dn2cpp_culture_find_format_row(Dn2CppString* name
 #endif
         Dn2CppString resolved{};
         resolved.chars = resource;
-        resolved.length = static_cast<int32_t>(std::char_traits<char16_t>::length(resource));
+        resolved.length = static_cast<Dn2CppLength>(std::char_traits<char16_t>::length(resource));
         return dn2cpp_culture_find_row(&resolved);
     }
     if (dn2cpp_culture_is_posix(name))
@@ -1056,7 +1056,7 @@ static const Dn2CppCultureRow* dn2cpp_culture_find_format_row(Dn2CppString* name
                     static_cast<size_t>(prefix.length - scriptEnd) * sizeof(char16_t));
                 Dn2CppString regional = prefix;
                 regional.chars = withoutScript;
-                regional.length -= 5;
+                regional.length = static_cast<Dn2CppLength>(regional.length - 5);
                 if (const Dn2CppCultureRow* row = dn2cpp_culture_find_row(&regional))
                     return row;
             }
@@ -1066,7 +1066,7 @@ static const Dn2CppCultureRow* dn2cpp_culture_find_format_row(Dn2CppString* name
             end--;
         if (end == 0 || end - 1 < regionEnd)
             return nullptr;
-        prefix.length = end - 1;
+        prefix.length = static_cast<Dn2CppLength>(end - 1);
     }
 }
 
@@ -1243,8 +1243,7 @@ static const Dn2CppCultureNumericData* dn2cpp_culture_numeric_data(
     {
         Dn2CppString name{};
         name.chars = row->name;
-        while (row->name[name.length] != u'\0')
-            name.length++;
+        name.length = static_cast<Dn2CppLength>(std::char_traits<char16_t>::length(row->name));
         for (const Dn2CppCultureNumberingLocale& locale : kCultureNumberingLocales)
             if (dn2cpp_culture_name_eq_ci(&name, locale.name))
                 return &kCultureNumericProfiles[kCultureNumericVectors[locale.vector][family]];
@@ -1265,7 +1264,7 @@ static size_t dn2cpp_culture_fallback_host_index(Dn2CppString* name)
         int32_t end = prefix.length;
         while (end > 0 && prefix.chars[end - 1] != u'-' && prefix.chars[end - 1] != u'_')
             end--;
-        prefix.length = end > 0 ? end - 1 : 0;
+        prefix.length = static_cast<Dn2CppLength>(end > 0 ? end - 1 : 0);
     }
     return 0;
 }
@@ -1290,7 +1289,7 @@ static size_t dn2cpp_culture_fallback_host()
                 Dn2CppLocalePosixState parsed = dn2cpp_locale_posix_parse(raw.data(), raw.size());
                 Dn2CppString resource{};
                 resource.chars = parsed.ordinaryResources ? u"en-US" : u"en-US-POSIX";
-                resource.length = parsed.ordinaryResources ? 5 : 11;
+                resource.length = static_cast<Dn2CppLength>(parsed.ordinaryResources ? 5 : 11);
                 return dn2cpp_culture_fallback_host_index(&resource);
             }
         }
@@ -1304,11 +1303,12 @@ static const Dn2CppCultureFallbackEntry* dn2cpp_culture_fallback_entry(
     Dn2CppString* name, Dn2CppString* request)
 {
     size_t host = 0;
+    int32_t languageEnd = 0;
+    while (languageEnd < name->length && name->chars[languageEnd] != u'-'
+        && name->chars[languageEnd] != u'_')
+        languageEnd++;
     Dn2CppString language = *name;
-    language.length = 0;
-    while (language.length < name->length && name->chars[language.length] != u'-'
-        && name->chars[language.length] != u'_')
-        language.length++;
+    language.length = static_cast<Dn2CppLength>(languageEnd);
     bool root = language.length == 0 && name->length > 0;
 #if defined(__APPLE__)
     root = root || dn2cpp_culture_name_eq_ci(&language, u"nv")
@@ -1318,14 +1318,14 @@ static const Dn2CppCultureFallbackEntry* dn2cpp_culture_fallback_entry(
     {
         Dn2CppString posix{};
         posix.chars = u"en-US-POSIX";
-        posix.length = 11;
+        posix.length = static_cast<Dn2CppLength>(11);
         host = dn2cpp_culture_fallback_host_index(&posix);
     }
     else if (dn2cpp_culture_name_eq_ci(request, u"zh-min"))
     {
         Dn2CppString english{};
         english.chars = u"en";
-        english.length = 2;
+        english.length = static_cast<Dn2CppLength>(2);
         host = dn2cpp_culture_fallback_host_index(&english);
     }
     else if (!root)
@@ -1349,7 +1349,7 @@ static const Dn2CppCultureFallbackEntry* dn2cpp_culture_fallback_entry(
         while (start > 0 && name->chars[start - 1] != u'-')
             start--;
         region.chars = name->chars + start;
-        region.length = regionEnd - start;
+        region.length = static_cast<Dn2CppLength>(regionEnd - start);
     }
     for (size_t i = 0; i < sizeof(kCultureFallbackRegions) / sizeof(kCultureFallbackRegions[0]); i++)
     {
@@ -1413,8 +1413,7 @@ static void dn2cpp_culture_apply_numeric(Dn2CppNumberFormatInfo* n,
     {
         Dn2CppString name{};
         name.chars = row->name;
-        while (row->name[name.length] != u'\0')
-            name.length++;
+        name.length = static_cast<Dn2CppLength>(std::char_traits<char16_t>::length(row->name));
         for (const Dn2CppCultureNumberingLocale& locale : kCultureNumberingLocales)
             if (dn2cpp_culture_name_eq_ci(&name, locale.name))
             {
@@ -1710,13 +1709,13 @@ const Dn2CppNumberFormatInfo* dn2cpp_culture_by_name(Dn2CppString* name, bool ca
     for (int32_t i = 0; i < request.length; i++)
         if (request.chars[i] == u'\0')
         {
-            request.length = i;
+            request.length = static_cast<Dn2CppLength>(i);
             break;
         }
     // An empty custom identity is distinct from the invariant culture's LCID.
     Dn2CppString privateAlias = request;
     if (privateAlias.length > 10 && privateAlias.chars[10] == u'-')
-        privateAlias.length = 10;
+        privateAlias.length = static_cast<Dn2CppLength>(10);
     if (canonical->length == 0 && !customUndefined
         && !dn2cpp_culture_name_eq_ci(&privateAlias, u"i-enochian"))
         return cached ? dn2cpp_culture_named_create(dn2cpp_nfi_invariant()) : dn2cpp_nfi_invariant();

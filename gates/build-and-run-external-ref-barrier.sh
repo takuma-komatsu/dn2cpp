@@ -113,7 +113,7 @@ md_store_barrier_asserts() {
             }
             pending = 0
         }
-        /^ *[A-Za-z_][A-Za-z0-9_]* = dn2cpp_md_elem_addr2\(/ {
+        /^ *[A-Za-z_][A-Za-z0-9_]* = dn2cpp_md_elem_addr2<[^>]*>\(/ {
             hits++; slot = $1; source = FILENAME; source_line = FNR; pending = 1
         }
         END {

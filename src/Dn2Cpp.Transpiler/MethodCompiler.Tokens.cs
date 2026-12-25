@@ -460,6 +460,17 @@ internal sealed partial class MethodCompiler
         return ti;
     }
 
+    // The element size equals the one the array was created with, so the address
+    // needs no load of it.
+    private string MdElemAddr(TypeDesc element, string array, string[] indices)
+    {
+        string size = $"sizeof({SizeofStorageType(element)})";
+        string list = string.Join(", ", indices);
+        return indices.Length is 2 or 3
+            ? $"dn2cpp_md_elem_addr{indices.Length}<{size}>({array}, {list})"
+            : $"dn2cpp_md_elem_addr<{size}>({array}, dn2cpp_i32s({list}).v)";
+    }
+
     private void TranslateArrayMethodCall(TypeDesc arrayType, MemberReference mr)
     {
         // An MD accessor member implies an MD array exists somewhere — belt-and-braces
@@ -500,7 +511,6 @@ internal sealed partial class MethodCompiler
             var arr = Pop();
             string ct = CppTypes.Of(arrayType.Element!);
             string st = CppTypes.StorageOf(arrayType.Element!);
-            string indicesInit = string.Join(", ", indices);
             string castedArr = Cast(arr, "Dn2CppMDArray*");
             if (RepOf(arrayType.Element!) == ArrRep.Ref)
             {
@@ -509,13 +519,7 @@ internal sealed partial class MethodCompiler
                 castedArr = receiver;
             }
 
-            string addr;
-            if (rank == 2)
-                addr = $"dn2cpp_md_elem_addr2({castedArr}, {indices[0]}, {indices[1]})";
-            else if (rank == 3)
-                addr = $"dn2cpp_md_elem_addr3({castedArr}, {indices[0]}, {indices[1]}, {indices[2]})";
-            else
-                addr = $"dn2cpp_md_elem_addr({castedArr}, dn2cpp_i32s({indicesInit}).v)";
+            string addr = MdElemAddr(arrayType.Element!, castedArr, indices);
 
             // Read the packed slot (st) and widen to the int32 stack type; st == ct
             // for every non-sub-word element, so this is the original expression.
@@ -536,7 +540,6 @@ internal sealed partial class MethodCompiler
             var arr = Pop();
             string ct = CppTypes.Of(arrayType.Element!);
             string st = CppTypes.StorageOf(arrayType.Element!);
-            string indicesInit = string.Join(", ", indices);
             string castedArr = Cast(arr, "Dn2CppMDArray*");
 
             string? objectValue = null;
@@ -552,13 +555,7 @@ internal sealed partial class MethodCompiler
                 Emit($"dn2cpp_array_check_store_ref((Dn2CppObject*){receiver}, {objectValue});");
             }
 
-            string addrExpr;
-            if (rank == 2)
-                addrExpr = $"dn2cpp_md_elem_addr2({castedArr}, {indices[0]}, {indices[1]})";
-            else if (rank == 3)
-                addrExpr = $"dn2cpp_md_elem_addr3({castedArr}, {indices[0]}, {indices[1]}, {indices[2]})";
-            else
-                addrExpr = $"dn2cpp_md_elem_addr({castedArr}, dn2cpp_i32s({indicesInit}).v)";
+            string addrExpr = MdElemAddr(arrayType.Element!, castedArr, indices);
 
             if (objectValue is not null)
             {
@@ -581,7 +578,6 @@ internal sealed partial class MethodCompiler
             // The address points at the packed slot, so its type is the storage type
             // (st == ct for every non-sub-word element).
             string st = CppTypes.StorageOf(arrayType.Element!);
-            string indicesInit = string.Join(", ", indices);
             string castedArr = Cast(arr, "Dn2CppMDArray*");
 
             if (!_readonlyAddress && RepOf(arrayType.Element!) == ArrRep.Ref)
@@ -594,13 +590,7 @@ internal sealed partial class MethodCompiler
                 castedArr = receiver;
             }
 
-            string addrExpr;
-            if (rank == 2)
-                addrExpr = $"dn2cpp_md_elem_addr2({castedArr}, {indices[0]}, {indices[1]})";
-            else if (rank == 3)
-                addrExpr = $"dn2cpp_md_elem_addr3({castedArr}, {indices[0]}, {indices[1]}, {indices[2]})";
-            else
-                addrExpr = $"dn2cpp_md_elem_addr({castedArr}, dn2cpp_i32s({indicesInit}).v)";
+            string addrExpr = MdElemAddr(arrayType.Element!, castedArr, indices);
 
             Push(StackKind.Ptr, st + "*", $"({st}*){addrExpr}");
             Top = Top with { StaticType = TypeDesc.MakeByRef(arrayType.Element!) };

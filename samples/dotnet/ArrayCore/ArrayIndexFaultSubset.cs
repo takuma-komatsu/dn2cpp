@@ -149,5 +149,24 @@ namespace ArrayIndexFaultSubset
             }
             Console.WriteLine("index loop: got=" + got + " bad=" + bad);
         }
+
+        // An index below a nonzero lower bound has a negative offset, or a wrapped one when it
+        // is far enough below.
+        internal static void RunLowerBounds()
+        {
+            Console.WriteLine("== index faults at lower bounds ==");
+            int[,] m2 = (int[,])Array.CreateInstance(typeof(int), new[] { 2, 2 }, new[] { 4, -3 });
+            int[,,] m3 = (int[,,])Array.CreateInstance(typeof(int), new[] { 1, 1, 2 }, new[] { 0, 0, 4 });
+            int[,,,] m4 = (int[,,,])Array.CreateInstance(typeof(int), new[] { 1, 1, 1, 2 }, new[] { 0, 0, 0, 4 });
+            int[,] last = (int[,])Array.CreateInstance(typeof(int), new[] { 1, 1 }, new[] { int.MaxValue, 0 });
+            Catches("lower2[3,-3] read", () => { s_sink = m2[3, -3]; });
+            Catches("lower2[6,-3] read", () => { s_sink = m2[6, -3]; });
+            Catches("lower2[4,-4] write", () => { m2[4, -4] = 1; });
+            Catches("lower2[4,-1] write", () => { m2[4, -1] = 1; });
+            Catches("lower3[0,0,3] read", () => { s_sink = m3[0, 0, 3]; });
+            Catches("lower4[0,0,0,3] read", () => { s_sink = m4[0, 0, 0, 3]; });
+            Catches("lower2[min,0] read", () => { s_sink = last[int.MinValue, 0]; });
+            Catches("lower2[max,0] read", () => { s_sink = last[int.MaxValue, 0]; });
+        }
     }
 }

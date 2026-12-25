@@ -2209,7 +2209,7 @@ Dn2CppArrayI4* dn2cpp_newarr_i4_t(int32_t length, const Dn2CppTypeInfo* ti)
     auto* arr = static_cast<Dn2CppArrayI4*>(dn2cpp_alloc_atomic(size));
     std::memset(arr, 0, size);
     arr->type = ti != nullptr ? ti : &dn2cpp_array_i4_type;
-    arr->length = length;
+    arr->length = static_cast<Dn2CppLength>(length);
     return arr;
 }
 
@@ -2222,7 +2222,7 @@ Dn2CppArrayRef* dn2cpp_newarr_ref_t(int32_t length, const Dn2CppTypeInfo* ti)
         size = sizeof(Dn2CppArrayRef);
     auto* arr = static_cast<Dn2CppArrayRef*>(dn2cpp_alloc(size));
     arr->type = ti != nullptr ? ti : &dn2cpp_array_ref_type;
-    arr->length = length;
+    arr->length = static_cast<Dn2CppLength>(length);
     return arr;
 }
 
@@ -2246,7 +2246,7 @@ static Dn2CppArrayN* dn2cpp_newarr_n_impl(int32_t length, int32_t elemSize, cons
         arr = static_cast<Dn2CppArrayN*>(dn2cpp_alloc(size));
     // An unknown element still needs the packed tag for runtime layout readers.
     arr->type = ti != nullptr ? ti : &dn2cpp_array_n_type;
-    arr->length = length;
+    arr->length = static_cast<Dn2CppLength>(length);
     arr->elemSize = elemSize;
     return arr;
 }
@@ -2388,6 +2388,9 @@ static Dn2CppArrayRep dn2cpp_array_rep_dyn(const Dn2CppTypeInfo* t, const char* 
     return dn2cpp_array_is_i4_elem(t->elementType) ? Dn2CppArrayRep::I4 : Dn2CppArrayRep::Packed;
 }
 
+static Dn2CppMDArray* dn2cpp_newmdarr_unshaped(const Dn2CppTypeInfo* ti, int32_t rank, uint32_t totalLength,
+                                               int32_t elemSize, bool atomic);
+
 // Object.MemberwiseClone and Array.Clone share the runtime layout dispatch.
 Dn2CppObject* dn2cpp_array_clone_dyn(Dn2CppObject* src)
 {
@@ -2397,10 +2400,14 @@ Dn2CppObject* dn2cpp_array_clone_dyn(Dn2CppObject* src)
     if (rep == Dn2CppArrayRep::MD)
     {
         auto* mdSrc = reinterpret_cast<Dn2CppMDArray*>(src);
-        Dn2CppMDArray* dst = dn2cpp_newmdarr(mdSrc->type, mdSrc->rank, mdSrc->lengths, mdSrc->elemSize,
-            mdSrc->lowerBounds, dn2cpp_gc_is_atomic(mdSrc));
+        const uint32_t total = static_cast<uint32_t>(dn2cpp_md_total_length(mdSrc));
+        const size_t shape = static_cast<size_t>(mdSrc->rank) * sizeof(Dn2CppLength);
+        Dn2CppMDArray* dst = dn2cpp_newmdarr_unshaped(mdSrc->type, mdSrc->rank, total, mdSrc->elemSize,
+            dn2cpp_gc_is_atomic(mdSrc));
+        std::memcpy(dst->lengths, mdSrc->lengths, shape);
+        std::memcpy(dst->lowerBounds, mdSrc->lowerBounds, shape);
         dn2cpp_gc_memmove_refs(dst->data, mdSrc->data,
-            static_cast<size_t>(dn2cpp_md_total_length(mdSrc)) * static_cast<size_t>(mdSrc->elemSize));
+            static_cast<size_t>(total) * static_cast<size_t>(mdSrc->elemSize));
         return dst;
     }
     if (rep == Dn2CppArrayRep::Ref)
@@ -2663,8 +2670,21 @@ Dn2CppMDArray* dn2cpp_newmdarr(const Dn2CppTypeInfo* ti, int32_t rank, const int
     if (totalLength > INT32_MAX)
         dn2cpp_overflow();
 
-    size_t lengthsSize = rank * sizeof(int32_t);
-    size_t boundsSize = rank * sizeof(int32_t);
+    Dn2CppMDArray* arr = dn2cpp_newmdarr_unshaped(ti, rank, totalLength, elemSize, atomic);
+    for (int32_t i = 0; i < rank; i++)
+    {
+        arr->lengths[i] = static_cast<Dn2CppLength>(lengths[i]);
+        arr->lowerBounds[i] = static_cast<Dn2CppLength>(lowerBounds != nullptr ? lowerBounds[i] : 0);
+    }
+    return arr;
+}
+
+// The caller fills in the lengths and the lower bounds.
+static Dn2CppMDArray* dn2cpp_newmdarr_unshaped(const Dn2CppTypeInfo* ti, int32_t rank, uint32_t totalLength,
+                                               int32_t elemSize, bool atomic)
+{
+    size_t lengthsSize = rank * sizeof(Dn2CppLength);
+    size_t boundsSize = rank * sizeof(Dn2CppLength);
     
     size_t totalAllocSize = sizeof(Dn2CppMDArray);
     size_t lengthsOffset = totalAllocSize;
@@ -2685,17 +2705,10 @@ Dn2CppMDArray* dn2cpp_newmdarr(const Dn2CppTypeInfo* ti, int32_t rank, const int
         std::memset(arr, 0, totalAllocSize);
     arr->type = ti;
     arr->rank = rank;
-    arr->lengths = reinterpret_cast<int32_t*>(reinterpret_cast<char*>(arr) + lengthsOffset);
-    arr->lowerBounds = reinterpret_cast<int32_t*>(reinterpret_cast<char*>(arr) + boundsOffset);
+    arr->lengths = reinterpret_cast<Dn2CppLength*>(reinterpret_cast<char*>(arr) + lengthsOffset);
+    arr->lowerBounds = reinterpret_cast<Dn2CppLength*>(reinterpret_cast<char*>(arr) + boundsOffset);
     arr->elemSize = elemSize;
     arr->data = reinterpret_cast<char*>(arr) + dataOffset;
-    
-    for (int32_t i = 0; i < rank; i++)
-    {
-        arr->lengths[i] = lengths[i];
-        arr->lowerBounds[i] = lowerBounds != nullptr ? lowerBounds[i] : 0;
-    }
-    
     return arr;
 }
 

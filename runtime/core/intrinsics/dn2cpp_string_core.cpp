@@ -43,7 +43,7 @@ Dn2CppString* dn2cpp_string_literal(const char16_t* chars, int32_t length)
         static Dn2CppString* const empty = [] {
             auto* s = static_cast<Dn2CppString*>(dn2cpp_alloc(sizeof(Dn2CppString)));
             s->type = &dn2cpp_string_type;
-            s->length = 0;
+            s->length = static_cast<Dn2CppLength>(0);
             s->chars = u"";
             return dn2cpp_string_intern(s);
         }();
@@ -51,7 +51,7 @@ Dn2CppString* dn2cpp_string_literal(const char16_t* chars, int32_t length)
     }
     auto* s = static_cast<Dn2CppString*>(dn2cpp_alloc(sizeof(Dn2CppString)));
     s->type = &dn2cpp_string_type;
-    s->length = length;
+    s->length = static_cast<Dn2CppLength>(length);
     s->chars = chars; // literals point at .rodata; no copy
     return dn2cpp_string_intern(s);
 }
@@ -75,7 +75,7 @@ Dn2CppString* dn2cpp_string_alloc(char16_t** outBuf, int32_t length)
     char16_t* buf = reinterpret_cast<char16_t*>(s + 1);
     buf[length] = u'\0';
     s->type = &dn2cpp_string_type;
-    s->length = length;
+    s->length = static_cast<Dn2CppLength>(length);
     s->chars = buf;
     *outBuf = buf;
     return s;
@@ -367,7 +367,7 @@ Dn2CppString* dn2cpp_string_from_utf8(const char* utf8, int32_t byteLength)
     // A UTF-8 run of N bytes decodes to at most N UTF-16 code units.
     char16_t* buf;
     Dn2CppString* s = dn2cpp_string_alloc(&buf, byteLength);
-    s->length = dn2cpp_utf8_to_utf16(utf8, byteLength, buf);
+    s->length = static_cast<Dn2CppLength>(dn2cpp_utf8_to_utf16(utf8, byteLength, buf));
     buf[s->length] = u'\0';
     return s;
 }
