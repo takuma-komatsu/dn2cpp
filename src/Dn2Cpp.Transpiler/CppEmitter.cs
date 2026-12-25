@@ -7182,8 +7182,9 @@ internal sealed partial class CppEmitter
         o.Data.AppendLine("}");
     }
 
-    /// <summary>Per-delegate-type invoker walking the multicast chain
-    /// (earlier entries first; the last call's result is returned).</summary>
+    /// <summary>Per-delegate-type invoker: inline for a delegate with one entry, with the
+    /// walk of a multicast chain out of line (earlier entries first; the last call's
+    /// result is returned).</summary>
     private void EmitDelegateInvokers(CppOutput o)
     {
         // The emit-set delegates, then every delegate some emitted text NAMED an invoker
@@ -7227,8 +7228,8 @@ internal sealed partial class CppEmitter
         if (delegates.Count == 0)
             return;
         var sb = o.Data;
-        // Invokers are called from method bodies (delegate Invoke) in any TU, so each gets
-        // external linkage + a header prototype; the (recursive) body stays in the data TU.
+        // Method bodies in any TU call an invoker or take its address, so its definition is
+        // in the header, behind the structs it reads. The walk has one in the data TU.
         o.Header.AppendLine("// ---- delegate invokers ----");
         sb.AppendLine("// ---- delegate invokers ----");
         foreach (var cls in delegates)
@@ -7241,7 +7242,7 @@ internal sealed partial class CppEmitter
             var sigParams = new List<string> { $"{cls.CppStructName}* dg" };
             var fnParamTypes = new List<string> { "Dn2CppObject*" };
             var callArgs = new List<string> { "dg->f_target" };
-            var fwdArgs = new List<string>();
+            string fwdArgs = "";
             for (int i = 0; i < ps.Length; i++)
             {
                 string t = CppTypes.Of(ps[i]);
@@ -7259,23 +7260,30 @@ internal sealed partial class CppEmitter
                 callArgs.Add(MethodCompiler.IsNfiCppType(t)
                     ? MethodCompiler.NfiWrapExpr($"a{i}", ps[i])
                     : $"a{i}");
-                fwdArgs.Add($"a{i}");
+                fwdArgs += $", a{i}";
             }
-            string name = $"dginvoke_{cls.CppName}";
+            // A prefix of its own: dginvoke_multi_X would be the invoker of a type multi_X.
+            string walk = $"dgmulticast_{cls.CppName}";
+            string signature = $"({string.Join(", ", sigParams)})";
             bool nfiRet = !invoke.Signature.ReturnType.IsVoid && MethodCompiler.IsNfiCppType(ret);
             string fnRet = nfiRet ? "Dn2CppObject*" : ret;
             string fnPtr = $"({fnRet} (*)({string.Join(", ", fnParamTypes)}))dg->f_method";
-            var fwd = new List<string> { $"({cls.CppStructName}*)dg->f_prev" };
-            fwd.AddRange(fwdArgs);
-            o.Header.AppendLine($"{ret} {name}({string.Join(", ", sigParams)});");
-            sb.AppendLine($"{ret} {name}({string.Join(", ", sigParams)})");
-            sb.AppendLine("{");
-            sb.AppendLine($"    if (dg->f_prev != nullptr)");
-            sb.AppendLine($"        {name}({string.Join(", ", fwd)});");
             string call = $"({fnPtr})({string.Join(", ", callArgs)})";
             if (nfiRet)
                 call = MethodCompiler.NfiUnwrapExpr(call, ret);
-            sb.AppendLine(invoke.Signature.ReturnType.IsVoid ? $"    {call};" : $"    return {call};");
+            string callEntry = invoke.Signature.ReturnType.IsVoid ? $"    {call};" : $"    return {call};";
+            o.Header.AppendLine($"DN2CPP_COLD {ret} {walk}{signature};");
+            o.Header.AppendLine($"inline {ret} dginvoke_{cls.CppName}{signature}");
+            o.Header.AppendLine("{");
+            o.Header.AppendLine("    if (dg->f_prev != nullptr)");
+            o.Header.AppendLine($"        return {walk}(dg{fwdArgs});");
+            o.Header.AppendLine(callEntry);
+            o.Header.AppendLine("}");
+            sb.AppendLine($"{ret} {walk}{signature}");
+            sb.AppendLine("{");
+            sb.AppendLine("    if (dg->f_prev != nullptr)");
+            sb.AppendLine($"        {walk}(({cls.CppStructName}*)dg->f_prev{fwdArgs});");
+            sb.AppendLine(callEntry);
             sb.AppendLine("}");
         }
         o.Header.AppendLine();
