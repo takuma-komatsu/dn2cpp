@@ -36,10 +36,10 @@ void dn2cpp_readonly_byref_runtime_checks()
     int64_t before = dn2cpp_gc_allocated_bytes_current_thread();
     auto* raw = static_cast<Dn2CppMDArray*>(dn2cpp_alloc_raw_md(bytes));
     require(dn2cpp_gc_allocated_bytes_current_thread() - before == bytes);
-    int32_t length = 1;
+    Dn2CppLength rawLength{1};
     raw->type = &rawType;
     raw->rank = 1;
-    raw->lengths = &length;
+    raw->lengths = &rawLength;
     raw->elemSize = sizeof(void*);
     raw->data = reinterpret_cast<char*>(raw) + sizeof(Dn2CppMDArray);
     ordinary();
@@ -53,17 +53,17 @@ void dn2cpp_readonly_byref_runtime_checks()
     Dn2CppObject* unaligned;
     std::memcpy(&unaligned, raw->data + 1, sizeof(unaligned));
     require(dn2cpp_byref_load_ref(raw->data + 1) == unaligned);
-    length = 0;
+    rawLength = Dn2CppLength{0};
     std::memcpy(raw->data, &marker, sizeof(marker));
     require(dn2cpp_byref_load_ref(raw->data) == marker);
 
     int32_t lower = -3;
-    length = 1;
+    int32_t length = 1;
     auto* rank1 = dn2cpp_newmdarr(&rawType, 1, &length, sizeof(void*), &lower);
     const auto* culture = dn2cpp_nfi_invariant();
     std::memcpy(rank1->data, &culture, sizeof(culture));
     require(dn2cpp_raw_md_owner(rank1->data) == rank1);
-    require(dn2cpp_byref_load_ref(dn2cpp_md_elem_addr(rank1, &lower))
+    require(dn2cpp_byref_load_ref(dn2cpp_md_elem_addr<sizeof(void*)>(rank1, &lower))
         == dn2cpp_nfi_wrap(culture, DN2CPP_NFI_KIND_CULTURE));
 
     static Dn2CppTypeInfo managedType{};

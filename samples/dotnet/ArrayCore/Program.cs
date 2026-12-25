@@ -150,6 +150,9 @@ namespace ArrayCore
             if (args.Length > 0 && args[0] == "before-only-holders")
                 return;
             ArraySortGCPressureSubset.Program.RunOnlyHolders();
+            if (args.Length > 0 && args[0] == "before-lower-bound-faults")
+                return;
+            ArrayIndexFaultSubset.Program.RunLowerBounds();
 #endif
         }
     }

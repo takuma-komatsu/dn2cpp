@@ -108,8 +108,8 @@ int NormalStrings()
 int OverflowGuards()
 {
     Dn2CppString hugeA = { { &dn2cpp_string_type },
-        std::numeric_limits<int32_t>::max(), u"x" };
-    Dn2CppString hugeB = { { &dn2cpp_string_type }, 1, u"y" };
+        Dn2CppLength{std::numeric_limits<int32_t>::max()}, u"x" };
+    Dn2CppString hugeB = { { &dn2cpp_string_type }, Dn2CppLength{1}, u"y" };
     bool concatOom = false;
     bool utf8Oom = false;
     try
@@ -140,19 +140,19 @@ int OverflowGuards()
 
 int BadType()
 {
-    Dn2CppString s = { { &g_not_string_type }, 1, u"x" };
+    Dn2CppString s = { { &g_not_string_type }, Dn2CppLength{1}, u"x" };
     return dn2cpp_string_to_utf8(&s, nullptr, 0);
 }
 
 int BadLength()
 {
-    Dn2CppString s = { { &dn2cpp_string_type }, -1, u"x" };
+    Dn2CppString s = { { &dn2cpp_string_type }, Dn2CppLength{-1}, u"x" };
     return dn2cpp_string_to_utf8(&s, nullptr, 0);
 }
 
 int BadChars()
 {
-    Dn2CppString s = { { &dn2cpp_string_type }, 1, nullptr };
+    Dn2CppString s = { { &dn2cpp_string_type }, Dn2CppLength{1}, nullptr };
     return dn2cpp_string_to_utf8(&s, nullptr, 0);
 }
 

@@ -4,6 +4,7 @@
 # CopyTo through an array's collection interfaces has Array.Copy's argument checks.
 # Array.Sort and Span.Sort put null string elements before non-null strings.
 # Explicit lower bounds preserve array shape, absolute indices, payloads and store fault order.
+# Indices below and above a nonzero lower bound fault in every rank of typed access.
 # Reflected ranked array constructors allocate with their lengths and interleaved bounds.
 # Non-generic sort and search use absolute indices, including negative hits and insertion points.
 # Finite local value-array searches retain only their elements' equality bodies.
@@ -515,6 +516,9 @@ array_core_tail_asserts() {
     local out="$1" capture="$2" array_output="$2.stdout" line label name result
     local witnesses=()
     gate_output view "$array_output" "$array_output.records" --policy crlf
+    array_core_prefix "$array_output" '== index faults at lower bounds ==' run_bounded dotnet "$_CG_APP" before-lower-bound-faults || return $?
+    array_core_witnesses "$array_output" 1 'lower2[3,-3] read -> IndexOutOfRangeException' \
+        'lower2[min,0] read -> IndexOutOfRangeException' 'lower2[max,0] read -> no throw' || return $?
     array_core_prefix "$array_output" '== arrays as only holders ==' run_bounded dotnet "$_CG_APP" before-only-holders || return $?
     array_core_witnesses "$array_output" 1 'lost clone=0 slice=0 grid=0 grid clone=0 created=0' || return $?
     array_core_prefix "$array_output" '== array block searches ==' run_bounded dotnet "$_CG_APP" before-block-searches || return $?

@@ -900,13 +900,17 @@ inline const T* dn2cpp_boxed(const Dn2CppObject* o)
     return reinterpret_cast<const T*>(o + 1);
 }
 
+// The length or a lower bound of an array, or the length of a string. A type of its own tells
+// the compiler that a store to an int32_t element or field cannot change one.
+enum Dn2CppLength : int32_t {};
+
 // .NET string: UTF-16 code units. `length` is the code-unit count (matching
 // `System.String.Length`). `chars` is NUL-terminated for convenience but the
 // terminator is not counted in `length`. It addresses static data in a literal and
 // the string's own block, right behind this header, in a string built at run time.
 struct Dn2CppString : Dn2CppObject
 {
-    int32_t length;
+    Dn2CppLength length;
     const char16_t* chars;
 };
 
@@ -1600,7 +1604,7 @@ struct Dn2CppEventRef : Dn2CppObject
 
 struct Dn2CppArray : Dn2CppObject
 {
-    int32_t length;
+    Dn2CppLength length;
 };
 
 struct Dn2CppArrayI4 : Dn2CppArray
@@ -1623,8 +1627,8 @@ struct Dn2CppArrayN : Dn2CppArray
 struct Dn2CppMDArray : Dn2CppObject
 {
     int32_t rank;
-    int32_t* lengths;
-    int32_t* lowerBounds;
+    Dn2CppLength* lengths;
+    Dn2CppLength* lowerBounds;
     int32_t elemSize;
     char* data;
 };
@@ -8385,29 +8389,42 @@ inline Dn2CppMDArray* dn2cpp_md_require_address_element(Dn2CppMDArray* arr,
 
 inline int32_t dn2cpp_md_offset(Dn2CppMDArray* arr, int32_t dim, int32_t index)
 {
-    int64_t offset = static_cast<int64_t>(index) - arr->lowerBounds[dim];
-    if (offset < 0 || offset >= arr->lengths[dim])
-        dn2cpp_throw_index_out_of_range();
-    return static_cast<int32_t>(offset);
+    return static_cast<int32_t>(static_cast<uint32_t>(index) - static_cast<uint32_t>(arr->lowerBounds[dim]));
 }
 
+// One unsigned test covers both ends: lower + length <= 2^31, so the offset of an index below
+// the lower bound wraps to at least the length.
+inline void dn2cpp_md_check_offset(int32_t offset, int32_t length)
+{
+    if (static_cast<uint32_t>(offset) >= static_cast<uint32_t>(length))
+        dn2cpp_throw_index_out_of_range();
+}
+
+// Loading the whole shape before the first test lets the compiler move the loads out of a loop.
 inline int32_t dn2cpp_md_flat_index2(Dn2CppMDArray* arr, int32_t i0, int32_t i1)
 {
     if (arr == nullptr)
         dn2cpp_throw_null_reference();
+    int32_t length0 = arr->lengths[0], length1 = arr->lengths[1];
     int32_t o0 = dn2cpp_md_offset(arr, 0, i0);
     int32_t o1 = dn2cpp_md_offset(arr, 1, i1);
-    return o0 * arr->lengths[1] + o1;
+    dn2cpp_md_check_offset(o0, length0);
+    dn2cpp_md_check_offset(o1, length1);
+    return o0 * length1 + o1;
 }
 
 inline int32_t dn2cpp_md_flat_index3(Dn2CppMDArray* arr, int32_t i0, int32_t i1, int32_t i2)
 {
     if (arr == nullptr)
         dn2cpp_throw_null_reference();
+    int32_t length0 = arr->lengths[0], length1 = arr->lengths[1], length2 = arr->lengths[2];
     int32_t o0 = dn2cpp_md_offset(arr, 0, i0);
     int32_t o1 = dn2cpp_md_offset(arr, 1, i1);
     int32_t o2 = dn2cpp_md_offset(arr, 2, i2);
-    return (o0 * arr->lengths[1] + o1) * arr->lengths[2] + o2;
+    dn2cpp_md_check_offset(o0, length0);
+    dn2cpp_md_check_offset(o1, length1);
+    dn2cpp_md_check_offset(o2, length2);
+    return (o0 * length1 + o1) * length2 + o2;
 }
 
 inline int32_t dn2cpp_md_flat_index(Dn2CppMDArray* arr, const int32_t* indices)
@@ -8417,29 +8434,33 @@ inline int32_t dn2cpp_md_flat_index(Dn2CppMDArray* arr, const int32_t* indices)
     // An empty trailing dimension can follow dimensions whose product exceeds Int32.
     // Validate every index before computing an offset into the allocated storage.
     for (int32_t i = 0; i < arr->rank; i++)
-        dn2cpp_md_offset(arr, i, indices[i]);
+        dn2cpp_md_check_offset(dn2cpp_md_offset(arr, i, indices[i]), arr->lengths[i]);
     int32_t flat = 0;
     for (int32_t i = 0; i < arr->rank; i++)
-        flat = flat * arr->lengths[i] + (indices[i] - arr->lowerBounds[i]);
+        flat = flat * arr->lengths[i] + dn2cpp_md_offset(arr, i, indices[i]);
     return flat;
 }
 
+// Size is the element size of the array.
+template <size_t Size>
 inline void* dn2cpp_md_elem_addr2(Dn2CppMDArray* arr, int32_t i0, int32_t i1)
 {
     int32_t flat = dn2cpp_md_flat_index2(arr, i0, i1);
-    return arr->data + static_cast<size_t>(flat) * arr->elemSize;
+    return arr->data + static_cast<size_t>(flat) * Size;
 }
 
+template <size_t Size>
 inline void* dn2cpp_md_elem_addr3(Dn2CppMDArray* arr, int32_t i0, int32_t i1, int32_t i2)
 {
     int32_t flat = dn2cpp_md_flat_index3(arr, i0, i1, i2);
-    return arr->data + static_cast<size_t>(flat) * arr->elemSize;
+    return arr->data + static_cast<size_t>(flat) * Size;
 }
 
+template <size_t Size>
 inline void* dn2cpp_md_elem_addr(Dn2CppMDArray* arr, const int32_t* indices)
 {
     int32_t flat = dn2cpp_md_flat_index(arr, indices);
-    return arr->data + static_cast<size_t>(flat) * arr->elemSize;
+    return arr->data + static_cast<size_t>(flat) * Size;
 }
 
 // ---- async/await ----
