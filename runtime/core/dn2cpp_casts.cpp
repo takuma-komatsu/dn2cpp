@@ -277,7 +277,7 @@ struct Dn2CppTypePairCache
         return static_cast<uint32_t>((a * 31u + b) & (kSize - 1));
     }
 
-    bool Lookup(const Dn2CppTypeInfo* t, const Dn2CppTypeInfo* q, V* out) const
+    DN2CPP_FORCE_INLINE bool Lookup(const Dn2CppTypeInfo* t, const Dn2CppTypeInfo* q, V* out) const
     {
         uint32_t slot = Slot(t, q);
         for (uint32_t i = 0; i < kProbeLimit; i++)
@@ -321,7 +321,9 @@ struct Dn2CppTypePairCache
 // initialized into BSS and trivially destructible, so there is no destruction
 // order to defend against and no dynamic allocation at startup.
 Dn2CppTypePairCache<const void**> g_itf_slots_cache;
-Dn2CppTypePairCache<uintptr_t> g_isinst_cache;
+// A type test for Nullable<U> passes a boxed U, which is not assignable to it.
+enum class Dn2CppTypeTest : uintptr_t { Fails, Assignable, NullableOf };
+Dn2CppTypePairCache<Dn2CppTypeTest> g_isinst_cache;
 }
 
 // ==== Interface dispatch on a boxed built-in ====
@@ -1266,7 +1268,7 @@ static int32_t dn2cpp_wellknown_self_generic_canon(const Dn2CppTypeInfo* st, con
 
 // The uncached isinst decision — a pure function of (source type, target type):
 // every branch below reads only the two type-infos, so the answer is cacheable
-// per pair (g_isinst_cache in dn2cpp_isinst).
+// per pair (g_isinst_cache).
 static int32_t dn2cpp_isinst_walk(const Dn2CppTypeInfo* st, const Dn2CppTypeInfo* ti)
 {
     // Array-to-array cast: rank must match (int[] is NOT an int[,] — an SZArray and a
@@ -1405,24 +1407,54 @@ int32_t dn2cpp_typeinfo_assignable(const Dn2CppTypeInfo* st, const Dn2CppTypeInf
     // point at this shared runtime handle, so match it unconditionally.
     if (ti == &dn2cpp_object_type)
         return 1;
-    uintptr_t hit;
-    if (g_isinst_cache.Lookup(st, ti, &hit))
-        return hit != 0 ? 1 : 0;
-    int32_t r = dn2cpp_isinst_walk(st, ti);
-    g_isinst_cache.Insert(st, ti, r != 0 ? 1u : 0u);
-    return r != 0 ? 1 : 0;
+    Dn2CppTypeTest test;
+    if (!g_isinst_cache.Lookup(st, ti, &test))
+    {
+        test = dn2cpp_isinst_walk(st, ti) != 0 ? Dn2CppTypeTest::Assignable
+            : dn2cpp_is_nullable_of(ti, st) ? Dn2CppTypeTest::NullableOf : Dn2CppTypeTest::Fails;
+        g_isinst_cache.Insert(st, ti, test);
+    }
+    return test == Dn2CppTypeTest::Assignable ? 1 : 0;
+}
+
+// The pairs the probe below does not find: new ones, and those the rule answers ahead of
+// the cache.
+DN2CPP_NOINLINE static Dn2CppObject* dn2cpp_type_test_uncached(Dn2CppObject* obj, const Dn2CppTypeInfo* ti, bool cast)
+{
+    if (dn2cpp_typeinfo_assignable(obj->type, ti) != 0 || dn2cpp_is_nullable_of(ti, obj->type))
+        return obj;
+    if (cast)
+        dn2cpp_throw_invalid_cast(obj->type, ti);
+    return nullptr;
+}
+
+// castclass and isinst. The one call is in tail position, which keeps a stack frame out of
+// the usual answers.
+static DN2CPP_FORCE_INLINE Dn2CppObject* dn2cpp_type_test(Dn2CppObject* obj, const Dn2CppTypeInfo* ti, bool cast)
+{
+    // The exact type, the dominant shape, is cheaper to compare than to look up.
+    if (obj == nullptr || obj->type == ti)
+        return obj;
+    // A null target would match an entry that is not published yet.
+    Dn2CppTypeTest test;
+    if (ti != nullptr && g_isinst_cache.Lookup(obj->type, ti, &test))
+    {
+        if (test != Dn2CppTypeTest::Fails)
+            return obj;
+        if (!cast)
+            return nullptr;
+    }
+    return dn2cpp_type_test_uncached(obj, ti, cast);
 }
 
 Dn2CppObject* dn2cpp_isinst(Dn2CppObject* obj, const Dn2CppTypeInfo* ti)
 {
-    if (obj == nullptr)
-        return nullptr;
-    // Fast path ahead of the helper's own identity tests: the exact-type match
-    // — the dominant isinst shape, one compare, cheaper than a cache probe.
-    if (obj->type == ti)
-        return obj;
-    return dn2cpp_typeinfo_assignable(obj->type, ti) != 0 || dn2cpp_is_nullable_of(ti, obj->type)
-        ? obj : nullptr;
+    return dn2cpp_type_test(obj, ti, false);
+}
+
+Dn2CppObject* dn2cpp_castclass(Dn2CppObject* obj, const Dn2CppTypeInfo* ti)
+{
+    return dn2cpp_type_test(obj, ti, true);
 }
 
 // A failed castclass/unbox raises the real .NET exception — catchable, with the
@@ -1453,15 +1485,6 @@ static Dn2CppString* dn2cpp_cast_type_name(const Dn2CppTypeInfo* ti)
 [[noreturn]] void dn2cpp_throw_invalid_cast(const Dn2CppTypeInfo* from, const Dn2CppTypeInfo* to)
 {
     dn2cpp_throw_invalid_cast_to(from, dn2cpp_cast_type_name(to));
-}
-
-Dn2CppObject* dn2cpp_castclass(Dn2CppObject* obj, const Dn2CppTypeInfo* ti)
-{
-    if (obj == nullptr)
-        return nullptr;
-    if (dn2cpp_isinst(obj, ti) == nullptr)
-        dn2cpp_throw_invalid_cast(obj->type, ti);
-    return obj;
 }
 
 void dn2cpp_array_check_element_type(const Dn2CppTypeInfo* value, const Dn2CppTypeInfo* element)
