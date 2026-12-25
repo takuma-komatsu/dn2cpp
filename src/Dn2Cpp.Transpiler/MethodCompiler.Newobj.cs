@@ -953,8 +953,7 @@ internal sealed partial class MethodCompiler
                 && _c.GenericDefFullName(pcl) == "System.Threading.Tasks.Task";
             string task = fromTask
                 ? $"(Dn2CppTask*)({arg.Expr})"
-                : StampTask($"dn2cpp_task_from_result({EmitTaskResultStore(arg)}, {TaskCachedResultDisposal(arg, vcls.Context.TypeArgs[0])})",
-                    TaskTypeForResult(vcls.Context.TypeArgs[0]));
+                : StampTask(TaskFromResult(arg, vcls.Context.TypeArgs[0]), TaskTypeForResult(vcls.Context.TypeArgs[0]));
             Push(StackKind.Struct, "Dn2CppTaskAwaiter", $"Dn2CppTaskAwaiter{{ {task} }}");
             return;
         }

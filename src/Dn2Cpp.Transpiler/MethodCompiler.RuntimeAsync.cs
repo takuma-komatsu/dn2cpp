@@ -158,14 +158,11 @@ internal sealed partial class MethodCompiler
         {
             string cppType = CppTypes.Of(resultType);
             Push(CppTypes.KindOf(resultType), cppType, CoerceTo(Pop(), resultType, cppType));
-            var value = Pop();
-            string cache = TaskCachedResultDisposal(value, resultType);
-            string store = EmitTaskResultStore(value);
-            Emit($"dn2cpp_async_task_set_result(__atask, {store}, {cache});");
+            EmitAsyncBuilderResult("&__ab", Pop(), resultType);
         }
         else
         {
-            Emit("dn2cpp_async_task_set_result(__atask, 0, true);");
+            EmitAsyncBuilderResult("&__ab", null, null);
         }
         Emit("goto __adone;");
         body.Returns = true;
@@ -179,7 +176,7 @@ internal sealed partial class MethodCompiler
         var body = _async!;
         _body.AppendLine("    } catch (Dn2CppException& __aex) {");
         EmitCanceledExcRegistration();
-        Emit("dn2cpp_task_set_exception_or_canceled(__atask, __aex.obj);");
+        Emit("dn2cpp_asyncbuilder_set_exception(&__ab, __aex.obj);");
         // The task roots the exception from here on.
         Emit("dn2cpp_exc_inflight_pop(__aex.obj);");
         _body.AppendLine("    }");
@@ -284,7 +281,7 @@ internal sealed partial class MethodCompiler
         AppendLocalDeclarations(sb);
         foreach (var (type, name) in body.Slots)
             sb.AppendLine($"    {type} {name} = {CppTypes.ZeroInit(type)};");
-        sb.AppendLine("    Dn2CppTask* __atask;");
+        sb.AppendLine("    Dn2CppAsyncBuilder __ab{};");
         if (resumable)
         {
             sb.AppendLine($"    {returnCpp} __aret = {CppTypes.ZeroInit(returnCpp)};");
@@ -296,16 +293,10 @@ internal sealed partial class MethodCompiler
             foreach (var (_, name) in saved)
                 if (!IsArgumentName(name))
                     sb.AppendLine($"        {name} = __af->{name};");
-            sb.AppendLine("        __atask = __af->__task;");
+            sb.AppendLine("        __ab.task = __af->__task;");
             sb.AppendLine("        __aw = __af->__awaited;");
             sb.AppendLine("        __astate = __af->__state;");
-            sb.AppendLine("    } else {");
-            sb.AppendLine("        __atask = dn2cpp_async_task_alloc();");
             sb.AppendLine("    }");
-        }
-        else
-        {
-            sb.AppendLine("    __atask = dn2cpp_async_task_alloc();");
         }
         sb.AppendLine("    try {");
         if (resumable)
@@ -324,26 +315,24 @@ internal sealed partial class MethodCompiler
             sb.AppendLine("__adone:;");
         if (!resumable)
         {
-            sb.AppendLine($"    {{ Dn2CppAsyncBuilder __ab{{ __atask, nullptr }}; return {body.Exposed}; }}");
+            sb.AppendLine($"    return {body.Exposed};");
             sb.AppendLine("}");
             return sb.ToString();
         }
-        // Only the initial activation has a caller to hand the task to; the origin
-        // transitions run once, there.
-        sb.AppendLine($"    if (__ainit) {{ Dn2CppAsyncBuilder __ab{{ __atask, nullptr }}; __aret = {body.Exposed}; }}");
+        // Only the initial activation has a caller to hand the task to.
+        sb.AppendLine($"    if (__ainit) __aret = {body.Exposed};");
         sb.AppendLine("    return __aret;");
         sb.AppendLine("__asuspend:;");
         sb.AppendLine($"    if (__af == nullptr) __af = ({frame}*)dn2cpp_alloc(sizeof({frame}));");
         sb.AppendLine("    __af->__state = __astate;");
-        sb.AppendLine("    __af->__task = __atask;");
+        sb.AppendLine("    __af->__task = dn2cpp_asyncbuilder_task(&__ab);");
         sb.AppendLine("    __af->__awaited = __aw;");
         foreach (var (_, name) in saved)
             sb.AppendLine($"    __af->{name} = {name};");
         sb.AppendLine("    dn2cpp_gc_write_barrier((void*)__af);");
         // The resumption may run on another thread as soon as it is registered, so the
         // value returned to the caller is settled first and nothing but it is read after.
-        sb.AppendLine("    if (__ainit) { dn2cpp_async_task_suspend(__atask); "
-            + $"Dn2CppAsyncBuilder __ab{{ __atask, nullptr }}; __aret = {body.Exposed}; }}");
+        sb.AppendLine($"    if (__ainit) __aret = {body.Exposed};");
         sb.AppendLine("    switch (__astate) {");
         for (int k = 1; k <= body.Registrations.Count; k++)
             sb.AppendLine($"    case {k}: {body.Registrations[k - 1]} break;");
@@ -423,7 +412,6 @@ internal sealed partial class MethodCompiler
                 if (!t.NonNull)
                     Emit($"(void)dn2cpp_null_check((Dn2CppObject*)({t.Expr}));");
                 Emit($"dn2cpp_task_block({task});");
-                Emit($"dn2cpp_task_throw_if_faulted({task});");
                 if (!sig.ReturnType.IsVoid)
                     PushTaskResult(task, sig.ReturnType);
                 return true;
@@ -528,7 +516,7 @@ internal sealed partial class MethodCompiler
                 Emit("__aw = nullptr;");
                 pending = null;
                 yields = true;
-                registration = $"dn2cpp_async_yield_on_completed(&{resume}, __af, true, __atask);";
+                registration = $"dn2cpp_async_yield_on_completed(&{resume}, __af, true, __af->__task);";
                 break;
             default:
                 throw new NotSupportedException(

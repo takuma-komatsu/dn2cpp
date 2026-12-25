@@ -938,33 +938,22 @@ internal sealed partial class MethodCompiler
             // The builder/task/awaiter are modeled by runtime structs
             // (Dn2CppAsyncBuilder/Dn2CppTask/Dn2CppTaskAwaiter).
             case ("System.Runtime.CompilerServices.AsyncTaskMethodBuilder", "Create"):
-                // static: a fresh builder owning a pending task.
-                Push(StackKind.Struct, "Dn2CppAsyncBuilder",
-                    "Dn2CppAsyncBuilder{ dn2cpp_async_task_alloc() }");
+                Push(StackKind.Struct, "Dn2CppAsyncBuilder", "Dn2CppAsyncBuilder{}");
                 return true;
             case ("System.Runtime.CompilerServices.AsyncTaskMethodBuilder", "get_Task"):
             {
                 var b = Pop(); // ref builder
-                PushStampedTask($"dn2cpp_asyncbuilder_task((Dn2CppAsyncBuilder*)({b.Expr}))", sig.ReturnType);
+                PushStampedTask(BuilderTask(b, sig.ReturnType), sig.ReturnType);
                 return true;
             }
             case ("System.Runtime.CompilerServices.AsyncTaskMethodBuilder", "SetResult"):
             {
                 // Completing the task fires any awaiters' continuations onto the
                 // scheduler (dn2cpp_task_set_result), so suspended callers resume.
-                if (sig.ParameterTypes.Length == 1)
-                {
-                    var v = Pop();
-                    var b = Pop();
-                    string cache = TaskCachedResultDisposal(v, sig.ParameterTypes[0]);
-                    string store = EmitTaskResultStore(v); // may emit a boxing temp first
-                    Emit($"dn2cpp_async_task_set_result(((Dn2CppAsyncBuilder*)({b.Expr}))->task, {store}, {cache});");
-                }
-                else // non-generic builder (async Task): no result value
-                {
-                    var b = Pop();
-                    Emit($"dn2cpp_async_task_set_result(((Dn2CppAsyncBuilder*)({b.Expr}))->task, 0, true);");
-                }
+                bool generic = sig.ParameterTypes.Length == 1;
+                var v = generic ? Pop() : null;
+                var b = Pop();
+                EmitAsyncBuilderResult($"(Dn2CppAsyncBuilder*)({b.Expr})", v, generic ? sig.ParameterTypes[0] : null);
                 return true;
             }
             case ("System.Runtime.CompilerServices.AsyncTaskMethodBuilder", "SetException"):
@@ -972,7 +961,7 @@ internal sealed partial class MethodCompiler
                 var e = Pop();
                 var b = Pop();
                 EmitCanceledExcRegistration();
-                Emit($"dn2cpp_task_set_exception_or_canceled(((Dn2CppAsyncBuilder*)({b.Expr}))->task, (Dn2CppObject*)({e.Expr}));");
+                Emit($"dn2cpp_asyncbuilder_set_exception((Dn2CppAsyncBuilder*)({b.Expr}), (Dn2CppObject*)({e.Expr}));");
                 return true;
             }
             // The machine calls SetStateMachine during setup; we start the machine

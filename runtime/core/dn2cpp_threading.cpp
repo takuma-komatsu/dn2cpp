@@ -988,7 +988,7 @@ Dn2CppTask* dn2cpp_semaphore_wait_async_timeout(Dn2CppObject* o, int32_t ms,
         {
             bool acquired = s->count > 0;
             if (acquired) --s->count;
-            return dn2cpp_task_stamp(dn2cpp_task_from_result(acquired, true), resultType);
+            return dn2cpp_task_stamp(dn2cpp_task_settled_bool(acquired), resultType);
         }
         task = dn2cpp_semaphore_enqueue_locked(s, nodeType, nodeSize, prev, next);
         if (ms > 0)

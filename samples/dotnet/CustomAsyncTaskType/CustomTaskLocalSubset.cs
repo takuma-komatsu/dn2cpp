@@ -162,6 +162,83 @@ internal struct LocalTaskBuilder
     }
 }
 
+// A fire-and-forget task CLASS. Unlike .NET's own builder, this one hands out a new object
+// for every call, also when the method never suspends.
+[AsyncMethodBuilder(typeof(LocalJobBuilder))]
+internal sealed class LocalJob
+{
+}
+
+internal struct LocalJobBuilder
+{
+    public static LocalJobBuilder Create() => default;
+
+    public LocalJob Task => new LocalJob();
+
+    public void SetResult()
+    {
+    }
+
+    public void SetException(Exception exception) => ExceptionDispatchInfo.Capture(exception).Throw();
+
+    public void SetStateMachine(IAsyncStateMachine stateMachine)
+    {
+    }
+
+    public void Start<TStateMachine>(ref TStateMachine stateMachine)
+        where TStateMachine : IAsyncStateMachine
+        => stateMachine.MoveNext();
+
+    public void AwaitOnCompleted<TAwaiter, TStateMachine>(ref TAwaiter awaiter, ref TStateMachine stateMachine)
+        where TAwaiter : INotifyCompletion
+        where TStateMachine : IAsyncStateMachine
+        => throw new NotSupportedException();
+
+    public void AwaitUnsafeOnCompleted<TAwaiter, TStateMachine>(ref TAwaiter awaiter, ref TStateMachine stateMachine)
+        where TAwaiter : ICriticalNotifyCompletion
+        where TStateMachine : IAsyncStateMachine
+        => throw new NotSupportedException();
+}
+
+// A task STRUCT that shows the task behind it.
+[AsyncMethodBuilder(typeof(LocalTicketBuilder))]
+internal readonly struct LocalTicket(Task task)
+{
+    public Task AsTask() => task;
+}
+
+internal struct LocalTicketBuilder
+{
+    private TaskCompletionSource _source;
+
+    public static LocalTicketBuilder Create() =>
+        new LocalTicketBuilder { _source = new TaskCompletionSource() };
+
+    public LocalTicket Task => new LocalTicket(_source.Task);
+
+    public void SetResult() => _source.SetResult();
+
+    public void SetException(Exception exception) => _source.SetException(exception);
+
+    public void SetStateMachine(IAsyncStateMachine stateMachine)
+    {
+    }
+
+    public void Start<TStateMachine>(ref TStateMachine stateMachine)
+        where TStateMachine : IAsyncStateMachine
+        => stateMachine.MoveNext();
+
+    public void AwaitOnCompleted<TAwaiter, TStateMachine>(ref TAwaiter awaiter, ref TStateMachine stateMachine)
+        where TAwaiter : INotifyCompletion
+        where TStateMachine : IAsyncStateMachine
+        => throw new NotSupportedException();
+
+    public void AwaitUnsafeOnCompleted<TAwaiter, TStateMachine>(ref TAwaiter awaiter, ref TStateMachine stateMachine)
+        where TAwaiter : ICriticalNotifyCompletion
+        where TStateMachine : IAsyncStateMachine
+        => throw new NotSupportedException();
+}
+
 internal static class Program
 {
     private static async LocalTask NopLocal()
@@ -222,6 +299,16 @@ internal static class Program
         {
             SynchronizationContext.SetSynchronizationContext(previous);
         }
+    }
+
+    private static async LocalJob FinishJob() => await Task.CompletedTask;
+
+    private static async LocalTicket FinishTicket() => await Task.CompletedTask;
+
+    internal static void RunJobs()
+    {
+        Console.WriteLine($"local: distinct jobs={!ReferenceEquals(FinishJob(), FinishJob())}");
+        Console.WriteLine($"local: distinct tickets={!ReferenceEquals(FinishTicket().AsTask(), FinishTicket().AsTask())}");
     }
 
     internal static void __GateEntry()

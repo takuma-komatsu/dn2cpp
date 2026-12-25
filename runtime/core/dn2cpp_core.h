@@ -8387,10 +8387,9 @@ enum
     DN2CPP_TASK_ORIGIN_COLD = 1,
     DN2CPP_TASK_ORIGIN_CONTINUATION = 2,
     DN2CPP_TASK_ORIGIN_PRECOMPLETED = 3, // no scheduler or delegate even after a protected start
-    DN2CPP_TASK_ORIGIN_ASYNC_UNEXPOSED = 4,
-    DN2CPP_TASK_ORIGIN_SCHEDULED = 5, // created and scheduled by Task.Run or StartNew
-    DN2CPP_TASK_ORIGIN_ACTIVE_CONTINUATION = 6, // assigned when its antecedent dispatches it
-    DN2CPP_TASK_ORIGIN_UNOWNED_QUEUE = 7, // directly queued cold delegate with no scheduler assignment
+    DN2CPP_TASK_ORIGIN_SCHEDULED = 4, // created and scheduled by Task.Run or StartNew
+    DN2CPP_TASK_ORIGIN_ACTIVE_CONTINUATION = 5, // assigned when its antecedent dispatches it
+    DN2CPP_TASK_ORIGIN_UNOWNED_QUEUE = 6, // directly queued cold delegate with no scheduler assignment
 };
 
 enum
@@ -8473,7 +8472,9 @@ static_assert(sizeof(std::atomic<int32_t>) == sizeof(int32_t)
                   && std::atomic<void*>::is_always_lock_free,
               "Dn2CppTask's atomic fields must keep the ABI of the plain scalars");
 
-// AsyncTaskMethodBuilder / AsyncTaskMethodBuilder<T> — value type. `boxed` is the
+// AsyncTaskMethodBuilder / AsyncTaskMethodBuilder<T> — value type. `task` is null
+// until the method suspends, settles or is asked for it, so a method that never
+// suspends creates its task completed. `boxed` is the
 // heap copy of the owning state machine once it has suspended (null until then);
 // it doubles as the "already boxed" flag so later awaits in the same method reuse
 // the same heap object instead of re-copying.
@@ -8483,9 +8484,10 @@ struct Dn2CppAsyncBuilder
     void* boxed;
 };
 
-Dn2CppTask* dn2cpp_async_task_alloc();
+// The builder's task; a pending one is created on demand.
 Dn2CppTask* dn2cpp_asyncbuilder_task(Dn2CppAsyncBuilder* builder);
-void dn2cpp_async_task_suspend(Dn2CppTask* task);
+// The same for an adopted type that shows the identity of its task: never a shared one.
+Dn2CppTask* dn2cpp_asyncbuilder_own_task(Dn2CppAsyncBuilder* builder);
 void dn2cpp_set_task_exception_holder_hooks(
     Dn2CppObject* (*create)(Dn2CppTask*),
     void (*add)(Dn2CppObject*, Dn2CppObject*, int32_t),
@@ -8603,6 +8605,28 @@ Dn2CppTask* dn2cpp_task_completed();
 // A completed Task<T> carrying a result (behind Task.FromResult). The raw slot
 // is reinterpreted by T at the get_Result/GetResult intrinsics.
 Dn2CppTask* dn2cpp_task_from_result(uint64_t result, bool doNotDispose = false);
+// Results for which .NET hands out one shared task: none, the Booleans, and -1 to 8.
+// These placeholders have no closed type; dn2cpp_task_stamp exchanges one for the
+// shared task of the type it is given.
+enum { DN2CPP_SETTLED_TASK_COUNT = 13 };
+extern Dn2CppTask dn2cpp_settled_tasks[DN2CPP_SETTLED_TASK_COUNT];
+inline Dn2CppTask* dn2cpp_task_settled()
+{
+    return &dn2cpp_settled_tasks[0];
+}
+inline Dn2CppTask* dn2cpp_task_settled_bool(bool result)
+{
+    return &dn2cpp_settled_tasks[result ? 2 : 1];
+}
+inline Dn2CppTask* dn2cpp_task_settled_i4(int32_t result)
+{
+    return static_cast<uint32_t>(result) + 1u < 10u ? &dn2cpp_settled_tasks[4 + result] : nullptr;
+}
+// `settled` is the placeholder for this result, or null.
+inline Dn2CppTask* dn2cpp_task_from_result(uint64_t result, bool doNotDispose, Dn2CppTask* settled)
+{
+    return settled != nullptr ? settled : dn2cpp_task_from_result(result, doNotDispose);
+}
 Dn2CppTask** dn2cpp_task_default_result_field(const Dn2CppTypeInfo* taskType);
 // BCL Task.FromResult caches reference-free default values of these widths.
 struct Dn2CppTaskResultCacheBits
@@ -8685,9 +8709,20 @@ Dn2CppString* dn2cpp_valuetask_tostring(Dn2CppTaskAwaiter* valueTask,
 Dn2CppString* dn2cpp_valuetask_box_tostring(Dn2CppObject* valueTaskBox);
 Dn2CppTaskCompletionSource* dn2cpp_tcs_alloc(const Dn2CppTypeInfo* type,
                                               const Dn2CppTypeInfo* taskType, Dn2CppObject* state = nullptr, int32_t options = 0);
+// Whether awaiting the task is only a read of its result. A recorded dispatch policy
+// still has to reach the awaiting scope.
+inline bool dn2cpp_task_is_plain_success(const Dn2CppTask* t)
+{
+    return t->status.load(std::memory_order_acquire) == DN2CPP_TASK_SUCCEEDED && t->workerDispatch == 0;
+}
 // TaskAwaiter.GetResult: re-raise the stored exception if the task faulted,
 // otherwise a no-op. (Task<T>.GetResult adds the typed result load inline.)
-void dn2cpp_task_throw_if_faulted(Dn2CppTask* t);
+void dn2cpp_task_throw_if_faulted_slow(Dn2CppTask* t);
+inline void dn2cpp_task_throw_if_faulted(Dn2CppTask* t)
+{
+    if (t != nullptr && !dn2cpp_task_is_plain_success(t))
+        dn2cpp_task_throw_if_faulted_slow(t);
+}
 // Task.ThrowAsync(Exception, SynchronizationContext): re-raise an async void fault as an
 // unhandled exception on the worker pool (crashing the process, as .NET does). The
 // SynchronizationContext is not honored.
@@ -8704,8 +8739,12 @@ Dn2CppObject* dn2cpp_task_exception(Dn2CppTask* t);
 
 // Joins settle before the producer returns; await resumptions stay queued.
 void dn2cpp_task_set_result(Dn2CppTask* t, uint64_t result);
-// Unexposed synchronous async success follows Task.FromResult's cache policy.
-void dn2cpp_async_task_set_result(Dn2CppTask* t, uint64_t result, bool cacheResult);
+// AsyncTaskMethodBuilder.SetResult. A method that never suspended follows
+// Task.FromResult's cache policy; `settled` is the placeholder for its result, or null.
+void dn2cpp_asyncbuilder_set_result(Dn2CppAsyncBuilder* builder, uint64_t result, bool cacheResult,
+    Dn2CppTask* settled);
+// AsyncTaskMethodBuilder.SetException, with the classification below.
+void dn2cpp_asyncbuilder_set_exception(Dn2CppAsyncBuilder* builder, Dn2CppObject* exception);
 void dn2cpp_task_set_exception(Dn2CppTask* t, Dn2CppObject* exception);
 // Async Task/ValueTask builders and source-backed bridges classify
 // OperationCanceledException (and derived exceptions) as cancellation while
@@ -8852,13 +8891,21 @@ void dn2cpp_sched_pump();
 // real .NET, which hangs; the invariant is written out at the throw site in
 // dn2cpp_tasks.cpp, and the stderr line is there because a caught exception would
 // otherwise leave the defeat with no trace at all.
-Dn2CppTask* dn2cpp_task_block(Dn2CppTask* t);
+Dn2CppTask* dn2cpp_task_block_slow(Dn2CppTask* t);
+inline Dn2CppTask* dn2cpp_task_block(Dn2CppTask* t)
+{
+    return dn2cpp_task_is_plain_success(t) ? t : dn2cpp_task_block_slow(t);
+}
 // The ValueTask sync-read funnel. Blocking is right for a Task- or builder-backed
 // ValueTask, which is all dn2cpp_task_block sees; an unarmed SOURCE-backed one is not a
 // task at all to the CLR, which reads the source's GetResult on the spot and lets a
 // pending source refuse — the exception is then the source's own, which is the only way
 // its text can match. An armed bridge's continuation owns GetResult, so this waits.
-Dn2CppTask* dn2cpp_vts_block(Dn2CppTask* t);
+Dn2CppTask* dn2cpp_vts_block_slow(Dn2CppTask* t);
+inline Dn2CppTask* dn2cpp_vts_block(Dn2CppTask* t)
+{
+    return t->status.load(std::memory_order_acquire) != DN2CPP_TASK_PENDING ? t : dn2cpp_vts_block_slow(t);
+}
 // Unarmed source-backed ValueTask status reads use GetStatus(token). Armed or settled
 // bridges and Task-/builder-backed values use task state; default(ValueTask) succeeds.
 int32_t dn2cpp_vtask_status(Dn2CppTask* t);

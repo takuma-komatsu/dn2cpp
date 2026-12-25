@@ -327,7 +327,7 @@ static Dn2CppTask* dn2cpp_task_attaching_parent(int32_t options)
 
 static void dn2cpp_task_init(Dn2CppTask* t, int32_t options, Dn2CppCancelSource* source)
 {
-    // Relaxed here and in every other pre-completed mint below: the task is private
+    // Relaxed here and in the pre-completed mints below: the task is private
     // to this thread until the caller publishes it, and that handoff carries it.
     t->status.store(DN2CPP_TASK_PENDING, std::memory_order_relaxed);
     t->id = dn2cpp_task_next_id();
@@ -478,34 +478,11 @@ Dn2CppObject* dn2cpp_task_async_wait_handle(Dn2CppTask* task)
     return handle;
 }
 
-Dn2CppTask* dn2cpp_async_task_alloc()
-{
-    auto* task = dn2cpp_task_alloc();
-    task->startKind = DN2CPP_TASK_ORIGIN_ASYNC_UNEXPOSED;
-    return task;
-}
-
 Dn2CppTask* dn2cpp_asyncbuilder_task(Dn2CppAsyncBuilder* builder)
 {
     if (builder->task == nullptr)
-        dn2cpp_gc_store_ref(&builder->task, dn2cpp_async_task_alloc());
-    Dn2CppTask* task = builder->task;
-    std::lock_guard<std::mutex> lk(g_task_mtx);
-    int32_t origin = DN2CPP_TASK_ORIGIN_ASYNC_UNEXPOSED;
-    int32_t exposedOrigin = task->status.load(std::memory_order_acquire) == DN2CPP_TASK_SUCCEEDED
-        ? DN2CPP_TASK_ORIGIN_PRECOMPLETED : DN2CPP_TASK_ORIGIN_PROMISE;
-    task->startKind.compare_exchange_strong(origin, exposedOrigin, std::memory_order_relaxed);
-    return task;
-}
-
-void dn2cpp_async_task_suspend(Dn2CppTask* task)
-{
-    if (task == nullptr)
-        return;
-    std::lock_guard<std::mutex> lk(g_task_mtx);
-    int32_t origin = DN2CPP_TASK_ORIGIN_ASYNC_UNEXPOSED;
-    task->startKind.compare_exchange_strong(origin, DN2CPP_TASK_ORIGIN_PROMISE,
-        std::memory_order_relaxed);
+        dn2cpp_gc_store_ref(&builder->task, dn2cpp_task_alloc());
+    return builder->task;
 }
 
 Dn2CppTask* dn2cpp_task_completed()
@@ -526,19 +503,93 @@ Dn2CppTask dn2cpp_task_default_completed{
     dn2cpp_task_next_id(), nullptr, nullptr, 0, nullptr, nullptr, nullptr, nullptr,
     DN2CPP_TASK_ORIGIN_PRECOMPLETED, DN2CPP_TASK_NOT_STARTED, nullptr, nullptr, -1, 0, nullptr, nullptr, 0, false, 0, false, 0, nullptr, nullptr };
 
-Dn2CppTask* dn2cpp_task_from_result(uint64_t result, bool doNotDispose)
+#define DN2CPP_SETTLED_TASK(value) \
+    { { &dn2cpp_task_type }, DN2CPP_TASK_SUCCEEDED, \
+    0, nullptr, nullptr, static_cast<uint64_t>(value), nullptr, nullptr, nullptr, nullptr, \
+    DN2CPP_TASK_ORIGIN_PRECOMPLETED, DN2CPP_TASK_NOT_STARTED, nullptr, nullptr, -1, 0, nullptr, nullptr, 0, false, 0, false, 0, nullptr, nullptr }
+Dn2CppTask dn2cpp_settled_tasks[DN2CPP_SETTLED_TASK_COUNT] = {
+    DN2CPP_SETTLED_TASK(0),
+    DN2CPP_SETTLED_TASK(0), DN2CPP_SETTLED_TASK(1),
+    DN2CPP_SETTLED_TASK(-1), DN2CPP_SETTLED_TASK(0), DN2CPP_SETTLED_TASK(1), DN2CPP_SETTLED_TASK(2),
+    DN2CPP_SETTLED_TASK(3), DN2CPP_SETTLED_TASK(4), DN2CPP_SETTLED_TASK(5), DN2CPP_SETTLED_TASK(6),
+    DN2CPP_SETTLED_TASK(7), DN2CPP_SETTLED_TASK(8),
+};
+#undef DN2CPP_SETTLED_TASK
+
+static Dn2CppTask* dn2cpp_task_new_succeeded(uint64_t result, bool doNotDispose, uint8_t dispatch)
 {
+#ifdef __EMSCRIPTEN__
+    // The result may be the only address of its box, and the web's collector finds an
+    // address in memory or in a pointer-sized local, not in a 64-bit one.
+    [[maybe_unused]] const void* volatile box = reinterpret_cast<const void*>(static_cast<uintptr_t>(result));
+#endif
     auto* t = dn2cpp_task_alloc();
-    t->startKind = DN2CPP_TASK_ORIGIN_PRECOMPLETED;
-    t->status.store(DN2CPP_TASK_SUCCEEDED, std::memory_order_relaxed);
+    t->startKind.store(DN2CPP_TASK_ORIGIN_PRECOMPLETED, std::memory_order_relaxed);
     t->result = result;
     t->disposed = doNotDispose ? -1 : 0;
+    t->workerDispatch = dispatch;
     dn2cpp_gc_write_barrier(&t->result);
+    // Last and with release: a thread that reads this status with acquire also sees the
+    // fields above.
+    t->status.store(DN2CPP_TASK_SUCCEEDED, std::memory_order_release);
     return t;
+}
+
+Dn2CppTask* dn2cpp_task_from_result(uint64_t result, bool doNotDispose)
+{
+    return dn2cpp_task_new_succeeded(result, doNotDispose, 0);
+}
+
+// The shared task for a placeholder's result, one for each closed type: the builder's
+// Task getter has to return the same object every time. Entries are only added, at the
+// head, so readers take no lock.
+static Dn2CppTask* dn2cpp_task_shared(size_t index, const Dn2CppTypeInfo* type)
+{
+    struct Entry { const Dn2CppTypeInfo* type; Dn2CppTask* task; Entry* next; };
+    static DN2CPP_GC_STATIC_ROOT std::atomic<Entry*> shared[DN2CPP_SETTLED_TASK_COUNT];
+    Entry* head = shared[index].load(std::memory_order_acquire);
+    Entry* created = nullptr;
+    for (;;)
+    {
+        for (Entry* entry = head; entry != nullptr; entry = entry->next)
+            if (entry->type == type)
+                return entry->task;
+        if (created == nullptr)
+        {
+            auto* task = dn2cpp_task_from_result(dn2cpp_settled_tasks[index].result, true);
+            task->type = type;
+            created = static_cast<Entry*>(dn2cpp_alloc(sizeof(Entry)));
+            created->type = type;
+            dn2cpp_gc_store_ref(&created->task, task);
+        }
+        dn2cpp_gc_store_ref(&created->next, head);
+        if (shared[index].compare_exchange_weak(head, created, std::memory_order_acq_rel,
+                std::memory_order_acquire))
+            return created->task;
+    }
+}
+
+static size_t dn2cpp_settled_task_index(const Dn2CppTask* task)
+{
+    size_t offset = reinterpret_cast<uintptr_t>(task) - reinterpret_cast<uintptr_t>(dn2cpp_settled_tasks);
+    return offset / sizeof(Dn2CppTask);
+}
+
+Dn2CppTask* dn2cpp_asyncbuilder_own_task(Dn2CppAsyncBuilder* builder)
+{
+    Dn2CppTask* task = dn2cpp_asyncbuilder_task(builder);
+    if (dn2cpp_settled_task_index(task) < DN2CPP_SETTLED_TASK_COUNT)
+    {
+        task = dn2cpp_task_from_result(task->result);
+        dn2cpp_gc_store_ref(&builder->task, task);
+    }
+    return task;
 }
 
 Dn2CppTask* dn2cpp_task_stamp(Dn2CppTask* task, const Dn2CppTypeInfo* type)
 {
+    if (size_t index = dn2cpp_settled_task_index(task); index < DN2CPP_SETTLED_TASK_COUNT)
+        return dn2cpp_task_shared(index, type);
     if (task == &dn2cpp_task_default_completed)
         task = dn2cpp_task_from_result(0);
     if (task->type == type)
@@ -734,9 +785,8 @@ struct Dn2CppResumeScope
 
 thread_local Dn2CppResumeScope* Dn2CppResumeScope::active = nullptr;
 
-void dn2cpp_task_throw_if_faulted(Dn2CppTask* t)
+void dn2cpp_task_throw_if_faulted_slow(Dn2CppTask* t)
 {
-    if (t == nullptr) return;
     auto status = t->status.load(std::memory_order_acquire);
     if (status != DN2CPP_TASK_PENDING)
         Dn2CppResumeScope::observe(t);
@@ -1663,20 +1713,25 @@ static void dn2cpp_fire_conts(Dn2CppTask* task, Dn2CppCont* conts, bool alreadyR
     drain.run();
 }
 
-static void dn2cpp_task_publish_status_locked(Dn2CppTask* t, int32_t status, bool inheritDispatch = true)
+// The dispatch policy of a task that completes on this thread now.
+static uint8_t dn2cpp_completion_dispatch()
 {
 #if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
     // A native join or a resumed async method can complete another promise
     // awaited by the same blocked owner. Publish the policy with the result.
-    if (inheritDispatch)
-    {
-        if (auto* drain = Dn2CppJoinDrain::active)
-            t->workerDispatch |= drain->workerDispatch;
-        else if (Dn2CppResumeScope::current() == Dn2CppResumeMode::Deadline
-            || (t_sched_ptr != nullptr && t_sched_ptr->deadline_callback_owner))
-            t->workerDispatch |= DN2CPP_WORKER_UNBOUND;
-    }
+    if (auto* drain = Dn2CppJoinDrain::active)
+        return drain->workerDispatch;
+    if (Dn2CppResumeScope::current() == Dn2CppResumeMode::Deadline
+        || (t_sched_ptr != nullptr && t_sched_ptr->deadline_callback_owner))
+        return DN2CPP_WORKER_UNBOUND;
 #endif
+    return 0;
+}
+
+static void dn2cpp_task_publish_status_locked(Dn2CppTask* t, int32_t status, bool inheritDispatch = true)
+{
+    if (inheritDispatch)
+        t->workerDispatch |= dn2cpp_completion_dispatch();
     // The owner can be running managed code when its deadline passes. Record
     // which side won at publication, before the waiter can observe the status.
     auto* waiters = dn2cpp_timed_wait_bucket(t);
@@ -1704,15 +1759,13 @@ static void dn2cpp_task_publish_status_locked(Dn2CppTask* t, int32_t status, boo
 // Detach a completing task's continuation list under g_task_mtx (so a concurrent
 // await-registration sees a settled status), then fire it outside the lock.
 static Dn2CppCont* dn2cpp_task_publish_locked(Dn2CppTask* t, int32_t status, uint64_t result,
-    Dn2CppObject* exception, bool cacheSynchronous, Dn2CppCancelSource* source, bool releaseAction = false)
+    Dn2CppObject* exception, Dn2CppCancelSource* source, bool releaseAction = false)
 {
     if (status == DN2CPP_TASK_CANCELED)
         dn2cpp_gc_store_ref(&t->cancellationSource, source);
     t->result = result;
     dn2cpp_gc_write_barrier(&t->result);
     dn2cpp_gc_store_ref(&t->exception, exception);
-    if (cacheSynchronous && t->startKind == DN2CPP_TASK_ORIGIN_ASYNC_UNEXPOSED)
-        t->disposed = -1;
     // Settled last, with release: await-registration gates on it under this
     // lock, and the drain reads it — and then result/exception — without it.
     dn2cpp_task_publish_status_locked(t, status);
@@ -1724,14 +1777,14 @@ static Dn2CppCont* dn2cpp_task_publish_locked(Dn2CppTask* t, int32_t status, uin
 }
 
 static void dn2cpp_task_complete(Dn2CppTask* t, int32_t status, uint64_t result, Dn2CppObject* exception,
-    bool cacheSynchronous = false, Dn2CppCancelSource* source = nullptr)
+    Dn2CppCancelSource* source = nullptr)
 {
     Dn2CppCont* conts;
     {
         std::lock_guard<std::mutex> lock(g_task_mtx);
         if (t->finishProvenance.load(std::memory_order_relaxed) & DN2CPP_TASK_EXPLICIT_FINISH)
             return;
-        conts = dn2cpp_task_publish_locked(t, status, result, exception, cacheSynchronous, source);
+        conts = dn2cpp_task_publish_locked(t, status, result, exception, source);
     }
     dn2cpp_fire_conts(t, conts);
 }
@@ -1797,7 +1850,7 @@ static bool dn2cpp_task_finish_recorded(Dn2CppTask* t, int32_t status, uint64_t 
             dn2cpp_gc_store_ref(&t->exceptionAggregate, nativeAggregate);
             exception = payloads->length == 0 ? nullptr : payloads->data[0];
         }
-        auto* conts = dn2cpp_task_publish_locked(t, status, result, exception, false, source, explicitFinish);
+        auto* conts = dn2cpp_task_publish_locked(t, status, result, exception, source, explicitFinish);
         lock.unlock();
         dn2cpp_fire_conts(t, conts);
         return true;
@@ -1857,7 +1910,7 @@ static bool dn2cpp_task_finish_recorded(Dn2CppTask* t, int32_t status, uint64_t 
             dn2cpp_gc_store_ref(&t->exceptionAggregate, nativeAggregate);
         t->exceptionHolderState = recorded == nullptr ? DN2CPP_TASK_HOLDER_UNPUBLISHED
             : DN2CPP_TASK_HOLDER_OWNS_FAULTS;
-        conts = dn2cpp_task_publish_locked(t, status, result, exception, false, source, explicitFinish);
+        conts = dn2cpp_task_publish_locked(t, status, result, exception, source, explicitFinish);
     }
     dn2cpp_fire_conts(t, conts);
     return true;
@@ -1887,9 +1940,36 @@ void dn2cpp_task_set_result(Dn2CppTask* t, uint64_t result)
     dn2cpp_task_complete(t, DN2CPP_TASK_SUCCEEDED, result, t->exception);
 }
 
-void dn2cpp_async_task_set_result(Dn2CppTask* t, uint64_t result, bool cacheResult)
+[[noreturn]] static void dn2cpp_tcs_throw_settled();
+
+// A builder must not write to a completed task, which may be shared.
+static void dn2cpp_asyncbuilder_require_pending(const Dn2CppTask* task)
 {
-    dn2cpp_task_complete(t, DN2CPP_TASK_SUCCEEDED, result, t->exception, cacheResult);
+    if (task->status.load(std::memory_order_acquire) != DN2CPP_TASK_PENDING)
+        dn2cpp_tcs_throw_settled();
+}
+
+void dn2cpp_asyncbuilder_set_result(Dn2CppAsyncBuilder* builder, uint64_t result, bool cacheResult,
+    Dn2CppTask* settled)
+{
+    if (auto* task = builder->task)
+    {
+        dn2cpp_asyncbuilder_require_pending(task);
+        dn2cpp_task_set_result(task, result);
+        return;
+    }
+    // Nobody has seen the task, so it needs no lock and has no continuations.
+    uint8_t dispatch = dn2cpp_completion_dispatch();
+    if (settled == nullptr || dispatch != 0)
+        settled = dn2cpp_task_new_succeeded(result, cacheResult, dispatch);
+    dn2cpp_gc_store_ref(&builder->task, settled);
+}
+
+void dn2cpp_asyncbuilder_set_exception(Dn2CppAsyncBuilder* builder, Dn2CppObject* exception)
+{
+    auto* task = dn2cpp_asyncbuilder_task(builder);
+    dn2cpp_asyncbuilder_require_pending(task);
+    dn2cpp_task_set_exception_or_canceled(task, exception);
 }
 
 void dn2cpp_task_set_exception(Dn2CppTask* t, Dn2CppObject* exception)
@@ -3379,7 +3459,7 @@ static Dn2CppObject* dn2cpp_make_task_canceled_exception(Dn2CppTask* task)
 
 static void dn2cpp_task_set_canceled(Dn2CppTask* t, Dn2CppCancelSource* source)
 {
-    dn2cpp_task_complete(t, DN2CPP_TASK_CANCELED, t->result, nullptr, false, source);
+    dn2cpp_task_complete(t, DN2CPP_TASK_CANCELED, t->result, nullptr, source);
 }
 
 void dn2cpp_task_set_exception_or_canceled(Dn2CppTask* t, Dn2CppObject* exception)
@@ -4512,7 +4592,7 @@ static void dn2cpp_task_wait_for_completion(Dn2CppTask* t)
         dn2cpp_task_throw_deadlock();
 }
 
-Dn2CppTask* dn2cpp_task_block(Dn2CppTask* t)
+Dn2CppTask* dn2cpp_task_block_slow(Dn2CppTask* t)
 {
     dn2cpp_task_wait_for_completion(t);
     dn2cpp_task_throw_if_faulted(t);
@@ -6182,7 +6262,7 @@ static Dn2CppTaskCold* dn2cpp_task_claim_cold(Dn2CppTask* t, bool synchronous,
     if (origin == DN2CPP_TASK_ORIGIN_CONTINUATION || origin == DN2CPP_TASK_ORIGIN_ACTIVE_CONTINUATION)
         dn2cpp_throw_sr0(&dn2cpp_invalid_operation_exception_type,
             synchronous ? DN2CPP_SR_TASK_SYNC_CONTINUATION : DN2CPP_SR_TASK_START_CONTINUATION);
-    if (origin == DN2CPP_TASK_ORIGIN_PROMISE || origin == DN2CPP_TASK_ORIGIN_ASYNC_UNEXPOSED)
+    if (origin == DN2CPP_TASK_ORIGIN_PROMISE)
         dn2cpp_throw_sr0(&dn2cpp_invalid_operation_exception_type,
             synchronous ? DN2CPP_SR_TASK_SYNC_PROMISE : DN2CPP_SR_TASK_START_PROMISE);
     if (synchronous && status != DN2CPP_TASK_PENDING)
@@ -6533,7 +6613,7 @@ int32_t dn2cpp_taskscheduler_try_run_inline(Dn2CppObject*, Dn2CppTask* task, int
         int32_t origin = task->startKind.load(std::memory_order_relaxed);
         if ((task->finishProvenance.load(std::memory_order_relaxed) & DN2CPP_TASK_EXPLICIT_FINISH)
             || task->status == DN2CPP_TASK_CANCELED || (task->execution & DN2CPP_TASK_INVOKED)
-            || origin == DN2CPP_TASK_ORIGIN_PROMISE || origin == DN2CPP_TASK_ORIGIN_ASYNC_UNEXPOSED
+            || origin == DN2CPP_TASK_ORIGIN_PROMISE
             || origin == DN2CPP_TASK_ORIGIN_PRECOMPLETED || origin == DN2CPP_TASK_ORIGIN_CONTINUATION
             || origin == DN2CPP_TASK_ORIGIN_UNOWNED_QUEUE)
             return false;
@@ -7401,10 +7481,8 @@ int32_t dn2cpp_vtask_status(Dn2CppTask* t)
     return status;
 }
 
-Dn2CppTask* dn2cpp_vts_block(Dn2CppTask* t)
+Dn2CppTask* dn2cpp_vts_block_slow(Dn2CppTask* t)
 {
-    if (t->status.load(std::memory_order_seq_cst) != DN2CPP_TASK_PENDING)
-        return t;
     auto* b = reinterpret_cast<Dn2CppVtsBridge*>(t->vtsBridge);
     if (b == nullptr || !dn2cpp_vts_hold(b))
         return dn2cpp_task_block(t); // a builder, a Task, or the armed continuation settles it

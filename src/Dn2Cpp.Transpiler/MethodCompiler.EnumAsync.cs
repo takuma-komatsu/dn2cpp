@@ -21,32 +21,53 @@ internal sealed partial class MethodCompiler
         return $"dn2cpp_task_default_result_bits(nullptr, sizeof({CppTypes.Of(resultType)}))";
     }
 
-    private string TaskCachedResultDisposal(StackEntry value, TypeDesc type) =>
-        TaskResultCacheCondition(value, type).Condition;
+    /// <summary>A completed task carrying <paramref name="value"/>, before it is stamped
+    /// with its closed type.</summary>
+    private string TaskFromResult(StackEntry value, TypeDesc type)
+    {
+        string store = EmitTaskResultStore(value);
+        var (cached, _, settled) = TaskResultCacheCondition(value, type);
+        return $"dn2cpp_task_from_result({store}, {cached}{(settled is null ? "" : $", {settled}")})";
+    }
 
-    // Boolean and Int32 use their own caches. Only nulls and eligible zero
-    // values come from Task<TResult>.s_defaultResultTask in Task.FromResult.
-    private (string Condition, bool UsesDefaultField) TaskResultCacheCondition(StackEntry value, TypeDesc type)
+    /// <summary>The builders' <c>SetResult</c>; <paramref name="value"/> is null without a
+    /// result.</summary>
+    private void EmitAsyncBuilderResult(string builder, StackEntry? value, TypeDesc? type)
+    {
+        if (value is null || type is null)
+        {
+            Emit($"dn2cpp_asyncbuilder_set_result({builder}, 0, true, dn2cpp_task_settled());");
+            return;
+        }
+        var (cached, _, settled) = TaskResultCacheCondition(value, type);
+        string store = EmitTaskResultStore(value); // may emit a boxing temp first
+        Emit($"dn2cpp_asyncbuilder_set_result({builder}, {store}, {cached}, {settled ?? "nullptr"});");
+    }
+
+    // Boolean and Int32 use their own caches, whose placeholders are Settled. Only nulls and
+    // eligible zero values come from Task<TResult>.s_defaultResultTask in Task.FromResult.
+    private (string Condition, bool UsesDefaultField, string? Settled) TaskResultCacheCondition(
+        StackEntry value, TypeDesc type)
     {
         if (value.Kind == StackKind.Ref)
-            return ($"({value.Expr} == nullptr)", true);
+            return ($"({value.Expr} == nullptr)", true, null);
         TaintIfCanonical(type, "task-result-cache");
         if (type is { Kind: TypeKind.Class, Class: { } cls }
             && Comp.GenericDefFullName(cls) == "System.Nullable")
         {
             var nullable = NullableLayout(type)
                 ?? throw new InvalidOperationException("Nullable result has no layout");
-            return ($"!(({StructLValue(value)}).{nullable.HasValueField})", true);
+            return ($"!(({StructLValue(value)}).{nullable.HasValueField})", true, null);
         }
         var primitive = type.Kind == TypeKind.Class
             ? Compilation.WellKnownPrimitive(type.Class!.FullName) ?? type
             : type;
         if (primitive is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean })
-            return ("true", false);
+            return ("true", false, $"dn2cpp_task_settled_bool({value.Expr})");
         if (primitive is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Int32 })
-            return ($"((uint32_t)({value.Expr}) + 1u < 10u)", false);
+            return ($"((uint32_t)({value.Expr}) + 1u < 10u)", false, $"dn2cpp_task_settled_i4({value.Expr})");
         if (!TaskResultCacheLayoutAllowed(type))
-            return ("false", false);
+            return ("false", false, null);
         string storage = NewTemp(CppTypes.Of(primitive));
         Emit($"{storage} = {Cast(value, CppTypes.Of(primitive))};");
         string bits = NewTemp("Dn2CppTaskResultCacheBits");
@@ -57,7 +78,7 @@ internal sealed partial class MethodCompiler
         CopyTaskResultCacheFields(primitive, storage, storage, bits);
         Emit($"{cache} = dn2cpp_task_default_result_bits({bits}.bytes, sizeof({storage}));");
         Emit("}");
-        return (cache, true);
+        return (cache, true, null);
     }
 
     private bool TaskResultCacheLayoutAllowed(TypeDesc type)
@@ -689,7 +710,8 @@ internal sealed partial class MethodCompiler
                 var smRef = Pop();      // ref TStateMachine (the state machine being suspended)
                 var awaiterRef = Pop(); // ref TAwaiter (saved in the SM's <>u__N field)
                 var builder = Pop();    // builder receiver
-                Emit($"dn2cpp_async_task_suspend(((Dn2CppAsyncBuilder*)({builder.Expr}))->task);");
+                // The state machine is copied to the heap below, and the copy has to share the task.
+                Emit($"(void)dn2cpp_asyncbuilder_task((Dn2CppAsyncBuilder*)({builder.Expr}));");
                 var smArg = methodArgs[^1];
                 if (smArg is not { Kind: TypeKind.Class, Class: { } sm })
                     throw new NotSupportedException(

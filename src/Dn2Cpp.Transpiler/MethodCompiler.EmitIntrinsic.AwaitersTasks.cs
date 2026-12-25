@@ -31,6 +31,15 @@ internal sealed partial class MethodCompiler
     private void PushStampedTask(string expression, TypeDesc managedType) =>
         Push(StackKind.Ref, "Dn2CppTask*", StampTask(expression, managedType));
 
+    /// <summary>The task of <paramref name="builder"/>, whose method returns
+    /// <paramref name="taskLike"/>.</summary>
+    private string BuilderTask(StackEntry builder, TypeDesc taskLike)
+    {
+        string read = Comp.AdoptedTaskShowsIdentity(taskLike.Class!)
+            ? "dn2cpp_asyncbuilder_own_task" : "dn2cpp_asyncbuilder_task";
+        return $"{read}((Dn2CppAsyncBuilder*)({builder.Expr}))";
+    }
+
     private TypeDesc TaskTypeForResult(TypeDesc resultType)
     {
         var task = Comp.FindGenericInstantiation("System.Threading.Tasks", "Task`1", [resultType])
@@ -99,10 +108,9 @@ internal sealed partial class MethodCompiler
                 var a = Pop();
                 // The sync-over-async idiom: on a still-PENDING task this must block
                 // (drain the scheduler, like Task.Result), not read the unset result
-                // slot. dn2cpp_task_block returns immediately on a completed task, so
-                // the await-resume path is unchanged.
+                // slot. dn2cpp_task_block also raises the task's fault, and on a completed
+                // task does nothing else, so the await-resume path is unchanged.
                 Emit($"dn2cpp_task_block(((Dn2CppTaskAwaiter*)({a.Expr}))->task);");
-                Emit($"dn2cpp_task_throw_if_faulted(((Dn2CppTaskAwaiter*)({a.Expr}))->task);");
                 if (!sig.ReturnType.IsVoid) // TaskAwaiter<T>.GetResult
                     PushTaskResult($"(((Dn2CppTaskAwaiter*)({a.Expr}))->task)", sig.ReturnType);
                 return true;
@@ -231,7 +239,7 @@ internal sealed partial class MethodCompiler
             // reads a task back out of it — an async iterator's results and faults flow
             // through the state machine's OWN ManualResetValueTaskSourceCore promise.
             case ("System.Runtime.CompilerServices.AsyncIteratorMethodBuilder", "Create"):
-                Push(StackKind.Struct, "Dn2CppAsyncBuilder", "Dn2CppAsyncBuilder{ dn2cpp_task_alloc() }");
+                Push(StackKind.Struct, "Dn2CppAsyncBuilder", "Dn2CppAsyncBuilder{}");
                 return true;
             case ("System.Runtime.CompilerServices.AsyncIteratorMethodBuilder", "Complete"):
                 // Dropped: completing the builder's unobservable task would hand the
@@ -250,15 +258,14 @@ internal sealed partial class MethodCompiler
             // of, so it lowers exactly like the non-pooling builder.
             case ("System.Runtime.CompilerServices.AsyncValueTaskMethodBuilder", "Create"):
             case ("System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder", "Create"):
-                Push(StackKind.Struct, "Dn2CppAsyncBuilder",
-                    "Dn2CppAsyncBuilder{ dn2cpp_async_task_alloc() }");
+                Push(StackKind.Struct, "Dn2CppAsyncBuilder", "Dn2CppAsyncBuilder{}");
                 return true;
             case ("System.Runtime.CompilerServices.AsyncValueTaskMethodBuilder", "get_Task"):
             case ("System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder", "get_Task"):
             {
                 // get_Task returns a ValueTask<T> — the {task} struct over the builder's task.
                 var b = Pop();
-                string task = $"dn2cpp_asyncbuilder_task((Dn2CppAsyncBuilder*)({b.Expr}))";
+                string task = BuilderTask(b, sig.ReturnType);
                 if (TaskBackingType(sig.ReturnType) is { } taskType)
                     task = StampTask(task, taskType);
                 Push(StackKind.Struct, "Dn2CppTaskAwaiter", $"Dn2CppTaskAwaiter{{ {task} }}");
@@ -267,19 +274,10 @@ internal sealed partial class MethodCompiler
             case ("System.Runtime.CompilerServices.AsyncValueTaskMethodBuilder", "SetResult"):
             case ("System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder", "SetResult"):
             {
-                if (sig.ParameterTypes.Length == 1)
-                {
-                    var v = Pop();
-                    var b = Pop();
-                    string cache = TaskCachedResultDisposal(v, sig.ParameterTypes[0]);
-                    string store = EmitTaskResultStore(v);
-                    Emit($"dn2cpp_async_task_set_result(((Dn2CppAsyncBuilder*)({b.Expr}))->task, {store}, {cache});");
-                }
-                else
-                {
-                    var b = Pop();
-                    Emit($"dn2cpp_async_task_set_result(((Dn2CppAsyncBuilder*)({b.Expr}))->task, 0, true);");
-                }
+                bool generic = sig.ParameterTypes.Length == 1;
+                var v = generic ? Pop() : null;
+                var b = Pop();
+                EmitAsyncBuilderResult($"(Dn2CppAsyncBuilder*)({b.Expr})", v, generic ? sig.ParameterTypes[0] : null);
                 return true;
             }
             case ("System.Runtime.CompilerServices.AsyncValueTaskMethodBuilder", "SetException"):
@@ -288,7 +286,7 @@ internal sealed partial class MethodCompiler
                 var e = Pop();
                 var b = Pop();
                 EmitCanceledExcRegistration();
-                Emit($"dn2cpp_task_set_exception_or_canceled(((Dn2CppAsyncBuilder*)({b.Expr}))->task, (Dn2CppObject*)({e.Expr}));");
+                Emit($"dn2cpp_asyncbuilder_set_exception((Dn2CppAsyncBuilder*)({b.Expr}), (Dn2CppObject*)({e.Expr}));");
                 return true;
             }
             case ("System.Runtime.CompilerServices.AsyncValueTaskMethodBuilder", "SetStateMachine"):
@@ -363,8 +361,7 @@ internal sealed partial class MethodCompiler
                     && Comp.GenericDefFullName(pcl) == "System.Threading.Tasks.Task";
                 string task = fromTask
                     ? $"(Dn2CppTask*)({arg.Expr})"
-                    : StampTask($"dn2cpp_task_from_result({EmitTaskResultStore(arg)}, {TaskCachedResultDisposal(arg, sig.ParameterTypes[0])})",
-                        TaskTypeForResult(sig.ParameterTypes[0]));
+                    : StampTask(TaskFromResult(arg, sig.ParameterTypes[0]), TaskTypeForResult(sig.ParameterTypes[0]));
                 Emit($"*(Dn2CppTaskAwaiter*)({self.Expr}) = Dn2CppTaskAwaiter{{ {task} }};");
                 Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({self.Expr}));");
                 return true;
@@ -433,7 +430,7 @@ internal sealed partial class MethodCompiler
             case ("System.Threading.Tasks.ValueTask", "get_CompletedTask"):
             {
                 string task = TaskBackingType(sig.ReturnType) is { } taskType
-                    ? StampTask("dn2cpp_task_completed()", taskType)
+                    ? StampTask("dn2cpp_task_settled()", taskType)
                     : "dn2cpp_task_completed()";
                 Push(StackKind.Struct, "Dn2CppTaskAwaiter", $"Dn2CppTaskAwaiter{{ {task} }}");
                 return true;

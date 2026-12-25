@@ -535,7 +535,7 @@ internal sealed class RawAsyncAdoption
         _ => false,
     };
 
-    private static bool HasMethodNamed(MetadataReader reader, TypeDefinition td, string name)
+    internal static bool HasMethodNamed(MetadataReader reader, TypeDefinition td, string name)
     {
         foreach (var mdh in td.GetMethods())
             if (reader.GetString(reader.GetMethodDefinition(mdh).Name) == name)

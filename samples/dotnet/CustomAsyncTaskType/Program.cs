@@ -14,6 +14,7 @@ namespace CustomAsyncTaskType
             CustomTaskLocalSubset.Program.__GateEntry();
             CustomTaskValueTaskSubset.Program.__GateEntry();
             CustomTaskLocalSubset.Program.RunPostRejection();
+            CustomTaskLocalSubset.Program.RunJobs();
         }
     }
 }

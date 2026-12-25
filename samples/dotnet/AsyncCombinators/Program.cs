@@ -173,6 +173,7 @@ namespace AsyncCombinators
             ColdTaskScheduleSubset.Program.RunAwaitScheduler();
             TaskOriginSubset.Program.RunCompletedTaskIdentity();
             TaskReceiverValidationSubset.Program.RunEnumerableExceptions();
+            TaskOriginSubset.Program.RunSharedResults();
         }
     }
 }
