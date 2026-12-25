@@ -8889,7 +8889,7 @@ int32_t dn2cpp_task_wait_any(Dn2CppArrayRef* tasks);
 struct Dn2CppCancelReg;
 struct Dn2CppCancelSource : Dn2CppObject
 {
-    int32_t canceled;
+    std::atomic<int32_t> canceled; // set once, under that mutex; polls read it without
     int32_t disposed;          // Dispose() ran: any pending CancelAfter timer is dead
     int32_t timerLive;         // a CancelAfter timer thread is running for this source
     int64_t timerDueNs;        // its deadline (steady_clock ns since epoch); 0 = disarmed

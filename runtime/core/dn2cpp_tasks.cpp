@@ -3654,7 +3654,8 @@ struct Dn2CppCancelReg
 
 // Serializes {canceled, disposed, regs, timerLive, timerDueNs} on every
 // CancellationTokenSource so Cancel(), Register(), CancelAfter() and Dispose() from
-// different threads cannot race. Callbacks always
+// different threads cannot race. Only dn2cpp_cts_is_cancelled reads `canceled` without
+// it: a caller that registers after seeing 0 must decide again under it. Callbacks always
 // run OUTSIDE this lock (a callback may itself Register/Cancel/poll
 // IsCancellationRequested without re-entering it), so the lock never wraps user
 // code and cross-thread cancellation cannot self-deadlock.
@@ -3752,7 +3753,7 @@ Dn2CppCancelSource* dn2cpp_cts_new()
 {
     auto* s = static_cast<Dn2CppCancelSource*>(dn2cpp_alloc(sizeof(Dn2CppCancelSource)));
     s->type = &dn2cpp_cancel_source_type;
-    s->canceled = 0;
+    s->canceled.store(0, std::memory_order_relaxed);
     s->disposed = 0;
     s->timerLive = 0;
     s->timerDueNs = 0;
@@ -3765,7 +3766,7 @@ Dn2CppCancelSource* dn2cpp_cts_canceled()
     // Boolean token construction shares the BCL's permanently canceled source.
     static DN2CPP_GC_STATIC_ROOT Dn2CppCancelSource* source = [] {
         auto* s = dn2cpp_cts_new();
-        s->canceled = 1;
+        s->canceled.store(1, std::memory_order_relaxed);
         return s;
     }();
     return source;
@@ -3780,7 +3781,7 @@ void dn2cpp_cts_cancel(Dn2CppCancelSource* src, bool throwOnFirstException)
         std::lock_guard<std::mutex> lk(g_cts_mtx);
         if (src->canceled)
             return;
-        src->canceled = 1;
+        src->canceled.store(1, std::memory_order_release);
         // Detach the whole list under the lock; it is processed below without the
         // lock so callbacks can freely re-enter Register/Cancel/IsCancellationRequested.
         head = src->regs;
@@ -3901,6 +3902,8 @@ int32_t dn2cpp_cts_is_cancelled(Dn2CppCancelSource* src)
 {
     if (src == nullptr)
         return 0;
+    if (src->canceled.load(std::memory_order_acquire))
+        return 1;
 #ifdef __EMSCRIPTEN__
     // The wasm CancelAfter arm spawns no timer thread (see dn2cpp_cts_cancel_after's
     // Emscripten arm, which owns the soundness argument); an armed wall-clock deadline
@@ -3910,24 +3913,19 @@ int32_t dn2cpp_cts_is_cancelled(Dn2CppCancelSource* src)
     // past the deadline observes exactly what the timer thread's fire would have made
     // visible. The fire runs OUTSIDE the lock like every other cancel: it walks the
     // registration chain, and a callback may re-enter Register/Cancel/this very poll.
-    bool fire = false;
+    // Single-threaded, so an unarmed deadline is recognized before the lock.
+    if (src->timerDueNs == 0)
+        return 0;
     {
         std::lock_guard<std::mutex> lk(g_cts_mtx);
-        if (src->canceled)
-            return 1;
-        if (!src->disposed && src->timerDueNs != 0 && dn2cpp_steady_now_ns() >= src->timerDueNs)
-        {
-            src->timerDueNs = 0;
-            fire = true;
-        }
+        if (src->disposed || dn2cpp_steady_now_ns() < src->timerDueNs)
+            return 0;
+        src->timerDueNs = 0;
     }
-    if (!fire)
-        return 0;
     dn2cpp_cts_cancel(src);
     return 1;
 #else
-    std::lock_guard<std::mutex> lk(g_cts_mtx);
-    return src->canceled ? 1 : 0;
+    return 0;
 #endif
 }
 
