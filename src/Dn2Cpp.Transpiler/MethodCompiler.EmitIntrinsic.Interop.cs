@@ -2856,7 +2856,7 @@ internal sealed partial class MethodCompiler
         RepOf(element) switch
         {
             ArrRep.I4 => $"(uint8_t*)&(({Cast(arr, "Dn2CppArrayI4*")})->data[{idxExpr}])",
-            _ => $"(uint8_t*)dn2cpp_elem_addr(({Cast(arr, "Dn2CppArrayN*")}), {idxExpr})",
+            _ => $"(uint8_t*)dn2cpp_elem_addr<sizeof({SizeofStorageType(element)})>(({Cast(arr, "Dn2CppArrayN*")}), {idxExpr})",
         };
 
     /// <summary>The base data pointer (cast to <c>void*</c>) of a blittable array,

@@ -342,7 +342,7 @@ internal sealed partial class MethodCompiler
         string ArrayBase(StackEntry arr, string idx) => RepOf(elem) switch
         {
             ArrRep.I4 => $"(void*)&(({Cast(arr, "Dn2CppArrayI4*")})->data[{idx}])",
-            ArrRep.N => $"(void*)dn2cpp_elem_addr({Cast(arr, "Dn2CppArrayN*")}, {idx})",
+            ArrRep.N => $"(void*)dn2cpp_elem_addr<sizeof({et})>({Cast(arr, "Dn2CppArrayN*")}, {idx})",
             _ => throw new NotSupportedException(
                 $"{Method.DeclaringClass.FullName}.{Method.Name}: a vector over a reference-typed array element is not supported"),
         };
