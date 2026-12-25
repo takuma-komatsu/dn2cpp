@@ -231,6 +231,12 @@ bool dn2cpp_env_bool(const char* name, bool def)
 static int g_gc_incremental_default = 0;
 static int g_gc_incremental_startup_override = -1;
 
+#if defined(DN2CPP_USE_BOEHM_GC) && !defined(GC_DISABLE_INCREMENTAL)
+// Whether the collector consumes dirty pages. dn2cpp_runtime_init sets it with the
+// mode, before any managed reference is stored.
+static bool g_gc_tracks_dirty_pages = false;
+#endif
+
 void dn2cpp_gc_set_incremental_default(int on)
 {
     g_gc_incremental_default = on ? 1 : 0;
@@ -576,6 +582,9 @@ void dn2cpp_runtime_init(Dn2CppCpuFeaturesInit initCpuFeatures)
         GC_set_time_limit(ms);
         GC_enable_incremental();
     }
+#ifndef GC_DISABLE_INCREMENTAL
+    g_gc_tracks_dirty_pages = GC_is_incremental_mode() != 0;
+#endif
     // Pauses are measured from runtime startup, not from the first query or
     // only when diagnostics happen to be enabled.
 #ifndef GC_THREADS
@@ -1140,50 +1149,33 @@ void* dn2cpp_alloc_atomic(size_t size)
     return p;
 }
 
+#if defined(DN2CPP_USE_BOEHM_GC) && !defined(GC_DISABLE_INCREMENTAL)
+// The collector records the page of the address. A small object never leaves its page
+// and a large block is rescanned when any of its pages is recorded, so an interior
+// address needs no lookup, and recording a page outside the heap is harmless.
 void dn2cpp_gc_write_barrier(void* heapAddress)
 {
-#ifdef DN2CPP_USE_BOEHM_GC
-    if (heapAddress != nullptr)
+    if (g_gc_tracks_dirty_pages && heapAddress != nullptr)
         GC_end_stubborn_change(heapAddress);
-#else
-    (void)heapAddress;
-#endif
 }
 
-#if !defined(DN2CPP_GC_REF_STORE_IS_LEAF)
 void dn2cpp_gc_write_ref_barrier(void* heapAddress, const void* referent)
 {
-#ifdef DN2CPP_USE_BOEHM_GC
+    if (!g_gc_tracks_dirty_pages)
+        return;
     // Keep the referent live through dirtying without a shared GC root.
-#if defined(__GNUC__) && !defined(__EMSCRIPTEN__)
-    dn2cpp_gc_write_barrier(heapAddress);
+#if defined(__GNUC__)
+    GC_end_stubborn_change(heapAddress);
     __asm__ __volatile__("" : : "r"(referent) : "memory");
 #else
     const void* volatile live = referent;
     std::atomic_signal_fence(std::memory_order_seq_cst);
-    dn2cpp_gc_write_barrier(heapAddress);
+    GC_end_stubborn_change(heapAddress);
     std::atomic_signal_fence(std::memory_order_seq_cst);
     live = nullptr;
 #endif
-#else
-    (void)heapAddress;
-    (void)referent;
-#endif
 }
 #endif
-
-void dn2cpp_gc_write_barrier_if_heap(void* address)
-{
-#ifdef DN2CPP_USE_BOEHM_GC
-    if (address == nullptr)
-        return;
-    void* base = GC_base(address);
-    if (base != nullptr)
-        GC_end_stubborn_change(base);
-#else
-    (void)address;
-#endif
-}
 
 void dn2cpp_gc_memmove_refs(void* destination, const void* source, size_t bytes)
 {

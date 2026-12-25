@@ -2,8 +2,9 @@
 # The incremental collector's write barrier, asserted deterministically rather
 # than by racing a managed program against a cycle: samples/native/gcbarrier
 # links the real runtime and drives the cycle itself, so each store lands at a
-# known point of a known cycle. Five subjects — plain store, barriered store,
-# plain memmove, dn2cpp_gc_memmove_refs, and a payload published nowhere — of
+# known point of a known cycle. Six subjects — plain store, barriered store,
+# plain memmove, dn2cpp_gc_memmove_refs, a payload published nowhere, and a
+# store through an interior pointer with dn2cpp_gc_write_barrier_if_heap — of
 # which the three unbarriered ones are negative controls: their loss under
 # DN2CPP_GC_INCREMENTAL=1 is what proves the barriered ones assert anything, and
 # their survival under =0 is what pins that loss on incrementality rather than on
@@ -92,7 +93,8 @@ plain store: lost 0 of 64
 barriered store: lost 0 of 64
 plain memmove: lost 0 of 64
 dn2cpp_gc_memmove_refs: lost 0 of 64
-unpublished control: lost 0 of 64" || assertions_failed=1
+unpublished control: lost 0 of 64
+byref store: lost 0 of 64" || assertions_failed=1
 gate_output status "$stw_code" 0 || assertions_failed=1
 
 # Incremental: an unbarriered store is lost at every increment count (the payload
@@ -108,6 +110,7 @@ barriered store: lost 0 of 64
 plain memmove: lost 64 of 64
 dn2cpp_gc_memmove_refs: lost 0 of 64
 unpublished control: lost 64 of 64
+byref store: lost 0 of 64
 window held: 64 of 64" || assertions_failed=1
 gate_output status "$incremental_code" 0 || assertions_failed=1
 if [ "$assertions_failed" -ne 0 ]; then

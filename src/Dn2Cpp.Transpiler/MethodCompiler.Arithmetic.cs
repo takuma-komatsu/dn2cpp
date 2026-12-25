@@ -1856,13 +1856,17 @@ internal sealed partial class MethodCompiler
         }
     }
 
+    /// <summary>Whether storing <paramref name="value"/> can give the incremental collector
+    /// something to mark, and so needs the write barrier. The null constant cannot.</summary>
+    private static bool StoresReference(StackEntry value) => !value.KnownNull;
+
     private void EmitArrayValueStore(TypeDesc element, string stackType, string storageType,
         string address, StackEntry value)
     {
         string rhs = Cast(value, stackType);
         if (storageType != stackType)
             rhs = $"({storageType})({rhs})";
-        if (!element.ContainsGcReferences())
+        if (!element.ContainsGcReferences() || !StoresReference(value))
         {
             Emit($"*({storageType}*){address} = {rhs};");
             return;
@@ -2024,7 +2028,8 @@ internal sealed partial class MethodCompiler
         var p = Pop();
         string slot = RefSlotCppType(p);
         Emit($"*(({slot}*)({p.Expr})) = {Cast(val, slot)};");
-        Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({p.Expr}));");
+        if (StoresReference(val))
+            Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({p.Expr}));");
     }
 
     /// <summary>The canonical <c>f_method</c> spelling of one delegate position: a
@@ -2323,7 +2328,8 @@ internal sealed partial class MethodCompiler
             }
         }
         Emit($"__atomic_store_n((Dn2CppObject**)({p}), (Dn2CppObject*)({v}), __ATOMIC_SEQ_CST);");
-        Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({p}));");
+        if (StoresReference(value))
+            Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({p}));");
     }
 
     private void CondBranch(Instruction insn, string op, bool unsigned)
