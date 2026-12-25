@@ -475,9 +475,8 @@ internal sealed partial class MethodCompiler
             EmitManagedCall(apm, isCallvirt);
             return;
         }
-        // Enum.HasFlag(flag): both the receiver and the flag arrive as boxed Enum
-        // values; the call is non-virtual (HasFlag is sealed on Enum). Test the bits
-        // inline rather than reaching the real (GetMethodTable/InternalCall) body.
+        // Enum.HasFlag(flag) is non-virtual (HasFlag is sealed on Enum). Lower it here
+        // rather than reaching the real (GetMethodTable/InternalCall) body.
         //
         // This mouth's POSITION is semantics and stays hand-written: it runs at the very
         // top of TranslateCall, ahead of the constrained handling, and clears the pending
@@ -489,12 +488,7 @@ internal sealed partial class MethodCompiler
         if (handle.Kind == HandleKind.MemberReference
             && IsEnumHasFlagCall((MemberReferenceHandle)handle))
         {
-            var flag = Pop();   // boxed Enum
-            var self = Pop();   // boxed Enum (receiver)
-            string sv = $"(*(int32_t*)((Dn2CppObject*)({self.Expr}) + 1))";
-            string fv = $"(*(int32_t*)((Dn2CppObject*)({flag.Expr}) + 1))";
-            Push(StackKind.I4, "int32_t", $"((({sv}) & ({fv})) == ({fv}) ? 1 : 0)");
-            _constrained = null;
+            EmitEnumHasFlag();
             return;
         }
         // constrained. callvirt on a primitive or enum (e.g. a key's GetHashCode
@@ -554,9 +548,9 @@ internal sealed partial class MethodCompiler
                 StaticType: bc, NonNull: true);
             _constrained = null;
         }
-        // constrained. callvirt on a *reference* class/interface — a generic
-        // parameter (e.g. ConcurrentDictionary<TKey,…>'s TKey) instantiated as a
-        // reference type. Per ECMA III.2.1, the managed-pointer receiver is
+        // constrained. callvirt on a *reference* class/interface or an array — a
+        // generic parameter (e.g. ConcurrentDictionary<TKey,…>'s TKey) instantiated as
+        // a reference type. Per ECMA III.2.1, the managed-pointer receiver is
         // dereferenced and a normal callvirt is dispatched on the object. Do the
         // deref here and drop the prefix so the call routes through the regular
         // virtual/interface/intrinsic dispatch below: an intrinsic Object method
@@ -569,6 +563,7 @@ internal sealed partial class MethodCompiler
         // canonical body (String-specific shapes were already served above).
         if (isCallvirt && _constrained is { } rc
             && (rc is { Kind: TypeKind.Class, Class.IsValueType: false }
+                || rc.Kind is TypeKind.SZArray or TypeKind.MDArray
                 || rc is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Object or PrimitiveTypeCode.String }))
         {
             // The receiver byref sits BELOW the call's arguments on the stack, so
@@ -3946,8 +3941,8 @@ internal sealed partial class MethodCompiler
             return $"dn2cpp_string_hashcode({Cast(key, "Dn2CppString*")})";
         if (keyType.Kind == TypeKind.Primitive && !keyType.IsObject)
             return PrimitiveHashExpr(keyType, key);
-        if (keyType is { Kind: TypeKind.Class, Class.IsEnum: true })
-            return $"(int32_t)({Cast(key, "int32_t")})";
+        if (keyType is { Kind: TypeKind.Class, Class: { IsEnum: true } enumType })
+            return PrimitiveHashExpr(TypeDesc.MakePrimitive(enumType.EnumUnderlying), key);
         if (CoreIntrinsics.IsVectorValueType(keyType))
             return $"dn2cpp_vec_value_hash<{CppTypes.StorageOf(keyType.Class!.Context.TypeArgs[0])}, {CoreIntrinsics.VectorValueWidth(keyType.Class)}>({Cast(key, keyType.Class.IntrinsicCppName!)})";
         if (IsCancellationTokenValue(keyType))

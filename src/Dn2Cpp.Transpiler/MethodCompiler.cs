@@ -1021,7 +1021,7 @@ internal sealed partial class MethodCompiler : IEvalStack
             if (simplifyBoxUses && insn.OpCode == ILOpCode.Box
                 && TryEmitNonescapingBox(insns, index, out int consumed))
                 index += consumed;
-            else
+            else if (insn.OpCode != ILOpCode.Box || !TryKeepHasFlagOperand(insns, index))
                 TranslateWithPendingReferenceBarriers(insn);
             if (numberResults is not null && numberResults.TryGetValue(insn.Offset, out int narrow))
                 Push(StackKind.I4, "int32_t", $"(sizeof(uintptr_t) == 4 ? {narrow} : {Pop().Expr})");

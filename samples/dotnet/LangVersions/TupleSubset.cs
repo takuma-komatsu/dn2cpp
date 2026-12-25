@@ -66,5 +66,10 @@ internal static class Program
         Console.WriteLine(string.Format("fmt {0}", (true, 'Z')));   // string.Format
         foreach (var pair in list)
             Console.WriteLine(pair);                                // whole tuple per item
+
+        // An array field: the call loads the array out of the field before it dispatches.
+        int[] array = { 1, 2 };
+        Console.WriteLine((array, 1).ToString());
+        Console.WriteLine(new { A = array, B = 1 }.ToString());
     }
 }

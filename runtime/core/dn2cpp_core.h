@@ -2628,6 +2628,7 @@ inline constexpr const char* DN2CPP_SR_MUST_BE_DATEONLY = "Arg_MustBeDateOnly";
 inline constexpr const char* DN2CPP_SR_MUST_BE_TIMEONLY = "Arg_MustBeTimeOnly";
 inline constexpr const char* DN2CPP_SR_MUST_BE_STRING = "Arg_MustBeString";
 inline constexpr const char* DN2CPP_SR_ENUM_AND_OBJECT_MUST_BE_SAME_TYPE = "Arg_EnumAndObjectMustBeSameType";
+inline constexpr const char* DN2CPP_SR_ENUM_TYPE_DOES_NOT_MATCH = "Argument_EnumTypeDoesNotMatch";
 inline constexpr const char* DN2CPP_SR_ENUM_UNDERLYING_AND_OBJECT_MUST_BE_SAME_TYPE = "Arg_EnumUnderlyingTypeAndObjectMustBeSameType";
 inline constexpr const char* DN2CPP_SR_UNKNOWN_ENUM_TYPE = "InvalidOperation_UnknownEnumType";
 inline constexpr const char* DN2CPP_SR_CONCURRENT_OPERATIONS = "InvalidOperation_ConcurrentOperationsNotSupported";
@@ -7019,6 +7020,9 @@ int32_t dn2cpp_object_compare(Dn2CppObject* a, Dn2CppObject* b, const Dn2CppType
 // other type is .NET's ArgumentException naming both types, and same type delegates to
 // dn2cpp_object_compare's boxed-enum width ladder.
 int32_t dn2cpp_enum_compareto(Dn2CppObject* a, Dn2CppObject* b);
+// System.Enum::HasFlag(Enum) on two boxes, with .NET's exceptions for a null flag and for
+// a flag of another enum type.
+int32_t dn2cpp_enum_has_flag(Dn2CppObject* self, Dn2CppObject* flag);
 
 // Double/Single value semantics, shared by the two callers that must agree: the
 // boxed arms of dn2cpp_object_equals/_gethashcode, and the transpiler's inline
