@@ -8869,7 +8869,10 @@ internal sealed partial class CppEmitter
                     if (gaps is not null)
                         EmitTaskResultCacheGap(sb, i, gaps[i], copy: false);
                     var f = instanceFields[i];
-                    sb.AppendLine($"    {FieldStorage(cls, f)} {f.CppName};");
+                    string versionAlign = f.Name == "_version" && cls.Module.AssemblyName == "System.Private.CoreLib"
+                        && _c.GenericDefFullName(cls) == "System.Collections.Generic.List"
+                            ? "DN2CPP_LIST_VERSION_ALIGN " : "";
+                    sb.AppendLine($"    {versionAlign}{FieldStorage(cls, f)} {f.CppName};");
                 }
                 // A C# `fixed E buf[N]` lowers to a compiler-generated <buf>e__FixedBuffer
                 // value type with a single element field of type E and an explicit

@@ -78,6 +78,14 @@
 #define DN2CPP_CONSTINIT
 #endif
 
+// On arm64 clang loads List<T>._size and _version together if they share eight bytes, and
+// that load waits for the store of _version which every write to the list makes.
+#if defined(__aarch64__)
+#define DN2CPP_LIST_VERSION_ALIGN alignas(8)
+#else
+#define DN2CPP_LIST_VERSION_ALIGN
+#endif
+
 // Statement-only: keep the shared body out of individual forwarders without
 // removing it from the inliner's consideration at ordinary call sites.
 #if defined(__has_cpp_attribute)
