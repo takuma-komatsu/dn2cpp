@@ -3862,7 +3862,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 string cppType = target.Kind == TypeKind.External ? "Dn2CppObject*" : CppTypes.Of(target);
                 string ti = CastTargetTypeInfoExpr(target, insn.Token)
                     ?? throw UnresolvedRuntimeType("castclass", target, insn.Token);
-                Push(StackKind.Ref, cppType, $"({cppType})dn2cpp_castclass({Cast(obj, "Dn2CppObject*")}, {ti})");
+                Push(StackKind.Ref, cppType, $"({cppType}){TypeTest("castclass", target, Cast(obj, "Dn2CppObject*"), ti)}");
                 break;
             }
             case ILOpCode.Isinst:
@@ -3896,7 +3896,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 // int`/`o switch { int n => … }`.
                 string cppType = target.Kind != TypeKind.External && CppTypes.KindOf(target) == StackKind.Ref
                     ? CppTypes.Of(target) : "Dn2CppObject*";
-                Push(StackKind.Ref, cppType, $"({cppType})dn2cpp_isinst({Cast(obj, "Dn2CppObject*")}, {ti})");
+                Push(StackKind.Ref, cppType, $"({cppType}){TypeTest("isinst", target, Cast(obj, "Dn2CppObject*"), ti)}");
                 break;
             }
             case ILOpCode.Box:
@@ -3999,7 +3999,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                     string? cti = TypeInfoExpr(target, insn.Token);
                     Push(StackKind.Ref, cppType, cti is null
                         ? Cast(obj, cppType)
-                        : $"({cppType})dn2cpp_castclass((Dn2CppObject*){obj.Expr}, {cti})");
+                        : $"({cppType}){TypeTest("castclass", target, $"(Dn2CppObject*){obj.Expr}", cti)}");
                     break;
                 }
                 // Nullable<T>: the inverse of the special box above — a null reference

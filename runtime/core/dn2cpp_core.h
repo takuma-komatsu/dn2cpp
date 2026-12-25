@@ -3421,6 +3421,8 @@ void dn2cpp_set_relation_rows(const Dn2CppRelationRows* sets, int32_t count);
 const Dn2CppInterfaceEntry* dn2cpp_relation_interfaces(const Dn2CppTypeInfo* type, int32_t* count);
 // Runtime-held type-infos can be const. Their image-specific dispatch maps live in
 // an immutable overlay installed before managed startup, rather than in the handle.
+// Dispatch tries the handle's own table first, so an interface that both tables serve
+// must reach the same implementation through either.
 void dn2cpp_set_runtime_interface_maps(const Dn2CppRelationRows* sets, int32_t count);
 // Returns the effective own dispatch rows, preferring an installed overlay.
 const Dn2CppInterfaceEntry* dn2cpp_type_interfaces(const Dn2CppTypeInfo* type, int32_t* count);
@@ -5212,6 +5214,33 @@ Dn2CppObject* dn2cpp_isinst(Dn2CppObject* obj, const Dn2CppTypeInfo* ti);
 // only the Nullable rule (dn2cpp_is_nullable_of).
 int32_t dn2cpp_typeinfo_assignable(const Dn2CppTypeInfo* st, const Dn2CppTypeInfo* ti);
 Dn2CppObject* dn2cpp_castclass(Dn2CppObject* obj, const Dn2CppTypeInfo* ti);
+[[noreturn]] void dn2cpp_throw_invalid_cast(const Dn2CppTypeInfo* from, const Dn2CppTypeInfo* to);
+// The same tests for a target only its own type-info can match, and for a class that only
+// the base chain can match. Compilation.TypeTestSuffix decides which targets qualify.
+inline Dn2CppObject* dn2cpp_isinst_sealed(Dn2CppObject* obj, const Dn2CppTypeInfo* ti)
+{
+    return obj != nullptr && obj->type == ti ? obj : nullptr;
+}
+inline Dn2CppObject* dn2cpp_castclass_sealed(Dn2CppObject* obj, const Dn2CppTypeInfo* ti)
+{
+    if (obj != nullptr && obj->type != ti)
+        dn2cpp_throw_invalid_cast(obj->type, ti);
+    return obj;
+}
+inline Dn2CppObject* dn2cpp_isinst_class(Dn2CppObject* obj, const Dn2CppTypeInfo* ti)
+{
+    if (obj != nullptr)
+        for (const Dn2CppTypeInfo* t = obj->type; t != nullptr; t = t->base)
+            if (t == ti)
+                return obj;
+    return nullptr;
+}
+inline Dn2CppObject* dn2cpp_castclass_class(Dn2CppObject* obj, const Dn2CppTypeInfo* ti)
+{
+    if (obj != nullptr && dn2cpp_isinst_class(obj, ti) == nullptr)
+        dn2cpp_throw_invalid_cast(obj->type, ti);
+    return obj;
+}
 Dn2CppObject* dn2cpp_box(const Dn2CppTypeInfo* ti, const void* value, size_t size);
 // The same box where the caller cannot know the size — the type is a RuntimeTypeHandle,
 // i.e. a run-time value (RuntimeHelpers.Box). Takes the payload width off the handle.
@@ -5704,7 +5733,16 @@ int32_t dn2cpp_chars_indexof_ignorecase_ordinal(const char16_t* source, int32_t 
                                               const char16_t* value, int32_t valueLength);
 int32_t dn2cpp_chars_hashcode_oic(const char16_t* p, int32_t length);
 int32_t dn2cpp_string_hashcode_oic(Dn2CppString* s);
-int32_t dn2cpp_string_get_char(Dn2CppString* s, int32_t index);
+// String.get_Chars(index). Unlike most BCL indexers it reports a bad index, negative or
+// past the end, as IndexOutOfRangeException.
+inline int32_t dn2cpp_string_get_char(Dn2CppString* s, int32_t index)
+{
+    if (s == nullptr)
+        dn2cpp_throw_null_reference();
+    if (static_cast<uint32_t>(index) >= static_cast<uint32_t>(s->length))
+        dn2cpp_throw_index_out_of_range();
+    return static_cast<uint16_t>(s->chars[index]);
+}
 // System.Char's (string, int) statics reject null and a bad index as argument errors,
 // unlike String.get_Chars, whose corresponding failures are null-reference/index errors.
 int32_t dn2cpp_char_get_string_char(Dn2CppString* s, int32_t index, const char* indexKey);
@@ -7644,11 +7682,17 @@ inline void dn2cpp_sz_require_address_element(Dn2CppArrayRef* arr,
         dn2cpp_throw_of(&dn2cpp_array_type_mismatch_exception_type);
 }
 
+// Throws ArrayTypeMismatchException unless an element of type `element` can hold `value`.
+void dn2cpp_array_check_element_type(const Dn2CppTypeInfo* value, const Dn2CppTypeInfo* element);
+
 // Reference stores use the actual element identity on both SZ and MD layouts.
 inline void dn2cpp_array_check_store_ref(Dn2CppObject* arr, Dn2CppObject* value)
 {
-    if (value != nullptr && dn2cpp_typeinfo_assignable(value->type, arr->type->elementType) == 0)
-        dn2cpp_throw_of(&dn2cpp_array_type_mismatch_exception_type);
+    if (value == nullptr)
+        return;
+    const Dn2CppTypeInfo* element = arr->type->elementType;
+    if (value->type != element && element != &dn2cpp_object_type)
+        dn2cpp_array_check_element_type(value->type, element);
 }
 
 // Bounds-check opt-outs still enforce the array's actual reference element type.

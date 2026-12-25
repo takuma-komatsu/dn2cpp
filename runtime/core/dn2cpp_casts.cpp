@@ -843,16 +843,43 @@ static const void** dn2cpp_resolve_interface_walk(const Dn2CppTypeInfo* t, const
     return nullptr;
 }
 
-// The cache probe + walk behind dn2cpp_try_resolve_interface's fast path.
-// Kept out of line so the fast path stays small enough to inline into the
-// per-call-site dn2cpp_resolve_interface entry. The nullptr answer is cached
-// like any other (presence lives in the key words, so a cached "does not
-// implement" is distinguishable from an empty entry).
-static const void** dn2cpp_resolve_interface_cached(const Dn2CppTypeInfo* t, const Dn2CppTypeInfo* itf)
+// Which row of the receiver's own table served a (type, interface) pair last. Only a
+// hint: the row is compared before its slots are used, and a table has at most one row
+// with slots per interface, so a colliding entry costs a scan, never another answer.
+// Being overwritten, it keeps working however many pairs a program dispatches, which
+// the write-once cache above cannot promise.
+static std::atomic<uint8_t> g_itf_row_hints[4096];
+
+static inline std::atomic<uint8_t>& dn2cpp_itf_row_hint(const Dn2CppTypeInfo* t, const Dn2CppTypeInfo* itf)
+{
+    const uintptr_t mixed = reinterpret_cast<uintptr_t>(t) ^ (reinterpret_cast<uintptr_t>(itf) >> 3);
+    return g_itf_row_hints[(mixed >> 4) % std::size(g_itf_row_hints)];
+}
+
+// nullptr when the hinted row does not serve the pair; a relation-only row answers
+// that by itself.
+static inline const void** dn2cpp_hinted_interface_slots(const Dn2CppTypeInfo* t, const Dn2CppTypeInfo* itf)
+{
+    const int32_t i = dn2cpp_itf_row_hint(t, itf).load(std::memory_order_relaxed);
+    return i < t->interfaceCount && t->interfaces[i].itf == itf ? t->interfaces[i].slots : nullptr;
+}
+
+// Everything behind the hint. A row of the receiver's own table only sets the hint; the
+// cache keeps what takes the walk: overlay and base-chain rows, variant fallbacks and
+// negative answers (presence lives in the key words, so a cached "does not implement"
+// is distinguishable from an empty entry).
+static const void** dn2cpp_unhinted_interface_slots(const Dn2CppTypeInfo* t, const Dn2CppTypeInfo* itf)
 {
     const void** slots;
     if (g_itf_slots_cache.Lookup(t, itf, &slots))
         return slots;
+    for (int32_t i = 0; i < t->interfaceCount; i++)
+        if (t->interfaces[i].itf == itf && t->interfaces[i].slots != nullptr)
+        {
+            // Truncating a row past 255 leaves a hint that misses.
+            dn2cpp_itf_row_hint(t, itf).store(static_cast<uint8_t>(i), std::memory_order_relaxed);
+            return t->interfaces[i].slots;
+        }
     slots = dn2cpp_resolve_interface_walk(t, itf);
     g_itf_slots_cache.Insert(t, itf, slots);
     return slots;
@@ -865,22 +892,9 @@ static const void** dn2cpp_resolve_interface_cached(const Dn2CppTypeInfo* t, con
 // a non-null _comparer that must still fall back to the default op.
 const void** dn2cpp_try_resolve_interface(const Dn2CppTypeInfo* t, const Dn2CppTypeInfo* itf)
 {
-    // Fast path ahead of the cache: an exact row in the receiver type's OWN
-    // table. That is the dominant dispatch shape, it is exactly what the
-    // pre-cache code did first, and for a short table it is cheaper than a
-    // cache probe — measured on a 1-row table, probing first costs ~25% on a
-    // tight dispatch loop. The cache earns its keep on everything past this:
-    // base-chain rows, variant fallbacks, and negative answers.
-    // A relation-only row (nullptr slots — an interface/abstract type's table)
-    // falls through to the cached walk, which skips such rows.
-    int32_t count;
-    const auto* entries = dn2cpp_type_interfaces(t, &count);
-    for (int32_t i = 0; i < count; i++)
-    {
-        if (entries[i].itf == itf && entries[i].slots != nullptr)
-            return entries[i].slots;
-    }
-    return dn2cpp_resolve_interface_cached(t, itf);
+    if (const void** slots = dn2cpp_hinted_interface_slots(t, itf))
+        return slots;
+    return dn2cpp_unhinted_interface_slots(t, itf);
 }
 
 // A dispatched slot whose implementing body the transpiler never reached. The emitter
@@ -990,23 +1004,8 @@ const void** dn2cpp_try_resolve_interface(const Dn2CppTypeInfo* t, const Dn2CppT
     dn2cpp_slot_missing_report_named("virtual", slotDesc, nullptr, nullptr);
 }
 
-const void** dn2cpp_resolve_interface(const Dn2CppTypeInfo* t, const Dn2CppTypeInfo* itf)
+[[noreturn]] DN2CPP_NOINLINE static void dn2cpp_interface_dispatch_failed(const Dn2CppTypeInfo* t, const Dn2CppTypeInfo* itf)
 {
-    // The fast path is spelled out here rather than reached through
-    // dn2cpp_try_resolve_interface: this is the per-call-site dispatch entry
-    // generated code jumps into, and keeping the own-table scan in the entry's
-    // body (call on miss only) measurably matters on a tight dispatch loop —
-    // routing the hit path through one more call/ret costs ~5% there.
-    // A relation-only row (nullptr slots) falls through to the cached walk.
-    int32_t count;
-    const auto* entries = dn2cpp_type_interfaces(t, &count);
-    for (int32_t i = 0; i < count; i++)
-    {
-        if (entries[i].itf == itf && entries[i].slots != nullptr)
-            return entries[i].slots;
-    }
-    if (const void** slots = dn2cpp_resolve_interface_cached(t, itf))
-        return slots;
     // A relation row states a true CLR relation of a type-info whose own table cannot
     // carry slots for it, and no map serves them: unsupported input, so catchable.
     // Every other miss is a reachability hole.
@@ -1025,6 +1024,22 @@ const void** dn2cpp_resolve_interface(const Dn2CppTypeInfo* t, const Dn2CppTypeI
     std::fprintf(stderr, "dn2cpp fatal: interface dispatch: %s has no map for %s\n",
         dn2cpp_diagnostic_type_name(t, "(null)").c_str(), dn2cpp_diagnostic_type_name(itf, "(null)").c_str());
     dn2cpp_fail("EntryPointNotFoundException (interface dispatch)");
+}
+
+// Out of line, so that the entry below needs no stack frame.
+DN2CPP_NOINLINE static const void** dn2cpp_resolve_interface_slow(const Dn2CppTypeInfo* t, const Dn2CppTypeInfo* itf)
+{
+    if (const void** slots = dn2cpp_unhinted_interface_slots(t, itf))
+        return slots;
+    dn2cpp_interface_dispatch_failed(t, itf);
+}
+
+// The entry generated code calls for every interface call.
+const void** dn2cpp_resolve_interface(const Dn2CppTypeInfo* t, const Dn2CppTypeInfo* itf)
+{
+    if (const void** slots = dn2cpp_hinted_interface_slots(t, itf))
+        return slots;
+    return dn2cpp_resolve_interface_slow(t, itf);
 }
 
 // Array covariance: is an array whose element type-info is `se` assignable to
@@ -1435,7 +1450,7 @@ static Dn2CppString* dn2cpp_cast_type_name(const Dn2CppTypeInfo* ti)
         dn2cpp_string_concat_n(parts, 5), nullptr));
 }
 
-[[noreturn]] static void dn2cpp_throw_invalid_cast(const Dn2CppTypeInfo* from, const Dn2CppTypeInfo* to)
+[[noreturn]] void dn2cpp_throw_invalid_cast(const Dn2CppTypeInfo* from, const Dn2CppTypeInfo* to)
 {
     dn2cpp_throw_invalid_cast_to(from, dn2cpp_cast_type_name(to));
 }
@@ -1447,6 +1462,12 @@ Dn2CppObject* dn2cpp_castclass(Dn2CppObject* obj, const Dn2CppTypeInfo* ti)
     if (dn2cpp_isinst(obj, ti) == nullptr)
         dn2cpp_throw_invalid_cast(obj->type, ti);
     return obj;
+}
+
+void dn2cpp_array_check_element_type(const Dn2CppTypeInfo* value, const Dn2CppTypeInfo* element)
+{
+    if (dn2cpp_typeinfo_assignable(value, element) == 0)
+        dn2cpp_throw_of(&dn2cpp_array_type_mismatch_exception_type);
 }
 
 // ---- castclass/isinst with an NFI-mapped target ----------------------------

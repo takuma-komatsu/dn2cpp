@@ -3115,20 +3115,6 @@ int32_t dn2cpp_string_hashcode_oic(Dn2CppString* s)
     return s == nullptr ? 0 : dn2cpp_chars_hashcode_oic(s->chars, s->length);
 }
 
-// String.get_Chars(index): the UTF-16 code unit at `index`. Out of range is
-// IndexOutOfRangeException — for `s[-1]` as much as `s[s.Length]`; the string
-// indexer is one of the few BCL indexers that does NOT report
-// ArgumentOutOfRangeException — and catchable, so a scanner that walks off the
-// end recovers instead of ending the process.
-int32_t dn2cpp_string_get_char(Dn2CppString* s, int32_t index)
-{
-    if (s == nullptr)
-        dn2cpp_throw_null_reference();
-    if (index < 0 || index >= s->length)
-        dn2cpp_throw_index_out_of_range();
-    return static_cast<int32_t>(static_cast<uint16_t>(s->chars[index]));
-}
-
 int32_t dn2cpp_char_get_string_char(Dn2CppString* s, int32_t index, const char* indexKey)
 {
     if (s == nullptr)
