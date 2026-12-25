@@ -1489,7 +1489,7 @@ internal sealed partial class MethodCompiler
             {
                 // A Comparison<T> has no default order to fall back on.
                 Emit($"if ({sCmpT} == nullptr) dn2cpp_throw_argument_null_param(\"comparison\");");
-                EmitSortCall($"{rep.Fn}({cmpArgs}, (void*){sCmpT}, {ComparerThunk(t, sCls)});", (sCmpT, "nullptr"));
+                EmitSortCall($"{rep.Fn}({cmpArgs}, {ComparisonArgs(t, sCls, sCmpT)});", (sCmpT, "nullptr"));
                 return;
             }
             Emit($"if ({sCmpT} != nullptr) {{");

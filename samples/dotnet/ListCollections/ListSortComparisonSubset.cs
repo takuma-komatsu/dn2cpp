@@ -36,5 +36,16 @@ namespace ListSortComparisonSubset
             Array.Sort(arr, (a, b) => a - b);
             Console.WriteLine(string.Join(",", arr));  // 1,3,5,7,9
         }
+
+        // Every entry of a combined comparison is called; the last one's result orders.
+        internal static void CombinedEntry()
+        {
+            int calls = 0;
+            Comparison<int> order = (a, b) => { calls++; return b - a; };
+            order += (a, b) => a - b;
+            int[] arr = { 9, 3, 7, 1, 5 };
+            Array.Sort(arr, order);
+            Console.WriteLine($"combined comparison: {string.Join(",", arr)} first entry called={calls > 0}");
+        }
     }
 }
