@@ -227,6 +227,14 @@ gate_extra_asserts() {
         --compare-exact "$out/powers-of-two-before.stdout"
     gate_output byte-witness "$native" 'Powers of two: 5.960464477539063E-08 1.5474251E+26' --count 1 --policy crlf
 
+    # Parsing plain digits still depends on the culture: a neutral one gets its number format
+    # created, and a sign is matched before digits even when it is one.
+    gate_capture_ok "$out/digit-cultures-oracle" run_bounded dotnet "$_CG_APP" digit-cultures-only
+    gate_capture_ok "$out/digit-cultures-native" run_bounded "./$out/ConvertParse" digit-cultures-only
+    gate_output compare "$out/digit-cultures-native.stdout" "$out/digit-cultures-oracle.stdout"
+    gate_output byte-witness "$out/digit-cultures-native.stdout" 'Neutral culture: ~1' --count 1 --policy crlf
+    gate_output byte-witness "$out/digit-cultures-native.stdout" 'Digit sign: -12 -12' --count 1 --policy crlf
+
     numeric_signature_regressions checked
 }
 

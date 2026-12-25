@@ -293,6 +293,22 @@ namespace NumberStylesSubset
             Show("currency disallowed", () => int.TryParse("$1,234", NumberStyles.Number, us, out var value) + ":" + value);
         }
 
+        // Runs in its own process: a sign that starts with a digit takes integer parsing off its
+        // fast path for good, so it comes last.
+        internal static void RunDigitCultures()
+        {
+            // Parsing creates the number format, which ReadOnly of a neutral culture then shares.
+            var neutral = new CultureInfo("en");
+            int.Parse("42", neutral);
+            var view = CultureInfo.ReadOnly(neutral);
+            neutral.NumberFormat.NegativeSign = "~";
+            Console.WriteLine("Neutral culture: " + (-1).ToString(view));
+
+            var nfi = new NumberFormatInfo { NegativeSign = "1" };
+            int.TryParse("112"u8, nfi, out int utf8);
+            Console.WriteLine("Digit sign: " + int.Parse("112", nfi) + " " + utf8);
+        }
+
         internal static void RunHexFloat()
         {
             var inv = CultureInfo.InvariantCulture;

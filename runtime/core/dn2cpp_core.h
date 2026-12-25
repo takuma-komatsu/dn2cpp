@@ -9037,6 +9037,8 @@ void dn2cpp_nfi_set_group_sizes(const Dn2CppNumberFormatInfo* n, Dn2CppArrayI4* 
 // (multi-char) decimal/sign/exponent symbols. Exposed so per-namespace intrinsic
 // units (e.g. Decimal) localize identically to the core formatters.
 const Dn2CppNumberFormatInfo* dn2cpp_nfi_or_current(const Dn2CppNumberFormatInfo* n);
+// Set for good once any culture or NumberFormatInfo has a symbol that starts with a digit.
+extern std::atomic<bool> dn2cpp_nfi_digit_symbol;
 Dn2CppString* dn2cpp_localize_ascii(const char* buf, int len, const Dn2CppNumberFormatInfo* n);
 // Culture-bearing formatter variants. The no-suffix forms above pass a null NFI,
 // i.e. they format in the CURRENT culture — which is what the provider-less .NET
