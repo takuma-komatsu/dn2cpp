@@ -80,12 +80,13 @@ enum Subject
     PlainMemmove,
     BarrieredMemmove,
     Unpublished,
+    ByrefStore,
     SubjectCount
 };
 
 const char* const kSubjectNames[SubjectCount] = {
     "plain store", "barriered store", "plain memmove", "dn2cpp_gc_memmove_refs",
-    "unpublished control"
+    "unpublished control", "byref store"
 };
 
 // Every increment count from 0 up, rather than one chosen count: which counts
@@ -199,7 +200,9 @@ void CreateHolder(void*)
 
 void ClearHolder(void*)
 {
-    static_cast<void**>(*g_anchor)[0] = nullptr;
+    void** holder = static_cast<void**>(*g_anchor);
+    holder[0] = nullptr;
+    holder[1] = nullptr;
 }
 
 // Allocated after the trial has settled and before its cycle opens, so the
@@ -243,6 +246,10 @@ void StorePayload(void* arg)
             break;
         case BarrieredMemmove:
             dn2cpp_gc_memmove_refs(holder, &payload, sizeof(void*));
+            break;
+        case ByrefStore:
+            holder[1] = payload;
+            dn2cpp_gc_write_barrier_if_heap(&holder[1]);
             break;
         default:
             break; // the unpublished control stores nowhere

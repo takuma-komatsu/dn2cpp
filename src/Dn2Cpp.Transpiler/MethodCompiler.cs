@@ -19,7 +19,7 @@ namespace Dn2Cpp;
 // <c>KnownNull</c> records that the operand is the null constant. Mirror of
 // <c>NonNull</c>, and like it a pure optimization: losing it
 // (Push spills, and a block boundary re-spills) can only cost back a run-time null
-// test, never an answer.
+// test or a write barrier, never an answer.
 // <c>DelegateTag</c> names the ldftn/ldvirtftn a method address came from, for a
 // delegate constructor that does not directly follow the load: a decimal literal
 // (the load's IL offset + 1), the C++ variable holding that number at run time (0
@@ -3301,7 +3301,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 }
                 else
                     Emit($"{FieldAccess(cls, fld, obj)} = {Cast(val, storeType)};");
-                if (fld.Type.ContainsGcReferences())
+                if (fld.Type.ContainsGcReferences() && StoresReference(val))
                 {
                     string barrier = obj.Kind == StackKind.Ref
                         ? "dn2cpp_gc_write_barrier"
@@ -3471,7 +3471,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 _c.NoteForceEmit(fld.DeclaringClass);
                 var staticValue = Pop();
                 Emit($"{fld.CppStaticAccess} = {Cast(staticValue, CppTypes.FieldOf(fld))};");
-                if (fld.IsGcRootedThreadStatic)
+                if (fld.IsGcRootedThreadStatic && StoresReference(staticValue))
                     Emit($"dn2cpp_gc_write_barrier((void*)&({fld.CppStaticAccess}));");
                 break;
             }
@@ -3539,7 +3539,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 else Emit(mt == ct
                     ? $"*(({ct}*)({p.Expr})) = {Cast(val, ct)};"
                     : $"*(({mt}*)({p.Expr})) = ({mt})({Cast(val, ct)});");
-                if (t.ContainsGcReferences())
+                if (t.ContainsGcReferences() && StoresReference(val))
                     Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({p.Expr}));");
                 break;
             }

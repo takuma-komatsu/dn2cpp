@@ -16,6 +16,8 @@
 // dn2cpp_runtime), not something gc.h provides — dropping this include fails
 // loudly at compile time on the undeclared GC_* names.
 #ifdef DN2CPP_USE_BOEHM_GC
+// dn2cpp_gc_write_barrier_if_heap relies on heap objects having no known size.
+#define GC_ATTR_ALLOC_SIZE(argnum)
 #include <gc.h>
 #endif
 
