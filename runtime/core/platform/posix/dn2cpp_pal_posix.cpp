@@ -35,6 +35,7 @@
 
 // macOS exposes malloc_size; glibc/musl/BSD expose malloc_usable_size.
 #if defined(__APPLE__)
+#include <execinfo.h> // backtrace
 #include <malloc/malloc.h>
 #include <TargetConditionals.h>
 #if !TARGET_OS_IPHONE
@@ -630,8 +631,7 @@ namespace
         }
         return lo > 0 ? t.starts[lo - 1] : 0;
     }
-#endif // __APPLE__
-
+#else
     struct Dn2CppBacktraceState
     {
         void** buf;
@@ -647,34 +647,40 @@ namespace
         uintptr_t ip = _Unwind_GetIP(ctx);
         if (ip == 0)
             return _URC_NO_REASON;
-#if defined(__APPLE__)
-        // ip is a RETURN address for every frame but the innermost; -1 lands
-        // it back inside the caller even when the call is the function's final
-        // instruction (dn2cpp_throw is [[noreturn]], so a trailing call is the
-        // COMMON case on the frame just above it). The innermost frame is the
-        // capture's own and drops regardless.
-        uintptr_t entry = dn2cpp_macho_fn_entry(ip - 1);
-#else
         // Exact on ELF: per-function FDEs, and the unwinder already did the
         // return-address correction when it located this frame's FDE.
         uintptr_t entry = _Unwind_GetRegionStart(ctx);
-#endif
         st->buf[st->count++] = reinterpret_cast<void*>(entry);
         return _URC_NO_REASON;
     }
+#endif // __APPLE__
 } // namespace
 
 int32_t dn2cpp_pal_backtrace(void** buf, int32_t max)
 {
-    // The unwind tables this walks always exist here: the runtime compiles
-    // with C++ exceptions on, and _Unwind_Backtrace is the same libunwind /
-    // libgcc machinery a throw itself rides. Each stored entry is the frame's
-    // function ENTRY address per the PAL contract (dn2cpp_pal.h), not its PC.
+    // Each stored entry is the frame's function ENTRY address per the PAL
+    // contract (dn2cpp_pal.h), not its PC.
     if (buf == nullptr || max <= 0)
         return 0;
+#if defined(__APPLE__)
+    // Functions that call others keep a frame record on Apple platforms, so
+    // following those finds the frames the unwinder does, without its lookups
+    // in dyld.
+    int32_t count = backtrace(buf, max);
+    // Return addresses: -1 lands each back inside the caller even when the call
+    // is the function's final instruction (dn2cpp_throw is [[noreturn]], so a
+    // trailing call is the COMMON case).
+    for (int32_t i = 0; i < count; i++)
+        buf[i] = reinterpret_cast<void*>(dn2cpp_macho_fn_entry(reinterpret_cast<uintptr_t>(buf[i]) - 1));
+    return count;
+#else
+    // The unwind tables this walks always exist here: the runtime compiles
+    // with C++ exceptions on, and _Unwind_Backtrace is the same libunwind /
+    // libgcc machinery a throw itself rides.
     Dn2CppBacktraceState st{ buf, max, 0 };
     _Unwind_Backtrace(dn2cpp_backtrace_frame, &st);
     return st.count;
+#endif
 }
 
 // ── Console ──────────────────────────────────────────────────────────────────
