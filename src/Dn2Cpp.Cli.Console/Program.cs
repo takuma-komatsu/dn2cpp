@@ -13,6 +13,10 @@ using Dn2Cpp;
 // itself is the shared backend-agnostic Dn2Cpp.TranspileDriver, so this CLI's
 // console output is byte-identical to the full CLI's ConsoleBackend path.
 
+// A native build of this CLI starts with the host's culture, which must not reach the
+// emitted text: U+2212 before a negative number, for one, is not C++.
+System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+
 string input = "";
 string outDir = ".";
 bool measure = false;
