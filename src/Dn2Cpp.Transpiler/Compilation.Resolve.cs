@@ -2989,7 +2989,8 @@ internal sealed partial class Compilation
 
     /// <summary>Classifies a call token for the typeof-equality fold's identity window
     /// (<c>typeof(A) ==/!= typeof(B)</c> feeding a branch — see
-    /// <see cref="BranchLiveness"/>). Raw metadata-name reads only, name gate
+    /// <see cref="BranchLiveness"/>) and for <c>typeof(T).IsValueType</c>
+    /// (MethodCompiler.TryFoldValueTypeTest). Raw metadata-name reads only, name gate
     /// first, so probing a call site costs one string read; both the MemberRef
     /// arm (the common cross-assembly case) and the MethodDef arm (the loaded
     /// CoreLib's own bodies name Type's operators with MethodDef tokens) are
@@ -3007,7 +3008,7 @@ internal sealed partial class Compilation
             {
                 var h = (MethodDefinitionHandle)handle;
                 name = module.Reader.GetString(module.Reader.GetMethodDefinition(h).Name);
-                if (name is not ("GetTypeFromHandle" or "op_Equality" or "op_Inequality"))
+                if (name is not ("GetTypeFromHandle" or "op_Equality" or "op_Inequality" or "get_IsValueType"))
                     return TypeIdentityCall.None;
                 declType = MethodDefParentTypeName(module, h);
                 break;
@@ -3016,7 +3017,7 @@ internal sealed partial class Compilation
             {
                 var h = (MemberReferenceHandle)handle;
                 name = module.Reader.GetString(module.Reader.GetMemberReference(h).Name);
-                if (name is not ("GetTypeFromHandle" or "op_Equality" or "op_Inequality"))
+                if (name is not ("GetTypeFromHandle" or "op_Equality" or "op_Inequality" or "get_IsValueType"))
                     return TypeIdentityCall.None;
                 declType = MemberRefParentTypeName(module, h);
                 break;
@@ -3030,7 +3031,8 @@ internal sealed partial class Compilation
         {
             "GetTypeFromHandle" => TypeIdentityCall.GetTypeFromHandle,
             "op_Equality" => TypeIdentityCall.OpEquality,
-            _ => TypeIdentityCall.OpInequality,
+            "op_Inequality" => TypeIdentityCall.OpInequality,
+            _ => TypeIdentityCall.IsValueType,
         };
     }
 

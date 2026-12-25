@@ -49,9 +49,8 @@ internal enum RgctxSlotKind
     /// <summary>The resolved static field's declaring class's idempotent
     /// <c>__ensure</c> cctor wrapper, as a <c>void(*)()</c>.</summary>
     CctorEnsureFn,
-    /// <summary>The type-info of the comparer the intercepted Comparer&lt;T&gt;.Default
-    /// allocates (Compilation.DefaultComparerClassFor; the token is the get_Default
-    /// call).</summary>
+    /// <summary>The object the intercepted Comparer&lt;T&gt;.Default returns
+    /// (Compilation.DefaultComparerObject; the token is the get_Default call).</summary>
     ComparerDefault,
     /// <summary>The <c>EqualityComparer&lt;T&gt;</c> type-info the intercepted
     /// <c>EqualityComparer&lt;T&gt;.Default</c> stamps as its singleton's base, and
@@ -60,9 +59,11 @@ internal enum RgctxSlotKind
     /// kinds because one slot carries one identity and the site needs both.</summary>
     EqualityComparerDefault,
     EqualityComparerInterface,
-    /// <summary>The element type used by a default equality call or generic scan.
-    /// The call token resolves a comparer parent or a scan MethodSpec.</summary>
-    EqualityElementType,
+    /// <summary>What <c>dn2cpp_object_equals_default_t</c> takes for the element type of
+    /// a default equality call or generic scan: its closed <c>IEquatable&lt;T&gt;</c>,
+    /// String, or null. The call token resolves a comparer parent or a scan
+    /// MethodSpec.</summary>
+    EquatableInterface,
     /// <summary>Another grouped class's rgctx table — passed as the hidden
     /// parameter when a shared body direct-calls a context-needing shared body
     /// of a different canonical class (the token is the call/newobj method

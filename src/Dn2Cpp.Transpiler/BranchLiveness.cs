@@ -2,7 +2,7 @@ using System.Reflection.Metadata;
 
 namespace Dn2Cpp;
 
-/// <summary>Classification of a call token for the type-identity window — raw metadata-name
+/// <summary>Classification of a call token for the typeof windows — raw metadata-name
 /// reads only (see <c>Compilation.ClassifyTypeIdentityCall</c>), so probing every
 /// call-before-branch site stays cheap.</summary>
 internal enum TypeIdentityCall
@@ -11,6 +11,7 @@ internal enum TypeIdentityCall
     GetTypeFromHandle,
     OpEquality,
     OpInequality,
+    IsValueType,
 }
 
 /// <summary>A folded getter still pushes its condition. An elided window pushes nothing.</summary>

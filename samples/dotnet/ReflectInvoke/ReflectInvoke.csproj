@@ -82,5 +82,7 @@
     <Compile Include="RuntimeOwnedPrimitiveMethodsSubset.cs" />
     <Compile Remove="RuntimeOwnedTaskFromResultSubset.cs" />
     <Compile Include="RuntimeOwnedTaskFromResultSubset.cs" />
+    <Compile Remove="RuntimeArgumentPredicateSubset.cs" />
+    <Compile Include="RuntimeArgumentPredicateSubset.cs" />
   </ItemGroup>
 </Project>

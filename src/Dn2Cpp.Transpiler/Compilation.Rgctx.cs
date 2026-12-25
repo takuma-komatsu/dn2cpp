@@ -2312,9 +2312,8 @@ internal sealed partial class Compilation
                     ?? throw new NotSupportedException("rgctx: unresolved Comparer.Default token");
                 var gc = DefaultComparerClassFor(getter.DeclaringClass.Context.TypeArgs[0])
                     ?? throw new NotSupportedException("rgctx: no default comparer for element");
-                NoteForceEmit(gc);
-                ReachAllocatedType(gc);
-                return "&" + gc.CppTypeInfoName;
+                ReachDefaultComparerClass(gc);
+                return DefaultComparerObject(gc);
             }
             // EqualityComparer<T> is intrinsic-OPAQUE: its members are never decoded,
             // so the entry re-resolves the get_Default member reference's PARENT TYPE
@@ -2330,7 +2329,7 @@ internal sealed partial class Compilation
                     ?? throw new NotSupportedException("rgctx: no IEqualityComparer<T> for element");
                 return RgctxTypeInfoEntry(TypeDesc.MakeClass(itf));
             }
-            case RgctxSlotKind.EqualityElementType:
+            case RgctxSlotKind.EquatableInterface:
             {
                 TypeDesc element;
                 if (handle.Kind == HandleKind.MethodSpecification)
@@ -2349,10 +2348,13 @@ internal sealed partial class Compilation
                         throw new NotSupportedException("rgctx: equality comparer has no element type");
                     element = pc.Context.TypeArgs[0];
                 }
+                if (element.IsString)
+                    return RgctxTypeInfoEntry(element);
                 if (element.Kind is TypeKind.SZArray or TypeKind.MDArray or TypeKind.External)
-                    return "&dn2cpp_object_type";
+                    return "nullptr";
                 ReachValueKeyEquality(element, includeHash: false);
-                return RgctxTypeInfoEntry(element);
+                return EquatableInterfaceOf(element) is { } equatable
+                    ? RgctxTypeInfoEntry(TypeDesc.MakeClass(equatable)) : "nullptr";
             }
             case RgctxSlotKind.RgctxTable:
             {

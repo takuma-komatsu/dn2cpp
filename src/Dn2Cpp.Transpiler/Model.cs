@@ -1569,6 +1569,9 @@ internal sealed class ClassInfo
     public bool SharedLinkVerified;
     public string CppVtableName => "vt_" + CppName;
 
+    /// <summary>The object <see cref="Compilation.DefaultComparerObject"/> names.</summary>
+    public string CppDefaultComparerName => "comparer_" + CppName;
+
     /// <summary>The symbol every REFERENCE to this class's type-info names — a base
     /// pointer, a catch/isinst handle, a metadata row's declaring type, a reflected
     /// member's FieldType, the registry, <c>typeof</c>. **One managed type must have

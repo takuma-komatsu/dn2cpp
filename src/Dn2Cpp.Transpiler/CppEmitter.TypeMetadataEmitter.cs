@@ -2169,6 +2169,14 @@ internal sealed partial class CppEmitter
                 _c.RgctxSlotCount = _c.RgctxSlotTotal();
             }
 
+            // After the bodies and the tables above, which name them.
+            foreach (var comparer in _c.DefaultComparerObjects.OrderBy(c => c.CppName, System.StringComparer.Ordinal))
+            {
+                _o.Header.AppendLine($"extern const Dn2CppObject {comparer.CppDefaultComparerName};");
+                _o.BeginDataBlock().AppendLine($"const Dn2CppObject {comparer.CppDefaultComparerName} = {{ "
+                    + _e.TypeInfoRef(comparer, "Comparer<T>.Default object") + " };");
+            }
+
             // The enums whose ti_ is actually emitted (from ReferencedTypes) — a field of
             // any other (un-emitted, opaque) class/enum type must not name a dangling ti_.
             _emittedEnums = _c.ReferencedTypes.Where(c => c.IsEnum).ToHashSet();

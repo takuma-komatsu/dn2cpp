@@ -53,11 +53,10 @@ const Dn2CppTypeInfo dn2cpp_object_type =
     dn2cpp_ti_with_typeobject({ "System.Object", nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, dn2cpp_default_ctor_reflection }, &dn2cpp_object_type_obj);
 const Dn2CppType dn2cpp_object_type_obj = { { &dn2cpp_type_type }, &dn2cpp_object_type };
 
-// EqualityComparer<T>.Default is read once per element on the dictionary-probe and
-// span-scan paths, so the cache must be readable without a lock: an APPEND-ONLY list
-// published through an atomic head. A node is immutable once published and is never
-// freed — a concurrent reader may be walking it — and the list holds one node per
-// closed IEqualityComparer<T> the program reaches, so the walk is over a handful.
+// The EqualityComparer<T>.Default objects, hashed by their closed IEqualityComparer<T>.
+// A read takes no lock: each bucket is an APPEND-ONLY list published through an atomic
+// head. A node is immutable once published and is never freed — a concurrent reader may
+// be walking it.
 namespace {
 struct Dn2CppDefaultComparerNode
 {
@@ -66,7 +65,7 @@ struct Dn2CppDefaultComparerNode
     Dn2CppDefaultComparerNode* next;
 };
 }
-static std::atomic<Dn2CppDefaultComparerNode*> g_default_equality_comparers{ nullptr };
+static std::atomic<Dn2CppDefaultComparerNode*> g_default_equality_comparers[256];
 static std::mutex& g_default_equality_comparer_lock = dn2cpp_never_destroyed<std::mutex>();
 
 static Dn2CppObject* dn2cpp_find_default_equality_comparer(const Dn2CppDefaultComparerNode* head,
@@ -82,8 +81,10 @@ Dn2CppObject* dn2cpp_default_equality_comparer(const Dn2CppTypeInfo* comparerTyp
                                                const Dn2CppTypeInfo* genericInterface,
                                                const Dn2CppTypeInfo* nongenericInterface)
 {
+    auto& bucket = g_default_equality_comparers[
+        (reinterpret_cast<uintptr_t>(genericInterface) >> 4) % std::size(g_default_equality_comparers)];
     if (auto* hit = dn2cpp_find_default_equality_comparer(
-            g_default_equality_comparers.load(std::memory_order_acquire), genericInterface))
+            bucket.load(std::memory_order_acquire), genericInterface))
         return hit;
     if (comparerType == nullptr)
         comparerType = &dn2cpp_object_type;
@@ -91,7 +92,7 @@ Dn2CppObject* dn2cpp_default_equality_comparer(const Dn2CppTypeInfo* comparerTyp
     // Re-check under the lock: one comparer per closed interface, for the whole
     // process — callers compare the returned reference by identity.
     if (auto* hit = dn2cpp_find_default_equality_comparer(
-            g_default_equality_comparers.load(std::memory_order_relaxed), genericInterface))
+            bucket.load(std::memory_order_relaxed), genericInterface))
         return hit;
     auto* interfaceEntries = new Dn2CppInterfaceEntry[2]{
         { genericInterface, nullptr }, { nongenericInterface, nullptr }
@@ -113,11 +114,11 @@ Dn2CppObject* dn2cpp_default_equality_comparer(const Dn2CppTypeInfo* comparerTyp
     concreteType->flags = DN2CPP_TF_SEALED | DN2CPP_TF_DEFAULT_EQ_COMPARER;
     auto* comparer = new Dn2CppObject{ concreteType };
     auto* node = new Dn2CppDefaultComparerNode{
-        genericInterface, comparer, g_default_equality_comparers.load(std::memory_order_relaxed)
+        genericInterface, comparer, bucket.load(std::memory_order_relaxed)
     };
     // Release: the node's fields and the comparer's type-info must be visible to a
     // reader that acquires this head.
-    g_default_equality_comparers.store(node, std::memory_order_release);
+    bucket.store(node, std::memory_order_release);
     return comparer;
 }
 // String's one public field, real .NET's whole surface for it (the argument for
