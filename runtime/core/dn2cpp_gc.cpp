@@ -553,6 +553,9 @@ void dn2cpp_runtime_init(Dn2CppCpuFeaturesInit initCpuFeatures)
     GC_REGISTER_DISPLACEMENT(1);
     GC_REGISTER_DISPLACEMENT(2);
     GC_REGISTER_DISPLACEMENT(3);
+    // A pointer field in the heap may likewise hold a string only by the address of its
+    // code units, which dn2cpp_string_alloc puts right behind the header.
+    GC_REGISTER_DISPLACEMENT(sizeof(Dn2CppString));
 
     // GC collection mode. The default comes from g_gc_incremental_default (console
     // = stop-the-world, Godot = incremental); the environment overrides it, then

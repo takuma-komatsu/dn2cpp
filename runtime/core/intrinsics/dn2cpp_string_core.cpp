@@ -55,26 +55,27 @@ Dn2CppString* dn2cpp_string_literal(const char16_t* chars, int32_t length)
     return dn2cpp_string_intern(s);
 }
 
-// Allocates a UTF-16 string of `length` code units (NUL-terminated). The buffer
-// holds no managed pointers, so it is allocated atomically (unscanned) to keep
-// string data out of the GC mark phase. Atomic blocks are not zero-filled, so
-// every caller must fill [0, length) itself; the under-filling callers below
-// memset to match .NET's zeroed GC memory.
+// Allocates a UTF-16 string of `length` code units (NUL-terminated) as one block, the
+// code units right behind the header. `chars` addresses the block itself, so the block
+// is allocated atomically (unscanned); a `chars` repointed at other GC memory would not
+// keep that memory alive. Atomic blocks are not zero-filled, so every caller must fill
+// [0, length) itself; the under-filling callers below memset to match .NET's zeroed GC
+// memory.
 Dn2CppString* dn2cpp_string_alloc(char16_t** outBuf, int32_t length)
 {
     if (length < 0)
         dn2cpp_fail("managed string allocator received a negative length");
     constexpr size_t kTerminator = 1;
     if (static_cast<size_t>(length) >
-        std::numeric_limits<size_t>::max() / sizeof(char16_t) - kTerminator)
+        (std::numeric_limits<size_t>::max() - sizeof(Dn2CppString)) / sizeof(char16_t) - kTerminator)
         dn2cpp_throw_out_of_memory();
-    char16_t* buf = static_cast<char16_t*>(
-        dn2cpp_alloc_atomic((static_cast<size_t>(length) + 1) * sizeof(char16_t)));
+    auto* s = static_cast<Dn2CppString*>(dn2cpp_alloc_atomic(
+        sizeof(Dn2CppString) + (static_cast<size_t>(length) + kTerminator) * sizeof(char16_t)));
+    char16_t* buf = reinterpret_cast<char16_t*>(s + 1);
     buf[length] = u'\0';
-    auto* s = static_cast<Dn2CppString*>(dn2cpp_alloc(sizeof(Dn2CppString)));
     s->type = &dn2cpp_string_type;
     s->length = length;
-    dn2cpp_gc_store_ref(&s->chars, static_cast<const char16_t*>(buf));
+    s->chars = buf;
     *outBuf = buf;
     return s;
 }
@@ -341,14 +342,10 @@ int32_t dn2cpp_utf8_to_utf16(const char* utf8, int32_t byteLength, char16_t* out
 Dn2CppString* dn2cpp_string_from_utf8(const char* utf8, int32_t byteLength)
 {
     // A UTF-8 run of N bytes decodes to at most N UTF-16 code units.
-    char16_t* buf = static_cast<char16_t*>(
-        dn2cpp_alloc((static_cast<size_t>(byteLength) + 1) * sizeof(char16_t)));
-    int32_t out = dn2cpp_utf8_to_utf16(utf8, byteLength, buf);
-    buf[out] = u'\0';
-    auto* s = static_cast<Dn2CppString*>(dn2cpp_alloc(sizeof(Dn2CppString)));
-    s->type = &dn2cpp_string_type;
-    s->length = out;
-    dn2cpp_gc_store_ref(&s->chars, static_cast<const char16_t*>(buf));
+    char16_t* buf;
+    Dn2CppString* s = dn2cpp_string_alloc(&buf, byteLength);
+    s->length = dn2cpp_utf8_to_utf16(utf8, byteLength, buf);
+    buf[s->length] = u'\0';
     return s;
 }
 
@@ -442,14 +439,9 @@ Dn2CppString* dn2cpp_string_from_ansi(const char* bytes, int32_t byteLength)
 {
     // Query the exact decoded length, then allocate and decode once.
     int32_t n = dn2cpp_pal_ansi_decode(bytes, byteLength, nullptr, 0);
-    char16_t* buf = static_cast<char16_t*>(
-        dn2cpp_alloc((static_cast<size_t>(n) + 1) * sizeof(char16_t)));
+    char16_t* buf;
+    Dn2CppString* s = dn2cpp_string_alloc(&buf, n);
     dn2cpp_pal_ansi_decode(bytes, byteLength, buf, n);
-    buf[n] = u'\0';
-    auto* s = static_cast<Dn2CppString*>(dn2cpp_alloc(sizeof(Dn2CppString)));
-    s->type = &dn2cpp_string_type;
-    s->length = n;
-    dn2cpp_gc_store_ref(&s->chars, static_cast<const char16_t*>(buf));
     return s;
 }
 

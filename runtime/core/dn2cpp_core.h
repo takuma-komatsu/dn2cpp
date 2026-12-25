@@ -872,7 +872,8 @@ inline const T* dn2cpp_boxed(const Dn2CppObject* o)
 
 // .NET string: UTF-16 code units. `length` is the code-unit count (matching
 // `System.String.Length`). `chars` is NUL-terminated for convenience but the
-// terminator is not counted in `length`.
+// terminator is not counted in `length`. It addresses static data in a literal and
+// the string's own block, right behind this header, in a string built at run time.
 struct Dn2CppString : Dn2CppObject
 {
     int32_t length;
@@ -5050,9 +5051,9 @@ Dn2CppMDArray* dn2cpp_raw_md_owner(const void* slot);
 
 // Pointer-free ("atomic") GC allocation: the block is collectible and reachable
 // like dn2cpp_alloc's, but the collector never scans its contents for pointers.
-// Use it only for buffers that provably hold no managed references — string
-// char16_t buffers, StringBuilder/interpolation buffers, primitive (int) array
-// storage. Skipping the scan removes false-pointer retention and shortens the GC
+// Use it only for blocks that provably hold no reference to other managed memory —
+// strings, StringBuilder/interpolation buffers, primitive (int) array storage.
+// Skipping the scan removes false-pointer retention and shortens the GC
 // mark phase. Unlike dn2cpp_alloc, the storage is NOT zero-initialized; a caller
 // that needs zeroed memory (e.g. `new int[]`) must memset it.
 void* dn2cpp_alloc_atomic(size_t size);
