@@ -1042,17 +1042,16 @@ void* dn2cpp_alloc(size_t size)
     return p;
 }
 
+std::atomic<bool> dn2cpp_has_raw_md{false};
+
 namespace
 {
 #ifdef DN2CPP_USE_BOEHM_GC
-std::atomic<int> g_rawMdKind{-1};
-
 int raw_md_kind()
 {
     // Scan and clear like NORMAL, with a distinct kind so arbitrary GC buffers
     // can never be mistaken for an array header by an erased byref reader.
     static const int kind = static_cast<int>(GC_new_kind(GC_new_free_list(), GC_DS_LENGTH, 1, 1));
-    g_rawMdKind.store(kind, std::memory_order_release);
     return kind;
 }
 #else
@@ -1061,7 +1060,6 @@ struct RawMdRange
     uintptr_t start;
     size_t size;
 };
-std::atomic<bool> g_hasRawMdRanges{false};
 
 std::vector<RawMdRange>& raw_md_ranges()
 {
@@ -1098,29 +1096,26 @@ void* dn2cpp_alloc_raw_md(size_t size)
         auto it = std::lower_bound(ranges.begin(), ranges.end(), start,
             [](const RawMdRange& range, uintptr_t address) { return range.start < address; });
         ranges.insert(it, {start, size});
-        g_hasRawMdRanges.store(true, std::memory_order_release);
     }
     catch (const std::bad_alloc&)
     {
         dn2cpp_fail("OutOfMemoryException");
     }
 #endif
+    dn2cpp_has_raw_md.store(true, std::memory_order_release);
     return p;
 }
 
 Dn2CppMDArray* dn2cpp_raw_md_owner(const void* slot)
 {
-#ifdef DN2CPP_USE_BOEHM_GC
-    int kind = g_rawMdKind.load(std::memory_order_acquire);
-    if (kind < 0)
+    if (!dn2cpp_has_raw_md.load(std::memory_order_acquire))
         return nullptr;
+#ifdef DN2CPP_USE_BOEHM_GC
     void* owner = GC_base(const_cast<void*>(slot));
-    if (owner == nullptr || GC_get_kind_and_size(owner, nullptr) != kind)
+    if (owner == nullptr || GC_get_kind_and_size(owner, nullptr) != raw_md_kind())
         return nullptr;
     return static_cast<Dn2CppMDArray*>(owner);
 #else
-    if (!g_hasRawMdRanges.load(std::memory_order_acquire))
-        return nullptr;
     std::lock_guard<std::mutex> lock(raw_md_mutex());
     auto& ranges = raw_md_ranges();
     uintptr_t address = reinterpret_cast<uintptr_t>(slot);

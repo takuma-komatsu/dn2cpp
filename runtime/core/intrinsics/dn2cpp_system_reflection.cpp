@@ -13400,7 +13400,7 @@ bool dn2cpp_array_has_raw_ref_element(const Dn2CppTypeInfo* elem)
     return dn2cpp_array_headerless_kind(elem) != 0;
 }
 
-Dn2CppObject* dn2cpp_byref_load_ref(const void* slot)
+Dn2CppObject* dn2cpp_byref_load_ref_slow(const void* slot)
 {
     auto* owner = dn2cpp_raw_md_owner(slot);
     if (owner != nullptr)

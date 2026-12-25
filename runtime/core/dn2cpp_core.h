@@ -60,6 +60,13 @@
 #define DN2CPP_NOINLINE [[gnu::noinline]]
 #endif
 
+// Keeps a call to a rare slow path out of the hot code of its callers.
+#if defined(_MSC_VER) && !defined(__clang__)
+#define DN2CPP_COLD
+#else
+#define DN2CPP_COLD [[gnu::cold]]
+#endif
+
 // Statement-only: keep the shared body out of individual forwarders without
 // removing it from the inliner's consideration at ordinary call sites.
 #if defined(__has_cpp_attribute)
@@ -2955,7 +2962,18 @@ int32_t dn2cpp_prim_storage_width(int32_t code);
 // Headerless MD elements retain their typed/byref ABI; erased reads use wrappers.
 Dn2CppObject* dn2cpp_array_load_ref(const Dn2CppTypeInfo* elem, const void* slot, bool rawReference);
 bool dn2cpp_array_has_raw_ref_element(const Dn2CppTypeInfo* elem);
-Dn2CppObject* dn2cpp_byref_load_ref(const void* slot);
+// Set before the first multi-dimensional array of headerless elements is handed out.
+// While it is clear, every slot holds an ordinary reference.
+extern std::atomic<bool> dn2cpp_has_raw_md;
+DN2CPP_COLD Dn2CppObject* dn2cpp_byref_load_ref_slow(const void* slot);
+inline Dn2CppObject* dn2cpp_byref_load_ref(const void* slot)
+{
+    if (dn2cpp_has_raw_md.load(std::memory_order_acquire))
+        return dn2cpp_byref_load_ref_slow(slot);
+    Dn2CppObject* value;
+    std::memcpy(&value, slot, sizeof(value));
+    return value;
+}
 void dn2cpp_array_store_ref(const Dn2CppTypeInfo* elem, void* slot, Dn2CppObject* value, bool rawReference);
 Dn2CppObject* dn2cpp_array_box_element(const Dn2CppTypeInfo* elem, const void* src,
                                        int32_t elemSize, bool elemIsRef, bool rawReference = false);
