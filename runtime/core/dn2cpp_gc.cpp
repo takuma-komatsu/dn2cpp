@@ -503,6 +503,9 @@ void dn2cpp_runtime_init(Dn2CppCpuFeaturesInit initCpuFeatures)
     // by switching a live collector that may already be invoking callbacks.
     if (g_finalizer_manual_drain != 0)
         GC_set_finalize_on_demand(1);
+    // The collector allocates a fraction of the live data and roots before it runs again.
+    // Without a floor, a small heap would spend its time in the fixed cost of collections.
+    GC_set_min_bytes_allocd(4 * 1024 * 1024);
     GC_INIT();
     // Managed finalizers are unordered, but their object graphs must remain
     // readable until the body runs. Without this post-pass, no-order registration
