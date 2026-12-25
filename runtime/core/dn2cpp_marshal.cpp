@@ -333,7 +333,7 @@ void dn2cpp_marshal_zero_free_utf16(void* p)
 // it also carries are dead here — Vector128.IsHardwareAccelerated folds to false).
 size_t dn2cpp_ascii_widen_to_utf16(const uint8_t* src, char16_t* dst, size_t count)
 {
-    size_t i = 0;
+    size_t i = dn2cpp_ascii_copy_blocks(src, dst, count);
     for (; i < count; i++)
     {
         uint8_t b = src[i];
@@ -346,7 +346,7 @@ size_t dn2cpp_ascii_widen_to_utf16(const uint8_t* src, char16_t* dst, size_t cou
 
 size_t dn2cpp_ascii_narrow_to_ascii(const char16_t* src, uint8_t* dst, size_t count)
 {
-    size_t i = 0;
+    size_t i = dn2cpp_ascii_copy_blocks(src, dst, count);
     for (; i < count; i++)
     {
         char16_t c = src[i];
@@ -369,52 +369,57 @@ int32_t dn2cpp_utf8_transcode_to_utf8(const char16_t* pIn, int32_t inLen,
                                       const char16_t** pInRem, uint8_t** pOutRem)
 {
     int32_t si = 0, di = 0, status = 0; // 0 = Done
+    int32_t nextRun = 0; // mixed text looks for an ASCII run once per block, not per unit
     while (si < inLen)
     {
         char32_t cp = (char32_t)(uint16_t)pIn[si];
-        int32_t consume = 1;
-        if (cp >= 0xD800u && cp <= 0xDBFFu)
+        int32_t room = outLen - di;
+        if (cp < 0x80u)
         {
-            // High surrogate: needs a following low surrogate.
-            if (si + 1 >= inLen) { status = 2; break; }             // NeedMoreData
-            char32_t lo = (char32_t)(uint16_t)pIn[si + 1];
-            if (lo >= 0xDC00u && lo <= 0xDFFFu)
+            if (room < 1) { status = 1; break; }                    // DestinationTooSmall
+            if (si >= nextRun)
             {
-                cp = 0x10000u + ((cp - 0xD800u) << 10) + (lo - 0xDC00u);
-                consume = 2;
+                int32_t run = static_cast<int32_t>(dn2cpp_ascii_copy_blocks(pIn + si, pOut + di,
+                    static_cast<size_t>(inLen - si < room ? inLen - si : room)));
+                si += run;
+                di += run;
+                nextRun = si + 16;
+                if (run != 0)
+                    continue;
             }
-            else { status = 3; break; }                             // InvalidData
+            pOut[di++] = static_cast<uint8_t>(cp);
+            si++;
         }
-        else if (cp >= 0xDC00u && cp <= 0xDFFFu)
+        else if (cp < 0x800u)
         {
-            status = 3; break;                                      // InvalidData (lone low surrogate)
-        }
-
-        int32_t nbytes = cp < 0x80u ? 1 : (cp < 0x800u ? 2 : (cp < 0x10000u ? 3 : 4));
-        if (di + nbytes > outLen) { status = 1; break; }            // DestinationTooSmall
-        if (nbytes == 1)
-        {
-            pOut[di++] = (uint8_t)cp;
-        }
-        else if (nbytes == 2)
-        {
+            if (room < 2) { status = 1; break; }
             pOut[di++] = (uint8_t)(0xC0u | (cp >> 6));
             pOut[di++] = (uint8_t)(0x80u | (cp & 0x3Fu));
+            si++;
         }
-        else if (nbytes == 3)
+        else if (cp < 0xD800u || cp > 0xDFFFu)
         {
+            if (room < 3) { status = 1; break; }
             pOut[di++] = (uint8_t)(0xE0u | (cp >> 12));
             pOut[di++] = (uint8_t)(0x80u | ((cp >> 6) & 0x3Fu));
             pOut[di++] = (uint8_t)(0x80u | (cp & 0x3Fu));
+            si++;
         }
         else
         {
+            // A high surrogate needs a following low surrogate.
+            if (cp >= 0xDC00u) { status = 3; break; }               // InvalidData
+            if (si + 1 >= inLen) { status = 2; break; }             // NeedMoreData
+            char32_t lo = (char32_t)(uint16_t)pIn[si + 1];
+            if (lo < 0xDC00u || lo > 0xDFFFu) { status = 3; break; } // InvalidData
+            if (room < 4) { status = 1; break; }
+            cp = 0x10000u + ((cp - 0xD800u) << 10) + (lo - 0xDC00u);
             pOut[di++] = (uint8_t)(0xF0u | (cp >> 18));
             pOut[di++] = (uint8_t)(0x80u | ((cp >> 12) & 0x3Fu));
             pOut[di++] = (uint8_t)(0x80u | ((cp >> 6) & 0x3Fu));
             pOut[di++] = (uint8_t)(0x80u | (cp & 0x3Fu));
+            si += 2;
         }
-        si += consume;
     }
     if (pInRem != nullptr) *pInRem = pIn + si;
     if (pOutRem != nullptr) *pOutRem = pOut + di;
@@ -439,71 +444,10 @@ Dn2CppString* dn2cpp_string_decode_ascii(const char* bytes, int32_t count)
     return s;
 }
 
-// .NET-exact UTF-8 decode with the Unicode "maximal subpart" replacement.
-// Each maximal well-formed prefix of an ill-formed sequence yields ONE U+FFFD,
-// and the byte that broke the sequence (unless it is a continuation byte, which
-// is itself an error) is reconsidered as a fresh start. Verified byte-for-byte
-// against Encoding.UTF8.GetString, e.g. `C0 80` -> FFFD FFFD, `ED A0 80` ->
-// FFFD FFFD FFFD, `F4 90 80 80` -> 4x FFFD, `E2 41` -> FFFD 0041.
+// Encoding.UTF8.GetString, replacement included (dn2cpp_utf8_to_utf16).
 Dn2CppString* dn2cpp_string_decode_utf8(const char* bytes, int32_t count)
 {
-    // A UTF-8 run of N bytes decodes to at most N UTF-16 code units (the worst
-    // case is N replacement chars; a 4-byte run yields 2 code units from 4 bytes).
-    char16_t* buf;
-    Dn2CppString* s = dn2cpp_string_alloc(&buf, count < 0 ? 0 : count);
-    int32_t out = 0;
-    int32_t i = 0;
-    while (i < count)
-    {
-        unsigned char c = static_cast<unsigned char>(bytes[i]);
-        if (c < 0x80u) { buf[out++] = static_cast<char16_t>(c); i++; continue; }
-        int32_t seqLen;
-        unsigned char lo2, hi2;
-        if (!dn2cpp_utf8_classify_lead(c, seqLen, lo2, hi2))
-        {
-            buf[out++] = 0xFFFDu;
-            i++;
-            continue;
-        }
-        // Validate the continuation bytes; the second byte uses the type-specific
-        // [lo2, hi2] range, the rest use 0x80..0xBF. The maximal subpart is every
-        // byte that DID continue: on a break, only those bytes collapse to one
-        // U+FFFD and the offending byte is left for the next iteration.
-        char32_t cp = c & (seqLen == 2 ? 0x1Fu : seqLen == 3 ? 0x0Fu : 0x07u);
-        int32_t k = 1;
-        bool ok = true;
-        for (; k < seqLen; k++)
-        {
-            if (i + k >= count) { ok = false; break; } // truncated -> consume the prefix
-            unsigned char cc = static_cast<unsigned char>(bytes[i + k]);
-            unsigned char lo = (k == 1) ? lo2 : 0x80u;
-            unsigned char hi = (k == 1) ? hi2 : 0xBFu;
-            if (cc < lo || cc > hi) { ok = false; break; }
-            cp = (cp << 6) | (cc & 0x3Fu);
-        }
-        if (!ok)
-        {
-            // The maximal valid prefix (the lead + k-1 accepted continuations)
-            // is one U+FFFD; advance past exactly those bytes (>=1) so the byte
-            // that broke the sequence is reconsidered.
-            buf[out++] = 0xFFFDu;
-            i += k;
-            continue;
-        }
-        // A full, well-formed (non-overlong, non-surrogate, in-range) sequence.
-        if (cp <= 0xFFFFu)
-            buf[out++] = static_cast<char16_t>(cp);
-        else
-        {
-            cp -= 0x10000u;
-            buf[out++] = static_cast<char16_t>(0xD800u + (cp >> 10));
-            buf[out++] = static_cast<char16_t>(0xDC00u + (cp & 0x3FFu));
-        }
-        i += seqLen;
-    }
-    buf[out] = u'\0';
-    s->length = out;
-    return s;
+    return dn2cpp_string_from_utf8(bytes, count < 0 ? 0 : count);
 }
 
 // .NET-exact little-endian UTF-16 decode (UnicodeEncoding). An odd trailing
@@ -633,30 +577,42 @@ Dn2CppString* dn2cpp_encoding_decode_range(Dn2CppArrayN* bytes, int32_t index,
     return decode(bytes->data + index, count);
 }
 
+using Dn2CppDecoder = Dn2CppString* (*)(const char*, int32_t);
+
+// The decoder of a receiver whose static type is the base System.Text.Encoding. The
+// Encoding properties return internal sealed subclasses, so the supported public
+// encoding type may be anywhere in the base chain. Anything else is unsupported (no
+// silent carve-out). Each decoder remembers the last type-info that led to it, which
+// spares the usual receivers the walk over type names.
+static Dn2CppDecoder dn2cpp_encoding_decoder(Dn2CppObject* encoding)
+{
+    static constexpr struct { const char* name; Dn2CppDecoder decode; } known[] = {
+        { "System.Text.UTF8Encoding", dn2cpp_string_decode_utf8 },
+        { "System.Text.ASCIIEncoding", dn2cpp_string_decode_ascii },
+        { "System.Text.UnicodeEncoding", dn2cpp_string_decode_utf16le },
+        { "System.Text.UTF32Encoding", dn2cpp_string_decode_utf32le },
+    };
+    static std::atomic<const Dn2CppTypeInfo*> seen[std::size(known)];
+    if (encoding == nullptr)
+        dn2cpp_throw_null_reference();
+    const Dn2CppTypeInfo* type = encoding->type;
+    for (size_t k = 0; k < std::size(known); k++)
+        if (seen[k].load(std::memory_order_relaxed) == type)
+            return known[k].decode;
+    for (const Dn2CppTypeInfo* t = type; t != nullptr; t = t->base)
+        for (size_t k = 0; t->name != nullptr && k < std::size(known); k++)
+            if (std::strcmp(t->name, known[k].name) == 0)
+            {
+                seen[k].store(type, std::memory_order_relaxed);
+                return known[k].decode;
+            }
+    dn2cpp_throw_not_supported();
+}
+
 Dn2CppString* dn2cpp_encoding_get_string(Dn2CppObject* encoding, Dn2CppArrayN* bytes,
                                          int32_t index, int32_t count)
 {
-    // Dispatch on the receiver's runtime type by walking its type-info base chain
-    // (the static type is the base System.Text.Encoding at the virtual call site).
-    // The Encoding properties return internal sealed subclasses, so match the
-    // supported public encoding type anywhere in the base chain.
-    // Anything else is unsupported (no silent carve-out).
-    if (encoding == nullptr)
-        dn2cpp_throw_null_reference();
-    for (const Dn2CppTypeInfo* t = encoding->type; t != nullptr; t = t->base)
-    {
-        if (t->name == nullptr)
-            continue;
-        if (std::strcmp(t->name, "System.Text.ASCIIEncoding") == 0)
-            return dn2cpp_encoding_decode_range(bytes, index, count, dn2cpp_string_decode_ascii);
-        if (std::strcmp(t->name, "System.Text.UTF8Encoding") == 0)
-            return dn2cpp_encoding_decode_range(bytes, index, count, dn2cpp_string_decode_utf8);
-        if (std::strcmp(t->name, "System.Text.UnicodeEncoding") == 0)
-            return dn2cpp_encoding_decode_range(bytes, index, count, dn2cpp_string_decode_utf16le);
-        if (std::strcmp(t->name, "System.Text.UTF32Encoding") == 0)
-            return dn2cpp_encoding_decode_range(bytes, index, count, dn2cpp_string_decode_utf32le);
-    }
-    dn2cpp_throw_not_supported();
+    return dn2cpp_encoding_decode_range(bytes, index, count, dn2cpp_encoding_decoder(encoding));
 }
 
 Dn2CppString* dn2cpp_encoding_get_string_ptr(Dn2CppObject* encoding, const char* bytes,
@@ -670,22 +626,7 @@ Dn2CppString* dn2cpp_encoding_get_string_ptr(Dn2CppObject* encoding, const char*
     if (count < 0)
         dn2cpp_throw_argument_out_of_range_value(DN2CPP_SR_MUST_BE_NON_NEGATIVE, "byteCount",
             count);
-    if (encoding == nullptr)
-        dn2cpp_throw_null_reference();
-    for (const Dn2CppTypeInfo* t = encoding->type; t != nullptr; t = t->base)
-    {
-        if (t->name == nullptr)
-            continue;
-        if (std::strcmp(t->name, "System.Text.ASCIIEncoding") == 0)
-            return dn2cpp_string_decode_ascii(bytes, count);
-        if (std::strcmp(t->name, "System.Text.UTF8Encoding") == 0)
-            return dn2cpp_string_decode_utf8(bytes, count);
-        if (std::strcmp(t->name, "System.Text.UnicodeEncoding") == 0)
-            return dn2cpp_string_decode_utf16le(bytes, count);
-        if (std::strcmp(t->name, "System.Text.UTF32Encoding") == 0)
-            return dn2cpp_string_decode_utf32le(bytes, count);
-    }
-    dn2cpp_throw_not_supported();
+    return dn2cpp_encoding_decoder(encoding)(bytes, count);
 }
 
 Dn2CppString* dn2cpp_encoding_decode_ptr(const char* bytes, int32_t count,

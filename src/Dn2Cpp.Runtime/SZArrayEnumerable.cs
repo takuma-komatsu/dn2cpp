@@ -89,11 +89,7 @@ namespace Dn2Cpp.Runtime
 
         public int IndexOf(T item)
         {
-            EqualityComparer<T> cmp = EqualityComparer<T>.Default;
-            for (int i = 0; i < _array.Length; i++)
-                if (cmp.Equals(_array[i], item))
-                    return i;
-            return -1;
+            return Array.IndexOf(_array, item);
         }
 
         public bool Contains(T item)
@@ -103,8 +99,7 @@ namespace Dn2Cpp.Runtime
 
         public void CopyTo(T[] array, int arrayIndex)
         {
-            for (int i = 0; i < _array.Length; i++)
-                array[arrayIndex + i] = _array[i];
+            Array.Copy(_array, 0, array, arrayIndex, _array.Length);
         }
 
         public void Add(T item)
@@ -256,8 +251,7 @@ namespace Dn2Cpp.Runtime
 
         void ICollection.CopyTo(Array array, int index)
         {
-            for (int i = 0; i < _array.Length; i++)
-                array.SetValue(_array[i], index + i);
+            _array.CopyTo(array, index);
         }
     }
 }

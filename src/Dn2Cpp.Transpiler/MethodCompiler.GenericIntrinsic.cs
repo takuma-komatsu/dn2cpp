@@ -1120,6 +1120,8 @@ internal sealed partial class MethodCompiler
                 }
                 ps = ps.RemoveAt(ps.Length - 1);
             }
+            // The runtime's block scan and memcmp answer for elements compared by `==`.
+            bool blocks = cmpEquals is null && IsScalarEquality(elem);
             // The ONE builder for "these two elements are equal" every loop below asks:
             // the hoisted comparer dispatch when one was set up above, else — and as the
             // dispatch's own runtime-null arm — the element type's default equality
@@ -1192,7 +1194,7 @@ internal sealed partial class MethodCompiler
             }
 
             // (span, value): linear scan. Contains -> bool, IndexOf -> first index,
-            // LastIndexOf -> last index (forward scan, no break, keeps the latest);
+            // LastIndexOf -> last index, walking backwards as .NET does;
             // the [Last]IndexOfAnyExcept single-value forms negate the element test
             // (first/last index NOT equal to the value — e.g. ZipFile's
             // EntryFromPath leading-'/' trim). ps[1] must not be a values span:
@@ -1204,7 +1206,6 @@ internal sealed partial class MethodCompiler
                      && Comp.GenericDefFullName(v1Cls) is "System.ReadOnlySpan" or "System.Span")
                 && canEq)
             {
-                string cmp1 = EqLValue(Elem("__e"), Elem("__v"));
                 bool exceptOne = name.EndsWith("Except", StringComparison.Ordinal);
                 bool lastOne = name.StartsWith("Last", StringComparison.Ordinal);
                 var value = Pop();
@@ -1212,16 +1213,25 @@ internal sealed partial class MethodCompiler
                 string val = NewTemp(elemCt);
                 Emit($"{val} = {Cast(value, elemCt)};");
                 string res = NewTemp("int32_t");
-                Emit($"{res} = -1;");
-                string i = NewTemp("int32_t");
-                string hit1 = exceptOne ? $"!({cmp1})" : cmp1;
-                Emit($"for ({i} = 0; {i} < {sp}.f__length; {i}++) {{");
-                Emit($"    {elemCt} __e = {ElemAt(sp, i)};");
-                Emit($"    {elemCt} __v = {val};");
-                Emit(lastOne
-                    ? $"    if ({hit1}) {{ {res} = {i}; }}"
-                    : $"    if ({hit1}) {{ {res} = {i}; break; }}");
-                Emit("}");
+                if (blocks)
+                {
+                    Emit($"{res} = dn2cpp_scan_{(lastOne ? "last" : "first")}{(exceptOne ? "<false>" : "")}("
+                        + $"({elemSt}*){sp}.f__reference, 0, {sp}.f__length, ({elemSt}){val});");
+                }
+                else
+                {
+                    string cmp1 = EqLValue(Elem("__e"), Elem("__v"));
+                    string hit1 = exceptOne ? $"!({cmp1})" : cmp1;
+                    string i = NewTemp("int32_t");
+                    Emit($"{res} = -1;");
+                    Emit(lastOne
+                        ? $"for ({i} = {sp}.f__length - 1; {i} >= 0; {i}--) {{"
+                        : $"for ({i} = 0; {i} < {sp}.f__length; {i}++) {{");
+                    Emit($"    {elemCt} __e = {ElemAt(sp, i)};");
+                    Emit($"    {elemCt} __v = {val};");
+                    Emit($"    if ({hit1}) {{ {res} = {i}; break; }}");
+                    Emit("}");
+                }
                 Push(StackKind.I4, "int32_t", name == "Contains" ? $"({res} >= 0 ? 1 : 0)" : res);
                 return;
             }
@@ -1260,16 +1270,24 @@ internal sealed partial class MethodCompiler
                 && ps.Length == 2
                 && canEq)
             {
-                string cmp2 = EqLValue(Elem("__a"), Elem("__b"));
                 var other = Pop();
                 var self = Pop();
                 string sb = SpanValue(other, CppTypes.Of(ps[1]));
                 string sa = SpanValue(self, CppTypes.Of(ps[0]));
                 string res = NewTemp("int32_t");
-                string k = NewTemp("int32_t");
                 string lenCond = name == "SequenceEqual"
                     ? $"{sa}.f__length == {sb}.f__length"
                     : $"{sa}.f__length >= {sb}.f__length";
+                if (blocks)
+                {
+                    string aOff = name == "EndsWith" ? $" + ({sa}.f__length - {sb}.f__length)" : "";
+                    Emit($"{res} = ({lenCond}) && dn2cpp_elements_equal(({elemSt}*){sa}.f__reference{aOff}, "
+                        + $"({elemSt}*){sb}.f__reference, {sb}.f__length) ? 1 : 0;");
+                    Push(StackKind.I4, "int32_t", res);
+                    return;
+                }
+                string cmp2 = EqLValue(Elem("__a"), Elem("__b"));
+                string k = NewTemp("int32_t");
                 string aIdx = name == "EndsWith" ? $"({sa}.f__length - {sb}.f__length + {k})" : k;
                 Emit($"{res} = ({lenCond}) ? 1 : 0;");
                 Emit($"for ({k} = 0; {res} && {k} < {sb}.f__length; {k}++) {{");

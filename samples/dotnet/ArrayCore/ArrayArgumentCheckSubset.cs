@@ -192,6 +192,19 @@ namespace ArrayArgumentCheckSubset
                 + " " + string.Join(",", sorted));
         }
 
+        // CopyTo through the collection interfaces of an array has Array.Copy's checks.
+        internal static void RunCollectionCopy()
+        {
+            Console.WriteLine("-- array collection copy checks --");
+            ICollection<int> source = new[] { 1, 2, 3 };
+            Check("collection copyto null", () => source.CopyTo(null, 0));
+            Check("collection copyto negative index", () => source.CopyTo(new int[3], -1));
+            Check("collection copyto past end", () => source.CopyTo(new int[3], 1));
+            var wide = new long[4];
+            Check("Collection copyto widening", () => ((System.Collections.ICollection)source).CopyTo(wide, 1));
+            Console.WriteLine("widened: " + string.Join(",", wide));
+        }
+
         // The System.Array rejections whose sentence names the shape: a rank the form does
         // not take, a lengths, bounds or indices array of the wrong length, and a nonzero
         // lower bound for an SZ array type.

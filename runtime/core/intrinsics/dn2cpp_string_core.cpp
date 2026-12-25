@@ -5,6 +5,7 @@
 // codec entry points, the span-concat lowerings Roslyn emits for
 // char-in-concat, and the ordinal content equality/hash.
 #include "dn2cpp_core.h"
+#include "dn2cpp_utf8_internal.h"
 #include "platform/dn2cpp_pal.h" // ANSI code-page codec (P/Invoke Ansi marshalling)
 
 #include <cstdint>
@@ -288,52 +289,75 @@ Dn2CppString* dn2cpp_string_from_ascii(const char* buf, int32_t len)
 // Raw UTF-8 -> UTF-16 decode core. Writes the decoded code units into `out` (when
 // non-null; `out` must hold at least byteLength+1 units — a UTF-8 run of N bytes
 // decodes to at most N UTF-16 units) and returns the unit count (excluding any NUL).
-// Pass a null `out` to query the count only. Shared by dn2cpp_string_from_utf8 and
-// the POSIX ANSI PAL seam, so the Unix Ansi path is byte-identical to UTF-8.
+// Pass a null `out` to query the count only. Shared by every UTF-8 decode of the runtime
+// and the POSIX ANSI PAL seam, so the Unix Ansi path is byte-identical to UTF-8.
+//
+// The replacement is .NET's Unicode "maximal subpart" rule: each maximal well-formed
+// prefix of an ill-formed sequence yields ONE U+FFFD, and the byte that broke the
+// sequence (unless it is a continuation byte, which is itself an error) is reconsidered
+// as a fresh start. E.g. `C0 80` -> FFFD FFFD, `ED A0 80` -> FFFD FFFD FFFD,
+// `F4 90 80 80` -> 4x FFFD, `E2 41` -> FFFD 0041.
 int32_t dn2cpp_utf8_to_utf16(const char* utf8, int32_t byteLength, char16_t* out)
 {
+    const unsigned char* bytes = reinterpret_cast<const unsigned char*>(utf8);
     int32_t o = 0;
-    int32_t i = 0;
-    while (i < byteLength)
+    auto put = [&](char32_t unit) {
+        if (out != nullptr)
+            out[o] = static_cast<char16_t>(unit);
+        o++;
+    };
+    // Mixed text looks for an ASCII run once per block, not once per ASCII byte.
+    int32_t nextRun = out != nullptr ? 0 : byteLength;
+    for (int32_t i = 0; i < byteLength;)
     {
-        unsigned char c = static_cast<unsigned char>(utf8[i++]);
-        char32_t cp;
-        int extra;
-        if (c < 0x80) { cp = c; extra = 0; }
-        else if ((c & 0xE0) == 0xC0) { cp = c & 0x1Fu; extra = 1; }
-        else if ((c & 0xF0) == 0xE0) { cp = c & 0x0Fu; extra = 2; }
-        else if ((c & 0xF8) == 0xF0) { cp = c & 0x07u; extra = 3; }
-        else { cp = 0xFFFDu; extra = 0; }
-        // Consume the continuation bytes; a truncated or malformed run, an
-        // overlong/out-of-range value, or a surrogate code point all decode to
-        // U+FFFD (matching Encoding.UTF8's replacement behavior).
-        bool bad = false;
-        for (int k = 0; k < extra; k++)
+        unsigned char c = bytes[i];
+        if (c < 0x80u)
         {
-            if (i >= byteLength ||
-                (static_cast<unsigned char>(utf8[i]) & 0xC0u) != 0x80u)
+            if (i >= nextRun)
             {
-                bad = true;
-                break;
+                int32_t run = static_cast<int32_t>(dn2cpp_ascii_copy_blocks(bytes + i, out + o,
+                    static_cast<size_t>(byteLength - i)));
+                i += run;
+                o += run;
+                nextRun = i + 16;
+                if (run != 0)
+                    continue;
             }
-            cp = (cp << 6) | (static_cast<unsigned char>(utf8[i++]) & 0x3Fu);
+            put(c);
+            i++;
+            continue;
         }
-        if (bad || cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu))
-            cp = 0xFFFDu;
-        if (cp <= 0xFFFFu)
+        int32_t seqLen;
+        unsigned char lo2, hi2;
+        if (!dn2cpp_utf8_classify_lead(c, seqLen, lo2, hi2))
         {
-            if (out != nullptr) out[o] = static_cast<char16_t>(cp);
-            o++;
+            put(0xFFFDu);
+            i++;
+            continue;
         }
+        // Validate the continuation bytes; the second byte uses the type-specific
+        // [lo2, hi2] range, the rest use 0x80..0xBF. The maximal subpart is every
+        // byte that DID continue: on a break, only those bytes collapse to one
+        // U+FFFD and the offending byte is left for the next iteration.
+        char32_t cp = c & (seqLen == 2 ? 0x1Fu : seqLen == 3 ? 0x0Fu : 0x07u);
+        int32_t k = 1;
+        for (; k < seqLen && i + k < byteLength; k++)
+        {
+            unsigned char cc = bytes[i + k];
+            if (cc < (k == 1 ? lo2 : 0x80u) || cc > (k == 1 ? hi2 : 0xBFu))
+                break;
+            cp = (cp << 6) | (cc & 0x3Fu);
+        }
+        i += k;
+        if (k < seqLen)
+            put(0xFFFDu);
+        else if (cp <= 0xFFFFu)
+            put(cp);
         else
         {
             cp -= 0x10000u;
-            if (out != nullptr)
-            {
-                out[o] = static_cast<char16_t>(0xD800u + (cp >> 10));
-                out[o + 1] = static_cast<char16_t>(0xDC00u + (cp & 0x3FFu));
-            }
-            o += 2;
+            put(0xD800u + (cp >> 10));
+            put(0xDC00u + (cp & 0x3FFu));
         }
     }
     return o;
