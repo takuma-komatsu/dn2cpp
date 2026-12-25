@@ -1684,7 +1684,7 @@ namespace
             : tag == DN2CPP_GD_PACKED_FLOAT32 ? &dn2cpp_single_type
             : tag == DN2CPP_GD_PACKED_FLOAT64 ? &dn2cpp_double_type
             : nullptr;
-        Dn2CppArrayN* arr = dn2cpp_newarr_n_t(len, es,
+        Dn2CppArrayN* arr = dn2cpp_newarr_n_uninit_t(len, es,
             elem != nullptr ? dn2cpp_array_ti(elem, 1) : nullptr);
         if (len > 0) std::memcpy(arr->data, PackedElemPtr(tag, p, 0), (size_t)len * es);
         return arr;

@@ -439,7 +439,9 @@ internal sealed partial class MethodCompiler
         // helper's temporary lives to the end of the full expression, and
         // dn2cpp_newmdarr copies the lengths during the call. Same at the
         // md_elem_addr sites below.
-        Emit($"{temp} = dn2cpp_newmdarr({arrayTi}, {rank}, dn2cpp_i32s({lengthsInit}).v, (int32_t)sizeof({st}));");
+        // As for new T[n]: storage without references is allocated unscanned.
+        string atomic = element.ContainsGcReferences() ? "" : ", nullptr, true";
+        Emit($"{temp} = dn2cpp_newmdarr({arrayTi}, {rank}, dn2cpp_i32s({lengthsInit}).v, (int32_t)sizeof({st}){atomic});");
         Push(StackKind.Ref, "Dn2CppMDArray*", temp);
         _c.AddConservativeArraySearchType(arrayType);
     }

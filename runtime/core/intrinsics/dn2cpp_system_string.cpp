@@ -1075,7 +1075,7 @@ Dn2CppArrayN* dn2cpp_string_to_chararray_range(Dn2CppString* s, int32_t startInd
         dn2cpp_throw_argument_out_of_range_value(DN2CPP_SR_MUST_BE_NON_NEGATIVE, "length", length);
     if (length == 0)
         return dn2cpp_array_empty_n_atomic(ti, static_cast<int32_t>(sizeof(char16_t)));
-    Dn2CppArrayN* arr = dn2cpp_newarr_n_t(length, static_cast<int32_t>(sizeof(char16_t)), ti);
+    Dn2CppArrayN* arr = dn2cpp_newarr_n_uninit_t(length, static_cast<int32_t>(sizeof(char16_t)), ti);
     if (length > 0)
         std::memcpy(arr->data, s->chars + startIndex,
                     static_cast<size_t>(length) * sizeof(char16_t));
@@ -2168,6 +2168,19 @@ Dn2CppString* dn2cpp_string_join_ref_range(Dn2CppString* sep, Dn2CppArrayRef* a,
     return dn2cpp_join_objects(sep, a->data + startIndex, count);
 }
 
+// The elements start where the compiler puts `data`, not at the end of the base:
+// the Itanium C++ ABI reuses the base's tail padding, the Microsoft one does not.
+#ifdef __GNUC__
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+#endif
+static constexpr size_t DN2CPP_ARRAY_I4_HEADER = offsetof(Dn2CppArrayI4, data);
+static constexpr size_t DN2CPP_ARRAY_REF_HEADER = offsetof(Dn2CppArrayRef, data);
+static constexpr size_t DN2CPP_ARRAY_N_HEADER = offsetof(Dn2CppArrayN, data);
+#ifdef __GNUC__
+#pragma GCC diagnostic pop
+#endif
+
 static size_t dn2cpp_array_allocation_size(size_t header, uint32_t length, uint32_t stride)
 {
     if (sizeof(size_t) == 4 && length != 0 && stride > (SIZE_MAX - header) / length)
@@ -2186,7 +2199,7 @@ Dn2CppArrayI4* dn2cpp_newarr_i4_t(int32_t length, const Dn2CppTypeInfo* ti)
 {
     if (length < 0)
         dn2cpp_overflow();
-    size_t size = dn2cpp_array_allocation_size(sizeof(Dn2CppArray), length, sizeof(int32_t));
+    size_t size = dn2cpp_array_allocation_size(DN2CPP_ARRAY_I4_HEADER, length, sizeof(int32_t));
     if (size < sizeof(Dn2CppArrayI4))
         size = sizeof(Dn2CppArrayI4);
     // int32 storage holds no managed pointers, so allocate it unscanned. The
@@ -2204,7 +2217,7 @@ Dn2CppArrayRef* dn2cpp_newarr_ref_t(int32_t length, const Dn2CppTypeInfo* ti)
 {
     if (length < 0)
         dn2cpp_overflow();
-    size_t size = dn2cpp_array_allocation_size(sizeof(Dn2CppArray), length, sizeof(Dn2CppObject*));
+    size_t size = dn2cpp_array_allocation_size(DN2CPP_ARRAY_REF_HEADER, length, sizeof(Dn2CppObject*));
     if (size < sizeof(Dn2CppArrayRef))
         size = sizeof(Dn2CppArrayRef);
     auto* arr = static_cast<Dn2CppArrayRef*>(dn2cpp_alloc(size));
@@ -2213,14 +2226,12 @@ Dn2CppArrayRef* dn2cpp_newarr_ref_t(int32_t length, const Dn2CppTypeInfo* ti)
     return arr;
 }
 
-template <bool Atomic>
+template <bool Atomic, bool Clear = true>
 static Dn2CppArrayN* dn2cpp_newarr_n_impl(int32_t length, int32_t elemSize, const Dn2CppTypeInfo* ti)
 {
     if (length < 0)
         dn2cpp_overflow();
-    // Header size up to the element storage (data is over-aligned to 16).
-    constexpr size_t header = (sizeof(Dn2CppArray) + sizeof(int32_t) + 15u) & ~static_cast<size_t>(15u);
-    size_t size = dn2cpp_array_allocation_size(header, length, elemSize);
+    size_t size = dn2cpp_array_allocation_size(DN2CPP_ARRAY_N_HEADER, length, elemSize);
     if (size < sizeof(Dn2CppArrayN))
         size = sizeof(Dn2CppArrayN);
     Dn2CppArrayN* arr;
@@ -2228,7 +2239,8 @@ static Dn2CppArrayN* dn2cpp_newarr_n_impl(int32_t length, int32_t elemSize, cons
     {
         // Only the scanned allocator supplies zeroed storage.
         arr = static_cast<Dn2CppArrayN*>(dn2cpp_alloc_atomic(size));
-        std::memset(arr, 0, size);
+        if constexpr (Clear)
+            std::memset(arr, 0, size);
     }
     else
         arr = static_cast<Dn2CppArrayN*>(dn2cpp_alloc(size));
@@ -2248,6 +2260,11 @@ Dn2CppArrayN* dn2cpp_newarr_n_t(int32_t length, int32_t elemSize, const Dn2CppTy
 Dn2CppArrayN* dn2cpp_newarr_n_atomic_t(int32_t length, int32_t elemSize, const Dn2CppTypeInfo* ti)
 {
     return dn2cpp_newarr_n_impl<true>(length, elemSize, ti);
+}
+
+Dn2CppArrayN* dn2cpp_newarr_n_uninit_t(int32_t length, int32_t elemSize, const Dn2CppTypeInfo* ti)
+{
+    return dn2cpp_newarr_n_impl<true, false>(length, elemSize, ti);
 }
 
 // ---- Array.Empty<T> singletons ----
@@ -2333,14 +2350,27 @@ Dn2CppArrayRef* dn2cpp_array_clone_ref(Dn2CppArrayRef* src)
     return dst;
 }
 
+// A copy holds what its source holds, so the collector has to scan both or neither.
+static Dn2CppArrayN* dn2cpp_array_copy_part_n(Dn2CppArrayN* src, int32_t offset, int32_t length)
+{
+    const char* from = src->data + static_cast<size_t>(offset) * src->elemSize;
+    const size_t bytes = static_cast<size_t>(length) * src->elemSize;
+    if (dn2cpp_gc_is_atomic(src))
+    {
+        Dn2CppArrayN* dst = dn2cpp_newarr_n_uninit_t(length, src->elemSize, src->type);
+        std::memcpy(dst->data, from, bytes);
+        return dst;
+    }
+    Dn2CppArrayN* dst = dn2cpp_newarr_n_t(length, src->elemSize, src->type);
+    dn2cpp_gc_memmove_refs(dst->data, from, bytes);
+    return dst;
+}
+
 Dn2CppArrayN* dn2cpp_array_clone_n(Dn2CppArrayN* src)
 {
     if (src == nullptr)
         dn2cpp_throw_null_reference();
-    Dn2CppArrayN* dst = dn2cpp_newarr_n_t(src->length, src->elemSize, src->type);
-    dn2cpp_gc_memmove_refs(dst->data, src->data,
-        static_cast<size_t>(src->length) * static_cast<size_t>(src->elemSize));
-    return dst;
+    return dn2cpp_array_copy_part_n(src, 0, src->length);
 }
 
 enum class Dn2CppArrayRep { MD, Ref, I4, Packed };
@@ -2367,7 +2397,8 @@ Dn2CppObject* dn2cpp_array_clone_dyn(Dn2CppObject* src)
     if (rep == Dn2CppArrayRep::MD)
     {
         auto* mdSrc = reinterpret_cast<Dn2CppMDArray*>(src);
-        Dn2CppMDArray* dst = dn2cpp_newmdarr(mdSrc->type, mdSrc->rank, mdSrc->lengths, mdSrc->elemSize, mdSrc->lowerBounds);
+        Dn2CppMDArray* dst = dn2cpp_newmdarr(mdSrc->type, mdSrc->rank, mdSrc->lengths, mdSrc->elemSize,
+            mdSrc->lowerBounds, dn2cpp_gc_is_atomic(mdSrc));
         dn2cpp_gc_memmove_refs(dst->data, mdSrc->data,
             static_cast<size_t>(dn2cpp_md_total_length(mdSrc)) * static_cast<size_t>(mdSrc->elemSize));
         return dst;
@@ -2557,12 +2588,7 @@ Dn2CppArrayN* dn2cpp_array_subarray_n(Dn2CppArrayN* src, int32_t offset, int32_t
 {
     if (src == nullptr)
         dn2cpp_throw_argument_null_param("array");
-    Dn2CppArrayN* dst = dn2cpp_newarr_n_t(length, src->elemSize, src->type);
-    if (length > 0)
-        dn2cpp_gc_memmove_refs(dst->data,
-            src->data + static_cast<size_t>(offset) * src->elemSize,
-            static_cast<size_t>(length) * static_cast<size_t>(src->elemSize));
-    return dst;
+    return dn2cpp_array_copy_part_n(src, offset, length);
 }
 
 Dn2CppArrayI4* dn2cpp_newarr_i4(int32_t length)
@@ -2619,7 +2645,8 @@ Dn2CppArrayRef* dn2cpp_argv_to_string_array(int argc, char** argv, const Dn2CppT
 // after validating the caller's lengths (which is where a bad request
 // becomes the catchable ArgumentException real .NET gives). It is a backstop against a
 // third mouth added without validation, and a backstop that threw could be swallowed.
-Dn2CppMDArray* dn2cpp_newmdarr(const Dn2CppTypeInfo* ti, int32_t rank, const int32_t* lengths, int32_t elemSize, const int32_t* lowerBounds)
+Dn2CppMDArray* dn2cpp_newmdarr(const Dn2CppTypeInfo* ti, int32_t rank, const int32_t* lengths, int32_t elemSize,
+                               const int32_t* lowerBounds, bool atomic)
 {
     if (rank < 0)
         dn2cpp_fail("ArgumentOutOfRangeException (negative rank)");
@@ -2650,7 +2677,6 @@ Dn2CppMDArray* dn2cpp_newmdarr(const Dn2CppTypeInfo* ti, int32_t rank, const int
     size_t dataOffset = (totalAllocSize + dataAlignment - 1) & ~(dataAlignment - 1);
     totalAllocSize = dn2cpp_array_allocation_size(dataOffset, totalLength, elemSize);
     
-    bool atomic = ti != nullptr && dn2cpp_signature_kind(ti->elementType) != 0;
     bool rawReference = ti != nullptr && dn2cpp_array_has_raw_ref_element(ti->elementType);
     auto* arr = static_cast<Dn2CppMDArray*>(atomic ? dn2cpp_alloc_atomic(totalAllocSize)
         : rawReference ? dn2cpp_alloc_raw_md(totalAllocSize) : dn2cpp_alloc(totalAllocSize));

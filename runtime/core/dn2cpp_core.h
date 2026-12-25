@@ -5071,6 +5071,9 @@ Dn2CppMDArray* dn2cpp_raw_md_owner(const void* slot);
 // mark phase. Unlike dn2cpp_alloc, the storage is NOT zero-initialized; a caller
 // that needs zeroed memory (e.g. `new int[]`) must memset it.
 void* dn2cpp_alloc_atomic(size_t size);
+// Whether a block, given by its first byte, came from dn2cpp_alloc_atomic. The calloc
+// fallback cannot tell and has no collector that would scan: false.
+bool dn2cpp_gc_is_atomic(const void* block);
 
 // Pinned (uncollectable but scanned) allocation for objects whose only
 // reference lives outside the GC heap (e.g. inside Godot engine objects).
@@ -7157,6 +7160,8 @@ Dn2CppArrayI4* dn2cpp_newarr_i4_t(int32_t length, const Dn2CppTypeInfo* ti);
 Dn2CppArrayRef* dn2cpp_newarr_ref_t(int32_t length, const Dn2CppTypeInfo* ti);
 Dn2CppArrayN* dn2cpp_newarr_n_t(int32_t length, int32_t elemSize, const Dn2CppTypeInfo* ti);
 Dn2CppArrayN* dn2cpp_newarr_n_atomic_t(int32_t length, int32_t elemSize, const Dn2CppTypeInfo* ti);
+// As the atomic form, with unset elements: for a caller that overwrites all of them.
+Dn2CppArrayN* dn2cpp_newarr_n_uninit_t(int32_t length, int32_t elemSize, const Dn2CppTypeInfo* ti);
 // Array.Empty<T>: the per-element-type cached length-0 singleton (same instance
 // every call, no per-call allocation — .NET's EmptyArray<T>.Value). Keyed on the
 // precise ti_arr_<T> handle; rep/elemSize selection happens at the emit site,
@@ -7165,7 +7170,9 @@ Dn2CppArrayI4* dn2cpp_array_empty_i4(const Dn2CppTypeInfo* ti);
 Dn2CppArrayRef* dn2cpp_array_empty_ref(const Dn2CppTypeInfo* ti);
 Dn2CppArrayN* dn2cpp_array_empty_n(const Dn2CppTypeInfo* ti, int32_t elemSize);
 Dn2CppArrayN* dn2cpp_array_empty_n_atomic(const Dn2CppTypeInfo* ti, int32_t elemSize);
-Dn2CppMDArray* dn2cpp_newmdarr(const Dn2CppTypeInfo* ti, int32_t rank, const int32_t* lengths, int32_t elemSize, const int32_t* lowerBounds = nullptr);
+// `atomic`: the caller has proved that the elements contain no managed references.
+Dn2CppMDArray* dn2cpp_newmdarr(const Dn2CppTypeInfo* ti, int32_t rank, const int32_t* lengths, int32_t elemSize,
+                               const int32_t* lowerBounds = nullptr, bool atomic = false);
 // Materialize a fixed list of int32_t length/index expressions as a temporary
 // a callee can point at: `dn2cpp_i32s(a, b).v` decays to const int32_t*.
 // Standard-C++ stand-in for a C99 compound literal

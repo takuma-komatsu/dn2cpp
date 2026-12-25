@@ -1030,7 +1030,8 @@ static Dn2CppArrayN* dn2cpp_base64_decode_alloc(const char16_t* p, int32_t n,
         dn2cpp_throw_sr0(&dn2cpp_format_exception_type, DN2CPP_SR_BAD_BASE64_CHAR);
     if (outLen == 0)
         return dn2cpp_array_empty_n_atomic(ti, static_cast<int32_t>(sizeof(uint8_t)));
-    Dn2CppArrayN* out = dn2cpp_newarr_n_t(outLen, static_cast<int32_t>(sizeof(uint8_t)), ti);
+    // Zeroed: another thread may change a char[] between the passes, and the second then stops early.
+    Dn2CppArrayN* out = dn2cpp_newarr_n_atomic_t(outLen, static_cast<int32_t>(sizeof(uint8_t)), ti);
     dn2cpp_base64_decode_core(p, n, reinterpret_cast<uint8_t*>(out->data), outLen, &outLen, false);
     return out;
 }
@@ -1191,7 +1192,7 @@ static Dn2CppArrayN* dn2cpp_convert_from_hex_raw(const TChar* source, int32_t le
     if (length % 2 != 0)
         dn2cpp_throw_sr0(&dn2cpp_format_exception_type, DN2CPP_SR_BAD_HEX_LENGTH);
     int32_t outLen = length / 2;
-    Dn2CppArrayN* out = dn2cpp_newarr_n_t(outLen, static_cast<int32_t>(sizeof(uint8_t)), ti);
+    Dn2CppArrayN* out = dn2cpp_newarr_n_uninit_t(outLen, static_cast<int32_t>(sizeof(uint8_t)), ti);
     char* od = out->data;
     size_t stride = static_cast<size_t>(out->elemSize);
     for (int32_t i = 0; i < outLen; i++)

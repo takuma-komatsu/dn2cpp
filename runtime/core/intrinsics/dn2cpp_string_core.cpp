@@ -219,7 +219,7 @@ Dn2CppArrayN* dn2cpp_string_to_chararray(Dn2CppString* s, const Dn2CppTypeInfo* 
         dn2cpp_throw_null_reference();
     if (s->length == 0)
         return dn2cpp_array_empty_n_atomic(ti, static_cast<int32_t>(sizeof(char16_t)));
-    Dn2CppArrayN* arr = dn2cpp_newarr_n_t(s->length, static_cast<int32_t>(sizeof(char16_t)), ti);
+    Dn2CppArrayN* arr = dn2cpp_newarr_n_uninit_t(s->length, static_cast<int32_t>(sizeof(char16_t)), ti);
     std::memcpy(arr->data, s->chars, static_cast<size_t>(s->length) * sizeof(char16_t));
     return arr;
 }

@@ -54,6 +54,7 @@
 // default; build with DN2CPP_NO_GC=1 to opt out to the calloc fallback.
 #ifdef DN2CPP_USE_BOEHM_GC
 #include <gc.h>
+#include <gc_inline.h> // GC_I_PTRFREE
 #include <gc_mark.h>
 
 // ── GC pause-time accounting (optional detail report: DN2CPP_GC_STATS) ─────
@@ -1150,6 +1151,16 @@ Dn2CppMDArray* dn2cpp_raw_md_owner(const void* slot)
     --it;
     return address - it->start < it->size
         ? reinterpret_cast<Dn2CppMDArray*>(it->start) : nullptr;
+#endif
+}
+
+bool dn2cpp_gc_is_atomic(const void* block)
+{
+#ifdef DN2CPP_USE_BOEHM_GC
+    return GC_get_kind_and_size(block, nullptr) == GC_I_PTRFREE;
+#else
+    (void)block;
+    return false;
 #endif
 }
 
