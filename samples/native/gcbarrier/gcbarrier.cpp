@@ -29,13 +29,27 @@
 // and re-proved on every trial. And a payload the host retains regardless: a
 // fifth subject publishes nowhere, under the identical cycle, and must be lost
 // every time. Each failure is by name.
+//
+// The second part is the runtime's own moves in place, the reversals and sorts,
+// which rearrange references with plain stores and record the storage around
+// them. First each helper alone: a plain store puts the payload into the clean
+// array, the helper moves it, and only then a cycle opens, which looks into the
+// array only if the helper recorded it. A sort allocates its scratch, so that
+// thread has to be registered, and gone before the cycle opens. This does not
+// tell a record made ahead of the moves from one made behind them, and both are
+// needed, so two more cycles meet a sort half way. Its thread is again one the
+// collector never learns about: it allocates while the collector is disabled, and
+// stands still in a comparison while the main thread drives the cycle.
 
+#include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <thread>
 
 #include <gc.h>
+#include <gc_mark.h>
 
 #include "dn2cpp_core.h"
 
@@ -321,6 +335,293 @@ DN2CPP_NOINLINE int RunOnce(int subject, int steps, int* windowHeld)
     return g_finalized != 0;
 }
 
+// ---- moves in place ----
+
+enum Move
+{
+    RawReverse = 0,
+    ReverseRef,
+    ReverseN,
+    ReverseDyn,
+    SpanReverseN,
+    SortCmpRef,
+    SortCmpN,
+    SortPairKeys,
+    SortPairItems,
+    SortStr,
+    MoveCount
+};
+
+const char* const kMoveNames[MoveCount] = {
+    "raw std::reverse", "dn2cpp_array_reverse_ref", "dn2cpp_array_reverse_n",
+    "dn2cpp_array_reverse_dyn", "dn2cpp_span_reverse_n", "dn2cpp_array_sort_cmp_ref",
+    "dn2cpp_array_sort_cmp_n", "dn2cpp_sort_pair keys", "dn2cpp_sort_pair items",
+    "dn2cpp_array_sort_str"
+};
+
+// Every move carries the payload from the first slot to the last, which is pages
+// away: a helper records one address and the whole block has to be rescanned.
+const int kMoveLength = 2048;
+
+struct MovedStruct
+{
+    Dn2CppObject* ref;
+    intptr_t tag;
+};
+
+// Uncollectable and never named by the main thread's stack, for the anchor's reason.
+struct MoveArrays
+{
+    Dn2CppArrayRef* refs;
+    Dn2CppArrayRef* items;
+    Dn2CppArrayN* structs;
+};
+MoveArrays* g_moves;
+
+void CreateMoveArrays(void*)
+{
+    const Dn2CppTypeInfo* objectArray = dn2cpp_array_ti(&dn2cpp_object_type, 1);
+    g_moves->refs = dn2cpp_newarr_ref_t(kMoveLength, objectArray);
+    g_moves->items = dn2cpp_newarr_ref_t(kMoveLength, objectArray);
+    g_moves->structs = dn2cpp_newarr_n(kMoveLength, sizeof(MovedStruct));
+    dn2cpp_gc_write_barrier(g_moves);
+}
+
+void ClearMoveArrays(void*)
+{
+    std::memset(g_moves->refs->data, 0, kMoveLength * sizeof(Dn2CppObject*));
+    std::memset(g_moves->items->data, 0, kMoveLength * sizeof(Dn2CppObject*));
+    std::memset(g_moves->structs->data, 0, kMoveLength * sizeof(MovedStruct));
+}
+
+int32_t NullFirst(void*, Dn2CppObject* x, Dn2CppObject* y)
+{
+    return (x != nullptr) - (y != nullptr);
+}
+
+// The elements by address: a bare reference, or a struct that starts with one.
+int32_t NullFirstByAddress(void*, const void* x, const void* y)
+{
+    return NullFirst(nullptr, *static_cast<Dn2CppObject* const*>(x),
+                     *static_cast<Dn2CppObject* const*>(y));
+}
+
+void MovePayload(void* arg)
+{
+    const int move = *static_cast<const int*>(arg);
+    Dn2CppObject* payload = move == SortStr
+        ? static_cast<Dn2CppObject*>(dn2cpp_string_from_chars(u"payload", 7))
+        : static_cast<Dn2CppObject*>(dn2cpp_alloc(kPayloadSize));
+    GC_register_finalizer_no_order(payload, OnFinalize, nullptr, nullptr, nullptr);
+
+    Dn2CppArrayRef* refs = g_moves->refs;
+    Dn2CppArrayN* structs = g_moves->structs;
+    MovedStruct* elements = reinterpret_cast<MovedStruct*>(structs->data);
+    switch (move)
+    {
+        case RawReverse:
+            refs->data[0] = payload;
+            std::reverse(refs->data, refs->data + kMoveLength);
+            break;
+        case ReverseRef:
+            refs->data[0] = payload;
+            dn2cpp_array_reverse_ref(refs, 0, kMoveLength);
+            break;
+        case ReverseN:
+            elements[0].ref = payload;
+            dn2cpp_array_reverse_n(structs, 0, kMoveLength);
+            break;
+        case ReverseDyn:
+            refs->data[0] = payload;
+            dn2cpp_array_reverse_dyn(refs, 0, kMoveLength);
+            break;
+        case SpanReverseN:
+            refs->data[0] = payload;
+            dn2cpp_span_reverse_n(refs->data, kMoveLength, sizeof(Dn2CppObject*));
+            break;
+        case SortCmpRef:
+            refs->data[0] = payload;
+            dn2cpp_array_sort_cmp_ref(refs, 0, kMoveLength, nullptr, NullFirst);
+            break;
+        case SortCmpN:
+            elements[0].ref = payload;
+            dn2cpp_array_sort_cmp_n(structs, 0, kMoveLength, nullptr, NullFirstByAddress);
+            break;
+        case SortPairKeys:
+            refs->data[0] = payload;
+            dn2cpp_sort_pair(refs->data, sizeof(Dn2CppObject*), nullptr, 0, 0, kMoveLength,
+                             nullptr, NullFirstByAddress);
+            break;
+        case SortPairItems:
+            // The key only has to sort last, and must not keep the payload alive.
+            refs->data[0] = reinterpret_cast<Dn2CppObject*>(&g_moves);
+            g_moves->items->data[0] = payload;
+            dn2cpp_sort_pair(refs->data, sizeof(Dn2CppObject*), g_moves->items->data,
+                             sizeof(Dn2CppObject*), 0, kMoveLength, nullptr, NullFirstByAddress);
+            break;
+        case SortStr:
+            refs->data[0] = payload;
+            dn2cpp_array_sort_str(refs, 0, kMoveLength);
+            break;
+        default:
+            break;
+    }
+}
+
+// The cycle in progress to its end, or a whole collection where there are no cycles.
+DN2CPP_NOINLINE void FinishCollection()
+{
+    if (GC_is_incremental_mode() == 0)
+        GC_gcollect();
+    while (GC_collect_a_little() != 0)
+    {
+    }
+}
+
+DN2CPP_NOINLINE bool LosesMovedPayload(int move)
+{
+    RunUnregistered(ClearMoveArrays, nullptr);
+    GC_gcollect();
+    GC_invoke_finalizers();
+    g_finalized = 0;
+    RunRegistered(MovePayload, &move);
+
+    GC_start_incremental_collection();
+    FinishCollection();
+    GC_invoke_finalizers();
+    return g_finalized != 0;
+}
+
+// Fresh nodes for the array to lead to. Marking them holds a cycle open once it has
+// looked into the array, and the mark of the first one says that it has.
+const int kChainNodes = 1 << 15;
+uintptr_t g_hidden_chain; // a complement, like g_hidden_payload
+
+void AllocChain(void*)
+{
+    void** head = nullptr;
+    for (int i = 0; i < kChainNodes; i++)
+    {
+        void** node = static_cast<void**>(dn2cpp_alloc(64));
+        *node = head;
+        head = node;
+    }
+    g_hidden_chain = ~reinterpret_cast<uintptr_t>(head);
+}
+
+void QueryChainMark(void* marked)
+{
+    *static_cast<bool*>(marked) = GC_is_marked(reinterpret_cast<void*>(~g_hidden_chain)) != 0;
+}
+
+void StoreChainAndPayload(void*)
+{
+    g_moves->refs->data[0] = reinterpret_cast<Dn2CppObject*>(~g_hidden_chain);
+    g_moves->refs->data[1] = reinterpret_cast<Dn2CppObject*>(~g_hidden_payload);
+}
+
+void RecordArray(void*)
+{
+    dn2cpp_gc_write_barrier(g_moves->refs);
+}
+
+// Set by the sort where it stands still, and at its end; cleared by the main thread.
+std::atomic<bool> g_sort_waits;
+std::atomic<bool> g_sort_paused;
+
+struct PausingSort
+{
+    Dn2CppObject* payload;
+    bool cycleOpen;
+};
+
+// The chain sorts first, then the nulls, then the payload. The second pass of the merge
+// therefore copies the chain back into the array while the payload is in the scratch alone,
+// which is where a sort that no cycle is open for pauses; the other pauses at once. Either
+// ends by a throw as soon as the payload is in the array again.
+int32_t ComparePausing(void* arg, Dn2CppObject* x, Dn2CppObject* y)
+{
+    const PausingSort* sort = static_cast<const PausingSort*>(arg);
+    Dn2CppObject** slots = g_moves->refs->data;
+    const bool inArray = std::find(slots, slots + kMoveLength, sort->payload)
+        != slots + kMoveLength;
+    if (!g_sort_paused && inArray == sort->cycleOpen)
+    {
+        g_sort_paused = true;
+        g_sort_waits = true;
+        while (g_sort_waits)
+            std::this_thread::yield();
+    }
+    if (g_sort_paused && inArray)
+        throw Dn2CppException{ nullptr };
+    auto rank = [sort](Dn2CppObject* p) { return p == nullptr ? 1 : p == sort->payload ? 2 : 0; };
+    return rank(x) - rank(y);
+}
+
+void SortPausing(bool cycleOpen)
+{
+    PausingSort sort = { reinterpret_cast<Dn2CppObject*>(~g_hidden_payload), cycleOpen };
+    try
+    {
+        dn2cpp_array_sort_cmp_ref(g_moves->refs, 0, kMoveLength, &sort, ComparePausing);
+    }
+    catch (const Dn2CppException&)
+    {
+    }
+    g_sort_waits = true;
+}
+
+// With `cycleOpen`, a cycle has read the records before the sort starts and ends at the
+// sort's first comparison: its last phase finds the array only through the record ahead of
+// the moves. Without, a cycle opens in the middle of the sort and looks into the array,
+// recorded here to that end, before the payload is back there: only the record behind the
+// moves, made while the comparer's exception unwinds, takes it there again. `met` answers
+// whether the cycle and the sort did meet like that.
+DN2CPP_NOINLINE bool LosesSortedPayload(bool cycleOpen, bool* met)
+{
+    RunUnregistered(ClearMoveArrays, nullptr);
+    GC_gcollect();
+    GC_invoke_finalizers();
+    g_finalized = 0;
+    const GC_word cycle = GC_get_gc_no();
+
+    GC_disable();
+    RunRegistered(AllocPayload, nullptr);
+    RunRegistered(AllocChain, nullptr);
+    RunUnregistered(StoreChainAndPayload, nullptr);
+    if (cycleOpen)
+    {
+        GC_enable();
+        GC_start_incremental_collection();
+        GC_disable();
+    }
+
+    g_sort_waits = false;
+    g_sort_paused = false;
+    std::thread sorter(SortPausing, cycleOpen);
+    while (!g_sort_waits)
+        std::this_thread::yield();
+    GC_enable();
+    *met = g_sort_paused && GC_get_gc_no() == cycle;
+    if (cycleOpen)
+        FinishCollection();
+    else
+    {
+        RunUnregistered(RecordArray, nullptr);
+        GC_start_incremental_collection();
+        bool lookedInside = false;
+        while (!lookedInside && GC_collect_a_little() != 0)
+            RunUnregistered(QueryChainMark, &lookedInside);
+        *met = *met && lookedInside;
+    }
+    g_sort_waits = false;
+    sorter.join();
+
+    FinishCollection();
+    GC_invoke_finalizers();
+    return g_finalized != 0;
+}
+
 } // namespace
 
 int main()
@@ -343,6 +644,8 @@ int main()
     g_ballast = static_cast<void**>(dn2cpp_alloc_pinned(sizeof(void*)));
     GrowBallast(1 << 17);
     RunRegistered(CreateHolder, nullptr);
+    g_moves = static_cast<MoveArrays*>(dn2cpp_alloc_pinned(sizeof(MoveArrays)));
+    RunRegistered(CreateMoveArrays, nullptr);
     if (g_thread_failed)
     {
         std::fprintf(stderr, "FAIL: a probe thread could not register with the"
@@ -402,24 +705,39 @@ int main()
         }
     }
 
+    // Stop-the-world has no window by construction, so the count is reported only
+    // where it means something.
+    if (incremental)
+    {
+        std::printf("window held: %d of %d\n", windowHeldMin, kSteps);
+        if (windowHeldMin < kSteps)
+        {
+            std::fprintf(stderr, "FAIL: the mark cycle completed before the store in %d"
+                                 " of %d trials of '%s', so those trials tested nothing\n",
+                         kSteps - windowHeldMin, kSteps, kSubjectNames[windowFailedSubject]);
+            return 1;
+        }
+    }
+
+    for (int move = 0; move < MoveCount; move++)
+        std::printf("%s: %s\n", kMoveNames[move], LosesMovedPayload(move) ? "lost" : "kept");
+
+    bool endMet = false;
+    bool startMet = false;
+    std::printf("cycle ends inside a sort: %s\n", LosesSortedPayload(true, &endMet) ? "lost" : "kept");
+    std::printf("cycle starts inside a sort: %s\n",
+                LosesSortedPayload(false, &startMet) ? "lost" : "kept");
+
     if (g_thread_failed)
     {
         std::fprintf(stderr, "FAIL: a probe thread could not register with the"
                              " collector, so its payload was never allocated\n");
         return 1;
     }
-
-    // Stop-the-world has no window by construction, so the count is reported only
-    // where it means something.
-    if (!incremental)
-        return 0;
-
-    std::printf("window held: %d of %d\n", windowHeldMin, kSteps);
-    if (windowHeldMin < kSteps)
+    if (incremental && !(endMet && startMet))
     {
-        std::fprintf(stderr, "FAIL: the mark cycle completed before the store in %d"
-                             " of %d trials of '%s', so those trials tested nothing\n",
-                     kSteps - windowHeldMin, kSteps, kSubjectNames[windowFailedSubject]);
+        std::fprintf(stderr, "FAIL: the cycle that was to %s inside a sort missed it, so"
+                             " that sort tested nothing\n", endMet ? "start" : "end");
         return 1;
     }
     return 0;

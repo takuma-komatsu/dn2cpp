@@ -920,6 +920,17 @@ internal sealed partial class MethodCompiler
     private static string SortElemSize(TypeDesc elem) =>
         $"(int32_t)sizeof({CppTypes.StorageOf(elem)})";
 
+    /// <summary>Whether elements of type <paramref name="elem"/> provably hold no managed
+    /// reference, so that moving them is no concern of the collector's. Canonical width and
+    /// reference placeholders preserve GC layout. ANY templates and unresolved layouts prove
+    /// nothing.</summary>
+    private static bool IsReferenceFreeElement(TypeDesc elem) =>
+        elem.Kind is TypeKind.Primitive or TypeKind.Pointer or TypeKind.Class
+        && elem.Class is not { ShapeReady: false }
+        && !Compilation.ContainsCanonAny(elem)
+        && !Compilation.ContainsGenericVar(elem)
+        && !elem.ContainsGcReferences();
+
     /// <summary>The captureless thunk a comparer-driven sort calls back through — ABI
     /// <c>int32_t(void* ctx, E, E)</c>, see <see cref="SortCbParam"/> — for a comparer
     /// OBJECT: an <c>IComparer&lt;T&gt;</c> (resolve the interface on the ctx object's
@@ -1135,17 +1146,11 @@ internal sealed partial class MethodCompiler
 
         if (name == "Reverse")
         {
-            // Canonical width and reference placeholders preserve GC layout.
-            // ANY templates and unresolved layouts cannot opt into native scratch.
             string rev = RepOf(t) switch
             {
                 ArrRep.I4 => "dn2cpp_array_reverse_i4",
                 ArrRep.Ref => "dn2cpp_array_reverse_ref",
-                _ when (t.Kind is TypeKind.Primitive or TypeKind.Pointer or TypeKind.Class)
-                    && t.Class is not { ShapeReady: false }
-                    && !Compilation.ContainsCanonAny(t)
-                    && !Compilation.ContainsGenericVar(t)
-                    && !t.ContainsGcReferences() => "dn2cpp_array_reverse_n_no_refs",
+                _ when IsReferenceFreeElement(t) => "dn2cpp_array_reverse_n_no_refs",
                 _ => "dn2cpp_array_reverse_n",
             };
             Emit($"{rev}({arrT}, {startT}, {countT});");

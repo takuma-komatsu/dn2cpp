@@ -17,6 +17,21 @@
 
 // ---- Array.Sort / Array.Reverse ----
 
+namespace {
+// Records `storage` around moves of its references by plain stores, on every way out. The
+// record ahead of the first store is for a mark that ends among them: its last phase rescans
+// only what is recorded by then. The one after the last store is for a mark that has used up
+// the first and scanned the storage half way. Any address in a block stands for all of it.
+struct Dn2CppRefMoveScope
+{
+    explicit Dn2CppRefMoveScope(void* p) : storage(p) { dn2cpp_gc_write_barrier_if_heap(storage); }
+    ~Dn2CppRefMoveScope() { dn2cpp_gc_write_barrier_if_heap(storage); }
+    Dn2CppRefMoveScope(const Dn2CppRefMoveScope&) = delete;
+    Dn2CppRefMoveScope& operator=(const Dn2CppRefMoveScope&) = delete;
+    void* const storage;
+};
+} // namespace
+
 // Match the default string comparer: null sorts first, including before "".
 static inline bool dn2cpp_string_less(Dn2CppObject* x, Dn2CppObject* y)
 {
@@ -32,20 +47,28 @@ void dn2cpp_array_reverse_i4(Dn2CppArrayI4* a, int32_t start, int32_t count)
 
 void dn2cpp_array_reverse_ref(Dn2CppArrayRef* a, int32_t start, int32_t count)
 {
+    Dn2CppRefMoveScope moved(a);
     for (int32_t i = start, j = start + count - 1; i < j; i++, j--)
         std::swap(a->data[i], a->data[j]);
 }
 
 template <bool ScanScratch>
-static void dn2cpp_array_reverse_n_impl(Dn2CppArrayN* a, int32_t start, int32_t count)
+static void dn2cpp_reverse_elements(char* base, int32_t es, int32_t count)
 {
     if (count < 2)
         return;
-    int32_t es = a->elemSize;
-    char* base = a->data + static_cast<size_t>(start) * static_cast<size_t>(es);
-    // Reverse whole elements at a time. The typed views are sound because the data
-    // is 16-byte aligned and `start * es` keeps `base` aligned to `es`.
-    switch (es)
+    if (ScanScratch && es == static_cast<int32_t>(sizeof(void*)))
+    {
+        // Not std::reverse: a vectorized one holds elements in registers alone, and the scan
+        // of a stopped thread does not read every vector register.
+        void** words = reinterpret_cast<void**>(base);
+        for (int32_t i = 0, j = count - 1; i < j; i++, j--)
+            std::swap(words[i], words[j]);
+        return;
+    }
+    // Reverse whole elements at a time where a typed view is sound. Array data always is
+    // aligned to `es`; a span of 8-byte structs on a 32-bit target need not be.
+    switch (reinterpret_cast<uintptr_t>(base) % static_cast<uintptr_t>(es) == 0 ? es : 0)
     {
         case 1: std::reverse(reinterpret_cast<uint8_t*>(base),  reinterpret_cast<uint8_t*>(base)  + count); return;
         case 2: std::reverse(reinterpret_cast<uint16_t*>(base), reinterpret_cast<uint16_t*>(base) + count); return;
@@ -54,7 +77,7 @@ static void dn2cpp_array_reverse_n_impl(Dn2CppArrayN* a, int32_t start, int32_t 
         default: break;
     }
     const size_t bytes = static_cast<size_t>(es);
-    char stackTmp[64];
+    alignas(void*) char stackTmp[64]; // the stack scan reads aligned words only
     const bool heapScratch = bytes > sizeof(stackTmp);
     char* tmp = stackTmp;
     if (heapScratch)
@@ -91,18 +114,26 @@ static void dn2cpp_array_reverse_n_impl(Dn2CppArrayN* a, int32_t start, int32_t 
     }
 }
 
+void dn2cpp_span_reverse_n(void* p, int32_t n, int32_t elemSize)
+{
+    Dn2CppRefMoveScope moved(p);
+#ifdef DN2CPP_USE_BOEHM_GC
+    dn2cpp_reverse_elements<true>(static_cast<char*>(p), elemSize, n);
+#else
+    dn2cpp_reverse_elements<false>(static_cast<char*>(p), elemSize, n);
+#endif
+}
+
 void dn2cpp_array_reverse_n(Dn2CppArrayN* a, int32_t start, int32_t count)
 {
-#ifdef DN2CPP_USE_BOEHM_GC
-    dn2cpp_array_reverse_n_impl<true>(a, start, count);
-#else
-    dn2cpp_array_reverse_n_impl<false>(a, start, count);
-#endif
+    dn2cpp_span_reverse_n(a->data + static_cast<size_t>(start) * static_cast<size_t>(a->elemSize),
+                          count, a->elemSize);
 }
 
 void dn2cpp_array_reverse_n_no_refs(Dn2CppArrayN* a, int32_t start, int32_t count)
 {
-    dn2cpp_array_reverse_n_impl<false>(a, start, count);
+    dn2cpp_reverse_elements<false>(
+        a->data + static_cast<size_t>(start) * static_cast<size_t>(a->elemSize), a->elemSize, count);
 }
 
 void dn2cpp_array_sort_i4(Dn2CppArrayI4* a, int32_t start, int32_t count)
@@ -138,7 +169,7 @@ void dn2cpp_array_sort_r8(Dn2CppArrayN* a, int32_t start, int32_t count)
 
 void dn2cpp_array_sort_str(Dn2CppArrayRef* a, int32_t start, int32_t count)
 {
-    std::sort(a->data + start, a->data + start + count, dn2cpp_string_less);
+    dn2cpp_span_sort_str(a->data + start, count);
 }
 
 // Comparer-driven sort: order `count` elements from `start` by a managed
@@ -180,6 +211,7 @@ static void dn2cpp_stable_sort_ref(Dn2CppObject** p, int32_t n, void* ctx,
         return;
     auto** scratch = static_cast<Dn2CppObject**>(
         dn2cpp_alloc(sizeof(Dn2CppObject*) * static_cast<size_t>(n)));
+    Dn2CppRefMoveScope moved(p);
     Dn2CppObject** src = p;
     Dn2CppObject** dst = scratch;
     for (int32_t width = 1; width < n; width *= 2)
@@ -322,6 +354,7 @@ static void dn2cpp_stable_sort_n(char* base, int32_t n, size_t es, void* ctx,
     if (n < 2)
         return;
     char* scratch = static_cast<char*>(dn2cpp_alloc(es * static_cast<size_t>(n)));
+    Dn2CppRefMoveScope moved(base);
     char* src = base;
     char* dst = scratch;
     for (int32_t width = 1; width < n; width *= 2)
@@ -408,6 +441,7 @@ void dn2cpp_sort_pair(void* keys, int32_t keyStride, void* items, int32_t itemSt
         if (v != nullptr)
             std::memcpy(vbuf + static_cast<size_t>(i) * vs, v + src * vs, vs);
     }
+    Dn2CppRefMoveScope movedKeys(k), movedItems(v);
     std::memcpy(k, kbuf, ks * static_cast<size_t>(count));
     if (v != nullptr)
         std::memcpy(v, vbuf, vs * static_cast<size_t>(count));
@@ -422,6 +456,7 @@ void dn2cpp_span_sort_r8(double* p, int32_t n) { std::sort(p, p + n, dn2cpp_floa
 
 void dn2cpp_span_sort_str(Dn2CppObject** p, int32_t n)
 {
+    Dn2CppRefMoveScope moved(p);
     std::sort(p, p + n, dn2cpp_string_less);
 }
 
@@ -742,12 +777,13 @@ void dn2cpp_array_reverse_dyn(Dn2CppObject* a, int32_t index, int32_t length)
             return;
         dn2cpp_array_get_value(a, static_cast<int64_t>(index));
     }
-    char tmp[64];
+    alignas(void*) char tmp[64]; // the stack scan reads aligned words only
     int32_t w = v.elemSize;
     if (w > 64)
         dn2cpp_throw_platform_not_supported("Array.Reverse over >64-byte elements is not supported");
     char* lo = v.data + static_cast<size_t>(offset) * w;
     char* hi = v.data + static_cast<size_t>(offset + length - 1) * w;
+    Dn2CppRefMoveScope moved(lo);
     while (lo < hi)
     {
         std::memcpy(tmp, lo, w);

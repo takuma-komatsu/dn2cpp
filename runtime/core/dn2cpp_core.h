@@ -5089,7 +5089,8 @@ inline void dn2cpp_gc_store_ref(std::atomic<T*>* slot, T* value)
     dn2cpp_gc_write_ref_barrier(slot, value);
 }
 
-// Reference-bearing bulk moves must use this rather than raw memmove.
+// Reference-bearing bulk moves must use this rather than raw memmove. References moved
+// within their storage by plain stores need it recorded before the first and after the last.
 void dn2cpp_gc_memmove_refs(void* destination, const void* source, size_t bytes);
 
 // True when `p` names memory the incremental collector may have write-protected.
@@ -6851,6 +6852,8 @@ void dn2cpp_array_reverse_ref(Dn2CppArrayRef* a, int32_t start, int32_t count);
 void dn2cpp_array_reverse_n(Dn2CppArrayN* a, int32_t start, int32_t count);
 // Only for element layouts proven not to carry managed references.
 void dn2cpp_array_reverse_n_no_refs(Dn2CppArrayN* a, int32_t start, int32_t count);
+// span.Reverse() over any other element layout.
+void dn2cpp_span_reverse_n(void* p, int32_t n, int32_t elemSize);
 void dn2cpp_array_sort_i4(Dn2CppArrayI4* a, int32_t start, int32_t count);   // signed int32
 void dn2cpp_array_sort_i8(Dn2CppArrayN* a, int32_t start, int32_t count);    // int64 (long[])
 void dn2cpp_array_sort_r8(Dn2CppArrayN* a, int32_t start, int32_t count);    // double[]
