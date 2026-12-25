@@ -42,6 +42,9 @@ namespace StringInterp
             if (args.Length > 0 && args[0] == "before-generic-enum")
                 return;
             InterpHandlerSubset.Program.__SharedEnumInterpolationGate();
+            if (args.Length > 0 && args[0] == "before-negative-holes")
+                return;
+            InterpHandlerSubset.Program.__NegativeHoleGate();
         }
     }
 }

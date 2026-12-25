@@ -61,16 +61,15 @@ void dn2cpp_fill_nonsecure_random(void* buffer, int32_t length)
 
 Dn2CppString* dn2cpp_int_to_string(int32_t v)
 {
-    char buf[16];
-    int len = std::snprintf(buf, sizeof(buf), "%d", v);
-    return dn2cpp_string_from_ascii(buf, len);
+    return dn2cpp_long_to_string(v);
 }
 
 Dn2CppString* dn2cpp_long_to_string(int64_t v)
 {
-    char buf[24];
-    int len = std::snprintf(buf, sizeof(buf), "%lld", static_cast<long long>(v));
-    return dn2cpp_string_from_ascii(buf, len);
+    char16_t text[20];
+    char16_t* end = text + 20;
+    char16_t* start = dn2cpp_write_decimal_signed(end, v);
+    return dn2cpp_string_from_chars(start, static_cast<int32_t>(end - start));
 }
 
 // ---- Math.Round with an explicit MidpointRounding mode ----

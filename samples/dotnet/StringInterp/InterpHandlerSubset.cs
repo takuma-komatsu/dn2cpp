@@ -5,7 +5,9 @@
 // takes. The handler is the growable Dn2CppISB, so provider/initialBuffer are discarded.
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text;
 namespace InterpHandlerSubset;
 
 
@@ -60,6 +62,18 @@ class Program
         Console.WriteLine($"2 bytes={Try(() => I16.Short)}|{Try(() => U16.UShort)}");
         Console.WriteLine($"4 bytes={Try(() => I32.Int)}|{Try(() => U32.UInt)}|{Try(() => 0u)}");
         Console.WriteLine($"8 bytes={Try(() => I64.Long)}|{Try(() => U64.ULong)}");
+    }
+
+    // Each of these writes the digits into its own buffer, behind the culture's sign.
+    internal static void __NegativeHoleGate()
+    {
+        var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        culture.NumberFormat.NegativeSign = "~~";
+        CultureInfo.CurrentCulture = culture;
+        Span<char> span = stackalloc char[8];
+        (-7).TryFormat(span, out int written);
+        Console.WriteLine($"negative holes: {-5} {long.MinValue} {new StringBuilder().Append($"{-6}")} {span[..written]}");
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
     }
 
     private static string Try<T>(Func<T> f) => $"{f()}";

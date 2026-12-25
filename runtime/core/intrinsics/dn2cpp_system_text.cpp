@@ -294,6 +294,31 @@ Dn2CppStringBuilder* dn2cpp_sb_append_char(Dn2CppStringBuilder* sb, char16_t c)
     return sb;
 }
 
+Dn2CppStringBuilder* dn2cpp_sb_append_int(Dn2CppStringBuilder* sb, int64_t v)
+{
+    char16_t text[20];
+    char16_t* end = text + 20;
+    char16_t* start = dn2cpp_write_decimal_signed(end, v);
+    return dn2cpp_sb_append_chars(sb, start, static_cast<int32_t>(end - start));
+}
+
+Dn2CppStringBuilder* dn2cpp_sb_append_uint(Dn2CppStringBuilder* sb, uint64_t v)
+{
+    char16_t text[20];
+    char16_t* end = text + 20;
+    char16_t* start = dn2cpp_write_decimal(end, v);
+    return dn2cpp_sb_append_chars(sb, start, static_cast<int32_t>(end - start));
+}
+
+Dn2CppStringBuilder* dn2cpp_sb_append_hole_int(Dn2CppStringBuilder* sb, int64_t v)
+{
+    int32_t written;
+    if (!dn2cpp_try_format_int_c(v, 8, nullptr, sb->buf + sb->length, sb->capacity - sb->length, &written, nullptr))
+        return dn2cpp_sb_append_str(sb, dn2cpp_format_int(v, 8, nullptr)); // one append, for Capacity
+    sb->length += written;
+    return sb;
+}
+
 Dn2CppStringBuilder* dn2cpp_sb_append_repeat(Dn2CppStringBuilder* sb, char16_t value, int32_t repeatCount)
 {
     if (repeatCount < 0)

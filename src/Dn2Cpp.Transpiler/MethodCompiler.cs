@@ -788,6 +788,8 @@ internal sealed partial class MethodCompiler : IEvalStack
             Emit("dn2cpp_null_check(a0);");
             Emit("if (a1 != nullptr) dn2cpp_textinfo_require_invariant(a0);");
         }
+        if (CoreIntrinsics.IsBuilderHoleAppend(_method))
+            EmitBuilderHoleShortcut(_method.Context.MethodArgs[0]);
         if (_method.IsRuntimeAsync)
             BeginRuntimeAsyncBody(insns);
         // Calls assign to CLI argument storage even when the native ABI promotes enums.

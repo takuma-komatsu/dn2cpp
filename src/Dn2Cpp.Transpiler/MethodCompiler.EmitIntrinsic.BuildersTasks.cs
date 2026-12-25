@@ -323,12 +323,12 @@ internal sealed partial class MethodCompiler
                     // uint shares the I4 stack slot but must format unsigned — the
                     // signed formatter would render values above Int32.MaxValue as
                     // negative. Truncate through uint32_t against sign-extension.
-                    { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.UInt32 } => $"dn2cpp_sb_append_str({sb}, dn2cpp_format_uint((uint64_t)(uint32_t)({arg.Expr}), 4, nullptr))",
-                    { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.UInt64 } => $"dn2cpp_sb_append_str({sb}, dn2cpp_format_uint((uint64_t)({arg.Expr}), 8, nullptr))",
+                    { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.UInt32 } => $"dn2cpp_sb_append_uint({sb}, (uint32_t)({arg.Expr}))",
+                    { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.UInt64 } => $"dn2cpp_sb_append_uint({sb}, (uint64_t)({arg.Expr}))",
                     { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Int32
                         or PrimitiveTypeCode.SByte or PrimitiveTypeCode.Byte
-                        or PrimitiveTypeCode.Int16 or PrimitiveTypeCode.UInt16 } => $"dn2cpp_sb_append_str({sb}, dn2cpp_int_to_string({arg.Expr}))",
-                    { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Int64 } => $"dn2cpp_sb_append_str({sb}, dn2cpp_long_to_string({arg.Expr}))",
+                        or PrimitiveTypeCode.Int16 or PrimitiveTypeCode.UInt16 } => $"dn2cpp_sb_append_int({sb}, (int32_t)({arg.Expr}))",
+                    { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Int64 } => $"dn2cpp_sb_append_int({sb}, (int64_t)({arg.Expr}))",
                     { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Double } => $"dn2cpp_sb_append_str({sb}, dn2cpp_double_to_string({arg.Expr}))",
                     { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Single } => $"dn2cpp_sb_append_str({sb}, dn2cpp_float_to_string((float)({arg.Expr})))",
                     { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean } => $"dn2cpp_sb_append_str({sb}, dn2cpp_bool_to_string({arg.Expr}))",

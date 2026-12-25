@@ -680,13 +680,12 @@ internal sealed partial class Compilation
         "dn2cpp_str_trim",          // Trim/TrimStart/TrimEnd (+ _set)
         "dn2cpp_str_to_case(",      // ToUpper/ToLower
         "dn2cpp_str_normalize(",    // the non-allocating probe spells str_is_normalized
-        // Value formatting: every *_to_string / format_* returns a fresh string
-        // (dn2cpp_bool_to_string included — it builds "True"/"False", no cache).
+        // Value formatting: every *_to_string / format_* returns a fresh string,
+        // except dn2cpp_bool_to_string, whose two literals are interned once.
         "dn2cpp_int_to_string(",
         "dn2cpp_long_to_string(",
         "dn2cpp_double_to_string",  // + _c
         "dn2cpp_float_to_string",   // + _c
-        "dn2cpp_bool_to_string(",
         "dn2cpp_char_to_string(",
         "dn2cpp_decimal_to_string(",
         "dn2cpp_datetime_to_string(",

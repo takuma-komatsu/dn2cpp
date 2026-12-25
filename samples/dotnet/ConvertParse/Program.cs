@@ -93,6 +93,9 @@ namespace ConvertParse
             if (args.Length > 0 && args[0] == "before-value-type-converter")
                 return;
             TypeConverterSrSubset.Program.RunValueTypeConverter();
+            if (args.Length > 0 && args[0] == "before-powers-of-two")
+                return;
+            FloatRoundtripSubset.Program.RunPowersOfTwo();
         }
     }
 }

@@ -1962,7 +1962,7 @@ internal sealed partial class MethodCompiler
     /// <paramref name="utf8"/>) arms: lower to dn2cpp_try_format_int|uint[_utf8]_c, the same
     /// byteWidth-aware formatter cores as ToString(format), writing into the span's buffer
     /// with .NET semantics (fits ⇒ write + count + true; too short ⇒ buffer untouched +
-    /// 0 + false). format span -> Dn2CppString* (empty = "G"); provider routed
+    /// 0 + false). format span -> Dn2CppString* (empty = "G" = null); provider routed
     /// (null = current culture, .NET's rule).</summary>
     private void EmitIntegerTryFormat(string declType, MethodSignature<TypeDesc> sig, bool utf8)
     {
@@ -1972,7 +1972,7 @@ internal sealed partial class MethodCompiler
         string fmtSpanCt = CppTypes.Of(sig.ParameterTypes[2]);  // ReadOnlySpan<char>
         string fmtPtr = SpanPtr(Pop(), fmtSpanCt);
         string fmt = NewTemp("Dn2CppString*");
-        Emit($"{fmt} = dn2cpp_string_from_chars((const char16_t*){fmtPtr}->f__reference, {fmtPtr}->f__length);");
+        Emit($"{fmt} = {fmtPtr}->f__length == 0 ? nullptr : dn2cpp_string_from_chars((const char16_t*){fmtPtr}->f__reference, {fmtPtr}->f__length);");
         string wrote = Cast(Pop(), "int32_t*");                  // out int chars/bytesWritten
         string destSpanCt = CppTypes.Of(sig.ParameterTypes[0]); // Span<char> / Span<byte>
         string destPtr = SpanPtr(Pop(), destSpanCt);

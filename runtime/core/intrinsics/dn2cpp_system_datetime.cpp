@@ -130,8 +130,6 @@ int32_t dn2cpp_timespan_hash(Dn2CppTimeSpan a) { return (int32_t)a.ticks ^ (int3
 Dn2CppString* dn2cpp_timespan_to_string(Dn2CppTimeSpan a)
 {
     int64_t ticks = a.ticks;
-    char buf[40]; int o = 0;
-    if (ticks < 0) buf[o++] = '-';
     // Split on the signed value, then take the magnitude of each component (avoids
     // overflowing on TimeSpan.MinValue, where abs(ticks) would not fit int64).
     int64_t days = ticks / DN2CPP_TPD;
@@ -145,12 +143,21 @@ Dn2CppString* dn2cpp_timespan_to_string(Dn2CppTimeSpan a)
     if (mins < 0) mins = -mins;
     if (secs < 0) secs = -secs;
     if (frac < 0) frac = -frac;
-    char tmp[24];
-    if (days != 0) { int k = std::snprintf(tmp, sizeof(tmp), "%lld.", (long long)days); for (int i = 0; i < k; i++) buf[o++] = tmp[i]; }
-    int k = std::snprintf(tmp, sizeof(tmp), "%02d:%02d:%02d", hours, mins, secs);
-    for (int i = 0; i < k; i++) buf[o++] = tmp[i];
-    if (frac != 0) { int j = std::snprintf(tmp, sizeof(tmp), ".%07lld", (long long)frac); for (int i = 0; i < j; i++) buf[o++] = tmp[i]; }
-    return dn2cpp_string_from_utf8(buf, o);
+    // "[-][d.]hh:mm:ss[.fffffff]", from its end.
+    char16_t buf[40];
+    char16_t* const end = buf + 40;
+    char16_t* p = end;
+    auto field = [&p](int64_t value, int width) {
+        char16_t* const stop = p - width;
+        for (p = dn2cpp_write_decimal(p, static_cast<uint64_t>(value)); p > stop;) *--p = u'0';
+    };
+    if (frac != 0) { field(frac, 7); *--p = u'.'; }
+    field(secs, 2); *--p = u':';
+    field(mins, 2); *--p = u':';
+    field(hours, 2);
+    if (days != 0) { *--p = u'.'; field(days, 1); }
+    if (ticks < 0) *--p = u'-';
+    return dn2cpp_string_from_chars(p, static_cast<int32_t>(end - p));
 }
 
 // ---- DateTime ----
