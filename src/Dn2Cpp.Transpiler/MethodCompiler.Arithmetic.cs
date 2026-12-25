@@ -976,6 +976,22 @@ internal sealed partial class MethodCompiler
              + $"[{compare.VtableSlot}])(({itf.CppStructName}*)_o, _a, _b); }}";
     }
 
+    /// <summary>The context and callback arguments of a sort ordered by the
+    /// <c>Comparison&lt;T&gt;</c> in <paramref name="cmpT"/>, which is not null. A delegate with
+    /// a single target hands over that target and its method: they have the callback's ABI when
+    /// elements are passed by value and the invoker converts none of them. Only an invocation
+    /// list has to be walked, by <see cref="ComparerThunk"/>.</summary>
+    private string ComparisonArgs(TypeDesc elem, ClassInfo ccls, string cmpT)
+    {
+        string thunk = ComparerThunk(elem, ccls);
+        if (RepOf(elem) == ArrRep.N || IsNfiCppType(CppTypes.Of(elem)))
+            return $"(void*){cmpT}, {thunk}";
+        string p = SortCbParam(elem), dg = NewTemp(ccls.CppStructName + "*");
+        Emit($"{dg} = ({ccls.CppStructName}*){cmpT};");
+        return $"{dg}->f_prev == nullptr ? (void*){dg}->f_target : (void*){dg}, "
+             + $"{dg}->f_prev == nullptr ? (int32_t (*)(void*, {p}, {p})){dg}->f_method : {thunk}";
+    }
+
     /// <summary>The object <c>Comparer&lt;T&gt;.Default</c> returns
     /// (<see cref="Compilation.DefaultComparerObject"/>), at a sort site. There is no
     /// get_Default call token to key an rgctx slot on, so a placeholder-bearing element
@@ -1225,7 +1241,7 @@ internal sealed partial class MethodCompiler
             // A Comparison<T> has no default order to fall back on: null is .NET's
             // ArgumentNullException.
             Emit($"if ({cmpT} == nullptr) dn2cpp_throw_argument_null_param(\"comparison\");");
-            EmitSortCall($"{cmpFn}({arrT}, {startT}, {countT}, (void*){cmpT}, {ComparerThunk(t, ccls)});", (cmpT, "nullptr"));
+            EmitSortCall($"{cmpFn}({arrT}, {startT}, {countT}, {ComparisonArgs(t, ccls, cmpT)});", (cmpT, "nullptr"));
             return;
         }
         Emit($"if ({cmpT} != nullptr) {{");
