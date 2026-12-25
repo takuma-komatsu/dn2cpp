@@ -23,13 +23,7 @@ internal sealed partial class MethodCompiler
             factor = NewTemp(cpp);
             Emit($"{factor} = dn2cpp_vec_subtract<{element}, {width}>(dn2cpp_vec_create_broadcast<{element}, {width}>(({element})1), {amount});");
             finalAddend = NewTemp(cpp);
-            Emit($"{finalAddend} = dn2cpp_vec_multiply<{element}, {width}>({Value(right)}, {amount});");
-            // Inlining must not contract the addend multiplication into the final addition.
-            string lane = NewTemp("int32_t"), rounded = NewTemp("volatile " + element);
-            Emit($"for ({lane} = 0; {lane} < {width} / sizeof({element}); ++{lane}) {{");
-            Emit($"    {rounded} = dn2cpp_vec_get<{element}>({finalAddend}, {lane});");
-            Emit($"    dn2cpp_vec_set<{element}>({finalAddend}, {lane}, {rounded});");
-            Emit("}");
+            Emit($"{finalAddend} = dn2cpp_vec_multiply_rounded<{element}, {width}>({Value(right)}, {amount});");
         }
         Push(StackKind.Struct, cpp, $"dn2cpp_vec_multiply_add_estimate<{element}, {width}>({Value(left)}, {factor}, {finalAddend})");
         Top = Top with { StaticType = type };
