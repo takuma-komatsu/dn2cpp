@@ -56,5 +56,12 @@ namespace FloatRoundtripSubset
             Console.WriteLine(sb.ToString());
             Console.WriteLine("d=" + (1.0 / 3.0) + " f=" + (1f / 3f));
         }
+
+        // The shortest digits need not be the exact value rounded to that length: below
+        // a power of two the next value is only half as far away as above it.
+        internal static void RunPowersOfTwo()
+        {
+            Console.WriteLine("Powers of two: " + 5.9604644775390625E-08 + " " + 1.54742505E+26f);
+        }
     }
 }

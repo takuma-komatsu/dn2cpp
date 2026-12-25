@@ -9,6 +9,8 @@
 #include "platform/dn2cpp_pal.h"
 #include "platform/dn2cpp_locale_id.h"
 
+#include <algorithm>
+#include <charconv>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -2525,108 +2527,82 @@ Dn2CppString* dn2cpp_localize_ascii(const char* buf, int len, const Dn2CppNumber
     return result;
 }
 
-static Dn2CppString* dn2cpp_float_format(double v, int maxSig, int sciThreshold, bool roundTripFloat,
-                                         bool lowerExponent, const Dn2CppNumberFormatInfo* nfi)
+// The default, "G" and "R" text of a floating-point value: the fewest digits that
+// round-trip at the value's own precision (`single` = float). Scientific below 1E-04
+// and from the digit count that always round-trips, 17 for double and 9 for float.
+static Dn2CppString* dn2cpp_float_format(double v, bool single, bool lowerExponent,
+                                         const Dn2CppNumberFormatInfo* nfi)
 {
     nfi = dn2cpp_nfi_or_current(nfi);
     if (std::isnan(v)) return nfi->nan;
     if (std::isinf(v)) return v < 0 ? nfi->negInf : nfi->posInf;
-    bool neg = std::signbit(v);
-    double mag = neg ? -v : v;
-    char out[64];
+
+    // "[-]d[.ddd]e+XX", the layout of .NET's scientific form as well.
+    char sci[32];
+    char* end = (single
+        ? std::to_chars(sci, sci + sizeof(sci), static_cast<float>(v), std::chars_format::scientific)
+        : std::to_chars(sci, sci + sizeof(sci), v, std::chars_format::scientific)).ptr;
+    char* mark = std::find(sci, end, 'e');
+    int exponent = 0;
+    for (const char* p = mark + 2; p < end; p++) exponent = exponent * 10 + (*p - '0');
+    if (mark[1] == '-') exponent = -exponent;
+    if (exponent < -4 || exponent >= (single ? 9 : 17))
+    {
+        if (!lowerExponent) *mark = 'E';
+        return dn2cpp_localize_ascii(sci, static_cast<int>(end - sci), nfi);
+    }
+
+    char out[32];
     int pos = 0;
-    if (neg) out[pos++] = '-';
-    if (mag == 0.0) { out[pos++] = '0'; return dn2cpp_localize_ascii(out, pos, nfi); }
-
-    // Find the fewest significant digits whose decimal text round-trips to the same
-    // value — exactly .NET's shortest-digit selection.
-    char sci[40];
-    int p = maxSig;
-    for (int q = 1; q <= maxSig; q++)
+    char* digit = sci;
+    if (*digit == '-') out[pos++] = *digit++;
+    if (digit + 1 < mark) // close the gap of the decimal point
     {
-        std::snprintf(sci, sizeof(sci), "%.*e", q - 1, mag);
-        double back = std::strtod(sci, nullptr);
-        bool ok = roundTripFloat ? ((float)back == (float)mag) : (back == mag);
-        if (ok) { p = q; break; }
+        digit[1] = digit[0];
+        digit++;
     }
-    std::snprintf(sci, sizeof(sci), "%.*e", p - 1, mag);
-
-    // sci is "d[.ddd]e±XX": pull the significant digits and the exponent of the lead
-    // digit, then strip any trailing zeros the rounding introduced.
-    char dig[20];
-    int L = 0;
-    const char* s = sci;
-    dig[L++] = *s++;
-    if (*s == '.') { s++; while (*s != 'e' && *s != 'E') dig[L++] = *s++; }
-    while (*s != 'e' && *s != 'E') s++;
-    int E = std::atoi(s + 1);
-    while (L > 1 && dig[L - 1] == '0') L--;
-
-    if (E < -4 || E >= sciThreshold)
+    for (int place = exponent > 0 ? exponent : 0; place >= 0 || digit < mark; place--)
     {
-        out[pos++] = dig[0];
-        if (L > 1) { out[pos++] = '.'; for (int i = 1; i < L; i++) out[pos++] = dig[i]; }
-        out[pos++] = lowerExponent ? 'e' : 'E';
-        out[pos++] = E < 0 ? '-' : '+';
-        char eb[8];
-        int el = std::snprintf(eb, sizeof(eb), "%d", E < 0 ? -E : E);
-        if (el < 2) out[pos++] = '0';
-        for (int i = 0; i < el; i++) out[pos++] = eb[i];
-    }
-    else if (E >= L - 1)
-    {
-        for (int i = 0; i < L; i++) out[pos++] = dig[i];
-        for (int i = 0; i < E - (L - 1); i++) out[pos++] = '0';
-    }
-    else if (E >= 0)
-    {
-        for (int i = 0; i <= E; i++) out[pos++] = dig[i];
-        out[pos++] = '.';
-        for (int i = E + 1; i < L; i++) out[pos++] = dig[i];
-    }
-    else
-    {
-        out[pos++] = '0';
-        out[pos++] = '.';
-        for (int i = 0; i < -E - 1; i++) out[pos++] = '0';
-        for (int i = 0; i < L; i++) out[pos++] = dig[i];
+        if (place == -1) out[pos++] = '.';
+        out[pos++] = place > exponent || digit == mark ? '0' : *digit++;
     }
     return dn2cpp_localize_ascii(out, pos, nfi);
 }
 
 Dn2CppString* dn2cpp_double_to_string(double v)
 {
-    return dn2cpp_float_format(v, 17, 17, false, false, nullptr);
+    return dn2cpp_float_format(v, false, false, nullptr);
 }
 
 Dn2CppString* dn2cpp_float_to_string(float v)
 {
-    return dn2cpp_float_format(static_cast<double>(v), 9, 9, true, false, nullptr);
+    return dn2cpp_float_format(v, true, false, nullptr);
 }
 
 Dn2CppString* dn2cpp_double_to_string_c(double v, const Dn2CppNumberFormatInfo* n)
 {
-    return dn2cpp_float_format(v, 17, 17, false, false, n);
+    return dn2cpp_float_format(v, false, false, n);
 }
 
 Dn2CppString* dn2cpp_float_to_string_c(float v, const Dn2CppNumberFormatInfo* n)
 {
-    return dn2cpp_float_format(static_cast<double>(v), 9, 9, true, false, n);
+    return dn2cpp_float_format(v, true, false, n);
 }
 
 Dn2CppString* dn2cpp_double_to_string_lower_c(double v, const Dn2CppNumberFormatInfo* n)
 {
-    return dn2cpp_float_format(v, 17, 17, false, true, n);
+    return dn2cpp_float_format(v, false, true, n);
 }
 
 Dn2CppString* dn2cpp_float_to_string_lower_c(float v, const Dn2CppNumberFormatInfo* n)
 {
-    return dn2cpp_float_format(static_cast<double>(v), 9, 9, true, true, n);
+    return dn2cpp_float_format(v, true, true, n);
 }
 
 Dn2CppString* dn2cpp_bool_to_string(int32_t v)
 {
-    return v != 0 ? dn2cpp_string_from_ascii("True", 4) : dn2cpp_string_from_ascii("False", 5);
+    static Dn2CppString* const text[] = { dn2cpp_string_literal(u"False", 5), dn2cpp_string_literal(u"True", 4) };
+    return text[v != 0];
 }
 
 Dn2CppString* dn2cpp_string_concat_n(Dn2CppString** parts, int n)

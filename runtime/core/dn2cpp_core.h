@@ -5650,6 +5650,10 @@ void dn2cpp_native_library_free(void* handle);
 // changes internal bucketing, never an observed result). Fills `length` bytes at
 // `buffer` with a well-mixed xorshift32 stream from a fixed non-zero seed.
 void dn2cpp_fill_nonsecure_random(void* buffer, int32_t length);
+// Write the decimal digits of `v`, at most 20 characters, so that they end just before
+// `end`; return the first one. The signed form's sign is '-' whatever the culture.
+char16_t* dn2cpp_write_decimal(char16_t* end, uint64_t v);
+char16_t* dn2cpp_write_decimal_signed(char16_t* end, int64_t v);
 Dn2CppString* dn2cpp_int_to_string(int32_t v);
 Dn2CppString* dn2cpp_long_to_string(int64_t v);
 Dn2CppString* dn2cpp_double_to_string(double v);
@@ -8896,6 +8900,10 @@ struct Dn2CppISB
 Dn2CppISB dn2cpp_isb_new(int32_t literalLength, int32_t formattedCount);
 // Append a string as-is, whether it is a literal or an unaligned hole.
 void dn2cpp_isb_append_literal(Dn2CppISB* h, Dn2CppString* s);
+// Append an unaligned hole in its default format, without a string of its own.
+void dn2cpp_isb_append_char(Dn2CppISB* h, char16_t c);
+void dn2cpp_isb_append_int(Dn2CppISB* h, int64_t v);
+void dn2cpp_isb_append_uint(Dn2CppISB* h, uint64_t v);
 // Append an already-formatted hole value, padded to a minimum width: when
 // `alignment` > 0 the value is right-aligned (leading spaces), when < 0 it is
 // left-aligned (trailing spaces); 0 means no padding. Mirrors .NET's `,N`
@@ -9785,6 +9793,10 @@ Dn2CppStringBuilder* dn2cpp_sb_append_str(Dn2CppStringBuilder* sb, Dn2CppString*
 Dn2CppStringBuilder* dn2cpp_sb_append_str_range(Dn2CppStringBuilder* sb, Dn2CppString* value,
                                             int32_t startIndex, int32_t count);
 Dn2CppStringBuilder* dn2cpp_sb_append_char(Dn2CppStringBuilder* sb, char16_t c);
+Dn2CppStringBuilder* dn2cpp_sb_append_int(Dn2CppStringBuilder* sb, int64_t v);
+Dn2CppStringBuilder* dn2cpp_sb_append_uint(Dn2CppStringBuilder* sb, uint64_t v);
+// An interpolated hole, whose sign is the current culture's.
+Dn2CppStringBuilder* dn2cpp_sb_append_hole_int(Dn2CppStringBuilder* sb, int64_t v);
 Dn2CppStringBuilder* dn2cpp_sb_append_repeat(Dn2CppStringBuilder* sb, char16_t value, int32_t repeatCount);
 // Appends Environment.NewLine ("\r\n" on Windows, "\n" elsewhere) — used by the
 // AppendLine() family instead of a single append_char('\n'), so StringBuilder's

@@ -778,6 +778,63 @@ internal sealed partial class MethodCompiler
             : Reader.GetMemberReference((MemberReferenceHandle)ms.Method).DecodeMethodSignature(Comp.SigProvider, ctx);
     }
 
+    private static string WidenIntegralHole(StackEntry val, int byteWidth, bool isSigned)
+    {
+        if (isSigned)
+            return $"(int64_t){(byteWidth == 0 ? "(intptr_t)" : "")}({val.Expr})";
+        string uc = byteWidth switch { 0 => "uintptr_t", 1 => "uint8_t", 2 => "uint16_t", 4 => "uint32_t", _ => "uint64_t" };
+        return $"(uint64_t)({uc})({val.Expr})";
+    }
+
+    /// <summary>Appends an unaligned hole without a format straight to the handler's
+    /// buffer, or returns false when the type only formats into a string.</summary>
+    private bool TryEmitDirectHoleAppend(StackEntry self, TypeDesc t, StackEntry val)
+    {
+        if (t.Kind != TypeKind.Primitive)
+            return false;
+        string call;
+        if (t.Primitive == PrimitiveTypeCode.Char)
+            call = $"char((Dn2CppISB*)({self.Expr}), (char16_t)({val.Expr}))";
+        else if (IntegralHoleInfo(t.Primitive) is (int byteWidth, bool isSigned))
+        {
+            TaintIfCanonical(t, "enum-interpolation");
+            call = $"{(isSigned ? "int" : "uint")}((Dn2CppISB*)({self.Expr}), {WidenIntegralHole(val, byteWidth, isSigned)})";
+        }
+        else
+            return false;
+        Emit($"dn2cpp_isb_append_{call};");
+        return true;
+    }
+
+    /// <summary>Precedes the body of StringBuilder's <c>AppendFormatted&lt;T&gt;(T)</c>, whose interface
+    /// tests box a char or integer only to format it into a string. A handler with a provider
+    /// keeps the body: user code can see when the provider is asked, even for a positive value.</summary>
+    private void EmitBuilderHoleShortcut(TypeDesc t)
+    {
+        if (t.Kind != TypeKind.Primitive)
+            return;
+        var self = new StackEntry(_args[0].Name, _args[0].Kind, _args[0].CppType);
+        var val = new StackEntry(_args[1].Name, _args[1].Kind, _args[1].CppType);
+        var owner = _method.DeclaringClass.EnsureMembers();
+        string Field(string name) => FieldAccess(owner, owner.Fields.Single(f => f.Name == name), self);
+        string builder = $"dn2cpp_null_check({Field("_stringBuilder")})";
+        string append;
+        if (t.Primitive == PrimitiveTypeCode.Char)
+        {
+            string c = NewTemp("char16_t");
+            Emit($"{c} = (char16_t)({val.Expr});");
+            append = $"chars({builder}, &{c}, 1)";
+        }
+        else if (IntegralHoleInfo(t.Primitive) is (int byteWidth, bool isSigned))
+        {
+            TaintIfCanonical(t, "builder-format");
+            append = $"{(isSigned ? "hole_int" : "uint")}({builder}, {WidenIntegralHole(val, byteWidth, isSigned)})";
+        }
+        else
+            return;
+        Emit($"if ({Field("_provider")} == nullptr) {{ dn2cpp_sb_append_{append}; return; }}");
+    }
+
     /// <summary>Formats one interpolated-string hole value <paramref name="val"/> of
     /// static type <paramref name="t"/> into a <c>Dn2CppString*</c> C++ expression,
     /// honoring the <c>:fmt</c> specifier carried by <paramref name="formatExpr"/>
@@ -808,14 +865,7 @@ internal sealed partial class MethodCompiler
             // -1 is "FFFF", not "FFFFFFFF"). A native-int hole (byteWidth
             // 0) truncates/extends through intptr_t/uintptr_t and passes
             // sizeof(intptr_t), so the same output is right on 32-bit targets.
-            string w = ByteWidthExpr(byteWidth);
-            if (isSigned)
-            {
-                string sc = byteWidth == 0 ? "(intptr_t)" : "";
-                return $"dn2cpp_format_int((int64_t){sc}({val.Expr}), {w}, {formatExpr})";
-            }
-            string uc = byteWidth switch { 0 => "uintptr_t", 1 => "uint8_t", 2 => "uint16_t", 4 => "uint32_t", _ => "uint64_t" };
-            return $"dn2cpp_format_uint((uint64_t)({uc})({val.Expr}), {w}, {formatExpr})";
+            return $"dn2cpp_format_{(isSigned ? "int" : "uint")}({WidenIntegralHole(val, byteWidth, isSigned)}, {ByteWidthExpr(byteWidth)}, {formatExpr})";
         }
         if (t.Kind == TypeKind.Class && t.Class!.IsEnum)
         {

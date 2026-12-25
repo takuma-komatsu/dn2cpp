@@ -1881,6 +1881,8 @@ internal sealed partial class MethodCompiler
             var self = Pop(); // managed pointer to the handler
 
             var t = methodArgs[0];
+            if (pts.Length == 1 && TryEmitDirectHoleAppend(self, t, val))
+                return;
             string valStr = FormatInterpolationHole(t, val, formatExpr);
             EmitInterpolationHoleAppend(self, valStr, alignExpr);
             return;

@@ -26,6 +26,7 @@
 # significant digits without changing the unqualified exact layout.
 # MemoryExtensions.TryWrite formats an interpolated integer hole into a span.
 # Generic interpolation preserves enum names at each integer width.
+# Integer holes and TryFormat write the current culture's negative sign.
 source "$(dirname "$0")/_common.sh"
 DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|comma-scaling-prefix:before-comma-scaling|custom-matrix-prefix:before-custom-matrix"
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|standard-nul-prefix:before-standard-nul"
@@ -138,6 +139,11 @@ gate_extra_asserts() {
     gate_output byte-witness "$out/native.stdout" '== Generic enum interpolation ==' \
         '1 byte=Signed|A|0' '2 bytes=Short|UShort' '4 bytes=Int|UInt|0' \
         '8 bytes=Long|ULong' --count 1 --policy crlf
+
+    gate_capture_ok "$out/negative-holes-before" run_bounded dotnet "$_CG_APP" before-negative-holes
+    gate_output select "$out/native.stdout" "$out/negative-holes-prefix.stdout" \
+        --before 'negative holes: ~~5 ~~9223372036854775808 ~~6 ~~7' --policy crlf \
+        --compare-exact "$out/negative-holes-before.stdout"
 }
 
 corelib_diff_gate StringInterp

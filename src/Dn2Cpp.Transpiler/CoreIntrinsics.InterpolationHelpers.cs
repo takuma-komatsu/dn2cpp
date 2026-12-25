@@ -18,16 +18,25 @@ internal static partial class CoreIntrinsics
         var method = reader.GetMethodDefinition((MethodDefinitionHandle)handle);
         var type = reader.GetTypeDefinition(method.GetDeclaringType());
         if (temporary)
-        {
-            if (type.GetDeclaringType().IsNil || !reader.StringComparer.Equals(type.Name, "AppendInterpolatedStringHandler"))
-                return false;
-            var parent = reader.GetTypeDefinition(type.GetDeclaringType());
-            return parent.GetDeclaringType().IsNil && reader.StringComparer.Equals(parent.Namespace, "System.Text")
-                && reader.StringComparer.Equals(parent.Name, "StringBuilder");
-        }
+            return IsBuilderHandler(reader, type);
         return type.GetDeclaringType().IsNil && reader.StringComparer.Equals(type.Namespace, "System")
             && reader.StringComparer.Equals(type.Name, "Enum");
     }
+
+    private static bool IsBuilderHandler(MetadataReader reader, TypeDefinition type)
+    {
+        if (type.GetDeclaringType().IsNil || !reader.StringComparer.Equals(type.Name, "AppendInterpolatedStringHandler"))
+            return false;
+        var parent = reader.GetTypeDefinition(type.GetDeclaringType());
+        return parent.GetDeclaringType().IsNil && reader.StringComparer.Equals(parent.Namespace, "System.Text")
+            && reader.StringComparer.Equals(parent.Name, "StringBuilder");
+    }
+
+    /// <summary>StringBuilder's <c>AppendFormatted&lt;T&gt;(T)</c>, the hole without alignment or format.</summary>
+    internal static bool IsBuilderHoleAppend(MethodInfo method) =>
+        method.Name == "AppendFormatted" && method.Context.MethodArgs.Length == 1
+        && method.Signature.ParameterTypes.Length == 1 && method.Module.AssemblyName == "System.Private.CoreLib"
+        && IsBuilderHandler(method.Module.Reader, method.Module.Reader.GetTypeDefinition(method.DeclaringClass.Handle));
 
     internal static bool IsInterpolationStaticHelperName(string name) =>
         name is "HasCustomFormatter" or "GetDefaultLength";

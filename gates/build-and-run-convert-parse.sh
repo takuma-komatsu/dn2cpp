@@ -221,6 +221,12 @@ gate_extra_asserts() {
         --compare-exact "$out/value-type-converter-before.stdout"
     gate_output byte-witness "$native" 'Value type converter: Int32Converter 42' --count 1 --policy crlf
 
+    gate_capture_ok "$out/powers-of-two-before" run_bounded dotnet "$_CG_APP" before-powers-of-two
+    gate_output select "$native" "$out/powers-of-two-prefix.stdout" \
+        --before 'Powers of two: 5.960464477539063E-08 1.5474251E+26' --policy crlf \
+        --compare-exact "$out/powers-of-two-before.stdout"
+    gate_output byte-witness "$native" 'Powers of two: 5.960464477539063E-08 1.5474251E+26' --count 1 --policy crlf
+
     numeric_signature_regressions checked
 }
 

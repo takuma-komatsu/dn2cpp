@@ -9,7 +9,7 @@
 // matches real .NET.
 #include "dn2cpp_core.h"
 
-#include <charconv>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -24,6 +24,43 @@ static void dn2cpp_put(char16_t* out, int& o, Dn2CppString* s);
 static void dn2cpp_group_marks(int n, const int8_t* sizes, int count, unsigned char* sepAfter);
 static Dn2CppString* dn2cpp_format_int_exact(unsigned long long mag, bool neg, char letter,
                                              int prec, const Dn2CppNumberFormatInfo* nfi);
+
+char16_t* dn2cpp_write_decimal(char16_t* end, uint64_t v)
+{
+    static constexpr auto pairs = [] {
+        std::array<char16_t, 200> t{};
+        for (int i = 0; i < 100; i++)
+        {
+            t[i * 2] = static_cast<char16_t>(u'0' + i / 10);
+            t[i * 2 + 1] = static_cast<char16_t>(u'0' + i % 10);
+        }
+        return t;
+    }();
+    while (v >= 100)
+    {
+        end -= 2;
+        std::memcpy(end, &pairs[v % 100 * 2], 2 * sizeof(char16_t));
+        v /= 100;
+    }
+    *--end = pairs[v * 2 + 1];
+    if (v >= 10)
+        *--end = pairs[v * 2];
+    return end;
+}
+
+// Modular negation gives the right magnitude even for INT64_MIN.
+static uint64_t dn2cpp_magnitude(int64_t v)
+{
+    return v < 0 ? 0ULL - static_cast<uint64_t>(v) : static_cast<uint64_t>(v);
+}
+
+char16_t* dn2cpp_write_decimal_signed(char16_t* end, int64_t v)
+{
+    char16_t* start = dn2cpp_write_decimal(end, dn2cpp_magnitude(v));
+    if (v < 0)
+        *--start = u'-';
+    return start;
+}
 
 // ---- interpolated string builder ----
 
@@ -58,14 +95,37 @@ Dn2CppISB dn2cpp_isb_new(int32_t literalLength, int32_t formattedCount)
     return h;
 }
 
+static void dn2cpp_isb_append_chars(Dn2CppISB* h, const char16_t* chars, int32_t count)
+{
+    dn2cpp_isb_ensure(h, count);
+    std::memcpy(h->buf + h->length, chars, static_cast<size_t>(count) * sizeof(char16_t));
+    h->length += count;
+}
+
 void dn2cpp_isb_append_literal(Dn2CppISB* h, Dn2CppString* s)
 {
-    if (s == nullptr || s->length == 0)
-        return;
-    dn2cpp_isb_ensure(h, s->length);
-    std::memcpy(h->buf + h->length, s->chars,
-        static_cast<size_t>(s->length) * sizeof(char16_t));
-    h->length += s->length;
+    if (s != nullptr && s->length != 0)
+        dn2cpp_isb_append_chars(h, s->chars, s->length);
+}
+
+void dn2cpp_isb_append_char(Dn2CppISB* h, char16_t c)
+{
+    dn2cpp_isb_append_chars(h, &c, 1);
+}
+
+void dn2cpp_isb_append_int(Dn2CppISB* h, int64_t v)
+{
+    if (v < 0)
+        dn2cpp_isb_append_literal(h, dn2cpp_nfi_or_current(nullptr)->negativeSign);
+    dn2cpp_isb_append_uint(h, dn2cpp_magnitude(v));
+}
+
+void dn2cpp_isb_append_uint(Dn2CppISB* h, uint64_t v)
+{
+    char16_t text[20];
+    char16_t* end = text + 20;
+    char16_t* start = dn2cpp_write_decimal(end, v);
+    dn2cpp_isb_append_chars(h, start, static_cast<int32_t>(end - start));
 }
 
 // Append `count` spaces (used for alignment padding).
@@ -134,8 +194,9 @@ static void dn2cpp_parse_fmt(Dn2CppString* fmt, char* letter, int* prec)
 static Dn2CppString* dn2cpp_decimal_padded(unsigned long long mag, bool neg, int prec,
     Dn2CppString* negativeSign)
 {
-    char digits[24];
-    int dl = std::snprintf(digits, sizeof(digits), "%llu", mag);
+    char16_t text[20];
+    const char16_t* digits = dn2cpp_write_decimal(text + 20, mag);
+    int dl = static_cast<int>(text + 20 - digits);
     int minDigits = prec < 0 ? 1 : prec;
     int zeros = dl < minDigits ? minDigits - dl : 0;
     int signLength = neg ? negativeSign->length : 0;
@@ -150,8 +211,7 @@ static Dn2CppString* dn2cpp_decimal_padded(unsigned long long mag, bool neg, int
     }
     for (int z = 0; z < zeros; z++)
         dst[i++] = u'0';
-    for (int k = 0; k < dl; k++)
-        dst[i++] = static_cast<char16_t>(static_cast<unsigned char>(digits[k]));
+    std::memcpy(dst + i, digits, static_cast<size_t>(dl) * sizeof(char16_t));
     return s;
 }
 
@@ -616,20 +676,13 @@ static DN2CPP_FORCE_INLINE Dn2CppString* dn2cpp_format_integral(T value, bool ne
             if constexpr (std::is_signed_v<T>)
                 return dn2cpp_long_to_string(value);
             else
-            {
-                char buf[24];
-                int len = std::snprintf(buf, sizeof(buf), "%llu", static_cast<unsigned long long>(value));
-                return dn2cpp_string_from_ascii(buf, len);
-            }
+                return dn2cpp_decimal_padded(mag, false, -1, nullptr);
     }
 }
 
 Dn2CppString* dn2cpp_format_int_c(int64_t v, int32_t byteWidth, Dn2CppString* fmt, const Dn2CppNumberFormatInfo* nfi)
 {
-    const bool neg = v < 0;
-    // Modular negation gives the right magnitude even for INT64_MIN.
-    const uint64_t bits = static_cast<uint64_t>(v);
-    return dn2cpp_format_integral(v, neg, neg ? 0ULL - bits : bits, byteWidth, fmt, nfi);
+    return dn2cpp_format_integral(v, v < 0, dn2cpp_magnitude(v), byteWidth, fmt, nfi);
 }
 
 Dn2CppString* dn2cpp_format_int(int64_t v, int32_t byteWidth, Dn2CppString* fmt)
@@ -647,71 +700,88 @@ Dn2CppString* dn2cpp_format_uint(uint64_t v, int32_t byteWidth, Dn2CppString* fm
     return dn2cpp_format_uint_c(v, byteWidth, fmt, nullptr);
 }
 
-// Copy an already-formatted Dn2CppString into a Span<char>'s buffer
+// Copy formatted text, `s` followed by `digits`, into a Span<char>'s buffer
 // with .NET TryFormat semantics — fits ⇒ write code units + length, return true;
 // doesn't fit ⇒ leave the buffer untouched + charsWritten=0, return false (probed:
 // a too-short dest is never partially written).
-static bool dn2cpp_try_emit(Dn2CppString* s, char16_t* dest, int32_t destLen, int32_t* charsWritten)
+static bool dn2cpp_try_emit(Dn2CppString* s, const char16_t* digits, int32_t digitCount,
+    char16_t* dest, int32_t destLen, int32_t* charsWritten)
 {
     int32_t len = s != nullptr ? s->length : 0;
-    if (len > destLen)
-    {
-        if (charsWritten != nullptr)
-            *charsWritten = 0;
-        return false;
-    }
-    if (len > 0)
+    bool fits = digitCount <= destLen && len <= destLen - digitCount;
+    if (fits && len > 0)
         std::memcpy(dest, s->chars, static_cast<size_t>(len) * sizeof(char16_t));
+    if (fits && digitCount > 0)
+        std::memcpy(dest + len, digits, static_cast<size_t>(digitCount) * sizeof(char16_t));
     if (charsWritten != nullptr)
-        *charsWritten = len;
-    return true;
+        *charsWritten = fits ? len + digitCount : 0;
+    return fits;
 }
 
-bool dn2cpp_try_format_int_c(int64_t v, int32_t byteWidth, Dn2CppString* fmt,
-    char16_t* dest, int32_t destLen, int32_t* charsWritten, const Dn2CppNumberFormatInfo* nfi)
-{
-    return dn2cpp_try_emit(dn2cpp_format_int_c(v, byteWidth, fmt, nfi), dest, destLen, charsWritten);
-}
-
-bool dn2cpp_try_format_uint_c(uint64_t v, int32_t byteWidth, Dn2CppString* fmt,
-    char16_t* dest, int32_t destLen, int32_t* charsWritten, const Dn2CppNumberFormatInfo* nfi)
-{
-    return dn2cpp_try_emit(dn2cpp_format_uint_c(v, byteWidth, fmt, nfi), dest, destLen, charsWritten);
-}
-
-// UTF-8 twin of dn2cpp_try_emit for IUtf8SpanFormattable.TryFormat's Span<byte>
+// UTF-8 twin for IUtf8SpanFormattable.TryFormat's Span<byte>
 // destination: fits ⇒ write the UTF-8 encoding + byte count, return true; doesn't
 // fit ⇒ leave the buffer untouched + bytesWritten=0, return false. Symbols beyond
 // ASCII (culture separators such as fr-FR's U+202F group separator, the invariant
 // currency sign U+00A4) encode multi-byte through the shared transcode core, never
 // truncated to a single byte.
-static bool dn2cpp_try_emit_utf8(Dn2CppString* s, char* dest, int32_t destLen, int32_t* bytesWritten)
+static bool dn2cpp_try_emit(Dn2CppString* s, const char16_t* digits, int32_t digitCount,
+    char* dest, int32_t destLen, int32_t* bytesWritten)
 {
     const char16_t* src = s != nullptr ? s->chars : nullptr;
     int32_t len = s != nullptr ? s->length : 0;
     int32_t bytes = dn2cpp_utf16_to_utf8(src, len, nullptr, 0);
-    if (bytes > destLen)
+    bool fits = digitCount <= destLen && bytes <= destLen - digitCount;
+    if (fits)
     {
-        if (bytesWritten != nullptr)
-            *bytesWritten = 0;
-        return false;
+        dn2cpp_utf16_to_utf8(src, len, dest, destLen);
+        for (int32_t i = 0; i < digitCount; i++)
+            dest[bytes + i] = static_cast<char>(digits[i]);
     }
-    dn2cpp_utf16_to_utf8(src, len, dest, destLen);
     if (bytesWritten != nullptr)
-        *bytesWritten = bytes;
-    return true;
+        *bytesWritten = fits ? bytes + digitCount : 0;
+    return fits;
+}
+
+template<typename T, typename TChar>
+static bool dn2cpp_try_format(T v, int32_t byteWidth, Dn2CppString* fmt, TChar* dest, int32_t destLen,
+    int32_t* written, const Dn2CppNumberFormatInfo* nfi)
+{
+    constexpr bool isSigned = std::is_signed_v<T>;
+    if (fmt != nullptr && fmt->length != 0)
+        return dn2cpp_try_emit(isSigned ? dn2cpp_format_int_c(static_cast<int64_t>(v), byteWidth, fmt, nfi)
+                                        : dn2cpp_format_uint_c(static_cast<uint64_t>(v), byteWidth, fmt, nfi),
+            nullptr, 0, dest, destLen, written);
+    // The default format goes to the destination without a string.
+    const bool neg = isSigned && static_cast<int64_t>(v) < 0;
+    char16_t text[20];
+    const char16_t* digits = dn2cpp_write_decimal(text + 20,
+        neg ? dn2cpp_magnitude(static_cast<int64_t>(v)) : static_cast<uint64_t>(v));
+    return dn2cpp_try_emit(neg ? dn2cpp_nfi_or_current(nfi)->negativeSign : nullptr,
+        digits, static_cast<int32_t>(text + 20 - digits), dest, destLen, written);
+}
+
+bool dn2cpp_try_format_int_c(int64_t v, int32_t byteWidth, Dn2CppString* fmt,
+    char16_t* dest, int32_t destLen, int32_t* charsWritten, const Dn2CppNumberFormatInfo* nfi)
+{
+    return dn2cpp_try_format(v, byteWidth, fmt, dest, destLen, charsWritten, nfi);
+}
+
+bool dn2cpp_try_format_uint_c(uint64_t v, int32_t byteWidth, Dn2CppString* fmt,
+    char16_t* dest, int32_t destLen, int32_t* charsWritten, const Dn2CppNumberFormatInfo* nfi)
+{
+    return dn2cpp_try_format(v, byteWidth, fmt, dest, destLen, charsWritten, nfi);
 }
 
 bool dn2cpp_try_format_int_utf8_c(int64_t v, int32_t byteWidth, Dn2CppString* fmt,
     char* dest, int32_t destLen, int32_t* bytesWritten, const Dn2CppNumberFormatInfo* nfi)
 {
-    return dn2cpp_try_emit_utf8(dn2cpp_format_int_c(v, byteWidth, fmt, nfi), dest, destLen, bytesWritten);
+    return dn2cpp_try_format(v, byteWidth, fmt, dest, destLen, bytesWritten, nfi);
 }
 
 bool dn2cpp_try_format_uint_utf8_c(uint64_t v, int32_t byteWidth, Dn2CppString* fmt,
     char* dest, int32_t destLen, int32_t* bytesWritten, const Dn2CppNumberFormatInfo* nfi)
 {
-    return dn2cpp_try_emit_utf8(dn2cpp_format_uint_c(v, byteWidth, fmt, nfi), dest, destLen, bytesWritten);
+    return dn2cpp_try_format(v, byteWidth, fmt, dest, destLen, bytesWritten, nfi);
 }
 
 // Enum numeric fallback. Hex zero-pads to the underlying type's width (2 hex
@@ -1082,13 +1152,10 @@ Dn2CppString* dn2cpp_format_decimal_standard_c(const char* digits, int32_t count
     return neg ? dn2cpp_string_concat2(nfi->negativeSign, result) : result;
 }
 
-// General format ("G"/"g"). Renders the value with `prec` significant digits (or,
-// when `prec < 0`, the shortest representation that round-trips), choosing fixed or
+// General format ("G"/"g") with `prec` >= 1 significant digits, choosing fixed or
 // scientific notation by .NET's rule: scientific when the decimal exponent is < -4
-// or >= the precision (17 for the round-trip case). Scientific uses a >=2-digit
-// exponent (unlike `:E`'s >=3) and trims trailing mantissa zeros.
-// Doubles only — a float hole is widened to double upstream, so its shortest form
-// is the double's, not the float's.
+// or >= the precision. Scientific uses a >=2-digit exponent (unlike `:E`'s >=3) and
+// trims trailing mantissa zeros.
 static Dn2CppString* dn2cpp_format_g(double v, int prec, bool upper, const Dn2CppNumberFormatInfo* nfi)
 {
     if (v == 0.0)
@@ -1096,38 +1163,16 @@ static Dn2CppString* dn2cpp_format_g(double v, int prec, bool upper, const Dn2Cp
                                : dn2cpp_string_from_ascii("0", 1);
     bool neg = v < 0.0;
     double mag = neg ? -v : v;
-    int digitCount, threshold;
-    if (prec >= 1)
-    {
-        digitCount = prec;
-        threshold = prec;
-    }
-    else
-    {
-        // Shortest significant-digit count that round-trips through the double:
-        // std::to_chars(scientific, no precision) emits the shortest round-tripping
-        // form in one pass, so its mantissa digit count is the answer. Only the
-        // COUNT comes from to_chars; the digits are rendered by the snprintf below.
-        char tb[40];
-        auto res = std::to_chars(tb, tb + sizeof(tb), mag, std::chars_format::scientific);
-        digitCount = 0;
-        for (const char* p = tb; p < res.ptr && *p != 'e' && *p != 'E'; ++p)
-            if (*p >= '0' && *p <= '9')
-                digitCount++;
-        if (digitCount < 1) digitCount = 1;
-        if (digitCount > 17) digitCount = 17;
-        threshold = 17;
-    }
-    // Correctly-rounded `digitCount` significant digits + the decimal exponent.
+    // Correctly-rounded `prec` significant digits + the decimal exponent.
     char eb[64];
-    std::snprintf(eb, sizeof(eb), "%.*e", digitCount - 1, mag);
+    std::snprintf(eb, sizeof(eb), "%.*e", prec - 1, mag);
     char digits[20];
     int nd = 0, i = 0;
     for (; eb[i] != '\0' && eb[i] != 'e' && eb[i] != 'E'; i++)
         if (eb[i] != '.')
             digits[nd++] = eb[i];
     int E = std::atoi(eb + i + 1);
-    bool sci = (E < -4) || (E >= threshold);
+    bool sci = (E < -4) || (E >= prec);
     char out[80];
     int o = 0;
     if (neg)
@@ -1227,16 +1272,16 @@ Dn2CppString* dn2cpp_format_r8_c(double v, Dn2CppString* fmt, const Dn2CppNumber
         }
         case 'g':
         case 'G':
-            return dn2cpp_format_g(v, prec, letter == 'G', nfi);
+            if (prec >= 1)
+                return dn2cpp_format_g(v, prec, letter == 'G', nfi);
+            [[fallthrough]];
         case 'r':
         case 'R':
-            // Round-trip: the shortest round-trippable form; .NET accepts and
-            // IGNORES any precision digits ("R7" == "R"). Lowercase "r" renders
-            // a lowercase exponent marker, like "g".
-        {
-            return letter == 'r' ? dn2cpp_double_to_string_lower_c(v, nfi)
-                                 : dn2cpp_double_to_string_c(v, nfi);
-        }
+            // Round-trip: the shortest round-trippable form, also the meaning of "G"
+            // and "G0"; .NET accepts and IGNORES any precision digits of "R" ("R7" ==
+            // "R"). A lowercase letter renders a lowercase exponent marker.
+            return letter == 'r' || letter == 'g' ? dn2cpp_double_to_string_lower_c(v, nfi)
+                                                  : dn2cpp_double_to_string_c(v, nfi);
         case 'p':
         case 'P':
         {
