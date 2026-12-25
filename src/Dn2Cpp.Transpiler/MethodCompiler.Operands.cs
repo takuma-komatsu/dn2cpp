@@ -763,8 +763,8 @@ internal sealed partial class MethodCompiler
         return $"dn2cpp_object_tostring(dn2cpp_box({eti}, &{cur}, sizeof({CppTypes.Of(elem)})))";
     }
 
-    /// <summary>The runtime call that formats a reference or primitive element to its
-    /// invariant string, or null when the element type is unsupported (the
+    /// <summary>The runtime call that formats a reference or primitive element as its
+    /// ToString does, or null when the element type is unsupported (the
     /// int/long/double/reference set of the array Join helpers, plus bool/char).</summary>
     private static string? ScalarFormat(TypeDesc elem, string cur)
     {

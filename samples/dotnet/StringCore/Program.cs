@@ -99,6 +99,7 @@ namespace StringCore
             if (args.Length > 0 && args[0] == "before-text-blocks")
                 return;
             StringTextBlockSubset.Program.Run();
+            StringJoinSubset.Program.RunOnlyOperand();
         }
     }
 }

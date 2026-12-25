@@ -26,7 +26,8 @@
 # significant digits without changing the unqualified exact layout.
 # MemoryExtensions.TryWrite formats an interpolated integer hole into a span.
 # Generic interpolation preserves enum names at each integer width.
-# Integer holes and TryFormat write the current culture's negative sign.
+# Integers in holes, joins, StringBuilder, Convert.ToString, Console and TryFormat
+# take the current culture's negative sign, unless a provider or a radix is given.
 # A double prints every digit that a three-digit precision asks for.
 source "$(dirname "$0")/_common.sh"
 DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|comma-scaling-prefix:before-comma-scaling|custom-matrix-prefix:before-custom-matrix"

@@ -12,8 +12,7 @@
 #include <mach-o/getsect.h> // getsegmentdata — its __DATA segment bounds
 #include <mach-o/loader.h>  // mach_header_64
 #endif
-#include <cstdarg>  // va_list / va_start (the console scalar writers' vsnprintf)
-#include <cstdio>   // File read/write (fopen/fread/fwrite); vsnprintf (console scalars)
+#include <cstdio>   // File read/write (fopen/fread/fwrite)
 #include <cerrno>   // File.Delete errno/ENOENT
 #include <cstdlib>  // Environment.GetEnvironmentVariable getenv
 #include <cstring>  // Type.Assembly identity name compare (dn2cpp_assembly_equals)
@@ -66,9 +65,11 @@ Dn2CppString* dn2cpp_int_to_string(int32_t v)
 
 Dn2CppString* dn2cpp_long_to_string(int64_t v)
 {
+    if (v < 0)
+        return dn2cpp_format_int(v, 8, nullptr); // the sign is the current culture's
     char16_t text[20];
     char16_t* end = text + 20;
-    char16_t* start = dn2cpp_write_decimal_signed(end, v);
+    char16_t* start = dn2cpp_write_decimal(end, static_cast<uint64_t>(v));
     return dn2cpp_string_from_chars(start, static_cast<int32_t>(end - start));
 }
 
@@ -141,9 +142,6 @@ Dn2CppString* dn2cpp_object_tostring(Dn2CppObject* obj)
     const Dn2CppTypeInfo* t = obj->type;
     if (t != nullptr && t->tostring != nullptr)
         return t->tostring(obj); // overridden ToString
-    // The opaque Exception and AggregateException overrides have no emitted ToString slot.
-    if (t != nullptr && dn2cpp_type_is_exception(t))
-        return dn2cpp_exception_tostring(obj);
     if (t == &dn2cpp_string_type)
         return reinterpret_cast<Dn2CppString*>(obj);
     const void* payload = obj + 1; // boxed value sits right after the header
@@ -219,6 +217,10 @@ Dn2CppString* dn2cpp_object_tostring(Dn2CppObject* obj)
     }
     if (t != nullptr && t->reflection().eventSourceName != nullptr)
         return dn2cpp_eventsource_tostring(obj);
+    // The opaque Exception and AggregateException overrides have no emitted ToString slot.
+    // Asked last: the test compares names up the whole base chain.
+    if (t != nullptr && dn2cpp_type_is_exception(t))
+        return dn2cpp_exception_tostring(obj);
     return dn2cpp_object_type_display(t);
 }
 
@@ -1065,25 +1067,6 @@ static inline void dn2cpp_write_newline(int stream)
     dn2cpp_console_emit(stream, kDn2cppNewline, sizeof(kDn2cppNewline) - 1);
 }
 
-// snprintf into a fixed buffer, then one sink write. 32 bytes holds every
-// rendering these three formats can produce ("%d" <= 11, "%lld" <= 20, the two
-// bool literals <= 5), so the truncation branch snprintf documents is
-// unreachable; the returned length is still clamped rather than trusted, because
-// an unclamped negative or over-long return would be a buffer overrun rather
-// than a wrong string.
-static inline void dn2cpp_console_emit_fmt(int stream, const char* fmt, ...)
-{
-    char buf[32];
-    va_list ap;
-    va_start(ap, fmt);
-    int n = std::vsnprintf(buf, sizeof(buf), fmt, ap);
-    va_end(ap);
-    if (n <= 0)
-        return;
-    size_t len = static_cast<size_t>(n) < sizeof(buf) - 1 ? static_cast<size_t>(n) : sizeof(buf) - 1;
-    dn2cpp_console_emit(stream, buf, len);
-}
-
 // The UTF-8 transcode shared by the stdout and stderr string writers: identical
 // bytes, identical allocation, only the destination stream differs.
 static void dn2cpp_console_emit_str(int stream, Dn2CppString* s)
@@ -1110,11 +1093,11 @@ void dn2cpp_console_write_str(Dn2CppString* s)
     dn2cpp_console_emit_str(DN2CPP_PAL_CONSOLE_OUT, s);
 }
 
-void dn2cpp_console_write_i4(int32_t v) { std::lock_guard<std::recursive_mutex> lk(g_console_mtx); dn2cpp_console_emit_fmt(DN2CPP_PAL_CONSOLE_OUT, "%d", v); }
-void dn2cpp_console_write_i8(int64_t v) { std::lock_guard<std::recursive_mutex> lk(g_console_mtx); dn2cpp_console_emit_fmt(DN2CPP_PAL_CONSOLE_OUT, "%lld", static_cast<long long>(v)); }
+void dn2cpp_console_write_i4(int32_t v) { dn2cpp_console_write_str(dn2cpp_int_to_string(v)); }
+void dn2cpp_console_write_i8(int64_t v) { dn2cpp_console_write_str(dn2cpp_long_to_string(v)); }
 void dn2cpp_console_write_r8(double v) { dn2cpp_console_write_str(dn2cpp_double_to_string(v)); }
 void dn2cpp_console_write_r4(float v) { dn2cpp_console_write_str(dn2cpp_float_to_string(v)); }
-void dn2cpp_console_write_bool(int32_t v) { std::lock_guard<std::recursive_mutex> lk(g_console_mtx); dn2cpp_console_emit_fmt(DN2CPP_PAL_CONSOLE_OUT, "%s", v != 0 ? "True" : "False"); }
+void dn2cpp_console_write_bool(int32_t v) { dn2cpp_console_write_str(dn2cpp_bool_to_string(v)); }
 
 void dn2cpp_console_writeline_str(Dn2CppString* s)
 {
@@ -1153,11 +1136,11 @@ void dn2cpp_textwriter_write_str(Dn2CppTextWriter* w, Dn2CppString* s)
     dn2cpp_console_emit_str(w->stream, s);
 }
 
-void dn2cpp_textwriter_write_i4(Dn2CppTextWriter* w, int32_t v) { std::lock_guard<std::recursive_mutex> lk(g_console_mtx); dn2cpp_console_emit_fmt(w->stream, "%d", v); }
-void dn2cpp_textwriter_write_i8(Dn2CppTextWriter* w, int64_t v) { std::lock_guard<std::recursive_mutex> lk(g_console_mtx); dn2cpp_console_emit_fmt(w->stream, "%lld", static_cast<long long>(v)); }
+void dn2cpp_textwriter_write_i4(Dn2CppTextWriter* w, int32_t v) { dn2cpp_textwriter_write_str(w, dn2cpp_int_to_string(v)); }
+void dn2cpp_textwriter_write_i8(Dn2CppTextWriter* w, int64_t v) { dn2cpp_textwriter_write_str(w, dn2cpp_long_to_string(v)); }
 void dn2cpp_textwriter_write_r8(Dn2CppTextWriter* w, double v) { dn2cpp_textwriter_write_str(w, dn2cpp_double_to_string(v)); }
 void dn2cpp_textwriter_write_r4(Dn2CppTextWriter* w, float v) { dn2cpp_textwriter_write_str(w, dn2cpp_float_to_string(v)); }
-void dn2cpp_textwriter_write_bool(Dn2CppTextWriter* w, int32_t v) { std::lock_guard<std::recursive_mutex> lk(g_console_mtx); dn2cpp_console_emit_fmt(w->stream, "%s", v != 0 ? "True" : "False"); }
+void dn2cpp_textwriter_write_bool(Dn2CppTextWriter* w, int32_t v) { dn2cpp_textwriter_write_str(w, dn2cpp_bool_to_string(v)); }
 
 void dn2cpp_textwriter_writeline_empty(Dn2CppTextWriter* w) { std::lock_guard<std::recursive_mutex> lk(g_console_mtx); dn2cpp_write_newline(w->stream); }
 void dn2cpp_textwriter_writeline_str(Dn2CppTextWriter* w, Dn2CppString* s) { std::lock_guard<std::recursive_mutex> lk(g_console_mtx); dn2cpp_textwriter_write_str(w, s); dn2cpp_write_newline(w->stream); }
@@ -1192,22 +1175,4 @@ int32_t dn2cpp_char_is_symbol(char16_t c)
     // Unicode categories Sm/Sc/Sk/So (25..28).
     int32_t cat = dn2cpp_char_unicode_category(c);
     return (cat >= 25 && cat <= 28) ? 1 : 0;
-}
-
-Dn2CppString* dn2cpp_isb_to_string(Dn2CppISB* h)
-{
-    Dn2CppString* s = dn2cpp_isb_copy_to_string(h);
-    h->buf = nullptr;
-    h->length = 0;
-    h->capacity = 0;
-    return s;
-}
-
-Dn2CppString* dn2cpp_isb_copy_to_string(const Dn2CppISB* h)
-{
-    char16_t* dst;
-    Dn2CppString* s = dn2cpp_string_alloc(&dst, h->length);
-    if (h->length > 0)
-        std::memcpy(dst, h->buf, static_cast<size_t>(h->length) * sizeof(char16_t));
-    return s;
 }

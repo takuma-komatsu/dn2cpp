@@ -319,7 +319,8 @@ internal sealed partial class MethodCompiler
             // its negative two's-complement twin. Format unsigned at the operand's own
             // storage width.
             case ("System.Convert", "ToString")
-                when sig.ParameterTypes is [{ Primitive: PrimitiveTypeCode.Int32 }]:
+                when sig.ParameterTypes is [{ Primitive: PrimitiveTypeCode.Int32
+                    or PrimitiveTypeCode.SByte or PrimitiveTypeCode.Byte or PrimitiveTypeCode.Int16 or PrimitiveTypeCode.UInt16 }]:
                 Push(StackKind.Ref, "Dn2CppString*", $"dn2cpp_int_to_string({Cast(Pop(), "int32_t")})");
                 return true;
             case ("System.Convert", "ToString")
@@ -359,38 +360,40 @@ internal sealed partial class MethodCompiler
                 Push(StackKind.Ref, "Dn2CppString*",
                     $"dn2cpp_convert_obj_to_string({Cast(Pop(), "Dn2CppObject*")})");
                 return true;
-            // ToString(value, IFormatProvider) — the invariant-provider overloads beside
-            // the value-only forms above. The provider is popped and ignored, reusing the
-            // primitive ToString lowering: an int prints culture-invariant decimal text, a
-            // float its round-trip form (dn2cpp_float_to_string, not the double path, so
-            // 0.1f prints "0.1").
+            // ToString(value, IFormatProvider), as the primitive's own ToString(provider):
+            // an integer asks the provider only for the sign of a negative value, a float
+            // prints its round-trip form (not the double path, so 0.1f prints "0.1").
             case ("System.Convert", "ToString")
-                when sig.ParameterTypes is [{ Primitive: PrimitiveTypeCode.Int32 }, { Kind: TypeKind.Class }]:
-                Pop(); // IFormatProvider (invariant) — dropped
-                Push(StackKind.Ref, "Dn2CppString*", $"dn2cpp_int_to_string({Cast(Pop(), "int32_t")})");
+                when sig.ParameterTypes is [{ Primitive: PrimitiveTypeCode.Int32 or PrimitiveTypeCode.Int64
+                    or PrimitiveTypeCode.SByte or PrimitiveTypeCode.Byte or PrimitiveTypeCode.Int16 or PrimitiveTypeCode.UInt16 } num,
+                    { Kind: TypeKind.Class }]:
+            {
+                bool i64 = num.Primitive == PrimitiveTypeCode.Int64;
+                string prov = CastNumberFormatProvider(Pop());
+                string value = Cast(Pop(), i64 ? "int64_t" : "int32_t");
+                Push(StackKind.Ref, "Dn2CppString*",
+                    $"dn2cpp_format_int_c({value}, {(i64 ? 8 : 4)}, nullptr, ({value}) < 0 ? {prov} : nullptr)");
                 return true;
+            }
             case ("System.Convert", "ToString")
                 when sig.ParameterTypes is [{ Primitive: PrimitiveTypeCode.UInt32 }, { Kind: TypeKind.Class }]:
-                Pop(); // IFormatProvider (invariant) — dropped
+                Pop();
                 Push(StackKind.Ref, "Dn2CppString*",
                     $"dn2cpp_format_uint({Cast(Pop(), "uint32_t")}, 4, nullptr)");
                 return true;
             case ("System.Convert", "ToString")
-                when sig.ParameterTypes is [{ Primitive: PrimitiveTypeCode.Int64 }, { Kind: TypeKind.Class }]:
-                Pop(); // IFormatProvider (invariant) — dropped
-                Push(StackKind.Ref, "Dn2CppString*", $"dn2cpp_long_to_string({Cast(Pop(), "int64_t")})");
-                return true;
-            case ("System.Convert", "ToString")
                 when sig.ParameterTypes is [{ Primitive: PrimitiveTypeCode.UInt64 }, { Kind: TypeKind.Class }]:
-                Pop(); // IFormatProvider (invariant) — dropped
+                Pop();
                 Push(StackKind.Ref, "Dn2CppString*",
                     $"dn2cpp_format_uint({Cast(Pop(), "uint64_t")}, 8, nullptr)");
                 return true;
             case ("System.Convert", "ToString")
                 when sig.ParameterTypes is [{ Primitive: PrimitiveTypeCode.Single }, { Kind: TypeKind.Class }]:
-                Pop(); // IFormatProvider (invariant) — dropped
-                Push(StackKind.Ref, "Dn2CppString*", $"dn2cpp_float_to_string({Cast(Pop(), "float")})");
+            {
+                string prov = CastNumberFormatProvider(Pop());
+                Push(StackKind.Ref, "Dn2CppString*", $"dn2cpp_float_to_string_c({Cast(Pop(), "float")}, {prov})");
                 return true;
+            }
             // Radix overloads: ToString(value, toBase) for base 2/8/10/16.
             case ("System.Convert", "ToString")
                 when sig.ParameterTypes is [{ Primitive: PrimitiveTypeCode.Int32 or PrimitiveTypeCode.UInt32 }, { Primitive: PrimitiveTypeCode.Int32 }]:

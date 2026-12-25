@@ -2631,7 +2631,8 @@ Dn2CppString* dn2cpp_bool_to_string(int32_t v)
     return text[v != 0];
 }
 
-Dn2CppString* dn2cpp_string_concat_n(Dn2CppString** parts, int n)
+// Inlined, so that a constant count needs no loop and no array of the parts.
+static DN2CPP_FORCE_INLINE Dn2CppString* dn2cpp_concat_parts(Dn2CppString* const* parts, int n)
 {
     int64_t total = 0;
     for (int i = 0; i < n; i++)
@@ -2647,29 +2648,57 @@ Dn2CppString* dn2cpp_string_concat_n(Dn2CppString** parts, int n)
     {
         if (parts[i] == nullptr)
             continue;
-        std::memcpy(buf + pos, parts[i]->chars,
-            static_cast<size_t>(parts[i]->length) * sizeof(char16_t));
+        dn2cpp_copy_chars(buf + pos, parts[i]->chars, parts[i]->length);
         pos += parts[i]->length;
     }
     return s;
 }
 
+Dn2CppString* dn2cpp_string_concat_n(Dn2CppString** parts, int n)
+{
+    return dn2cpp_concat_parts(parts, n);
+}
+
+static bool dn2cpp_string_has_no_text(const Dn2CppString* s)
+{
+    return s == nullptr || s->length == 0;
+}
+
+// Unlike the array overloads, these return the only operand that is not empty itself.
 Dn2CppString* dn2cpp_string_concat2(Dn2CppString* a, Dn2CppString* b)
 {
+    if (dn2cpp_string_has_no_text(a))
+        return dn2cpp_string_has_no_text(b) ? dn2cpp_string_literal(u"", 0) : b;
+    if (dn2cpp_string_has_no_text(b))
+        return a;
     Dn2CppString* parts[] = { a, b };
-    return dn2cpp_string_concat_n(parts, 2);
+    return dn2cpp_concat_parts(parts, 2);
 }
 
 Dn2CppString* dn2cpp_string_concat3(Dn2CppString* a, Dn2CppString* b, Dn2CppString* c)
 {
+    if (dn2cpp_string_has_no_text(a))
+        return dn2cpp_string_concat2(b, c);
+    if (dn2cpp_string_has_no_text(b))
+        return dn2cpp_string_concat2(a, c);
+    if (dn2cpp_string_has_no_text(c))
+        return dn2cpp_string_concat2(a, b);
     Dn2CppString* parts[] = { a, b, c };
-    return dn2cpp_string_concat_n(parts, 3);
+    return dn2cpp_concat_parts(parts, 3);
 }
 
 Dn2CppString* dn2cpp_string_concat4(Dn2CppString* a, Dn2CppString* b, Dn2CppString* c, Dn2CppString* d)
 {
+    if (dn2cpp_string_has_no_text(a))
+        return dn2cpp_string_concat3(b, c, d);
+    if (dn2cpp_string_has_no_text(b))
+        return dn2cpp_string_concat3(a, c, d);
+    if (dn2cpp_string_has_no_text(c))
+        return dn2cpp_string_concat3(a, b, d);
+    if (dn2cpp_string_has_no_text(d))
+        return dn2cpp_string_concat3(a, b, c);
     Dn2CppString* parts[] = { a, b, c, d };
-    return dn2cpp_string_concat_n(parts, 4);
+    return dn2cpp_concat_parts(parts, 4);
 }
 
 // Case-insensitive variant of dn2cpp_string_equals, used by Enum.Parse/TryParse's

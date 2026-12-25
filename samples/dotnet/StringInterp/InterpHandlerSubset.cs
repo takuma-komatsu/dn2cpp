@@ -73,6 +73,12 @@ class Program
         Span<char> span = stackalloc char[8];
         (-7).TryFormat(span, out int written);
         Console.WriteLine($"negative holes: {-5} {long.MinValue} {new StringBuilder().Append($"{-6}")} {span[..written]}");
+        // A provider or a radix takes precedence over the culture.
+        Console.WriteLine($"negative joins: {string.Join(' ', new[] { -5, 6 })} {string.Join(' ', new[] { -7L })}"
+            + $" builder: {new StringBuilder().Append(-5).Append(-7L).Insert(0, -8)} convert: {Convert.ToString(-5)} {Convert.ToString((short)-6)}"
+            + $" {Convert.ToString(-7L, CultureInfo.InvariantCulture)} {Convert.ToString(-9, 10)}"
+            + $" {Convert.ToString(-1.5f, CultureInfo.InvariantCulture)}");
+        Console.WriteLine(-10);
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
     }
 
