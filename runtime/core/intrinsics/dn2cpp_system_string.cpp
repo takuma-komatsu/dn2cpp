@@ -42,7 +42,7 @@ Dn2CppString* dn2cpp_str_substring(Dn2CppString* s, int32_t start, int32_t lengt
         return s;
     char16_t* buf;
     Dn2CppString* r = dn2cpp_string_alloc(&buf, length);
-    std::memcpy(buf, s->chars + start, static_cast<size_t>(length) * sizeof(char16_t));
+    dn2cpp_copy_chars(buf, s->chars + start, length);
     return r;
 }
 
@@ -1742,16 +1742,6 @@ float dn2cpp_float_parse(Dn2CppString* s)
 // the boxed arg formatted by its runtime type. Numeric holes share their provider
 // and format handling with boxed IFormattable calls.
 
-static void dn2cpp_format_append_run(Dn2CppISB* h, const char16_t* src, int32_t len)
-{
-    if (len <= 0)
-        return;
-    char16_t* buf;
-    Dn2CppString* s = dn2cpp_string_alloc(&buf, len);
-    std::memcpy(buf, src, static_cast<size_t>(len) * sizeof(char16_t));
-    dn2cpp_isb_append_literal(h, s);
-}
-
 static Dn2CppString* dn2cpp_format_hole_value(Dn2CppObject* obj, Dn2CppString* spec,
                                              Dn2CppObject* provider)
 {
@@ -1780,7 +1770,8 @@ static Dn2CppString* dn2cpp_string_format_impl(Dn2CppString* fmt, Dn2CppObject**
 {
     if (fmt == nullptr)
         dn2cpp_throw_argument_null_param("format");
-    Dn2CppISB h = dn2cpp_isb_new(fmt->length, argc);
+    char16_t few[256];
+    Dn2CppISB h{ few, 0, static_cast<int32_t>(std::size(few)) };
     const char16_t* p = fmt->chars;
     int32_t n = fmt->length;
     int32_t i = 0, runStart = 0;
@@ -1801,14 +1792,14 @@ static Dn2CppString* dn2cpp_string_format_impl(Dn2CppString* fmt, Dn2CppObject**
             c = move_next();
             if (c == brace)
             {
-                dn2cpp_format_append_run(&h, p + runStart, i - runStart);
+                dn2cpp_isb_append_chars(&h, p + runStart, i - runStart);
                 i++;
                 runStart = i;
                 continue;
             }
             if (brace != u'{')
                 dn2cpp_throw_format_at(i, DN2CPP_SR_FORMAT_UNEXPECTED_CLOSING_BRACE);
-            dn2cpp_format_append_run(&h, p + runStart, i - runStart - 1);
+            dn2cpp_isb_append_chars(&h, p + runStart, i - runStart - 1);
             int32_t index = c - u'0';
             if (static_cast<uint32_t>(index) >= 10)
                 dn2cpp_throw_format_at(i, DN2CPP_SR_FORMAT_EXPECTED_ASCII_DIGIT);
@@ -1880,8 +1871,8 @@ static Dn2CppString* dn2cpp_string_format_impl(Dn2CppString* fmt, Dn2CppObject**
             i++;
         }
     }
-    dn2cpp_format_append_run(&h, p + runStart, n - runStart);
-    return dn2cpp_isb_to_string(&h);
+    dn2cpp_isb_append_chars(&h, p + runStart, n - runStart);
+    return dn2cpp_isb_copy_to_string(&h);
 }
 
 Dn2CppString* dn2cpp_string_format1(Dn2CppString* fmt, Dn2CppObject* a0)
@@ -1952,43 +1943,79 @@ Dn2CppString* dn2cpp_string_concat_objects(Dn2CppArrayRef* objs)
     return dn2cpp_string_concat_objs(objs->data, objs->length);
 }
 
-// string.Join: interleave the element strings with `sep` (no trailing
-// separator), then concat. `elems` holds the per-element strings.
-static Dn2CppString* dn2cpp_join_strings(Dn2CppString* sep, Dn2CppString** elems, int32_t n)
+// The element strings with `sep` between them; a null string contributes nothing.
+static Dn2CppString* dn2cpp_join_strings(Dn2CppString* sep, Dn2CppString* const* elems, int32_t n)
 {
-    if (n <= 0)
-        return dn2cpp_string_from_utf8("", 0);
-    int32_t pc = 2 * n - 1;
-    auto** parts = static_cast<Dn2CppString**>(dn2cpp_alloc(sizeof(Dn2CppString*) * pc));
+    int64_t total = sep != nullptr ? static_cast<int64_t>(sep->length) * (n - 1) : 0;
     for (int32_t i = 0; i < n; i++)
     {
-        dn2cpp_gc_store_ref(&parts[2 * i], elems[i]);
-        if (i < n - 1)
-            dn2cpp_gc_store_ref(&parts[2 * i + 1], sep);
+        dn2cpp_validate_string_shape(elems[i]);
+        total += elems[i] != nullptr ? elems[i]->length : 0;
     }
-    return dn2cpp_string_concat_n(parts, pc);
+    char16_t* out;
+    Dn2CppString* result = dn2cpp_string_alloc(&out, dn2cpp_string_checked_length(total));
+    const auto put = [&out](const Dn2CppString* part)
+    {
+        if (part == nullptr)
+            return;
+        dn2cpp_copy_chars(out, part->chars, part->length);
+        out += part->length;
+    };
+    for (int32_t i = 0; i < n; i++)
+    {
+        if (i != 0)
+            put(sep);
+        put(elems[i]);
+    }
+    return result;
 }
 
-// Each conversion can trigger GC. Publish its result in scanned storage
-// before converting the next element.
-template <typename Convert>
-static Dn2CppString* dn2cpp_join_converted(Dn2CppString* sep, int32_t n, Convert convert)
+// Join and Concat over references. A ToString can collect and can change the elements,
+// so each is converted once, in order, into storage that the collector scans.
+static Dn2CppString* dn2cpp_join_objects(Dn2CppString* sep, Dn2CppObject* const* d, int32_t n)
 {
-    auto** elems = static_cast<Dn2CppString**>(dn2cpp_alloc(sizeof(Dn2CppString*) * (n > 0 ? n : 1)));
+    if (d == nullptr || n <= 0)
+        return dn2cpp_string_literal(u"", 0);
+    Dn2CppString* few[16];
+    auto** elems = static_cast<size_t>(n) <= std::size(few) ? few
+        : static_cast<Dn2CppString**>(dn2cpp_alloc(sizeof(Dn2CppString*) * n));
     for (int32_t i = 0; i < n; i++)
     {
-        Dn2CppString* value = convert(i);
-        dn2cpp_gc_store_ref(&elems[i], value);
+        Dn2CppObject* element = d[i];
+        Dn2CppString* value = element != nullptr ? dn2cpp_object_tostring(element) : nullptr;
+        if (elems == few)
+            few[i] = value;
+        else
+            dn2cpp_gc_store_ref(&elems[i], value);
     }
+    if (n == 1)
+        return elems[0] != nullptr ? elems[0] : dn2cpp_string_literal(u"", 0);
     return dn2cpp_join_strings(sep, elems, n);
+}
+
+// Join and Concat over values, whose text goes straight into the buffer.
+template <typename Append>
+static Dn2CppString* dn2cpp_join_values(Dn2CppString* sep, int32_t n, Append append)
+{
+    if (n <= 0)
+        return dn2cpp_string_literal(u"", 0);
+    char16_t few[256];
+    Dn2CppISB h{ few, 0, static_cast<int32_t>(std::size(few)) };
+    for (int32_t i = 0; i < n; i++)
+    {
+        if (i != 0)
+            dn2cpp_isb_append_literal(&h, sep);
+        append(&h, i);
+    }
+    return dn2cpp_isb_copy_to_string(&h);
 }
 
 // The _n overloads receive a List<T>'s Count, which can be smaller than
 // the capacity of its backing array.
 Dn2CppString* dn2cpp_string_join_i4_n(Dn2CppString* sep, Dn2CppArrayI4* a, int32_t n)
 {
-    if (a == nullptr || n < 0) n = 0;
-    return dn2cpp_join_converted(sep, n, [a](int32_t i) { return dn2cpp_int_to_string(a->data[i]); });
+    if (a == nullptr) n = 0;
+    return dn2cpp_join_values(sep, n, [a](Dn2CppISB* h, int32_t i) { dn2cpp_isb_append_int(h, a->data[i]); });
 }
 
 Dn2CppString* dn2cpp_string_join_i4(Dn2CppString* sep, Dn2CppArrayI4* a)
@@ -1998,9 +2025,9 @@ Dn2CppString* dn2cpp_string_join_i4(Dn2CppString* sep, Dn2CppArrayI4* a)
 
 Dn2CppString* dn2cpp_string_join_i8_n(Dn2CppString* sep, Dn2CppArrayN* a, int32_t n)
 {
-    if (a == nullptr || n < 0) n = 0;
-    return dn2cpp_join_converted(sep, n, [a](int32_t i) {
-        return dn2cpp_long_to_string(reinterpret_cast<const int64_t*>(a->data)[i]);
+    if (a == nullptr) n = 0;
+    return dn2cpp_join_values(sep, n, [a](Dn2CppISB* h, int32_t i) {
+        dn2cpp_isb_append_int(h, reinterpret_cast<const int64_t*>(a->data)[i]);
     });
 }
 
@@ -2013,9 +2040,9 @@ Dn2CppString* dn2cpp_string_join_i8(Dn2CppString* sep, Dn2CppArrayN* a)
 // would print uint.MaxValue as -1 (elements must format unsigned).
 Dn2CppString* dn2cpp_string_join_u4_n(Dn2CppString* sep, Dn2CppArrayI4* a, int32_t n)
 {
-    if (a == nullptr || n < 0) n = 0;
-    return dn2cpp_join_converted(sep, n, [a](int32_t i) {
-        return dn2cpp_format_uint(static_cast<uint32_t>(a->data[i]), 4, nullptr);
+    if (a == nullptr) n = 0;
+    return dn2cpp_join_values(sep, n, [a](Dn2CppISB* h, int32_t i) {
+        dn2cpp_isb_append_uint(h, static_cast<uint32_t>(a->data[i]));
     });
 }
 
@@ -2026,9 +2053,9 @@ Dn2CppString* dn2cpp_string_join_u4(Dn2CppString* sep, Dn2CppArrayI4* a)
 
 Dn2CppString* dn2cpp_string_join_u8_n(Dn2CppString* sep, Dn2CppArrayN* a, int32_t n)
 {
-    if (a == nullptr || n < 0) n = 0;
-    return dn2cpp_join_converted(sep, n, [a](int32_t i) {
-        return dn2cpp_format_uint(reinterpret_cast<const uint64_t*>(a->data)[i], 8, nullptr);
+    if (a == nullptr) n = 0;
+    return dn2cpp_join_values(sep, n, [a](Dn2CppISB* h, int32_t i) {
+        dn2cpp_isb_append_uint(h, reinterpret_cast<const uint64_t*>(a->data)[i]);
     });
 }
 
@@ -2039,9 +2066,9 @@ Dn2CppString* dn2cpp_string_join_u8(Dn2CppString* sep, Dn2CppArrayN* a)
 
 Dn2CppString* dn2cpp_string_join_r8_n(Dn2CppString* sep, Dn2CppArrayN* a, int32_t n)
 {
-    if (a == nullptr || n < 0) n = 0;
-    return dn2cpp_join_converted(sep, n, [a](int32_t i) {
-        return dn2cpp_double_to_string(reinterpret_cast<const double*>(a->data)[i]);
+    if (a == nullptr) n = 0;
+    return dn2cpp_join_values(sep, n, [a](Dn2CppISB* h, int32_t i) {
+        dn2cpp_isb_append_literal(h, dn2cpp_double_to_string(reinterpret_cast<const double*>(a->data)[i]));
     });
 }
 
@@ -2057,7 +2084,7 @@ Dn2CppString* dn2cpp_string_join_ch_n(Dn2CppString* sep, Dn2CppArrayN* a, int32_
     // Empty separator (string.Concat over chars) is a straight code-unit copy.
     if (sep == nullptr || sep->length == 0)
         return dn2cpp_string_from_chars(d, n);
-    return dn2cpp_join_converted(sep, n, [d](int32_t i) { return dn2cpp_char_to_string(d[i]); });
+    return dn2cpp_join_values(sep, n, [d](Dn2CppISB* h, int32_t i) { dn2cpp_isb_append_char(h, d[i]); });
 }
 
 Dn2CppString* dn2cpp_string_join_ch(Dn2CppString* sep, Dn2CppArrayN* a)
@@ -2067,8 +2094,7 @@ Dn2CppString* dn2cpp_string_join_ch(Dn2CppString* sep, Dn2CppArrayN* a)
 
 Dn2CppString* dn2cpp_string_join_ref_n(Dn2CppString* sep, Dn2CppArrayRef* a, int32_t n)
 {
-    if (a == nullptr || n < 0) n = 0;
-    return dn2cpp_join_converted(sep, n, [a](int32_t i) { return dn2cpp_object_tostring(a->data[i]); });
+    return dn2cpp_join_objects(sep, a != nullptr ? a->data : nullptr, n);
 }
 
 Dn2CppString* dn2cpp_string_join_ref(Dn2CppString* sep, Dn2CppArrayRef* a)
@@ -2079,9 +2105,9 @@ Dn2CppString* dn2cpp_string_join_ref(Dn2CppString* sep, Dn2CppArrayRef* a)
 Dn2CppString* dn2cpp_string_join_enum_n(Dn2CppString* sep, const void* data, int32_t stride, int32_t n,
                                         const Dn2CppTypeInfo* eti)
 {
-    if (data == nullptr || n < 0) n = 0;
+    if (data == nullptr) n = 0;
     const Dn2CppTypeInfo* u = eti->enum_underlying();
-    return dn2cpp_join_converted(sep, n, [data, stride, eti, u](int32_t i) {
+    return dn2cpp_join_values(sep, n, [data, stride, eti, u](Dn2CppISB* h, int32_t i) {
         const unsigned char* p = static_cast<const unsigned char*>(data) + static_cast<size_t>(i) * stride;
         Dn2CppObject* box;
         if (stride == 8)
@@ -2105,7 +2131,7 @@ Dn2CppString* dn2cpp_string_join_enum_n(Dn2CppString* sep, const void* data, int
                 v = u == &dn2cpp_sbyte_type ? static_cast<int8_t>(*p) : static_cast<int32_t>(*p);
             box = dn2cpp_box(eti, &v, sizeof v);
         }
-        return dn2cpp_object_tostring(box);
+        dn2cpp_isb_append_literal(h, dn2cpp_object_tostring(box));
     });
 }
 
@@ -2115,20 +2141,12 @@ Dn2CppString* dn2cpp_string_join_enum_n(Dn2CppString* sep, const void* data, int
 // contribute nothing, matching .NET.
 Dn2CppString* dn2cpp_string_join_objs(Dn2CppString* sep, Dn2CppObject* const* d, int32_t n)
 {
-    if (d == nullptr || n < 0) n = 0;
-    auto** e = static_cast<Dn2CppString**>(dn2cpp_alloc(sizeof(Dn2CppString*) * (n > 0 ? n : 1)));
-    for (int32_t i = 0; i < n; i++)
-        dn2cpp_gc_store_ref(&e[i], dn2cpp_object_tostring(d[i]));
-    return dn2cpp_join_strings(sep, e, n);
+    return dn2cpp_join_objects(sep, d, n);
 }
 
 Dn2CppString* dn2cpp_string_concat_objs(Dn2CppObject* const* d, int32_t n)
 {
-    if (d == nullptr || n < 0) n = 0;
-    auto** e = static_cast<Dn2CppString**>(dn2cpp_alloc(sizeof(Dn2CppString*) * (n > 0 ? n : 1)));
-    for (int32_t i = 0; i < n; i++)
-        dn2cpp_gc_store_ref(&e[i], dn2cpp_object_tostring(d[i]));
-    return dn2cpp_string_concat_n(e, n);
+    return dn2cpp_join_objects(nullptr, d, n);
 }
 
 // String.Join(separator, string[], startIndex, count) — the 4-arg slice form:
@@ -2147,17 +2165,7 @@ Dn2CppString* dn2cpp_string_join_ref_range(Dn2CppString* sep, Dn2CppArrayRef* a,
     if (startIndex > a->length - count)
         dn2cpp_throw_argument_out_of_range_bound(DN2CPP_SR_MUST_BE_LESS_OR_EQUAL, "startIndex",
             startIndex, a->length - count);
-    if (count == 0)
-        return dn2cpp_string_literal(u"", 0);
-    if (count == 1)
-    {
-        auto* value = reinterpret_cast<Dn2CppString*>(a->data[startIndex]);
-        return value != nullptr ? value : dn2cpp_string_literal(u"", 0);
-    }
-    auto** e = static_cast<Dn2CppString**>(dn2cpp_alloc(sizeof(Dn2CppString*) * count));
-    for (int32_t i = 0; i < count; i++)
-        dn2cpp_gc_store_ref(&e[i], dn2cpp_object_tostring(a->data[startIndex + i]));
-    return dn2cpp_join_strings(sep, e, count);
+    return dn2cpp_join_objects(sep, a->data + startIndex, count);
 }
 
 static size_t dn2cpp_array_allocation_size(size_t header, uint32_t length, uint32_t stride)

@@ -5321,6 +5321,35 @@ char16_t dn2cpp_convert_str_to_char(Dn2CppString* s);
 // Convert.ToChar(integer) — OverflowException outside the code-unit range.
 char16_t dn2cpp_convert_i32_to_char(int32_t v);
 
+// Copies UTF-16 code units; the ranges may overlap. Most strings are short, and a call into
+// the C library costs more than their copy: a block at each end covers them, however far the
+// two overlap, as both are read before either is written. The blocks are integers because a
+// local array would bring in a stack check.
+template <typename Block>
+static inline void dn2cpp_copy_both_ends(char16_t* to, const char16_t* from, int32_t count)
+{
+    const ptrdiff_t last = count - static_cast<ptrdiff_t>(sizeof(Block) / sizeof(char16_t));
+    Block head, tail;
+    std::memcpy(&head, from, sizeof(head));
+    std::memcpy(&tail, from + last, sizeof(tail));
+    std::memcpy(to, &head, sizeof(head));
+    std::memcpy(to + last, &tail, sizeof(tail));
+}
+static inline void dn2cpp_copy_chars(char16_t* to, const char16_t* from, int32_t count)
+{
+    struct Eight { uint64_t low, high; };
+    if (count > 16)
+        std::memmove(to, from, static_cast<size_t>(count) * sizeof(char16_t));
+    else if (count >= 8)
+        dn2cpp_copy_both_ends<Eight>(to, from, count);
+    else if (count >= 4)
+        dn2cpp_copy_both_ends<uint64_t>(to, from, count);
+    else if (count >= 2)
+        dn2cpp_copy_both_ends<uint32_t>(to, from, count);
+    else if (count == 1)
+        *to = *from;
+}
+
 // Char copies are independent even for empty sources, as MemberwiseClone needs.
 // Span/array constructors share String.Empty for an empty source; nonempty
 // sources are copied. _repeat_char fills the (char, count) constructor form.
@@ -5661,9 +5690,8 @@ void dn2cpp_native_library_free(void* handle);
 // `buffer` with a well-mixed xorshift32 stream from a fixed non-zero seed.
 void dn2cpp_fill_nonsecure_random(void* buffer, int32_t length);
 // Write the decimal digits of `v`, at most 20 characters, so that they end just before
-// `end`; return the first one. The signed form's sign is '-' whatever the culture.
+// `end`; return the first one.
 char16_t* dn2cpp_write_decimal(char16_t* end, uint64_t v);
-char16_t* dn2cpp_write_decimal_signed(char16_t* end, int64_t v);
 Dn2CppString* dn2cpp_int_to_string(int32_t v);
 Dn2CppString* dn2cpp_long_to_string(int64_t v);
 Dn2CppString* dn2cpp_double_to_string(double v);
@@ -9056,6 +9084,7 @@ struct Dn2CppISB
 Dn2CppISB dn2cpp_isb_new(int32_t literalLength, int32_t formattedCount);
 // Append a string as-is, whether it is a literal or an unaligned hole.
 void dn2cpp_isb_append_literal(Dn2CppISB* h, Dn2CppString* s);
+void dn2cpp_isb_append_chars(Dn2CppISB* h, const char16_t* chars, int32_t count);
 // Append an unaligned hole in its default format, without a string of its own.
 void dn2cpp_isb_append_char(Dn2CppISB* h, char16_t c);
 void dn2cpp_isb_append_int(Dn2CppISB* h, int64_t v);
@@ -9961,8 +9990,6 @@ Dn2CppStringBuilder* dn2cpp_sb_append_str_range(Dn2CppStringBuilder* sb, Dn2CppS
 Dn2CppStringBuilder* dn2cpp_sb_append_char(Dn2CppStringBuilder* sb, char16_t c);
 Dn2CppStringBuilder* dn2cpp_sb_append_int(Dn2CppStringBuilder* sb, int64_t v);
 Dn2CppStringBuilder* dn2cpp_sb_append_uint(Dn2CppStringBuilder* sb, uint64_t v);
-// An interpolated hole, whose sign is the current culture's.
-Dn2CppStringBuilder* dn2cpp_sb_append_hole_int(Dn2CppStringBuilder* sb, int64_t v);
 Dn2CppStringBuilder* dn2cpp_sb_append_repeat(Dn2CppStringBuilder* sb, char16_t value, int32_t repeatCount);
 // Appends Environment.NewLine ("\r\n" on Windows, "\n" elsewhere) — used by the
 // AppendLine() family instead of a single append_char('\n'), so StringBuilder's
@@ -10003,7 +10030,8 @@ Dn2CppStringBuilder* dn2cpp_sb_replace_char_range(Dn2CppStringBuilder* sb, char1
                                                   int32_t startIndex, int32_t count);
 Dn2CppStringBuilder* dn2cpp_sb_append_chars(Dn2CppStringBuilder* sb, const char16_t* chars, int32_t count);
 // Append validates slice signs before a null array; (null, 0, 0) is valid.
-Dn2CppString* dn2cpp_sb_char_arr_str(Dn2CppArrayN* arr, int32_t startIndex, int32_t charCount);
+Dn2CppStringBuilder* dn2cpp_sb_append_char_arr(Dn2CppStringBuilder* sb, Dn2CppArrayN* arr,
+                                               int32_t startIndex, int32_t charCount);
 // Insert validates the index and a null array before slice signs.
 Dn2CppStringBuilder* dn2cpp_sb_insert_char_arr(Dn2CppStringBuilder* sb, int32_t index, Dn2CppArrayN* arr,
                                                int32_t startIndex, int32_t charCount);

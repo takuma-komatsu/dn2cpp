@@ -370,6 +370,7 @@ void dn2cpp_native_callback_prologue()
                 // same ordering as Dn2CppGCThread's destructor.
                 dn2cpp_threadstatic_release();
                 dn2cpp_sync_ctx_release();
+                dn2cpp_isb_pool_release();
                 GC_unregister_my_thread();
             }
         }

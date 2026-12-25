@@ -251,9 +251,9 @@ internal sealed partial class MethodCompiler
                     $"({at} != nullptr ? dn2cpp_sb_append_chars({sb}, (const char16_t*){at}->data, {at}->length) : {sb})");
                 return true;
             }
-            // Append(char[], int startIndex, int charCount) — the runtime slice
-            // helper validates (null valid only as (null, 0, 0), else
-            // ArgumentNull/ArgumentOutOfRange) and materializes the slice.
+            // Append(char[], int startIndex, int charCount) — the runtime helper
+            // validates (null valid only as (null, 0, 0), else
+            // ArgumentNull/ArgumentOutOfRange).
             case ("System.Text.StringBuilder", "Append")
                 when sig.ParameterTypes is [{ Kind: TypeKind.SZArray, Element.Primitive: PrimitiveTypeCode.Char },
                     { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Int32 },
@@ -264,7 +264,7 @@ internal sealed partial class MethodCompiler
                 var arr = Pop();
                 string sb = PopBuilderReceiver();
                 Push(StackKind.Ref, "Dn2CppStringBuilder*",
-                    $"dn2cpp_sb_append_str({sb}, dn2cpp_sb_char_arr_str((Dn2CppArrayN*)({arr.Expr}), {start.Expr}, {cnt.Expr}))");
+                    $"dn2cpp_sb_append_char_arr({sb}, (Dn2CppArrayN*)({arr.Expr}), {start.Expr}, {cnt.Expr})");
                 return true;
             }
             // A null string requires a zero start and count. A non-null string

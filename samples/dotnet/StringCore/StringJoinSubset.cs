@@ -104,6 +104,14 @@ namespace StringJoinSubset
                 + new StringBuilder().AppendJoin('+', readOnly));
         }
 
+        internal static void RunOnlyOperand()
+        {
+            string text = new string('t', 3), empty = new string(text.AsSpan(0, 0));
+            Console.WriteLine("concat returns its only text: " + ReferenceEquals(empty + text, text) + " " + ReferenceEquals(text + empty, text) + " "
+                + ReferenceEquals(empty + text + empty, text) + " " + ReferenceEquals(empty + empty + empty + text, text) + " "
+                + ReferenceEquals(empty + empty, "") + " array: " + ReferenceEquals(string.Concat(new[] { empty, text }), text));
+        }
+
         private static string Either(bool first, string[] arr, List<string> list) =>
             string.Join(',', first ? (IEnumerable<string>)arr : list);
 

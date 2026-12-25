@@ -50,7 +50,7 @@
 # An over-64K literal preserves raw code units, its final terminator and intern identity.
 # Text longer than one runtime block searches, splits, orders and transcodes as in .NET.
 # Malformed UTF-8 read through a pointer decodes as Encoding.UTF8 does, and a Replace
-# that changes nothing returns its receiver.
+# that changes nothing returns its receiver, as a concatenation returns its only text.
 source "$(dirname "$0")/_common.sh"
 call_app="gates/fixtures/string-comparison-call/bin/$CONFIG/$TFM/StringComparisonCall.dll"
 build_gate_proj gates/fixtures/string-comparison-call/StringComparisonCall.csproj
@@ -317,7 +317,8 @@ gate_extra_asserts() {
     gate_output select "$native" "$out/text-blocks-prefix.stdout" --before '== string text blocks ==' --policy crlf \
         --compare-exact "$out/assert-before-text-blocks.stdout"
     gate_output witness "$native" --count 1 --policy crlf 'malformed EDA080=FFFD FFFD FFFD ' \
-        'replace identity=True:True:True:True' 'string text blocks end' || return 1
+        'replace identity=True:True:True:True' 'string text blocks end' \
+        'concat returns its only text: True True True True True array: False' || return 1
 
     # Ordinal ordering puts 'a' after 'B', and ordinal equality counts embedded NULs.
     gate_capture_ok "$out/ordinal-comparer" run_bounded "./$out/StringCore$EXE_EXT" ordinal-comparer || return 1

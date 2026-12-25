@@ -1456,13 +1456,14 @@ void dn2cpp_godot_print_variants(const Dn2CppGodotVariant* args, int32_t n)
             switch (a.kind)
             {
                 case 1:  piece = dn2cpp_bool_to_string(a.i != 0 ? 1 : 0); break;
-                case 2:  piece = dn2cpp_long_to_string(a.i); break;
                 // Invariant EXPLICITLY, not through the provider-less
-                // dn2cpp_double_to_string: this stands in for the engine's own
-                // `print`, whose float rendering is String::num (culture-free),
+                // dn2cpp_long_to_string and dn2cpp_double_to_string: this stands
+                // in for the engine's own `print`, whose number rendering is
+                // culture-free (String::num for a float),
                 // not for Console.WriteLine, whose provider-less overload reads
                 // CurrentCulture. The bare call would make GD.Print emit `1,5`
                 // on a de-DE machine where the engine path beside it emits `1.5`.
+                case 2:  piece = dn2cpp_format_int_c(a.i, 8, nullptr, dn2cpp_nfi_invariant()); break;
                 case 3:  piece = dn2cpp_double_to_string_c(a.f, dn2cpp_nfi_invariant()); break;
                 case 4:  piece = a.s; break;
                 default: piece = nullptr; break;

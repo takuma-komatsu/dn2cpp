@@ -56,26 +56,35 @@ static uint64_t dn2cpp_magnitude(int64_t v)
     return v < 0 ? 0ULL - static_cast<uint64_t>(v) : static_cast<uint64_t>(v);
 }
 
-char16_t* dn2cpp_write_decimal_signed(char16_t* end, int64_t v)
-{
-    char16_t* start = dn2cpp_write_decimal(end, dn2cpp_magnitude(v));
-    if (v < 0)
-        *--start = u'-';
-    return start;
-}
-
 // ---- interpolated string builder ----
+
+// Buffers that finished handlers left for the next ones on this thread. A handler owns
+// the buffer it took, so one that an exception abandons leaves nothing to undo: its
+// buffer is garbage. Thread-local storage is not scanned on every platform, so the
+// references are in a pinned block.
+struct Dn2CppISBPool
+{
+    static constexpr int32_t Depth = 4;          // a hole can build a string of its own
+    static constexpr int32_t MaxCapacity = 1024; // a long string must not keep its memory
+    Dn2CppISB* spare;
+    int32_t count;
+};
+DN2CPP_CONSTINIT static thread_local Dn2CppISBPool t_isb_pool{};
+
+void dn2cpp_isb_pool_release()
+{
+    if (t_isb_pool.spare != nullptr)
+        dn2cpp_free_pinned(t_isb_pool.spare);
+    t_isb_pool = {};
+}
 
 // Grow the ISB buffer to hold at least `needed` more char16_t units.
 static void dn2cpp_isb_ensure(Dn2CppISB* h, int32_t needed)
 {
-    if (h->length + needed <= h->capacity)
+    if (needed <= h->capacity - h->length)
         return;
-    int32_t newCap = h->capacity * 2;
-    if (newCap < h->length + needed)
-        newCap = h->length + needed;
-    if (newCap < 64)
-        newCap = 64;
+    const int32_t wanted = dn2cpp_string_checked_length(static_cast<int64_t>(h->length) + needed);
+    const int32_t newCap = std::max({ wanted, 64, h->capacity > INT32_MAX / 2 ? INT32_MAX : h->capacity * 2 });
     // char16_t scratch — no managed pointers, so allocate unscanned.
     char16_t* newBuf = static_cast<char16_t*>(
         dn2cpp_alloc_atomic(static_cast<size_t>(newCap) * sizeof(char16_t)));
@@ -87,20 +96,52 @@ static void dn2cpp_isb_ensure(Dn2CppISB* h, int32_t needed)
 
 Dn2CppISB dn2cpp_isb_new(int32_t literalLength, int32_t formattedCount)
 {
-    int32_t cap = literalLength + formattedCount * 11; // heuristic from .NET
-    if (cap < 64) cap = 64;
-    Dn2CppISB h;
-    h.buf = static_cast<char16_t*>(
-        dn2cpp_alloc_atomic(static_cast<size_t>(cap) * sizeof(char16_t)));
-    h.length = 0;
-    h.capacity = cap;
-    return h;
+    const int32_t cap = std::max(literalLength + formattedCount * 11, 64); // heuristic from .NET
+    Dn2CppISBPool& pool = t_isb_pool;
+    if (pool.count > 0)
+    {
+        // One that is too small makes room for the larger one that replaces it.
+        const Dn2CppISB& spare = pool.spare[--pool.count];
+        if (spare.capacity >= cap)
+            return spare;
+    }
+    return { static_cast<char16_t*>(dn2cpp_alloc_atomic(static_cast<size_t>(cap) * sizeof(char16_t))), 0, cap };
 }
 
-static void dn2cpp_isb_append_chars(Dn2CppISB* h, const char16_t* chars, int32_t count)
+// Keeps the buffer, so a handler over one in a runtime function's frame must end with
+// dn2cpp_isb_copy_to_string instead.
+Dn2CppString* dn2cpp_isb_to_string(Dn2CppISB* h)
+{
+    Dn2CppString* s = dn2cpp_isb_copy_to_string(h);
+    if (h->buf != nullptr && h->capacity <= Dn2CppISBPool::MaxCapacity)
+    {
+        Dn2CppISBPool& pool = t_isb_pool;
+        if (pool.spare == nullptr)
+            pool.spare = static_cast<Dn2CppISB*>(dn2cpp_alloc_pinned(Dn2CppISBPool::Depth * sizeof(Dn2CppISB)));
+        if (pool.count < Dn2CppISBPool::Depth)
+        {
+            Dn2CppISB& spare = pool.spare[pool.count++];
+            spare.capacity = h->capacity;
+            if (spare.buf != h->buf)
+                dn2cpp_gc_store_ref(&spare.buf, h->buf);
+        }
+    }
+    *h = {};
+    return s;
+}
+
+Dn2CppString* dn2cpp_isb_copy_to_string(const Dn2CppISB* h)
+{
+    char16_t* dst;
+    Dn2CppString* s = dn2cpp_string_alloc(&dst, h->length);
+    dn2cpp_copy_chars(dst, h->buf, h->length);
+    return s;
+}
+
+void dn2cpp_isb_append_chars(Dn2CppISB* h, const char16_t* chars, int32_t count)
 {
     dn2cpp_isb_ensure(h, count);
-    std::memcpy(h->buf + h->length, chars, static_cast<size_t>(count) * sizeof(char16_t));
+    dn2cpp_copy_chars(h->buf + h->length, chars, count);
     h->length += count;
 }
 
@@ -208,12 +249,12 @@ static Dn2CppString* dn2cpp_decimal_padded(unsigned long long mag, bool neg, int
     int i = 0;
     if (signLength != 0)
     {
-        std::memcpy(dst, negativeSign->chars, static_cast<size_t>(signLength) * sizeof(char16_t));
+        dn2cpp_copy_chars(dst, negativeSign->chars, signLength);
         i += signLength;
     }
     for (int z = 0; z < zeros; z++)
         dst[i++] = u'0';
-    std::memcpy(dst + i, digits, static_cast<size_t>(dl) * sizeof(char16_t));
+    dn2cpp_copy_chars(dst + i, digits, dl);
     return s;
 }
 
@@ -713,9 +754,9 @@ static bool dn2cpp_try_emit(Dn2CppString* s, const char16_t* digits, int32_t dig
     int32_t len = s != nullptr ? s->length : 0;
     bool fits = digitCount <= destLen && len <= destLen - digitCount;
     if (fits && len > 0)
-        std::memcpy(dest, s->chars, static_cast<size_t>(len) * sizeof(char16_t));
-    if (fits && digitCount > 0)
-        std::memcpy(dest + len, digits, static_cast<size_t>(digitCount) * sizeof(char16_t));
+        dn2cpp_copy_chars(dest, s->chars, len);
+    if (fits)
+        dn2cpp_copy_chars(dest + len, digits, digitCount);
     if (charsWritten != nullptr)
         *charsWritten = fits ? len + digitCount : 0;
     return fits;

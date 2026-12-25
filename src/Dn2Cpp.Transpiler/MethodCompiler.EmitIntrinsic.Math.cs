@@ -828,7 +828,7 @@ internal sealed partial class MethodCompiler
         else if (IntegralHoleInfo(t.Primitive) is (int byteWidth, bool isSigned))
         {
             TaintIfCanonical(t, "builder-format");
-            append = $"{(isSigned ? "hole_int" : "uint")}({builder}, {WidenIntegralHole(val, byteWidth, isSigned)})";
+            append = $"{(isSigned ? "int" : "uint")}({builder}, {WidenIntegralHole(val, byteWidth, isSigned)})";
         }
         else
             return;

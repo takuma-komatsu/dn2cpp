@@ -234,7 +234,7 @@ Dn2CppStringBuilder* dn2cpp_sb_append_str_range(Dn2CppStringBuilder* sb, Dn2CppS
         return sb;
     if (startIndex > value->length - count)
         dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_INDEX_MUST_BE_LESS_OR_EQUAL, "startIndex");
-    return dn2cpp_sb_append_str(sb, dn2cpp_str_substring(value, startIndex, count));
+    return dn2cpp_sb_append_chars(sb, value->chars + startIndex, count);
 }
 
 Dn2CppStringBuilder* dn2cpp_sb_new_str_range(Dn2CppString* value, int32_t startIndex, int32_t length, int32_t capacity)
@@ -289,17 +289,10 @@ Dn2CppStringBuilder* dn2cpp_sb_move_chunks(Dn2CppStringBuilder* source)
 
 Dn2CppStringBuilder* dn2cpp_sb_append_char(Dn2CppStringBuilder* sb, char16_t c)
 {
-    dn2cpp_sb_ensure(sb, 1, "requiredLength", DN2CPP_SR_SMALL_CAPACITY);
+    if (sb->length == sb->capacity)
+        dn2cpp_sb_ensure(sb, 1, "requiredLength", DN2CPP_SR_SMALL_CAPACITY);
     sb->buf[sb->length++] = c;
     return sb;
-}
-
-Dn2CppStringBuilder* dn2cpp_sb_append_int(Dn2CppStringBuilder* sb, int64_t v)
-{
-    char16_t text[20];
-    char16_t* end = text + 20;
-    char16_t* start = dn2cpp_write_decimal_signed(end, v);
-    return dn2cpp_sb_append_chars(sb, start, static_cast<int32_t>(end - start));
 }
 
 Dn2CppStringBuilder* dn2cpp_sb_append_uint(Dn2CppStringBuilder* sb, uint64_t v)
@@ -310,8 +303,10 @@ Dn2CppStringBuilder* dn2cpp_sb_append_uint(Dn2CppStringBuilder* sb, uint64_t v)
     return dn2cpp_sb_append_chars(sb, start, static_cast<int32_t>(end - start));
 }
 
-Dn2CppStringBuilder* dn2cpp_sb_append_hole_int(Dn2CppStringBuilder* sb, int64_t v)
+Dn2CppStringBuilder* dn2cpp_sb_append_int(Dn2CppStringBuilder* sb, int64_t v)
 {
+    if (v >= 0)
+        return dn2cpp_sb_append_uint(sb, static_cast<uint64_t>(v));
     int32_t written;
     if (!dn2cpp_try_format_int_c(v, 8, nullptr, sb->buf + sb->length, sb->capacity - sb->length, &written, nullptr))
         return dn2cpp_sb_append_str(sb, dn2cpp_format_int(v, 8, nullptr)); // one append, for Capacity
@@ -347,8 +342,7 @@ Dn2CppString* dn2cpp_sb_tostring(Dn2CppStringBuilder* sb)
 {
     char16_t* dst;
     Dn2CppString* s = dn2cpp_string_alloc(&dst, sb->length);
-    if (sb->length > 0)
-        std::memcpy(dst, sb->buf, static_cast<size_t>(sb->length) * sizeof(char16_t));
+    dn2cpp_copy_chars(dst, sb->buf, sb->length);
     return s; // no reset: ToString may be called repeatedly
 }
 
@@ -740,14 +734,16 @@ Dn2CppStringBuilder* dn2cpp_sb_append_chars(Dn2CppStringBuilder* sb, const char1
             dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_LENGTH_GREATER_THAN_CAPACITY, "valueCount");
         dn2cpp_throw_null_reference();
     }
-    dn2cpp_sb_ensure(sb, count, "valueCount", DN2CPP_SR_LENGTH_GREATER_THAN_CAPACITY, chars);
-    std::memmove(sb->buf + sb->length, chars, static_cast<size_t>(count) * sizeof(char16_t));
+    if (count > sb->capacity - sb->length)
+        dn2cpp_sb_ensure(sb, count, "valueCount", DN2CPP_SR_LENGTH_GREATER_THAN_CAPACITY, chars);
+    dn2cpp_copy_chars(sb->buf + sb->length, chars, count);
     sb->length += count;
     return sb;
 }
 
 // Append validates slice signs before a null array.
-Dn2CppString* dn2cpp_sb_char_arr_str(Dn2CppArrayN* arr, int32_t startIndex, int32_t charCount)
+Dn2CppStringBuilder* dn2cpp_sb_append_char_arr(Dn2CppStringBuilder* sb, Dn2CppArrayN* arr,
+                                               int32_t startIndex, int32_t charCount)
 {
     if (startIndex < 0)
         dn2cpp_throw_argument_out_of_range_value(DN2CPP_SR_MUST_BE_NON_NEGATIVE, "startIndex", startIndex);
@@ -756,12 +752,12 @@ Dn2CppString* dn2cpp_sb_char_arr_str(Dn2CppArrayN* arr, int32_t startIndex, int3
     if (arr == nullptr)
     {
         if (startIndex == 0 && charCount == 0)
-            return dn2cpp_string_from_chars(nullptr, 0);
+            return sb;
         dn2cpp_throw_argument_null_param("value");
     }
     if (charCount > arr->length - startIndex)
         dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_INDEX_MUST_BE_LESS_OR_EQUAL, "charCount");
-    return dn2cpp_string_from_chars(reinterpret_cast<const char16_t*>(arr->data) + startIndex, charCount);
+    return dn2cpp_sb_append_chars(sb, reinterpret_cast<const char16_t*>(arr->data) + startIndex, charCount);
 }
 
 // Insert validates the index and a null array before slice signs.

@@ -83,6 +83,8 @@ void dn2cpp_timer_principal_mark_self();
 // runtime-spawned thread.
 void dn2cpp_threadstatic_release();
 void dn2cpp_sync_ctx_release();
+// (dn2cpp_format.cpp) The same for the buffers kept for interpolated strings.
+void dn2cpp_isb_pool_release();
 
 // RAII Boehm-GC registration for a spawned std::thread (Thread.Start, the Task.Run
 // worker pool). The main thread is implicitly registered by GC_INIT; every other
@@ -115,6 +117,7 @@ struct Dn2CppGCThread
         // registered with the collector.
         dn2cpp_threadstatic_release();
         dn2cpp_sync_ctx_release();
+        dn2cpp_isb_pool_release();
         active = false;
 #if defined(DN2CPP_USE_BOEHM_GC) && defined(GC_THREADS)
         if (registered)

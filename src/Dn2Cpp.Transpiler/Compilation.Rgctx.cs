@@ -719,7 +719,6 @@ internal sealed partial class Compilation
         "dn2cpp_sb_move_chunks(",
         "dn2cpp_sb_set_length(",    // growing past capacity reallocates
         "dn2cpp_sb_tostring(",
-        "dn2cpp_sb_char_arr_str(",
         "dn2cpp_isb_",              // interpolated-string handler: new/append*/to_string all allocate or grow
         // Delegates.
         "dn2cpp_delegate_create(",

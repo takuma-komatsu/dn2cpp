@@ -110,8 +110,7 @@ Dn2CppString* dn2cpp_string_from_chars(const char16_t* chars, int32_t length)
         dn2cpp_throw_argument_out_of_range();
     char16_t* buf;
     Dn2CppString* s = dn2cpp_string_alloc(&buf, length);
-    for (int32_t i = 0; i < length; i++)
-        buf[i] = chars[i];
+    dn2cpp_copy_chars(buf, chars, length);
     return s;
 }
 
@@ -239,7 +238,7 @@ static Dn2CppString* dn2cpp_concat_spanchars(const char16_t* const* ptrs, const 
     for (int i = 0; i < count; i++)
         if (lens[i] > 0 && ptrs[i] != nullptr)
         {
-            std::memcpy(buf + pos, ptrs[i], static_cast<size_t>(lens[i]) * sizeof(char16_t));
+            dn2cpp_copy_chars(buf + pos, ptrs[i], lens[i]);
             pos += lens[i];
         }
     return s;
