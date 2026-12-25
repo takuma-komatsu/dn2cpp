@@ -1401,12 +1401,6 @@ Dn2CppString* dn2cpp_type_name(const Dn2CppTypeInfo* ti)
     return dn2cpp_string_from_utf8(simple, static_cast<int32_t>(std::strlen(simple)));
 }
 
-int32_t dn2cpp_type_equals(Dn2CppType* a, Dn2CppType* b)
-{
-    // Interned handles agree; a MemberwiseClone remains a distinct RuntimeType object.
-    return a == b ? 1 : 0;
-}
-
 // Whether `ti` is a closed generic instantiation, i.e. whether the two names below
 // compose rather than read ti->name. A gendef handle self-references its genericDef
 // with genericArgCount 0, so it answers false and the recursion terminates there.

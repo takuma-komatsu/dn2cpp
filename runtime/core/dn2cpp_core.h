@@ -115,6 +115,17 @@
 #define DN2CPP_IS_KNOWN_CONSTANT(value) (static_cast<void>(value), false)
 #endif
 
+// States what the optimizer cannot derive. The condition must have no side effects.
+#if defined(__clang__)
+#define DN2CPP_ASSUME(condition) __builtin_assume(condition)
+#elif defined(_MSC_VER)
+#define DN2CPP_ASSUME(condition) __assume(condition)
+#elif defined(__GNUC__)
+#define DN2CPP_ASSUME(condition) ((condition) ? static_cast<void>(0) : __builtin_unreachable())
+#else
+#define DN2CPP_ASSUME(condition) static_cast<void>(0)
+#endif
+
 // A use after a potential collection keeps an earlier nested-call operand live
 // across that collection. Binaryen's SpillPointers pass can then move the wasm
 // operand-stack value into GC-scanned linear memory. Native collectors already
@@ -1982,7 +1993,11 @@ struct Dn2CppInvalidTypeLoad
 void dn2cpp_register_invalid_type_loads(const Dn2CppInvalidTypeLoad* failures, int32_t count);
 // A type token or name loads its definition, base, element and actual type arguments.
 const Dn2CppTypeInfo* dn2cpp_validate_type_load(const Dn2CppTypeInfo* ti);
-int32_t dn2cpp_type_equals(Dn2CppType* a, Dn2CppType* b);
+// Interned handles agree; a MemberwiseClone remains a distinct RuntimeType object.
+inline int32_t dn2cpp_type_equals(Dn2CppType* a, Dn2CppType* b)
+{
+    return a == b ? 1 : 0;
+}
 // The simple-name tail of a CLR reflection name: the pointer past the last '.'
 // OR '+' ("Ns.Outer+Inner" -> "Inner", "Ns.Outer+Inner[]" -> "Inner[]"). The one
 // splitter every name-splitting surface shares — a nested type-info's name
@@ -4345,18 +4360,61 @@ inline TTo dn2cpp_create_saturating(TFrom v)
     return vNeg ? std::numeric_limits<TTo>::min() : std::numeric_limits<TTo>::max();
 }
 
+// The one instruction that truncates toward zero, saturates and turns NaN into 0, on the
+// targets that have it. C++ has no expression for it.
+#if defined(__aarch64__) && (defined(__clang__) || defined(__GNUC__))
+#define DN2CPP_TRUNC_SAT(aarch64, wasm) __asm__(aarch64 : "=r"(r) : "w"(v))
+#elif defined(__wasm_nontrapping_fptoint__)
+#define DN2CPP_TRUNC_SAT(aarch64, wasm) r = static_cast<TTo>(__builtin_wasm_trunc_saturate_##wasm(v))
+#endif
+#ifdef DN2CPP_TRUNC_SAT
+template <typename TTo, typename TFrom>
+inline TTo dn2cpp_trunc_sat(TFrom v)
+{
+    constexpr bool isSigned = std::is_signed<TTo>::value;
+    constexpr bool to64 = sizeof(TTo) == 8, from64 = sizeof(TFrom) == 8;
+    static_assert(to64 || sizeof(TTo) == 4, "dn2cpp_trunc_sat has no narrower target");
+    TTo r;
+    if constexpr (isSigned && !to64 && !from64)
+        DN2CPP_TRUNC_SAT("fcvtzs %w0, %s1", s_i32_f32);
+    else if constexpr (isSigned && !to64)
+        DN2CPP_TRUNC_SAT("fcvtzs %w0, %d1", s_i32_f64);
+    else if constexpr (isSigned && !from64)
+        DN2CPP_TRUNC_SAT("fcvtzs %x0, %s1", s_i64_f32);
+    else if constexpr (isSigned)
+        DN2CPP_TRUNC_SAT("fcvtzs %x0, %d1", s_i64_f64);
+    else if constexpr (!to64 && !from64)
+        DN2CPP_TRUNC_SAT("fcvtzu %w0, %s1", u_i32_f32);
+    else if constexpr (!to64)
+        DN2CPP_TRUNC_SAT("fcvtzu %w0, %d1", u_i32_f64);
+    else if constexpr (!from64)
+        DN2CPP_TRUNC_SAT("fcvtzu %x0, %s1", u_i64_f32);
+    else
+        DN2CPP_TRUNC_SAT("fcvtzu %x0, %d1", u_i64_f64);
+    return r;
+}
+#endif
+
 // double/float.ConvertToIntegerNative<TInteger>(value): truncate toward zero,
 // saturating on overflow with NaN -> 0 (.NET's defined float->int conversion
-// semantics; arm64 fcvtzs behaves the same). Also the float-source arm of the
-// generic-math TryConvertFrom/To{Saturating,Truncating} conversions, whose BCL
-// bodies clamp float sources the same way. A plain C++ cast is undefined
-// behavior on out-of-range/NaN input, so the range checks stay in the float
-// domain against an exactly-representable power-of-two bound.
+// semantics). Also the float-source arm of the generic-math
+// TryConvertFrom/To{Saturating,Truncating} conversions, whose BCL bodies clamp
+// float sources the same way. A plain C++ cast is undefined behavior on
+// out-of-range/NaN input, so without dn2cpp_trunc_sat the range checks stay in the
+// float domain against an exactly-representable power-of-two bound.
 template <typename TTo, typename TFrom>
 inline TTo dn2cpp_convert_to_integer_native(TFrom v)
 {
     static_assert(std::is_integral<TTo>::value && std::is_floating_point<TFrom>::value,
                   "dn2cpp_convert_to_integer_native is float->integer only");
+#ifdef DN2CPP_TRUNC_SAT
+    if constexpr (sizeof(TTo) >= 4)
+    {
+        // The compiler folds a constant through the checks, not through an instruction.
+        if (!DN2CPP_IS_KNOWN_CONSTANT(v))
+            return dn2cpp_trunc_sat<TTo>(v);
+    }
+#endif
     // 2^(bits-1) for signed / 2^bits for unsigned targets: TTo's max itself may
     // round when converted to TFrom, but a power of two is always exact.
     constexpr TFrom bound =
@@ -7030,8 +7088,16 @@ Dn2CppString* dn2cpp_object_tostring_virtual(Dn2CppObject* obj);
 Dn2CppString* dn2cpp_object_tostring_nonvirtual(Dn2CppObject* obj);
 // The identity hash behind RuntimeHelpers.GetHashCode, a non-virtual
 // Object.GetHashCode and dn2cpp_object_gethashcode's default: non-negative, 0 for
-// null.
-int32_t dn2cpp_object_hashcode(Dn2CppObject* obj);
+// null. Objects never move, so the address is a stable key; its low bits are
+// alignment and carry nothing.
+inline int32_t dn2cpp_object_hashcode(Dn2CppObject* obj)
+{
+    if (obj == nullptr)
+        return 0;
+    // Widened to 64 bits first: a 32-bit `uintptr_t >> 32` is undefined (wasm32).
+    uint64_t p = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(obj));
+    return static_cast<int32_t>(((p >> 4) ^ (p >> 32)) & 0x7fffffff);
+}
 // Object.GetHashCode / Object.Equals(object) virtual dispatch. If the
 // runtime type wires a `gethashcode`/`equals` override, call it; otherwise fall
 // back to .NET's defaults — an identity hash derived from the object pointer, and
@@ -7098,10 +7164,37 @@ int32_t dn2cpp_enum_has_flag(Dn2CppObject* self, Dn2CppObject* flag);
 // equals NaN) and the hash is NOT the number (it is the bits, with every NaN and
 // both zeros normalized) — so a key hashed inline and the same key hashed boxed
 // land in the same bucket only because both go through these.
-int32_t dn2cpp_double_equals(double a, double b);
-int32_t dn2cpp_single_equals(float a, float b);
-int32_t dn2cpp_double_hash(double v);
-int32_t dn2cpp_single_hash(float v);
+//
+// Equals: NaN equals NaN (unlike ==), and +0.0 equals -0.0 (like ==). A Dictionary
+// keyed on NaN must find its key back.
+inline int32_t dn2cpp_double_equals(double a, double b)
+{
+    return (a == b || (a != a && b != b)) ? 1 : 0;
+}
+inline int32_t dn2cpp_single_equals(float a, float b)
+{
+    return (a == b || (a != a && b != b)) ? 1 : 0;
+}
+// GetHashCode: the raw bits folded to 32, where the normalized values are the two pairs
+// `==` and Equals disagree about. Truncating the number instead (`(int32_t)v`) would not
+// merely collide: for a NaN or an infinity the conversion is undefined behavior. Subtract
+// in unsigned arithmetic: the signed bit pattern of -0.0 is the minimum representable value.
+inline int32_t dn2cpp_double_hash(double v)
+{
+    int64_t bits;
+    std::memcpy(&bits, &v, sizeof(bits));
+    if (((static_cast<uint64_t>(bits) - 1u) & 0x7FFFFFFFFFFFFFFFULL) >= 0x7FF0000000000000ULL) // NaN or zero
+        bits &= 0x7FF0000000000000LL;
+    return static_cast<int32_t>(bits) ^ static_cast<int32_t>(bits >> 32);
+}
+inline int32_t dn2cpp_single_hash(float v)
+{
+    int32_t bits;
+    std::memcpy(&bits, &v, sizeof(bits));
+    if (((static_cast<uint32_t>(bits) - 1u) & 0x7FFFFFFFu) >= 0x7F800000u) // NaN or zero
+        bits &= 0x7F800000;
+    return bits;
+}
 
 // Char.GetHashCode repeats the UTF-16 code unit in both halves of the Int32.
 inline int32_t dn2cpp_char_hash(char16_t value)
@@ -7527,8 +7620,15 @@ int32_t dn2cpp_hashhelpers_expandprime(int32_t oldSize);
 // out the same table from file scope instead.
 const int32_t* dn2cpp_hashhelpers_primes_data();
 int32_t dn2cpp_hashhelpers_primes_count();
+// Out of line: it runs once per table size, and inline it makes Dictionary.Initialize
+// small enough to end up in every insert.
 uint64_t dn2cpp_hashhelpers_getfastmodmultiplier(uint32_t divisor);
-uint32_t dn2cpp_hashhelpers_fastmod(uint32_t value, uint32_t divisor, uint64_t multiplier);
+// FastMod from the BCL: equivalent to value % divisor for power-of-two-free
+// divisors via a 64-bit reciprocal multiply.
+inline uint32_t dn2cpp_hashhelpers_fastmod(uint32_t value, uint32_t divisor, uint64_t multiplier)
+{
+    return static_cast<uint32_t>(((((multiplier * value) >> 32) + 1) * divisor) >> 32);
+}
 
 // The SZArray bounds check every emitted element access goes through — ldelem,
 // stelem and ldelema, in all four reps (dn2cpp_ldelem_i4 / dn2cpp_stelem_i4 /
@@ -7561,7 +7661,9 @@ inline int32_t dn2cpp_array_length(Dn2CppArray* arr)
 {
     if (arr == nullptr)
         dn2cpp_throw_null_reference();
-    return arr->length;
+    const int32_t length = arr->length;
+    DN2CPP_ASSUME(length >= 0);
+    return length;
 }
 
 // The two operand guards for the array helpers the emitter lowers to an inline
@@ -10003,7 +10105,10 @@ Dn2CppStringBuilder* dn2cpp_sb_append_repeat(Dn2CppStringBuilder* sb, char16_t v
 // line terminator matches Console.WriteLine's on every platform.
 Dn2CppStringBuilder* dn2cpp_sb_append_newline(Dn2CppStringBuilder* sb);
 Dn2CppString* dn2cpp_sb_tostring(Dn2CppStringBuilder* sb);
-int32_t dn2cpp_sb_length(Dn2CppStringBuilder* sb);
+inline int32_t dn2cpp_sb_length(Dn2CppStringBuilder* sb)
+{
+    return sb->length;
+}
 int32_t dn2cpp_sb_capacity(Dn2CppStringBuilder* sb);
 void dn2cpp_sb_set_capacity(Dn2CppStringBuilder* sb, int32_t value);
 bool dn2cpp_sb_equals_chars(Dn2CppStringBuilder* sb, const char16_t* data, int32_t length);

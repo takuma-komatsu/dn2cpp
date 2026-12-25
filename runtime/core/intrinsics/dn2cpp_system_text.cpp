@@ -346,11 +346,6 @@ Dn2CppString* dn2cpp_sb_tostring(Dn2CppStringBuilder* sb)
     return s; // no reset: ToString may be called repeatedly
 }
 
-int32_t dn2cpp_sb_length(Dn2CppStringBuilder* sb)
-{
-    return sb->length;
-}
-
 int32_t dn2cpp_sb_capacity(Dn2CppStringBuilder* sb)
 {
     return sb->capacity;
