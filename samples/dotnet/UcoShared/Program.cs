@@ -142,6 +142,15 @@ internal static unsafe class Exports
         return System.Threading.Tasks.Task.Run(() => a + b).Result;
     }
 
+    // Leaves the threads kept for Parallel loops live, likewise.
+    [UnmanagedCallersOnly(EntryPoint = "uco_parallel_sum")]
+    private static int ParallelSum(int n)
+    {
+        int sum = 0;
+        Parallel.For(0, n, i => Interlocked.Add(ref sum, i));
+        return sum;
+    }
+
     [UnmanagedCallersOnly(EntryPoint = "uco_wait_for_callback_result")]
     private static int WaitForCallbackResult(int complete) => WaitForCallbackResultCore(complete);
 

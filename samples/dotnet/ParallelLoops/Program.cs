@@ -286,5 +286,34 @@ static class Program
         if (args.Length == 1 && args[0] == "before-callback-validation")
             return;
         ParallelCallbackValidationSubset.RunChecks();
+        IterationsThatWait();
+    }
+
+    // The last iteration runs on the calling thread and blocks before the threads for the
+    // others are up. Each of the others waits for its predecessor, so all must run at once.
+    private static void IterationsThatWait()
+    {
+        int refused = 0;
+        long total = 0;
+        for (int round = 0; round < 50; round++)
+        {
+            var links = new TaskCompletionSource<int>[3];
+            for (int i = 0; i < links.Length; i++) links[i] = new TaskCompletionSource<int>();
+            Parallel.For(0, links.Length, i =>
+            {
+                try
+                {
+                    int value = i == 0 ? 1 : links[i - 1].Task.Result + 1;
+                    links[i].SetResult(value);
+                    Interlocked.Add(ref total, value);
+                }
+                catch (InvalidOperationException)
+                {
+                    Interlocked.Increment(ref refused);
+                    links[i].TrySetResult(0);
+                }
+            });
+        }
+        Console.WriteLine($"iterations that wait: total={total} refused={refused}");
     }
 }

@@ -6,6 +6,7 @@
 # AFTER the barriering call, so the output is deterministic and diffed exact vs real .NET.
 # A non-barriering or racy implementation would not reproduce these totals.
 # Named argument faults, boxed bounds, validation order and GC-retained fields.
+# Iterations that wait for tasks completed by others, one of them on the calling thread.
 source "$(dirname "$0")/_common.sh"
 gate_extra_asserts() {
     local out="$1" native before prefix line
@@ -31,7 +32,7 @@ gate_extra_asserts() {
     gate_output select "$native" "$prefix" --before '== argument checks ==' --policy crlf \
         --compare-exact "$before"
     gate_output witness "$native" --count any --policy crlf '== argument checks ==' 'actions run: 0' \
-        'argument checks end' || exit 1
+        'argument checks end' 'iterations that wait: total=300 refused=0' || exit 1
 }
 
 corelib_diff_gate ParallelLoops

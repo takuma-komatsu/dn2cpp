@@ -38,6 +38,13 @@ void dn2cpp_thread_materialize_main();
 // (dn2cpp_gc.cpp).
 int32_t dn2cpp_pool_quiesce(std::chrono::steady_clock::time_point deadline, bool infinite);
 void dn2cpp_pool_resume();
+// (dn2cpp_threading.cpp) The same for the threads kept for Parallel loops. From then on a
+// loop spawns threads of its own and joins them, so a finalizer that runs one before the
+// unload leaves none behind.
+int32_t dn2cpp_parallel_quiesce(std::chrono::steady_clock::time_point deadline, bool infinite);
+// (dn2cpp_tasks.cpp) Gives the calling thread a new scheduler on its next use, as if it had
+// exited: what is still queued on the old one is never run.
+void dn2cpp_sched_leave_thread();
 // Independently expiring native waits share one monotonic-clock dispatcher. On
 // threadless Web the same deadline is driven by the existing cooperative pump.
 // Shutdown calls discard outside the dispatcher lock, without settling the task.
@@ -65,9 +72,10 @@ void dn2cpp_paramthread_invoke_state(Dn2CppObject* del, Dn2CppObject* arg, Dn2Cp
 // dn2cpp_threading.cpp. Join/leave follow the timer's ARMED state (a
 // pending due time, or a callback in flight), never the timer thread's lifetime;
 // mark_self sets the calling thread's self-discount so a TimerCallback blocking
-// on an unsatisfiable wait still gets the defeated-wait report.
+// on an unsatisfiable wait still gets the defeated-wait report. The threads of a
+// Parallel loop count here too, from their recruiting until they leave the loop.
 void dn2cpp_timer_principal_join();
-void dn2cpp_timer_principal_leave();
+void dn2cpp_timer_principal_leave(int count = 1);
 void dn2cpp_timer_principal_mark_self();
 
 // (dn2cpp_gc.cpp) Thread-exit release of the thread-static block and the
