@@ -5140,7 +5140,7 @@ internal sealed partial class Compilation
 
     /// <summary>Whether a TypeDef's base is System.ValueType (a struct), from raw metadata
     /// — Pass 1.5 runs before Pass 2's base-type scan sets <see cref="ClassInfo.IsValueType"/>.</summary>
-    private static bool IsValueTypeDef(MetadataReader reader, TypeDefinition td) => td.BaseType switch
+    internal static bool IsValueTypeDef(MetadataReader reader, TypeDefinition td) => td.BaseType switch
     {
         { IsNil: false, Kind: HandleKind.TypeDefinition } b =>
             TypeFullName(reader, (TypeDefinitionHandle)b) == "System.ValueType",

@@ -666,7 +666,10 @@ rgctx prologues) and never admit a member body by themselves.
 Core invariants:
 
 - **Explicit vtables** (no C++ `virtual`): dispatch goes through the
-  `Dn2CppTypeInfo` at the head of every object.
+  `Dn2CppTypeInfo` at the head of every object. Outside shared bodies, a
+  `callvirt` to a `final` method or on a sealed type calls the slot's reachable
+  body directly after the null check, since no type, a hot-update patch's
+  included, can put another body there.
 - **The evaluation stack is single-assignment temporaries**, spilled to per-depth
   normalized variables at basic-block boundaries so control-flow joins agree.
   Promoted narrow-enum arguments normalize to their CLI storage width on real-IL

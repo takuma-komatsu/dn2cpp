@@ -619,6 +619,7 @@ library's documented AOT path (e.g. `AllowDynamicGenericConverters = false` for 
   [scalar backend](docs/ARCHITECTURE.md#portable-vector-lowering).
 - **Native inlining.** For eligible methods of at most 128 IL bytes, `MethodImplOptions.AggressiveInlining`
   promotes the body into the shared header with force-inline when available;
+  small leaf methods are promoted unmarked, as plain `inline`;
   `[Dn2Cpp.Runtime.ForceInlining]` bypasses the cap (ignored by CoreCLR; conflicts with
   `NoInlining`, `FastMath`, or `Speed`). Methods using `stackalloc` or in direct-call/
   address cycles downgrade to plain `inline`.
