@@ -395,64 +395,6 @@ Dn2CppObject* dn2cpp_object_memberwise_clone(Dn2CppObject* obj)
     return clone;
 }
 
-// ---- Double/Single value semantics -----------------------------------------
-// Float equality and hashing are NOT `==` and are not the numeric value, and the
-// difference is observable the moment a NaN is used as a key. These four are the
-// one implementation of it: the boxed arms of dn2cpp_object_equals /
-// _gethashcode below call them, and so does the transpiler's inline emit for a
-// Dictionary<double,V>/HashSet<float> (MethodCompiler.Call.cs). Sharing them is
-// what guarantees a value hashed inline and the same value hashed boxed land in
-// the same bucket.
-
-// Double.Equals / Single.Equals: NaN equals NaN (unlike ==), and +0.0 equals
-// -0.0 (like ==). A Dictionary keyed on NaN must find its key back.
-int32_t dn2cpp_double_equals(double a, double b)
-{
-    return (a == b || (a != a && b != b)) ? 1 : 0;
-}
-
-int32_t dn2cpp_single_equals(float a, float b)
-{
-    return (a == b || (a != a && b != b)) ? 1 : 0;
-}
-
-// Double.GetHashCode / Single.GetHashCode: the raw BITS, folded to 32, with every
-// NaN and both zeros normalized to a single value — the contract "equal values
-// hash equal" then holds for the two pairs `==` and Equals disagree about.
-// Truncating the number instead (`(int32_t)v`) would not merely collide: for a
-// NaN or an infinity the conversion is undefined behavior. Subtract in unsigned
-// arithmetic: the signed bit pattern of -0.0 is the minimum representable value.
-int32_t dn2cpp_double_hash(double v)
-{
-    int64_t bits;
-    std::memcpy(&bits, &v, sizeof(bits));
-    if (((static_cast<uint64_t>(bits) - 1u) & 0x7FFFFFFFFFFFFFFFULL) >= 0x7FF0000000000000ULL) // NaN or zero
-        bits &= 0x7FF0000000000000LL;
-    return static_cast<int32_t>(bits) ^ static_cast<int32_t>(bits >> 32);
-}
-
-int32_t dn2cpp_single_hash(float v)
-{
-    int32_t bits;
-    std::memcpy(&bits, &v, sizeof(bits));
-    if (((static_cast<uint32_t>(bits) - 1u) & 0x7FFFFFFFu) >= 0x7F800000u) // NaN or zero
-        bits &= 0x7F800000;
-    return bits;
-}
-
-// The one identity hash: Object.GetHashCode's default and RuntimeHelpers.GetHashCode
-// both answer it, so they agree for every object. Non-negative and stable per
-// instance, as in .NET; objects never move, so the address is a stable key. The low
-// bits are alignment and carry nothing.
-int32_t dn2cpp_object_hashcode(Dn2CppObject* obj)
-{
-    if (obj == nullptr)
-        return 0;
-    // Widened to 64 bits first: a 32-bit `uintptr_t >> 32` is undefined (wasm32).
-    uint64_t p = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(obj));
-    return static_cast<int32_t>(((p >> 4) ^ (p >> 32)) & 0x7fffffff);
-}
-
 int32_t dn2cpp_object_gethashcode(Dn2CppObject* obj)
 {
     if (obj == nullptr)
@@ -980,15 +922,6 @@ int32_t dn2cpp_hashhelpers_expandprime(int32_t oldSize)
 uint64_t dn2cpp_hashhelpers_getfastmodmultiplier(uint32_t divisor)
 {
     return 0xffffffffffffffffULL / divisor + 1;
-}
-
-uint32_t dn2cpp_hashhelpers_fastmod(uint32_t value, uint32_t divisor, uint64_t multiplier)
-{
-    // FastMod from the BCL: equivalent to value % divisor for power-of-two-free
-    // divisors via a 64-bit reciprocal multiply.
-    uint32_t highbits = static_cast<uint32_t>(
-        ((((multiplier * value) >> 32) + 1) * divisor) >> 32);
-    return highbits;
 }
 
 // Console output is serialized per call by a single recursive mutex so concurrent
