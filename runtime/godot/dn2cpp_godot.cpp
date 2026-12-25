@@ -942,6 +942,10 @@ namespace
     void NodeCallVirtualWithData(GDExtensionClassInstancePtr p_instance, GDExtensionConstStringNamePtr /*p_name*/,
                                  void* p_userdata, const GDExtensionConstTypePtr* p_args, GDExtensionTypePtr r_ret)
     {
+        // A detached binding (see NodeNotification) has no object to call, and the
+        // override does not test its receiver.
+        if (p_instance == nullptr)
+            return;
         EnsureGcThreadRegistered();
         Dn2CppTaskEntryScope entry;
         const auto* v = static_cast<const Dn2CppGodotVirtual*>(p_userdata);

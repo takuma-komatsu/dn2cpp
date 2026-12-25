@@ -1510,7 +1510,8 @@ internal sealed partial class MethodCompiler
         }
         else
         {
-            fallbackCall = DirectCall(callee, args.ToList());
+            fallbackCall = DirectCall(callee, args.ToList(),
+                isCallvirt ? ReceiverFact.NonNull : ReceiverFact.MayBeNull);
         }
 
         Emit($"if (dn2cpp_isinst({receiver}, &dn2cpp_safewaithandle_type) != nullptr)");
@@ -2491,6 +2492,9 @@ internal sealed partial class MethodCompiler
 
         var slotBody = isCallvirt && callee.IsVirtual
             ? OnlySlotBody(callee, _stack[^(callee.Signature.ParameterTypes.Length + 1)].StaticType) : null;
+        var receiverEntry = callee.IsStatic ? null : _stack[^(callee.Signature.ParameterTypes.Length + 1)];
+        var receiverFact = receiverEntry is null ? ReceiverFact.MayBeNull
+            : receiverEntry.NonNull ? ReceiverFact.NonNull : receiverEntry.Receiver;
         var args = PopArgs(callee, hasThis: !callee.IsStatic);
         if (CoreIntrinsics.BrActivatorNamed.Matches(callee))
         {
@@ -2523,9 +2527,12 @@ internal sealed partial class MethodCompiler
         //
         bool defaultComparerReceiver = callee.DeclaringClass.FullName == "System.Collections.IEqualityComparer"
             && callee.Name is "GetHashCode" or "Equals";
-        if (isCallvirt && !callee.IsStatic && !callee.DeclaringClass.IsValueType
-            && args.Count > 0)
-            args[0] = $"dn2cpp_null_check({args[0]})";
+        if (isCallvirt && receiverEntry is not null && !callee.DeclaringClass.IsValueType)
+        {
+            if (!NeverNull(receiverEntry))
+                args[0] = $"dn2cpp_null_check({args[0]})";
+            receiverFact = ReceiverFact.NonNull;
+        }
 
         string call;
         if (isCallvirt && Compilation.IsGvmCall(callee))
@@ -2584,7 +2591,7 @@ internal sealed partial class MethodCompiler
         {
             // Delegate type-info has no vtable, and no delegate type overrides
             // these slots: the validated wrapper is the virtual implementation.
-            call = DirectCall(callee, args);
+            call = DirectCall(callee, args, receiverFact);
         }
         else if (isCallvirt && callee.IsVirtual
             && CoreIntrinsics.BrEnumInstanceFormat.Matches(callee))
@@ -2604,7 +2611,7 @@ internal sealed partial class MethodCompiler
             // Object::ToString/Equals/GetHashCode forms take their own direct/intrinsic routes
             // (Equals/GetHashCode land on dn2cpp_object_* — never on Enum's symbol) and never reach
             // here.
-            call = DirectCall(callee, args);
+            call = DirectCall(callee, args, receiverFact);
         }
         else if (isCallvirt && ((CoreIntrinsics.IsRuntimeNullableTypeQuery(callee) || CoreIntrinsics.IsRuntimeTypeArrayRank(callee) || CoreIntrinsics.IsRuntimeTypeEnumName(callee) || CoreIntrinsics.IsRuntimeTypeEnumDefined(callee) || CoreIntrinsics.IsRuntimeTypeAssignableFrom(callee) || CoreIntrinsics.IsRuntimeTypeTypeCode(callee)) || CoreIntrinsics.IsRuntimeTypeMakeCompound(callee) || CoreIntrinsics.IsRuntimeTypeMakeArray(callee)
             || CoreIntrinsics.IsRuntimeTypeFunctionPointerGetter(callee) || (CoreIntrinsics.IsRuntimeTypeAssemblyGetter(callee) || CoreIntrinsics.IsRuntimeTypeModuleGetter(callee))
@@ -2613,7 +2620,7 @@ internal sealed partial class MethodCompiler
             || CoreIntrinsics.IsRuntimeTypeElementTypeOverride(callee) || CoreIntrinsics.IsRuntimeTypeDefinitionGetter(callee)))
         {
             // The selected sealed native receiver has no CoreCLR virtual slots.
-            call = DirectCall(callee, args);
+            call = DirectCall(callee, args, receiverFact);
         }
         else if (isCallvirt && callee.IsVirtual && CoreIntrinsics.IsReflectionManagedBody(callee))
         {
@@ -2623,7 +2630,7 @@ internal sealed partial class MethodCompiler
         {
             if (!ReferenceEquals(slotBody, callee))
                 args[0] = $"(({ReceiverCppType(slotBody.DeclaringClass)}){args[0]})";
-            call = DirectCall(slotBody, args);
+            call = DirectCall(slotBody, args, receiverFact);
             callee = slotBody;
         }
         else if (isCallvirt && callee.IsVirtual)
@@ -2664,7 +2671,8 @@ internal sealed partial class MethodCompiler
             // except a callvirt's receiver null check, which stays.
             if (TryFoldTrivialConstBody(callee, out string constLit))
             {
-                if (isCallvirt && !callee.IsStatic && !callee.DeclaringClass.IsValueType && args.Count > 0)
+                if (isCallvirt && receiverEntry is not null && !callee.DeclaringClass.IsValueType
+                    && !NeverNull(receiverEntry))
                     Emit($"{args[0]};");
                 Push(CppTypes.KindOf(callee.Signature.ReturnType),
                     CppTypes.Of(callee.Signature.ReturnType), constLit);
@@ -2673,7 +2681,7 @@ internal sealed partial class MethodCompiler
             // Direct call: bind to the symbol that actually carries the body —
             // the canonical shared implementation when one is assigned, else
             // the method's own.
-            call = DirectCall(callee, args);
+            call = DirectCall(callee, args, receiverFact);
         }
 
         EmitCallResult(callee, call);
@@ -3730,7 +3738,7 @@ internal sealed partial class MethodCompiler
             };
             for (int i = 0; i < rawArgs.Length; i++)
                 all.Add(Cast(rawArgs[i], CppTypes.Of(implPs[i])));
-            EmitCallResult(impl, DirectCall(impl, all));
+            EmitCallResult(impl, DirectCall(impl, all, ReceiverFact.NonNull));
             return;
         }
 
@@ -3759,7 +3767,7 @@ internal sealed partial class MethodCompiler
                 mappedArgs.Add(Cast(rawArgs[i], CppTypes.Of(ps[i])));
             EmitCallResult(callee, callee.IsVirtual
                 ? ReflectionManagedVirtualCall(callee, mappedArgs)
-                : DirectCall(callee, mappedArgs));
+                : DirectCall(callee, mappedArgs, ReceiverFact.NonNull));
             return;
         }
         string typedObj = $"(({callee.DeclaringClass.CppStructName}*){obj})";
@@ -3773,7 +3781,7 @@ internal sealed partial class MethodCompiler
             || CoreIntrinsics.IsRuntimeTypeAttributeFlagsOverride(callee) || RuntimeTypeBooleanQuery.IsOverride(callee)
             || CoreIntrinsics.IsRuntimeTypeElementTypeOverride(callee) || CoreIntrinsics.IsRuntimeTypeDefinitionGetter(callee))
         {
-            EmitCallResult(callee, DirectCall(callee, args2));
+            EmitCallResult(callee, DirectCall(callee, args2, ReceiverFact.NonNull));
             return;
         }
         NoteDispatchSignatureTypes(callee);

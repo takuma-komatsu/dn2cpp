@@ -3008,10 +3008,10 @@ the static analysis.** `dn2cpp_null_check(p)` returns `p`;
 `dn2cpp_div_signed(a, b)` returns `a / b`. Both are `inline` over
 single-assignment temps, so where the receiver is provably non-null or the divisor
 constant clang deletes the branch and a loop-invariant check hoists out — hence no
-transpiler-side non-null or constant-divisor analysis. Trapping on the hardware
-fault instead is not available: on arm64 integer division does not trap, a null
-deref the optimizer can *see* is undefined behaviour rather than a fault, and wasm
-has no signals.
+transpiler-side constant-divisor analysis, and a non-null one only for what a body's
+own text cannot prove: its `this` (below). Trapping on the hardware fault instead is
+not available: on arm64 integer division does not trap, a null deref the optimizer
+can *see* is undefined behaviour rather than a fault, and wasm has no signals.
 
 Two rules for adding a guard of this kind:
 
@@ -3028,6 +3028,20 @@ Two rules for adding a guard of this kind:
    beside it. `((T*)dn2cpp_null_check(p))->f` is still an lvalue — one splice
    serves the read, the write and `ldflda` — and the call is *sequenced* before
    the member offset is formed, which a bare adjacent compare would not be.
+
+**A body tests its own `this` only if a null one can reach it.** Every `callvirt`
+tests the receiver, so that takes a plain `call`, which C# emits for a receiver it
+knows (`this`, a new object, `v?.M()`) and for a captured `this`. The planning pass
+records what each call knows about the receiver (`ReceiverFact`), and
+`Compilation.NullReceivers.cs` closes the bodies that may get null over the calls
+that hand `this` on. The emission pass leaves the test out of all others. A site that
+names a body and states nothing counts as "may be null". Whatever enters an instance
+body with no IL call must therefore pass an object: an engine callback whose instance
+can be null tests it first. An image without a planning pass
+(`--no-shared-generics`), or one where a delegate can be bound to a null receiver by
+reflection or by a patch (`NullReceiverRgctx`), keeps every test. The address of a
+virtual slot names no body, so an image with IL that hands one to `calli` keeps the
+tests of its virtual bodies.
 
 `--hotupdate-base` applies the same receiver rule to interpreted method imports.
 `Compilation.ReachPatchCallableInterfaceBodies` keeps the named default bodies

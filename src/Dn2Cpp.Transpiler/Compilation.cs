@@ -1764,9 +1764,9 @@ internal sealed partial class Compilation
     /// (<see cref="CppEmitter.EmitDelegateReflBinds"/>). The registry symbols
     /// themselves emit unconditionally (a null row) so the runtime always links.
     /// Under shared generics the planning pass lowers every reachable body before any
-    /// body renders, and the rendered rgctx prologues depend on this flag
-    /// (<see cref="NullReceiverRgctx"/>), so a first binding lowered by the emission pass
-    /// is a broken invariant.</summary>
+    /// body renders, and the rendered rgctx prologues and the null tests left out of the
+    /// bodies depend on this flag (<see cref="NullReceiverRgctx"/>), so a first binding
+    /// lowered by the emission pass is a broken invariant.</summary>
     public bool NeedsReflectionDelegateBind
     {
         get => _needsReflectionDelegateBind;
@@ -1777,17 +1777,25 @@ internal sealed partial class Compilation
                     "emit protocol: a CreateDelegate binding was first lowered by the emission pass, "
                     + "after the shared bodies' rgctx prologues were rendered");
             _needsReflectionDelegateBind = value;
+            _bindsNullReceivers = value;
         }
     }
 
     private bool _needsReflectionDelegateBind;
+    private bool _bindsNullReceivers;
+
+    /// <summary>Records a CreateDelegate binding that cannot enter an instance body with null:
+    /// it names no target, and its delegate has no first argument that can be one.</summary>
+    internal void NoteReceiverlessDelegateBind() => _needsReflectionDelegateBind = true;
 
     /// <summary>Whether a shared instance body's rgctx prologue accepts a null receiver
     /// and then reads the generic context a null-bound CreateDelegate binding supplies
-    /// (<c>dn2cpp_null_receiver_rgctx</c>). Only such a binding enters a shared instance
-    /// body without a receiver: one this image lowers, or one a hot-update patch makes
-    /// through this base image's runtime. Every other image keeps the plain prologue.</summary>
-    internal bool NullReceiverRgctx => _needsReflectionDelegateBind || _hotUpdateBase;
+    /// (<c>dn2cpp_null_receiver_rgctx</c>). Only such a binding enters any instance body with
+    /// null and no call that names the body: one this image lowers, or one a hot-update patch
+    /// makes through this base image's runtime. So such an image also keeps every null test of
+    /// <c>this</c> (<see cref="ReceiverNeverNull"/>). Every other image keeps the plain
+    /// prologue.</summary>
+    internal bool NullReceiverRgctx => _bindsNullReceivers || _hotUpdateBase;
 
     /// <summary>Whether a Delegate.DynamicInvoke was lowered. It binds each emitted
     /// delegate type's Invoke row to the type's multicast invoker, as MethodInfo.Invoke use

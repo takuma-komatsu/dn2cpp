@@ -1374,7 +1374,7 @@ internal sealed partial class MethodCompiler
                 Emit($"{value} = {DTVal(receiver)};");
                 // Utc is always false; TimeZoneInfo's public overload also tolerates invalid clocks.
                 Push(StackKind.I4, "int32_t", $"{value}.kind() != 1 && "
-                    + $"{DirectCallSym(methods.Value.Daylight)}({DirectCallSym(methods.Value.Local)}(), {value})");
+                    + $"{DirectCallSym(methods.Value.Daylight, ReceiverFact.NonNull)}({DirectCallSym(methods.Value.Local)}(), {value})");
                 return true;
             }
             case "AddTicks" when ps.Length == 1:
