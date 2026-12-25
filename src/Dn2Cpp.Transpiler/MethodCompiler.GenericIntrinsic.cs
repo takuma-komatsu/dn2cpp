@@ -1141,6 +1141,11 @@ internal sealed partial class MethodCompiler
             if (name == "Reverse" && ps.Length == 1)
             {
                 string sp = SpanValue(Pop(), CppTypes.Of(ps[0]));
+                if (!IsReferenceFreeElement(elem))
+                {
+                    Emit($"dn2cpp_span_reverse_n((void*)({sp}.f__reference), {sp}.f__length, {SortElemSize(elem)});");
+                    return;
+                }
                 string i = NewTemp("int32_t");
                 string j = NewTemp("int32_t");
                 string tmp = NewTemp(elemSt);
