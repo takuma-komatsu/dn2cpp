@@ -15,7 +15,6 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
-#include <thread>
 #include <unordered_map>
 
 // ── Portable atomic primitives ───────────────────────────────────────────────
@@ -315,15 +314,16 @@ int64_t dn2cpp_interlocked_and_i8(int64_t* loc, int64_t value)
 // bounded leak — acceptable, mirrors how a real CLR's sync-block table retains
 // inflated locks).
 //
-// The lock is a hand-rolled recursive mutex built on a plain std::mutex and
-// condition variables, rather than std::recursive_mutex. We need this because
-// Monitor.Wait must atomically (a) fully release the lock — including the entire
-// recursion depth — (b) block on a condition signaled by Pulse/PulseAll, and
+// The lock is a hand-rolled recursive mutex built on an atomic owner, a plain
+// std::mutex and condition variables, rather than std::recursive_mutex. We need this
+// because Monitor.Wait must atomically (a) fully release the lock — including the
+// entire recursion depth — (b) block on a condition signaled by Pulse/PulseAll, and
 // (c) re-acquire to the saved depth on wake; std::recursive_mutex exposes none of
-// that. Tracking the owner thread id and recursion count by hand gives us all
-// three. `lock_cv` wakes threads waiting to acquire the lock. Each Wait has its
-// own condition variable so a thread that parks after Pulse/PulseAll cannot
-// consume a notification issued to the earlier wait set.
+// that. Tracking the owner and recursion count by hand gives us all three. The mutex
+// only parks and wakes threads: a free monitor changes hands through `owner` alone.
+// `lock_cv` wakes threads waiting to acquire the lock. Each Wait has its own condition
+// variable so a thread that parks after Pulse/PulseAll cannot consume a notification
+// issued to the earlier wait set.
 struct Dn2CppMonitorWaiter
 {
     Dn2CppWaitCondition cv;
@@ -334,13 +334,17 @@ struct Dn2CppMonitorWaiter
 
 struct Dn2CppMonitor
 {
-    std::mutex mtx;                   // guards the fields below + serializes enter/exit
-    Dn2CppWaitCondition lock_cv; // signaled when the lock becomes free (enter-waiters)
-    std::thread::id owner;
-    bool has_owner = false;
-    uint32_t count = 0;              // recursion depth
+    const void* object;                // its key in `table`
+    const void* table;
+    std::atomic<uintptr_t> owner{0};   // the owner's dn2cpp_monitor_self(), 0 while free
+    std::atomic<uint32_t> entering{0}; // threads in dn2cpp_monitor_wait_free
+    uint32_t count = 0;                // recursion depth, the owner's alone
+    std::mutex mtx;                    // guards the wait set, and a thread parks through it
+    Dn2CppWaitCondition lock_cv;       // signaled when the lock becomes free (enter-waiters)
     Dn2CppMonitorWaiter* wait_head = nullptr;
     Dn2CppMonitorWaiter* wait_tail = nullptr;
+
+    Dn2CppMonitor(const void* o, const void* t) : object(o), table(t) { }
 };
 
 static void dn2cpp_monitor_enqueue_waiter(Dn2CppMonitor* mon, Dn2CppMonitorWaiter* waiter)
@@ -417,29 +421,71 @@ static Dn2CppMonitorTable& g_monitor_table = dn2cpp_never_destroyed<Dn2CppMonito
 struct Dn2CppLockTable : Dn2CppMonitorTable { };
 static Dn2CppMonitorTable& g_lock_table = dn2cpp_never_destroyed<Dn2CppLockTable>();
 
-static Dn2CppMonitor* dn2cpp_monitor_for(void* o, Dn2CppMonitorTable& table = g_monitor_table)
+// The monitors the calling thread used last. One never leaves its table, so a remembered
+// one stays right. Their objects are not listed here: where the collector scans
+// thread-local storage, that would keep them alive. No destructor: foreign threads outlive
+// an unloaded library.
+static thread_local Dn2CppMonitor* t_recent_monitors[8];
+
+// The calling thread as an owner. Like a std::thread::id, it can come back in a thread
+// that starts after this one has ended.
+static uintptr_t dn2cpp_monitor_self()
 {
-    Dn2CppMonitorTable::Stripe& s = table.StripeFor(o);
-    std::lock_guard<std::mutex> lk(s.mtx);
-    Dn2CppMonitor*& slot = s.map[o];
-    if (slot == nullptr)
-        slot = new Dn2CppMonitor();
-    return slot;
+    return reinterpret_cast<uintptr_t>(t_recent_monitors);
 }
 
-// The object's monitor, or null when nothing ever entered it; never creates one.
-static Dn2CppMonitor* dn2cpp_monitor_find(void* o, Dn2CppMonitorTable& table = g_monitor_table)
+DN2CPP_NOINLINE static Dn2CppMonitor* dn2cpp_monitor_lookup(void* o, Dn2CppMonitorTable& table, bool create)
 {
     Dn2CppMonitorTable::Stripe& s = table.StripeFor(o);
     std::lock_guard<std::mutex> lk(s.mtx);
     auto it = s.map.find(o);
-    return it != s.map.end() ? it->second : nullptr;
+    if (it != s.map.end())
+        return it->second;
+    return create ? s.map[o] = new Dn2CppMonitor(o, &table) : nullptr;
 }
 
-// Whether the calling thread owns `mon`; the caller holds mon->mtx.
-static bool dn2cpp_monitor_owned(const Dn2CppMonitor* mon)
+// The object's monitor. Without `create`, null when nothing ever entered it.
+static Dn2CppMonitor* dn2cpp_monitor_for(void* o, Dn2CppMonitorTable& table, bool create)
 {
-    return mon->has_owner && mon->owner == std::this_thread::get_id();
+    Dn2CppMonitor*& recent = t_recent_monitors[(reinterpret_cast<uintptr_t>(o) >> 4) % 8];
+    if (recent == nullptr || recent->object != o || recent->table != &table)
+        recent = dn2cpp_monitor_lookup(o, table, create);
+    return recent;
+}
+
+// The object's monitor when the calling thread owns it, null otherwise.
+static Dn2CppMonitor* dn2cpp_monitor_owned(void* o, Dn2CppMonitorTable& table = g_monitor_table)
+{
+    Dn2CppMonitor* mon = dn2cpp_monitor_for(o, table, false);
+    return mon != nullptr && mon->owner.load(std::memory_order_relaxed) == dn2cpp_monitor_self() ? mon : nullptr;
+}
+
+// Waits through `lk` until the calling thread has taken `mon`, at most `ms` when that is
+// not negative.
+static bool dn2cpp_monitor_wait_free(Dn2CppMonitor* mon, std::unique_lock<std::mutex>& lk, int32_t ms)
+{
+    auto take = [mon, self = dn2cpp_monitor_self()] {
+        uintptr_t none = 0;
+        return mon->owner.compare_exchange_strong(none, self);
+    };
+    bool taken = true;
+    mon->entering.fetch_add(1);
+    if (ms < 0)
+        mon->lock_cv.wait(lk, take);
+    else
+        taken = mon->lock_cv.wait_for(lk, std::chrono::milliseconds(ms), take);
+    mon->entering.fetch_sub(1);
+    return taken;
+}
+
+// Frees `mon` and tells whether lock_cv has to be signaled. A thread that waits counts
+// itself in `entering` before it looks at `owner`, and this looks at `entering` after it
+// has cleared `owner`, all sequentially consistent: a thread that still finds an owner is
+// seen by that owner.
+static bool dn2cpp_monitor_clear_owner(Dn2CppMonitor* mon)
+{
+    mon->owner.store(0);
+    return mon->entering.load() != 0;
 }
 
 // Every Monitor member raises an ArgumentNullException naming a null object.
@@ -462,31 +508,15 @@ static void dn2cpp_monitor_require_timeout(int32_t ms, const char* paramName)
     dn2cpp_throw_sr0(&dn2cpp_synchronization_lock_exception_type, lockKey);
 }
 
-// The monitor the calling thread owns, locked through `lk`; one it does not own raises
-// the SynchronizationLockException whose message `lockKey` names.
-static Dn2CppMonitor* dn2cpp_monitor_owned_or_throw(Dn2CppObject* o,
-    std::unique_lock<std::mutex>& lk, const char* lockKey,
+// The monitor the calling thread owns; one it does not own raises the
+// SynchronizationLockException whose message `lockKey` names.
+static Dn2CppMonitor* dn2cpp_monitor_owned_or_throw(Dn2CppObject* o, const char* lockKey,
     Dn2CppMonitorTable& table = g_monitor_table)
 {
-    Dn2CppMonitor* mon = dn2cpp_monitor_find(o, table);
-    if (mon != nullptr)
-    {
-        lk = std::unique_lock<std::mutex>(mon->mtx);
-        if (dn2cpp_monitor_owned(mon))
-            return mon;
-        lk.unlock();
-    }
-    dn2cpp_monitor_throw_unowned(lockKey);
-}
-
-// Whether the calling thread owns o's monitor; never creates one.
-static int32_t dn2cpp_monitor_held(Dn2CppObject* o, Dn2CppMonitorTable& table = g_monitor_table)
-{
-    Dn2CppMonitor* mon = dn2cpp_monitor_find(o, table);
+    Dn2CppMonitor* mon = dn2cpp_monitor_owned(o, table);
     if (mon == nullptr)
-        return 0;
-    std::lock_guard<std::mutex> lk(mon->mtx);
-    return dn2cpp_monitor_owned(mon) ? 1 : 0;
+        dn2cpp_monitor_throw_unowned(lockKey);
+    return mon;
 }
 
 int32_t dn2cpp_timeout_ms_from_ticks(int64_t ticks)
@@ -506,25 +536,34 @@ void dn2cpp_timeout_require_ms(int32_t ms)
     dn2cpp_monitor_require_timeout(ms, "millisecondsTimeout");
 }
 
-static void dn2cpp_monitor_acquire(Dn2CppMonitor* mon)
+// Enters o's monitor, blocking at most `ms` for it when that is not negative. Returns 1 if
+// acquired (recursive re-entry by the owner always succeeds), 0 on timeout. ms == 0 is a
+// single immediate attempt.
+static int32_t dn2cpp_monitor_acquire(Dn2CppObject* o, int32_t ms, Dn2CppMonitorTable& table = g_monitor_table)
 {
-    std::unique_lock<std::mutex> lk(mon->mtx);
-    std::thread::id self = std::this_thread::get_id();
-    if (mon->has_owner && mon->owner == self)
+    Dn2CppMonitor* mon = dn2cpp_monitor_for(o, table, true);
+    uintptr_t self = dn2cpp_monitor_self(), none = 0;
+    if (mon->owner.load(std::memory_order_relaxed) == self)
     {
         mon->count++;
-        return;
+        return 1;
     }
-    mon->lock_cv.wait(lk, [&] { return !mon->has_owner; });
-    mon->has_owner = true;
-    mon->owner = self;
+    if (!mon->owner.compare_exchange_strong(none, self))
+    {
+        if (ms == 0)
+            return 0;
+        std::unique_lock<std::mutex> lk(mon->mtx);
+        if (!dn2cpp_monitor_wait_free(mon, lk, ms))
+            return 0;
+    }
     mon->count = 1;
+    return 1;
 }
 
 void dn2cpp_monitor_enter(Dn2CppObject* o)
 {
     dn2cpp_monitor_require_obj(o);
-    dn2cpp_monitor_acquire(dn2cpp_monitor_for(o));
+    dn2cpp_monitor_acquire(o, -1);
 }
 
 extern const Dn2CppType dn2cpp_lock_type_obj;
@@ -537,7 +576,7 @@ const Dn2CppType dn2cpp_lock_type_obj = { { &dn2cpp_type_type }, &dn2cpp_lock_ty
 void dn2cpp_lock_enter(Dn2CppObject* lock)
 {
     dn2cpp_null_check(lock);
-    dn2cpp_monitor_acquire(dn2cpp_monitor_for(lock, g_lock_table));
+    dn2cpp_monitor_acquire(lock, -1, g_lock_table);
 }
 
 void dn2cpp_monitor_enter_taken(Dn2CppObject* o, uint8_t* taken)
@@ -548,12 +587,13 @@ void dn2cpp_monitor_enter_taken(Dn2CppObject* o, uint8_t* taken)
     *taken = 1;
 }
 
-// Releases one recursion level; the caller owns `mon` and holds mon->mtx.
+// Releases one recursion level; the caller owns `mon`.
 static void dn2cpp_monitor_release_owned(Dn2CppMonitor* mon)
 {
-    if (--mon->count == 0)
+    if (--mon->count == 0 && dn2cpp_monitor_clear_owner(mon))
     {
-        mon->has_owner = false;
+        // Pass through mtx first: a thread on its way to lock_cv holds it until it waits there.
+        { std::lock_guard<std::mutex> lk(mon->mtx); }
         mon->lock_cv.notify_one();
     }
 }
@@ -562,31 +602,25 @@ static void dn2cpp_monitor_release_owned(Dn2CppMonitor* mon)
 void dn2cpp_monitor_exit(Dn2CppObject* o)
 {
     dn2cpp_monitor_require_obj(o);
-    std::unique_lock<std::mutex> lk;
-    dn2cpp_monitor_release_owned(dn2cpp_monitor_owned_or_throw(o, lk, DN2CPP_SR_LOCK_EXIT));
+    dn2cpp_monitor_release_owned(dn2cpp_monitor_owned_or_throw(o, DN2CPP_SR_LOCK_EXIT));
 }
 
 void dn2cpp_monitor_guard_exit(Dn2CppObject* o) noexcept
 {
-    Dn2CppMonitor* mon = dn2cpp_monitor_find(o);
-    if (mon == nullptr)
-        return;
-    std::unique_lock<std::mutex> lk(mon->mtx);
-    if (dn2cpp_monitor_owned(mon))
+    if (Dn2CppMonitor* mon = dn2cpp_monitor_owned(o))
         dn2cpp_monitor_release_owned(mon);
 }
 
 int32_t dn2cpp_monitor_is_entered(Dn2CppObject* o)
 {
     dn2cpp_monitor_require_obj(o);
-    return dn2cpp_monitor_held(o);
+    return dn2cpp_monitor_owned(o) != nullptr;
 }
 
 void dn2cpp_lock_exit(Dn2CppObject* lock)
 {
     dn2cpp_null_check(lock);
-    std::unique_lock<std::mutex> lk;
-    dn2cpp_monitor_release_owned(dn2cpp_monitor_owned_or_throw(lock, lk, DN2CPP_SR_LOCK_EXIT, g_lock_table));
+    dn2cpp_monitor_release_owned(dn2cpp_monitor_owned_or_throw(lock, DN2CPP_SR_LOCK_EXIT, g_lock_table));
 }
 
 void dn2cpp_lock_scope_dispose(Dn2CppLockScope* scope)
@@ -601,37 +635,13 @@ void dn2cpp_lock_scope_dispose(Dn2CppLockScope* scope)
 int32_t dn2cpp_lock_is_held(Dn2CppObject* lock)
 {
     dn2cpp_null_check(lock);
-    return dn2cpp_monitor_held(lock, g_lock_table);
-}
-
-// Monitor.TryEnter(obj, int)/(obj, TimeSpan): like enter, but block at most ms for the
-// lock. Returns 1 if acquired (recursive re-entry by the owner always succeeds), 0 on
-// timeout. ms == 0 is a single immediate attempt; -1 is an infinite wait.
-static int32_t dn2cpp_monitor_acquire_timeout(Dn2CppObject* o, int32_t ms,
-    Dn2CppMonitorTable& table = g_monitor_table)
-{
-    Dn2CppMonitor* mon = dn2cpp_monitor_for(o, table);
-    std::unique_lock<std::mutex> lk(mon->mtx);
-    std::thread::id self = std::this_thread::get_id();
-    if (mon->has_owner && mon->owner == self)
-    {
-        mon->count++;
-        return 1;
-    }
-    if (ms < 0)
-        mon->lock_cv.wait(lk, [&] { return !mon->has_owner; });
-    else if (!mon->lock_cv.wait_for(lk, std::chrono::milliseconds(ms), [&] { return !mon->has_owner; }))
-        return 0; // timeout — not acquired
-    mon->has_owner = true;
-    mon->owner = self;
-    mon->count = 1;
-    return 1;
+    return dn2cpp_monitor_owned(lock, g_lock_table) != nullptr;
 }
 
 int32_t dn2cpp_monitor_try_enter(Dn2CppObject* o)
 {
     dn2cpp_monitor_require_obj(o);
-    return dn2cpp_monitor_acquire_timeout(o, 0);
+    return dn2cpp_monitor_acquire(o, 0);
 }
 
 // The timeout is refused before a null object is.
@@ -639,7 +649,7 @@ int32_t dn2cpp_monitor_try_enter_timeout(Dn2CppObject* o, int32_t ms)
 {
     dn2cpp_monitor_require_timeout(ms, "millisecondsTimeout");
     dn2cpp_monitor_require_obj(o);
-    return dn2cpp_monitor_acquire_timeout(o, ms);
+    return dn2cpp_monitor_acquire(o, ms);
 }
 
 void dn2cpp_monitor_try_enter_taken(Dn2CppObject* o, int32_t ms, uint8_t* taken)
@@ -653,22 +663,21 @@ int32_t dn2cpp_lock_try_enter_timeout(Dn2CppObject* lock, int32_t ms)
 {
     dn2cpp_monitor_require_timeout(ms, "millisecondsTimeout");
     dn2cpp_null_check(lock);
-    return dn2cpp_monitor_acquire_timeout(lock, ms, g_lock_table);
+    return dn2cpp_monitor_acquire(lock, ms, g_lock_table);
 }
 
 static DN2CPP_FORCE_INLINE int32_t dn2cpp_monitor_wait_core(Dn2CppObject* o, int32_t ms)
 {
-    std::unique_lock<std::mutex> lk;
-    Dn2CppMonitor* mon = dn2cpp_monitor_owned_or_throw(o, lk, DN2CPP_SR_SYNCHRONIZATION_LOCK);
-    std::thread::id self = std::this_thread::get_id();
+    Dn2CppMonitor* mon = dn2cpp_monitor_owned_or_throw(o, DN2CPP_SR_SYNCHRONIZATION_LOCK);
+    std::unique_lock<std::mutex> lk(mon->mtx);
     uint32_t saved = mon->count;
     Dn2CppMonitorWaiter waiter;
 
-    // Publish the waiter under the same mutex that releases ownership, even for Wait(0).
-    mon->count = 0;
-    mon->has_owner = false;
+    // Publish the waiter before ownership is released, even for Wait(0). Whoever pulses
+    // next needs the mutex, which is held until this thread waits.
     dn2cpp_monitor_enqueue_waiter(mon, &waiter);
-    mon->lock_cv.notify_one();
+    if (dn2cpp_monitor_clear_owner(mon))
+        mon->lock_cv.notify_one();
 
     // Pulse and PulseAll unlink before signaling. Only a timeout leaves us linked.
     auto released = [&waiter] { return waiter.released; };
@@ -678,9 +687,7 @@ static DN2CPP_FORCE_INLINE int32_t dn2cpp_monitor_wait_core(Dn2CppObject* o, int
         dn2cpp_monitor_unlink_waiter(mon, &waiter);
 
     // The timeout limits the wait for a pulse, never the return to the saved depth.
-    mon->lock_cv.wait(lk, [&] { return !mon->has_owner; });
-    mon->has_owner = true;
-    mon->owner = self;
+    dn2cpp_monitor_wait_free(mon, lk, -1);
     mon->count = saved;
     return waiter.released ? 1 : 0;
 }
@@ -702,8 +709,8 @@ int32_t dn2cpp_monitor_wait_timeout(Dn2CppObject* o, int32_t ms)
 void dn2cpp_monitor_pulse(Dn2CppObject* o)
 {
     dn2cpp_monitor_require_obj(o);
-    std::unique_lock<std::mutex> lk;
-    Dn2CppMonitor* mon = dn2cpp_monitor_owned_or_throw(o, lk, DN2CPP_SR_SYNCHRONIZATION_LOCK);
+    Dn2CppMonitor* mon = dn2cpp_monitor_owned_or_throw(o, DN2CPP_SR_SYNCHRONIZATION_LOCK);
+    std::lock_guard<std::mutex> lk(mon->mtx);
     if (mon->wait_head != nullptr)
         dn2cpp_monitor_release_waiter(mon, mon->wait_head);
 }
@@ -712,8 +719,8 @@ void dn2cpp_monitor_pulse(Dn2CppObject* o)
 void dn2cpp_monitor_pulse_all(Dn2CppObject* o)
 {
     dn2cpp_monitor_require_obj(o);
-    std::unique_lock<std::mutex> lk;
-    Dn2CppMonitor* mon = dn2cpp_monitor_owned_or_throw(o, lk, DN2CPP_SR_SYNCHRONIZATION_LOCK);
+    Dn2CppMonitor* mon = dn2cpp_monitor_owned_or_throw(o, DN2CPP_SR_SYNCHRONIZATION_LOCK);
+    std::lock_guard<std::mutex> lk(mon->mtx);
     while (mon->wait_head != nullptr)
         dn2cpp_monitor_release_waiter(mon, mon->wait_head);
 }
