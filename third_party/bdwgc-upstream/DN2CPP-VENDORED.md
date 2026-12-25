@@ -42,6 +42,11 @@ clang -c -x c -std=c11 -O2 -fPIC -w \
 - **`-DGC_BUILTIN_ATOMIC`** — use the compiler's `__atomic_*` builtins (or the
   MSVC arm above) instead of libatomic_ops, so **libatomic_ops is not vendored**.
 - **`-DNO_EXECUTE_PERMISSION`** — do not request executable heap pages.
+- **No `THREAD_LOCAL_ALLOC`**, unlike the production fork. Where the client
+  records changed pages itself, as in the runtime's incremental mode, this
+  release refills a per-thread list with a single object, so each allocation
+  would pay for the list and for the locked allocator. It also keeps a thread's
+  key after the thread has unregistered, which the fork's local changes prevent.
 - **`-w`** — third-party source; on macOS 13+ it warns about the deprecated
   `get_etext`/`get_end` (used for the data-segment bounds) — harmless, suppressed.
 

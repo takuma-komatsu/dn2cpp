@@ -108,6 +108,7 @@ GC_INNER void GC_init_thread_local(GC_tlfs p)
     if (COVERT_DATAFLOW(res) != 0) {
         ABORT("Failed to set thread specific allocation pointers");
     }
+    p -> requested_bytes = 0;
     for (j = 0; j < TINY_FREELISTS; ++j) {
         for (i = 0; i < THREAD_FREELISTS_KINDS; ++i) {
             p -> _freelists[i][j] = (void *)(word)1;
@@ -141,7 +142,10 @@ GC_INNER void GC_destroy_thread_local(GC_tlfs p)
 #   endif
 }
 
-GC_API GC_ATTR_MALLOC void * GC_CALL GC_malloc_kind(size_t bytes, int kind)
+/* Modified by dn2cpp: this was GC_malloc_kind.  It is out of line, so   */
+/* that taking an object from a nonempty list saves no registers.        */
+GC_ATTR_NOINLINE
+static void * malloc_kind_slow(size_t bytes, int kind)
 {
     size_t granules;
     void *tsd;
@@ -181,12 +185,57 @@ GC_API GC_ATTR_MALLOC void * GC_CALL GC_malloc_kind(size_t bytes, int kind)
                          kind, GC_malloc_kind_global(bytes, kind),
                          (void)(kind == PTRFREE ? NULL
                                                : (obj_link(result) = 0)));
+    if (EXPECT(result != NULL, TRUE)) {
+      ((GC_tlfs)tsd) -> requested_bytes += bytes;
+      if (kind != PTRFREE)
+        GC_dirty(result); /* see GC_malloc_kind */
+    }
 #   ifdef LOG_ALLOCS
       GC_log_printf("GC_malloc_kind(%lu, %d) returned %p, recent GC #%lu\n",
                     (unsigned long)bytes, kind, result,
                     (unsigned long)GC_gc_no);
 #   endif
     return result;
+}
+
+/* Modified by dn2cpp: the common case of GC_FAST_MALLOC_GRANS. */
+GC_API GC_ATTR_MALLOC void * GC_CALL GC_malloc_kind(size_t bytes, int kind)
+{
+#   if defined(USE_COMPILER_TLS) || defined(USE_WIN32_COMPILER_TLS)
+      GC_tlfs tsd = (GC_tlfs)GC_thread_key;
+      size_t granules = ROUNDED_UP_GRANULES(bytes);
+
+      if (EXPECT(tsd != NULL && kind < THREAD_FREELISTS_KINDS
+                 && granules < TINY_FREELISTS, TRUE)) {
+        void **my_fl = &tsd -> _freelists[kind][granules];
+        void *result = *my_fl;
+
+        if (EXPECT((word)result >= HBLKSIZE, TRUE)) {
+          void *next = obj_link(result);
+
+          GC_FAST_M_AO_STORE(my_fl, next);
+          GC_PREFETCH_FOR_WRITE(next);
+          tsd -> requested_bytes += bytes;
+          if (kind != PTRFREE) {
+            obj_link(result) = 0;
+            /* Collections mark the objects on the lists.  What is stored in */
+            /* a marked object is found only if its page counts as changed.  */
+            GC_dirty(result);
+          }
+          return result;
+        }
+      }
+#   endif
+    return malloc_kind_slow(bytes, kind);
+}
+
+/* Modified by dn2cpp: added. */
+GC_API unsigned long long GC_CALL GC_get_thread_requested_bytes(void)
+{
+    GC_tlfs tsd = keys_initialized ? (GC_tlfs)GC_getspecific(GC_thread_key)
+                                   : NULL;
+
+    return tsd != NULL ? tsd -> requested_bytes : 0;
 }
 
 #ifdef GC_GCJ_SUPPORT

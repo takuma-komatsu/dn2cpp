@@ -2478,13 +2478,17 @@ internal sealed partial class MethodCompiler
                 Push(StackKind.I8, "intptr_t", $"dn2cpp_gchandle_to_intptr({GCHVal(r)})");
                 return true;
             }
-            // Raw handle tokens are shared by WeakReference and PinnedGCHandle<T>.
+            // Raw handle tokens are shared by WeakReference, WeakGCHandle<T> and
+            // PinnedGCHandle<T>. Nobody frees the token of a WeakReference: .NET's
+            // collector does that itself.
             case "InternalAlloc" when ps.Length == 2:
             {
                 var handleType = Pop();
                 var value = Pop();
+                string alloc = Comp.GenericDefFullName(Method.DeclaringClass) == "System.WeakReference"
+                    ? "dn2cpp_weakslot_alloc" : "dn2cpp_gchandle_internal_alloc";
                 Push(StackKind.I8, "intptr_t",
-                    $"dn2cpp_gchandle_internal_alloc((Dn2CppObject*)({value.Expr}), (int32_t)({handleType.Expr}))");
+                    $"{alloc}((Dn2CppObject*)({value.Expr}), (int32_t)({handleType.Expr}))");
                 return true;
             }
             case "InternalGet":

@@ -3133,7 +3133,18 @@ GC_API GC_mark_stack_empty_proc GC_CALL GC_get_mark_stack_empty (void)
   GC_API void GC_dirty_inner(const void *p)
   {
     word index = PHT_HASH(p);
-    async_set_pht_entry_from_index(GC_dirty_pages, index);
+    /* Modified by dn2cpp: threads that store into the same pages would   */
+    /* contend for the entry.  The bits are cleared with the world        */
+    /* stopped, so one that is seen set covers the preceding store.       */
+#   ifdef AO_HAVE_load
+      word entry = (word)AO_load(
+                        (volatile AO_t *)&GC_dirty_pages[divWORDSZ(index)]);
+#   else
+      word entry = GC_dirty_pages[divWORDSZ(index)];
+#   endif
+
+    if (((entry >> modWORDSZ(index)) & 1) == 0)
+      async_set_pht_entry_from_index(GC_dirty_pages, index);
   }
 #endif
 

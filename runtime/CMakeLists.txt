@@ -518,6 +518,17 @@ else()
             # emitted write barriers (GC_end_stubborn_change) stop being the
             # dirty-bit source the two backends otherwise share.
             target_compile_definitions(dn2cpp_gc PRIVATE MANUAL_VDB)
+        elseif(NOT EMSCRIPTEN)
+            # Small objects come from per-thread free lists. PUBLIC because the
+            # collector then also counts a thread's requests, and the runtime must not.
+            # USE_SPIN_LOCK keeps the allocator lock, which threads still share for
+            # refills, from becoming a pthread mutex.
+            target_compile_definitions(dn2cpp_gc PUBLIC THREAD_LOCAL_ALLOC PRIVATE USE_SPIN_LOCK)
+            if(NOT WIN32)
+                # Apple and Android would get a pthread key instead, whose destructor
+                # outlives an unloaded library. Windows compilers select their own kind.
+                target_compile_definitions(dn2cpp_gc PRIVATE USE_COMPILER_TLS)
+            endif()
         endif()
         if(WIN32)
             # gc_config_macros.h auto-defines GC_DLL (-> GC_API = __declspec(dllimport)

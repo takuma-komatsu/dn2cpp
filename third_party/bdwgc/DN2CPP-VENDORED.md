@@ -27,6 +27,19 @@ snapshot as a development-only alternate backend, selected with
   `emscripten_stack_get_base()`. The runtime link runs Binaryen's SpillPointers
   pass, making pointer locals visible in the linear-memory stack; Unity's
   `STACK_NOT_SCANNED` setting would leave those roots unmarked.
+- `thread_local_alloc.c` takes an object from a nonempty per-thread list before
+  any other work, and counts the bytes a thread requests in the record that
+  holds its lists (`GC_get_thread_requested_bytes` in `gc.h`). A small
+  allocation then saves no registers and makes one thread-local access.
+- `thread_local_alloc.c` records the page of a new object as changed. Collections
+  mark the free objects on the per-thread lists, so a new object may already
+  carry a mark, and the next partial collection would not look at what was
+  stored in it first.
+- `include/private/thread_local_alloc.h` resets the thread's key when it
+  unregisters. A host callback may still allocate while the thread exits, and
+  the record and its lists are no longer the thread's by then.
+- `os_dep.c` tests a dirty bit before setting it. Threads that store into the
+  same pages would otherwise contend for the bitmap on every recorded store.
 
 These modifications retain a notice at the source site as required by the
 collector's license.
@@ -35,8 +48,10 @@ collector's license.
 
 `extra/gc.c` is the single-file amalgamation compiled by
 `runtime/CMakeLists.txt`. Native builds define `GC_THREADS`,
-`GC_BUILTIN_ATOMIC`, and `NO_EXECUTE_PERMISSION`. Emscripten builds omit
-`GC_THREADS` and additionally define `GC_DISABLE_INCREMENTAL` and `_GNU_SOURCE`.
+`GC_BUILTIN_ATOMIC`, `NO_EXECUTE_PERMISSION`, `THREAD_LOCAL_ALLOC`, and
+`USE_SPIN_LOCK`, and outside Windows `USE_COMPILER_TLS`. Emscripten builds omit
+the thread-related four and additionally define `GC_DISABLE_INCREMENTAL` and
+`_GNU_SOURCE`.
 
 The Emscripten fork configuration reports an empty static-data range. dn2cpp
 registers its `dn2cpp_roots` linker section after `GC_INIT`; stack roots are

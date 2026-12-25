@@ -544,7 +544,8 @@ library's documented AOT path (e.g. `AllowDynamicGenericConverters = false` for 
 ### Runtime services
 
 - **Boehm-Demers-Weiser GC.** Vendored from Unity Technologies' thread-aware fork
-  (`third_party/bdwgc/`); `ArrayPool<T>.Shared` is size-bucketed. Console defaults to
+  (`third_party/bdwgc/`); threaded builds allocate small objects from per-thread free
+  lists, and `ArrayPool<T>.Shared` is size-bucketed. Console defaults to
   classic stop-the-world, native Godot lanes default to incremental collection for bounded
   frame pauses, and **Web always forces stop-the-world** (overriding environment variables
   and startup arguments). On native builds, `DN2CPP_GC_INCREMENTAL=0|1` (and

@@ -94,6 +94,7 @@ static Dn2CppCulturePayload* dn2cpp_culture_copy(const Dn2CppNumberFormatInfo* s
     result->isNfi = 0;
     result->isReadOnly = isReadOnly;
     result->textInfo = nullptr;
+    dn2cpp_gc_write_barrier(result);
     return result;
 }
 
@@ -104,6 +105,7 @@ static Dn2CppNumberFormatInfo* dn2cpp_nfi_copy(const Dn2CppNumberFormatInfo* sou
     result->numberFormat = nullptr;
     result->isNfi = 1;
     result->isReadOnly = isReadOnly;
+    dn2cpp_gc_write_barrier(result);
     return result;
 }
 
