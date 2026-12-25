@@ -831,6 +831,11 @@ struct Dn2CppScheduler
     bool deadline_callback_owner = false;
 #endif
     std::atomic<bool> pool_local_principal{false}; // transitions under mtx; read by pool wait
+    // An idle worker sleeps on its own variable under g_pool_mtx: only the owner can run
+    // what arrives here, so waking any other worker is wasted.
+    std::condition_variable pool_cv;
+    bool pool_asleep = false;            // guarded by g_pool_mtx: listed in g_pool_sleepers
+    bool pool_item_left = false;         // guarded by g_pool_mtx: woken for an item another worker left
     std::mutex mtx;                      // guards continuation and timer lists
     Dn2CppWaitCondition cv;              // task_block waits here
 };
@@ -887,7 +892,7 @@ struct Dn2CppTimedTaskWait
 // read by whatever thread settles the task), so if it lived in thread-local storage
 // a Thread.Start body that awaits and returns before its task completes would leave
 // the completing thread locking a destroyed mutex. Heap-allocate it and never free
-// it. The cost is ~180 bytes per thread that ever runs async, and it is unbounded:
+// it. The cost is one scheduler per thread that ever runs async, and it is unbounded:
 // a program that keeps spawning short-lived threads which await accumulates one
 // scheduler each. Reclaiming them needs the lifetime tied to the continuations that
 // name a scheduler — a refcount that a cont abandoned without being consumed (the
@@ -1236,8 +1241,8 @@ static void dn2cpp_pending_unlink(Node* node)
     dn2cpp_gc_store_ref(&node->gcnext, static_cast<Node*>(nullptr));
 }
 
-// Wake a pool worker waiting on either a global item or its owner-local scheduler.
-static void dn2cpp_pool_wake_for_scheduler();
+// Wake the pool worker that owns `s` if it is asleep.
+static void dn2cpp_pool_wake_for_scheduler(Dn2CppScheduler* s);
 
 static bool dn2cpp_has_custom_sync_context()
 {
@@ -1397,7 +1402,7 @@ static void dn2cpp_sched_enqueue(Dn2CppScheduler* s, Dn2CppCont* c)
         s->cv.notify_one();
     }
     if (wakePool)
-        dn2cpp_pool_wake_for_scheduler();
+        dn2cpp_pool_wake_for_scheduler(s);
 }
 
 // Post a fresh resumption onto scheduler `s` (owner = `s`).
@@ -2269,7 +2274,9 @@ struct Dn2CppTimerQueues
         unlock();
         if (foreign)
         {
-            dn2cpp_pool_wake_for_scheduler();
+            for (int i = 0; i < count; ++i)
+                if (claimed[i])
+                    dn2cpp_pool_wake_for_scheduler(owners[i]);
             dn2cpp_principal_left(g_inflight_async_tasks);
         }
         if (notify)
@@ -2426,7 +2433,7 @@ static void dn2cpp_task_timer_cancel(Dn2CppTimer* timer)
         dn2cpp_pending_unlink<g_pending_timers>(timer);
         dn2cpp_gc_store_ref(&timer->task->delayTimer, static_cast<Dn2CppTimer*>(nullptr));
         if (!dn2cpp_is_deadline_callback_owner(s))
-            dn2cpp_pool_wake_for_scheduler();
+            dn2cpp_pool_wake_for_scheduler(s);
     }
 }
 
@@ -5223,7 +5230,7 @@ struct Dn2CppWorkItem
 };
 
 static std::mutex& g_pool_mtx = dn2cpp_never_destroyed<std::mutex>();
-static std::condition_variable& g_pool_cv = dn2cpp_never_destroyed<std::condition_variable>();
+static std::condition_variable& g_pool_cv = dn2cpp_never_destroyed<std::condition_variable>(); // the quiescer waits here
 static std::deque<Dn2CppWorkItem>& g_pool_q = dn2cpp_never_destroyed<std::deque<Dn2CppWorkItem>>();
 // Worker handles are retained, not detached: a host that unloads this library
 // (dlclose unmaps the code the workers execute) must be able to stop and join
@@ -5234,10 +5241,44 @@ static bool g_pool_stop = false;    // guarded by g_pool_mtx; workers leave thei
 static unsigned g_pool_live = 0;    // guarded by g_pool_mtx; workers still inside their loop
 static DN2CPP_GC_STATIC_ROOT Dn2CppPoolNode* g_pool_pending = nullptr; // static => a GC root that keeps queued items reachable
 
-static void dn2cpp_pool_wake_for_scheduler()
+// Idle workers in the order they fell asleep; guarded by g_pool_mtx. Whoever wakes one
+// takes it off the list, so the next wake-up reaches another. While the queue holds an
+// item, a worker stays on the list only if another one has been woken for that item.
+static std::vector<Dn2CppScheduler*>& g_pool_sleepers =
+    dn2cpp_never_destroyed<std::vector<Dn2CppScheduler*>>();
+
+static void dn2cpp_pool_unlist_sleeper_locked(Dn2CppScheduler* s)
 {
-    { std::lock_guard<std::mutex> lock(g_pool_mtx); }
-    g_pool_cv.notify_all();
+    if (!s->pool_asleep)
+        return;
+    g_pool_sleepers.erase(std::find(g_pool_sleepers.begin(), g_pool_sleepers.end(), s));
+    s->pool_asleep = false;
+}
+
+// The worker for a new item: the longest idle, because one that has just suspended an
+// async method must stay free to resume it. The caller notifies it after dropping
+// g_pool_mtx.
+static Dn2CppScheduler* dn2cpp_pool_take_sleeper_locked()
+{
+    if (g_pool_sleepers.empty())
+        return nullptr;
+    Dn2CppScheduler* s = g_pool_sleepers.front();
+    dn2cpp_pool_unlist_sleeper_locked(s);
+    return s;
+}
+
+static void dn2cpp_pool_wake_for_scheduler(Dn2CppScheduler* s)
+{
+    // A running worker looks at its own queue before it sleeps.
+    if (s == t_sched_ptr)
+        return;
+    {
+        std::lock_guard<std::mutex> lock(g_pool_mtx);
+        if (!s->pool_asleep)
+            return;
+        dn2cpp_pool_unlist_sleeper_locked(s);
+    }
+    s->pool_cv.notify_one();
 }
 
 // Link a fresh holder under g_pool_mtx, BEFORE its work item is pushed, so the item's
@@ -5410,6 +5451,7 @@ static void dn2cpp_pool_worker()
     {
         Dn2CppWorkItem it;
         bool runLocal = false;
+        Dn2CppScheduler* successor = nullptr;
         {
             std::unique_lock<std::mutex> lk(g_pool_mtx);
             auto localReady = [&] {
@@ -5421,12 +5463,28 @@ static void dn2cpp_pool_worker()
                 return scheduler->head != nullptr || scheduler->timers == nullptr;
             };
             auto ready = [&] { return g_pool_stop || !g_pool_q.empty() || localReady(); };
-            if (localWake == Dn2CppTaskClock::time_point::min())
-                g_pool_cv.wait(lk, ready);
-            else
-                g_pool_cv.wait_until(lk, localWake, ready);
+            bool slept = false;
+            for (bool expired = false; !expired && !ready();)
+            {
+                slept = true;
+                if (!scheduler->pool_asleep)
+                {
+                    g_pool_sleepers.push_back(scheduler);
+                    scheduler->pool_asleep = true;
+                    scheduler->pool_item_left = false;
+                }
+                if (localWake == Dn2CppTaskClock::time_point::min())
+                    scheduler->pool_cv.wait(lk);
+                else
+                    expired = scheduler->pool_cv.wait_until(lk, localWake) == std::cv_status::timeout;
+            }
+            dn2cpp_pool_unlist_sleeper_locked(scheduler);
             if (g_pool_stop)
                 break; // quiesce: the queue was already dropped, leave at once
+            // Another idle worker can take an item, but not this one's own work. The last
+            // idle one runs an item that was left to it, or nobody would.
+            if (slept)
+                preferLocal = !g_pool_sleepers.empty() || (preferLocal && !scheduler->pool_item_left);
             if (!g_pool_q.empty() && (!preferLocal || !localReady()))
             {
                 it = g_pool_q.front();
@@ -5437,8 +5495,13 @@ static void dn2cpp_pool_worker()
             {
                 runLocal = true;
                 preferLocal = false;
+                // This worker may be the one woken for the item it leaves behind.
+                if (!g_pool_q.empty() && (successor = dn2cpp_pool_take_sleeper_locked()) != nullptr)
+                    successor->pool_item_left = true;
             }
         }
+        if (successor != nullptr)
+            successor->pool_cv.notify_one();
         localWake = Dn2CppTaskClock::time_point::min();
         if (runLocal)
         {
@@ -5603,9 +5666,8 @@ static void dn2cpp_pool_worker()
 // guarantee the image is unmapped, so a closed-and-reopened library can land
 // here with its statics intact, and a consumed once_flag would leave every
 // later submit queued with no worker to serve it.
-static void dn2cpp_pool_ensure_started()
+static void dn2cpp_pool_ensure_started_locked()
 {
-    std::lock_guard<std::mutex> lk(g_pool_mtx);
     if (g_pool_running || g_pool_stop)
         return; // do not respawn between stopping the pool and joining other runtime threads
     unsigned n = std::thread::hardware_concurrency();
@@ -5648,7 +5710,8 @@ int32_t dn2cpp_pool_quiesce(std::chrono::steady_clock::time_point deadline, bool
         if (!g_pool_running)
             return 0;
         dn2cpp_pool_discard_queued_locked();
-        g_pool_cv.notify_all();
+        for (Dn2CppScheduler* s : g_pool_sleepers)
+            s->pool_cv.notify_one();
         bool clean = true;
         if (infinite)
             g_pool_cv.wait(lk, [] { return g_pool_live == 0; });
@@ -5721,9 +5784,10 @@ static DN2CPP_FORCE_INLINE void dn2cpp_pool_publish(Dn2CppPoolNode* node, Dn2Cpp
     bool ff = kind == Dn2CppPoolSubmission::FireAndForget;
     if (!ff)
         g_inflight_async_tasks.fetch_add(1, std::memory_order_acq_rel);
-    dn2cpp_pool_ensure_started();
+    Dn2CppScheduler* sleeper;
     {
         std::lock_guard<std::mutex> lk(g_pool_mtx);
+        dn2cpp_pool_ensure_started_locked();
         // A failed startup must leave no fire-and-forget principal behind.
         // Count it before a worker can pop it and decrement the counter.
         if (ff)
@@ -5736,8 +5800,10 @@ static DN2CPP_FORCE_INLINE void dn2cpp_pool_publish(Dn2CppPoolNode* node, Dn2Cpp
         wi.unwrap = kind == Dn2CppPoolSubmission::Unwrap;
         wi.nested = kind == Dn2CppPoolSubmission::Nested;
         g_pool_q.push_back(wi);
+        sleeper = dn2cpp_pool_take_sleeper_locked();
     }
-    g_pool_cv.notify_one();
+    if (sleeper != nullptr)
+        sleeper->pool_cv.notify_one();
 }
 
 static void dn2cpp_pool_enqueue(Dn2CppTask* t, Dn2CppObject* del, Dn2CppObject* state,
