@@ -887,6 +887,25 @@ int32_t dn2cpp_enum_compareto(Dn2CppObject* a, Dn2CppObject* b)
     return dn2cpp_object_compare(a, b, nullptr);
 }
 
+int32_t dn2cpp_enum_has_flag(Dn2CppObject* self, Dn2CppObject* flag)
+{
+    if (self == nullptr)
+        dn2cpp_throw_null_reference();
+    if (flag == nullptr)
+        dn2cpp_throw_argument_null_param("flag");
+    if (self->type != flag->type)
+        dn2cpp_throw_sr2(&dn2cpp_argument_exception_type, DN2CPP_SR_ENUM_TYPE_DOES_NOT_MATCH,
+            dn2cpp_type_tostring(flag->type), dn2cpp_type_tostring(self->type));
+    const Dn2CppTypeInfo* u = self->type->enum_underlying();
+    if (u == &dn2cpp_int64_type || u == &dn2cpp_uint64_type)
+    {
+        const uint64_t bits = *reinterpret_cast<const uint64_t*>(flag + 1);
+        return (*reinterpret_cast<const uint64_t*>(self + 1) & bits) == bits ? 1 : 0;
+    }
+    const int32_t bits = *reinterpret_cast<const int32_t*>(flag + 1);
+    return (*reinterpret_cast<const int32_t*>(self + 1) & bits) == bits ? 1 : 0;
+}
+
 // ---- HashHelpers (Dictionary<K,V> bucket sizing) ----
 // Ported from dotnet/runtime (HashHelpers.cs).
 // Copyright (c) .NET Foundation and Contributors. Licensed under the MIT License.

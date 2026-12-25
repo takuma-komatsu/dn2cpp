@@ -6892,7 +6892,7 @@ internal sealed partial class Compilation
                                 if (insn.OpCode == ILOpCode.Call && mrParent == "System.ValueType")
                                     ReachBaseValueCall(m.DeclaringClass, mrName!);
                             }
-                            // A callvirt to Enum.HasFlag is emitted inline as a bit test,
+                            // The emitter lowers a call to Enum.HasFlag itself,
                             // so don't reach the real body — it pulls in GetMethodTable/
                             // InternalCall. (Checked here to reuse the name/parent reads;
                             // no name above matches "HasFlag", so the order is unchanged.)

@@ -688,7 +688,7 @@ internal sealed partial class CppEmitter
     // straight-line code after it that pops it, a conditional branch included, with the
     // count of values above it there, or -1 past a branch or an instruction whose stack
     // effect is not tabled.
-    private static int ConsumerOf(MetadataReader reader, List<Instruction> code, int load, out int above)
+    internal static int ConsumerOf(MetadataReader reader, List<Instruction> code, int load, out int above)
     {
         above = 0;
         for (int j = load + 1; j < code.Count; j++)

@@ -289,7 +289,8 @@ internal enum InterceptEmitArm
     // lowering lives, which keeps a scan-side cut from reading as a cut with nothing
     // behind it.
 
-    /// <summary>Enum.HasFlag — lowered inline to a bit test at the TOP of
+    /// <summary>Enum.HasFlag — lowered to a bit test, or to <c>dn2cpp_enum_has_flag</c>
+    /// when an operand is an object, at the TOP of
     /// <c>MethodCompiler.TranslateCall</c>, ahead of the constrained handling and
     /// carrying a <c>_constrained = null</c> side effect. That POSITION is
     /// semantics — the arm must run before anything else can consume the pending
@@ -4773,7 +4774,7 @@ internal static partial class CoreIntrinsics
     /// arm with no diagnostic.</summary>
     public static bool IsEnumHasFlagMemberName(string name) => name == "HasFlag";
 
-    /// <summary>Enum.HasFlag — emitted inline as a bit test, so the real body must not
+    /// <summary>Enum.HasFlag — lowered by the emitter, so the real body must not
     /// be reached: it pulls in GetMethodTable and an InternalCall. Continuation
     /// <see cref="InterceptScanEffect.EffectThenSkipResolve"/> with no effect at all —
     /// the skip IS the whole action, the scan-side shape of a cut.

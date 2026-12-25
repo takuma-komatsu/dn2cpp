@@ -54,6 +54,9 @@ namespace EnumOps
             EnumLookupSubset.ValueLookup.Run();
             EnumSpanFormatSubset.Program.RunFormatDelegate();
             EnumCctorRuntimeTypeSubset.Program.RunRuntimeHandles();
+            if (args.Length > 0 && args[0] == "before-enum-hasflag")
+                return;
+            EnumFlagsSubset.Program.RunOperands();
         }
     }
 }

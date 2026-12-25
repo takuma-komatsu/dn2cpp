@@ -202,6 +202,7 @@ internal static class BclMessages
         "MissingField_Name",
         "Arg_ObjObjEx",
         "Arg_EnumAndObjectMustBeSameType",
+        "Argument_EnumTypeDoesNotMatch",
         "Arg_EnumUnderlyingTypeAndObjectMustBeSameType",
         "InvalidOperation_UnknownEnumType",
         "InvalidOperation_ConcurrentOperationsNotSupported",

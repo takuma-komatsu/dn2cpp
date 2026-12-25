@@ -1,4 +1,5 @@
 using System.Reflection.Metadata;
+using SRME = System.Reflection.Metadata.Ecma335.MetadataTokens;
 
 namespace Dn2Cpp;
 
@@ -97,6 +98,68 @@ internal sealed partial class MethodCompiler
 
         consumed = length;
         return true;
+    }
+
+    // Enum.HasFlag compares bits when both operands are values of one enum, boxed by the
+    // same token in the straight line that ends at the call. Such a box leaves its value on
+    // the stack. The stack is empty wherever an exception region starts or ends, so the box
+    // and the call are in the same one.
+    private bool TryKeepHasFlagOperand(List<Instruction> insns, int index)
+    {
+        if (_async is not null || _stack.Count == 0 || Top.Kind is not (StackKind.I4 or StackKind.I8))
+            return false;
+        int call = CppEmitter.ConsumerOf(_reader, insns, index, out int above);
+        if (call < 0 || !IsEnumHasFlagCall(insns[call]))
+            return false;
+
+        int token = insns[index].Token;
+        var beforeCall = insns[call - 1];
+        bool paired = above switch
+        {
+            // The receiver, below the flag's box.
+            1 => beforeCall.OpCode == ILOpCode.Box && beforeCall.Token == token,
+            // The flag, above an address of the same type or a receiver kept here.
+            0 => beforeCall.OpCode == ILOpCode.Constrained ? beforeCall.Token == token
+                : _stack.Count > 1 && Peek(2).Kind is StackKind.I4 or StackKind.I8,
+            _ => false,
+        };
+        if (!paired)
+            return false;
+        for (int i = index + 1; i <= call; i++)
+            if (!CanConsumeBoxInstruction(insns[i]))
+                return false;
+
+        var boxed = ResolveTypeToken(token);
+        if (Compilation.ContainsCanonAny(boxed) || CppTypes.KindOf(boxed) != Top.Kind)
+            return false;
+        _ = TypeInfoExpr(boxed, token)
+            ?? throw new NotSupportedException($"box of {boxed} is not supported yet");
+        _c.AddConservativeArraySearchType(boxed);
+        string cppType = CppTypes.Of(boxed);
+        Push(CppTypes.KindOf(boxed), cppType, Cast(Pop(), cppType));
+        return true;
+    }
+
+    private bool IsEnumHasFlagCall(Instruction insn) =>
+        insn.OpCode is ILOpCode.Call or ILOpCode.Callvirt
+        && SRME.EntityHandle(insn.Token) is { Kind: HandleKind.MemberReference } handle
+        && IsEnumHasFlagCall((MemberReferenceHandle)handle);
+
+    /// <summary>Enum.HasFlag: a bit test on the operands <see cref="TryKeepHasFlagOperand"/>
+    /// left unboxed, else the runtime's check of the two objects. A <c>constrained.</c>
+    /// receiver is an address, read at the call as .NET does.</summary>
+    private void EmitEnumHasFlag()
+    {
+        var flag = Pop();
+        var self = Pop();
+        bool unboxed = flag.Kind != StackKind.Ref;
+        string receiver = _constrained is not { } type ? self.Expr
+            : unboxed || CppTypes.KindOf(type) == StackKind.Ref ? ConstrainedReceiverValue(type, self)
+            : BoxedConstrainedReceiver(type, self);
+        _constrained = null;
+        Push(StackKind.I4, "int32_t", unboxed
+            ? $"({receiver} & {flag.Expr}) == {flag.Expr} ? 1 : 0"
+            : $"dn2cpp_enum_has_flag((Dn2CppObject*)({receiver}), (Dn2CppObject*)({flag.Expr}))");
     }
 
     private bool CanConsumeBoxInstruction(Instruction insn) =>

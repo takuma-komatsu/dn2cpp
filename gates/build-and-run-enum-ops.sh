@@ -34,6 +34,9 @@
 # Type.GetEnumName and IsEnumDefined cover direct and bound delegates at every
 # integral width; Enum.Format covers flags, aliases, numeric and hex formatting.
 # Type.GetEnumValues preserves aliases, packed values and runtime-only array identity.
+# Enum.HasFlag covers 64-bit, generic and boxed operands, a receiver the flag expression
+# reassigns, and the exceptions for a null operand or a flag of another enum.
+# A 64-bit enum hashes both halves, directly and through the default comparer.
 # Former gates: enum-flags, enum-interp, enum-tostring, enum-value-tostring,
 # external-enum.
 source "$(dirname "$0")/_common.sh"
@@ -113,6 +116,11 @@ gate_extra_asserts() {
     gate_output compare "$out/enum-values-prefix.stdout" "$out/enum-values-before.stdout" --policy crlf
     gate_output witness "$native" 'enum values lookup end' 'dynamic-enumerated:0,65535,65535,' \
         'field-only:0,0,65535,' 'enum TryFormat delegate=True:03' --count 1 --policy crlf
+
+    gate_capture_ok "$out/enum-hasflag-before" run_bounded dotnet "$_CG_APP" before-enum-hasflag
+    gate_output select "$native" "$out/enum-hasflag-prefix.stdout" --before '== enum HasFlag operands ==' --policy crlf
+    gate_output compare "$out/enum-hasflag-prefix.stdout" "$out/enum-hasflag-before.stdout" --policy crlf
+    gate_output witness "$native" 'enum HasFlag operands end' --count 1 --policy crlf
 
     narrow_enum_storage_asserts "$out"
 }
