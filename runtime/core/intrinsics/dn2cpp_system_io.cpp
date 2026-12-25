@@ -682,7 +682,7 @@ Dn2CppArrayN* dn2cpp_file_read_all_bytes(Dn2CppString* path, const Dn2CppTypeInf
     dn2cpp_file_open_path(path);
     std::string data;
     dn2cpp_file_read_all(path, data);
-    Dn2CppArrayN* arr = dn2cpp_newarr_n_t(static_cast<int32_t>(data.size()), 1, ti);
+    Dn2CppArrayN* arr = dn2cpp_newarr_n_uninit_t(static_cast<int32_t>(data.size()), 1, ti);
     if (!data.empty())
         std::memcpy(arr->data, data.data(), data.size());
     return arr;

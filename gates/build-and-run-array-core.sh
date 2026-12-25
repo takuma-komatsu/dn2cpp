@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Array and span searches and compares longer than one runtime block of elements.
+# Copies and multidimensional arrays of structs keep alive what only they reference.
 # CopyTo through an array's collection interfaces has Array.Copy's argument checks.
 # Array.Sort and Span.Sort put null string elements before non-null strings.
 # Explicit lower bounds preserve array shape, absolute indices, payloads and store fault order.
@@ -514,6 +515,8 @@ array_core_tail_asserts() {
     local out="$1" capture="$2" array_output="$2.stdout" line label name result
     local witnesses=()
     gate_output view "$array_output" "$array_output.records" --policy crlf
+    array_core_prefix "$array_output" '== arrays as only holders ==' run_bounded dotnet "$_CG_APP" before-only-holders || return $?
+    array_core_witnesses "$array_output" 1 'lost clone=0 slice=0 grid=0 grid clone=0 created=0' || return $?
     array_core_prefix "$array_output" '== array block searches ==' run_bounded dotnet "$_CG_APP" before-block-searches || return $?
     array_core_witnesses "$array_output" 1 'collection copyto null: ArgumentNullException' 'widened: 0,1,2,3' || return $?
     array_core_prefix "$array_output" '== nullable string sorts ==' run_bounded dotnet "$_CG_APP" before-nullable-string-sorts || return $?

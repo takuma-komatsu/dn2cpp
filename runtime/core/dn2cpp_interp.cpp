@@ -3196,7 +3196,7 @@ DN2CPP_FORCE_INLINE Slot new_array(const Dn2CppTypeInfo* ti, int32_t len, uint32
         int32_t width = packed_element_width(kind);
         if (width == 0)
             interp_fail("interp: bad newarr element kind");
-        v.ref = dn2cpp_newarr_n_t(len, width, ti);
+        v.ref = dn2cpp_newarr_n_atomic_t(len, width, ti);
     }
     return v;
 }

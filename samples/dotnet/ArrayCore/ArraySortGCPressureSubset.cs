@@ -116,5 +116,49 @@ namespace ArraySortGCPressureSubset
             });
             Check("spancmp", b);
         }
+
+        private struct Slot
+        {
+            public Item Item;
+        }
+
+        private static void Fill(Slot[] vector, Slot[,] grid)
+        {
+            for (int i = 0; i < vector.Length; i++)
+            {
+                vector[i].Item = new Item { V = i + 1 };
+                grid[0, i].Item = new Item { V = i + 1 };
+            }
+        }
+
+        private static int Lost(Array slots)
+        {
+            int lost = 0;
+            int expected = 0;
+            foreach (Slot slot in slots)
+                if (slot.Item.V != ++expected)
+                    lost++;
+            return lost;
+        }
+
+        // Each array is the only holder of its items when Churn collects, so one that the
+        // collector does not scan loses them.
+        internal static void RunOnlyHolders()
+        {
+            Console.WriteLine("== arrays as only holders ==");
+            const int N = 64;
+            var vector = new Slot[N];
+            var grid = new Slot[1, N];
+            var created = (Slot[,])Array.CreateInstance(typeof(Slot), 1, N);
+            Fill(vector, created);
+            var clone = (Slot[])vector.Clone();
+            Fill(vector, grid);
+            var slice = vector[..];
+            var gridClone = (Slot[,])grid.Clone();
+            Fill(vector, grid);
+            Churn();
+            Console.WriteLine("lost clone=" + Lost(clone) + " slice=" + Lost(slice) + " grid=" + Lost(grid)
+                + " grid clone=" + Lost(gridClone) + " created=" + Lost(created));
+        }
     }
 }

@@ -147,6 +147,9 @@ namespace ArrayCore
                 return;
             ArrayElementEqualitySubset.Program.RunBlockSearches();
             ArrayArgumentCheckSubset.Program.RunCollectionCopy();
+            if (args.Length > 0 && args[0] == "before-only-holders")
+                return;
+            ArraySortGCPressureSubset.Program.RunOnlyHolders();
 #endif
         }
     }

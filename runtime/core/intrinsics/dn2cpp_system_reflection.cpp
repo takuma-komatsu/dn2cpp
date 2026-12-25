@@ -12372,7 +12372,7 @@ Dn2CppObject* dn2cpp_type_get_enum_values_as_underlying(Dn2CppType* t)
     int32_t sz = (u == &dn2cpp_byte_type || u == &dn2cpp_sbyte_type) ? 1
         : (u == &dn2cpp_int16_type || u == &dn2cpp_uint16_type) ? 2
         : 8;
-    Dn2CppArrayN* a = arrTi != nullptr ? dn2cpp_newarr_n_t(n, sz, arrTi) : dn2cpp_newarr_n(n, sz);
+    Dn2CppArrayN* a = dn2cpp_newarr_n_atomic_t(n, sz, arrTi);
     for (int32_t i = 0; i < n; i++)
     {
         int64_t v = reflection.enumMembers[i]->value;

@@ -929,14 +929,15 @@ static Dn2CppObject* dn2cpp_array_create_instance_bounds(Dn2CppType* t, const in
             "Array.CreateInstance: the element type's layout is not modeled in this image");
     bool nonSz = rank == 1 && lowerBounds != nullptr && lowerBounds[0] != 0;
     const Dn2CppTypeInfo* arrTi = dn2cpp_array_ti(el, rank, nonSz);
+    // A struct element may hold references: keep the GC scanning it.
+    const bool atomic = isPointer || isEnum || code >= 0 || el == &dn2cpp_intptr_type || el == &dn2cpp_uintptr_type;
     if (dn2cpp_is_md_array(arrTi))
-        return reinterpret_cast<Dn2CppObject*>(dn2cpp_newmdarr(arrTi, rank, lengths, elemSize, lowerBounds));
+        return reinterpret_cast<Dn2CppObject*>(dn2cpp_newmdarr(arrTi, rank, lengths, elemSize, lowerBounds, atomic));
     int32_t len = lengths[0];
     if (isRef)
         return reinterpret_cast<Dn2CppObject*>(dn2cpp_newarr_ref_t(len, arrTi));
     bool isI4 = eff == &dn2cpp_int32_type || eff == &dn2cpp_uint32_type;
-    if (!isRef && !isPointer && !isEnum && code < 0 && el != &dn2cpp_intptr_type && el != &dn2cpp_uintptr_type)
-        // A struct element may hold references: keep the GC scanning it.
+    if (!atomic)
         return reinterpret_cast<Dn2CppObject*>(dn2cpp_newarr_n_t(len, elemSize, arrTi));
     if (isI4)
         return reinterpret_cast<Dn2CppObject*>(dn2cpp_newarr_i4_t(len, arrTi));
