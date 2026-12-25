@@ -5161,6 +5161,15 @@ internal sealed partial class Compilation
     public string? AdoptedAsyncKey(ClassInfo cls) =>
         _adoptedAsync.TryGetValue((cls.Module.Index, cls.Handle), out var v) ? v.Key : null;
 
+    /// <summary>Whether <paramref name="cls"/> is an adopted task type through which a
+    /// program can compare the tasks of two calls: a class, or a struct with an AsTask.
+    /// Only .NET's own builders give several calls one task.</summary>
+    public bool AdoptedTaskShowsIdentity(ClassInfo cls) =>
+        AdoptedAsyncKey(cls) is { } key
+        && (key == "System.Threading.Tasks.Task"
+            || RawAsyncAdoption.HasMethodNamed(cls.Module.Reader,
+                cls.Module.Reader.GetTypeDefinition(cls.Handle), "AsTask"));
+
     /// <summary>Whether this compilation adopted any custom async task type at all — the
     /// cheap guard the per-call-site dispatch probes take before doing any work.</summary>
     public bool HasAdoptedAsync => _adoptedAsync.Count > 0;

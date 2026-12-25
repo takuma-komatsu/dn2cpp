@@ -1683,8 +1683,9 @@ internal sealed partial class MethodCompiler
             var tsig = MethodSpecSig(msh, methodArgs);
             var v = Pop();
             string result = EmitTaskResultStore(v);
-            var (cached, usesDefaultField) = TaskResultCacheCondition(v, methodArgs[0]);
-            string task = StampTask($"dn2cpp_task_from_result({result}, {(usesDefaultField ? "false" : cached)})", tsig.ReturnType);
+            var (cached, usesDefaultField, settled) = TaskResultCacheCondition(v, methodArgs[0]);
+            string task = StampTask($"dn2cpp_task_from_result({result}, "
+                + $"{(usesDefaultField ? "false" : cached)}{(settled is null ? "" : $", {settled}")})", tsig.ReturnType);
             if (usesDefaultField)
                 task = $"({cached} ? *dn2cpp_task_default_result_field({TaskTypeInfo(tsig.ReturnType)}) : {task})";
             Push(StackKind.Ref, "Dn2CppTask*", task);
@@ -1744,7 +1745,7 @@ internal sealed partial class MethodCompiler
         {
             var v = Pop();
             Push(StackKind.Struct, "Dn2CppTaskAwaiter",
-                $"Dn2CppTaskAwaiter{{ {StampTask($"dn2cpp_task_from_result({EmitTaskResultStore(v)}, {TaskCachedResultDisposal(v, methodArgs[0])})", TaskTypeForResult(methodArgs[0]))} }}");
+                $"Dn2CppTaskAwaiter{{ {StampTask(TaskFromResult(v, methodArgs[0]), TaskTypeForResult(methodArgs[0]))} }}");
             return;
         }
 

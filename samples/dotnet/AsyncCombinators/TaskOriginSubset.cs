@@ -153,4 +153,55 @@ internal static class Program
         Console.WriteLine("completed task cached: " + ReferenceEquals(completed, again)
             + ", wait handle: " + (ReferenceEquals(handle, ((IAsyncResult)again).AsyncWaitHandle) && handle.WaitOne(0)));
     }
+
+#pragma warning disable CS1998 // the methods complete without suspending
+    private static async Task<bool> Answer(bool value) => value;
+
+    private static async Task<int> Number(int value) => value;
+#pragma warning restore CS1998
+
+    // Methods that complete synchronously share one task per small result, so a builder
+    // must not write to a task that has completed.
+    private static void LateException(string label, Exception late, Action<Exception> setException, Func<Task> task)
+    {
+        string refused = "accepted";
+        try
+        {
+            setException(late);
+        }
+        catch (InvalidOperationException error)
+        {
+            refused = error.Message;
+        }
+        Console.WriteLine($"late {label} {late.GetType().Name}: {refused} {task().Status}");
+    }
+
+    internal static void RunSharedResults()
+    {
+        Console.WriteLine("shared results: " + ReferenceEquals(Answer(true), Answer(true))
+            + "/" + ReferenceEquals(Answer(true), Answer(false)) + "/" + ReferenceEquals(Number(8), Number(8))
+            + "/" + ReferenceEquals(Number(9), Number(9)));
+        var builder = AsyncTaskMethodBuilder<bool>.Create();
+        builder.SetResult(true);
+        Observe("shared result", builder.Task);
+        try
+        {
+            builder.SetResult(false);
+        }
+        catch (InvalidOperationException error)
+        {
+            Console.WriteLine("second result: " + error.Message);
+        }
+        var plain = AsyncTaskMethodBuilder.Create();
+        plain.SetResult();
+        var value = AsyncValueTaskMethodBuilder<bool>.Create();
+        value.SetResult(true);
+        foreach (var late in new Exception[] { new Exception("late"), new OperationCanceledException("late") })
+        {
+            LateException("Task", late, error => plain.SetException(error), () => plain.Task);
+            LateException("Task<bool>", late, error => builder.SetException(error), () => builder.Task);
+            LateException("ValueTask<bool>", late, error => value.SetException(error), () => value.Task.AsTask());
+        }
+        Console.WriteLine("shared result kept: " + ReferenceEquals(builder.Task, Answer(true)) + "/" + Answer(true).Result);
+    }
 }

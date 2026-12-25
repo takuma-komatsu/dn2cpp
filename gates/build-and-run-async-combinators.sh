@@ -98,6 +98,8 @@
 # context takes precedence. ConfigureAwait(false) bypasses both.
 # Stored Task faults remain pending until the body finishes and keep their order and identity.
 # Task and cancellation aggregate construction leaves virtual inner Messages unread.
+# Async methods that complete synchronously share the task of a small result, and a
+# builder refuses a second result instead of changing that task.
 # RuntimeAsyncSubset.cs asserts runtime-async method bodies (MethodImplAttributes.Async,
 # opted in per method): AsyncHelpers.Await over Task and ValueTask, UnsafeAwaitAwaiter
 # over Task.Yield, a value-type instance method, a generic method, awaits inside
@@ -184,7 +186,8 @@ gate_extra_asserts() {
         --after '== managed scheduler dispatch ==' --policy crlf || return 1
     gate_output byte-witness "$native" 'enumerable try: Faulted/True/True' \
         'enumerable set: Faulted/True/True' 'invalid sequence: 2/1/WaitingForActivation' \
-        'settled sequences: 8/3' 'enumerable overloads: 2/2' --policy crlf || return 1
+        'settled sequences: 8/3' 'enumerable overloads: 2/2' 'shared results: True/False/True/False' \
+        'shared result kept: True/True' --policy crlf || return 1
     before="$out/before-pool-scheduler.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-pool-scheduler
     gate_output prefix "$native" "$before" --before '== pool scheduler and constructor types ==' --policy crlf || return 1
