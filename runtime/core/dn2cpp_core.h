@@ -7989,10 +7989,24 @@ inline void dn2cpp_stelem_ref(Dn2CppArrayRef* arr, int32_t index, Dn2CppObject* 
     dn2cpp_stelem_ref_unchecked(arr, index, value);
 }
 
+// Size is the element size of the array.
+template <size_t Size>
+inline void* dn2cpp_elem_addr_unchecked(Dn2CppArrayN* arr, int32_t index)
+{
+    size_t stride = Size;
+#if defined(__GNUC__) || defined(__clang__)
+    // Loops over larger structures would be vectorized one lane at a time, slower than scalar code.
+    if constexpr (Size > 16)
+        __asm__("" : "+r"(stride));
+#endif
+    return arr->data + static_cast<size_t>(index) * stride;
+}
+
+template <size_t Size>
 inline void* dn2cpp_elem_addr(Dn2CppArrayN* arr, int32_t index)
 {
     dn2cpp_bounds_check(arr, index);
-    return arr->data + static_cast<size_t>(index) * arr->elemSize;
+    return dn2cpp_elem_addr_unchecked<Size>(arr, index);
 }
 
 // Whether a type-info describes an SZArray whose elements are REFERENCES, i.e. an

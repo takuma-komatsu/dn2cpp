@@ -133,7 +133,7 @@ gate_output witness "$native_file" --policy crlf '== unchecked writable vector a
 address_body=$(ordinary_bodies 'HotPathBoundsSubset.Program::AddressCovariantUnchecked')
 grep -Fq 'dn2cpp_sz_require_address_element(' <<< "$address_body" \
     || { echo 'FAIL: unchecked address lost its element check' >&2; return 1; }
-if grep -Eq 'dn2cpp_bounds_check\(|dn2cpp_elem_addr\(' <<< "$address_body"; then
+if grep -Eq 'dn2cpp_bounds_check\(|dn2cpp_elem_addr<' <<< "$address_body"; then
     echo 'FAIL: unchecked address retained its bounds check' >&2
     return 1
 fi
@@ -235,7 +235,7 @@ for sym in SumIntsUnchecked ReverseIntsUnchecked MaxByRefUnchecked SwapEndsUnche
            SumSpanUnchecked UpperAsciiSpanUnchecked; do
     body="$(ordinary_bodies "HotPathBoundsSubset.Program::$sym")"
     [ -n "$body" ] || { echo "FAIL: no $sym body in ordinary sources" >&2; exit 1; }
-    if grep -Eq 'dn2cpp_(bounds_check|ldelem_|stelem_|elem_addr)\(' <<<"$body"; then
+    if grep -Eq 'dn2cpp_(bounds_check|ldelem_|stelem_|elem_addr)[<(]' <<<"$body"; then
         echo "FAIL: $sym still names a checked element helper despite SkipBoundsChecks" >&2
         exit 1
     fi

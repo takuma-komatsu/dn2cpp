@@ -401,7 +401,7 @@ internal sealed partial class MethodCompiler
             // same choice EmitNewarr makes for a reference-free element.
             Emit($"{arr} = dn2cpp_newarr_n_atomic_t({ordered.Count}, (int32_t)sizeof({st}), {vti});");
             for (int i = 0; i < ordered.Count; i++)
-                Emit($"*({st}*)dn2cpp_elem_addr({arr}, {i}) = ({st}){EnumMemberLit(ordered[i].value, wide)};");
+                Emit($"*({st}*)dn2cpp_elem_addr<sizeof({st})>({arr}, {i}) = ({st}){EnumMemberLit(ordered[i].value, wide)};");
             Push(StackKind.Ref, "Dn2CppArrayN*", arr);
         }
         _stack[^1] = _stack[^1] with { StaticType = TypeDesc.MakeSZArray(t) };

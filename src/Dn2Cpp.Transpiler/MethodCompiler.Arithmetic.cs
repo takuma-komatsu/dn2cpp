@@ -727,8 +727,8 @@ internal sealed partial class MethodCompiler
         {
             ArrRep.I4 => $"({ct}){arr}->data[{idx}]",
             ArrRep.Ref => $"({ct}){arr}->data[{idx}]",
-            _ when st == ct => $"*({st}*)dn2cpp_elem_addr({arr}, {idx})",
-            _ => $"({ct})(*({st}*)dn2cpp_elem_addr({arr}, {idx}))",
+            _ when st == ct => $"*({st}*)dn2cpp_elem_addr<sizeof({st})>({arr}, {idx})",
+            _ => $"({ct})(*({st}*)dn2cpp_elem_addr<sizeof({st})>({arr}, {idx}))",
         };
     }
 
@@ -876,7 +876,7 @@ internal sealed partial class MethodCompiler
         {
             ArrRep.I4 => $"{arrT}->data[{i}] = (int32_t)({vt})",
             ArrRep.Ref => $"{arrT}->data[{i}] = (Dn2CppObject*)({vt})",
-            _ => $"*({st}*)({arrT}->data + (size_t){i} * {arrT}->elemSize) = ({st})({vt})",
+            _ => $"(({st}*){arrT}->data)[{i}] = ({st})({vt})",
         };
         Emit($"for ({i} = {startT}; {i} < {startT} + {countT}; {i}++) {{ {store}; }}");
         // Dirtying the array dirties every slot the loop wrote; an empty range
@@ -1599,7 +1599,7 @@ internal sealed partial class MethodCompiler
                 {
                     ArrRep.I4 => $"({elemSt}*)((Dn2CppArrayI4*)({arr.Expr}))->data",
                     ArrRep.Ref => $"({elemSt}*)((Dn2CppArrayRef*)({arr.Expr}))->data",
-                    _ => $"({elemSt}*)dn2cpp_elem_addr(({Cast(arr, "Dn2CppArrayN*")}), 0)",
+                    _ => $"({elemSt}*)dn2cpp_elem_addr<sizeof({elemSt})>(({Cast(arr, "Dn2CppArrayN*")}), 0)",
                 };
                 string bt = NewTemp(elemSt + "*");
                 // Compute the base (the N path bounds-checks index 0) only when non-empty.
@@ -1809,9 +1809,11 @@ internal sealed partial class MethodCompiler
         ? $"dn2cpp_stelem_ref_unchecked(({Cast(arr, "Dn2CppArrayRef*")}), {idx.Expr}, {valExpr});"
         : $"dn2cpp_stelem_ref(({Cast(arr, "Dn2CppArrayRef*")}), {idx.Expr}, {valExpr});";
 
-    private string ElemAddr(StackEntry arr, StackEntry idx, bool memberRef = false) => SkipElementChecks(memberRef)
-        ? $"(({Cast(arr, "Dn2CppArrayN*")})->data + (size_t)({idx.Expr}) * ({Cast(arr, "Dn2CppArrayN*")})->elemSize)"
-        : $"dn2cpp_elem_addr(({Cast(arr, "Dn2CppArrayN*")}), {idx.Expr})";
+    // An array of value types is created with the size of the storage type, so the address of an
+    // element needs no load of it.
+    private string ElemAddr(StackEntry arr, StackEntry idx, string storageType, bool memberRef = false) =>
+        $"dn2cpp_elem_addr{(SkipElementChecks(memberRef) ? "_unchecked" : "")}<sizeof({storageType})>("
+            + $"({Cast(arr, "Dn2CppArrayN*")}), {idx.Expr})";
 
     // Get/Set resolve Of even for erased reference slots. For N they also
     // use that spelling for the slot, including promoted narrow integers.
@@ -1844,7 +1846,7 @@ internal sealed partial class MethodCompiler
             default:
             {
                 var (ct, st) = ArrayValueTypes(element, memberType);
-                string addr = ElemAddr(arr, idx, memberRef);
+                string addr = ElemAddr(arr, idx, SizeofStorageType(element), memberRef);
                 Push(CppTypes.KindOf(element), ct,
                     st == ct ? $"*({ct}*){addr}" : $"({ct})(*({st}*){addr})");
                 break;
@@ -1869,7 +1871,7 @@ internal sealed partial class MethodCompiler
             default:
             {
                 var (ct, st) = ArrayValueTypes(element, memberType);
-                string addr = ElemAddr(arr, idx, memberRef);
+                string addr = ElemAddr(arr, idx, SizeofStorageType(element), memberRef);
                 EmitArrayValueStore(element, ct, st, addr, val);
                 break;
             }
@@ -1932,7 +1934,7 @@ internal sealed partial class MethodCompiler
             // (int32_t*); for int[] it is a no-op. enum[] (ct=int32_t) too.
             ArrRep.I4 => $"({ct}*)&(({Cast(arr, "Dn2CppArrayI4*")})->data[{idx.Expr}])",
             ArrRep.Ref => $"({ct}*)&(({Cast(arr, "Dn2CppArrayRef*")})->data[{idx.Expr}])",
-            _ => $"({st}*){ElemAddr(arr, idx)}",
+            _ => $"({st}*){ElemAddr(arr, idx, SizeofStorageType(element))}",
         };
         string ptrType = RepOf(element) == ArrRep.N ? st + "*" : ct + "*";
         // The N path checks inside dn2cpp_elem_addr; Ref was checked above.
@@ -1948,7 +1950,7 @@ internal sealed partial class MethodCompiler
         var arr = Pop();
         if (!_method.SkipBoundsChecks)
             Emit($"dn2cpp_bounds_check((Dn2CppArray*)({arr.Expr}), {idx.Expr});");
-        Push(kind, stackType, $"({stackType})(*({memType}*){ElemAddr(arr, idx)})");
+        Push(kind, stackType, $"({stackType})(*({memType}*){ElemAddr(arr, idx, memType)})");
     }
 
     private void EmitStelemPrim(string memType)
@@ -1956,7 +1958,7 @@ internal sealed partial class MethodCompiler
         var val = Pop();
         var idx = Pop();
         var arr = Pop();
-        Emit($"*({memType}*){ElemAddr(arr, idx)} = ({memType})({val.Expr});");
+        Emit($"*({memType}*){ElemAddr(arr, idx, memType)} = ({memType})({val.Expr});");
     }
 
     /// <summary>Overflow-checked add/sub/mul (the *.ovf opcodes).</summary>

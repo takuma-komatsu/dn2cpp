@@ -78,13 +78,13 @@ LC_ALL=C awk '
             fail("does not barrier its written slot next", NR - 1)
         pending = 0
     }
-    /^ *\*\(t_ExternalWriteBarrierSubset_Program_ExPair\*\)/ || /dn2cpp_elem_addr\(/ {
+    /^ *\*\(t_ExternalWriteBarrierSubset_Program_ExPair\*\)/ || /dn2cpp_elem_addr</ {
         hits++
         expr = $0
-        count = gsub(/dn2cpp_elem_addr\(/, "", expr)
+        count = gsub(/dn2cpp_elem_addr</, "", expr)
         expr = $0
         if (count != 1 || !sub(/^ *\*\(t_ExternalWriteBarrierSubset_Program_ExPair\*\)\(/, "", expr) ||
-            expr !~ /^t[0-9]+ = dn2cpp_elem_addr\(/) {
+            expr !~ /^t[0-9]+ = dn2cpp_elem_addr</) {
             fail("does not capture one destination in the store", NR)
             next
         }
