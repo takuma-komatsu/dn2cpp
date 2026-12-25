@@ -2,10 +2,11 @@
 //
 // A port of System.Number's TryParseNumber state machine over the modeled
 // Dn2CppNumberFormatInfo, plus the conversions on top of it: every integer width
-// (including the hex/binary specifier scanners), double/single (decimal text
-// rebuilt to an invariant ASCII form and handed to strtod/strtof for the
-// correctly rounded binary conversion; hexadecimal text rounded here), and the
-// shared digit/scale/sign buffer System.Decimal's styles parser consumes.
+// (including the hex/binary specifier scanners), double/single (short decimal
+// text converted here, longer text rebuilt to an invariant ASCII form and handed
+// to strtod/strtof for the correctly rounded binary conversion; hexadecimal text
+// rounded here), and the shared digit/scale/sign buffer System.Decimal's styles
+// parser consumes.
 //
 // Semantics matching real .NET, each easy to get wrong:
 //   - the parser trims only ASCII whitespace (0x20, 0x09..0x0D);
@@ -34,6 +35,7 @@
 #include "dn2cpp_core.h"
 #include "dn2cpp_utf8_internal.h"
 
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -789,9 +791,38 @@ static bool ns_fp_hex(const char16_t* p, int32_t n, int32_t styles,
     return true;
 }
 
+// Converts a number whose digits and power of ten the target type both holds
+// exactly: the one operation between them then is the only rounding.
+static bool ns_fp_exact(const Dn2CppNumberParse& num, int32_t isSingle, double* out)
+{
+    static constexpr double powers[] = { 1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
+        1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22 };
+    const int32_t exponent = num.scale - num.count;
+    const int32_t magnitude = exponent < 0 ? -exponent : exponent;
+    // An evaluation wider than the type would round a second time on assignment.
+    if (FLT_EVAL_METHOD != 0 || num.count > (isSingle ? 7 : 15) || magnitude > (isSingle ? 10 : 22))
+        return false;
+    int64_t digits = 0;
+    for (int32_t j = 0; j < num.count; j++)
+        digits = digits * 10 + (num.digits[j] - '0');
+    if (isSingle)
+    {
+        const float d = (float)digits, power = (float)powers[magnitude];
+        *out = exponent < 0 ? d / power : d * power;
+    }
+    else
+    {
+        const double d = (double)digits, power = powers[magnitude];
+        *out = exponent < 0 ? d / power : d * power;
+    }
+    if (num.negative)
+        *out = -*out;
+    return true;
+}
+
 // The float/double engine core. Status: 0 ok, 1 format. Overflow saturates to
 // ±Infinity and underflow to (signed) zero, matching .NET — never an error.
-// The digits are rebuilt as an invariant ASCII "0.<digits>e<scale>" string so
+// Longer digits are rebuilt as an invariant ASCII "0.<digits>e<scale>" string so
 // strtod/strtof perform the correctly rounded binary conversion; a truncated
 // non-zero tail appends a sentinel '1' to stay on the correct side of a
 // halfway case, mirroring NumberBuffer.HasNonZeroTail. AllowHexSpecifier
@@ -807,6 +838,8 @@ static int32_t ns_fp_core(const char16_t* p, int32_t n, int32_t styles,
     Dn2CppNumberParse num;
     if (!dn2cpp_parse_number_styles(p, n, styles, nfi, 1, utf8, &num))
         return ns_fp_special(p, n, nfi, out) ? 0 : 1;
+    if (ns_fp_exact(num, isSingle, out))
+        return 0;
     char buf[DN2CPP_PARSE_MAX_DIGITS + 32];
     int32_t o = 0;
     if (num.negative)
