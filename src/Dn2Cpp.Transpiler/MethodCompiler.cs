@@ -180,6 +180,7 @@ internal sealed partial class MethodCompiler : IEvalStack
     // block of that lowering encloses it; the set empties wherever another path joins.
     private readonly HashSet<string> _dominatingGuards = new(StringComparer.Ordinal);
     private int _insnBodyStart; // _body.Length where the current instruction's lowering begins
+    private int _resultCast; // the class token of a castclass right behind the current instruction, or 0
     // Folded-guard branch liveness for this body (null: everything live). The
     // reachability scanner computed the identical pass, so the offsets skipped
     // here were never scanned — emission and reachability stay in lockstep.
@@ -1038,6 +1039,8 @@ internal sealed partial class MethodCompiler : IEvalStack
             if (_nullReceiverDictionaryChecks?.Contains(insn.Offset) == true)
                 Emit("dn2cpp_null_check(a0);");
             _insnBodyStart = _body.Length;
+            _resultCast = index + 1 < insns.Count && insns[index + 1].OpCode == ILOpCode.Castclass
+                ? insns[index + 1].Token : 0;
             if (simplifyBoxUses && insn.OpCode == ILOpCode.Box
                 && TryEmitNonescapingBox(insns, index, out int consumed))
                 index += consumed;
@@ -3276,6 +3279,8 @@ internal sealed partial class MethodCompiler : IEvalStack
                 if (LayoutFieldType(cls, fld) != CppTypes.FieldOf(fld))
                     fldExpr = $"(({CppTypes.Of(fld.Type)})({fldExpr}))";
                 Push(CppTypes.KindOf(fld.Type), CppTypes.Of(fld.Type), fldExpr);
+                if (fld.Name == "_items" && _c.ListArrayNeverNull && _c.IsList(cls))
+                    Emit($"DN2CPP_ASSUME({Top.Expr} != nullptr);");
                 // Thread the field's declared type as StaticType so a List<T> read
                 // from a field is recognised by TryListBacking, the same as a
                 // List<T> local (string.Join/Concat over a field). SZArray is
