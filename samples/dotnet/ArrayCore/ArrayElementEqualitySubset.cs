@@ -105,6 +105,37 @@ internal class Program
         catch (NotSupportedException) { Console.WriteLine("inline array value match=NotSupportedException"); }
     }
 
+    // Lengths on both sides of the runtime's 16-element blocks, two hits at every distance.
+    internal static void RunBlockSearches()
+    {
+        Console.WriteLine("== array block searches ==");
+        BlockSearches("byte", (byte)0, (byte)255);
+        BlockSearches("char", 'a', '\uffff');
+        BlockSearches("int", 0, int.MinValue);
+        BlockSearches("long", 0L, 1L << 32);
+        BlockSearches("double", 0.0, double.NaN);
+    }
+
+    private static void BlockSearches<T>(string name, T fill, T mark) where T : IEquatable<T>
+    {
+        int sum = 0;
+        for (int n = 0; n <= 40; n++)
+            for (int at = 0; at < n; at++)
+            {
+                var a = new T[n + 2];
+                Array.Fill(a, fill);
+                ReadOnlySpan<T> marked = a.AsSpan(1, n), other = ((T[])a.Clone()).AsSpan(1, n);
+                a[at + 1] = mark;
+                a[at / 2 + 1] = mark;
+                sum = sum * 31 + Array.IndexOf(a, mark, 1, n) * 41 + Array.LastIndexOf(a, mark, n, n);
+                sum = sum * 31 + marked.IndexOfAnyExcept(fill) * 41 + marked.LastIndexOfAnyExcept(fill);
+                sum = sum * 31 + (marked.SequenceEqual(other) ? 1 : 0)
+                    + (marked.StartsWith(other.Slice(0, at / 2)) ? 2 : 0)
+                    + (marked.EndsWith(other.Slice(at)) ? 4 : 0);
+            }
+        Console.WriteLine($"block {name}={sum}");
+    }
+
     internal static void Run()
     {
         // --- element widths the old intrinsic rejected outright ---

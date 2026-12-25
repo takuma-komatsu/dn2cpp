@@ -732,13 +732,14 @@ internal sealed partial class MethodCompiler
         };
     }
 
-    /// <summary>Inline linear scan for Array.IndexOf&lt;T&gt; / Array.LastIndexOf&lt;T&gt;
+    /// <summary>Linear scan for Array.IndexOf&lt;T&gt; / Array.LastIndexOf&lt;T&gt;
     /// (array, value [, startIndex [, count]]) over any element type: the element
     /// equality is the devirtualized EqualityComparer&lt;T&gt;.Default.Equals every
     /// other key site uses (see TryEqualityEqualsLValue), so a struct element compares
     /// by its IEquatable&lt;T&gt;.Equals and a reference element by its own typed
     /// IEquatable&lt;T&gt; slot or Equals(object). Pushes the matching index, or -1.
     /// Avoids the real body's EqualityComparer&lt;T&gt;.Default / vectorized SpanHelpers.
+    /// Elements compared by <c>==</c> go to the runtime's block scan instead of a loop.
     ///
     /// Every operand is spilled first, in IL push order: they are arbitrary
     /// expressions (an <c>xs.ToArray()</c> receiver, a <c>Next()</c> search value),
@@ -808,6 +809,14 @@ internal sealed partial class MethodCompiler
         }
 
         string r = NewTemp("int32_t");
+        if (IsScalarEquality(elem))
+        {
+            string st = CppTypes.StorageOf(elem);
+            Emit($"{r} = dn2cpp_scan_{(last ? "last" : "first")}(({st}*){arrT}->data, "
+                + $"{(last ? $"{startT} - {countT} + 1" : startT)}, {countT}, ({st}){valT.Expr});");
+            Push(StackKind.I4, "int32_t", r);
+            return;
+        }
         string i = NewTemp("int32_t");
         string stop = NewTemp("int32_t");
         var e = new StackEntry(NewTemp(elemCt), CppTypes.KindOf(elem), elemCt);

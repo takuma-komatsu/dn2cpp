@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Array and span searches and compares longer than one runtime block of elements.
+# CopyTo through an array's collection interfaces has Array.Copy's argument checks.
 # Array.Sort and Span.Sort put null string elements before non-null strings.
 # Explicit lower bounds preserve array shape, absolute indices, payloads and store fault order.
 # Reflected ranked array constructors allocate with their lengths and interleaved bounds.
@@ -512,6 +514,8 @@ array_core_tail_asserts() {
     local out="$1" capture="$2" array_output="$2.stdout" line label name result
     local witnesses=()
     gate_output view "$array_output" "$array_output.records" --policy crlf
+    array_core_prefix "$array_output" '== array block searches ==' run_bounded dotnet "$_CG_APP" before-block-searches || return $?
+    array_core_witnesses "$array_output" 1 'collection copyto null: ArgumentNullException' 'widened: 0,1,2,3' || return $?
     array_core_prefix "$array_output" '== nullable string sorts ==' run_bounded dotnet "$_CG_APP" before-nullable-string-sorts || return $?
     array_core_witnesses "$array_output" 1 'array sort nulls=True/a' 'span sort nulls=True/True/a/b' || return $?
     array_core_prefix "$array_output" '== ranked array constructors ==' run_bounded dotnet "$_CG_APP" before-ranked-constructors || return $?

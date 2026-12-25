@@ -156,18 +156,14 @@ int32_t dn2cpp_str_indexof_char(Dn2CppString* s, char16_t c, int32_t start)
 {
     if (s == nullptr)
         dn2cpp_throw_null_reference();
-    for (int32_t i = start; i < s->length; i++)
-        if (s->chars[i] == c)
-            return i;
-    return -1;
+    return dn2cpp_scan_first(s->chars, start, s->length - start, c);
 }
 
 // Two-phase ordinal substring scan over raw code units: candidate positions
 // are located with char_traits<char16_t>::find (a vectorized memchr-class
-// scan for the needle's first unit), each confirmed with one memcmp of the
-// remainder — the same bulk-compare shape as the memcmp'd StartsWith/EndsWith,
-// replacing the naive per-char O(n·m) nested loop. Returns the leftmost start
-// index in [0, n - m], -1 when absent; the caller handles m == 0.
+// scan for the needle's first unit), each confirmed with one bulk compare of the
+// remainder. Returns the leftmost start index in [0, n - m], -1 when absent; the
+// caller handles m == 0.
 static int32_t dn2cpp_chars_indexof_ordinal(const char16_t* hay, int32_t n,
                                             const char16_t* needle, int32_t m)
 {
@@ -182,8 +178,7 @@ static int32_t dn2cpp_chars_indexof_ordinal(const char16_t* hay, int32_t n,
             p, static_cast<size_t>(last - p) + 1, first);
         if (hit == nullptr)
             return -1;
-        if (m == 1 || std::memcmp(hit + 1, needle + 1,
-                (static_cast<size_t>(m) - 1) * sizeof(char16_t)) == 0)
+        if (dn2cpp_elements_equal(hit + 1, needle + 1, m - 1))
             return static_cast<int32_t>(hit - hay);
         p = hit + 1;
     }
@@ -210,10 +205,7 @@ int32_t dn2cpp_str_startswith(Dn2CppString* s, Dn2CppString* prefix)
         dn2cpp_throw_argument_null_param("value");
     if (prefix->length > s->length)
         return 0;
-    // Ordinal prefix test: a bulk memcmp (byte-equality == code-unit equality) in
-    // place of the per-unit loop.
-    return std::memcmp(s->chars, prefix->chars,
-        static_cast<size_t>(prefix->length) * sizeof(char16_t)) == 0 ? 1 : 0;
+    return dn2cpp_elements_equal(s->chars, prefix->chars, prefix->length) ? 1 : 0;
 }
 
 int32_t dn2cpp_str_endswith(Dn2CppString* s, Dn2CppString* suffix)
@@ -224,9 +216,8 @@ int32_t dn2cpp_str_endswith(Dn2CppString* s, Dn2CppString* suffix)
         dn2cpp_throw_argument_null_param("value");
     if (suffix->length > s->length)
         return 0;
-    int32_t off = s->length - suffix->length;
-    return std::memcmp(s->chars + off, suffix->chars,
-        static_cast<size_t>(suffix->length) * sizeof(char16_t)) == 0 ? 1 : 0;
+    return dn2cpp_elements_equal(s->chars + (s->length - suffix->length), suffix->chars,
+        suffix->length) ? 1 : 0;
 }
 
 // The char / (string, StringComparison) / last-index overloads. char overloads
@@ -284,10 +275,7 @@ int32_t dn2cpp_str_lastindexof_char(Dn2CppString* s, char16_t c)
 {
     if (s == nullptr)
         dn2cpp_throw_null_reference();
-    for (int32_t i = s->length - 1; i >= 0; i--)
-        if (s->chars[i] == c)
-            return i;
-    return -1;
+    return dn2cpp_scan_last(s->chars, 0, s->length, c);
 }
 
 // Per-char worker: takes an ALREADY-FOLDED comparison (Ordinal == 4,
@@ -453,6 +441,14 @@ int32_t dn2cpp_str_rune_search(Dn2CppString* s, uint32_t scalar, int32_t start, 
     return -1;
 }
 
+// Whether two runs of `n` code units are equal under an already-folded comparison.
+static bool dn2cpp_chars_equal_cmp(const char16_t* a, const char16_t* b, int32_t n, int32_t comparison)
+{
+    if (comparison == 4) // Ordinal
+        return dn2cpp_elements_equal(a, b, n);
+    return dn2cpp_chars_equals_ignorecase_ordinal(a, b, n) != 0;
+}
+
 int32_t dn2cpp_str_startswith_cmp(Dn2CppString* s, Dn2CppString* prefix, int32_t comparison)
 {
     if (s == nullptr)
@@ -462,10 +458,7 @@ int32_t dn2cpp_str_startswith_cmp(Dn2CppString* s, Dn2CppString* prefix, int32_t
     comparison = dn2cpp_str_comparison_fold(comparison);
     if (prefix->length > s->length)
         return 0;
-    for (int32_t i = 0; i < prefix->length; i++)
-        if (!dn2cpp_str_char_eq_cmp(s->chars[i], prefix->chars[i], comparison))
-            return 0;
-    return 1;
+    return dn2cpp_chars_equal_cmp(s->chars, prefix->chars, prefix->length, comparison) ? 1 : 0;
 }
 
 int32_t dn2cpp_str_endswith_cmp(Dn2CppString* s, Dn2CppString* suffix, int32_t comparison)
@@ -477,31 +470,13 @@ int32_t dn2cpp_str_endswith_cmp(Dn2CppString* s, Dn2CppString* suffix, int32_t c
     comparison = dn2cpp_str_comparison_fold(comparison);
     if (suffix->length > s->length)
         return 0;
-    int32_t off = s->length - suffix->length;
-    for (int32_t i = 0; i < suffix->length; i++)
-        if (!dn2cpp_str_char_eq_cmp(s->chars[off + i], suffix->chars[i], comparison))
-            return 0;
-    return 1;
+    return dn2cpp_chars_equal_cmp(s->chars + (s->length - suffix->length), suffix->chars,
+        suffix->length, comparison) ? 1 : 0;
 }
 
 int32_t dn2cpp_str_contains_cmp(Dn2CppString* s, Dn2CppString* sub, int32_t comparison)
 {
-    if (s == nullptr)
-        dn2cpp_throw_null_reference();
-    if (sub == nullptr)
-        dn2cpp_throw_argument_null_param("value");
-    comparison = dn2cpp_str_comparison_fold(comparison);
-    if (sub->length == 0)
-        return 1;
-    for (int32_t i = 0; i + sub->length <= s->length; i++)
-    {
-        int32_t j = 0;
-        while (j < sub->length && dn2cpp_str_char_eq_cmp(s->chars[i + j], sub->chars[j], comparison))
-            j++;
-        if (j == sub->length)
-            return 1;
-    }
-    return 0;
+    return dn2cpp_str_indexof_cmp(s, sub, comparison) >= 0 ? 1 : 0;
 }
 
 int32_t dn2cpp_str_indexof_cmp(Dn2CppString* s, Dn2CppString* sub, int32_t comparison)
@@ -651,10 +626,7 @@ int32_t dn2cpp_str_lastindexof_char_range(Dn2CppString* s, char16_t c, int32_t s
         dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_INDEX_MUST_BE_LESS, "startIndex");
     if (count < 0 || count > start + 1)
         dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_COUNT, "count");
-    for (int32_t i = start; i > start - count; i--)
-        if (s->chars[i] == c)
-            return i;
-    return -1;
+    return dn2cpp_scan_last(s->chars, start - count + 1, count, c);
 }
 
 // IndexOf(char, startIndex[, count]): forward scan of `count` positions from
@@ -668,10 +640,7 @@ int32_t dn2cpp_str_indexof_char_range(Dn2CppString* s, char16_t c, int32_t start
         dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_INDEX_MUST_BE_LESS_OR_EQUAL, "startIndex");
     if (count < 0 || count > s->length - start)
         dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_COUNT, "count");
-    for (int32_t i = start; i < start + count; i++)
-        if (s->chars[i] == c)
-            return i;
-    return -1;
+    return dn2cpp_scan_first(s->chars, start, count, c);
 }
 
 // IndexOf(char, startIndex): the count is `Length - startIndex` — the subtraction
@@ -692,10 +661,38 @@ int32_t dn2cpp_str_indexof_char_cmp(Dn2CppString* s, char16_t c, int32_t compari
     if (s == nullptr)
         dn2cpp_throw_null_reference();
     comparison = dn2cpp_str_comparison_fold(comparison);
+    if (comparison == 4)
+        return dn2cpp_scan_first(s->chars, 0, s->length, c);
     for (int32_t i = 0; i < s->length; i++)
         if (dn2cpp_str_char_eq_cmp(s->chars[i], c, comparison))
             return i;
     return -1;
+}
+
+// Passes the index of each unit of p[0, count) that equals one of set[0, setLen) to
+// `hit`, in order, until `hit` returns false.
+template <typename THit>
+static void dn2cpp_chars_visit_any_of(const char16_t* p, int32_t count, const char16_t* set,
+                                      int32_t setLen, THit hit)
+{
+    int32_t i = 0;
+    for (; count - i >= 16; i += 16)
+    {
+        uint32_t mask = 0;
+        for (int32_t k = 0; k < setLen; k++)
+            mask |= dn2cpp_scan_block_mask<true>(p + i, set[k]);
+        for (; mask != 0; mask &= mask - 1)
+            if (!hit(i + __builtin_ctz(mask)))
+                return;
+    }
+    for (; i < count; i++)
+        for (int32_t k = 0; k < setLen; k++)
+            if (p[i] == set[k])
+            {
+                if (!hit(i))
+                    return;
+                break;
+            }
 }
 
 // IndexOfAny / LastIndexOfAny over an explicit char set. A null set throws
@@ -712,11 +709,12 @@ int32_t dn2cpp_str_indexofany(Dn2CppString* s, const char16_t* set, int32_t setL
         dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_INDEX_MUST_BE_LESS_OR_EQUAL, "startIndex");
     if (count < 0 || count > s->length - start)
         dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_COUNT, "count");
-    for (int32_t i = start; i < start + count; i++)
-        for (int32_t k = 0; k < setLen; k++)
-            if (s->chars[i] == set[k])
-                return i;
-    return -1;
+    int32_t r = -1;
+    dn2cpp_chars_visit_any_of(s->chars + start, count, set, setLen, [&](int32_t i) {
+        r = start + i;
+        return false;
+    });
+    return r;
 }
 
 int32_t dn2cpp_str_lastindexofany(Dn2CppString* s, const char16_t* set, int32_t setLen,
@@ -794,60 +792,80 @@ Dn2CppString* dn2cpp_str_replace_char(Dn2CppString* s, char16_t oldc, char16_t n
 {
     if (s == nullptr)
         dn2cpp_throw_null_reference();
+    // .NET returns the receiver itself when nothing changes.
+    if (oldc == newc || dn2cpp_scan_first(s->chars, 0, s->length, oldc) < 0)
+        return s;
     char16_t* buf;
     Dn2CppString* r = dn2cpp_string_alloc(&buf, s->length);
-    for (int32_t i = 0; i < s->length; i++)
-        buf[i] = s->chars[i] == oldc ? newc : s->chars[i];
+    const char16_t* chars = s->chars;
+    for (int32_t i = 0, n = s->length; i < n; i++)
+        buf[i] = chars[i] == oldc ? newc : chars[i];
     return r;
 }
+
+// Positions found by one search. The usual few need no allocation.
+class Dn2CppMatchList
+{
+public:
+    void push_back(int32_t position)
+    {
+        if (count_ < kInline)
+            inline_[count_] = position;
+        else
+            more_.push_back(position);
+        count_++;
+    }
+    bool empty() const { return count_ == 0; }
+    size_t size() const { return count_; }
+    int32_t operator[](size_t i) const { return i < kInline ? inline_[i] : more_[i - kInline]; }
+
+private:
+    static constexpr size_t kInline = 64;
+    size_t count_ = 0;
+    int32_t inline_[kInline];
+    std::vector<int32_t> more_;
+};
 
 // Both callers supply a non-empty UTF-16 needle. Advance by its full width
 // after each hit so a supplementary Rune is consumed as one scalar.
 static Dn2CppString* dn2cpp_str_replace_utf16(Dn2CppString* s, const char16_t* oldChars, int32_t oldLen,
                                              const char16_t* newChars, int32_t newLen)
 {
-    // Count occurrences first so the result is allocated exactly once.
-    int32_t count = 0;
-    for (int32_t i = 0; i <= s->length - oldLen;)
+    if (oldLen == 1 && newLen == 1)
+        return dn2cpp_str_replace_char(s, oldChars[0], newChars[0]);
+    // Find every occurrence first so the result is allocated exactly once.
+    Dn2CppMatchList hits;
+    for (int32_t i = 0;; i += oldLen)
     {
-        if (std::memcmp(s->chars + i, oldChars,
-                        static_cast<size_t>(oldLen) * sizeof(char16_t)) == 0)
-        {
-            count++;
-            i += oldLen;
-        }
-        else
-        {
-            i++;
-        }
+        int32_t next = dn2cpp_chars_indexof_ordinal(s->chars + i, s->length - i, oldChars, oldLen);
+        if (next < 0)
+            break;
+        i += next;
+        hits.push_back(i);
     }
-    if (count == 0)
+    if (hits.empty())
         return s;
 
-    int64_t total64 = (int64_t)s->length + (int64_t)count * (newLen - oldLen);
+    int64_t total64 = (int64_t)s->length + (int64_t)hits.size() * (newLen - oldLen);
     if (total64 > INT32_MAX)
         dn2cpp_throw_out_of_memory();
     if (total64 == 0)
         return dn2cpp_string_literal(u"", 0);
     char16_t* buf;
     Dn2CppString* r = dn2cpp_string_alloc(&buf, static_cast<int32_t>(total64));
-    int32_t pos = 0;
-    for (int32_t i = 0; i < s->length;)
+    auto append = [&buf](const char16_t* p, int32_t n) {
+        if (n > 0)
+            std::memcpy(buf, p, static_cast<size_t>(n) * sizeof(char16_t));
+        buf += n;
+    };
+    int32_t copied = 0;
+    for (size_t i = 0; i < hits.size(); i++)
     {
-        if (i <= s->length - oldLen
-            && std::memcmp(s->chars + i, oldChars,
-                           static_cast<size_t>(oldLen) * sizeof(char16_t)) == 0)
-        {
-            if (newLen > 0)
-                std::memcpy(buf + pos, newChars, static_cast<size_t>(newLen) * sizeof(char16_t));
-            pos += newLen;
-            i += oldLen;
-        }
-        else
-        {
-            buf[pos++] = s->chars[i++];
-        }
+        append(s->chars + copied, hits[i] - copied);
+        append(newChars, newLen);
+        copied = hits[i] + oldLen;
     }
+    append(s->chars + copied, s->length - copied);
     return r;
 }
 
@@ -1110,6 +1128,11 @@ int32_t dn2cpp_str_indexof_str_range(Dn2CppString* s, Dn2CppString* sub, int32_t
         dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_COUNT, "count");
     if (sub->length == 0)
         return startIndex;
+    if (comparison == 4) // Ordinal: the two-phase bulk scan, identical results
+    {
+        int32_t r = dn2cpp_chars_indexof_ordinal(s->chars + startIndex, count, sub->chars, sub->length);
+        return r < 0 ? -1 : startIndex + r;
+    }
     for (int32_t i = startIndex; i + sub->length <= startIndex + count; i++)
     {
         int32_t j = 0;
@@ -1256,7 +1279,7 @@ static Dn2CppArrayRef* dn2cpp_split_core(Dn2CppString* s, const char16_t* sepCha
     bool charMode = strSeps == nullptr && sepChars != nullptr && nSepChars > 0;
 
     // Separator scan (positions + lengths), .NET's MakeSeparatorList.
-    std::vector<int32_t> sepPos, sepLen;
+    Dn2CppMatchList sepPos, sepLen;
     if (strSeps != nullptr)
     {
         for (int32_t i = 0; i < s->length;)
@@ -1288,29 +1311,18 @@ static Dn2CppArrayRef* dn2cpp_split_core(Dn2CppString* s, const char16_t* sepCha
                 sepLen.push_back(2);
             }
     }
+    else if (charMode)
+    {
+        dn2cpp_chars_visit_any_of(s->chars, s->length, sepChars, nSepChars, [&](int32_t i) {
+            sepPos.push_back(i);
+            return true;
+        });
+    }
     else
     {
         for (int32_t i = 0; i < s->length; i++)
-        {
-            char16_t c = s->chars[i];
-            bool isSep;
-            if (charMode)
-            {
-                isSep = false;
-                for (int32_t k = 0; k < nSepChars; k++)
-                    if (sepChars[k] == c)
-                    {
-                        isSep = true;
-                        break;
-                    }
-            }
-            else
-            {
-                isSep = dn2cpp_char_is_whitespace(c) != 0;
-            }
-            if (isSep)
+            if (dn2cpp_char_is_whitespace(s->chars[i]))
                 sepPos.push_back(i);
-        }
     }
     if (sepPos.empty())
         return dn2cpp_split_sole_value(s, removeEmpty, trim, ti);

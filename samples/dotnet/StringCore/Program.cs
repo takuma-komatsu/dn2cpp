@@ -96,6 +96,9 @@ namespace StringCore
             StringSplitMoreSubset.Program.RunSpanAndRune();
             StringSurfaceCoverageSubset.Run();
             OrdinalCultureComparerSubset.Program.RunDispatch("b", new string('a', 1));
+            if (args.Length > 0 && args[0] == "before-text-blocks")
+                return;
+            StringTextBlockSubset.Program.Run();
         }
     }
 }

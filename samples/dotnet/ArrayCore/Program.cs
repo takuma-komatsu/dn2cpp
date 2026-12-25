@@ -143,6 +143,10 @@ namespace ArrayCore
             if (args.Length > 0 && args[0] == "before-nullable-string-sorts")
                 return;
             ArraySortSubset.Program.RunNullStringSorts();
+            if (args.Length > 0 && args[0] == "before-block-searches")
+                return;
+            ArrayElementEqualitySubset.Program.RunBlockSearches();
+            ArrayArgumentCheckSubset.Program.RunCollectionCopy();
 #endif
         }
     }

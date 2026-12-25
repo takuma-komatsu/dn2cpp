@@ -4158,6 +4158,10 @@ internal sealed partial class MethodCompiler
         return new(EqualityKind.Unsupported);
     }
 
+    /// <summary>Whether default equality is <c>==</c> on the stored value, so elements can
+    /// be searched and compared in blocks instead of one call or branch at a time.</summary>
+    private bool IsScalarEquality(TypeDesc t) => ClassifyEquality(t).Kind == EqualityKind.Scalar;
+
     private bool CanEqualityEquals(TypeDesc t)
     {
         var strategy = ClassifyEquality(t);

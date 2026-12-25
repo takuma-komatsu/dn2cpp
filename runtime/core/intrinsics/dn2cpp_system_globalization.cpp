@@ -2877,20 +2877,9 @@ int32_t dn2cpp_str_compare(Dn2CppString* a, Dn2CppString* b, int32_t comparisonT
         return -1;
     if (b == nullptr)
         return 1;
-    bool ignoreCase = comparisonType == 5;
-    int32_t n = a->length < b->length ? a->length : b->length;
-    for (int32_t i = 0; i < n; i++)
-    {
-        char16_t ca = a->chars[i], cb = b->chars[i];
-        if (ignoreCase)
-        {
-            ca = dn2cpp_ordinal_upper(ca);
-            cb = dn2cpp_ordinal_upper(cb);
-        }
-        if (ca != cb)
-            return static_cast<int32_t>(static_cast<uint16_t>(ca)) - static_cast<int32_t>(static_cast<uint16_t>(cb));
-    }
-    return a->length - b->length;
+    return comparisonType == 5
+        ? dn2cpp_chars_compare_ignorecase_ordinal(a->chars, a->length, b->chars, b->length)
+        : dn2cpp_chars_compare_ordinal(a->chars, a->length, b->chars, b->length);
 }
 
 static int32_t dn2cpp_compare_info_length(Dn2CppString* s, int32_t index, int32_t length)
@@ -2977,20 +2966,9 @@ int32_t dn2cpp_str_compare_sub(Dn2CppString* a, int32_t indexA, Dn2CppString* b,
     int32_t lb = b->length - indexB;
     if (lb > length)
         lb = length;
-    bool ignoreCase = comparisonType == 5;
-    int32_t n = la < lb ? la : lb;
-    for (int32_t i = 0; i < n; i++)
-    {
-        char16_t ca = a->chars[indexA + i], cb = b->chars[indexB + i];
-        if (ignoreCase)
-        {
-            ca = dn2cpp_ordinal_upper(ca);
-            cb = dn2cpp_ordinal_upper(cb);
-        }
-        if (ca != cb)
-            return static_cast<int32_t>(static_cast<uint16_t>(ca)) - static_cast<int32_t>(static_cast<uint16_t>(cb));
-    }
-    return la - lb;
+    return comparisonType == 5
+        ? dn2cpp_chars_compare_ignorecase_ordinal(a->chars + indexA, la, b->chars + indexB, lb)
+        : dn2cpp_chars_compare_ordinal(a->chars + indexA, la, b->chars + indexB, lb);
 }
 
 int32_t dn2cpp_str_compare_sub_options(Dn2CppString* a, int32_t indexA, Dn2CppString* b,
@@ -3047,12 +3025,30 @@ int32_t dn2cpp_chars_compare_ignorecase_ordinal(const char16_t* a, int32_t lengt
 int32_t dn2cpp_chars_compare_ordinal(const char16_t* a, int32_t lengthA, const char16_t* b, int32_t lengthB)
 {
     int32_t n = lengthA < lengthB ? lengthA : lengthB;
-    for (int32_t i = 0; i < n; i++)
+    if (n < 4)
     {
-        if (a[i] != b[i])
-            return static_cast<int32_t>(static_cast<uint16_t>(a[i])) - static_cast<int32_t>(static_cast<uint16_t>(b[i]));
+        for (int32_t i = 0; i < n; i++)
+            if (a[i] != b[i])
+                return a[i] - b[i];
+        return lengthA - lengthB;
     }
-    return lengthA - lengthB;
+    // Four units per step; the last step may overlap the one before it. Targets are
+    // little-endian, so the lowest differing bit lies in the first differing unit.
+    for (int32_t i = 0;; i += 4)
+    {
+        if (i > n - 4)
+            i = n - 4;
+        uint64_t x, y;
+        std::memcpy(&x, a + i, sizeof(x));
+        std::memcpy(&y, b + i, sizeof(y));
+        if (x != y)
+        {
+            int32_t shift = __builtin_ctzll(x ^ y) & ~15;
+            return static_cast<uint16_t>(x >> shift) - static_cast<uint16_t>(y >> shift);
+        }
+        if (i == n - 4)
+            return lengthA - lengthB;
+    }
 }
 
 // OrdinalIgnoreCase substring search over two raw buffers (the leftmost start

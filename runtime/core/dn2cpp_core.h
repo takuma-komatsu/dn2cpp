@@ -5411,12 +5411,8 @@ int32_t dn2cpp_utf8_transcode_to_utf8(const char16_t* pIn, int32_t inLen,
 // _decode_ascii: maps bytes 0x00..0x7F directly and replaces each byte 0x80..0xFF
 //   with '?' (ASCIIEncoding's default decoder replacement fallback).
 Dn2CppString* dn2cpp_string_decode_ascii(const char* bytes, int32_t count);
-// _decode_utf8: decodes a UTF-8 byte run, applying the Unicode "maximal subpart
-//   of an ill-formed subsequence" replacement (Encoding.UTF8 / W3C best practice:
-//   each maximal valid prefix of an ill-formed sequence yields ONE U+FFFD, and a
-//   byte that cannot continue is reconsidered as a fresh start). This differs from
-//   the lossy dn2cpp_string_from_utf8 (which emits a single U+FFFD per bad run);
-//   GetString needs the exact .NET fallback, so it is a separate decoder.
+// _decode_utf8: decodes a UTF-8 byte run like dn2cpp_string_from_utf8, whose
+//   replacement of ill-formed input is Encoding.UTF8's.
 Dn2CppString* dn2cpp_string_decode_utf8(const char* bytes, int32_t count);
 // _decode_utf16le: decodes a little-endian UTF-16 byte run (UnicodeEncoding).
 //   An odd trailing byte, a lone high surrogate, or a lone low surrogate each
@@ -7577,6 +7573,105 @@ inline void dn2cpp_array_clear_range(int32_t arrLen, int32_t idx, int32_t len, i
 {
     if (idx < lower || len < 0 || static_cast<int64_t>(idx) - lower + len > arrLen)
         dn2cpp_throw_index_out_of_range();
+}
+
+// Searches and compares stored elements in blocks, for types whose equality is `==` on
+// the stored value: integers, char, bool, enums and opaque handles. Floating-point,
+// reference and user-defined equality must not come here. OR-ing sixteen comparisons
+// without a branch lets the compiler vectorize them; an early exit per element does not.
+template <bool Equal, typename T>
+inline bool dn2cpp_scan_block_any(const T* p, T value)
+{
+    uint8_t any = 0;
+    for (int32_t k = 0; k < 16; k++)
+        any |= static_cast<uint8_t>((p[k] == value) == Equal);
+    return any != 0;
+}
+
+template <bool Equal, typename T>
+inline uint32_t dn2cpp_scan_block_mask(const T* p, T value)
+{
+    uint32_t mask = 0;
+    for (int32_t k = 0; k < 16; k++)
+        mask |= static_cast<uint32_t>((p[k] == value) == Equal) << k;
+    return mask;
+}
+
+// The index of the first element of p[start, start + count) equal to `value` (unequal
+// for Equal = false), or -1. The last block may overlap the one before it.
+template <bool Equal = true, typename T>
+DN2CPP_NOINLINE int32_t dn2cpp_scan_first(const T* p, int32_t start, int32_t count, T value)
+{
+    p += start;
+    int32_t i = 0;
+    if (count < 16)
+    {
+        for (; i < count; i++)
+            if ((p[i] == value) == Equal)
+                return start + i;
+        return -1;
+    }
+    while (i < count - 16 && !dn2cpp_scan_block_any<Equal>(p + i, value))
+        i += 16;
+    if (i > count - 16)
+        i = count - 16;
+    uint32_t mask = dn2cpp_scan_block_mask<Equal>(p + i, value);
+    return mask != 0 ? start + i + __builtin_ctz(mask) : -1;
+}
+
+// dn2cpp_scan_first from the other end: the last such index, or -1.
+template <bool Equal = true, typename T>
+DN2CPP_NOINLINE int32_t dn2cpp_scan_last(const T* p, int32_t start, int32_t count, T value)
+{
+    p += start;
+    int32_t i = count - 16;
+    if (i < 0)
+    {
+        while (--count >= 0)
+            if ((p[count] == value) == Equal)
+                return start + count;
+        return -1;
+    }
+    while (i > 0 && !dn2cpp_scan_block_any<Equal>(p + i, value))
+        i -= 16;
+    if (i < 0)
+        i = 0;
+    uint32_t mask = dn2cpp_scan_block_mask<Equal>(p + i, value);
+    return mask != 0 ? start + i + 31 - __builtin_clz(mask) : -1;
+}
+
+// Whether the first and the last sizeof(U) bytes of two runs agree; the two may overlap.
+template <typename U>
+inline bool dn2cpp_ends_equal(const void* a, const void* b, size_t n)
+{
+    U x[2], y[2];
+    std::memcpy(&x[0], a, sizeof(U));
+    std::memcpy(&x[1], static_cast<const char*>(a) + n - sizeof(U), sizeof(U));
+    std::memcpy(&y[0], b, sizeof(U));
+    std::memcpy(&y[1], static_cast<const char*>(b) + n - sizeof(U), sizeof(U));
+    return x[0] == y[0] && x[1] == y[1];
+}
+
+// memcmp(a, b, n) == 0. For a short run the library call costs more than the comparison.
+DN2CPP_NOINLINE inline bool dn2cpp_bytes_equal(const void* a, const void* b, size_t n)
+{
+    if (n >= 16)
+        return std::memcmp(a, b, n) == 0;
+    if (n >= 8)
+        return dn2cpp_ends_equal<uint64_t>(a, b, n);
+    if (n >= 4)
+        return dn2cpp_ends_equal<uint32_t>(a, b, n);
+    if (n >= 2)
+        return dn2cpp_ends_equal<uint16_t>(a, b, n);
+    return n == 0 || *static_cast<const char*>(a) == *static_cast<const char*>(b);
+}
+
+template <typename T>
+inline bool dn2cpp_elements_equal(const T* a, const T* b, int32_t count)
+{
+    // The first element settles most unequal pairs without a call.
+    return count == 0
+        || (*a == *b && dn2cpp_bytes_equal(a, b, static_cast<size_t>(count) * sizeof(T)));
 }
 
 // ── The two managed-fault guards the EMITTED body carries ────────────────────
