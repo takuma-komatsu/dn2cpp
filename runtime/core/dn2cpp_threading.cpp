@@ -8,6 +8,7 @@
 #include "dn2cpp_wait_condition.h"
 #include <algorithm>
 #include <functional> // std::less orders unrelated event pointers
+#include <system_error> // a refused std::thread
 #include <chrono>  // DateTime.Now/UtcNow wall clock
 #include <ctime>   // localtime_r for DateTime.Now local components
 #include <string>  // Path/File/Environment helpers
@@ -52,12 +53,10 @@
 // A data-parallel loop runs its body across up to hardware_concurrency OS threads, each
 // taking a contiguous chunk of the index space, and BLOCKS until every chunk finishes — a
 // deterministic join barrier (the call returns only once all iterations are done, so a
-// gate that reads results after the call is fully deterministic vs real .NET). This is a
-// dedicated per-call fan-out, deliberately separate from the Task.Run worker pool so it
-// cannot interact with the async bridge. The first exception any iteration throws is
-// captured and rethrown on the calling thread after the join (real .NET wraps body
-// exceptions in an AggregateException — that wrapping is a follow-up; here the first
-// propagates as-is).
+// gate that reads results after the call is fully deterministic vs real .NET). Its threads
+// are deliberately separate from the Task.Run worker pool so it cannot interact with the
+// async bridge. The exceptions the iterations throw are collected and rethrown on the
+// calling thread after the join, wrapped in one AggregateException.
 
 // One-argument multicast-aware delegate invokes (Action<int>/<long>/<float>/<double>/<T>),
 // mirroring dn2cpp_action_invoke but passing the per-element argument.
@@ -94,8 +93,8 @@ static void dn2cpp_action_invoke_r8(Dn2CppObject* del, double arg)
 // ---- ParallelLoopState (Break/Stop) ----
 // One Dn2CppParallelLoopShared is allocated on the calling thread's stack for the
 // whole duration of one Parallel.For/ForEach(..., Action<T, ParallelLoopState>) call
-// (it outlives every worker thread, since dn2cpp_parallel_run blocks until they all
-// join) and is shared by every iteration. Each iteration gets its own short-lived
+// (it outlives every iteration, since dn2cpp_parallel_run returns after the last one)
+// and is shared by all of them. Each iteration gets its own short-lived
 // Dn2CppParallelLoopState wrapping a pointer to that shared block plus its OWN
 // iteration index — needed for ShouldExitCurrentIteration's "index greater than the
 // break point" rule, confirmed against real .NET: Break() lets iterations with index
@@ -251,135 +250,358 @@ void dn2cpp_paramthread_invoke_state(Dn2CppObject* del, Dn2CppObject* arg, Dn2Cp
     reinterpret_cast<void (*)(Dn2CppObject*, Dn2CppObject*, Dn2CppObject*)>(dg->method)(dg->target, arg, state);
 }
 
-// Run fn(ctx, i) for i in [0, count) across contiguous chunks on up to
-// hardware_concurrency OS threads; block until all complete. The last chunk runs inline
-// on the (already GC-registered) calling thread; spawned workers register themselves.
-static void dn2cpp_parallel_run(int64_t count, void* ctx, void (*fn)(void*, int64_t), int32_t maxDop,
-    Dn2CppParallelLoopShared* loopShared)
+// ---- Threads for Parallel loops ----
+// Up to hardware_concurrency - 1 helpers are kept between loops, apart from the Task.Run
+// pool, so a loop never waits behind queued tasks. A loop that finds none idle (a nested
+// or a concurrent one) spawns threads for itself and joins them.
+//
+// An iteration may wait for another one, so every chunk needs a thread while the others
+// run: as long as a chunk is unclaimed, a recruit is on its way. The caller claims chunks
+// too once its own is done, so it waits only for chunks that are running.
+struct Dn2CppParallelJob;
+struct Dn2CppParallelHelper
 {
-    if (count <= 0)
-        return;
-    unsigned hw = std::thread::hardware_concurrency();
-    if (hw == 0)
-        hw = 4;
-    int64_t nthreads = static_cast<int64_t>(hw) < count ? static_cast<int64_t>(hw) : count;
-    if (maxDop > 0 && static_cast<int64_t>(maxDop) < nthreads)
-        nthreads = static_cast<int64_t>(maxDop);
+    std::condition_variable wake;
+    Dn2CppParallelJob* job = nullptr;     // from the recruiting until the arrival
+    Dn2CppParallelHelper* next = nullptr; // in g_parallel_idle or in its job's recruits
+    std::thread thread;
+};
 
-    std::mutex excMtx;
-    // One node per iteration that threw, across all workers, kept in ascending
+static std::mutex& g_parallel_mtx = dn2cpp_never_destroyed<std::mutex>();
+static std::condition_variable& g_parallel_cv = dn2cpp_never_destroyed<std::condition_variable>(); // the quiescer waits here
+// All guarded by g_parallel_mtx. The handles are retained for dn2cpp_runtime_quiesce.
+static std::vector<Dn2CppParallelHelper*>& g_parallel_helpers =
+    dn2cpp_never_destroyed<std::vector<Dn2CppParallelHelper*>>();
+static Dn2CppParallelHelper* g_parallel_idle = nullptr;
+static size_t g_parallel_live = 0;    // helpers still inside their loop
+static bool g_parallel_stop = false;  // for good: helpers leave, and loops recruit none of them
+
+static int64_t dn2cpp_parallel_width()
+{
+    static const unsigned hw = std::thread::hardware_concurrency();
+    return hw == 0 ? 4 : static_cast<int64_t>(hw);
+}
+
+// One loop, on its caller's stack. g_parallel_mtx guards everything about its threads.
+struct Dn2CppParallelJob
+{
+    // One node per iteration that threw, across all threads, kept in ascending
     // iteration order so the aggregated InnerExceptions are deterministic despite
     // the non-deterministic parallel completion order. The nodes are GC-allocated
-    // and chained from `excHead`, a local this (GC-registered) thread's stack roots
+    // and chained from `excHead`, which the caller's (GC-registered) stack roots
     // for the whole call — a malloc container would hide the exception objects from
     // the collector while later iterations (or the array allocation after the join)
-    // can still trigger a collection. Each iteration runs under its own try so one
-    // throw never skips later iterations (matching Parallel.Invoke, which runs
-    // every action).
+    // can still trigger a collection.
     struct ExcNode
     {
         int64_t index;
         Dn2CppObject* exc;
         ExcNode* next;
     };
+
+    void* ctx;
+    void (*fn)(void*, int64_t);
+    Dn2CppParallelLoopShared* loopShared;
+    int64_t span;   // iterations per chunk; the first `rem` chunks have one more
+    int64_t rem;
+    int64_t shared; // chunks for any thread; the one after them is the caller's own
+    int64_t claimed = 0;
+    int64_t recruited = 0; // threads on their way
+    int64_t working = 0;   // threads that have arrived and not left
+    Dn2CppParallelHelper* recruits = nullptr;
+    std::vector<std::thread> threads; // spawned for this loop
+    Dn2CppWaitCondition finished;     // working is zero
+    std::mutex excMtx;
     ExcNode* excHead = nullptr;
     int32_t excCount = 0;
+};
 
-    auto runChunk = [&](int64_t lo, int64_t hi) {
-        for (int64_t i = lo; i < hi; i++)
+// Each iteration runs under its own try so one throw never skips later iterations
+// (matching Parallel.Invoke, which runs every action). Not inlined: the frame of an
+// idle helper must not hold on to objects of a finished loop.
+DN2CPP_NOINLINE static void dn2cpp_parallel_run_chunk(Dn2CppParallelJob* job, int64_t chunk)
+{
+    Dn2CppParallelLoopShared* loopShared = job->loopShared;
+    int64_t lo = chunk * job->span + std::min(chunk, job->rem);
+    int64_t hi = lo + job->span + (chunk < job->rem ? 1 : 0);
+    for (int64_t i = lo; i < hi; i++)
+    {
+        // ParallelLoopState callers only: once Stop()/an unhandled exception has
+        // been observed, stop starting further iterations outright; once Break()
+        // has been observed, stop starting iterations past the lowest break point.
+        // Both conditions are monotonic (stopped/exceptional only ever flip on,
+        // lowestBreak only ever shrinks), so once true for index i it stays true
+        // for every later i in this chunk — breaking out of the loop entirely is
+        // safe, not just skipping this one iteration. The state-less entry points
+        // (loopShared == nullptr) keep running every iteration, unchanged.
+        if (loopShared != nullptr)
         {
-            // ParallelLoopState callers only: once Stop()/an unhandled exception has
-            // been observed, stop starting further iterations outright; once Break()
-            // has been observed, stop starting iterations past the lowest break point.
-            // Both conditions are monotonic (stopped/exceptional only ever flip on,
-            // lowestBreak only ever shrinks), so once true for index i it stays true
-            // for every later i in this chunk — breaking out of the loop entirely is
-            // safe, not just skipping this one iteration. The state-less entry points
-            // (loopShared == nullptr) keep running every iteration, unchanged.
+            if (loopShared->stopped.load(std::memory_order_acquire)
+                || loopShared->exceptional.load(std::memory_order_acquire))
+                break;
+            if (loopShared->broken.load(std::memory_order_acquire)
+                && i > loopShared->lowestBreak.load(std::memory_order_acquire))
+                break;
+        }
+        try
+        {
+            job->fn(job->ctx, i);
+        }
+        catch (const Dn2CppException& e)
+        {
+            // Copy the exception object out of the __cxa exception buffer (malloc,
+            // never scanned) into this frame FIRST: the node allocation below can
+            // itself trigger a collection, and at that point this local is the only
+            // GC-visible reference.
+            Dn2CppObject* excObj = e.obj;
             if (loopShared != nullptr)
-            {
-                if (loopShared->stopped.load(std::memory_order_acquire)
-                    || loopShared->exceptional.load(std::memory_order_acquire))
-                    break;
-                if (loopShared->broken.load(std::memory_order_acquire)
-                    && i > loopShared->lowestBreak.load(std::memory_order_acquire))
-                    break;
-            }
-            try
-            {
-                fn(ctx, i);
-            }
-            catch (const Dn2CppException& e)
-            {
-                // Copy the exception object out of the __cxa exception buffer (malloc,
-                // never scanned) into this frame FIRST: the node allocation below can
-                // itself trigger a collection, and at that point this local is the only
-                // GC-visible reference.
-                Dn2CppObject* excObj = e.obj;
-                if (loopShared != nullptr)
-                    loopShared->exceptional.store(1, std::memory_order_release);
-                auto* node = static_cast<ExcNode*>(dn2cpp_alloc(sizeof(ExcNode)));
-                node->index = i;
-                node->exc = excObj;
-                dn2cpp_exc_inflight_pop(excObj); // rooted via the node chain from here
-                std::lock_guard<std::mutex> lk(excMtx);
-                // Insert in ascending index order (indices are unique across chunks).
-                ExcNode** pp = &excHead;
-                while (*pp != nullptr && (*pp)->index < i)
-                    pp = &(*pp)->next;
-                dn2cpp_gc_store_ref(&node->next, *pp);
-                *pp = node;
-                dn2cpp_gc_write_barrier_if_heap(pp); // pp names a heap node or the stack head
-                excCount++;
-            }
+                loopShared->exceptional.store(1, std::memory_order_release);
+            auto* node = static_cast<Dn2CppParallelJob::ExcNode*>(dn2cpp_alloc(sizeof(Dn2CppParallelJob::ExcNode)));
+            node->index = i;
+            node->exc = excObj;
+            dn2cpp_exc_inflight_pop(excObj); // rooted via the node chain from here
+            std::lock_guard<std::mutex> lk(job->excMtx);
+            // Insert in ascending index order (indices are unique across chunks).
+            Dn2CppParallelJob::ExcNode** pp = &job->excHead;
+            while (*pp != nullptr && (*pp)->index < i)
+                pp = &(*pp)->next;
+            dn2cpp_gc_store_ref(&node->next, *pp);
+            *pp = node;
+            dn2cpp_gc_write_barrier_if_heap(pp); // pp names a heap node or the stack head
+            job->excCount++;
         }
-    };
+    }
+}
 
-    // Contiguous partition: the first `rem` chunks get one extra element.
-    int64_t span = count / nthreads;
-    int64_t rem = count % nthreads;
-    std::vector<std::thread> workers;
-    workers.reserve(static_cast<size_t>(nthreads - 1));
-    std::mutex finishedMutex;
-    Dn2CppWaitCondition finished;
-    int64_t remaining = nthreads - 1;
-    int64_t cursor = 0, lastLo = 0, lastHi = 0;
-    for (int64_t t = 0; t < nthreads; t++)
+static void dn2cpp_parallel_helper_main(Dn2CppParallelHelper* self);
+static void dn2cpp_parallel_thread_main(Dn2CppParallelJob* job);
+
+// Empty when the system refuses a new thread.
+template<class Arg>
+static std::thread dn2cpp_parallel_spawn(void (*main)(Arg*), Arg* arg)
+{
+    try
     {
-        int64_t len = span + (t < rem ? 1 : 0);
-        int64_t lo = cursor, hi = cursor + len;
-        cursor = hi;
-        if (t == nthreads - 1)
+        return std::thread(main, arg);
+    }
+    catch (const std::system_error&)
+    {
+        return {};
+    }
+}
+
+static bool dn2cpp_parallel_add_helper_locked()
+{
+    if (static_cast<int64_t>(g_parallel_helpers.size()) >= dn2cpp_parallel_width() - 1)
+        return false;
+    auto* helper = new Dn2CppParallelHelper();
+    helper->thread = dn2cpp_parallel_spawn(dn2cpp_parallel_helper_main, helper);
+    if (!helper->thread.joinable())
+    {
+        delete helper;
+        return false;
+    }
+    g_parallel_helpers.push_back(helper);
+    g_parallel_live++;
+    helper->next = g_parallel_idle;
+    g_parallel_idle = helper;
+    return true;
+}
+
+// Brings threads until `enough` are on their way or every unclaimed chunk has one. When
+// the system refuses a new thread, the rest is left to the threads that are there.
+static void dn2cpp_parallel_recruit(Dn2CppParallelJob* job, std::unique_lock<std::mutex>& lock, int64_t enough)
+{
+    while (job->recruited < enough && job->recruited < job->shared - job->claimed)
+    {
+        // Counted from here on: an iteration that is running may already wait for a task
+        // that one of the unclaimed chunks completes.
+        dn2cpp_timer_principal_join();
+        job->recruited++;
+        if (!g_parallel_stop && (g_parallel_idle != nullptr || dn2cpp_parallel_add_helper_locked()))
         {
-            lastLo = lo; lastHi = hi; // final chunk runs inline below
+            Dn2CppParallelHelper* helper = g_parallel_idle;
+            g_parallel_idle = helper->next;
+            helper->job = job;
+            helper->next = job->recruits;
+            job->recruits = helper;
+            helper->wake.notify_one();
+            continue;
         }
+        // Spawned outside the lock, which other loops need. The calling thread keeps the
+        // job alive until the handle is stored.
+        lock.unlock();
+        std::thread thread = dn2cpp_parallel_spawn(dn2cpp_parallel_thread_main, job);
+        lock.lock();
+        if (!thread.joinable())
+        {
+            job->recruited--;
+            dn2cpp_timer_principal_leave();
+            return;
+        }
+        job->threads.push_back(std::move(thread));
+    }
+}
+
+// Claims and runs chunks until none is left. The lock is held on entry and on return.
+static void dn2cpp_parallel_work(Dn2CppParallelJob* job, std::unique_lock<std::mutex>& lock, bool caller)
+{
+    while (job->claimed < job->shared)
+    {
+        int64_t chunk = job->claimed++;
+        dn2cpp_parallel_recruit(job, lock, caller ? 2 : job->recruited + 2);
+        lock.unlock();
+        dn2cpp_parallel_run_chunk(job, chunk);
+        if (!caller)
+        {
+            // A context or an await that this chunk leaves behind must not reach the next
+            // one. Thread statics stay, as they do on a pool thread.
+            dn2cpp_sync_ctx_release();
+            dn2cpp_sched_leave_thread();
+        }
+        lock.lock();
+    }
+}
+
+// The part of a loop that a thread other than its caller runs.
+static void dn2cpp_parallel_arrive(Dn2CppParallelJob* job, std::unique_lock<std::mutex>& lock)
+{
+    job->recruited--;
+    job->working++;
+    dn2cpp_parallel_work(job, lock, false);
+    // Under the lock: the caller cannot return, and end the job, before it is released.
+    if (--job->working == 0)
+        job->finished.notify_all();
+}
+
+static void dn2cpp_parallel_thread_main(Dn2CppParallelJob* job)
+{
+    Dn2CppGCThread guard; // a spawned worker must register with the GC
+    dn2cpp_timer_principal_mark_self();
+    {
+        std::unique_lock<std::mutex> lock(g_parallel_mtx);
+        dn2cpp_parallel_arrive(job, lock);
+    }
+    dn2cpp_timer_principal_leave();
+}
+
+static void dn2cpp_parallel_helper_main(Dn2CppParallelHelper* self)
+{
+    Dn2CppGCThread guard;
+    dn2cpp_timer_principal_mark_self();
+    std::unique_lock<std::mutex> lock(g_parallel_mtx);
+    for (;;)
+    {
+        if (Dn2CppParallelJob* job = self->job)
+        {
+            self->job = nullptr;
+            auto** link = &job->recruits;
+            while (*link != self)
+                link = &(*link)->next;
+            *link = self->next;
+            dn2cpp_parallel_arrive(job, lock);
+            // Idle before the lock is released, so the caller's next loop finds it.
+            self->next = g_parallel_idle;
+            g_parallel_idle = self;
+            lock.unlock();
+            dn2cpp_timer_principal_leave();
+            lock.lock();
+        }
+        else if (g_parallel_stop)
+            break;
         else
-        {
-            workers.emplace_back([&, lo, hi] {
-                Dn2CppGCThread guard; // a spawned worker must register with the GC
-                runChunk(lo, hi);
-                std::lock_guard<std::mutex> lock(finishedMutex);
-                if (--remaining == 0)
-                    finished.notify_all();
-            });
-        }
+            self->wake.wait(lock);
     }
-    runChunk(lastLo, lastHi);
-    {
-        std::unique_lock<std::mutex> lock(finishedMutex);
-        finished.wait(lock, [&] { return remaining == 0; });
-    }
-    for (auto& w : workers)
-        w.join();
+    if (--g_parallel_live == 0)
+        g_parallel_cv.notify_all();
+}
 
-    if (excHead != nullptr)
+int32_t dn2cpp_parallel_quiesce(std::chrono::steady_clock::time_point deadline, bool infinite)
+{
+    std::vector<Dn2CppParallelHelper*> helpers;
+    {
+        std::unique_lock<std::mutex> lock(g_parallel_mtx);
+        g_parallel_stop = true;
+        for (Dn2CppParallelHelper* helper : g_parallel_helpers)
+            helper->wake.notify_one();
+        auto left = [] { return g_parallel_live == 0; };
+        bool clean = true;
+        if (infinite)
+            g_parallel_cv.wait(lock, left);
+        else
+            clean = g_parallel_cv.wait_until(lock, deadline, left);
+        if (!clean)
+            return -1; // the records stay: a straggler reads its own, and a later call joins it
+        helpers.swap(g_parallel_helpers);
+        g_parallel_idle = nullptr;
+    }
+    int32_t joined = 0;
+    for (Dn2CppParallelHelper* helper : helpers)
+    {
+        if (helper->thread.joinable())
+        {
+            helper->thread.join();
+            joined++;
+        }
+        delete helper;
+    }
+    return joined;
+}
+
+// Run fn(ctx, i) for i in [0, count) across contiguous chunks on up to
+// hardware_concurrency OS threads; block until all complete. The last chunk always runs
+// on the (already GC-registered) calling thread.
+static void dn2cpp_parallel_run(int64_t count, void* ctx, void (*fn)(void*, int64_t), int32_t maxDop,
+    Dn2CppParallelLoopShared* loopShared)
+{
+    if (count <= 0)
+        return;
+    int64_t nthreads = std::min(dn2cpp_parallel_width(), count);
+    if (maxDop > 0 && static_cast<int64_t>(maxDop) < nthreads)
+        nthreads = static_cast<int64_t>(maxDop);
+
+    Dn2CppParallelJob job{ ctx, fn, loopShared, count / nthreads, count % nthreads, nthreads - 1 };
+    if (job.shared > 0)
+    {
+        std::unique_lock<std::mutex> lock(g_parallel_mtx);
+        dn2cpp_parallel_recruit(&job, lock, 2);
+    }
+    dn2cpp_parallel_run_chunk(&job, job.shared);
+    if (job.shared > 0)
+    {
+        std::unique_lock<std::mutex> lock(g_parallel_mtx);
+        dn2cpp_parallel_work(&job, lock, true);
+        // Helpers that have not arrived are not waited for.
+        int absent = 0;
+        while (Dn2CppParallelHelper* helper = job.recruits)
+        {
+            job.recruits = helper->next;
+            helper->job = nullptr;
+            helper->next = g_parallel_idle;
+            g_parallel_idle = helper;
+            absent++;
+        }
+        if (absent > 0)
+        {
+            // Before the wait: an iteration still running may be waiting in vain.
+            lock.unlock();
+            dn2cpp_timer_principal_leave(absent);
+            lock.lock();
+        }
+        job.finished.wait(lock, [&] { return job.working == 0; });
+        lock.unlock();
+        for (std::thread& thread : job.threads)
+            thread.join();
+    }
+
+    if (job.excHead != nullptr)
     {
         // The chain is already in iteration order; `excHead` stays live across the
         // array allocation (it is read below), keeping every exception rooted while
         // dn2cpp_newarr_ref may collect.
-        Dn2CppArrayRef* inner = dn2cpp_newarr_ref(excCount);
+        Dn2CppArrayRef* inner = dn2cpp_newarr_ref(job.excCount);
         int32_t k = 0;
-        for (ExcNode* n = excHead; n != nullptr; n = n->next)
+        for (auto* n = job.excHead; n != nullptr; n = n->next)
             dn2cpp_gc_store_ref(&inner->data[k++], n->exc);
         // Real .NET Parallel.* always wraps in an AggregateException — even a single
         // iteration's exception.
@@ -523,7 +745,7 @@ void dn2cpp_parallel_foreach_r8(Dn2CppArrayN* src, Dn2CppObject* body, int32_t m
 // ---- Action<int|long|T, ParallelLoopState> body forms ----
 // Like the state-less entry points above, but a Dn2CppParallelLoopShared lives on this
 // (calling) thread's stack for the whole call — safe because dn2cpp_parallel_run
-// blocks until every worker has joined before returning — and each iteration gets its
+// returns only after the last iteration — and each iteration gets its
 // own freshly allocated ParallelLoopState wrapping it plus that iteration's index. For
 // ForEach, "iteration index" is the source array position (0-based), not the element
 // value: real .NET's LowestBreakIteration after Parallel.ForEach(int[], ...) reports

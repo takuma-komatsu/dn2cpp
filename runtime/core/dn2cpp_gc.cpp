@@ -2219,12 +2219,13 @@ int32_t dn2cpp_runtime_quiesce(int32_t timeout_ms)
     // until those callers finish. Conversely a timer may enqueue continuations:
     // do not let them restart the pool until the dispatcher itself is joined.
     int32_t pool = dn2cpp_pool_quiesce(deadline, infinite);
+    int32_t parallel = dn2cpp_parallel_quiesce(deadline, infinite);
 #ifdef DN2CPP_USE_BOEHM_GC
     int32_t fin = dn2cpp_finalizer_quiesce(deadline, infinite);
 #else
     int32_t fin = 0;
 #endif
-    if (pool < 0 || fin < 0)
+    if (pool < 0 || parallel < 0 || fin < 0)
         return -1;
     int32_t timers = dn2cpp_deadlines_quiesce(deadline, infinite);
     if (timers < 0)
@@ -2234,7 +2235,7 @@ int32_t dn2cpp_runtime_quiesce(int32_t timeout_ms)
     g_finalizer_stop.store(0, std::memory_order_release);
 #endif
     dn2cpp_pool_resume();
-    return timers + pool + fin;
+    return timers + pool + parallel + fin;
 }
 
 void dn2cpp_register_finalizer(Dn2CppObject* obj)

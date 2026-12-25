@@ -13,9 +13,9 @@
 #     unsatisfiable wait,
 #   - exercises by-value blittable structs, private-method rooting, and a
 #     non-exported callback's address handed out through an exported one,
-#   - starts the Task.Run worker pool, quiesces it (dn2cpp_runtime_quiesce
-#     must join every worker), and dlcloses the library — the one lane that
-#     exercises a real unload after background threads ran,
+#   - starts the Task.Run worker pool and the threads kept for Parallel loops,
+#     quiesces them (dn2cpp_runtime_quiesce must join every one), and dlcloses the
+#     library — the one lane that exercises a real unload after background threads ran,
 #   - separately returns from a hosted process while a managed WaitAny worker
 #     remains live, exercising process static teardown without a runtime quiesce.
 #     The destroyed-mutex abort this guards against needs a non-trivial ~mutex
@@ -87,7 +87,11 @@ delegate_latch=1
 callback_result=7
 blocked_callback_result=-1
 thunk_result=7
-deadline_reuse=1'
+deadline_reuse=1
+parallel_sum=4950
+parallel_joined=1
+parallel_after_quiesce=4950
+parallel_left=0'
 # Teardown aborts after the complete output must not pass the fixture comparison.
 gate_capture_ok "$OUT/driver-run" run_bounded "$OUT/driver$EXE_EXT" "$DYLIB"
 gate_assert_text "$OUT/driver-run.stdout" "$EXPECTED"

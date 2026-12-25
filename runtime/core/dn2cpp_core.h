@@ -3732,20 +3732,21 @@ struct Dn2CppTaskEntryScope
     bool observed = false; // a blocking task wait relied on this entry
 };
 // Stop and join the background threads the runtime owns — the Task.Run pool
-// workers, deadline dispatcher and (when it runs at all) the finalizer thread — so a host can
-// safely dlclose the library: dn2cpp_never_destroyed keeps the data those
-// threads lock alive, but nothing can save a thread executing code the unload
-// unmaps. The stop is cooperative (each thread's GC registration must unwind
+// workers, the threads kept for Parallel loops, the deadline dispatcher and
+// (when it runs at all) the finalizer thread — so a host can safely dlclose
+// the library: dn2cpp_never_destroyed keeps the data those threads lock
+// alive, but nothing can save a thread executing code the unload unmaps.
+// The stop is cooperative (each thread's GC registration must unwind
 // through its own return), so it is bounded by timeout_ms (< 0 waits
 // forever): a worker still inside managed code at the deadline is detached
 // and -1 comes back — unloading is then unsafe. Otherwise returns the number
 // of threads joined. Queued-but-unstarted pool items are dropped; their tasks
 // never settle, and nothing that could observe them survives an unload.
 // Idempotent, and after a clean quiesce a later submit or finalizable
-// allocation restarts the threads. Threads the managed program owns — running
-// System.Threading.Thread bodies, undisposed Timers — are its own to stop, as
-// in .NET. extern "C": host-facing ABI, dlsym'd by dlopen hosts before they
-// close the library.
+// allocation restarts the threads; a later Parallel loop joins its own. Threads
+// the managed program owns — running System.Threading.Thread bodies, undisposed
+// Timers — are its own to stop, as in .NET. extern "C": host-facing ABI,
+// dlsym'd by dlopen hosts before they close the library.
 extern "C" DN2CPP_RT_EXPORT int32_t dn2cpp_runtime_quiesce(int32_t timeout_ms);
 // The exit path of a generated executable's `main`, and the lowering of
 // Environment.Exit(code). Flushes stdio and terminates without running static
@@ -6615,12 +6616,12 @@ int32_t dn2cpp_environment_processor_count();
 // ---- Parallel.For / ForEach / Invoke (real fan-out, deterministic join barrier) ----
 // Each runs its body across up to hardware_concurrency OS threads (contiguous index
 // chunks) and BLOCKS until every iteration finishes — a deterministic join barrier, so a
-// gate that reads results after the call is deterministic vs real .NET. This is a
-// dedicated per-call fan-out, kept separate from the Task.Run worker pool so it never
-// interacts with the async bridge. Every iteration runs under its own try; any
-// exceptions thrown are collected (ordered by iteration index) and rethrown on the
-// calling thread after the join as a single AggregateException — matching real .NET,
-// which always wraps Parallel.* body exceptions in an AggregateException, even one.
+// gate that reads results after the call is deterministic vs real .NET. Its threads are
+// kept separate from the Task.Run worker pool so it never interacts with the async
+// bridge. Every iteration runs under its own try; any exceptions thrown are collected
+// (ordered by iteration index) and rethrown on the calling thread after the join as a
+// single AggregateException — matching real .NET, which always wraps Parallel.* body
+// exceptions in an AggregateException, even one.
 struct Dn2CppParallelLoopResult
 {
     int8_t isCompleted;           // 0 once Break()/Stop() was ever called

@@ -973,6 +973,11 @@ static Dn2CppScheduler* dn2cpp_sched_self()
     return t_sched_ptr;
 }
 
+void dn2cpp_sched_leave_thread()
+{
+    t_sched_ptr = nullptr;
+}
+
 // Synchronize with each drain's predicate check before asking it to reconsider.
 // A change in potential settlers does not enqueue work on the entry scheduler.
 static void dn2cpp_sched_wake_all(Dn2CppScheduler* except = nullptr)
@@ -1159,25 +1164,27 @@ static thread_local bool t_on_user_thread = false;
 // The THIRD principal: a runtime-internal thread that runs managed code. It is not
 // g_live_user_threads because nothing about it is a user thread — the program never
 // started it and cannot join it — and calling it one would make every diagnosis that
-// names the counter a lie. Its members are the ARMED timers of both kinds: the
+// names the counter a lie. Its members are the ARMED timers of both kinds (the
 // CancelAfter timer thread, which runs the source's registered cancel callbacks, and a
-// System.Threading.Timer whose callback is pending or in flight. Without the counter
-// each reads as an empty set and gets the defeated-wait verdict with its settler
-// already ticking.
+// System.Threading.Timer whose callback is pending or in flight) and the threads of a
+// Parallel loop, one iteration of which may wait for a task that another completes.
+// Without the counter each reads as an empty set and gets the defeated-wait verdict
+// with its settler already on its way.
 //
 // INVARIANT: every increment is BOUNDED BY AN EVENT, never by an object's lifetime.
 // The CancelAfter thread is one-shot, so its +1 is the pending delay.
 // System.Threading.Timer's thread lives until Dispose, so its +1 follows the ARMED
 // state instead (dn2cpp_timer_sync_principal, dn2cpp_threading.cpp) — a lifetime +1
 // would disarm the defeated-wait report for as long as any program held an undisposed
-// idle timer.
+// idle timer. A loop thread counts from its recruiting until it leaves the loop, not
+// while it is kept for the next one.
 static std::atomic<int> g_live_timer_threads{0};
-// The same self-discount t_on_user_thread provides, for the timer threads (CancelAfter's
-// and System.Threading.Timer's alike): a cancel callback or TimerCallback that itself
-// blocks on a task nothing will ever settle must get the report rather than hang on its
-// own liveness. Sound for the managed Timer because a TimerCallback only ever runs
-// inside the callback-in-flight window, during which its own timer holds exactly one
-// count — the one the discount removes.
+// The same self-discount t_on_user_thread provides, for these threads: a cancel
+// callback, TimerCallback or loop iteration that itself blocks on a task nothing will
+// ever settle must get the report rather than hang on its own liveness. Sound for the
+// managed Timer because a TimerCallback only ever runs inside the callback-in-flight
+// window, during which its own timer holds exactly one count — the one the discount
+// removes. An iteration likewise runs only while its thread holds one.
 static thread_local bool t_on_timer_thread = false;
 
 Dn2CppTaskEntryScope::Dn2CppTaskEntryScope()
@@ -1192,7 +1199,8 @@ Dn2CppTaskEntryScope::Dn2CppTaskEntryScope()
     t_entry = this;
 }
 
-// True when another entry, pool item, user thread or armed timer could settle a task.
+// True when another entry, pool item, user thread, armed timer or loop thread could
+// settle a task.
 static bool dn2cpp_task_settler_exists()
 {
     // A thread started by the entry can take over before it parks. Conversely,
@@ -1221,10 +1229,10 @@ static bool dn2cpp_task_settler_exists()
 
 // A user or timer waiter discounts itself. Its last peer can therefore leave
 // that counter at one while still removing the last possible settler.
-static void dn2cpp_principal_left(std::atomic<int>& counter)
+static void dn2cpp_principal_left(std::atomic<int>& counter, int count = 1)
 {
-    int previous = counter.fetch_sub(1, std::memory_order_acq_rel);
-    if (previous == 1 || (previous == 2 && &counter != &g_inflight_async_tasks))
+    int left = counter.fetch_sub(count, std::memory_order_acq_rel) - count;
+    if (left == 0 || (left == 1 && &counter != &g_inflight_async_tasks))
         dn2cpp_sched_wake_all();
 }
 
@@ -1240,9 +1248,9 @@ void dn2cpp_timer_principal_join()
     g_live_timer_threads.fetch_add(1, std::memory_order_acq_rel);
 }
 
-void dn2cpp_timer_principal_leave()
+void dn2cpp_timer_principal_leave(int count)
 {
-    dn2cpp_principal_left(g_live_timer_threads);
+    dn2cpp_principal_left(g_live_timer_threads, count);
 }
 
 void dn2cpp_timer_principal_mark_self()

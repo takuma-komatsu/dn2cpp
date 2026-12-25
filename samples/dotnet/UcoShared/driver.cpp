@@ -212,12 +212,20 @@ int main(int argc, char** argv)
     check("alloc_thread", t_alloc, alloc_sum_expected(400000));
     check("mul_thread", t_mul, (alloc_sum_expected(400000) % 1000) * 3);
 
+    // The runtime has started no thread so far, so a positive count is the threads kept
+    // for the loop. A loop that runs after a quiesce keeps none.
+    auto quiesce = (int32_t (*)(int32_t))sym("dn2cpp_runtime_quiesce");
+    auto parallel_sum = (int32_t (*)(int32_t))sym("uco_parallel_sum");
+    int32_t looped = parallel_sum(100);
+    bool loop_joined = quiesce(5000) > 0 || std::thread::hardware_concurrency() < 2;
+    int32_t looped_again = parallel_sum(100);
+    int32_t loop_left = quiesce(5000);
+
     // The pool threads Task.Run starts execute code the dlclose below unmaps, so
     // the quiesce must stop and join them all first; a positive count is how we
     // know the pool genuinely ran.
     auto uco_task_run_sum = (int32_t (*)(int32_t, int32_t))sym("uco_task_run_sum");
     check("task_run", uco_task_run_sum(40, 2), 42);
-    auto quiesce = (int32_t (*)(int32_t))sym("dn2cpp_runtime_quiesce");
     auto timed_worker = (int32_t (*)())sym("uco_start_timed_worker");
     auto worker_state = (int32_t (*)())sym("uco_timed_worker_state");
     check("timed_worker_pending", timed_worker(), 0);
@@ -260,5 +268,9 @@ int main(int argc, char** argv)
     check("blocked_callback_result", blocked_callback_result, -1);
     check("thunk_result", thunk_result, 7);
     check("deadline_reuse", reused, 1);
+    check("parallel_sum", looped, 4950);
+    check("parallel_joined", loop_joined ? 1 : 0, 1);
+    check("parallel_after_quiesce", looped_again, 4950);
+    check("parallel_left", loop_left, 0);
     return 0;
 }
