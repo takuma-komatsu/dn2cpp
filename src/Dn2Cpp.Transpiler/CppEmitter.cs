@@ -9430,7 +9430,7 @@ internal sealed partial class CppEmitter
             // translation unit can read/write it. [[maybe_unused]]: a static of an emitted
             // class may be untouched by reachable code (e.g. RuntimeType's cached
             // singletons pulled in by typeof machinery) — expected for generated code.
-            string storage = f.IsThreadStatic ? "thread_local " : "";
+            string storage = f.IsThreadStatic ? "DN2CPP_CONSTINIT thread_local " : "";
             // A non-thread-static field whose type is (or contains) a GC reference is a
             // data-segment root the collector cannot see on wasm (bdwgc's EMSCRIPTEN arm
             // registers an empty static-data range) — DN2CPP_GC_STATIC_ROOT corrals it
@@ -9439,15 +9439,7 @@ internal sealed partial class CppEmitter
             // GC-visible block above); non-GC statics stay unmarked so they waste no
             // scanned bytes.
             string root = !f.IsThreadStatic && f.Type.ContainsGcReferences() ? "DN2CPP_GC_STATIC_ROOT " : "";
-            // A thread_local stays at default visibility. Another TU reaches it through
-            // a weak reference to its TLS init function, which nothing defines for a
-            // constant initializer. Hidden, x86-64 ELF takes that reference's address
-            // PC-relative, which is not null in a position-independent image.
-            if (f.IsThreadStatic)
-                EndHiddenDeclarations(o.Header);
-            o.Header.AppendLine($"extern {storage}{t} {f.CppStaticName};");
-            if (f.IsThreadStatic)
-                BeginHiddenDeclarations(o.Header);
+            o.Header.AppendLine($"{storage}extern {t} {f.CppStaticName};");
             o.BeginDataBlock().AppendLine($"{root}[[maybe_unused]] {storage}{t} {f.CppStaticName} = {CppTypes.ZeroInit(t)};");
         }
         if (gcThreadStatics.Count > 0)

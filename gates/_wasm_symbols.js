@@ -331,27 +331,15 @@ if (cmd === 'exports') {
         ...side.exports.map(e => e.name),
         ...glueFuncs,
     ]);
-    // A weak, never-emitted TLS-init routine for a CONSTANT-initialized `thread_local`
-    // ([ThreadStatic] in the BCL). Clang emits no _ZTH when no dynamic initialization is
-    // needed, so a TU that only sees `extern thread_local` weakly references one; a
-    // static link resolves that to null and the TLS wrapper's guard skips the call. A
-    // side module turns the same weak-undefined into an env function import (a TU that
-    // calls it) or a GOT.func entry (a TU that takes its address), and emscripten
-    // resolves both to null again — verified: reading such a field through the dlink
-    // boundary returns the right value and does not trap. Benign, and not something any
-    // main module could ever define, since these name the transpiled program's own statics.
-    const benignTlsInit = f => /^_ZTH\d+sf_/.test(f);
     for (const i of side.imports) {
         if (i.kind === 'func' && i.mod === 'env') {
             if (providedFuncs.has(i.field)) continue;
-            if (benignTlsInit(i.field)) continue;
             console.log(i.field);
         } else if (i.kind === 'tag' && i.mod === 'env') {
             if (providedTags.has(i.field)) continue;
             console.log(i.field);
         } else if (i.mod === 'GOT.mem' || i.mod === 'GOT.func') {
             if (globalSymbols.has(i.field)) continue;
-            if (benignTlsInit(i.field)) continue;
             console.log(`${i.mod}.${i.field}`);
         }
     }

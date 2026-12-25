@@ -226,7 +226,7 @@ static constexpr int32_t kExcTraceMax = 64;
 // every platform anyway.
 static constexpr int32_t kShadowStackCap = 1024;
 
-thread_local Dn2CppShadowStack* dn2cpp_shadow_tls = nullptr;
+DN2CPP_CONSTINIT thread_local Dn2CppShadowStack* dn2cpp_shadow_tls = nullptr;
 
 namespace
 {

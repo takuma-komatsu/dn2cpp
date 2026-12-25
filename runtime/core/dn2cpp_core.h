@@ -67,6 +67,17 @@
 #define DN2CPP_COLD [[gnu::cold]]
 #endif
 
+// Precedes a thread_local with a constant initializer. Other translation units then
+// address the variable directly instead of through a wrapper that asks for a dynamic
+// initializer; the wrapper's weak reference would also rule out hidden visibility.
+#if defined(__clang__)
+#define DN2CPP_CONSTINIT [[clang::require_constant_initialization]]
+#elif defined(__GNUC__)
+#define DN2CPP_CONSTINIT __constinit
+#else
+#define DN2CPP_CONSTINIT
+#endif
+
 // Statement-only: keep the shared body out of individual forwarders without
 // removing it from the inliner's consideration at ordinary call sites.
 #if defined(__has_cpp_attribute)
@@ -4671,7 +4682,7 @@ struct Dn2CppShadowStack
     int32_t cap;          // allocated capacity (0 if allocation failed: count-only mode)
     const char** frames;  // rodata literals or image-lifetime interp frame names — never GC-scanned, malloc-managed
 };
-extern thread_local Dn2CppShadowStack* dn2cpp_shadow_tls;
+DN2CPP_CONSTINIT extern thread_local Dn2CppShadowStack* dn2cpp_shadow_tls;
 Dn2CppShadowStack* dn2cpp_shadow_stack_acquire();
 
 // Whether this image was transpiled with --shadow-stack. The runtime library is
