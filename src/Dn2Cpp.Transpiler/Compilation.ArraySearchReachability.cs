@@ -14,11 +14,16 @@ internal sealed partial class Compilation
     private int _arraySearchMdTypesScanned;
     private int _arraySearchAllocatedTypesScanned;
     private bool _arraySearchRuntimeFactoryUsed;
+    private bool _unknownArrayFactoryElement;
+    private readonly HashSet<ClassInfo> _arrayFactoryElements = new();
     private bool _runtimeHandleBoxUsed;
+    private bool _structuralArrayDispatchUsed;
     private bool _unknownArraySearchReceiver;
     private readonly HashSet<TypeDesc> _finiteArraySearchElements = new();
+    private bool BoxesRuntimeLayouts =>
+        _runtimeHandleBoxUsed || _structuralArrayDispatchUsed && _arraySearchRuntimeFactoryUsed;
     internal bool NeedsRuntimeArrayLayoutClosure =>
-        _unknownArraySearchReceiver || _runtimeHandleBoxUsed || (_runtimeArrayInitialize && _arraySearchRuntimeFactoryUsed);
+        _unknownArraySearchReceiver || BoxesRuntimeLayouts || (_runtimeArrayInitialize && _arraySearchRuntimeFactoryUsed);
 
     // A search without a call site (a replayed body) has no receiver to constrain.
     private void NoteNonGenericArraySearch(MethodInfo? method, int offset)
@@ -130,6 +135,12 @@ internal sealed partial class Compilation
         }
     }
 
+    private bool IsBoxableArrayElement(ClassInfo cls) =>
+        EnsureShape(cls) is { IsValueType: true, IsByRefLike: false }
+        && cls.Context.TypeArgs.Length == cls.GenericArity
+        && !ContainsCanonPlaceholder(cls) && !ContainsGenericVar(cls)
+        && !cls.Context.TypeArgs.Any(ContainsCanonAny);
+
     internal IReadOnlyList<TypeDesc> SelectedArraySearchElements()
     {
         CollectConservativeArraySearchTypes();
@@ -137,10 +148,7 @@ internal sealed partial class Compilation
             return _arraySearchSelectedTypes;
         var selected = new List<TypeDesc>();
         foreach (var cls in _arraySearchCandidateClasses.ToList())
-            if (EnsureShape(cls) is { IsValueType: true, IsByRefLike: false }
-                && cls.Context.TypeArgs.Length == cls.GenericArity
-                && !ContainsCanonPlaceholder(cls) && !ContainsGenericVar(cls)
-                && !cls.Context.TypeArgs.Any(ContainsCanonAny))
+            if (IsBoxableArrayElement(cls))
                 selected.Add(TypeDesc.MakeClass(cls));
         selected.Sort((left, right) => ClassInfo.CompareByOrder(left.Class!, right.Class!));
         _arraySearchSelectedTypes = selected;
@@ -148,9 +156,21 @@ internal sealed partial class Compilation
         return _arraySearchSelectedTypes;
     }
 
-    internal IReadOnlyList<TypeDesc> SelectedRuntimeHandleBoxes() =>
-        _runtimeHandleBoxUsed ? SelectedArraySearchElements() : Array.Empty<TypeDesc>();
+    private IReadOnlyList<TypeDesc> SelectedRuntimeLayoutBoxes() =>
+        BoxesRuntimeLayouts ? SelectedArraySearchElements() : Array.Empty<TypeDesc>();
 
-    internal void NoteArraySearchRuntimeFactory() => _arraySearchRuntimeFactoryUsed = true;
+    internal void NoteArraySearchRuntimeFactory(TypeDesc? element)
+    {
+        _arraySearchRuntimeFactoryUsed = true;
+        AddConservativeArraySearchType(element);
+        // A factory with an exact typeof operand cannot box unrelated layouts
+        // through GetValue. A dynamic Type can still select any emitted layout.
+        if (element is null || ContainsGenericVar(element) || ContainsCanonPlaceholder(element)
+            || ContainsCanonAny(element))
+            _unknownArrayFactoryElement = true;
+        else if ((NullableUnderlying(element) ?? element) is { Kind: TypeKind.Class, Class: { } cls })
+            _arrayFactoryElements.Add(cls);
+    }
+
     internal void NoteRuntimeHandleBox() => _runtimeHandleBoxUsed = true;
 }

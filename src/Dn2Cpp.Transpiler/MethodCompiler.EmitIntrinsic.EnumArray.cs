@@ -768,8 +768,7 @@ internal sealed partial class MethodCompiler
                 var t = Pop();
                 Push(StackKind.Ref, "Dn2CppObject*",
                     $"dn2cpp_array_create_instance({Cast(t, "Dn2CppType*")}, dn2cpp_i32s({string.Join(", ", lens)}).v, {rank})");
-                _c.NoteArraySearchRuntimeFactory();
-                _c.AddConservativeArraySearchType(t.TypeToken);
+                _c.NoteArraySearchRuntimeFactory(t.TypeToken);
                 return true;
             }
             // Array.CreateInstanceFromArrayType(Type arrayType, length(s)): the
@@ -782,7 +781,7 @@ internal sealed partial class MethodCompiler
                 var t = Pop();
                 Push(StackKind.Ref, "Dn2CppObject*",
                     $"dn2cpp_array_create_instance_from_arraytype({Cast(t, "Dn2CppType*")}, dn2cpp_i32s({Cast(len, "int32_t")}).v, 1)");
-                _c.NoteArraySearchRuntimeFactory();
+                _c.NoteArraySearchRuntimeFactory(t.TypeToken?.Element);
                 return true;
             }
             case ("System.Array", "CreateInstanceFromArrayType") when sig.ParameterTypes.Length is 2 or 3
@@ -794,7 +793,7 @@ internal sealed partial class MethodCompiler
                 Comp.NoteMdArrayUse();
                 Push(StackKind.Ref, "Dn2CppObject*",
                     $"dn2cpp_array_create_instance_from_arraytype_lengths({Cast(t, "Dn2CppType*")}, {Cast(lengths, "Dn2CppArrayI4*")}, {bounds}, {(sig.ParameterTypes.Length == 3 ? 1 : 0)})");
-                _c.NoteArraySearchRuntimeFactory();
+                _c.NoteArraySearchRuntimeFactory(t.TypeToken?.Element);
                 return true;
             }
             case ("System.Array", "CreateInstance") when sig.ParameterTypes.Length == 2
@@ -805,8 +804,7 @@ internal sealed partial class MethodCompiler
                 Comp.NoteMdArrayUse();
                 Push(StackKind.Ref, "Dn2CppObject*",
                     $"dn2cpp_array_create_instance_lengths({Cast(t, "Dn2CppType*")}, {Cast(lengths, "Dn2CppArrayI4*")}, nullptr, 0)");
-                _c.NoteArraySearchRuntimeFactory();
-                _c.AddConservativeArraySearchType(t.TypeToken);
+                _c.NoteArraySearchRuntimeFactory(t.TypeToken);
                 return true;
             }
             case ("System.Array", "CreateInstance") when sig.ParameterTypes.Length == 3
@@ -819,8 +817,7 @@ internal sealed partial class MethodCompiler
                 Comp.NoteMdArrayUse();
                 Push(StackKind.Ref, "Dn2CppObject*",
                     $"dn2cpp_array_create_instance_lengths({Cast(t, "Dn2CppType*")}, {Cast(lengths, "Dn2CppArrayI4*")}, {Cast(bounds, "Dn2CppArrayI4*")}, 1)");
-                _c.NoteArraySearchRuntimeFactory();
-                _c.AddConservativeArraySearchType(t.TypeToken);
+                _c.NoteArraySearchRuntimeFactory(t.TypeToken);
                 return true;
             }
             // Non-generic Array.Reverse(Array[, index, length]): byte-wise

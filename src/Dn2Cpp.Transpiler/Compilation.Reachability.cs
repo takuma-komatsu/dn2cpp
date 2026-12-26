@@ -2263,6 +2263,12 @@ internal sealed partial class Compilation
     {
         if (!_usedVirtualDecls.Add(decl))
             return;
+        // Casts and type tests need only the array relation, not the structural bodies.
+        if (decl.DeclaringClass.IsInterface && IsArrayStructuralInterface(decl.DeclaringClass))
+        {
+            _structuralArrayDispatchUsed = true;
+            NoteSharedArrayDispatch();
+        }
         NoteDynamicDependencySource(decl.DeclaringClass, decl.Handle);
         if (CoreIntrinsics.RuntimeOverrideOf(decl) is { ReachedByDispatch: true }
             && RuntimeReflectionOverride(decl) is { } runtimeOverride)

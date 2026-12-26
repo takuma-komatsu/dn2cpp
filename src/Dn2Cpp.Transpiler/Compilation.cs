@@ -4571,8 +4571,7 @@ internal sealed partial class Compilation
     public bool ExpandArrayEnumerableMaps()
     {
         bool added = WireObjectArrayFallbackMap();
-        // The multi-dimensional sibling: one shared six-interface map for every
-        // rank>=2 array, also serving element-agnostic Clone on SZ arrays.
+        // One map for non-SZ arrays also serves Clone and structural dispatch on SZ arrays.
         added |= WireMdArrayItfMap();
         added |= ReachMdArrayEnumeration();
         // The ENUMERATION counterpart of both: the same six non-generic
@@ -5227,14 +5226,14 @@ internal sealed partial class Compilation
     }
 
     private bool _mdArrayUsed;
-    private bool _arrayCloneDispatchUsed;
+    private bool _sharedArrayDispatchUsed;
     private bool _mdArrayEnumerationReached;
 
     /// <summary>Notes that the program can materialize or see a non-SZ array:
     /// an MD allocation/accessor/type token, or a runtime-rank or explicit-bound
     /// <c>Array.CreateInstance</c>.
     /// Requests the shared dispatch map and enumeration slots through the emit
-    /// fixpoint; Clone-only demand requests the map separately.</summary>
+    /// fixpoint; SZ Clone and structural dispatch request only the map.</summary>
     public void NoteMdArrayUse()
     {
         _mdArrayUsed = true;
@@ -5246,11 +5245,20 @@ internal sealed partial class Compilation
     internal void NoteArrayInterfaceDispatch(ClassInfo itf)
     {
         if (itf.FullName == "System.ICloneable")
-        {
-            _arrayCloneDispatchUsed = true;
-            NoteArrayItfRowsNeeded();
-        }
+            NoteSharedArrayDispatch();
     }
+
+    private void NoteSharedArrayDispatch()
+    {
+        _sharedArrayDispatchUsed = true;
+        NoteArrayItfRowsNeeded();
+    }
+
+    private static bool IsArrayStructuralInterface(ClassInfo itf) =>
+        itf.FullName is "System.Collections.IStructuralComparable" or "System.Collections.IStructuralEquatable";
+
+    internal static bool IsSharedArrayInterface(ClassInfo itf) =>
+        itf.FullName == "System.ICloneable" || IsArrayStructuralInterface(itf);
 
     /// <summary>The six non-generic interfaces a CLR multi-dimensional array
     /// implements — no generic collection interface is among them — the same set
@@ -5263,12 +5271,10 @@ internal sealed partial class Compilation
         itf.FullName is "System.Collections.IEnumerable"
             or "System.Collections.ICollection"
             or "System.Collections.IList"
-            or "System.ICloneable"
-            or "System.Collections.IStructuralComparable"
-            or "System.Collections.IStructuralEquatable";
+            || IsSharedArrayInterface(itf);
 
     /// <summary>Wires the shared multi-dimensional array dispatch map once any MD
-    /// array or Clone dispatch is noted: resolves + reaches the
+    /// array, Clone or structural dispatch is noted: resolves + reaches the
     /// non-generic <c>MDArrayEnumerable</c> wrapper and records the six-interface
     /// dispatch set for CppEmitter. Mirrors <see cref="WireObjectArrayFallbackMap"/> —
     /// driven each fixpoint round, a pure function of the noted flag. Without a
@@ -5278,7 +5284,7 @@ internal sealed partial class Compilation
     /// first MD interface dispatch would abort at run time.</summary>
     private bool WireMdArrayItfMap()
     {
-        if ((!_mdArrayUsed && !_arrayCloneDispatchUsed) || MdArrayInterfaces is not null)
+        if ((!_mdArrayUsed && !_sharedArrayDispatchUsed) || MdArrayInterfaces is not null)
             return false;
         // Both halves of the no-CoreLib guard: without the non-generic collection
         // interfaces nothing can dispatch, and without a LOADED System.Array the
@@ -5342,7 +5348,7 @@ internal sealed partial class Compilation
     {
         if (!_mdArrayUsed || MdArrayInterfaces is null || _mdArrayEnumerationReached)
             return false;
-        // Clone can install the map before an MD allocation is discovered. Only
+        // SZ dispatch can install the map before an MD allocation is discovered. Only
         // MD/signature-array demand adds enumeration slots to the used-virtual cross product.
         _mdArrayEnumerationReached = true;
         // Force-reach the non-generic enumeration triple (GetEnumerator +
@@ -5952,18 +5958,38 @@ internal sealed partial class Compilation
             NoteReflectionBoxed(c);
     }
 
-    /// <summary>Runtime handle boxing has no IL box edge; retain the selected
-    /// payload's dispatch through the same route as reflection-produced boxes.</summary>
-    internal bool ReachRuntimeHandleBoxes()
+    /// <summary>Neither RuntimeHelpers.Box nor a structural array walk's GetValue
+    /// has an IL box edge. Revisit them as array elements and layouts surface.</summary>
+    internal bool ReachImplicitRuntimeBoxes()
     {
         int reached = Reachable.Count;
         int allocated = _allocatedRefTypes.Count;
-        foreach (var type in SelectedRuntimeHandleBoxes().ToList())
+        if (_structuralArrayDispatchUsed)
         {
+            foreach (var element in ArrayElementTypes.Values.ToList())
+            {
+                var payload = NullableUnderlying(element) ?? element;
+                if (payload is { Kind: TypeKind.Class, Class: { } c } && IsBoxableArrayElement(c))
+                    ReachValueBox(c);
+            }
+        }
+        foreach (var type in SelectedRuntimeLayoutBoxes().ToList())
+        {
+            bool structural = _structuralArrayDispatchUsed
+                && (_unknownArrayFactoryElement || _arrayFactoryElements.Contains(type.Class!));
+            if (!structural && !_runtimeHandleBoxUsed)
+                continue;
             // RuntimeTypeHandle has a native pointer payload and a supported
             // serialization rejection body, without an IL box allocation edge.
             if (type is { Kind: TypeKind.Class, Class: { FullName: "System.RuntimeTypeHandle" } handle })
                 ReachAllocatedType(handle);
+            // A comparer can call Object.ToString on a GetValue box. Register
+            // the selected factory payloads for the same dispatch as static arrays.
+            else if (structural && (NullableUnderlying(type) ?? type) is { Kind: TypeKind.Class, Class: { } c }
+                && !IsUserModule(c.Module) && !CoreIntrinsics.IsIntrinsicType(c.FullName)
+                && c.IntrinsicCppName is null && !CoreIntrinsics.RuntimeOwnsTypeInfo(c)
+                && !CoreIntrinsics.IsDelegateStorage(c) && !HoldsUncomparableIntrinsic(c))
+                ReachValueBox(c);
             else
                 NoteReflectionBoxed(type);
         }

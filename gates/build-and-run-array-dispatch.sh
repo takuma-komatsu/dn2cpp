@@ -5,8 +5,10 @@
 # dispatch / multidimensional subset gates into one multi-section program,
 # transpiled once against the tree-shaken real CoreLib and diffed exactly against
 # real .NET. Covers array covariance + covariant virtual dispatch, SZArray
-# interface dispatch (IList<T>/IEnumerable<T> on T[]), runtime collection dispatch
-# over arrays, multidimensional array literals, and general multidim arrays.
+# interface dispatch (IList<T>/IEnumerable<T> on T[]), SZ structural equality,
+# ordering and hashing through the interfaces and StructuralComparisons,
+# arrays from Array.CreateInstance, runtime collection dispatch over arrays,
+# multidimensional array literals, and general multidim arrays.
 # Former gates: array-covariance, array-covariant-dispatch, array-interface-dispatch,
 # array-runtime-collection-dispatch, md-array-literal, multidim-array.
 #
@@ -84,16 +86,19 @@ array argument interface: True
 array argument call: 1
 array argument unsigned: 7
 array argument value/rank mismatch: False/False'
-    printf '%s\n%s\n' "$closure_tail" "$string_variance_tail" > "$out/dispatch-tail.expected"
+    printf '%s\n' "$closure_tail" "$string_variance_tail" \
+        'sz structural=True/-1/True/-1' 'sz hash=True/23456789' \
+        'sz factory=True/True/0' 'sz factory text=True' \
+        'sz/non-sz empty=True/True' > "$out/dispatch-tail.expected"
     gate_output suffix "$out/native.stdout" "$out/dispatch-tail.expected" --policy crlf
 
     echo "-- negative: transpiling without the support shim must be rejected --"
-    local corelib app linq noshim_rc=0 noshim_err
+    local corelib app refs noshim_rc=0 noshim_err
     corelib=$(locate_corelib)
     app="samples/dotnet/ArrayDispatch/bin/$CONFIG/$TFM/ArrayDispatch.dll"
     # The same reference set the positive transpile used — a shimless run must fail on the
     # MISSING SHIM, not trip over an unreferenced assembly first and prove nothing.
-    linq="$(dirname "$corelib")/System.Linq.dll"
+    refs=(-r "$corelib" -r "$(dirname "$corelib")/System.Linq.dll" -r "$(dirname "$corelib")/System.Collections.dll")
 
     # A CLI whose sibling Dn2Cpp.Runtime.dll is absent, which is how a mispackaged
     # install looks. AppContext.BaseDirectory is the dll's own directory under
@@ -104,7 +109,7 @@ array argument value/rank mismatch: False/False'
     cp -R "src/Dn2Cpp.Cli/bin/$CONFIG/$TFM/." "$shimless/"
     rm -f "$shimless/Dn2Cpp.Runtime.dll"
 
-    noshim_err=$(dotnet exec "$shimless/dn2cpp.dll" "$app" -r "$corelib" -r "$linq" -o "$shimless/gen" 2>&1 >/dev/null) || noshim_rc=$?
+    noshim_err=$(dotnet exec "$shimless/dn2cpp.dll" "$app" "${refs[@]}" -o "$shimless/gen" 2>&1 >/dev/null) || noshim_rc=$?
     if [ "$noshim_rc" -ne 2 ]; then
         echo "FAIL: transpiling without the support shim exited $noshim_rc (expected 2)" >&2
         echo "$noshim_err" >&2
@@ -129,19 +134,21 @@ array argument value/rank mismatch: False/False'
 
     # The full bucket invokes reflection, which roots every app method. Exclude
     # those entry calls so only variant dispatch can reach the StringPair slots, and
-    # only an array type test names the variant element's interface.
+    # only an array type test names the variant element's interface. The SZ
+    # structural dispatch must also retain the implicitly boxed element's methods.
     echo "-- string variance without reflection rooting --"
     variance_only=$(mktemp -d artifacts/string-variance.XXXXXX)
     dotnet build samples/dotnet/ArrayDispatch/ArrayDispatch.csproj -c "$CONFIG" \
         --nologo -v q -p:DefineConstants=STRING_VARIANCE_ONLY -o "$variance_only/app"
-    invoke_cli "$variance_only/app/ArrayDispatch.dll" -r "$corelib" -r "$linq" \
+    invoke_cli "$variance_only/app/ArrayDispatch.dll" "${refs[@]}" \
         -o "$variance_only/gen"
     compile_console "$variance_only/gen" ArrayDispatch
     gate_capture_ok "$variance_only/native" run_bounded "$variance_only/gen/ArrayDispatch"
     gate_capture_ok "$variance_only/oracle" run_bounded dotnet "$variance_only/app/ArrayDispatch.dll"
     gate_output compare "$variance_only/native.stdout" "$variance_only/oracle.stdout"
     gate_output byte-witness "$variance_only/native.stdout" --policy crlf --count any \
-        'string pair: 0/0' 'string contravariant: compare:0' 'array argument call: 1' 'array argument unsigned: 7'
+        'string pair: 0/0' 'string contravariant: compare:0' 'array argument call: 1' 'array argument unsigned: 7' \
+        'sz struct=True/0 calls=1/1/1'
 
 }
 
@@ -152,8 +159,10 @@ array argument value/rank mismatch: False/False'
 # replayed. The CLI hash closes it, the same stand-in a behavior gate uses; it also
 # covers the copied tree, which IS the CLI output directory.
 export DN2CPP_GATE_EXTRA_CONTEXT="noshim-refusal|string-variance:STRING_VARIANCE_ONLY|cli:$(_gate_cli_hash)"
+DN2CPP_GATE_EXTRA_INPUTS="${DN2CPP_GATE_EXTRA_INPUTS:-} samples/dotnet/ArrayDispatch/Program.cs samples/dotnet/ArrayDispatch/ArrayInterfaceDispatchSubset.cs"
 
 # System.Linq rides in for one section: IGrouping<out TKey, out TElement> is the only
 # two-parameter variant interface the BCL exposes, and a two-parameter variant definition
 # is precisely what the arity-1 runtime match could not see.
-corelib_diff_gate ArrayDispatch System.Linq
+# System.Collections supplies StructuralComparisons.
+corelib_diff_gate ArrayDispatch System.Linq System.Collections

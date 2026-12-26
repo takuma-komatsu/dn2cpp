@@ -69,7 +69,7 @@ SAMPLES=(
     "ReflectTypes|System.Linq.Expressions System.Linq System.Collections System.Reflection.Emit System.Reflection.Emit.Lightweight System.Reflection.Emit.ILGeneration System.ComponentModel.Primitives System.Collections.Concurrent"
     "StringCore|System.Linq"
     "ArrayCore|System.Collections"
-    "ArrayDispatch|System.Linq"
+    "ArrayDispatch|System.Linq System.Collections"
 )
 
 echo "== 2/4 Building app assemblies =="

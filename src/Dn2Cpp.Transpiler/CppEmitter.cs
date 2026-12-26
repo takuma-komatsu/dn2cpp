@@ -2568,7 +2568,7 @@ internal sealed partial class CppEmitter
             // Array.Initialize's run-time lowering names each element constructor through
             // its row; reach the ones the classes just minted declare.
             _c.ReachRuntimeArrayInitializeCtors();
-            if (_c.ReachRuntimeHandleBoxes())
+            if (_c.ReachImplicitRuntimeBoxes())
                 _c.DrainReachability();
             if (_c.ReachBoxedValueEquality())
                 _c.DrainReachability();
@@ -2720,7 +2720,7 @@ internal sealed partial class CppEmitter
                         dispatchGrew = _c.ReachRuntimeDelegateCloneReceivers();
                     }
                     dispatchGrew |= _c.ReachRuntimeArrayInitializeCtors();
-                    dispatchGrew |= _c.ReachRuntimeHandleBoxes();
+                    dispatchGrew |= _c.ReachImplicitRuntimeBoxes();
                     dispatchGrew |= _c.ReachNonGenericArrayElementEquality();
                     if (dispatchGrew)
                     {
@@ -3463,15 +3463,9 @@ internal sealed partial class CppEmitter
         // reached through `object` (or on a runtime-built attribute array).
         if (_arrayRefFallbackItfMap is { } afm)
             sb.AppendLine($"    dn2cpp_array_set_ref_fallback_interfaces({afm.Sym}, {afm.Count});");
-        // The multi-dimensional array dispatch table the same way: a cctor can already
-        // dispatch a collection interface on a rank>=2 array, and MD type-infos are
-        // runtime-interned so this table is their ONLY dispatch route.
+        // A cctor can already use the shared non-SZ map or its SZ prefix.
         if (_mdArrayItfMap is { } mdm)
-        {
-            var cloneItf = _c.MdArrayInterfaces!.Dispatches.FirstOrDefault(d => d.Itf.FullName == "System.ICloneable")?.Itf;
-            string cloneKey = cloneItf is null ? "nullptr" : TypeInfoRef(cloneItf, "array Clone dispatch");
-            sb.AppendLine($"    dn2cpp_array_set_md_fallback_interfaces({mdm.Sym}, {mdm.Count}, {cloneKey}, {(_c.EnumValuesArraysUsed ? "true" : "false")});");
-        }
+            sb.AppendLine($"    dn2cpp_array_set_md_fallback_interfaces({mdm.Sym}, {mdm.Count}, {mdm.SzPrefixCount}, {(_c.EnumValuesArraysUsed ? "true" : "false")});");
         // The relation-only rows the two tables above cannot carry — the enumeration half.
         // Installed here rather than lazily for the same reason: a cctor can already call
         // Type.GetInterfaces() on an array type.
@@ -3757,14 +3751,9 @@ internal sealed partial class CppEmitter
     /// map's.</summary>
     private (string Sym, int Count)? _arrayRefFallbackItfMap;
 
-    /// <summary>The emitted multi-dimensional array dispatch-map symbol + row count, or
-    /// null without MD-array or Clone dispatch demand.
-    /// Consumed by <see cref="EmitInitCalls"/>, which registers it as the runtime's
-    /// shared rank&gt;=2 dispatch table (<c>dn2cpp_array_set_md_fallback_interfaces</c>)
-    /// before any managed code runs. Set by
-    /// <see cref="EmitMdArrayItfMap"/>, which emits into the same primary Data TU the
-    /// init prologue lands in — the symbol is file-local, like the string map's.</summary>
-    private (string Sym, int Count)? _mdArrayItfMap;
+    /// <summary>Shared array dispatch map and the prefix usable on ordinary SZ arrays.
+    /// Null until a non-SZ array, Clone or structural dispatch needs the map.</summary>
+    private (string Sym, int Count, int SzPrefixCount)? _mdArrayItfMap;
 
     /// <summary>The emitted relation-only row set for the six non-generic array
     /// interfaces + its row count, or null when the load set does not carry all six
@@ -3835,6 +3824,7 @@ internal sealed partial class CppEmitter
         // the class itables); pooled per emission, all rows live in this one TU.
         var stubs = new Dictionary<string, string>(System.StringComparer.Ordinal);
         var entries = new List<(string Row, string Targets)>();
+        int szPrefixCount = 0;
         int i = 0;
         foreach (var disp in mai.Dispatches)
         {
@@ -3885,10 +3875,16 @@ internal sealed partial class CppEmitter
             }
             sb.AppendLine($"static const void* mdarr_itf_{i}[] = {{ {string.Join(", ", slots)} }};");
             string methods = EmitInterfaceMethodTargets(sb, $"mdarr_itf_methods_{i}", slotCount, disp.Methods, array: true);
-            entries.Add(InterfaceRow(TypeInfoRef(disp.Itf, "MDArray interface-dispatch map"), $"mdarr_itf_{i}", methods));
+            // Keep slots and delegate identities together. Ordinary SZ arrays
+            // use only the prefix and retain their existing collection maps.
+            var row = InterfaceRow(TypeInfoRef(disp.Itf, "MDArray interface-dispatch map"), $"mdarr_itf_{i}", methods);
+            if (Compilation.IsSharedArrayInterface(disp.Itf))
+                entries.Insert(szPrefixCount++, row);
+            else
+                entries.Add(row);
             i++;
         }
-        _mdArrayItfMap = (EmitInterfaceTable(sb, "mdarr_itfs", entries), entries.Count);
+        _mdArrayItfMap = (EmitInterfaceTable(sb, "mdarr_itfs", entries), entries.Count, szPrefixCount);
     }
 
     private readonly Dictionary<MethodInfo, string> _delegateMetadataMethods = new();
