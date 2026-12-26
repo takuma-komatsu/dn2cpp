@@ -271,8 +271,9 @@ tar() {
         ]
         metadata = {'releases': [{'runtime': {'version': version, 'files': files}}]}
         output = io.StringIO()
-        with patch('runpy.run_path', return_value={'PROFILES': {'ci': ('11.0.100', version)}}), \
-                patch('urllib.request.urlopen', return_value=io.BytesIO(json.dumps(metadata).encode('utf-8'))), \
+        reference = {'PROFILES': {'ci': ('11.0.100', version)},
+                     'download': lambda url: json.dumps(metadata).encode('utf-8')}
+        with patch('runpy.run_path', return_value=reference), \
                 patch.object(sys, 'argv', ['metadata', str(self.root)]), patch.object(sys, 'stdout', output):
             exec(compile(CROSS_METADATA, 'windows-cross-runtime-metadata', 'exec'), {})
         self.assertEqual(output.getvalue().split('\t'),

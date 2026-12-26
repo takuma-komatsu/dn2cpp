@@ -2,12 +2,15 @@
 """Install only the pinned SDK in a fresh CI root; never add latest LTS runtime."""
 import argparse
 import hashlib
+import http.client
 import os
 from pathlib import Path
 import subprocess
 import shutil
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.request
 
 SDK = '11.0.100'
@@ -20,6 +23,22 @@ INSTALLER_HASHES = {
     'sh': '082f7685e156738a1b2e2ed8381a621870d4ce8e8c59278034556f05c186eb2e',
     'ps1': '3bb07bc8025211836c1e4f9d3f6a044e55b1fb6eec518a6c78851d04e210442b',
 }
+# The statuses that curl --retry, used by the other CI downloads, tries again.
+TRANSIENT_STATUSES = (408, 429, 500, 502, 503, 504)
+
+
+def download(url):
+    """Return the content of url. A host that is busy for a moment must not fail a CI job."""
+    for delay in (2, 5, 15, None):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                return response.read()
+        except (OSError, http.client.HTTPException) as error:
+            lasting = isinstance(error, urllib.error.HTTPError) and error.code not in TRANSIENT_STATUSES
+            if lasting or delay is None:
+                raise RuntimeError(f'Download failed: {url}: {error}') from error
+            print(f'{error}; trying {url} again in {delay} s', file=sys.stderr, flush=True)
+        time.sleep(delay)
 
 
 def installer_command(script, install, windows, sdk=SDK):
@@ -43,8 +62,7 @@ def install_reference(environment, profile='ci'):
     install = work / 'dotnet'
     script = work / f'dotnet-install.{extension}'
     url = f'https://raw.githubusercontent.com/dotnet/install-scripts/{INSTALLER_COMMIT}/src/{script.name}'
-    with urllib.request.urlopen(url, timeout=60) as response:
-        data = response.read()
+    data = download(url)
     if hashlib.sha256(data).hexdigest() != INSTALLER_HASHES[extension]:
         raise RuntimeError(f'Pinned dotnet installer checksum mismatch: {url}')
     script.write_bytes(data)
