@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# GC barriers for external ParallelOptions references in fields, struct stores,
+# Release stores and GC barriers for external ParallelOptions in fields, structs,
 # Array.Fill and rank-2 Set. Run the same image in both GC modes against .NET.
 source "$(dirname "$0")/_common.sh"
 
@@ -23,7 +23,7 @@ if ! grep -qwF '"System.Private.CoreLib"' <<< "$registry" ||
     exit 1
 fi
 
-echo "== 3/4 Asserting a barrier at each external-typed store =="
+echo "== 3/4 Checking publication and GC barriers at each external-typed store =="
 # A barrier in a CoreLib method cannot witness a store in this fixture.
 store_body="$OUT/external-store.txt"
 LC_ALL=C awk '
@@ -34,72 +34,68 @@ LC_ALL=C awk '
     /^}/ { active = 0 }
 ' "$OUT/generated.h" "$OUT"/generated*.cpp > "$store_body"
 
-# A store system passes when EVERY line matching its pattern carries a barrier on
-# that line or the next; counting matches instead would pass on one barriered
-# site among several. Element-address patterns distinguish stores from loads.
-barrier_follows() {
-    local what="$1" pattern="$2"
-    local bare
-    # ENVIRON, not -v: awk expands escape sequences in a -v value, so the
-    # backslashes these patterns need would reach the regex already eaten.
-    bare=$(PAT="$pattern" awk '
-        BEGIN { pat = ENVIRON["PAT"] }
-        pending { if ($0 !~ /dn2cpp_gc_write_barrier/) print FILENAME ":" pendingline; pending = 0 }
-        $0 ~ pat { if ($0 ~ /dn2cpp_gc_write_barrier/) next; pending = 1; pendingline = FNR }
-        END { if (pending) print FILENAME ":" pendingline }
-    ' "$store_body")
-    local hits
-    hits=$(PAT="$pattern" awk 'BEGIN { pat = ENVIRON["PAT"] }
-        $0 ~ pat { n++ }
-        END { print n + 0 }' "$store_body")
-    if [ "$hits" -eq 0 ]; then
-        echo "FAIL: the $what store is gone from the generated output (pattern: $pattern)" >&2
-        exit 1
-    fi
-    if [ -n "$bare" ]; then
-        echo "FAIL: the $what store is emitted without a write barrier:" >&2
-        printf '%s\n' "$bare" >&2
-        exit 1
-    fi
-    echo "OK: $what ($hits site(s))"
-}
-
-barrier_follows 'external-typed field'          '->f_ExField = '
-barrier_follows 'external-typed struct field'   '->f_Value = '
-barrier_follows 'whole-struct field'            '->f_Pair = '
-# A whole struct store must evaluate its destination once and dirty that slot.
+# Find sites by destination, so a plain assignment cannot hide beside a
+# release store to the same field. Only the ExPair local is private to Store.
 LC_ALL=C awk '
     function fail(reason, line) {
-        print "FAIL: reference-bearing struct elem " reason " at " FILENAME ":" line
+        print "FAIL: " reason " at " FILENAME ":" line
         failed = 1
     }
-    pending {
-        if ($0 !~ ("^ *dn2cpp_gc_write_barrier\\(" slot "\\);$"))
-            fail("does not barrier its written slot next", NR - 1)
-        pending = 0
+    function store(name) {
+        hits[name]++
+        pending = name
+        slot = ""
     }
+    function local_init(line) {
+        if (line !~ /->f_Value = /) return 0
+        sub(/^.*\*\)/, "", line)
+        sub(/\).*/, "", line)
+        return line in locals
+    }
+    pending {
+        if (slot != "") {
+            if ($0 !~ ("^ *dn2cpp_gc_write_barrier\\(" slot "\\);$"))
+                fail(pending " does not barrier its written slot next", NR - 1)
+        } else if ($0 !~ /^ *dn2cpp_gc_write_barrier(_if_heap)?\(/)
+            fail(pending " lacks a GC write barrier", NR - 1)
+        pending = ""
+    }
+    /^ *t[0-9]+ = &loc[0-9]+;/ { locals[$1] = 1 }
+    /->f_(ExField|Value|Pair)[^[:alnum:]_]/ {
+        name = $0
+        sub(/^.*->f_/, "", name)
+        sub(/[^[:alpha:]].*/, "", name)
+        store(name)
+        if ($0 !~ /^ *dn2cpp_store_release\(&\([^;]*->f_(ExField|Value|Pair)\), [^;]+\);$/ && !local_init($0))
+            fail(name " lacks a release store", NR)
+    }
+    # A whole struct store must evaluate its destination once and dirty that slot.
     /^ *\*\(t_ExternalWriteBarrierSubset_Program_ExPair\*\)/ || /dn2cpp_elem_addr</ {
-        hits++
+        store("PairArr")
         expr = $0
         count = gsub(/dn2cpp_elem_addr</, "", expr)
         expr = $0
-        if (count != 1 || !sub(/^ *\*\(t_ExternalWriteBarrierSubset_Program_ExPair\*\)\(/, "", expr) ||
+        if (count != 1 || !sub(/^ *dn2cpp_store_release\(\(t_ExternalWriteBarrierSubset_Program_ExPair\*\)\(/, "", expr) ||
             expr !~ /^t[0-9]+ = dn2cpp_elem_addr</) {
-            fail("does not capture one destination in the store", NR)
+            fail("struct element must capture one destination in a release store", NR)
             next
         }
         slot = expr
         sub(/ .*/, "", slot)
-        pending = 1
+    }
+    /->data\[/ {
+        store("Fill")
+        if ($0 !~ /^ *for .*[{] dn2cpp_store_release\(&\(t[0-9]+->data\[[^]]+\]\), [^;]+\); [}]$/)
+            fail("Array.Fill lacks a release store", NR)
     }
     END {
-        if (pending) fail("ends before the barrier", NR)
-        if (!hits) fail("store is gone from the generated output", NR)
+        if (pending) fail(pending " ends before the barrier", NR)
+        if (!hits["ExField"] || hits["Value"] < 2 || !hits["Pair"] || !hits["PairArr"] || !hits["Fill"])
+            fail("missing external field, struct initializer, struct field, element or Array.Fill store", NR)
         if (failed) exit 1
-        print "OK: reference-bearing struct elem shares one slot (" hits " site(s))"
+        print "OK: external stores publish and dirty their destinations"
     }
 ' "$store_body"
-barrier_follows 'Array.Fill of a reference'     'for .*->data\[[^]]+\] = '
 md_store_barrier_asserts() {
     local store_source="$1" runtime_source="$2"
     LC_ALL=C awk '
@@ -135,6 +131,8 @@ md_store_barrier_asserts() {
                 fail("exits before its barrier")
             gsub(/[[:space:]]/, "", line)
             if (line == "") next
+            if (line == "std::memcpy(slot,&value,sizeof(value));")
+                fail("stores a reference without release ordering")
             if (stage == 1) {
                 if (depth != 1 || line != "dn2cpp_gc_write_barrier_if_heap(slot);")
                     fail("does not barrier the written slot immediately after its store")
@@ -142,7 +140,7 @@ md_store_barrier_asserts() {
             } else if (stage == 2) {
                 if (depth != 1 || line != "}") fail("does not end after its unconditional barrier")
                 stage = 3
-            } else if (line == "std::memcpy(slot,&value,sizeof(value));") {
+            } else if (line == "dn2cpp_store_release(static_cast<Dn2CppObject**>(slot),value);") {
                 if (depth != 1) fail("conditionally stores the reference")
                 stores++; stage = 1
             }
@@ -163,7 +161,7 @@ md_store_barrier_asserts() {
 md_store_barrier_asserts "$store_body" runtime/core/intrinsics/dn2cpp_system_reflection.cpp
 
 ctx="external_ref_barrier|runs:DN2CPP_GC_INCREMENTAL=0+1|DN2CPP_GC_STATS=1"
-ctx="$ctx|assert:corelib+external-parallel-options+generated-barriers+struct-slot-reuse+md-reference-helper+mode+diff+exit+allocation-collection-floor"
+ctx="$ctx|assert:corelib+external-parallel-options+release-stores+generated-barriers+struct-slot-reuse+md-reference-helper+mode+diff+exit+allocation-collection-floor"
 ctx="$ctx$(_gate_ctx_extras)"
 if gate_cache_check "$OUT" "$ctx" \
         "$app" "${app%.dll}.runtimeconfig.json" "${app%.dll}.deps.json" "$corelib"; then

@@ -88,7 +88,7 @@ internal sealed partial class MethodCompiler
                 if (CppTypes.KindOf(elemT) == StackKind.Ref)
                 {
                     // On failure `box` is null, which is exactly default(T) for a reference.
-                    Emit($"*(({ct}*)({itemRef.Expr})) = ({ct})({box});");
+                    Emit(StoreThrough(itemRef, ct, $"({ct})({box})", release: true));
                 }
                 else if (CppTypes.KindOf(elemT) == StackKind.Struct)
                 {
@@ -102,7 +102,8 @@ internal sealed partial class MethodCompiler
                         ?? throw new NotSupportedException(
                             $"{Method.DeclaringClass.FullName}.{Method.Name}: BlockingCollection<{elemT}> element has no boxable type-info");
                     Emit($"*(({ct}*)({itemRef.Expr})) = {ct}{{}};"); // default(T) on the !ok path
-                    Emit($"if ({ok}) *(({ct}*)({itemRef.Expr})) = *(({ct}*)dn2cpp_unbox({box}, {tiS}));");
+                    string store = StoreThrough(itemRef, ct, $"*(({ct}*)dn2cpp_unbox({box}, {tiS}))", elemT.ContainsGcReferences());
+                    Emit($"if ({ok}) {store}");
                 }
                 else
                 {

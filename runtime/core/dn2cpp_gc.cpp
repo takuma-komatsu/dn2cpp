@@ -1216,7 +1216,7 @@ void dn2cpp_gc_memmove_refs(void* destination, const void* source, size_t bytes)
 {
     if (bytes == 0)
         return;
-    std::memmove(destination, source, bytes);
+    dn2cpp_memmove_release(destination, source, bytes);
     dn2cpp_gc_write_barrier_if_heap(destination);
 }
 
@@ -2785,7 +2785,7 @@ Dn2CppObject* dn2cpp_weakcell_read(const Dn2CppHandleSlot* cell)
 void dn2cpp_weakcell_write_and_link(Dn2CppHandleSlot* cell, Dn2CppObject* target)
 {
 #ifdef DN2CPP_USE_BOEHM_GC
-    cell->hiddenTarget = static_cast<intptr_t>(GC_HIDE_POINTER(target));
+    dn2cpp_store_release(&cell->hiddenTarget, static_cast<intptr_t>(GC_HIDE_POINTER(target)));
     // Managed targets outside Boehm's heap, including image-resident
     // RuntimeType objects, have process lifetime and need no disappearing link.
     if (target == nullptr || GC_base(target) == nullptr)
@@ -2796,7 +2796,7 @@ void dn2cpp_weakcell_write_and_link(Dn2CppHandleSlot* cell, Dn2CppObject* target
     else
         GC_general_register_disappearing_link(link, target);
 #else
-    cell->hiddenTarget = reinterpret_cast<intptr_t>(target);
+    dn2cpp_store_release(&cell->hiddenTarget, reinterpret_cast<intptr_t>(target));
 #endif
 }
 
@@ -2930,7 +2930,7 @@ Dn2CppObject* dn2cpp_dependenthandle_target_and_dependent(Dn2CppDependentHandle 
     // The ephemeron read contract: the dependent is handed out only while the
     // target is still alive (a collected/nulled target yields (null, null)).
     Dn2CppObject* target = dn2cpp_dependenthandle_target(h);
-    *dependent = target != nullptr ? h.cell->dependent : nullptr;
+    dn2cpp_store_release(dependent, target != nullptr ? h.cell->dependent : nullptr);
     dn2cpp_gc_write_barrier_if_heap(dependent);
     return target;
 }

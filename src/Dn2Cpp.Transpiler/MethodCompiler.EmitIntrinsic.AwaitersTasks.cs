@@ -347,7 +347,7 @@ internal sealed partial class MethodCompiler
                 {
                     string awaiter = ValueTaskSourceAwaiter(vtsItf);
                     var vtsSelf = Pop(); // ref this (address of the ValueTask being initialized)
-                    Emit($"*(Dn2CppTaskAwaiter*)({vtsSelf.Expr}) = {awaiter};");
+                    Emit(StoreThrough(vtsSelf, "Dn2CppTaskAwaiter", awaiter, release: true));
                     Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({vtsSelf.Expr}));");
                     return true;
                 }
@@ -362,7 +362,7 @@ internal sealed partial class MethodCompiler
                 string task = fromTask
                     ? $"(Dn2CppTask*)({arg.Expr})"
                     : StampTask(TaskFromResult(arg, sig.ParameterTypes[0]), TaskTypeForResult(sig.ParameterTypes[0]));
-                Emit($"*(Dn2CppTaskAwaiter*)({self.Expr}) = Dn2CppTaskAwaiter{{ {task} }};");
+                Emit(StoreThrough(self, "Dn2CppTaskAwaiter", $"Dn2CppTaskAwaiter{{ {task} }}", release: true));
                 Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({self.Expr}));");
                 return true;
             }
@@ -569,7 +569,7 @@ internal sealed partial class MethodCompiler
             {
                 string value = EmitCancellationTokenCtorExpr(sig);
                 var self = Pop(); // ref this
-                Emit($"*(Dn2CppCancelToken*)({self.Expr}) = {value};");
+                Emit(StoreThrough(self, "Dn2CppCancelToken", value, release: true));
                 Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({self.Expr}));");
                 return true;
             }

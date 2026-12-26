@@ -494,7 +494,7 @@ internal sealed partial class MethodCompiler
                 Emit($"dn2cpp_pinvoke_sb_from_buffer({sb}, {buf}, {(uni ? 1 : 0)});");
             foreach (var (slot, tmp, inbuf, enc) in byrefStrWritebacks)
             {
-                Emit($"*{slot} = dn2cpp_pinvoke_byref_str_result({tmp}, {inbuf}, {enc});");
+                Emit($"dn2cpp_store_release({slot}, dn2cpp_pinvoke_byref_str_result({tmp}, {inbuf}, {enc}));");
                 Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({slot}));");
             }
             foreach (var (arr, buf) in charArrWritebacks)

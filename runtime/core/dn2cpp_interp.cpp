@@ -3032,7 +3032,7 @@ Slot* patch_static_addr(const Dn2CppInterpImage* img, uint32_t a, uint32_t b, in
 
 void store_patch_static(Slot* addr, Slot value)
 {
-    *addr = value;
+    dn2cpp_store_release(addr, value);
     dn2cpp_gc_write_barrier(addr);
 }
 
@@ -3121,7 +3121,7 @@ DN2CPP_FORCE_INLINE void store_patch_field(const Dn2CppInterpImage* img, uint32_
             std::memcpy(p, &v.f, sizeof(double));
             break;
         case kMarshalRef:
-            std::memcpy(p, &v.ref, sizeof(void*));
+            dn2cpp_store_release(reinterpret_cast<void**>(p), v.ref);
             dn2cpp_gc_write_barrier(p);
             break;
         default:

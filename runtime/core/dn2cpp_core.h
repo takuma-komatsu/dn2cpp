@@ -5172,10 +5172,39 @@ inline void dn2cpp_gc_write_barrier_if_heap(void*) {}
 inline void dn2cpp_gc_write_ref_barrier(void*, const void*) {}
 #endif
 
+// Reference publication orders prior initialization even without incremental GC.
+// For a bulk move the same release fence covers every reference in the copy.
+inline void dn2cpp_memmove_release(void* destination, const void* source, size_t bytes)
+{
+    std::atomic_thread_fence(std::memory_order_release);
+    std::memmove(destination, source, bytes);
+}
+
+template <typename T>
+inline void dn2cpp_store_release(T* slot, std::remove_cv_t<T> value)
+{
+    // Weak handles publish disguised pointers in native integer slots.
+    if constexpr (std::is_pointer_v<T> || std::is_same_v<T, intptr_t>)
+    {
+        // A packed field or byref need not have the alignment ARM64 STLR requires.
+        if (reinterpret_cast<uintptr_t>(slot) % alignof(T) == 0)
+        {
+#if defined(__GNUC__) || defined(__clang__)
+            __atomic_store_n(slot, value, __ATOMIC_RELEASE);
+#else
+            std::atomic_thread_fence(std::memory_order_release);
+            *static_cast<volatile T*>(slot) = value;
+#endif
+            return;
+        }
+    }
+    dn2cpp_memmove_release(slot, &value, sizeof(value));
+}
+
 template <typename T>
 inline void dn2cpp_gc_store_ref(T** slot, T* value)
 {
-    *slot = value;
+    dn2cpp_store_release(slot, value);
     dn2cpp_gc_write_ref_barrier(slot, value);
 }
 

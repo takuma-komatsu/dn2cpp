@@ -35,9 +35,8 @@
 # heap even though their character data is in the image; target replacement
 # exercises both paths.
 # The Array.Resize run is a stress signal, not a deterministic proof of the GC's
-# held window. The exact generated store-before-barrier check below and the
-# deterministic runtime helper probe in build-and-run-gc-write-barrier.sh provide
-# the two deterministic layers.
+# held window. Check that Resize publishes the reference before it barriers the
+# same slot. build-and-run-gc-write-barrier.sh tests the runtime helper.
 # Former gates: none (new area).
 source "$(dirname "$0")/_common.sh"
 
@@ -64,18 +63,24 @@ resize_shape=$(awk '
     $0 == "// IncrementalWriteBarrierSubset.Program::Resize" {
         in_method = 1
         methods++
-        saw_store = 0
+        barrier = ""
         next
     }
     in_method && /^\/\/ / { in_method = 0 }
-    in_method && /^[[:space:]]*\(\*\(Dn2CppArrayRef\*\*\)\([^)]*\)\) =/ {
+    in_method && /^[[:space:]]*(dn2cpp_store_release\(|\(\*\(Dn2CppArrayRef\*\*\)\([^)]*\)\) =)/ {
         stores++
-        saw_store = 1
+        if (/^[[:space:]]*dn2cpp_store_release\(\(Dn2CppArrayRef\*\*\)\(t[0-9]+\), t[0-9]+\);$/) {
+            slot = $0
+            sub(/^.*\*\*\)\(/, "", slot)
+            sub(/\).*/, "", slot)
+            barrier = "dn2cpp_gc_write_barrier_if_heap((void*)(" slot "));"
+            store_line = FNR
+        }
         next
     }
     in_method && /dn2cpp_gc_write_barrier_if_heap/ {
         barriers++
-        if (saw_store)
+        if (FNR == store_line + 1 && $1 == barrier)
             ordered++
     }
     END { print methods + 0 ":" stores + 0 ":" barriers + 0 ":" ordered + 0 }
@@ -107,7 +112,7 @@ if [ "$cwt_scanned" -lt 2 ] || [ "$cwt_atomic" -ne 0 ]; then
     exit 1
 fi
 
-ctx="weak_references|$_CG_CORELIB|runs:DN2CPP_GC_INCREMENTAL=0+1|DN2CPP_GC_STATS=1|assert:mode+diff+exit+generated-barriers+resize-ref+memmove-refs+pending-web-liveness+cwt-entry-scanned+cwt-section+immortal-weak-prefix+immortal-section+local-call-prefix+local-call-isolated"
+ctx="weak_references|$_CG_CORELIB|runs:DN2CPP_GC_INCREMENTAL=0+1|DN2CPP_GC_STATS=1|assert:mode+diff+exit+generated-barriers+resize-release+memmove-refs+pending-web-liveness+cwt-entry-scanned+cwt-section+immortal-weak-prefix+immortal-section+local-call-prefix+local-call-isolated"
 ctx="$ctx$(_gate_ctx_extras)"
 if _corelib_gate_check "$out" "$ctx"; then
     gate_cache_hit_msg

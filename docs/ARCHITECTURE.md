@@ -714,6 +714,12 @@ Core invariants:
   allocating the target or registering its finalizer. Static `newobj` refuses
   during transpilation. Retained constructors and finalizer have explicit
   throwing bodies; `Register` remains a no-op, not Gen2 notification support.
+- **Publishing a managed reference orders the referent's initialization.**
+  Heap and static assignments use release ordering, including stores through
+  byrefs and copies of reference-bearing structs. The release follows any
+  conversion that constructs a managed wrapper. A collector write barrier
+  dirties the destination after the store and can disappear when incremental
+  collection is disabled, so publication ordering is independent of it.
 - **Private Buffer reference moves use the collector's write barrier.**
   `BulkMoveWithWriteBarrierInternal` and its batching sibling accept only the
   CoreLib byref-byte and native-unsigned byte-count signature. Both lower to

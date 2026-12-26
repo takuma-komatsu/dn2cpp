@@ -24,7 +24,12 @@ namespace {
 // the first and scanned the storage half way. Any address in a block stands for all of it.
 struct Dn2CppRefMoveScope
 {
-    explicit Dn2CppRefMoveScope(void* p) : storage(p) { dn2cpp_gc_write_barrier_if_heap(storage); }
+    explicit Dn2CppRefMoveScope(void* p) : storage(p)
+    {
+        dn2cpp_gc_write_barrier_if_heap(storage);
+        // Order initialization before a permutation of the existing references.
+        std::atomic_thread_fence(std::memory_order_release);
+    }
     ~Dn2CppRefMoveScope() { dn2cpp_gc_write_barrier_if_heap(storage); }
     Dn2CppRefMoveScope(const Dn2CppRefMoveScope&) = delete;
     Dn2CppRefMoveScope& operator=(const Dn2CppRefMoveScope&) = delete;
@@ -222,7 +227,12 @@ static void dn2cpp_stable_sort_ref(Dn2CppObject** p, int32_t n, void* ctx,
             int32_t hi = lo + 2 * width < n ? lo + 2 * width : n;
             int32_t i = lo, j = mid, k = lo;
             while (i < mid && j < hi)
-                dst[k++] = cmp(ctx, src[j], src[i]) < 0 ? src[j++] : src[i++]; // ties take the left run => stable
+            {
+                int32_t s = cmp(ctx, src[j], src[i]) < 0 ? j++ : i++; // ties take the left run => stable
+                // Managed comparison can initialize more objects before the next moves.
+                std::atomic_thread_fence(std::memory_order_release);
+                dst[k++] = src[s];
+            }
             while (i < mid)
                 dst[k++] = src[i++];
             while (j < hi)
@@ -369,7 +379,7 @@ static void dn2cpp_stable_sort_n(char* base, int32_t n, size_t es, void* ctx,
                 // Ties take the left run => stable.
                 int32_t s = cmp(ctx, src + static_cast<size_t>(j) * es,
                                      src + static_cast<size_t>(i) * es) < 0 ? j++ : i++;
-                std::memcpy(dst + static_cast<size_t>(k++) * es, src + static_cast<size_t>(s) * es, es);
+                dn2cpp_memmove_release(dst + static_cast<size_t>(k++) * es, src + static_cast<size_t>(s) * es, es);
             }
             while (i < mid)
                 std::memcpy(dst + static_cast<size_t>(k++) * es, src + static_cast<size_t>(i++) * es, es);
