@@ -360,11 +360,9 @@ namespace
     // a Dn2CppTypeInfo is a data-segment static or GC-rooted forever, and its
     // name never changes, so a verdict never invalidates; the memo holds no
     // managed pointer the GC must see). The engine calls the bridges from
-    // threads it spawned itself (threaded resource loading, WorkerThreadPool),
-    // so unlike the ResolveBind caches this one publishes with atomics: an
-    // entry is claimed by CAS on the key, the packed verdict is release-stored
-    // after it, and every racy intermediate state (claimed-but-unpublished,
-    // full table) degrades to classifying uncached — never to a wrong verdict.
+    // threads it spawned itself (threaded resource loading, WorkerThreadPool).
+    // A CAS claims the key before a release store publishes the verdict.
+    // An unpublished verdict or a full table falls back to uncached classification.
     VariantEncodeClass VariantEncodeClassFor(const Dn2CppTypeInfo* ti)
     {
         constexpr uint32_t kSize = 256; // power of two; well above the encodable-type surface
@@ -1527,31 +1525,47 @@ namespace
         return bind;
     }
 
+    // Each resolver owns an append-only table. A non-null name publishes the
+    // owner and result together, including a failed lookup's null result.
+    template<uintptr_t Size, class Owner, class Resolve>
+    auto ResolveCached(Owner owner, const char* name, uintptr_t ownerHash, Resolve resolve)
+    {
+        struct Entry
+        {
+            std::atomic<const char*> name{nullptr};
+            Owner owner{};
+            decltype(resolve(false)) value{};
+        };
+        static Entry entries[Size];
+        const uintptr_t slot = ownerHash + (reinterpret_cast<uintptr_t>(name) >> 4);
+        for (uintptr_t i = 0; i < Size; i++)
+        {
+            Entry& entry = entries[(slot + i) % Size];
+            const char* key = entry.name.load(std::memory_order_acquire);
+            if (key == nullptr)
+            {
+                // A competing fill may have installed this key or a collision.
+                static std::mutex& fillMutex = dn2cpp_never_destroyed<std::mutex>();
+                std::lock_guard<std::mutex> lock(fillMutex);
+                key = entry.name.load(std::memory_order_acquire);
+                if (key == nullptr)
+                {
+                    entry.value = resolve(true);
+                    entry.owner = owner;
+                    entry.name.store(name, std::memory_order_release);
+                    return entry.value;
+                }
+            }
+            if (key == name && entry.owner == owner)
+                return entry.value;
+        }
+        return resolve(false);
+    }
+
     GDExtensionMethodBindPtr ResolveBind(const char* cls, const char* method, int64_t hash)
     {
-        // Sized well above the engine-method surface a typical extension touches so
-        // the table stays sparse (a full table falls back to an uncached resolve).
-        constexpr int kCacheSize = 512;
-        static const char* keyCls[kCacheSize] = {};
-        static const char* keyMethod[kCacheSize] = {};
-        static GDExtensionMethodBindPtr binds[kCacheSize] = {};
-        int slot = static_cast<int>(((reinterpret_cast<uintptr_t>(cls) >> 4) * 31
-            + (reinterpret_cast<uintptr_t>(method) >> 4)) % kCacheSize);
-        for (int i = 0; i < kCacheSize; i++)
-        {
-            int s = (slot + i) % kCacheSize;
-            if (keyCls[s] == cls && keyMethod[s] == method)
-                return binds[s];
-            if (keyMethod[s] == nullptr)
-            {
-                GDExtensionMethodBindPtr bind = ResolveBindUncached(cls, method, hash);
-                keyCls[s] = cls;
-                keyMethod[s] = method;
-                binds[s] = bind;
-                return bind;
-            }
-        }
-        return ResolveBindUncached(cls, method, hash);
+        return ResolveCached<512>(cls, method, (reinterpret_cast<uintptr_t>(cls) >> 4) * 31,
+            [=](bool) { return ResolveBindUncached(cls, method, hash); });
     }
 
     // Uncached resolve, reporting a failed lookup like ResolveBindUncached: the
@@ -1577,26 +1591,8 @@ namespace
     // pointer identity is a valid key (mirrors ResolveBind).
     GDExtensionPtrBuiltInMethod ResolveBuiltinMethod(int32_t gdType, const char* method, int64_t hash)
     {
-        constexpr int kCacheSize = 512;
-        static const char* keys[kCacheSize] = {};
-        static int32_t types[kCacheSize] = {};
-        static GDExtensionPtrBuiltInMethod ms[kCacheSize] = {};
-        int slot = static_cast<int>((reinterpret_cast<uintptr_t>(method) >> 4) % kCacheSize);
-        for (int i = 0; i < kCacheSize; i++)
-        {
-            int s = (slot + i) % kCacheSize;
-            if (keys[s] == method && types[s] == gdType)
-                return ms[s];
-            if (keys[s] == nullptr)
-            {
-                GDExtensionPtrBuiltInMethod bm = ResolveBuiltinMethodUncached(gdType, method, hash);
-                keys[s] = method;
-                types[s] = gdType;
-                ms[s] = bm;
-                return bm;
-            }
-        }
-        return ResolveBuiltinMethodUncached(gdType, method, hash);
+        return ResolveCached<512>(gdType, method, 0,
+            [=](bool) { return ResolveBuiltinMethodUncached(gdType, method, hash); });
     }
 
     // ---- Packed-array marshalling ----
@@ -2622,30 +2618,8 @@ void* dn2cpp_godot_get_singleton(const char* name)
     if (gd_global_get_singleton == nullptr || name == nullptr)
         return nullptr;
 
-    // Keyed on the name literal's pointer identity, like ResolveBind. Sized well
-    // above the engine's singleton surface (41 in the 4.7 dump), so the table
-    // stays sparse and a program never reaches the uncached fallback.
-    constexpr int kCacheSize = 64;
-    static const char* keys[kCacheSize] = {};
-    static void* objs[kCacheSize] = {};
-
-    int slot = static_cast<int>((reinterpret_cast<uintptr_t>(name) >> 4) % kCacheSize);
-    for (int i = 0; i < kCacheSize; i++)
-    {
-        int s = (slot + i) % kCacheSize;
-        // A filled slot answers even when its object is null: caching the absence
-        // is the point — the engine is asked once, not once per frame.
-        if (keys[s] == name)
-            return objs[s];
-        if (keys[s] == nullptr)
-        {
-            void* obj = GetSingletonUncached(name, /*report*/ true);
-            keys[s] = name;
-            objs[s] = obj;
-            return obj;
-        }
-    }
-    return GetSingletonUncached(name, /*report*/ false);
+    return ResolveCached<64>(nullptr, name, 0,
+        [name](bool cached) { return GetSingletonUncached(name, cached); });
 }
 
 void dn2cpp_godot_object_clear_instance(Dn2CppObject* self)
