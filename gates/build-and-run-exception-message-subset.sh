@@ -2,6 +2,8 @@
 # A catch that ends at the IL boundary still emits a complete C++ handler.
 # System.Exception.get_Message + GetType, including TypeLoadException's public
 # constructor messages without entering its VM-only lazy formatter.
+# Includes collection changes during enumeration and List.ForEach, empty
+# Nullable.Value and invalid enum formats, with their specific messages.
 # Runtime-created fault HResults match their types while constructor and explicit codes survive.
 # dn2cpp's own catch+inspect code reads a caught exception's .Message and
 # .GetType().Name to build a wrapped exception (MethodCompiler.Compile /
@@ -96,6 +98,13 @@ gate_extra_asserts() {
     local out="$1" native before prefix line app name fixture expected actual
     gate_capture_ok "$out/assert-native-1" run_bounded "./$out/ExceptionMessageSubset"
     native="$out/assert-native-1.stdout"
+
+    local modified='InvalidOperationException: Collection was modified; enumeration operation may not execute.'
+    gate_output witness "$native" --count 1 --policy crlf \
+        "List enumeration: $modified" "Dictionary enumeration: $modified" \
+        "HashSet enumeration: $modified" "Queue enumeration: $modified" "List.ForEach: $modified" \
+        'Nullable.Value: InvalidOperationException: Cannot read the Value property of a Nullable object that has no value. Check HasValue before reading Value.' \
+        'enum format: FormatException: Format string can be only "G", "g", "X", "x", "F", "f", "D" or "d".' || return $?
 
     gate_output witness "$native" --count 1 --policy crlf \
         'filter null: InvalidOperationException/first same=True origin=True' \
