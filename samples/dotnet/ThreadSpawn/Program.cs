@@ -1,10 +1,10 @@
 using System;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 // Real OS threads exercising the synchronization primitives under genuine parallelism.
-// Every result is read only AFTER joining, so the totals are deterministic — a racy
-// implementation would not reproduce N*K reliably.
+// Worker totals are read after joining. The volatile handoff checks ordering during publication.
 static class Program
 {
     static int s_counter;        // Interlocked.Increment across threads
@@ -127,6 +127,38 @@ static class Program
         Console.WriteLine("init cycle end");
     }
 
+    // Separate cache lines allow the two loads to complete out of order on ARM64.
+    [StructLayout(LayoutKind.Explicit)]
+    sealed class Publication
+    {
+        [FieldOffset(0)] public int Data;
+        [FieldOffset(256)] public volatile int Ready;
+    }
+
+    static void RunVolatileHandoff()
+    {
+        const int Last = 2_000_000;
+        var box = new Publication();
+        var writer = new Thread(() =>
+        {
+            for (int i = 1; i <= Last; i++)
+            {
+                box.Data = i;
+                box.Ready = i;
+            }
+        });
+        writer.Start();
+        int ready, stale = 0;
+        do
+        {
+            ready = box.Ready;
+            if (box.Data < ready)
+                stale++;
+        } while (ready != Last);
+        writer.Join();
+        Console.WriteLine($"volatile handoff stale={stale}");
+    }
+
     static void Main(string[] args)
     {
         // Pin both cultures first: gate output must not depend on the host locale.
@@ -212,5 +244,8 @@ static class Program
         if (args.Length != 0 && args[0] == "before-thread-names")
             return;
         ThreadingPrivateSubset.PublicNames();
+        if (args.Length != 0 && args[0] == "before-volatile-handoff")
+            return;
+        RunVolatileHandoff();
     }
 }
