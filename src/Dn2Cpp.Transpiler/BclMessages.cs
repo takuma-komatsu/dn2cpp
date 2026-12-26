@@ -211,6 +211,7 @@ internal static class BclMessages
         "Format_InvalidStringWithValue",
         "Format_BadDateTime",
         "Format_BadFormatSpecifier",
+        "Argument_BadFormatSpecifier",
         "Format_InvalidEnumFormatSpecification",
         "Format_NoFormatSpecifier",
         "Arg_DlgtTypeMis",

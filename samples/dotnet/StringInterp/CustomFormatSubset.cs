@@ -217,6 +217,38 @@ static class Program
         Console.WriteLine("Decimal standard rounding and precision end");
     }
 
+    internal static void __StandardNumericGate()
+    {
+        const long aboveExactDouble = 9007199254740993L;
+        Console.WriteLine("standard rounding=" + 0.025.ToString("P0") + "|" + 25.ToString("G1") + "|" + 25.ToString("E0"));
+        Console.WriteLine("standard long=" + aboveExactDouble.ToString("G17") + "|" + aboveExactDouble.ToString("E16")
+            + "|" + long.MaxValue.ToString("P0"));
+        Console.WriteLine("standard ulong=" + ulong.MaxValue.ToString("G20") + "|" + ulong.MaxValue.ToString("P0"));
+        Console.WriteLine("floating hex=" + 2.5.ToString("X") + "|" + 1.96875.ToString("X1") + "|" + float.Epsilon.ToString("x"));
+
+        static void PrintFormats(string label, string[] formats, Func<string, string> render)
+        {
+            foreach (string format in formats)
+            {
+                string result;
+                try { result = render(format); }
+                catch (FormatException ex) { result = "FormatException: " + ex.Message; }
+                Console.WriteLine(label + " " + format + "=" + result);
+            }
+        }
+
+        PrintFormats("int", new[] { "Q", "Y2", "Z" }, f => 255.ToString(f));
+        PrintFormats("double", new[] { "Q", "Y2", "D" }, f => 2.5.ToString(f));
+
+        string[] general = { "G1000000000" };
+        string[] hex = { "X1000000000" };
+        PrintFormats("double NaN", general, f => double.NaN.ToString(f));
+        PrintFormats("float +infinity", hex, f => float.PositiveInfinity.ToString(f));
+        var symbols = new NumberFormatInfo { NaNSymbol = "customNaN", NegativeInfinitySymbol = "customNegInf" };
+        PrintFormats("float NaN provider", general, f => float.NaN.ToString(f, symbols));
+        PrintFormats("double -infinity provider", hex, f => double.NegativeInfinity.ToString(f, symbols));
+    }
+
     private sealed class Box<T>
     {
         public T Value = default!;

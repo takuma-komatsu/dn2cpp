@@ -4,7 +4,7 @@
 // A cross-cutting concern rather than a single .NET namespace: the transpiler
 // routes every formatted-string path through it — string interpolation
 // (DefaultInterpolatedStringHandler) and the invariant + culture-aware numeric
-// formatters (integer N/F/C/G exact path, float/double shortest-roundtrip / fixed
+// formatters (integer/decimal exact digits, float/double shortest-roundtrip / fixed
 // / scientific) that ToString(format), TryFormat and interpolation share. Output
 // matches real .NET.
 #include "dn2cpp_core.h"
@@ -20,13 +20,8 @@
 #include <cmath>
 #include <string>
 
-// Unit-local formatting primitives, used before their definitions below: `put`
-// appends a string into a char16_t buffer at offset `o`; `format_int_exact`
-// renders an integer at full precision for the N/F/C/G(no-precision) specs.
 static void dn2cpp_put(char16_t* out, int& o, Dn2CppString* s);
 static void dn2cpp_group_marks(int n, const int8_t* sizes, int count, unsigned char* sepAfter);
-static Dn2CppString* dn2cpp_format_int_exact(unsigned long long mag, bool neg, char letter,
-                                             int prec, const Dn2CppNumberFormatInfo* nfi);
 
 char16_t* dn2cpp_write_decimal(char16_t* end, uint64_t v)
 {
@@ -220,6 +215,8 @@ static void dn2cpp_parse_fmt(Dn2CppString* fmt, char* letter, int* prec)
         }
         if (c >= u'0' && c <= u'9')
         {
+            if (p >= 100000000) // .NET accepts precision up to 999,999,999.
+                dn2cpp_throw_sr0(&dn2cpp_format_exception_type, DN2CPP_SR_BAD_NUMERIC_FORMAT);
             p = p * 10 + static_cast<int>(c - u'0');
             has = true;
         }
@@ -342,9 +339,9 @@ int32_t dn2cpp_integral_format_uses_provider(Dn2CppString* fmt, int32_t negative
     return upper != 'X' && upper != 'B';
 }
 
-// A non-negative magnitude as custom numeric formats see it: the significant
+// A non-negative magnitude as exact and custom formats see it: the significant
 // decimal digits d[0..n) of 0.d1d2...dn x 10^scale, no trailing zeros; n == 0
-// is zero. Custom formats round these digits, never the binary value, so a
+// is zero. These formats round the digits, never the binary value, so a
 // decimal midpoint always rounds away from zero as in .NET.
 struct Dn2CppCustomDigits
 {
@@ -352,6 +349,9 @@ struct Dn2CppCustomDigits
     int n;
     int scale;
 };
+
+static Dn2CppString* dn2cpp_format_exact(Dn2CppCustomDigits mag, bool negative, char letter,
+                                         int precision, const Dn2CppNumberFormatInfo* nfi);
 
 static void dn2cpp_custom_digits_trim(Dn2CppCustomDigits& x)
 {
@@ -666,8 +666,6 @@ static Dn2CppString* dn2cpp_format_custom_real(double v, int precision, Dn2CppSt
                                                const Dn2CppNumberFormatInfo* nfi)
 {
     nfi = dn2cpp_nfi_or_current(nfi);
-    if (std::isnan(v)) return nfi->nan;
-    if (std::isinf(v)) return v < 0 ? nfi->negInf : nfi->posInf;
     return dn2cpp_format_custom_c(dn2cpp_custom_digits_real(std::fabs(v), precision), std::signbit(v),
                                   true, fmt, nfi);
 }
@@ -689,8 +687,7 @@ static Dn2CppString* dn2cpp_unsigned_decimal(uint64_t value)
     return created;
 }
 
-// Keep the original value typed for the floating-point and default fallbacks.
-// X/B use its bits at the declared width, including for negative values.
+// X/B use the original bits at the declared width, including for negative values.
 template<typename T>
 static DN2CPP_FORCE_INLINE Dn2CppString* dn2cpp_format_integral(T value, bool neg, uint64_t mag,
     int32_t byteWidth, Dn2CppString* fmt, const Dn2CppNumberFormatInfo* nfi)
@@ -704,7 +701,7 @@ static DN2CPP_FORCE_INLINE Dn2CppString* dn2cpp_format_integral(T value, bool ne
     char letter;
     int prec;
     dn2cpp_parse_fmt(fmt, &letter, &prec);
-    if (letter == 0 || ((letter == 'g' || letter == 'G') && prec < 1))
+    if (letter == 0 || ((letter == 'g' || letter == 'G' || letter == 'r' || letter == 'R') && prec < 1))
         return dn2cpp_decimal_padded(mag, neg, -1, std::is_signed_v<T> ? nfi->negativeSign : nullptr);
     const uint64_t bits = static_cast<uint64_t>(value);
     switch (letter)
@@ -718,29 +715,8 @@ static DN2CPP_FORCE_INLINE Dn2CppString* dn2cpp_format_integral(T value, bool ne
         case 'd':
         case 'D':
             return dn2cpp_decimal_padded(mag, neg, prec, std::is_signed_v<T> ? nfi->negativeSign : nullptr);
-        case 'e':
-        case 'E':
-        case 'p':
-        case 'P':
-        case 'c':
-        case 'C':
-        case 'f':
-        case 'F':
-        case 'n':
-        case 'N':
-        case 'g':
-        case 'G':
-            // N/F/C/G(no precision) format from the exact integer (full precision
-            // above 2^53); E/P/G-with-precision round to few significant digits, so
-            // the double path is exact enough there.
-            if (Dn2CppString* r = dn2cpp_format_int_exact(mag, neg, letter, prec, nfi))
-                return r;
-            return dn2cpp_format_r8_c(static_cast<double>(value), fmt, nfi);
         default:
-            if constexpr (std::is_signed_v<T>)
-                return dn2cpp_long_to_string(value);
-            else
-                return dn2cpp_decimal_padded(mag, false, -1, nullptr);
+            return dn2cpp_format_exact(dn2cpp_custom_digits_u64(mag), neg, letter, prec, nfi);
     }
 }
 
@@ -924,8 +900,8 @@ static int dn2cpp_group_width(int n, const unsigned char* sepAfter, Dn2CppString
     return w;
 }
 
-// The widest integer part of a finite double.
-#define DN2CPP_MAX_INT_DIGITS 309
+// A finite double has up to 309 integer digits, plus two for a percent.
+#define DN2CPP_MAX_INT_DIGITS 311
 
 // Render a non-negative magnitude `mag` with `prec` fraction digits, inserting
 // the culture group separator at the culture's group sizes and using `dec` for
@@ -934,12 +910,24 @@ static int dn2cpp_group_width(int n, const unsigned char* sepAfter, Dn2CppString
 // so a long custom NumberGroupSeparator has no fixed budget to overrun.
 static Dn2CppString* dn2cpp_localize_fixed_mag(double mag, int prec, Dn2CppString* grp,
                                                Dn2CppString* dec, const int8_t* sizes,
-                                               int sizeCount, bool doGroup)
+                                               int sizeCount, bool doGroup, bool percent = false)
 {
-    char buf[DN2CPP_MAX_INT_DIGITS + 1 + DN2CPP_MAX_REAL_PRECISION];
-    char* end = std::to_chars(buf, buf + sizeof(buf), mag, std::chars_format::fixed, prec).ptr;
+    char storage[DN2CPP_MAX_INT_DIGITS + 1 + DN2CPP_MAX_REAL_PRECISION];
+    char* buf = storage;
+    char* end = std::to_chars(buf, buf + sizeof(storage), mag, std::chars_format::fixed,
+                              prec + (percent ? 2 : 0)).ptr;
+    char* point = std::find(buf, end, '.');
+    if (percent)
+    {
+        // Scaling in binary can round away a midpoint difference or overflow.
+        // Round the original value once, then shift its decimal point.
+        std::rotate(point, point + 1, point + 3);
+        point += 2;
+        if (prec == 0) --end;
+        while (buf + 1 < point && *buf == '0') ++buf;
+    }
     int len = static_cast<int>(end - buf);
-    int dot = static_cast<int>(std::find(buf, end, '.') - buf);
+    int dot = static_cast<int>(point - buf);
     unsigned char sepAfter[DN2CPP_MAX_INT_DIGITS];
     // .NET skips grouping when the rounded number has no integer digits.
     if (doGroup && !(dot == 1 && buf[0] == '0'))
@@ -962,41 +950,6 @@ static Dn2CppString* dn2cpp_localize_fixed_mag(double mag, int prec, Dn2CppStrin
     {
         dn2cpp_put(dst, o, dec);
         for (int i = dot + 1; i < len; i++) dst[o++] = static_cast<char16_t>(buf[i]);
-    }
-    return s;
-}
-
-// Like dn2cpp_localize_fixed_mag but from an *exact* non-negative integer
-// magnitude (so values beyond 2^53 keep full precision, unlike the double path):
-// the integer's decimal digits, grouped, then `fracDigits` trailing zeros after
-// the decimal point. Backs integer N/F/C.
-static Dn2CppString* dn2cpp_localize_fixed_int(unsigned long long mag, int fracDigits,
-                                               Dn2CppString* grp, Dn2CppString* dec,
-                                               const int8_t* sizes, int sizeCount, bool doGroup)
-{
-    char buf[24];
-    int len = std::snprintf(buf, sizeof(buf), "%llu", mag);
-    unsigned char sepAfter[24];
-    if (doGroup && mag != 0)
-        dn2cpp_group_marks(len, sizes, sizeCount, sepAfter);
-    else
-        for (int i = 0; i < len; i++) sepAfter[i] = 0;
-    int total = dn2cpp_group_width(len, sepAfter, grp);
-    if (fracDigits > 0)
-        total += (dec != nullptr ? dec->length : 0) + fracDigits;
-    char16_t* dst;
-    Dn2CppString* s = dn2cpp_string_alloc(&dst, total);
-    int o = 0;
-    for (int i = 0; i < len; i++)
-    {
-        dst[o++] = static_cast<char16_t>(buf[i]);
-        if (sepAfter[i])
-            dn2cpp_put(dst, o, grp);
-    }
-    if (fracDigits > 0)
-    {
-        dn2cpp_put(dst, o, dec);
-        for (int i = 0; i < fracDigits; i++) dst[o++] = u'0';
     }
     return s;
 }
@@ -1044,46 +997,6 @@ static const char16_t* const s_percentNeg[12] = {
     u"-n %", u"-n%", u"-%n", u"%-n", u"%n-", u"n-%", u"n%-", u"-% n",
     u"n %-", u"% n-", u"% -n", u"n- %" };
 
-static Dn2CppString* dn2cpp_format_int_exact(unsigned long long mag, bool neg, char letter,
-                                             int prec, const Dn2CppNumberFormatInfo* nfi)
-{
-    switch (letter)
-    {
-        case 'f': case 'F':
-        {
-            Dn2CppString* num = dn2cpp_localize_fixed_int(mag, prec < 0 ? nfi->numberDigits : prec,
-                nfi->numberGroup, nfi->numberDecimal, nfi->groupSizes, nfi->groupSizeCount, false);
-            return neg ? dn2cpp_string_concat2(nfi->negativeSign, num) : num;
-        }
-        case 'n': case 'N':
-        {
-            Dn2CppString* num = dn2cpp_localize_fixed_int(mag, prec < 0 ? nfi->numberDigits : prec,
-                nfi->numberGroup, nfi->numberDecimal, nfi->groupSizes, nfi->groupSizeCount, true);
-            return neg ? dn2cpp_lay_pattern(s_numberNeg[nfi->numberNegPattern % 5],
-                0, nullptr, num, nfi->negativeSign) : num;
-        }
-        case 'c': case 'C':
-        {
-            int cd = prec < 0 ? nfi->currencyDigits : prec;
-            Dn2CppString* num = dn2cpp_localize_fixed_int(mag, cd,
-                nfi->currencyGroup, nfi->currencyDecimal, nfi->currencyGroupSizes, nfi->currencyGroupSizeCount, true);
-            const char16_t* tpl = neg ? s_currencyNeg[nfi->currencyNegPattern % 16]
-                                      : s_currencyPos[nfi->currencyPosPattern % 4];
-            return dn2cpp_lay_pattern(tpl, u'$', nfi->currencySymbol, num, nfi->negativeSign);
-        }
-        case 'g': case 'G':
-            if (prec < 0) // G without precision is the exact decimal (no rounding)
-            {
-                Dn2CppString* num = dn2cpp_localize_fixed_int(mag, 0,
-                    nfi->numberGroup, nfi->numberDecimal, nfi->groupSizes, nfi->groupSizeCount, false);
-                return neg ? dn2cpp_string_concat2(nfi->negativeSign, num) : num;
-            }
-            return nullptr;
-        default:
-            return nullptr; // E/P (and G-with-precision) round — the double path suffices
-    }
-}
-
 static Dn2CppString* dn2cpp_localize_decimal_fixed(const Dn2CppCustomDigits& mag, int fracDigits,
     Dn2CppString* grp, Dn2CppString* dec, const int8_t* sizes, int sizeCount, bool doGroup)
 {
@@ -1122,49 +1035,59 @@ Dn2CppString* dn2cpp_format_decimal_standard_c(const char* digits, int32_t count
     char letter;
     int precision;
     dn2cpp_parse_fmt(fmt, &letter, &precision);
-    bool fixed = letter == 'F' || letter == 'f' || letter == 'N' || letter == 'n'
-        || letter == 'C' || letter == 'c' || letter == 'P' || letter == 'p';
-    bool general = (letter == 'G' || letter == 'g') && precision >= 0;
-    if (!fixed && !general)
+    // Decimal preserves the stored scale for G/R only when precision was omitted.
+    if (precision < 0 && (letter == 'G' || letter == 'g' || letter == 'R' || letter == 'r'))
         return nullptr;
     Dn2CppCustomDigits mag;
     std::memcpy(mag.d, digits, static_cast<size_t>(count));
     mag.n = count;
     mag.scale = count - scale;
     dn2cpp_custom_digits_trim(mag);
-    if (general)
+    return dn2cpp_format_exact(mag, negative != 0, letter, precision, nfi);
+}
+
+static Dn2CppString* dn2cpp_format_exact(Dn2CppCustomDigits mag, bool negative, char letter,
+                                         int precision, const Dn2CppNumberFormatInfo* nfi)
+{
+    char upper = static_cast<char>(letter & 0x5f);
+    bool scientific = upper == 'E';
+    if (scientific || upper == 'G' || upper == 'R')
     {
-        if (precision == 0) precision = 29;
-        dn2cpp_custom_digits_round(mag, precision);
-        if (mag.n == 0)
-            return dn2cpp_string_from_ascii("0", 1);
-        int exponent = mag.scale - 1;
-        if (exponent >= -4 && exponent < precision)
+        // E counts fractional places. G/R count significant digits and choose
+        // the notation after rounding, since a carry can change the exponent.
+        if (scientific)
+            precision = precision < 0 ? 6 : std::min(precision, DN2CPP_MAX_REAL_PRECISION);
+        else if (precision == 0)
+            precision = 29;
+        dn2cpp_custom_digits_round(mag, scientific ? precision + 1 : precision);
+        int exponent = mag.n == 0 ? 0 : mag.scale - 1;
+        if (!scientific && exponent >= -4 && exponent < precision)
         {
             int fracDigits = mag.n > mag.scale ? mag.n - mag.scale : 0;
             Dn2CppString* result = dn2cpp_localize_decimal_fixed(mag, fracDigits,
                 nfi->numberGroup, nfi->numberDecimal, nfi->groupSizes, nfi->groupSizeCount, false);
-            return negative ? dn2cpp_string_concat2(nfi->negativeSign, result) : result;
+            return negative && mag.n != 0 ? dn2cpp_string_concat2(nfi->negativeSign, result) : result;
         }
-        char ascii[40];
+        char ascii[DN2CPP_MAX_REAL_PRECISION + 9];
         int out = 0;
-        if (negative) ascii[out++] = '-';
-        ascii[out++] = mag.d[0];
-        if (mag.n > 1)
+        if (negative && mag.n != 0) ascii[out++] = '-';
+        ascii[out++] = mag.n == 0 ? '0' : mag.d[0];
+        int fraction = scientific ? precision : mag.n - 1;
+        if (fraction > 0)
         {
             ascii[out++] = '.';
-            for (int i = 1; i < mag.n; i++) ascii[out++] = mag.d[i];
+            for (int i = 1; i <= fraction; i++)
+                ascii[out++] = i < mag.n ? mag.d[i] : '0';
         }
-        ascii[out++] = letter == 'G' ? 'E' : 'e';
-        ascii[out++] = exponent < 0 ? '-' : '+';
-        int magnitude = exponent < 0 ? -exponent : exponent;
-        if (magnitude < 10) ascii[out++] = '0';
-        out += std::snprintf(ascii + out, sizeof(ascii) - out, "%d", magnitude);
+        ascii[out++] = letter == upper ? 'E' : 'e';
+        out += std::snprintf(ascii + out, sizeof(ascii) - out, scientific ? "%+04d" : "%+03d", exponent);
         return dn2cpp_localize_ascii(ascii, out, nfi);
     }
-    bool percent = letter == 'P' || letter == 'p';
-    bool currency = letter == 'C' || letter == 'c';
-    bool grouped = letter != 'F' && letter != 'f';
+    bool percent = upper == 'P';
+    bool currency = upper == 'C';
+    bool grouped = upper != 'F';
+    if (grouped && !currency && !percent && upper != 'N')
+        dn2cpp_throw_sr0(&dn2cpp_format_exception_type, DN2CPP_SR_BAD_NUMERIC_FORMAT);
     if (precision < 0)
         precision = currency ? nfi->currencyDigits : percent ? nfi->percentDigits : nfi->numberDigits;
     if (percent && mag.n != 0) mag.scale += 2;
@@ -1188,23 +1111,56 @@ Dn2CppString* dn2cpp_format_decimal_standard_c(const char* digits, int32_t count
                                       : s_percentPos[nfi->percentPosPattern % 4];
         return dn2cpp_lay_pattern(pattern, u'%', nfi->percentSymbol, result, nfi->negativeSign);
     }
-    if (letter == 'N' || letter == 'n')
+    if (upper == 'N')
         return neg ? dn2cpp_lay_pattern(s_numberNeg[nfi->numberNegPattern % 5],
             0, nullptr, result, nfi->negativeSign) : result;
     return neg ? dn2cpp_string_concat2(nfi->negativeSign, result) : result;
 }
 
+static Dn2CppString* dn2cpp_hex_real(double mag, bool neg, bool upper, int prec,
+                                     const Dn2CppNumberFormatInfo* nfi)
+{
+    // Normalize subnormals too. Widening a float to double is exact and adds
+    // only trailing zero bits, so both widths use the same hexadecimal digits.
+    int exponent = 0;
+    double mantissa = std::frexp(mag, &exponent) * 2;
+    if (mag != 0) --exponent;
+    char buf[DN2CPP_MAX_REAL_PRECISION + 12];
+    char* first = buf;
+    if (neg) *first++ = '-';
+    *first++ = '0';
+    *first++ = upper ? 'X' : 'x';
+    char* end = (prec < 0
+        ? std::to_chars(first, buf + sizeof(buf), mantissa, std::chars_format::hex)
+        : std::to_chars(first, buf + sizeof(buf), mantissa, std::chars_format::hex, prec)).ptr;
+    char* mark = std::find(first, end, 'p');
+    // A carry renormalizes the mantissa only when fractional digits were
+    // requested. X0 keeps the leading 2 and the original exponent.
+    if (prec > 0 && *first == '2')
+    {
+        *first = '1';
+        ++exponent;
+    }
+    if (upper)
+        for (char* c = first; c < mark; ++c)
+            if (*c >= 'a' && *c <= 'f') *c -= 'a' - 'A';
+    *mark++ = upper ? 'P' : 'p';
+    *mark++ = exponent < 0 ? '-' : '+';
+    end = std::to_chars(mark, buf + sizeof(buf), std::abs(exponent)).ptr;
+    return dn2cpp_localize_ascii(buf, static_cast<int>(end - buf), nfi);
+}
+
 Dn2CppString* dn2cpp_format_r8_c(double v, Dn2CppString* fmt, const Dn2CppNumberFormatInfo* nfi)
 {
+    // The CLR returns the provider's NaN or infinity symbol even for invalid precision.
+    if (!std::isfinite(v))
+        return dn2cpp_double_to_string_c(v, nfi);
     nfi = dn2cpp_nfi_or_current(nfi);
     if (!dn2cpp_is_standard_fmt(fmt))
         return dn2cpp_format_custom_real(v, 15, fmt, nfi);
     char letter;
     int prec;
     dn2cpp_parse_fmt(fmt, &letter, &prec);
-    // NaN/±Infinity render as the culture symbols for every standard numeric spec.
-    if (std::isnan(v)) return nfi->nan;
-    if (std::isinf(v)) return v < 0 ? nfi->negInf : nfi->posInf;
     prec = std::min(prec, DN2CPP_MAX_REAL_PRECISION);
     bool neg = std::signbit(v);
     double mag = neg ? -v : v;
@@ -1248,6 +1204,7 @@ Dn2CppString* dn2cpp_format_r8_c(double v, Dn2CppString* fmt, const Dn2CppNumber
             if (prec >= 1)
                 return dn2cpp_double_to_string_precision_c(v, prec, letter == 'g', nfi);
             [[fallthrough]];
+        case 0:
         case 'r':
         case 'R':
             // Round-trip: the shortest round-trippable form, also the meaning of "G"
@@ -1255,13 +1212,14 @@ Dn2CppString* dn2cpp_format_r8_c(double v, Dn2CppString* fmt, const Dn2CppNumber
             // "R"). A lowercase letter renders a lowercase exponent marker.
             return letter == 'r' || letter == 'g' ? dn2cpp_double_to_string_lower_c(v, nfi)
                                                   : dn2cpp_double_to_string_c(v, nfi);
+        case 'x':
+        case 'X':
+            return dn2cpp_hex_real(mag, neg, letter == 'X', prec, nfi);
         case 'p':
         case 'P':
         {
-            // Percent: scale by 100, group with the percent separators, then lay
-            // the magnitude into the culture's percent pos/neg pattern.
-            Dn2CppString* num = dn2cpp_localize_fixed_mag(mag * 100.0, prec < 0 ? nfi->percentDigits : prec,
-                nfi->percentGroup, nfi->percentDecimal, nfi->percentGroupSizes, nfi->percentGroupSizeCount, true);
+            Dn2CppString* num = dn2cpp_localize_fixed_mag(mag, prec < 0 ? nfi->percentDigits : prec,
+                nfi->percentGroup, nfi->percentDecimal, nfi->percentGroupSizes, nfi->percentGroupSizeCount, true, true);
             const char16_t* tpl = neg ? s_percentNeg[nfi->percentNegPattern % 12]
                                       : s_percentPos[nfi->percentPosPattern % 4];
             return dn2cpp_lay_pattern(tpl, u'%', nfi->percentSymbol, num, nfi->negativeSign);
@@ -1279,7 +1237,7 @@ Dn2CppString* dn2cpp_format_r8_c(double v, Dn2CppString* fmt, const Dn2CppNumber
             return dn2cpp_lay_pattern(tpl, u'$', nfi->currencySymbol, num, nfi->negativeSign);
         }
         default:
-            return dn2cpp_double_to_string_c(v, nfi);
+            dn2cpp_throw_sr0(&dn2cpp_format_exception_type, DN2CPP_SR_BAD_NUMERIC_FORMAT);
     }
 }
 
@@ -1295,6 +1253,8 @@ Dn2CppString* dn2cpp_format_r8(double v, Dn2CppString* fmt)
 // so they delegate to the double path.
 Dn2CppString* dn2cpp_format_r4_c(float v, Dn2CppString* fmt, const Dn2CppNumberFormatInfo* n)
 {
+    if (!std::isfinite(v))
+        return dn2cpp_float_to_string_c(v, n);
     if (!dn2cpp_is_standard_fmt(fmt))
         return dn2cpp_format_custom_real(v, 7, fmt, n);
     char letter; int prec;
