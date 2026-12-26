@@ -1934,7 +1934,7 @@ internal sealed partial class MethodCompiler
             if (!_readonlyAddress)
             {
                 // Promote loaded external identity without changing the slot's ABI.
-                expectedElement ??= CastTargetTypeInfoExpr(ResolveCastTarget(token), token)
+                expectedElement ??= CastTargetTypeInfoExpr(PromoteExternalTypeRef(element, token), token)
                     ?? throw new NotSupportedException($"Array address element {element} has no runtime identity");
                 Emit($"dn2cpp_sz_require_address_element({receiver}, {expectedElement});");
             }

@@ -328,6 +328,46 @@ if (metadataOnly)
         metadata.GetOrAddString("MethodSpecType"), metadata.GetOrAddBlob(methodSignature),
         specializedBody, MetadataTokens.ParameterHandle(1));
 }
+else
+{
+    // C# normally uses the .ref opcodes for concrete class loads and stores.
+    TypeReferenceHandle stream = metadata.AddTypeReference(coreRef,
+        metadata.GetOrAddString("System.IO"), metadata.GetOrAddString("Stream"));
+    foreach (var op in new[] { ILOpCode.Ldobj, ILOpCode.Stobj, ILOpCode.Initobj, ILOpCode.Ldelem, ILOpCode.Ldelema })
+    {
+        bool indexed = op is ILOpCode.Ldelem or ILOpCode.Ldelema;
+        int arity = indexed || op == ILOpCode.Stobj ? 2 : 1;
+        BlobBuilder signature = new();
+        new BlobEncoder(signature).MethodSignature().Parameters(arity,
+            result =>
+            {
+                if (op is ILOpCode.Stobj or ILOpCode.Initobj) result.Void();
+                else result.Type(op == ILOpCode.Ldelema).Type(stream, false);
+            },
+            parameters =>
+            {
+                if (indexed)
+                {
+                    parameters.AddParameter().Type().SZArray().Type(stream, false);
+                    parameters.AddParameter().Type().Int32();
+                }
+                else
+                {
+                    parameters.AddParameter().Type(true).Type(stream, false);
+                    if (op == ILOpCode.Stobj) parameters.AddParameter().Type().Type(stream, false);
+                }
+            });
+        InstructionEncoder il = new(new BlobBuilder());
+        il.OpCode(ILOpCode.Ldarg_0);
+        if (arity == 2) il.OpCode(ILOpCode.Ldarg_1);
+        il.OpCode(op);
+        il.Token(stream);
+        il.OpCode(ILOpCode.Ret);
+        metadata.AddMethodDefinition(MethodAttributes.Public | MethodAttributes.Static, MethodImplAttributes.IL,
+            metadata.GetOrAddString("Stream" + op), metadata.GetOrAddBlob(signature),
+            bodyEncoder.AddMethodBody(il, maxStack: arity), MetadataTokens.ParameterHandle(1));
+    }
+}
 metadata.AddTypeDefinition(TypeAttributes.NotPublic, default, metadata.GetOrAddString("<Module>"),
     default, field, method);
 metadata.AddTypeDefinition(TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Sealed,

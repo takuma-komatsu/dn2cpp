@@ -178,6 +178,15 @@ internal sealed partial class MethodCompiler
         return $" (assembly '{asm}')";
     }
 
+    // Preserve the external ABI (e.g. System.Type) when it exists. Otherwise
+    // a loaded reference type supplies the storage and stack representation.
+    private TypeDesc ResolveStorageTypeToken(int token)
+    {
+        var t = ResolveTypeToken(token);
+        return t.Kind == TypeKind.External && CppTypes.ExternalCppName(t.ExternalName) is null
+            ? PromoteExternalTypeRef(t, token) : t;
+    }
+
     /// <summary>Resolves a <c>castclass</c>/<c>isinst</c>/catch/<c>ldtoken</c> TARGET type token.
     /// Unlike <see cref="ResolveTypeToken"/>, which degrades a cross-assembly reference
     /// TypeRef to a catch-all <c>External</c>, this promotes such a degraded reference type
@@ -189,9 +198,10 @@ internal sealed partial class MethodCompiler
     /// exception type stays <c>External</c>: <see cref="TypeInfoExpr"/> maps it to the shared
     /// runtime handle, so the cast still verifies a real type with no per-type emitted
     /// symbol.</summary>
-    private TypeDesc ResolveCastTarget(int token)
+    private TypeDesc ResolveCastTarget(int token) => PromoteExternalTypeRef(ResolveTypeToken(token), token);
+
+    private TypeDesc PromoteExternalTypeRef(TypeDesc t, int token)
     {
-        var t = ResolveTypeToken(token);
         if (t is not { Kind: TypeKind.External, ExternalName: { } name }
             || CoreIntrinsics.RuntimeExceptionTypeInfo(name) is not null)
             return t;
