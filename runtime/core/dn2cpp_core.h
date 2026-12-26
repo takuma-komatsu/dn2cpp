@@ -9237,11 +9237,25 @@ struct Dn2CppISB
     char16_t* buf;
     int32_t length;
     int32_t capacity;
+    Dn2CppObject* provider = nullptr;
+    bool hasCustomFormatter = false;
 };
 
-// Create a new builder. The literalLength/formattedCount args hint the initial
-// capacity but are not binding (the buffer grows as needed).
-Dn2CppISB dn2cpp_isb_new(int32_t literalLength, int32_t formattedCount);
+// Keep the pool's return value small and never retain a provider in it.
+struct Dn2CppISBBuffer
+{
+    char16_t* buf;
+    int32_t capacity;
+};
+Dn2CppISBBuffer dn2cpp_isb_rent(int32_t literalLength, int32_t formattedCount);
+inline Dn2CppISB dn2cpp_isb_new(int32_t literalLength, int32_t formattedCount)
+{
+    auto buffer = dn2cpp_isb_rent(literalLength, formattedCount);
+    return { buffer.buf, 0, buffer.capacity };
+}
+Dn2CppISB dn2cpp_isb_new(int32_t literalLength, int32_t formattedCount, Dn2CppObject* provider);
+void dn2cpp_set_custom_formatter_dispatch(const Dn2CppTypeInfo* interfaceType, int32_t slot);
+Dn2CppString* dn2cpp_isb_format_hole(const Dn2CppISB* h, Dn2CppObject* obj, Dn2CppString* spec);
 // Append a string as-is, whether it is a literal or an unaligned hole.
 void dn2cpp_isb_append_literal(Dn2CppISB* h, Dn2CppString* s);
 void dn2cpp_isb_append_chars(Dn2CppISB* h, const char16_t* chars, int32_t count);

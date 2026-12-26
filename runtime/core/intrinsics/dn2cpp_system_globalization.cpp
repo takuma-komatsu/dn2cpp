@@ -2306,6 +2306,45 @@ Dn2CppObject* dn2cpp_format_provider_get_format(Dn2CppObject* provider, Dn2CppTy
     return getFormat(provider, requested);
 }
 
+static const Dn2CppTypeInfo* dn2cpp_custom_formatter_interface = nullptr;
+static int32_t dn2cpp_custom_formatter_slot = 0;
+
+void dn2cpp_set_custom_formatter_dispatch(const Dn2CppTypeInfo* interfaceType, int32_t slot)
+{
+    dn2cpp_custom_formatter_interface = interfaceType;
+    dn2cpp_custom_formatter_slot = slot;
+}
+
+static Dn2CppObject* dn2cpp_isb_custom_formatter(Dn2CppObject* provider)
+{
+    return dn2cpp_format_provider_get_format(provider, dn2cpp_get_type_from_handle(dn2cpp_custom_formatter_interface),
+        dn2cpp_format_provider_interface, dn2cpp_format_provider_slot);
+}
+
+Dn2CppISB dn2cpp_isb_new(int32_t literalLength, int32_t formattedCount, Dn2CppObject* provider)
+{
+    auto h = dn2cpp_isb_new(literalLength, formattedCount);
+    h.provider = provider;
+    // CoreLib probes for a nonnull result once. The provider may return a
+    // different formatter for each hole, so only the flag survives the probe.
+    if (provider != nullptr && dn2cpp_custom_formatter_interface != nullptr && dn2cpp_nfi_box_ti(provider) == nullptr)
+        h.hasCustomFormatter = dn2cpp_isb_custom_formatter(provider) != nullptr;
+    return h;
+}
+
+Dn2CppString* dn2cpp_isb_format_hole(const Dn2CppISB* h, Dn2CppObject* obj, Dn2CppString* spec)
+{
+    if (!h->hasCustomFormatter)
+        return dn2cpp_format_hole_value(obj, spec, h->provider);
+    auto* formatter = dn2cpp_castclass(dn2cpp_isb_custom_formatter(h->provider), dn2cpp_custom_formatter_interface);
+    if (formatter == nullptr)
+        return nullptr;
+    const void** methods = dn2cpp_resolve_interface(formatter->type, dn2cpp_custom_formatter_interface);
+    auto format = reinterpret_cast<Dn2CppString* (*)(Dn2CppObject*, Dn2CppString*, Dn2CppObject*, Dn2CppObject*)>(
+        const_cast<void*>(methods[dn2cpp_custom_formatter_slot]));
+    return format(formatter, spec, obj, h->provider);
+}
+
 const Dn2CppNumberFormatInfo* dn2cpp_format_provider_nfi(Dn2CppObject* provider,
     const Dn2CppTypeInfo* interfaceType, int32_t slot)
 {

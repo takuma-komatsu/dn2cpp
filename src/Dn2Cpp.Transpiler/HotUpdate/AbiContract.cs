@@ -54,8 +54,9 @@ internal static class AbiContract
     /// 14 = TextInfo has its own culture-owned managed object.
     /// 15 = culture and number-format fields store managed references and
     /// their native payloads carry wrapper identity.
+    /// 16 = interpolated string handlers carry provider and custom formatter state.
     /// Bump on any future layout-mapping change.</summary>
-    public const int LayoutPolicyVersion = 15;
+    public const int LayoutPolicyVersion = 16;
 
     /// <summary>Serializes canonical contract v1 over the emitted classes. The
     /// serialization is symbolic — type names and base chains, layout

@@ -71,7 +71,8 @@ vector_section_witnesses() {
         'as.callable-enum|exception=System.NotSupportedException|effects=A' \
         'as.explicit-decimal|exception=System.NotSupportedException|effects=A' \
         'as.forwarded-decimal|exception=System.NotSupportedException|effects=A' \
-        '-- concrete vector reductions end --' '-- vector probe complete --' --count 1 --policy crlf
+        '-- concrete vector reductions end --' '-- vector probe complete --' \
+        'vector interpolation de=True,True,True' --count 1 --policy crlf
     gate_output match-record "$1" 'block repeat and low-byte checks=[1-9][0-9]*' --count 1 --policy crlf
 }
 

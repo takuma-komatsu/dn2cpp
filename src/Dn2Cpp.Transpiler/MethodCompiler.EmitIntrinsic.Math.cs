@@ -839,7 +839,7 @@ internal sealed partial class MethodCompiler
     /// static type <paramref name="t"/> into a <c>Dn2CppString*</c> C++ expression,
     /// honoring the <c>:fmt</c> specifier carried by <paramref name="formatExpr"/>
     /// (a <c>Dn2CppString*</c> or <c>nullptr</c>). Emits temps for the enum lookup as needed.</summary>
-    private string FormatInterpolationHole(TypeDesc t, StackEntry val, string formatExpr)
+    private string FormatInterpolationHole(TypeDesc t, StackEntry val, string formatExpr, string provider = "nullptr")
     {
         if (t.IsString)
             return Cast(val, "Dn2CppString*");
@@ -964,8 +964,10 @@ internal sealed partial class MethodCompiler
             string vec = val.Kind == StackKind.Ptr
                 ? $"(*({vecCpp}*)({val.Expr}))"
                 : Cast(val, vecCpp);
+            bool numerics = vecCpp == "Dn2CppVectorT";
+            string nfi = numerics && provider != "nullptr" ? $"dn2cpp_format_provider_nfi({provider})" : "nullptr";
             return $"dn2cpp_vec_tostring<{VecLaneCpp(element)}, {VecWidthBytes(vecCpp)}>"
-                + $"({vec}, {formatExpr}, nullptr, {(vecCpp == "Dn2CppVectorT" ? 1 : 0)})";
+                + $"({vec}, {formatExpr}, {nfi}, {(numerics ? 1 : 0)})";
         }
         if (t is { Kind: TypeKind.Class,
                 Class: { IntrinsicCppName: not null } intrinsic })
@@ -1003,11 +1005,12 @@ internal sealed partial class MethodCompiler
                 // A canonical integer can also be an enum inside a nullable.
                 TaintIfCanonical(underlying, "enum-interpolation");
                 if (underlying is { Kind: TypeKind.Class, Class: { } inner }
-                    && (inner.IsEnum || Comp.InterpolationFormatter(inner) is not null))
+                    && (inner.IsEnum || inner.IntrinsicCppName == "Dn2CppVectorT" && CoreIntrinsics.IsVectorValueClass(inner)
+                        || Comp.InterpolationFormatter(inner) is not null))
                 {
                     if (!inner.IsEnum)
                         Comp.ReachFormattableDispatch();
-                    return $"dn2cpp_format_hole_value({BoxFormatValue(t, val)}, {formatExpr}, nullptr)";
+                    return $"dn2cpp_format_hole_value({BoxFormatValue(t, val)}, {formatExpr}, {provider})";
                 }
             }
             string ct = CppTypes.Of(t);
@@ -1017,11 +1020,11 @@ internal sealed partial class MethodCompiler
                 if (formatter.DeclaringClass.IsInterface)
                 {
                     Comp.ReachFormattableDispatch();
-                    return $"dn2cpp_format_hole_value({BoxFormatValue(t, val)}, {formatExpr}, nullptr)";
+                    return $"dn2cpp_format_hole_value({BoxFormatValue(t, val)}, {formatExpr}, {provider})";
                 }
                 string tmp = NewTemp(ct);
                 Emit($"{tmp} = {Cast(val, ct)};");
-                string args = ArgsWithRgctx($"&{tmp}, {formatExpr}, nullptr", formatter);
+                string args = ArgsWithRgctx($"&{tmp}, {formatExpr}, {provider}", formatter);
                 return GuardEnteredCall(formatter, $"{DirectCallSym(formatter)}({args})");
             }
             if (formatExpr != "nullptr" && Compilation.EffectiveToStringFormat(vh) is { } vhTsF)

@@ -63,7 +63,7 @@ internal sealed partial class MethodCompiler
 
     // Native integer storage is signed even for UIntPtr. Lane operations
     // need the managed signedness for comparisons and magnitude selection.
-    private static string VecLaneCpp(TypeDesc elem) =>
+    internal static string VecLaneCpp(TypeDesc elem) =>
         elem.Primitive == PrimitiveTypeCode.UIntPtr ? "uintptr_t" : CppTypes.StorageOf(elem);
 
     /// <summary>Whether <c>Vector*&lt;T&gt;.IsSupported</c> is true in real .NET — the

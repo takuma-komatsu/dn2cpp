@@ -1702,27 +1702,13 @@ internal sealed partial class MethodCompiler
                 $"dn2cpp_dependenthandle_alloc((Dn2CppObject*)({target.Expr}), (Dn2CppObject*)({dependent.Expr}))");
             return;
         }
-        // new DefaultInterpolatedStringHandler(int literalLength, int formattedCount,
-        // [IFormatProvider], [Span<char> initialBuffer]) — DISH is an intrinsic value
-        // type (the growable Dn2CppISB buffer). The usual `$"..."` lowering constructs it
-        // with `ldloca + call.ctor` (handled in EmitIntrinsic), but Roslyn emits a
-        // value-type `newobj` for some shapes — notably an interpolated string inside a
-        // `try` block — and then `stloc`s the value into a temp. Push the constructed ISB
-        // value, mirroring the TimeSpan/DateTime value-type newobj path; the subsequent
-        // ldloca + AppendLiteral/AppendFormatted/ToStringAndClear calls run on its address
-        // exactly as in the ldloca-first path. Extra provider/initialBuffer args are popped
-        // and discarded (we keep InvariantCulture and own the buffer). DISH is
-        // intrinsic so reachability already skips its ctor body (ResolveCallTarget→null).
+        // In a try block Roslyn may construct the handler via newobj instead
+        // of calling its constructor on the address of a local.
         if (NewobjTypeName(handle) == "System.Runtime.CompilerServices.DefaultInterpolatedStringHandler"
             && handle.Kind is HandleKind.MemberReference or HandleKind.MethodDefinition)
         {
             var dsig = DecodeCtorSignature(handle);
-            for (int i = dsig.ParameterTypes.Length - 1; i >= 2; i--)
-                Pop(); // provider and/or initialBuffer span
-            var formattedCount = Pop();
-            var literalLength = Pop();
-            Push(StackKind.Struct, "Dn2CppISB",
-                $"dn2cpp_isb_new({literalLength.Expr}, {formattedCount.Expr})");
+            Push(StackKind.Struct, "Dn2CppISB", PopInterpolationHandlerCtor(dsig.ParameterTypes.Length, out _));
             return;
         }
         if (NewobjTypeName(handle) is { } headerType && headerType is "System.Object" or "System.Threading.Lock")

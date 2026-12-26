@@ -1726,24 +1726,33 @@ internal sealed partial class CppEmitter
                     equals = $"&dn2cpp_vec_value_box_equals<{element}, {width}>";
                     var entries = new List<string>();
                     var aliases = new HashSet<ClassInfo>();
+                    void AddVectorSlot(MethodInfo declaration, string stem, string target)
+                    {
+                        if (declaration.VtableSlot < 0)
+                            throw new InvalidOperationException($"Vector<T> {declaration.DeclaringClass.FullName} slot is unassigned");
+                        var slots = Enumerable.Repeat("nullptr", declaration.VtableSlot + 1).ToArray();
+                        slots[declaration.VtableSlot] = $"(const void*)&{target}";
+                        _sb.AppendLine($"static const void* {stem}_slots[] = {{ {string.Join(", ", slots)} }};");
+                        entries.Add($"{{ {_e.TypeInfoRef(declaration.DeclaringClass, "vector value interface")}, {stem}_slots }}");
+                    }
                     foreach (var itf in _e._emit.OrderBy(t => t.CppName, StringComparer.Ordinal))
                     {
                         if (!CoreIntrinsics.IsVectorValueEquatable(itf, c))
                             continue;
                         var declaration = itf.Methods.SingleOrDefault(CoreIntrinsics.IsVectorValueEquatableMethod)
                             ?? throw new NotSupportedException("Vector<T> IEquatable slot requires its exact declaration");
-                        if (declaration.VtableSlot < 0)
-                            throw new InvalidOperationException("Vector<T> IEquatable slot is unassigned");
                         string stem = $"vector_value_itf_{c.CppName}_{itf.CppName}";
                         _sb.AppendLine($"static int32_t {stem}_equals({itf.CppStructName}* self, {cpp} other) {{ {cpp} value; std::memcpy(&value, (Dn2CppObject*)self + 1, sizeof(value)); return dn2cpp_vec_value_equals<{element}, {width}>(value, other); }}");
-                        var slots = Enumerable.Repeat("nullptr", declaration.VtableSlot + 1).ToArray();
-                        slots[declaration.VtableSlot] = $"(const void*)&{stem}_equals";
-                        _sb.AppendLine($"static const void* {stem}_slots[] = {{ {string.Join(", ", slots)} }};");
-                        entries.Add($"{{ {_e.TypeInfoRef(itf, "vector value interface")}, {stem}_slots }}");
+                        AddVectorSlot(declaration, stem, $"{stem}_equals");
                         aliases.Add(itf);
                         if (_c.SharedGenericsEnabled && _c.CanonicalInterfaceOf(itf) is { } canonical
                             && _e.HasCanonicalAliasRows(canonical) && aliases.Add(canonical))
                             entries.Add($"{{ {_e.TypeInfoRef(canonical, "vector value canonical interface")}, {stem}_slots }}");
+                    }
+                    if (cpp == "Dn2CppVectorT" && _c.FormattableDispatch is { } formattable)
+                    {
+                        string lane = MethodCompiler.VecLaneCpp(c.Context.TypeArgs[0]);
+                        AddVectorSlot(formattable, $"vector_format_{c.CppName}", $"dn2cpp_vec_box_format<{lane}, {width}>");
                     }
                     if (entries.Count > 0)
                     {

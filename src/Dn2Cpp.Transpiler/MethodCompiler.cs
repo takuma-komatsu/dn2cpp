@@ -2332,6 +2332,8 @@ internal sealed partial class MethodCompiler : IEvalStack
 
     private void StoreLocal(int index)
     {
+        if (_handlerLocal is { } handler && handler.Index == index)
+            handler.Plain = false;
         var local = _locals[index];
         var value = Pop();
         Emit($"{local.Name} = {CoerceToSlot(value, local.Type, local.CppType)};");
@@ -2931,6 +2933,8 @@ internal sealed partial class MethodCompiler : IEvalStack
                 // full-width promoted slot, never a reinterpreted buffer pointer
                 // that happens to carry the same C++ pointer type.
                 _stack[^1] = _stack[^1] with { SlotAddr = true };
+                if (v.Type is { Kind: TypeKind.Class, Class.FullName: "System.Runtime.CompilerServices.DefaultInterpolatedStringHandler" })
+                    LoadHandlerAddress((int)insn.Operand);
                 break;
             }
             case ILOpCode.Ldarga_s: case ILOpCode.Ldarga:
@@ -2956,6 +2960,8 @@ internal sealed partial class MethodCompiler : IEvalStack
             case ILOpCode.Dup:
             {
                 var e = Pop();
+                if (_handlerLocal is { } handler && ReferenceEquals(e, handler.Address))
+                    handler.Escaped = true;
                 _stack.Add(e);
                 _stack.Add(e);
                 break;

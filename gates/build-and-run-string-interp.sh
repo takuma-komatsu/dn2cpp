@@ -28,6 +28,7 @@
 # Generic interpolation preserves enum names at each integer width.
 # Generic fields preserve numeric format providers across tuple copies and ref writes.
 # Boxed holes honor format specifiers and dispatch user IFormattable implementations.
+# string.Create honors explicit and custom providers across both handler construction paths.
 # Integers in holes, joins, StringBuilder, Convert.ToString, Console and TryFormat
 # take the current culture's negative sign, unless a provider or a radix is given.
 # A double prints every digit that a three-digit precision asks for.
@@ -148,6 +149,8 @@ gate_extra_asserts() {
     gate_output byte-witness "$out/native.stdout" 'boxed holes=00FF|1.50|2026|5' \
         'invalid enum hole=FormatException' 'money holes=fmt(null)|fmt(abc)|fmt(iface)|fmt(null)' \
         'money format=fmt(null)|fmt(abc)' --count 1 --policy crlf
+    gate_output byte-witness "$out/native.stdout" 'create invariant=1234.5' 'create null=1234,5' \
+        'create buffer=~7|[  1:50]' 'create custom=D4:42' 'create currency=$1,234.50' --count 1 --policy crlf
 
     gate_capture_ok "$out/negative-holes-before" run_bounded dotnet "$_CG_APP" before-negative-holes
     gate_output select "$out/native.stdout" "$out/negative-holes-prefix.stdout" \
