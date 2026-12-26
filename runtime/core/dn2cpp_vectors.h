@@ -178,6 +178,16 @@ static inline Dn2CppString* dn2cpp_vec_box_tostring(Dn2CppObject* boxed)
     return dn2cpp_vec_tostring<T, N>(value, nullptr, nullptr, NumericsVector);
 }
 
+// Only System.Numerics.Vector<T> implements IFormattable. The box payload
+// can have less alignment than the native vector.
+template <class T, int N>
+static inline Dn2CppString* dn2cpp_vec_box_format(Dn2CppObject* boxed, Dn2CppString* format, Dn2CppObject* provider)
+{
+    Dn2CppVec<N> value;
+    std::memcpy(&value, boxed + 1, sizeof(value));
+    return dn2cpp_vec_tostring<T, N>(value, format, dn2cpp_format_provider_nfi(provider), 1);
+}
+
 // Value equality is distinct from numeric masks/reductions: paired NaNs compare
 // equal. Lane access and hashing share scalar semantics, including signed zero.
 template <class T, int N = 16>

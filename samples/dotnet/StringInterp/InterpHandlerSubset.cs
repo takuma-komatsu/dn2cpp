@@ -2,7 +2,7 @@
 // The DefaultInterpolatedStringHandler 3/4-arg constructors and the
 // `string.Create(IFormatProvider?, Span<char>, ref handler)` factory Roslyn emits for an
 // interpolated string over a stack-allocated buffer — the shape `KeyValuePair.ToString`
-// takes. The handler is the growable Dn2CppISB, so provider/initialBuffer are discarded.
+// takes. The provider applies to the holes even when the handler owns its buffer.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -110,6 +110,34 @@ class Program
         IFormattable formattable = money;
         Console.WriteLine($"money holes={money}|{money:abc}|{formattable:iface}|{Try(() => money)}");
         Console.WriteLine("money format=" + string.Format("{0}|{0:abc}", money));
+    }
+
+    private sealed class HoleFormatter : IFormatProvider, ICustomFormatter
+    {
+        public object? GetFormat(Type? type) => type == typeof(ICustomFormatter) ? this : null;
+
+        public string Format(string? format, object? value, IFormatProvider? provider) =>
+            ReferenceEquals(this, provider) ? format + ":" + value : "wrong provider";
+    }
+
+    internal static void __CreateProviderGate()
+    {
+        CultureInfo.CurrentCulture = new CultureInfo("de-DE");
+        Console.WriteLine("create invariant=" + string.Create(CultureInfo.InvariantCulture, $"{1234.5}"));
+        Console.WriteLine("create null=" + string.Create(null, $"{1234.5}"));
+        var nfi = new NumberFormatInfo { NegativeSign = "~", NumberDecimalSeparator = ":" };
+        object boxed = 1.5m;
+        Console.WriteLine("create buffer=" + string.Create(nfi, stackalloc char[16], $"{-7}|[{boxed,6:F2}]"));
+        Console.WriteLine("create custom=" + string.Create(new HoleFormatter(), $"{42:D4}"));
+        // Roslyn also constructs handlers via newobj inside a try block.
+        try
+        {
+            Console.WriteLine("create currency=" + string.Create(new CultureInfo("en-US"), $"{1234.5:C}"));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        }
     }
 
     private enum I8 : sbyte { Signed = sbyte.MinValue }

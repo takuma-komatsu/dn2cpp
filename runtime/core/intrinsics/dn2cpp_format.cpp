@@ -66,7 +66,7 @@ struct Dn2CppISBPool
 {
     static constexpr int32_t Depth = 4;          // a hole can build a string of its own
     static constexpr int32_t MaxCapacity = 1024; // a long string must not keep its memory
-    Dn2CppISB* spare;
+    Dn2CppISBBuffer* spare;
     int32_t count;
 };
 DN2CPP_CONSTINIT static thread_local Dn2CppISBPool t_isb_pool{};
@@ -94,18 +94,18 @@ static void dn2cpp_isb_ensure(Dn2CppISB* h, int32_t needed)
     h->capacity = newCap;
 }
 
-Dn2CppISB dn2cpp_isb_new(int32_t literalLength, int32_t formattedCount)
+Dn2CppISBBuffer dn2cpp_isb_rent(int32_t literalLength, int32_t formattedCount)
 {
     const int32_t cap = std::max(literalLength + formattedCount * 11, 64); // heuristic from .NET
     Dn2CppISBPool& pool = t_isb_pool;
     if (pool.count > 0)
     {
         // One that is too small makes room for the larger one that replaces it.
-        const Dn2CppISB& spare = pool.spare[--pool.count];
+        const auto& spare = pool.spare[--pool.count];
         if (spare.capacity >= cap)
             return spare;
     }
-    return { static_cast<char16_t*>(dn2cpp_alloc_atomic(static_cast<size_t>(cap) * sizeof(char16_t))), 0, cap };
+    return { static_cast<char16_t*>(dn2cpp_alloc_atomic(static_cast<size_t>(cap) * sizeof(char16_t))), cap };
 }
 
 // Keeps the buffer, so a handler over one in a runtime function's frame must end with
@@ -117,10 +117,10 @@ Dn2CppString* dn2cpp_isb_to_string(Dn2CppISB* h)
     {
         Dn2CppISBPool& pool = t_isb_pool;
         if (pool.spare == nullptr)
-            pool.spare = static_cast<Dn2CppISB*>(dn2cpp_alloc_pinned(Dn2CppISBPool::Depth * sizeof(Dn2CppISB)));
+            pool.spare = static_cast<Dn2CppISBBuffer*>(dn2cpp_alloc_pinned(Dn2CppISBPool::Depth * sizeof(Dn2CppISBBuffer)));
         if (pool.count < Dn2CppISBPool::Depth)
         {
-            Dn2CppISB& spare = pool.spare[pool.count++];
+            auto& spare = pool.spare[pool.count++];
             spare.capacity = h->capacity;
             if (spare.buf != h->buf)
                 dn2cpp_gc_store_ref(&spare.buf, h->buf);

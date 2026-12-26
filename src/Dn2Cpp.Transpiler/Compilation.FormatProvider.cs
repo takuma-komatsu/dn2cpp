@@ -4,6 +4,27 @@ internal sealed partial class Compilation
 {
     internal MethodInfo? FormatProviderGetFormat { get; private set; }
     internal MethodInfo? FormattableDispatch { get; private set; }
+    internal MethodInfo? CustomFormatterDispatch { get; private set; }
+
+    // A handler with a user provider asks for ICustomFormatter even if all
+    // holes have a built-in format or the formatter lives on another object.
+    internal void ReachCustomFormatterDispatch()
+    {
+        if (CustomFormatterDispatch is not null)
+            return;
+        var itf = FindClassByFullName("System.ICustomFormatter")
+            ?? throw new NotSupportedException("Custom interpolation requires ICustomFormatter");
+        EnsureCompleted(itf);
+        var slot = itf.Methods.FirstOrDefault(m => !m.IsStatic && m.Name == "Format"
+            && m.Signature.ReturnType.IsString && m.Signature.ParameterTypes is
+                [{ IsString: true }, { IsObject: true }, { Kind: TypeKind.Class, Class.FullName: "System.IFormatProvider" }])
+            ?? throw new NotSupportedException("ICustomFormatter.Format has no supported slot");
+        CustomFormatterDispatch = slot;
+        ReachFormatProviderGetFormat();
+        NoteReferencedType(itf);
+        ReachUsedVirtual(slot);
+        DrainIfIdle();
+    }
 
     private MethodInfo? FormattableSlot()
     {

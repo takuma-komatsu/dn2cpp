@@ -282,6 +282,15 @@ internal static partial class Program
         NumericsArithmetic();
         if (args.Length > 0 && args[0] == "before-portable-vectors") return;
         PortableVectors();
+
+        var de = new CultureInfo("de-DE");
+        var vn = new Vector<float>(1.5f);
+        object boxed = vn;
+        Vector<float>? nullable = vn;
+        string expected = vn.ToString("F2", de);
+        Console.WriteLine("vector interpolation de=" + (string.Create(de, $"{vn:F2}") == expected)
+            + "," + (string.Create(de, $"{boxed:F2}") == expected)
+            + "," + (string.Create(de, $"{nullable:F2}") == expected));
     }
 
     private static void PortableVectors()
