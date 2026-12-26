@@ -48,6 +48,8 @@ namespace SpanOps
             Console.WriteLine(double.TryParse("1.25"u8, out double value) && value == 1.25);
             Console.WriteLine(MathF.Round(2.5f, MidpointRounding.ToEven) == 2.0f);
             Console.WriteLine("span numeric smoke end");
+
+            MemoryMarshalSubset.Program.AliasedViews();
         }
     }
 }

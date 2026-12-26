@@ -30,6 +30,7 @@
 # Decimal storage is observable through AsBytes and MemoryMarshal Read/Write;
 # raw bytes and bit-exact round-trips include signed zero and trailing scale.
 # Overlapping CopyTo/TryCopyTo cover scalar storage and GC references.
+# Aliased ref, span, pointer and struct field accesses observe writes across types.
 source "$(dirname "$0")/_common.sh"
 source "$(dirname "$0")/_memorymarshal-bounds-probe.sh"
 DN2CPP_GATE_EXTRA_INPUTS="${DN2CPP_GATE_EXTRA_INPUTS:-} gates/_memorymarshal-bounds-probe.sh"
@@ -77,6 +78,8 @@ gate_extra_asserts() {
         --from '== span numeric smoke ==' --through 'span numeric smoke end' --policy crlf || return $?
     printf '%s\n' '== span numeric smoke ==' True True True True 'span numeric smoke end' \
         > "$out/span-numeric-smoke.expected"
+    gate_output witness "$output" --policy crlf 'aliased views=1073741824 1073741824 1073741824 1073741824 read=1' || return $?
+    gate_output witness "$output" --policy crlf 'aliased receivers=True' || return $?
     gate_output compare "$out/span-numeric-smoke.stdout" "$out/span-numeric-smoke.expected" --policy crlf
 }
 

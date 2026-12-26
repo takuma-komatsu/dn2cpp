@@ -4581,12 +4581,10 @@ internal sealed partial class MethodCompiler
         if (c is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Char })
             return $"((int32_t)({ReadCharReceiver(receiver)}))";
 
-        string ptrExpr = receiver.Expr;
         string ct = CppTypes.Of(c);
         string st = CppTypes.StorageOf(c);
-        return st == ct
-            ? $"(*({ct}*)({ptrExpr}))"
-            : $"(({ct})(*({st}*)({ptrExpr})))";
+        string value = ReadAddress(receiver, st);
+        return st == ct ? value : $"(({ct})({value}))";
     }
 
     /// <summary><see cref="ConstrainedReceiverValue"/> as the callee reads it: a

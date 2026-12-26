@@ -106,4 +106,72 @@ internal static class Program
             ref Unsafe.As<string, byte>(ref MemoryMarshal.GetArrayDataReference(gas)),
             ref gasRef));                                 // True
     }
+
+    internal static unsafe void AliasedViews()
+    {
+        int[] cells = new int[1];
+        int read = ReadView(cells, ref Unsafe.As<int, short>(ref cells[0]));
+        int byRef = RefView(cells, ref Unsafe.As<int, float>(ref cells[0]));
+        int span = SpanView(cells, MemoryMarshal.Cast<int, float>(cells));
+        int cell = 0;
+        int pointer = PointerView(&cell, (float*)&cell);
+        IntCell item = default;
+        int field = FieldView(ref item, ref Unsafe.As<IntCell, FloatCell>(ref item));
+        Console.WriteLine($"aliased views={byRef} {span} {pointer} {field} read={read}");
+        ref float view = ref Unsafe.As<int, float>(ref cells[0]);
+        Console.WriteLine($"aliased receivers={ReceiverView(cells, ref view, ref view)}");
+    }
+
+    // The callee must account for overlap even when it cannot see the cast.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int ReadView(int[] cells, ref short view)
+    {
+        short before = view;
+        cells[0] = 0x00010001; // Both halves change on either byte order.
+        return view - before;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int RefView(int[] cells, ref float view)
+    {
+        cells[0] = 1;
+        view = 2f;
+        return cells[0];
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int SpanView(int[] cells, Span<float> view)
+    {
+        cells[0] = 1;
+        view[0] = 2f;
+        return cells[0];
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool ReceiverView<T>(int[] cells, ref float direct, ref T constrained) where T : struct
+    {
+        int first = direct.GetHashCode();
+        int second = constrained.GetHashCode();
+        cells[0] = 0;
+        return direct.GetHashCode() != first && constrained.GetHashCode() != second;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static unsafe int PointerView(int* cell, float* view)
+    {
+        *cell = 1;
+        *view = 2f;
+        return *cell;
+    }
+
+    private struct IntCell { public int X; }
+    private struct FloatCell { public float X; }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int FieldView(ref IntCell cell, ref FloatCell view)
+    {
+        cell.X = 1;
+        view.X = 2f;
+        return cell.X;
+    }
 }

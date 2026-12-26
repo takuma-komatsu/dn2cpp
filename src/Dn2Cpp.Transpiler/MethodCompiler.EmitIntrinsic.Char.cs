@@ -15,9 +15,7 @@ internal sealed partial class MethodCompiler
 
         // A byref can name packed storage or a promoted slot whose provenance
         // was lost. Read only the code unit without assuming type or alignment.
-        string value = NewTemp("char16_t");
-        Emit($"std::memcpy(&{value}, (const void*)({receiver.Expr}), sizeof({value}));");
-        return value;
+        return CopyFromAddress("char16_t", receiver.Expr);
     }
 
     private bool TryEmitCharIntrinsic(string declType, string name, MethodSignature<TypeDesc> sig)

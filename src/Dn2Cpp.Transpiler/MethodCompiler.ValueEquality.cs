@@ -120,7 +120,7 @@ internal sealed partial class MethodCompiler
         }
         else
         {
-            string read = VectorStorageFieldRead(cls, field, owner)
+            string read = CopiedFieldRead(cls, field, owner)
                 ?? FieldAccess(cls, field, owner) + (cls.InlineArrayLength > 0 ? "[0]" : "");
             Emit($"{value} = {read};");
         }
