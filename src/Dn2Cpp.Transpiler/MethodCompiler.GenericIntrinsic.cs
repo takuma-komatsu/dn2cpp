@@ -1972,12 +1972,10 @@ internal sealed partial class MethodCompiler
         }
 
         // Task.Run<TResult>(Func<TResult> [, CancellationToken]) -> Task<TResult>,
-        // dispatched to the real worker pool. The result kind selects the run thunk;
-        // the worker completes the task and the async↔thread bridge resumes the awaiter
-        // on its own thread. Task.Run<TResult>(Func<Task<TResult>>) is the async-lambda unwrap
-        // overload (the delegate returns Task<TResult>): one runtime entry point settles
-        // the outer Task<TResult> with the inner task's result/fault/cancellation — the
-        // 8-byte result slot copies opaquely, the awaiter reinterprets it by TResult.
+        // dispatched to the worker pool. The result kind selects the run thunk.
+        // Task.Run<TResult>(Func<Task<TResult>>) forwards the inner task's result,
+        // fault or cancellation to the outer task. The awaiter interprets the
+        // copied result slot as TResult.
         if (declType == "System.Threading.Tasks.Task" && name == "Run")
         {
             var tres = methodArgs[0];
@@ -1996,7 +1994,6 @@ internal sealed partial class MethodCompiler
             }
             if (returnsTask)
             {
-                // A returned inner task can own this worker's scheduler callbacks.
                 PushStampedTask($"dn2cpp_task_run_nested((Dn2CppObject*)({del.Expr}), DN2CPP_TASK_DENY_CHILD_ATTACH, {source})",
                     rsig.ReturnType);
                 return;
@@ -2012,8 +2009,7 @@ internal sealed partial class MethodCompiler
         // Task(<T>).ContinueWith<TNewResult>(Func<Task(<T>), TNewResult> [, hints...])
         // -> Task<TNewResult>: register the continuation on the antecedent and settle
         // the returned task with the delegate's result once it completes (see
-        // dn2cpp_task_continue_with — the delegate runs with the settled antecedent on
-        // the registering thread's scheduler). The result kind picks the invoke thunk
+        // dn2cpp_task_continue_with). The result kind picks the invoke thunk
         // like Task.Run<TResult>; the signature's !0 (Task<T>'s T) is closed by the
         // MemberRef's TypeSpec parent context (a TypeRef parent — the non-generic Task
         // receiver — has none). TaskContinuationOptions travels to the runtime node
@@ -2367,11 +2363,8 @@ internal sealed partial class MethodCompiler
     // [, TaskCreationOptions] [, TaskScheduler]) -> Task<TResult>, dispatched to
     // the same worker pool as Task.Run<TResult>, with the selected scheduler
     // visible to the delegate. StartNew returns Task<Task<T>> for an async delegate.
-    // A Task-returning delegate takes the dedicated dn2cpp_task_run_nested path —
-    // the worker settles the outer task with the inner task pointer as soon as
-    // the delegate returns, then drains its own scheduler until the inner settles
-    // (a suspended async lambda parks its timers/continuations on that worker's
-    // thread-local scheduler, which no other thread can drive).
+    // dn2cpp_task_run_nested publishes the inner task as the outer result
+    // as soon as the delegate returns, even when the inner task is pending.
     // An unsupported result kind throws NotSupported, which under canonical
     // shared generics taints the candidate to per-instantiation fallback.
     // TaskFactory<TResult>'s own StartNew overloads, whose delegate returns the

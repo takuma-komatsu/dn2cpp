@@ -19,6 +19,9 @@ namespace TaskRunUnwrap
             UnwrapNested.Program.__GateEntry();
             NonUnwrapMix.Program.__GateEntry();
             IdleWorkerHandoff.Program.__GateEntry();
+            IdleWorkerHandoff.Program.RunBlockedOwner();
+            UnwrapNested.Program.RunSaturatedPool();
+            IdleWorkerHandoff.Program.RunBlockedDelay();
         }
     }
 }

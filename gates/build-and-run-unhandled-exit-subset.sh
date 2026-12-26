@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Process termination and managed diagnostics on exceptions escaping Main,
-# pool work, local continuations, nested drains, threads, timers, timed cancellation and async void,
+# pool work, yield continuations from pool callbacks and Task.Factory.StartNew,
+# threads, timers, timed cancellation and async void,
 # including a closed generic nested exception's CLR type display and a Message
 # override that only the runtime's report calls.
 # Real .NET reports to

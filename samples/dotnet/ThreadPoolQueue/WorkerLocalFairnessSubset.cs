@@ -4,8 +4,7 @@ using System.Threading.Tasks;
 
 namespace WorkerLocalFairness;
 
-// A pool callback may leave an async-void tail on its worker's scheduler. More tails
-// than there are workers must not keep a later global item from ever getting a turn.
+// More async-void loops than workers must still let the item that stops them run.
 static class Program
 {
     static int s_started;
