@@ -5409,6 +5409,39 @@ inline Dn2CppObject* dn2cpp_castclass_class(Dn2CppObject* obj, const Dn2CppTypeI
     return obj;
 }
 Dn2CppObject* dn2cpp_box(const Dn2CppTypeInfo* ti, const void* value, size_t size);
+Dn2CppObject* dn2cpp_box_large_no_refs(const Dn2CppTypeInfo* ti, const void* value, size_t size);
+
+// Share the allocation and constant-width copy across all types of the same
+// size. Struct payloads can have padding and need not be naturally aligned.
+template <size_t Size, typename Source>
+DN2CPP_NOINLINE Dn2CppObject* dn2cpp_box_fixed(const Dn2CppTypeInfo* ti, Source source)
+{
+    auto* obj = static_cast<Dn2CppObject*>(dn2cpp_alloc(sizeof(Dn2CppObject) + Size));
+    obj->type = ti;
+    if constexpr (std::is_pointer_v<Source>)
+        std::memcpy(obj + 1, source, Size);
+    else
+        std::memcpy(obj + 1, &source, Size);
+    return obj;
+}
+
+// The emitter selects this overload only for a payload known to contain no
+// managed references. Pass common scalars in a register without changing bits.
+template <typename T>
+DN2CPP_FORCE_INLINE Dn2CppObject* dn2cpp_box(const Dn2CppTypeInfo* ti, const T* value)
+{
+    if constexpr ((std::is_arithmetic_v<T> || std::is_enum_v<T>) && (sizeof(T) == 4 || sizeof(T) == 8))
+    {
+        std::conditional_t<sizeof(T) == 4, uint32_t, uint64_t> bits;
+        std::memcpy(&bits, value, sizeof(bits));
+        return dn2cpp_box_fixed<sizeof(T)>(ti, bits);
+    }
+    else if constexpr (sizeof(T) <= 32)
+        return dn2cpp_box_fixed<sizeof(T)>(ti, static_cast<const void*>(value));
+    else
+        return dn2cpp_box_large_no_refs(ti, value, sizeof(T));
+}
+
 // The same box where the caller cannot know the size — the type is a RuntimeTypeHandle,
 // i.e. a run-time value (RuntimeHelpers.Box). Takes the payload width off the handle.
 Dn2CppObject* dn2cpp_box_by_handle(const Dn2CppTypeInfo* ti, const void* value);

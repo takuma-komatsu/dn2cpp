@@ -2840,6 +2840,13 @@ internal sealed partial class MethodCompiler : IEvalStack
         return Cast(e, targetCppType);
     }
 
+    // The temp has CppTypes.Of width, even for a narrow enum or Nullable<T>.value.
+    // Only the two-argument overload skips the GC barrier, including on 32-bit targets.
+    private static string BoxValue(TypeDesc type, string typeInfo, string temp) =>
+        type.ContainsGcReferences() || Compilation.ContainsCanonAny(type)
+            ? $"dn2cpp_box({typeInfo}, &{temp}, sizeof({temp}))"
+            : $"dn2cpp_box({typeInfo}, &{temp})";
+
     // ---- translation ----
 
     private void Translate(Instruction insn)
@@ -4082,7 +4089,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                     string vtmp = NewTemp(uct);
                     Emit($"{vtmp} = ({uct})({ntmp}.{valF});");
                     Push(StackKind.Ref, "Dn2CppObject*",
-                        $"({ntmp}.{hvF} ? dn2cpp_box({uti}, &{vtmp}, sizeof({uct})) : (Dn2CppObject*)nullptr)");
+                        $"({ntmp}.{hvF} ? {BoxValue(uT, uti, vtmp)} : (Dn2CppObject*)nullptr)");
                     _c.AddConservativeArraySearchType(uT);
                     break;
                 }
@@ -4093,7 +4100,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 // Ensure an addressable lvalue of the exact unboxed layout.
                 string tmp = NewTemp(ct);
                 Emit($"{tmp} = {Cast(val, ct)};");
-                Push(StackKind.Ref, "Dn2CppObject*", $"dn2cpp_box({ti}, &{tmp}, sizeof({ct}))");
+                Push(StackKind.Ref, "Dn2CppObject*", BoxValue(target, ti, tmp));
                 // A box of a non-nullable value type is statically non-null (only the
                 // Nullable<T> path above can produce null). Recording that lets a
                 // following brtrue/brfalse fold the constant branch — the JIT does the

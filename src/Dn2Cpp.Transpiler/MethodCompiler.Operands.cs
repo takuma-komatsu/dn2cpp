@@ -775,7 +775,7 @@ internal sealed partial class MethodCompiler
         string eti = TypeInfoExpr(elem)
             ?? throw new NotSupportedException(
                 $"{Method.DeclaringClass.FullName}.{Method.Name}: joining {elem} has no emitted type-info");
-        return $"dn2cpp_object_tostring(dn2cpp_box({eti}, &{cur}, sizeof({CppTypes.Of(elem)})))";
+        return $"dn2cpp_object_tostring({BoxValue(elem, eti, cur)})";
     }
 
     /// <summary>The runtime call that formats a reference or primitive element as its

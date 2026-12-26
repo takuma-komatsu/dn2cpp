@@ -606,7 +606,7 @@ internal sealed partial class MethodCompiler
             string ct = CppTypes.Of(type);
             string raw = NewTemp(ct);
             Emit($"{raw} = {Cast(value, ct)};");
-            Push(StackKind.I4, "int32_t", $"dn2cpp_enum_box_try_format(dn2cpp_box({ti}, &{raw}, sizeof({ct})), "
+            Push(StackKind.I4, "int32_t", $"dn2cpp_enum_box_try_format({BoxValue(type, ti, raw)}, "
                 + $"{{{dest}.f__reference, {dest}.f__length}}, {Cast(written, "int32_t*")}, "
                 + $"{{{fmt}.f__reference, {fmt}.f__length}}, nullptr)");
             return;

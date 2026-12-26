@@ -966,7 +966,7 @@ internal sealed partial class MethodCompiler
                             $"{Method.DeclaringClass.FullName}.{Method.Name}: ThreadLocal<{elemT}>.Value has no boxable type-info");
                     string tmp = NewTemp(ct); // an addressable lvalue of the exact unboxed layout
                     Emit($"{tmp} = {Cast(val, ct)};");
-                    stored = $"dn2cpp_box({ti}, &{tmp}, sizeof({ct}))";
+                    stored = BoxValue(elemT, ti, tmp);
                 }
                 Emit($"dn2cpp_threadlocal_set((Dn2CppObject*)({h.Expr}), {stored});");
                 return true;

@@ -768,7 +768,7 @@ internal sealed partial class MethodCompiler
         string boxFn =
             $"+[](Dn2CppObject* __dg) -> Dn2CppObject* {{ {ct} __v = "
             + $"(({ct} (*)(Dn2CppObject*))((Dn2CppDelegate*)__dg)->method)(((Dn2CppDelegate*)__dg)->target); "
-            + $"return dn2cpp_box({ti}, &__v, sizeof({ct})); }}";
+            + $"return {BoxValue(t, ti, "__v")}; }}";
         return (kind, ti, $"(int32_t)sizeof({ct})", boxFn);
     }
 
@@ -785,7 +785,7 @@ internal sealed partial class MethodCompiler
                 $"{_method.DeclaringClass.FullName}.{_method.Name}: BlockingCollection<{elemT}> element has no boxable type-info");
         string tmp = NewTemp(ct);
         Emit($"{tmp} = {Cast(val, ct)};");
-        return $"dn2cpp_box({ti}, &{tmp}, sizeof({ct}))";
+        return BoxValue(elemT, ti, tmp);
     }
 
     /// <summary>The element read out of a boxed BlockingCollection&lt;T&gt; slot: a

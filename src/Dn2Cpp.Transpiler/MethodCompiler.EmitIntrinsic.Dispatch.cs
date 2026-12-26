@@ -389,7 +389,7 @@ internal sealed partial class MethodCompiler
         Comp.ReachFormatBox(t);
         string tmp = NewTemp(ct);
         Emit($"{tmp} = {Cast(v, ct)};");
-        return $"dn2cpp_box({ti}, &{tmp}, sizeof({ct}))";
+        return BoxValue(t, ti, tmp);
     }
 
     /// <summary>Pops an (IFormatProvider, CompositeFormat, args…) argument list and returns

@@ -1553,7 +1553,23 @@ Dn2CppObject* dn2cpp_box(const Dn2CppTypeInfo* ti, const void* value, size_t siz
 {
     auto* obj = static_cast<Dn2CppObject*>(dn2cpp_alloc(sizeof(Dn2CppObject) + size));
     obj->type = ti;
-    dn2cpp_gc_memmove_refs(obj + 1, value, size); // the payload may carry managed refs
+    // Only payloads narrower than a pointer rule out references by size alone.
+    if (size == 4 && sizeof(void*) > 4)
+        std::memcpy(obj + 1, value, 4);
+    else if (size == 2)
+        std::memcpy(obj + 1, value, 2);
+    else if (size == 1)
+        std::memcpy(obj + 1, value, 1);
+    else
+        dn2cpp_gc_memmove_refs(obj + 1, value, size);
+    return obj;
+}
+
+Dn2CppObject* dn2cpp_box_large_no_refs(const Dn2CppTypeInfo* ti, const void* value, size_t size)
+{
+    auto* obj = static_cast<Dn2CppObject*>(dn2cpp_alloc(sizeof(Dn2CppObject) + size));
+    obj->type = ti;
+    std::memcpy(obj + 1, value, size);
     return obj;
 }
 
