@@ -687,7 +687,7 @@ internal sealed partial class MethodCompiler
     private string DerefReceiver(string cppType)
     {
         var r = Pop();
-        return r.IsNativeWidth ? $"(*({cppType}*)({r.Expr}))" : $"({cppType})({r.Expr})";
+        return r.IsNativeWidth ? ReadAddress(r, cppType) : $"({cppType})({r.Expr})";
     }
 
     /// <summary>The real C++ storage width of a sub-word declaring type, used to

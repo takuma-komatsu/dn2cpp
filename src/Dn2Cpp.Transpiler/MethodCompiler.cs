@@ -45,6 +45,11 @@ namespace Dn2Cpp;
 /// this entry holds.</summary>
 internal sealed record StackEntry(string Expr, StackKind Kind, string CppType, TypeDesc? TypeToken = null, TypeDesc? StaticType = null, int? BlobLen = null, string? StrLiteral = null, bool NonNull = false, bool SlotAddr = false, bool KnownNull = false, int? ArgSlot = null, MethodInfo? DelegateMethod = null, bool DelegateVirtual = false, string? DelegateTag = null, bool DelegateAddressReady = false, bool SpilledSingle = false, int? AwaitOptions = null, bool DefaultComparer = false, ReceiverFact Receiver = ReceiverFact.MayBeNull)
 {
+    // A directly addressed slot can be accessed at its actual storage type.
+    // A byref's declared type alone is no proof: it can be a reinterpreted
+    // view. Pointer casts, calls, local reloads and branch spills lose this fact.
+    public string? DirectStorage { get; init; }
+
     // The IL F kind is shared; a join may store a known binary32 value in the common double slot.
     public bool IsSinglePrecision => Kind == StackKind.R8 && (CppType == "float" || SpilledSingle);
     public bool IsNativeWidth => Kind == StackKind.Ptr || CppType is "intptr_t" or "uintptr_t";
@@ -2932,7 +2937,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 // sub-word out-arg fixup (NoteByRefSlotFixup) must only rewrite a
                 // full-width promoted slot, never a reinterpreted buffer pointer
                 // that happens to carry the same C++ pointer type.
-                _stack[^1] = _stack[^1] with { SlotAddr = true };
+                _stack[^1] = _stack[^1] with { SlotAddr = true, DirectStorage = v.CppType };
                 if (v.Type is { Kind: TypeKind.Class, Class.FullName: "System.Runtime.CompilerServices.DefaultInterpolatedStringHandler" })
                     LoadHandlerAddress((int)insn.Operand);
                 break;
@@ -2947,7 +2952,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 // NoAliasSpanBase). The address of a parameter slot is constant
                 // for the whole body, so the mark stays true wherever the entry
                 // is later restored from a recorded branch-entry stack.
-                _stack[^1] = _stack[^1] with { SlotAddr = true, ArgSlot = (int)insn.Operand };
+                _stack[^1] = _stack[^1] with { SlotAddr = true, ArgSlot = (int)insn.Operand, DirectStorage = v.CppType };
                 break;
             }
             case ILOpCode.Stloc_0: case ILOpCode.Stloc_1: case ILOpCode.Stloc_2: case ILOpCode.Stloc_3:
@@ -3380,7 +3385,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 var obj = Pop();
                 // A shared-layout member is declared with the owner's erased
                 // spelling; cast the load back to this site's real spelling.
-                string fldExpr = VectorStorageFieldRead(cls, fld, obj)
+                string fldExpr = CopiedFieldRead(cls, fld, obj)
                     ?? RuntimeValueFieldRead(cls, fld, obj) ?? FieldAccess(cls, fld, obj);
                 if (LayoutFieldType(cls, fld) != CppTypes.FieldOf(fld))
                     fldExpr = $"(({CppTypes.Of(fld.Type)})({fldExpr}))";
@@ -3432,7 +3437,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 string storeType = LayoutFieldType(cls, fld);
                 bool refs = (fld.Type.ContainsGcReferences() || CoreIntrinsics.HoldsWeakSlot(fld)) && StoresReference(val);
                 bool release = refs && !obj.SlotAddr && obj.Kind != StackKind.Struct;
-                if (TryVectorStorageFieldStore(cls, fld, obj, val, release))
+                if (TryCopyFieldStore(cls, fld, obj, val, release))
                 {
                     if (obj.Kind == StackKind.Struct) break;
                 }
@@ -3517,7 +3522,9 @@ internal sealed partial class MethodCompiler : IEvalStack
                 }
                 EnsureCctorBefore(fld.DeclaringClass);
                 _c.NoteForceEmit(fld.DeclaringClass);
-                Push(StackKind.Ptr, CppTypes.FieldOf(fld) + "*", $"&{fld.CppStaticAccess}");
+                string storage = CppTypes.FieldOf(fld);
+                Push(StackKind.Ptr, storage + "*", $"&{fld.CppStaticAccess}");
+                Top = Top with { DirectStorage = storage };
                 break;
             }
             case ILOpCode.Ldsfld:
@@ -3637,12 +3644,8 @@ internal sealed partial class MethodCompiler : IEvalStack
                 string mt = CppTypes.StorageOf(iot);
                 var p = Pop();
                 string zero = CppTypes.ZeroInitExpr(mt);
-                if (_c.ContainsVectorStorage(iot))
-                {
-                    string value = NewTemp(mt);
-                    Emit($"{value} = {zero};");
-                    Emit($"std::memcpy((void*)({p.Expr}), &{value}, sizeof({value}));");
-                }
+                if (_c.ContainsVectorStorage(iot) || p.DirectStorage != mt)
+                    CopyToAddress(mt, p.Expr, zero, release: false);
                 else Emit($"*(({mt}*)({p.Expr})) = {zero};");
                 break;
             }
@@ -3653,17 +3656,15 @@ internal sealed partial class MethodCompiler : IEvalStack
                 string ct = CppTypes.Of(t);
                 string mt = CppTypes.StorageOf(t);
                 var p = Pop();
-                if (_c.ContainsVectorStorage(t))
+                bool copy = _c.ContainsVectorStorage(t) || p.DirectStorage != mt;
+                StackKind kind = CppTypes.KindOf(t);
+                if (kind == StackKind.Ref)
+                    Push(kind, ct, IndirectRefValue(p, ct));
+                else
                 {
-                    string value = NewTemp(ct);
-                    Emit($"std::memcpy(&{value}, (const void*)({p.Expr}), sizeof({value}));");
-                    Push(CppTypes.KindOf(t), ct, value);
-                    break;
+                    string value = copy ? CopyFromAddress(mt, p.Expr) : $"*(({mt}*)({p.Expr}))";
+                    Push(kind, ct, mt == ct ? value : $"({ct})({value})");
                 }
-                Push(CppTypes.KindOf(t), ct,
-                    CppTypes.KindOf(t) == StackKind.Ref
-                        ? IndirectRefValue(p, ct)
-                        : mt == ct ? $"*(({ct}*)({p.Expr}))" : $"({ct})(*(({mt}*)({p.Expr})))");
                 break;
             }
             case ILOpCode.Stobj:
@@ -3677,13 +3678,9 @@ internal sealed partial class MethodCompiler : IEvalStack
                 bool refs = t.ContainsGcReferences() && StoresReference(val);
                 // Concrete stores also write a Vector2/3 into float storage that
                 // need not be aligned for, or contain, an object of the vector type.
-                if (_c.ContainsVectorStorage(t) || CoreIntrinsics.IsConcreteVectorWrapper(_method))
-                {
-                    string value = NewTemp(mt);
-                    Emit($"{value} = {Cast(val, mt)};");
-                    string copy = refs && !p.SlotAddr ? "dn2cpp_memmove_release" : "std::memcpy";
-                    Emit($"{copy}((void*)({p.Expr}), &{value}, sizeof({value}));");
-                }
+                if (_c.ContainsVectorStorage(t) || CoreIntrinsics.IsConcreteVectorWrapper(_method)
+                    || p.DirectStorage != mt && CppTypes.KindOf(t) != StackKind.Ref)
+                    CopyToAddress(mt, p.Expr, Cast(val, mt), refs && !p.SlotAddr);
                 else if (IsNfiCppType(ct) || ct == "Dn2CppObject*")
                     Emit(StoreThrough(p, "Dn2CppObject*", IndirectRefStoreValue(p, val), refs));
                 else Emit(StoreThrough(p, mt, mt == ct ? Cast(val, ct) : $"({mt})({Cast(val, ct)})", refs));

@@ -2,35 +2,39 @@ namespace Dn2Cpp;
 
 internal sealed partial class MethodCompiler
 {
-    private bool NeedsVectorStorageFieldCopy(ClassInfo owner, FieldInfo field) =>
+    // A byref may denote another struct's storage even if both fields have
+    // the same type. C++ also uses the enclosing struct for alias analysis.
+    private bool NeedsFieldCopy(ClassInfo owner, FieldInfo field, StackEntry receiver) =>
         owner.IntrinsicCppName is null && (_c.ContainsVectorStorage(field.Type)
-            || _c.ContainsVectorStorage(TypeDesc.MakeClass(owner)));
+            || _c.ContainsVectorStorage(TypeDesc.MakeClass(owner))
+            || owner.IsValueType && receiver.Kind != StackKind.Struct && receiver.DirectStorage != owner.CppStructName
+                && CoreIntrinsicTypeMaps.WellKnownPrimitiveCode(owner.FullName) is null);
 
-    private string VectorStorageFieldAddress(ClassInfo owner, FieldInfo field, StackEntry receiver)
+    private string ByteFieldAddress(ClassInfo owner, FieldInfo field, StackEntry receiver)
     {
         _c.NoteNamedStructSymbol(_method, owner.CppStructName);
         string address = receiver.Kind == StackKind.Struct ? $"&({StructLValue(receiver)})" : NullCheckReceiver(receiver);
-        // Form the offset from bytes, never an aligned field lvalue in a boxed payload.
+        // Form the offset from bytes without first assuming an aligned owner.
         return $"((uint8_t*)({address}) + offsetof({owner.CppStructName}, {field.CppName}))";
     }
 
-    private string? VectorStorageFieldRead(ClassInfo owner, FieldInfo field, StackEntry receiver)
+    private string? CopiedFieldRead(ClassInfo owner, FieldInfo field, StackEntry receiver)
     {
-        if (receiver.Kind == StackKind.Struct || !NeedsVectorStorageFieldCopy(owner, field)) return null;
-        string storage = LayoutFieldType(owner, field);
-        string value = NewTemp(storage);
-        Emit($"std::memcpy(&{value}, {VectorStorageFieldAddress(owner, field, receiver)}, sizeof({value}));");
-        return value;
+        if (receiver.Kind == StackKind.Struct || !NeedsFieldCopy(owner, field, receiver))
+            return null;
+        return CopyFromAddress(LayoutFieldType(owner, field), ByteFieldAddress(owner, field, receiver));
     }
 
-    private bool TryVectorStorageFieldStore(ClassInfo owner, FieldInfo field, StackEntry receiver, StackEntry value, bool release)
+    private bool TryCopyFieldStore(ClassInfo owner, FieldInfo field, StackEntry receiver, StackEntry value, bool release)
     {
-        if (!NeedsVectorStorageFieldCopy(owner, field)) return false;
+        if (!NeedsFieldCopy(owner, field, receiver))
+            return false;
         string storage = LayoutFieldType(owner, field);
-        string copy = NewTemp(storage);
-        Emit($"{copy} = {Cast(value, storage)};");
-        string move = release ? "dn2cpp_memmove_release" : "std::memcpy";
-        Emit($"{move}({VectorStorageFieldAddress(owner, field, receiver)}, &{copy}, sizeof({copy}));");
+        string address = ByteFieldAddress(owner, field, receiver);
+        if (release && (CppTypes.KindOf(field.Type) == StackKind.Ref || CoreIntrinsics.HoldsWeakSlot(field)))
+            Emit($"dn2cpp_store_release(({storage}*)({address}), {Cast(value, storage)});");
+        else
+            CopyToAddress(storage, address, Cast(value, storage), release);
         return true;
     }
 }

@@ -159,8 +159,9 @@ internal sealed partial class MethodCompiler
         var obj = Pop();
         string wantPtr = CppTypes.FieldOf(fld) + "*";
         string addr;
-        if (NeedsVectorStorageFieldCopy(cls, fld))
-            addr = $"(({wantPtr}){VectorStorageFieldAddress(cls, fld, obj)})";
+        string? directStorage = null;
+        if (NeedsFieldCopy(cls, fld, obj))
+            addr = $"(({wantPtr}){ByteFieldAddress(cls, fld, obj)})";
         else
         {
             if (obj.Kind == StackKind.Struct) obj = obj with { Expr = StructLValue(obj) };
@@ -168,10 +169,15 @@ internal sealed partial class MethodCompiler
             string element = cls.InlineArrayLength > 0 ? "[0]" : "";
             addr = $"&({FieldAccess(cls, fld, obj)}{element})";
             // A shared-layout field can have an erased pointer type at this call site.
-            if (LayoutFieldType(cls, fld) != CppTypes.FieldOf(fld)) addr = $"(({wantPtr}){addr})";
+            string storage = LayoutFieldType(cls, fld);
+            if (storage != CppTypes.FieldOf(fld))
+                addr = $"(({wantPtr}){addr})";
+            else if (cls.IntrinsicCppName is null && !cls.IsExplicitLayout && cls.LayoutPack == 0
+                && (obj.Kind is StackKind.Ref or StackKind.Struct || obj.DirectStorage == cls.CppStructName))
+                directStorage = storage;
         }
         Push(StackKind.Ptr, wantPtr, addr);
-        Top = Top with { StaticType = TypeDesc.MakeByRef(fld.Type) };
+        Top = Top with { StaticType = TypeDesc.MakeByRef(fld.Type), DirectStorage = directStorage };
     }
 
     /// <summary>Field access expression for a struct value, managed pointer,

@@ -204,28 +204,12 @@ internal sealed partial class MethodCompiler
             // Read/Write a T through a raw address. Memory width is the real StorageOf
             // (byte=1, short=2, struct=sizeof) — NOT the int32-promoted Of — so sub-word
             // reads load the right bytes and sign/zero-extend correctly on the promote to
-            // the I4 stack value (StorageOf keeps int8_t vs uint8_t). The *Unaligned forms
-            // go through memcpy (the address may be misaligned; a bare deref would be UB and
-            // clang may assume alignment), which the optimizer folds back to a single
-            // unaligned load/store. The aligned forms deref directly, like ldobj/stobj.
+            // the I4 stack value (StorageOf keeps int8_t vs uint8_t). Even aligned raw
+            // addresses may point into differently typed storage.
             // Each of the five below spells T's storage where C++ demands a COMPLETE type
             // while taking its operands as bare pointers, so the emit closure can miss T
             // entirely — the SizeOf<T> trap — hence NoteBuiltStructLayout on all of them.
-            case "Read": // Read<T>(void* source) -> T (aligned)
-            {
-                var src = Pop();
-                NoteBuiltStructLayout(ga[0]);
-                string st = CppTypes.StorageOf(ga[0]);
-                string ct = CppTypes.Of(ga[0]);
-                if (CppTypes.KindOf(ga[0]) == StackKind.Ref)
-                {
-                    Push(StackKind.Ref, ct, IndirectRefValue(src, ct));
-                    return true;
-                }
-                string load = $"*(({st}*)({src.Expr}))";
-                Push(CppTypes.KindOf(ga[0]), ct, st == ct ? load : $"({ct})({load})");
-                return true;
-            }
+            case "Read":
             case "ReadUnaligned": // ReadUnaligned<T>(void*|ref byte source) -> T
             {
                 var src = Pop();
@@ -237,36 +221,24 @@ internal sealed partial class MethodCompiler
                     Push(StackKind.Ref, ct, IndirectRefValue(src, ct));
                     return true;
                 }
-                string tmp = NewTemp(st);
-                Emit($"std::memcpy(&{tmp}, (const void*)({src.Expr}), sizeof({st}));");
+                string tmp = CopyFromAddress(st, src.Expr);
                 Push(CppTypes.KindOf(ga[0]), ct, st == ct ? tmp : $"({ct})({tmp})");
                 return true;
             }
-            case "Write": // Write<T>(void* destination, T value) (aligned)
-            {
-                var val = Pop();
-                var dest = Pop();
-                NoteBuiltStructLayout(ga[0]);
-                string st = NfiErasedAbi(CppTypes.StorageOf(ga[0]));
-                bool refs = ga[0].ContainsGcReferences();
-                string value = st == "Dn2CppObject*" ? IndirectRefStoreValue(dest, val) : Cast(val, st);
-                Emit(StoreThrough(dest, st, value, refs && StoresReference(val)));
-                if (refs)
-                    Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({dest.Expr}));");
-                return true;
-            }
+            case "Write":
             case "WriteUnaligned": // WriteUnaligned<T>(void*|ref byte destination, T value)
             {
                 var val = Pop();
                 var dest = Pop();
                 NoteBuiltStructLayout(ga[0]);
                 string st = NfiErasedAbi(CppTypes.StorageOf(ga[0]));
-                string tmp = NewTemp(st);
                 string value = st == "Dn2CppObject*" ? IndirectRefStoreValue(dest, val) : Cast(val, st);
-                Emit($"{tmp} = {value};");
                 bool refs = ga[0].ContainsGcReferences();
-                string copy = refs && !dest.SlotAddr && StoresReference(val) ? "dn2cpp_memmove_release" : "std::memcpy";
-                Emit($"{copy}((void*)({dest.Expr}), &{tmp}, sizeof({st}));");
+                bool release = refs && !dest.SlotAddr && StoresReference(val);
+                if (name == "Write" && CppTypes.KindOf(ga[0]) == StackKind.Ref)
+                    Emit(StoreThrough(dest, st, value, release));
+                else
+                    CopyToAddress(st, dest.Expr, value, release);
                 if (refs)
                     Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({dest.Expr}));");
                 return true;
@@ -1080,7 +1052,7 @@ internal sealed partial class MethodCompiler
         if (CoreIntrinsics.IsRuntimeTypeHandleConstructor(callee))
         {
             string value = RuntimeTypeHandleConstructorValue();
-            Emit($"{DerefReceiver("const Dn2CppTypeInfo*")} = {value};");
+            WriteAddress(Pop(), "const Dn2CppTypeInfo*", value);
             return;
         }
 

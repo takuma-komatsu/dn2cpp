@@ -1844,7 +1844,7 @@ internal sealed partial class MethodCompiler
         if (RepOf(element) == ArrRep.I4 && !_method.SkipBoundsChecks)
             Emit($"dn2cpp_bounds_check((Dn2CppArray*)({arr.Expr}), {idx.Expr});");
         Push(StackKind.Ptr, ptrType, addr);
-        Top = Top with { StaticType = TypeDesc.MakeByRef(element) };
+        Top = Top with { StaticType = TypeDesc.MakeByRef(element), DirectStorage = st };
     }
 
     private void EmitLdelemPrim(string memType, StackKind kind, string stackType)
@@ -1888,19 +1888,47 @@ internal sealed partial class MethodCompiler
             $"({stackType})dn2cpp_create_checked<{targetType}, {sourceType}>({Cast(a, sourceType)})");
     }
 
+    // IL permits different typed views of the same bytes. A fixed-size copy
+    // lets the optimizer use a load/store without C++ type or alignment assumptions.
+    private string CopyFromAddress(string storage, string address)
+    {
+        string value = NewTemp(storage);
+        Emit($"std::memcpy(&{value}, (const void*)({address}), sizeof({value}));");
+        return value;
+    }
+
+    private void CopyToAddress(string storage, string address, string value, bool release)
+    {
+        string copy = NewTemp(storage);
+        Emit($"{copy} = {value};");
+        string move = release ? "dn2cpp_memmove_release" : "std::memcpy";
+        Emit($"{move}((void*)({address}), &{copy}, sizeof({copy}));");
+    }
+
+    // Intrinsics reading a byref receiver have the same aliasing rules as ldind.
+    private string ReadAddress(StackEntry p, string storage) =>
+        p.DirectStorage == storage ? $"*(({storage}*)({p.Expr}))" : CopyFromAddress(storage, p.Expr);
+
+    private void WriteAddress(StackEntry p, string storage, string value)
+    {
+        if (p.DirectStorage == storage)
+            Emit($"*(({storage}*)({p.Expr})) = {value};");
+        else
+            CopyToAddress(storage, p.Expr, value, release: false);
+    }
+
     /// <summary>ldind.*: dereference a managed pointer, widening to the stack type.</summary>
     private void LoadIndirect(string memType, StackKind kind, string stackType)
     {
-        var p = Pop();
-        Push(kind, stackType, $"({stackType})(*(({memType}*)({p.Expr})))");
+        string value = ReadAddress(Pop(), memType);
+        Push(kind, stackType, $"({stackType})({value})");
     }
 
     /// <summary>stind.*: store through a managed pointer.</summary>
     private void StoreIndirect(string memType)
     {
         var val = Pop();
-        var p = Pop();
-        Emit($"*(({memType}*)({p.Expr})) = ({memType})({val.Expr});");
+        WriteAddress(Pop(), memType, $"({memType})({val.Expr})");
     }
 
     /// <summary>The stack spelling of a typed ldind.ref, independent of the cell's
