@@ -36,8 +36,8 @@ internal static class AbiContract
     /// line. Stamping the policy version rejects every BPI converted against a
     /// differently-laid-out base at load instead of mis-binding field offsets.
     /// (CanonPolicyVersion alone cannot carry this: it stamps 0 when sharing is
-    /// disabled, and layout policy applies to both modes.) Each value below moved
-    /// real offsets without moving a single F/L/V line, which is exactly the case
+    /// disabled, and layout policy applies to both modes.) Each value below changed
+    /// native storage without moving a single F/L/V line, which is exactly the case
     /// this key exists for: 0 = int32-promoted sub-word struct fields (never stamped);
     /// 1 = value types packed at real storage width; 2 = an int32 hresult slot added
     /// to the Dn2CppExceptionObject prefix; 3 = a trace slot added to that prefix;
@@ -51,8 +51,11 @@ internal static class AbiContract
     /// 11 = delegates track whether a multicast node has snapshotted their binding.
     /// 12 = SearchValues instances carry a managed object header.
     /// 13 = the exception prefix carries the managed HelpLink reference.
+    /// 14 = TextInfo has its own culture-owned managed object.
+    /// 15 = culture and number-format fields store managed references and
+    /// their native payloads carry wrapper identity.
     /// Bump on any future layout-mapping change.</summary>
-    public const int LayoutPolicyVersion = 14;
+    public const int LayoutPolicyVersion = 15;
 
     /// <summary>Serializes canonical contract v1 over the emitted classes. The
     /// serialization is symbolic — type names and base chains, layout

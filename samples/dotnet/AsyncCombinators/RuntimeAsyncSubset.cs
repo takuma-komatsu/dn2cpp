@@ -11,6 +11,7 @@
 // await of a ready Task can finish after its submitting thread exits.
 
 using System;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -214,6 +215,23 @@ namespace RuntimeAsyncSubset
             worker.Join();
             Console.WriteLine("runtime async force after thread exit: " + (forced.Wait(timeout) && forced.Result == 17));
             Console.WriteLine("runtime async task Post: " + PostsToContext(false, timeout) + "/" + PostsToContext(true, timeout));
+        }
+
+        private static void Replace(ref NumberFormatInfo format) => format = NumberFormatInfo.InvariantInfo;
+
+        [RuntimeAsyncMethodGeneration(true)]
+        private static async Task<string> ReplaceBeforeYield(NumberFormatInfo format)
+        {
+            Replace(ref format);
+            await Task.Yield();
+            return format.NumberDecimalSeparator;
+        }
+
+        internal static void RunRefArgument()
+        {
+            var original = new NumberFormatInfo { NumberDecimalSeparator = "," };
+            string resumed = ReplaceBeforeYield(original).Result;
+            Console.WriteLine("runtime async ref argument: " + resumed + "/" + original.NumberDecimalSeparator);
         }
     }
 }

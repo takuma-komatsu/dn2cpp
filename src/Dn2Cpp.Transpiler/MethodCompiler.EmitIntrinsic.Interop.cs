@@ -217,9 +217,9 @@ internal sealed partial class MethodCompiler
                 NoteBuiltStructLayout(ga[0]);
                 string st = CppTypes.StorageOf(ga[0]);
                 string ct = CppTypes.Of(ga[0]);
-                if (CppTypes.KindOf(ga[0]) == StackKind.Ref && !IsNfiCppType(ct))
+                if (CppTypes.KindOf(ga[0]) == StackKind.Ref)
                 {
-                    Push(StackKind.Ref, ct, $"({ct})dn2cpp_byref_load_ref((const void*)({src.Expr}))");
+                    Push(StackKind.Ref, ct, IndirectRefValue(src, ct));
                     return true;
                 }
                 string load = $"*(({st}*)({src.Expr}))";
@@ -232,9 +232,9 @@ internal sealed partial class MethodCompiler
                 NoteBuiltStructLayout(ga[0]);
                 string st = CppTypes.StorageOf(ga[0]);
                 string ct = CppTypes.Of(ga[0]);
-                if (CppTypes.KindOf(ga[0]) == StackKind.Ref && !IsNfiCppType(ct))
+                if (CppTypes.KindOf(ga[0]) == StackKind.Ref)
                 {
-                    Push(StackKind.Ref, ct, $"({ct})dn2cpp_byref_load_ref((const void*)({src.Expr}))");
+                    Push(StackKind.Ref, ct, IndirectRefValue(src, ct));
                     return true;
                 }
                 string tmp = NewTemp(st);
@@ -247,9 +247,10 @@ internal sealed partial class MethodCompiler
                 var val = Pop();
                 var dest = Pop();
                 NoteBuiltStructLayout(ga[0]);
-                string st = CppTypes.StorageOf(ga[0]);
+                string st = NfiErasedAbi(CppTypes.StorageOf(ga[0]));
                 bool refs = ga[0].ContainsGcReferences();
-                Emit(StoreThrough(dest, st, Cast(val, st), refs && StoresReference(val)));
+                string value = st == "Dn2CppObject*" ? IndirectRefStoreValue(dest, val) : Cast(val, st);
+                Emit(StoreThrough(dest, st, value, refs && StoresReference(val)));
                 if (refs)
                     Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({dest.Expr}));");
                 return true;
@@ -259,9 +260,10 @@ internal sealed partial class MethodCompiler
                 var val = Pop();
                 var dest = Pop();
                 NoteBuiltStructLayout(ga[0]);
-                string st = CppTypes.StorageOf(ga[0]);
+                string st = NfiErasedAbi(CppTypes.StorageOf(ga[0]));
                 string tmp = NewTemp(st);
-                Emit($"{tmp} = {Cast(val, st)};");
+                string value = st == "Dn2CppObject*" ? IndirectRefStoreValue(dest, val) : Cast(val, st);
+                Emit($"{tmp} = {value};");
                 bool refs = ga[0].ContainsGcReferences();
                 string copy = refs && !dest.SlotAddr && StoresReference(val) ? "dn2cpp_memmove_release" : "std::memcpy";
                 Emit($"{copy}((void*)({dest.Expr}), &{tmp}, sizeof({st}));");
@@ -276,6 +278,14 @@ internal sealed partial class MethodCompiler
                 // Pointer operands and a bare sizeof(T) — the SizeOf<T> shape exactly.
                 NoteBuiltStructLayout(ga[0]);
                 string st = CppTypes.StorageOf(ga[0]);
+                if (NfiErasedAbi(st) == "Dn2CppObject*")
+                {
+                    string load = IndirectRefValue(src, "Dn2CppObject*");
+                    var value = new StackEntry(load, StackKind.Ref, "Dn2CppObject*");
+                    Emit(StoreThrough(dest, "Dn2CppObject*", IndirectRefStoreValue(dest, value), release: true));
+                    Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({dest.Expr}));");
+                    return true;
+                }
                 string copy = ga[0].ContainsGcReferences() ? "dn2cpp_gc_memmove_refs" : "std::memcpy";
                 Emit($"{copy}((void*)({dest.Expr}), (const void*)({src.Expr}), sizeof({st}));");
                 return true;

@@ -26,6 +26,7 @@
 # significant digits without changing the unqualified exact layout.
 # MemoryExtensions.TryWrite formats an interpolated integer hole into a span.
 # Generic interpolation preserves enum names at each integer width.
+# Generic fields preserve numeric format providers across tuple copies and ref writes.
 # Integers in holes, joins, StringBuilder, Convert.ToString, Console and TryFormat
 # take the current culture's negative sign, unless a provider or a radix is given.
 # A double prints every digit that a three-digit precision asks for.
@@ -140,7 +141,9 @@ gate_extra_asserts() {
     gate_output compare "$out/generic-enum-prefix.stdout" "$out/generic-enum-before-native.stdout"
     gate_output byte-witness "$out/native.stdout" '== Generic enum interpolation ==' \
         '1 byte=Signed|A|0' '2 bytes=Short|UShort' '4 bytes=Int|UInt|0' \
-        '8 bytes=Long|ULong' --count 1 --policy crlf
+        '8 bytes=Long|ULong' 'generic tuple providers=1.5 1~5 ~' \
+        'generic box before=1~5' 'generic box after=1:5 previous=~' 'generic swap=True True :' \
+        'generic span=True True True' 'generic conditional ref=True True' --count 1 --policy crlf
 
     gate_capture_ok "$out/negative-holes-before" run_bounded dotnet "$_CG_APP" before-negative-holes
     gate_output select "$out/native.stdout" "$out/negative-holes-prefix.stdout" \
