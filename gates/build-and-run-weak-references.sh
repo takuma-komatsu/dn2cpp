@@ -30,6 +30,8 @@
 # asserted directly, and the section looks its keys up again after a collection.
 # WeakHandleStore keeps weak handles, integers in IL, only in the elements of an
 # array and in the fields of objects that a collection has already marked.
+# StaticRoot checks that a managed static in the executable keeps a weak target
+# alive across collections. The uco-shared gate runs the same check in a DLL.
 # Image-resident Type objects retain weak identity without entering Boehm's
 # heap-only disappearing-link table. Literal string headers live on the GC
 # heap even though their character data is in the image; target replacement
@@ -183,9 +185,16 @@ gate_output compare "$log_dir/local-incremental.stdout" "$log_dir/local-oracle.s
 local_witness='local pending call: first=1 second=2 same=False'
 for run in "$expected" "$stw" "$incremental"; do
     gate_output prefix "$run" "$before_local" --before "$local_witness" --policy crlf || assertions_failed=1
-    gate_output byte-witness "$run" "$local_witness" --count 1 --policy crlf || assertions_failed=1
+    gate_output byte-witness "$run" "$local_witness" 'static root after collection: True' \
+        --count 1 --policy crlf || assertions_failed=1
 done
 gate_output byte-witness "$log_dir/local-oracle.stdout" "$local_witness" --count 1 --policy crlf || assertions_failed=1
+if [ "$DN2CPP_OS" = windows ] && [ "${DN2CPP_GC_SELF_ROOTS:-1}" = 1 ]; then
+    for mode in stw incremental; do
+        gate_output byte-witness "$log_dir/$mode.log" '[dn2cpp] GC static roots: own image' \
+            --count 1 --policy crlf || assertions_failed=1
+    done
+fi
 if [ "$assertions_failed" -ne 0 ]; then
     gate_run_diag_once
     exit 1

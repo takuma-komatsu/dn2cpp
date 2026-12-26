@@ -552,9 +552,14 @@ Every item here produces a wrong answer or a crash, never a build error.
   roots**: such globals go into a named `dn2cpp_roots` section registered at init via
   the linker-synthesized `__start_`/`__stop_` symbols, strong references on purpose
   so losing the section is a link error rather than silent premature collection.
-  On Apple and ELF targets the runtime registers the writable data of its own image
-  instead of letting the collector scan every loaded library; another object format
-  needs the same walk, or keeps that scan.
+  On Apple, ELF and Windows targets the runtime registers the writable data of
+  the image containing both the runtime and the generated code. On Windows
+  this can be the EXE or a DLL loaded by the host. The runtime checks the
+  mapped PE sections, including zero-filled data, before disabling library
+  scanning. It keeps the collector's scan if discovery fails, the generated
+  binding table is in another image or the collector has already started.
+  Set `DN2CPP_GC_SELF_ROOTS=0` before startup if other modules also keep
+  managed references in static storage.
 - **Conservative scanning needs the pointers to be in memory.** On wasm, Binaryen's
   SpillPointers pass spills pointer-typed locals but finds `__stack_pointer` by name,
   and emcc strips the name section before invoking wasm-opt — so it needs `-g2`.

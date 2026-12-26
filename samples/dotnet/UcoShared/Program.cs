@@ -14,6 +14,9 @@ internal static class Program
     private static void Main()
     {
     }
+
+    [UnmanagedCallersOnly(EntryPoint = "uco_static_root")]
+    private static int StaticRoot() => StaticRootSubset.Probe.SurvivesCollection() ? 1 : 0;
 }
 
 // Blittable, passed and returned by value across the unmanaged boundary.

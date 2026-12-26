@@ -10,4 +10,8 @@
     <DebugType>none</DebugType>
   </PropertyGroup>
 
+  <ItemGroup>
+    <Compile Include="../WeakReferences/StaticRootSubset.cs" Link="StaticRootSubset.cs" />
+  </ItemGroup>
+
 </Project>

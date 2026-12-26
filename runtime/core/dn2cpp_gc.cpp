@@ -353,14 +353,100 @@ void dn2cpp_gc_ensure_thread_registered()
 #endif
 }
 
-#if defined(DN2CPP_USE_BOEHM_GC) && (defined(__APPLE__) || defined(__linux__))
-// The static roots on Apple and ELF targets: the writable data of the image this code is in.
-// The runtime and the generated code are always linked into one image, and no static data
-// elsewhere holds a managed reference. The collector's own scan would add every loaded
+#if defined(DN2CPP_USE_BOEHM_GC) && (defined(__APPLE__) || defined(__linux__) || defined(_WIN32))
+// Static roots are the writable data of the image this code is in.
+// The runtime and generated code link into the same image. A host keeping managed
+// references in another image needs the full scan. The collector's scan adds every loaded
 // library to each pause, and in a windowed process on Apple the system frameworks overflow
 // its root-set table ("Too many root sets").
 #define DN2CPP_GC_OWN_IMAGE_ROOTS
-#ifdef __APPLE__
+#ifdef _WIN32
+struct Dn2CppImageRoot
+{
+    char* begin;
+    char* end;
+};
+
+// GC_add_roots can initialize the collector. Discover the whole set first so a
+// failed lookup leaves Boehm's normal scan enabled and registers no partial set.
+static std::vector<Dn2CppImageRoot> dn2cpp_gc_find_own_image_roots()
+{
+    // A runtime global identifies the DLL even when the executable is a native host.
+    const auto* anchor = reinterpret_cast<const char*>(&g_finalizer_manual_drain);
+    MEMORY_BASIC_INFORMATION region;
+    if (VirtualQuery(anchor, &region, sizeof(region)) != sizeof(region) || region.Type != MEM_IMAGE)
+        return {};
+    char* const image = static_cast<char*>(region.AllocationBase);
+    constexpr DWORD writable = PAGE_READWRITE | PAGE_WRITECOPY
+                             | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+    constexpr DWORD readable = writable | PAGE_READONLY | PAGE_EXECUTE_READ;
+    const auto queryReadable = [&](const void* address)
+    {
+        return VirtualQuery(address, &region, sizeof(region)) == sizeof(region)
+            && region.AllocationBase == image && region.Type == MEM_IMAGE
+            && region.State == MEM_COMMIT && (region.Protect & PAGE_GUARD) == 0
+            && (region.Protect & readable) != 0;
+    };
+    // The binding table is emitted by the application. A split build needs the full scan.
+    if (!queryReadable(&dn2cpp_type_bind_count) || !queryReadable(image)
+        || region.RegionSize < sizeof(IMAGE_NT_HEADERS))
+        return {};
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(image);
+    const size_t offset = static_cast<size_t>(dos->e_lfanew);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || offset < sizeof(*dos)
+        || offset % alignof(IMAGE_NT_HEADERS) != 0 || offset > region.RegionSize - sizeof(IMAGE_NT_HEADERS))
+        return {};
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(image + offset);
+    const size_t tableOffset = offset + sizeof(*nt);
+    const size_t headerSize = nt->OptionalHeader.SizeOfHeaders;
+    const size_t imageSize = nt->OptionalHeader.SizeOfImage;
+    if (nt->Signature != IMAGE_NT_SIGNATURE || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR_MAGIC
+        || nt->FileHeader.SizeOfOptionalHeader != sizeof(IMAGE_OPTIONAL_HEADER)
+        || headerSize > region.RegionSize || headerSize > imageSize || tableOffset > headerSize
+        || nt->FileHeader.NumberOfSections > (headerSize - tableOffset) / sizeof(IMAGE_SECTION_HEADER))
+        return {};
+
+    std::vector<Dn2CppImageRoot> roots;
+    bool coversAnchor = false;
+    const auto* sections = reinterpret_cast<const IMAGE_SECTION_HEADER*>(image + tableOffset);
+    for (unsigned i = 0; i < nt->FileHeader.NumberOfSections; ++i)
+    {
+        const auto& section = sections[i];
+        if ((section.Characteristics & IMAGE_SCN_MEM_WRITE) == 0)
+            continue;
+        // VirtualSize includes the zero-filled tail, where uninitialized statics live.
+        const size_t length = section.Misc.VirtualSize != 0
+            ? section.Misc.VirtualSize : section.SizeOfRawData;
+        if (length == 0)
+            continue;
+        const size_t rva = section.VirtualAddress;
+        if ((section.Characteristics & IMAGE_SCN_MEM_DISCARDABLE) != 0
+            || rva < headerSize || rva >= imageSize || length > imageSize - rva)
+            return {};
+        // The CRT makes its writable .fptable read-only during startup. Match the
+        // collector's live page protections within each candidate section.
+        char* const end = image + rva + length;
+        for (char* p = image + rva; p < end; )
+        {
+            if (!queryReadable(p))
+                return {};
+            char* const next = std::min(end, static_cast<char*>(region.BaseAddress) + region.RegionSize);
+            if (next <= p)
+                return {};
+            if ((region.Protect & writable) != 0)
+            {
+                roots.push_back({p, next});
+                if (p <= anchor && anchor < next)
+                    coversAnchor = true;
+            }
+            p = next;
+        }
+    }
+    if (!coversAnchor)
+        return {};
+    return roots;
+}
+#elif defined(__APPLE__)
 static bool dn2cpp_gc_register_own_image_roots()
 {
     Dl_info info;
@@ -452,7 +538,13 @@ void dn2cpp_runtime_init(Dn2CppCpuFeaturesInit initCpuFeatures)
 #ifdef DN2CPP_GC_OWN_IMAGE_ROOTS
     // Before GC_INIT, which installs the scan of every loaded library that
     // DN2CPP_GC_SELF_ROOTS=0 brings back.
-    const bool ownImageRoots = dn2cpp_env_bool("DN2CPP_GC_SELF_ROOTS", true);
+    bool ownImageRoots = dn2cpp_env_bool("DN2CPP_GC_SELF_ROOTS", true);
+#ifdef _WIN32
+    std::vector<Dn2CppImageRoot> imageRoots;
+    if (ownImageRoots && !GC_is_init_called())
+        imageRoots = dn2cpp_gc_find_own_image_roots();
+    ownImageRoots = !imageRoots.empty();
+#endif
     if (ownImageRoots)
         GC_set_no_dls(1);
 #endif
@@ -470,7 +562,10 @@ void dn2cpp_runtime_init(Dn2CppCpuFeaturesInit initCpuFeatures)
     // keeps only the finalizable object itself: a finalizer that reads an array
     // field can observe storage the same collection already reclaimed.
     GC_set_java_finalization(1);
-#ifdef DN2CPP_GC_OWN_IMAGE_ROOTS
+#ifdef _WIN32
+    for (const auto& range : imageRoots)
+        GC_add_roots(range.begin, range.end);
+#elif defined(DN2CPP_GC_OWN_IMAGE_ROOTS)
     if (ownImageRoots && !dn2cpp_gc_register_own_image_roots())
         dn2cpp_fail("GC: found no writable data of the image that holds the runtime");
 #endif
@@ -569,6 +664,9 @@ void dn2cpp_runtime_init(Dn2CppCpuFeaturesInit initCpuFeatures)
             std::fprintf(stderr, "[dn2cpp] GC mode: incremental (time-limit %lu ms)\n", ms);
         else
             std::fprintf(stderr, "[dn2cpp] GC mode: stop-the-world\n");
+#ifdef _WIN32
+        std::fprintf(stderr, "[dn2cpp] GC static roots: %s\n", GC_get_no_dls() ? "own image" : "all images");
+#endif
         // How much of the heap the incremental collector WOULD write-protect to
         // recover dirty bits. It describes the platform's dirty-bit strategy, not the
         // mode in force, and reads the same under stop-the-world. Both selectable
