@@ -37,8 +37,9 @@ internal static class ThrowHelperResources
     /// <summary>What a sink's body states: where its resource and argument come from, and,
     /// for a sink that builds its exception from the argument alone
     /// (<c>throw new ArgumentNullException(GetArgumentName(argument))</c>), the full name of
-    /// that exception type, whose message is its own default text plus the paramName.</summary>
-    internal readonly record struct Sink(Source? Res, Source? Arg, string? ArgumentOnlyException);
+    /// that exception type, whose message is its own default text plus the paramName.
+    /// A direct SR getter supplies the key without an ExceptionResource operand.</summary>
+    internal readonly record struct Sink(Source? Res, Source? Arg, string? ArgumentOnlyException, string? DirectKey);
 
     /// <summary>The sources of the sink <paramref name="name"/> with
     /// <paramref name="argCount"/> parameters; all null when the body is not one of the
@@ -126,15 +127,21 @@ internal static class ThrowHelperResources
                     continue;
                 case ILOpCode.Call:
                 {
+                    if (pushes.Count == 0 && DirectResourceKey(reader, insn.Token) is { } key
+                        && StringException(reader, insns, at + 1) == "System.InvalidOperationException")
+                        return new Sink(null, null, null, key);
                     var (res, arg, argCount) = Match(m, thh, insn.Token, pushes);
                     // ThrowArgumentNullException builds its two constructor arguments
                     // separately: GetArgumentName(argument), GetResourceString(resource).
                     if (res is null && arg is not null && argCount == 1 && pushes.Count == 1 && at + 2 < insns.Count
                         && insns[at + 1].OpCode == ILOpCode.Ldarg_1 && insns[at + 2].OpCode == ILOpCode.Call)
                         res = Match(m, thh, insns[at + 2].Token, [new Source(false, 0, 1)]).Item1;
-                    string? argumentOnly = res is null && arg is not null && argCount == pushes.Count
-                        ? ArgumentOnlyException(reader, insns, at + 1) : null;
-                    return new Sink(res, arg, argumentOnly);
+                    string? type = res is null && arg is not null && argCount == pushes.Count
+                        ? StringException(reader, insns, at + 1) : null;
+                    // Only these constructors take a paramName rather than a message.
+                    string? argumentOnly = type is "System.ArgumentNullException" or "System.ArgumentOutOfRangeException"
+                        ? type : null;
+                    return new Sink(res, arg, argumentOnly, null);
                 }
                 default:
                     return default;
@@ -143,11 +150,26 @@ internal static class ThrowHelperResources
         return default;
     }
 
-    /// <summary>The exception a body's tail <c>newobj E(string); throw</c> constructs from the
-    /// string the preceding call returned, when that single string is E's paramName — true
-    /// of ArgumentNullException and ArgumentOutOfRangeException only; ArgumentException's
-    /// single string is its message.</summary>
-    private static string? ArgumentOnlyException(MetadataReader reader, List<Instruction> insns, int at)
+    private static string? DirectResourceKey(MetadataReader reader, int token)
+    {
+        var h = SRME.EntityHandle(token);
+        if (h.Kind != HandleKind.MethodDefinition)
+            return null;
+        var method = reader.GetMethodDefinition((MethodDefinitionHandle)h);
+        var type = reader.GetTypeDefinition(method.GetDeclaringType());
+        if (!reader.StringComparer.Equals(type.Name, "SR") || !reader.StringComparer.Equals(type.Namespace, "System"))
+            return null;
+        var name = reader.GetString(method.Name);
+        var blob = reader.GetBlobReader(method.Signature);
+        var header = blob.ReadSignatureHeader();
+        return name.StartsWith("get_", System.StringComparison.Ordinal) && !header.IsInstance && !header.IsGeneric
+            && blob.ReadCompressedInteger() == 0 && blob.ReadSignatureTypeCode() == SignatureTypeCode.String
+            ? name.Substring(4) : null;
+    }
+
+    /// <summary>The exception a body's tail <c>newobj E(string); throw</c> constructs
+    /// from the string the preceding call returned.</summary>
+    private static string? StringException(MetadataReader reader, List<Instruction> insns, int at)
     {
         while (at < insns.Count && insns[at].OpCode == ILOpCode.Nop)
             at++;
@@ -172,8 +194,6 @@ internal static class ThrowHelperResources
             sig = mr.Signature;
         }
         else
-            return null;
-        if (type is not ("System.ArgumentNullException" or "System.ArgumentOutOfRangeException"))
             return null;
         var blob = reader.GetBlobReader(sig);
         blob.ReadSignatureHeader();

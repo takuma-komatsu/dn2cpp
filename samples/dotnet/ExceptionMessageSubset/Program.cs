@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 
 namespace ExceptionMessageSubset
@@ -320,6 +321,40 @@ namespace ExceptionMessageSubset
                 return;
             RunHelpLink();
             FilterSubset.Program.RunThrowingFilters();
+            RunThrowHelperMessages();
+        }
+
+        private enum Access { Read }
+
+        private static void RunThrowHelperMessages()
+        {
+            static void Check(string label, Action action)
+            {
+                try
+                {
+                    action();
+                    Console.WriteLine(label + ": no exception");
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine(label + ": " + ex.GetType().Name + ": " + ex.Message);
+                }
+            }
+
+            var list = new List<int> { 1 };
+            var dictionary = new Dictionary<int, int> { [1] = 1 };
+            var set = new HashSet<int> { 1 };
+            var queue = new Queue<int>();
+            queue.Enqueue(1);
+            Check("List enumeration", () => { foreach (var item in list) list.Clear(); });
+            Check("Dictionary enumeration", () => { foreach (var item in dictionary) dictionary[2] = 2; });
+            Check("HashSet enumeration", () => { foreach (var item in set) set.Add(2); });
+            Check("Queue enumeration", () => { foreach (var item in queue) queue.Dequeue(); });
+            list.Add(2);
+            Check("List.ForEach", () => list.ForEach(item => list.Clear()));
+            int? empty = null;
+            Check("Nullable.Value", () => _ = empty.Value);
+            Check("enum format", () => Access.Read.ToString("Q"));
         }
 
         private sealed class HelpLinkException : Exception
