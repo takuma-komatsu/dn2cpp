@@ -847,7 +847,12 @@ internal sealed partial class MethodCompiler
                     TranslateArrayConstructor(parent, mr);
                     return;
                 }
+                _c.NoteIntrinsicOwner(parent.Class);
             }
+            // A runtime constructor can bypass ordinary ctor resolution. Resolve
+            // the defining module, not the facade named by an AssemblyRef.
+            else if (mr.Parent.Kind == HandleKind.TypeReference && _c.Phase == EmitPhase.Emission)
+                _c.NoteIntrinsicOwner(_c.ResolveTypeRef(_module, (TypeReferenceHandle)mr.Parent)?.Class);
         }
 
         if (handle.Kind == HandleKind.MemberReference

@@ -1019,6 +1019,7 @@ internal static partial class CoreIntrinsics
             || IsThreadingPrivate(mi)
             || IsDateTimeLeapSecondSupport(mi)
             || IsCultureInfoBaseConstructor(mi)
+            || IsLoadedAssemblyQuery(mi)
             || IsCoreClrGcMemoryQuery(mi)
             || IsCoreClrFinalizerWorker(mi)
             || IsCoreClrGcSettingsLeaf(mi)
@@ -3294,6 +3295,15 @@ internal static partial class CoreIntrinsics
             && signature.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.UInt32 };
     }
 
+    // AppDomain and the managed AssemblyLoadContext iterator call this
+    // parameterless wrapper. Its private QCall overload instead takes an out handle.
+    internal static bool IsLoadedAssemblyQuery(MethodInfo method) =>
+        method.Name == "GetLoadedAssemblies" && method.IsStatic
+        && method.DeclaringClass.FullName == "System.Runtime.Loader.AssemblyLoadContext"
+        && method.Module.AssemblyName == "System.Private.CoreLib"
+        && method.Signature is { Header.RawValue: 0, ParameterTypes.Length: 0,
+            ReturnType: { Kind: TypeKind.SZArray, Element.Class.FullName: "System.Reflection.Assembly" } };
+
     // Public GetTotalMemory(bool) keeps its stabilization loop over this native query.
     internal static bool IsCoreClrGcMemoryQuery(MethodInfo method)
     {
@@ -3706,7 +3716,8 @@ internal static partial class CoreIntrinsics
         new(CallableBody.VectorMagnitudeGuard, extra: IsVectorMagnitudeManagedGuard),
         new(CallableBody.VectorEstimateGuard, opaque: OpaqueRow.Listed, extra: IsGenericVectorEstimate),
 
-        // Retention and reflection cannot revive CoreCLR's native GC and JIT leaves.
+        // Retention and reflection must use the same lowering as a direct call.
+        new(CallableBody.CutReplay, nameGate: "GetLoadedAssemblies", extra: IsLoadedAssemblyQuery),
         new(CallableBody.CutReplay, extra: IsCoreClrGcMemoryQuery),
         new(CallableBody.CutReplay, extra: IsCoreClrFinalizerWorker),
         new(CallableBody.CutReplay, extra: IsCoreClrGcSettingsLeaf),

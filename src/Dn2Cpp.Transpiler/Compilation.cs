@@ -5506,6 +5506,19 @@ internal sealed partial class Compilation
 
     internal bool NeedsRuntimeClassConstructor { get; set; }
     internal bool NeedsEncodingDecoder { get; set; }
+    internal bool NeedsCompiledAssemblies { get; set; }
+    internal HashSet<string>? IntrinsicAssemblyOwners { get; private set; }
+
+    // An inline intrinsic can supply both the body and the runtime type handle.
+    // Neither then appears in the emitted method/type sets. Ignore planning trials.
+    internal void NoteIntrinsicOwner(ClassInfo? owner)
+    {
+        if (Phase != EmitPhase.Emission || owner is null || owner.Module.AssemblyName == "System.Private.CoreLib")
+            return;
+        if (owner.IntrinsicCppName is not null || CoreIntrinsics.IsIntrinsicType(owner.FullName)
+            || CoreIntrinsics.RuntimeTypeInfoSymbol(owner) is not null)
+            (IntrinsicAssemblyOwners ??= new(StringComparer.Ordinal)).Add(owner.Module.AssemblyName);
+    }
 
     // Argument-bearing activation requires constructor signatures for runtime binding,
     // including rows whose bodies are absent. The capability selects no constructor body.

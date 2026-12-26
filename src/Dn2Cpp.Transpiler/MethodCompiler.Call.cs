@@ -317,7 +317,8 @@ internal sealed partial class MethodCompiler
             && CoreIntrinsics.ScEnumHasFlag.Matches(_c.MemberRefParentTypeName(_module, mrh), n);
     }
 
-    /// <summary>Runs a precise-init (non-beforefieldinit) declaring type's cctor before any
+    /// <summary>Records the defining assembly of an inline intrinsic and runs a
+    /// precise-init (non-beforefieldinit) declaring type's cctor before any
     /// call route can replace the method and return, for every call trigger the
     /// reachability scan reaches it from: a static method, an instance constructor (a
     /// base-constructor call, a struct constructor on a local) and an instance method of a
@@ -329,11 +330,11 @@ internal sealed partial class MethodCompiler
     /// static call names is not a trigger: only the body that runs triggers its type, the
     /// resolved implementation through the dispatch's own guard and the interface's
     /// default body through its entry guard.</summary>
-    private void EnsureCallCctorBefore(EntityHandle handle)
+    private void PrepareCallOwner(EntityHandle handle)
     {
         if (handle.Kind == HandleKind.MethodSpecification)
         {
-            EnsureCallCctorBefore(
+            PrepareCallOwner(
                 _reader.GetMethodSpecification((MethodSpecificationHandle)handle).Method);
             return;
         }
@@ -375,6 +376,7 @@ internal sealed partial class MethodCompiler
             return;
         }
 
+        _c.NoteIntrinsicOwner(cls);
         if (cls is not { IsBeforeFieldInit: false, IntrinsicCppName: null }
             || !isStatic && !isCtor && !cls.IsValueType
             || isStatic && cls.IsInterface && _constrained is not null)
@@ -456,7 +458,7 @@ internal sealed partial class MethodCompiler
         var handle = SRME.EntityHandle(insn.Token);
         TaintCanonicalVectorOperation(handle, includeFixed: true);
         if (_constrained?.Class is { } vectorReceiver) TaintCanonicalVectorOwner(vectorReceiver);
-        EnsureCallCctorBefore(handle);
+        PrepareCallOwner(handle);
         if (Comp.TryResolveTaskFactoryApm(Module, handle, Method.Context) is { } apm)
         {
             EmitManagedCall(apm, isCallvirt);
@@ -2062,34 +2064,6 @@ internal sealed partial class MethodCompiler
                 string ct = CppTypes.Of(callee.Signature.ReturnType);
                 Push(CppTypes.KindOf(callee.Signature.ReturnType), ct, CppTypes.ZeroInitExpr(ct));
             }
-            return;
-        }
-
-        // AppDomain.GetAssemblies -> AssemblyLoadContext.GetLoadedAssemblies: an AOT binary
-        // collapses every input IL module into one image, so there is no run-time-mutable
-        // set of loaded assemblies to enumerate. Answer with an empty Assembly[] — never
-        // null: CommandRegistry.RegisterCommands iterates it in its ctor at startup, and a
-        // null would NPE the process before it runs. Reflection-driven discovery that scans
-        // this set finds nothing (a documented degrade, not a crash); a trap here would take
-        // out startup on a value-returning query no static analysis can answer.
-        // The empty array must carry the DECLARED element identity (a typed Assembly[]
-        // via EmitEmptyArray's precise ti_arr_ handle + SZArray static type), never the
-        // shared object[] handle: LINQ's `source is Assembly[]` fast path and the
-        // IEnumerable<Assembly> boundary both read the runtime type, and an
-        // object[]-tagged result correctly REFUSES interface dispatch as
-        // IEnumerable<Assembly> — aborting exactly the GetAssemblies().Where(...)
-        // startup scan the degrade exists to keep alive.
-        if (callee.DeclaringClass.FullName == "System.Runtime.Loader.AssemblyLoadContext"
-            && callee.Name == "GetLoadedAssemblies")
-        {
-            PopArgs(callee, hasThis: !callee.IsStatic);
-            if (callee.Signature.ReturnType is { Kind: TypeKind.SZArray, Element: { } asmElem })
-            {
-                EmitEmptyArray(asmElem);
-                return;
-            }
-            string rt = CppTypes.Of(callee.Signature.ReturnType);
-            Push(StackKind.Ref, rt, $"({rt})dn2cpp_newarr_ref(0)");
             return;
         }
 

@@ -9,7 +9,7 @@ namespace MiscIntrinsicSubset;
 
 // Misc intrinsics the transpiler's own code reaches: float NaN/infinity tests,
 // static Object.Equals, BitOperations, Debugger.IsAttached, GC statistics, the
-// degraded AppDomain.GetAssemblies set, and the null-receiver runtime helpers.
+// AppDomain.GetAssemblies snapshot, and the null-receiver runtime helpers.
 internal static class Program
 {
     // A record, i.e. value equality, compared through static Object.Equals.
@@ -85,16 +85,18 @@ internal static class Program
         Console.WriteLine($"gc_heap_pos={mi.HeapSizeBytes > 0}");
         Console.WriteLine($"gc_committed_pos={mi.TotalCommittedBytes > 0}");
 
-        // An AOT binary has no run-time assembly set, so this degrades to an empty —
-        // never null — array. The count diverges; assert only null-safety.
+        // The constructor alone must make the owner discoverable, without a Barrier type token.
+        using IDisposable barrier = new System.Threading.Barrier(1);
         var asms = AppDomain.CurrentDomain.GetAssemblies();
         Console.WriteLine($"asm_nonnull={asms is not null}");
         Console.WriteLine($"asm_len_nonneg={asms!.Length >= 0}");
 
-        // LINQ over that degraded set: the empty array must carry the DECLARED
-        // Assembly[] runtime identity, or the IEnumerable<Assembly> dispatch inside
-        // Where's iterator rightly refuses it. Assert only that the query completes.
-        int asmWhere = AppDomain.CurrentDomain.GetAssemblies().Where(a => a != null).Count();
+        int asmWhere = asms.Where(a => a != null).Count();
+        if (asmWhere == 0 || asmWhere != asms.Length)
+            throw new InvalidOperationException("Expected a nonempty assembly snapshot without null entries.");
+        Assembly owner = barrier.GetType().Assembly;
+        if (!asms.Any(a => ReferenceEquals(a, owner)))
+            throw new InvalidOperationException("Assembly snapshot omitted the owner of a live Barrier.");
         Console.WriteLine($"asm_where_nonneg={asmWhere >= 0}");
 
         // Loading IL at run time is a structural non-goal: dn2cpp throws
