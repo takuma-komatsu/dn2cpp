@@ -2561,11 +2561,7 @@ internal sealed partial class MethodCompiler
             if (callee.DeclaringClass.IntrinsicCppName is null)
                 NoteReferencedType(callee.DeclaringClass);
             NoteCanonicalItfDispatch(callee.DeclaringClass);
-            NoteDispatchSignatureTypes(callee);
-            NfiWrapErasedCallArgs(callee, args);
-            string fnPtrType = FnPtrType(callee);
-            string receiver = args[0];
-            call = $"(({fnPtrType})(dn2cpp_resolve_interface(((Dn2CppObject*){receiver})->type, &{ItfDispatchTi(callee.DeclaringClass).CppTypeInfoName})[{callee.VtableSlot}]))({string.Join(", ", args)})";
+            call = SlotDispatchCall(callee, args);
             // Tuple passes EqualityComparer<object>.Default through the non-generic
             // interface. Its opaque runtime identity has no interface map, so use the
             // boxed-object default operations only for that identity; user null already
@@ -2573,6 +2569,7 @@ internal sealed partial class MethodCompiler
             if (defaultComparerReceiver)
             {
                 _c.NoteInterfaceDefinitionUse("System", "IEquatable`1");
+                string receiver = args[0];
                 string dflt = callee.Name == "GetHashCode"
                     ? $"dn2cpp_object_gethashcode((Dn2CppObject*)({args[1]}))"
                     : $"dn2cpp_default_equality_comparer_equals_nongeneric((Dn2CppObject*)({receiver}), "
@@ -2637,13 +2634,7 @@ internal sealed partial class MethodCompiler
             // these virtual calls (GetSpan/Pin/...) dispatch through its vtable.
             if (!callee.DeclaringClass.IsValueType && callee.DeclaringClass.IntrinsicCppName is null)
                 NoteReferencedType(callee.DeclaringClass);
-            NoteDispatchSignatureTypes(callee);
-            NfiWrapErasedCallArgs(callee, args);
-            string fnPtrType = FnPtrType(callee);
-            string receiver = args[0];
-            string address = CoreIntrinsics.IsTaskSchedulerDequeue(callee) ? TaskSchedulerDequeueAddress(receiver, callee)
-                : $"((Dn2CppObject*){receiver})->type->vtable[{ClassSlotOperand(callee)}]";
-            call = $"(({fnPtrType})({address}))({string.Join(", ", args)})";
+            call = SlotDispatchCall(callee, args);
         }
         else
         {
@@ -2687,6 +2678,76 @@ internal sealed partial class MethodCompiler
         EmitByRefSlotFixups();
     }
 
+    private string SlotDispatchCall(MethodInfo slot, List<string> args)
+    {
+        NoteDispatchSignatureTypes(slot);
+        NfiWrapErasedCallArgs(slot, args);
+        var owner = slot.DeclaringClass;
+        bool dequeue = CoreIntrinsics.IsTaskSchedulerDequeue(slot);
+        string prefix = "";
+        if (!dequeue && !SharedTrial && !ParallelWorker && slot.VtableSlot >= 0
+            && _c.SmallDispatchReceivers(slot) is { } receivers && ExactDispatchType(owner)
+            && DirectSlotTargets(slot, receivers) is { } targets)
+        {
+            // PopArgs has already evaluated the operands. Share the receiver
+            // conversion and callvirt null check across every arm, including the miss.
+            string temp = NewTemp(ReceiverCppType(owner));
+            Emit($"{temp} = {args[0]};");
+            args[0] = temp;
+            for (int i = 0; i < receivers.Count; ++i)
+            {
+                string type = "&" + receivers[i].CppTypeInfoName;
+                _c.NoteNamedTypeInfoSymbol(_method, type);
+                var target = targets[i];
+                var direct = new List<string>(args);
+                direct[0] = $"(({ReceiverCppType(target.DeclaringClass)}){temp})";
+                prefix += $"((Dn2CppObject*){temp})->type == {type} ? {DirectCall(target, direct, ReceiverFact.NonNull)} : ";
+            }
+        }
+        // A patch can add another receiver. Keep its original slot lookup.
+        string receiver = args[0];
+        string address = owner.IsInterface
+            ? $"dn2cpp_resolve_interface(((Dn2CppObject*){receiver})->type, &{ItfDispatchTi(owner).CppTypeInfoName})[{slot.VtableSlot}]"
+            : dequeue ? TaskSchedulerDequeueAddress(receiver, slot)
+            : $"((Dn2CppObject*){receiver})->type->vtable[{ClassSlotOperand(slot)}]";
+        string indirect = $"(({FnPtrType(slot)})({address}))({string.Join(", ", args)})";
+        return prefix.Length == 0 ? indirect : $"({prefix}{indirect})";
+    }
+
+    private bool ExactDispatchType(ClassInfo cls) =>
+        (cls.IsInterface ? cls.IntrinsicCppName is null : HasManagedVtable(cls)) && cls.SharedOwner is null
+        && (cls.GenericArity == 0 || cls.Context.TypeArgs.Length == cls.GenericArity
+            && !Compilation.ContainsGenericVar(cls) && !Compilation.ContainsCanonPlaceholder(cls)
+            && (!_c.SharedGenericsEnabled || !_c.HasCanonicalizableArgs(cls)));
+
+    // Definition indexing includes variant and differently closed interfaces.
+    // Require an exact, already reachable body for every receiver before naming any.
+    private MethodInfo[]? DirectSlotTargets(MethodInfo slot, List<ClassInfo> receivers)
+    {
+        var targets = new MethodInfo[receivers.Count];
+        for (int i = 0; i < receivers.Count; ++i)
+        {
+            var cls = receivers[i];
+            if (cls.IsAbstract || cls.IsInterface || !ExactDispatchType(cls))
+                return null;
+            var target = slot.DeclaringClass.IsInterface
+                ? _c.ImplementsInterface(cls, slot.DeclaringClass) ? _c.ResolveItfImplOrNull(cls, slot) : null
+                : Compilation.ClassVirtualTarget(cls, slot);
+            if (target is null || target.IsStatic || target.IsAbstract || target.Rva == 0
+                || !_c.Reachable.Contains(target) || target.SharedImpl is not null || !ExactDispatchType(target.DeclaringClass)
+                || CppTypes.Of(target.Signature.ReturnType) != CppTypes.Of(slot.Signature.ReturnType))
+                return null;
+            var ps = target.Signature.ParameterTypes;
+            if (ps.Length != slot.Signature.ParameterTypes.Length)
+                return null;
+            for (int p = 0; p < ps.Length; ++p)
+                if (CppTypes.Of(ps[p]) != CppTypes.Of(slot.Signature.ParameterTypes[p]))
+                    return null;
+            targets[i] = target;
+        }
+        return targets;
+    }
+
     /// <summary>The body every receiver of a virtual <paramref name="callee"/> holds in its
     /// slot, or null when the call must read the slot. No type, a hot-update patch's included,
     /// overrides a final method or derives from a sealed class, so the body is the callee's own
@@ -2702,9 +2763,8 @@ internal sealed partial class MethodCompiler
             return _c.Reachable.Contains(callee) ? callee : null;
         // A covariant override returns another C++ type than the call site's.
         return receiver is { Kind: TypeKind.Class, Class: { IsSealed: true } cls }
-            && _c.IsAllocated(cls) && HasManagedVtable(cls) && Compilation.DerivesFromOrIs(cls, owner)
-            && callee.VtableSlot >= 0 && callee.VtableSlot < cls.Vtable.Count
-            && cls.Vtable[callee.VtableSlot] is { } body && _c.Reachable.Contains(body)
+            && _c.IsAllocated(cls) && HasManagedVtable(cls)
+            && Compilation.ClassVirtualTarget(cls, callee) is { } body && _c.Reachable.Contains(body)
             && HasManagedVtable(body.DeclaringClass)
             && CppTypes.Of(body.Signature.ReturnType) == CppTypes.Of(callee.Signature.ReturnType)
             ? body : null;

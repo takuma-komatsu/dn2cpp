@@ -72,6 +72,22 @@ internal sealed partial class Compilation
             ? receivers.ToList() : new List<ClassInfo>();
     }
 
+    // The reachability walk can fall back to every allocation while the index
+    // is provisional. A direct-call optimization needs a small, complete set.
+    internal List<ClassInfo>? SmallDispatchReceivers(MethodInfo declaration)
+    {
+        if (Phase != EmitPhase.Emission || !_usedVirtualDecls.Contains(declaration) || _dispatchProvisional)
+            return null;
+        IndexDispatchReceivers();
+        if (_dispatchProvisional
+            || !_dispatchReceivers.TryGetValue(DispatchDefinition(declaration.DeclaringClass), out var receivers)
+            || receivers.Count is < 1 or > 3)
+            return null;
+        var ordered = receivers.ToList();
+        ordered.Sort(ClassInfo.CompareByOrder);
+        return ordered;
+    }
+
     private void RegisterVirtualDemand(MethodInfo method)
     {
         _virtualDemandOrder.Add(method, _virtualDemandOrder.Count);

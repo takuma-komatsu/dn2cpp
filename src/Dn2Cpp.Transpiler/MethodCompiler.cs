@@ -644,6 +644,11 @@ internal sealed partial class MethodCompiler : IEvalStack
             return MethodInlining.Default;
         if (m.IsNoInlining || m.IsObfuscationTarget)
             return MethodInlining.NoInline;
+        // Keep the weak target read by IsAlive out of the caller's frame, where
+        // Boehm could mistake a stale copy for a root at the next collection.
+        if (m.Name == "get_IsAlive" && m.DeclaringClass is
+            { FullName: "System.WeakReference", Module.AssemblyName: "System.Private.CoreLib" })
+            return MethodInlining.NoInline;
         if (m.IsUnmanagedCallersOnly || m.IsRuntimeAsync
             || m.HotPathSpeed || m.FastMath || IsArrayCollectionAdapter(m.DeclaringClass))
             return MethodInlining.Default;
