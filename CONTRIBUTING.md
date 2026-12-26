@@ -121,7 +121,12 @@ include them even when Xcode is unavailable. The receipt lists each excluded
 gate, and excluded gates are not counted as passed. Pre-merge provisions the
 Emscripten SDK itself (`gates/setup-emsdk.sh`); a host missing another required
 prerequisite still runs to completion, and uncovered surfaces are reported
-red at the verdict. When the proprietary CRI SDK is absent, pre-merge records
+red at the verdict. CRI is experimental: default Godot-inclusive pre-merge
+excludes the CRI Android, Web and console-Wasm gates, and prepares only stock
+Web templates. Run the individual CRI gates when needed, or use
+`./gates/pre-merge.sh --with-cri` to include them. The non-Godot scope and
+hosted smoke selections are unchanged. When CRI is selected and the proprietary
+CRI SDK is absent, pre-merge records
 the CRI gates as skipped and prepares only the stock Web templates. With the
 SDK installed, `cri-android` must build and verify the APK. If `adb devices`
 lists no devices, the receipt records on-device playback as skipped for that
