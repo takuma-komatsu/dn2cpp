@@ -2141,15 +2141,15 @@ internal sealed partial class AssemblyDiet
 
     private readonly List<TypeReference> _arrayElements = new();
     private readonly HashSet<string> _arrayElementKeys = new(StringComparer.Ordinal);
-    private bool _nonGenericArraySearch, _arrayFactoryUsed, _runtimeHandleBoxUsed;
+    private bool _boxesArrayElements, _arrayFactoryUsed, _runtimeHandleBoxUsed;
 
-    private bool NeedsMetadataValueDispatch => _runtimeHandleBoxUsed || _nonGenericArraySearch && _arrayFactoryUsed;
+    private bool NeedsMetadataValueDispatch => _runtimeHandleBoxUsed || _boxesArrayElements && _arrayFactoryUsed;
 
     private void NoteArrayElement(TypeReference element)
     {
         if (!_arrayElementKeys.Add(ArgumentKey(element))) return;
         _arrayElements.Add(element);
-        if (_nonGenericArraySearch) QueueDemand(element, Demand.Boxed);
+        if (_boxesArrayElements) QueueDemand(element, Demand.Boxed);
     }
 
     private void ApplyConservativeValueDispatch(TypeDefinition type)
@@ -2165,20 +2165,19 @@ internal sealed partial class AssemblyDiet
     private void NoteImplicitDispatchOperation(MethodReference target)
     {
         bool before = NeedsMetadataValueDispatch;
-        bool search = false;
+        bool boxedBefore = _boxesArrayElements;
         if (target.DeclaringType.FullName == "System.Array")
         {
-            if (target is not GenericInstanceMethod && target.Name is "IndexOf" or "LastIndexOf"
-                && !_nonGenericArraySearch)
-            {
-                _nonGenericArraySearch = true;
-                search = true;
-            }
+            if (target is not GenericInstanceMethod && target.Name is "IndexOf" or "LastIndexOf")
+                _boxesArrayElements = true;
             if (target.Name is "CreateInstance" or "CreateInstanceFromArrayType") _arrayFactoryUsed = true;
         }
+        else if (target.DeclaringType.FullName is "System.Collections.IStructuralComparable"
+            or "System.Collections.IStructuralEquatable")
+            _boxesArrayElements = true;
         if (target.DeclaringType.FullName == "System.Runtime.CompilerServices.RuntimeHelpers"
             && target.Name == "Box" && target.Parameters.Count == 2) _runtimeHandleBoxUsed = true;
-        if (search)
+        if (!boxedBefore && _boxesArrayElements)
             foreach (var element in _arrayElements) QueueDemand(element, Demand.Boxed);
         if (!before && NeedsMetadataValueDispatch)
         {

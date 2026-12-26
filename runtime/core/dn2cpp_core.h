@@ -3452,18 +3452,11 @@ void dn2cpp_string_set_interfaces(const Dn2CppInterfaceEntry* entries, int32_t c
 // map, or keep the loud abort when they have no emitted ti_ to attach one to.
 // Called once from the generated init prologue before any managed code runs.
 void dn2cpp_array_set_ref_fallback_interfaces(const Dn2CppInterfaceEntry* entries, int32_t count);
-// Installs the multi-dimensional (rank >= 2) array dispatch table: the map for the six
-// non-generic interfaces a CLR MD array implements (IEnumerable/ICollection/IList/
-// ICloneable/IStructuralComparable/IStructuralEquatable), each thunk wrapping the
-// receiver into a fresh Dn2Cpp.Runtime.MDArrayEnumerable. MD type-infos are
-// runtime-interned with no interface rows of their own, so
-// dn2cpp_resolve_interface_walk serves ANY rank>=2 array from this one table —
-// element-agnostic (the wrapper goes through the System.Array reflection surface),
-// unlike the per-element SZ maps. The Clone interface key also admits its
-// element-agnostic thunk on SZ arrays. Installed when a dispatch route needs it,
-// before any managed code runs.
+// Non-SZ arrays have no per-type dispatch rows. The shared MDArrayEnumerable
+// thunks access elements through System.Array, so the ICloneable and structural
+// prefix also serves ordinary SZ arrays without changing their collection maps.
 void dn2cpp_array_set_md_fallback_interfaces(const Dn2CppInterfaceEntry* entries, int32_t count,
-    const Dn2CppTypeInfo* cloneInterface = nullptr, bool enumSzArrays = false);
+    int32_t szPrefixCount = 0, bool enumSzArrays = false);
 // Installs the RELATION-only row set for the six non-generic interfaces every CLR
 // array implements — the same six the two tables above dispatch, but as rows with
 // NULL slot tables, and for ENUMERATION rather than dispatch.

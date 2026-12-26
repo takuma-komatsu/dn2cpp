@@ -34,6 +34,11 @@ namespace ArrayDispatch
             GenericVarianceDispatchSubset.Program.RunStringVariance();
             ArrayCovarianceSubset.Program.RunVariantElement();
             GenericVarianceDispatchSubset.Program.RunArrayArgumentVariance();
+#if !STRING_VARIANCE_ONLY
+            ArrayInterfaceDispatchSubset.Program.RunStructural();
+#else
+            ArrayInterfaceDispatchSubset.Program.RunStructuralElement();
+#endif
         }
     }
 }

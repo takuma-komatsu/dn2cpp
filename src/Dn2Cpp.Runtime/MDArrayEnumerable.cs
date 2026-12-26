@@ -14,7 +14,7 @@ namespace Dn2Cpp.Runtime
     // dn2cpp_resolve_interface cannot answer on them; the generated init prologue
     // installs ONE shared dispatch table for all non-SZ arrays
     // (dn2cpp_array_set_md_fallback_interfaces) whose thunks wrap the receiver into
-    // this class.
+    // this class. SZ arrays share the Clone and structural rows.
     //
     // Non-generic over a System.Array receiver on purpose: every member an MD array
     // answers goes through the Array reflection surface, whose runtime helpers
@@ -208,10 +208,7 @@ namespace Dn2Cpp.Runtime
         // Real .NET's element walks call GetValue(int), whose one-dimensional
         // precondition a rank>=2 receiver always fails — but the guards ahead of
         // the walk answer without throwing, so each member mirrors the real guard
-        // order and throws exactly where the walk's first GetValue would. A
-        // zero-element receiver never enters the walk; its structural hash is
-        // HashCode-seeded (per-process randomized) in real .NET, so 0 here is a
-        // deliberate simplification of a case nobody can assert against.
+        // order and throws exactly where the walk's first GetValue would.
 
         public int CompareTo(object? other, IComparer comparer)
         {
@@ -250,8 +247,6 @@ namespace Dn2Cpp.Runtime
         {
             if (comparer is null)
                 throw new ArgumentNullException("comparer");
-            if (_total == 0)
-                return 0;
             HashCode hash = default;
             for (int i = (_total > 8 ? _total - 8 : 0); i < _total; i++)
                 hash.Add(comparer.GetHashCode(_array.GetValue(i)!));

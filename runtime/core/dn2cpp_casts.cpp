@@ -61,7 +61,7 @@ void dn2cpp_array_set_ref_fallback_interfaces(const Dn2CppInterfaceEntry* entrie
     g_array_ref_fallback_itf_count = count;
 }
 
-// Multi-dimensional (rank >= 2) array dispatch table, installed by the same init
+// Non-SZ array dispatch table, installed by the same init
 // prologue. MD type-infos are always runtime-interned with interfaces == nullptr,
 // so there is no per-element type-info to attach rows to: one table serves every
 // element type and rank. That is sound because every row is one of the six
@@ -69,15 +69,15 @@ void dn2cpp_array_set_ref_fallback_interfaces(const Dn2CppInterfaceEntry* entrie
 // the element-agnostic System.Array reflection surface.
 static const Dn2CppInterfaceEntry* g_array_md_fallback_itfs = nullptr;
 static int32_t g_array_md_fallback_itf_count = 0;
-static const Dn2CppTypeInfo* g_array_clone_interface = nullptr;
+static int32_t g_array_sz_prefix_count = 0;
 static bool g_array_enum_sz_fallback = false;
 
 void dn2cpp_array_set_md_fallback_interfaces(const Dn2CppInterfaceEntry* entries, int32_t count,
-    const Dn2CppTypeInfo* cloneInterface, bool enumSzArrays)
+    int32_t szPrefixCount, bool enumSzArrays)
 {
     g_array_md_fallback_itfs = entries;
     g_array_md_fallback_itf_count = count;
-    g_array_clone_interface = cloneInterface;
+    g_array_sz_prefix_count = szPrefixCount;
     g_array_enum_sz_fallback = enumSzArrays;
 }
 
@@ -761,26 +761,16 @@ const Dn2CppInterfaceEntry* dn2cpp_dispatch_interface_row_of(const Dn2CppTypeInf
                         return &g_array_ref_fallback_itfs[i];
         }
     }
-    // Multi-dimensional (rank >= 2) array dispatch: an MD array's runtime-interned
-    // type-info carries interfaces == nullptr, so EVERY dispatch on one lands here
-    // and is served from the one shared table. Exact row match only — a CLR MD array
-    // implements exactly the six non-generic interfaces the table carries, so there
-    // is no variance or element-covariance arm — and the thunks wrap the receiver in
-    // the element-agnostic MDArrayEnumerable, sound for every element type and rank
-    // because all element access goes through the System.Array reflection surface.
-    // Runtime-composed signature arrays use this map too, including jagged arrays
-    // whose reference-element SZ map was never statically seeded.
-    // Clone reads the runtime shape, so its row also serves an SZ array whose
-    // element has no collection map. Type.GetEnumValues additionally demands this
-    // reflection-backed non-generic map for enum SZ arrays without static maps;
-    // other value-element SZ arrays remain outside this fallback.
-    if ((dn2cpp_is_md_array(t) || (dn2cpp_is_sz_array(t)
-            && (dn2cpp_has_signature_array_element(t) || itf == g_array_clone_interface
-                || (g_array_enum_sz_fallback && t->elementType != nullptr
-                    && (t->elementType->flags & DN2CPP_TF_ENUM) != 0))))
-        && g_array_md_fallback_itfs != nullptr)
+    // Ordinary SZ arrays share only Clone and structural dispatch. Non-SZ arrays,
+    // runtime-composed signatures and GetEnumValues arrays can also need the
+    // collection rows when there is no statically emitted map.
+    if (g_array_md_fallback_itfs != nullptr && t != nullptr && (t->flags & DN2CPP_TF_ARRAY) != 0)
     {
-        for (int32_t i = 0; i < g_array_md_fallback_itf_count; i++)
+        bool full = dn2cpp_is_md_array(t) || dn2cpp_has_signature_array_element(t)
+            || (g_array_enum_sz_fallback && t->elementType != nullptr
+                && (t->elementType->flags & DN2CPP_TF_ENUM) != 0);
+        int32_t count = full ? g_array_md_fallback_itf_count : g_array_sz_prefix_count;
+        for (int32_t i = 0; i < count; i++)
             if (g_array_md_fallback_itfs[i].itf == itf)
                 return &g_array_md_fallback_itfs[i];
     }
