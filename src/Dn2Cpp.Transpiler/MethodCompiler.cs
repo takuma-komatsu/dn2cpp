@@ -819,6 +819,8 @@ internal sealed partial class MethodCompiler : IEvalStack
             // emits a dangling (unused) C++ label.
             if (_liveness is not null && !_liveness.LiveAt(insn.Offset))
                 continue;
+            if (insn.OpCode is ILOpCode.Ldloca or ILOpCode.Ldloca_s or ILOpCode.Ldarga or ILOpCode.Ldarga_s)
+                PrepareAddressableNfiSlot(insn);
             if (ILDecoder.IsBranch(insn.OpCode))
             {
                 if (_liveness?.VerdictAt(insn.Offset)?.Taken != false)
@@ -2053,6 +2055,33 @@ internal sealed partial class MethodCompiler : IEvalStack
         return null;
     }
 
+    // A ref may be passed through an erased signature and outlive the call.
+    // Keep a single managed cell for all accesses, including when it starts null.
+    // The by-value argument ABI and locals whose address is never taken stay raw.
+    private void PrepareAddressableNfiSlot(Instruction insn)
+    {
+        bool argument = insn.OpCode is ILOpCode.Ldarga or ILOpCode.Ldarga_s;
+        var slots = argument ? _args : _locals;
+        int index = (int)insn.Operand;
+        var slot = slots[index];
+        if (!IsNfiCppType(slot.CppType))
+            return;
+        string name = slot.Name;
+        if (argument && _async is not null)
+        {
+            // The outer function owns the raw ABI argument. The resumable
+            // function takes the managed cell and saves it like any argument.
+            name = $"__cell_{slot.Name}";
+            _async.ArgumentCells.Add((name, NfiWrapExpr(slot.Name, slot.Type)));
+        }
+        else if (argument)
+        {
+            name = NewTemp("Dn2CppObject*");
+            Emit($"{name} = {NfiWrapExpr(slot.Name, slot.Type)};");
+        }
+        slots[index] = (name, "Dn2CppObject*", slot.Kind, slot.Type);
+    }
+
     private void BuildArgsAndLocals(System.Reflection.Metadata.MethodBodyBlock bodyBlock)
     {
         int i = 0;
@@ -2644,10 +2673,17 @@ internal sealed partial class MethodCompiler : IEvalStack
     /// either is bit-exact, as in <see cref="IsPtrIntMerge"/>.</summary>
     private static bool IsPointerSpellingMerge(StackEntry a, StackEntry b)
     {
-        // A raw pointer is void*, while adding a byte offset produces int8_t*.
-        // Other byref slots can carry storage information used by ldind.ref.
         if (a.Kind == StackKind.Ptr && b.Kind == StackKind.Ptr)
+        {
+            // A conditional ref can join a typed NFI parameter with a managed
+            // cell. Indirect loads and stores accept either address spelling.
+            if (a.CppType == "Dn2CppObject**")
+                return IsNfiCppType(RefSlotCppType(b));
+            if (b.CppType == "Dn2CppObject**")
+                return IsNfiCppType(RefSlotCppType(a));
+            // A raw pointer is void*, while adding a byte offset produces int8_t*.
             return (a.CppType is "void*" or "int8_t*") && (b.CppType is "void*" or "int8_t*");
+        }
 
         return IsPointerStruct(a) ? b.Kind is StackKind.Ref or StackKind.Ptr
             : IsPointerStruct(b) && a.Kind is StackKind.Ref or StackKind.Ptr;
@@ -3292,7 +3328,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                     ?? RuntimeValueFieldRead(cls, fld, obj) ?? FieldAccess(cls, fld, obj);
                 if (LayoutFieldType(cls, fld) != CppTypes.FieldOf(fld))
                     fldExpr = $"(({CppTypes.Of(fld.Type)})({fldExpr}))";
-                Push(CppTypes.KindOf(fld.Type), CppTypes.Of(fld.Type), fldExpr);
+                PushFieldValue(fld, fldExpr);
                 if (fld.Name == "_items" && _c.ListArrayNeverNull && _c.IsList(cls))
                     Emit($"DN2CPP_ASSUME({Top.Expr} != nullptr);");
                 // Thread the field's declared type as StaticType so a List<T> read
@@ -3491,13 +3527,12 @@ internal sealed partial class MethodCompiler : IEvalStack
                 // ComputeEmitted.Add (and their fields are handled above).
                 if (SharedTrial && Compilation.ContainsCanonPlaceholder(fld.DeclaringClass))
                 {
-                    Push(CppTypes.KindOf(fld.Type), CppTypes.Of(fld.Type),
-                        $"(*{RgctxStaticAddr(fld, insn.Token)})");
+                    PushFieldValue(fld, $"(*{RgctxStaticAddr(fld, insn.Token)})");
                     break;
                 }
                 EnsureCctorBefore(fld.DeclaringClass);
                 _c.NoteForceEmit(fld.DeclaringClass);
-                Push(CppTypes.KindOf(fld.Type), CppTypes.Of(fld.Type), fld.CppStaticAccess);
+                PushFieldValue(fld, fld.CppStaticAccess);
                 if (fld.Type is { Kind: TypeKind.Class or TypeKind.SZArray })
                     _stack[^1] = _stack[^1] with { StaticType = fld.Type };
                 if (fld.Type.Kind is TypeKind.SZArray or TypeKind.MDArray)
@@ -3570,8 +3605,8 @@ internal sealed partial class MethodCompiler : IEvalStack
                     break;
                 }
                 Push(CppTypes.KindOf(t), ct,
-                    CppTypes.KindOf(t) == StackKind.Ref && !IsNfiCppType(ct)
-                        ? $"({ct})dn2cpp_byref_load_ref((const void*)({p.Expr}))"
+                    CppTypes.KindOf(t) == StackKind.Ref
+                        ? IndirectRefValue(p, ct)
                         : mt == ct ? $"*(({ct}*)({p.Expr}))" : $"({ct})(*(({mt}*)({p.Expr})))");
                 break;
             }
@@ -3593,6 +3628,8 @@ internal sealed partial class MethodCompiler : IEvalStack
                     string copy = refs && !p.SlotAddr ? "dn2cpp_memmove_release" : "std::memcpy";
                     Emit($"{copy}((void*)({p.Expr}), &{value}, sizeof({value}));");
                 }
+                else if (IsNfiCppType(ct) || ct == "Dn2CppObject*")
+                    Emit(StoreThrough(p, "Dn2CppObject*", IndirectRefStoreValue(p, val), refs));
                 else Emit(StoreThrough(p, mt, mt == ct ? Cast(val, ct) : $"({mt})({Cast(val, ct)})", refs));
                 if (refs)
                     Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({p.Expr}));");
@@ -4498,6 +4535,20 @@ internal sealed partial class MethodCompiler : IEvalStack
         _c.NoteNamedBodySymbol(_method, impl, receiver);
     }
 
+    // A raw NFI store can allocate its first wrapper. Unlike fields, elements
+    // and byrefs, by-value locals and arguments can still have raw storage.
+    private bool StoresWrappedNfi(Instruction insn)
+    {
+        if (_stack.Count < 2 || Top.KnownNull || !IsNfiCppType(Top.CppType))
+            return false;
+        if (ILDecoder.IsStoreLocal(insn.OpCode))
+            return IsManagedReferenceCpp(_locals[ILDecoder.LocalIndex(insn)!.Value].CppType);
+        if (insn.OpCode is ILOpCode.Starg or ILOpCode.Starg_s)
+            return IsManagedReferenceCpp(_args[(int)insn.Operand].CppType);
+        return insn.OpCode is ILOpCode.Stfld or ILOpCode.Stsfld or ILOpCode.Stind_ref or ILOpCode.Stobj
+            or ILOpCode.Stelem_ref or ILOpCode.Stelem;
+    }
+
     /// <summary>Translates an instruction that may reach the collector, then keeps
     /// every reference which was already waiting below that instruction's operands
     /// live across it on Web. Optimized wasm can otherwise rebuild a nested call as
@@ -4511,10 +4562,11 @@ internal sealed partial class MethodCompiler : IEvalStack
     /// pushed return value is a different entry, so neither is extended.</para></summary>
     private void TranslateWithPendingReferenceBarriers(Instruction insn)
     {
-        if (insn.OpCode is not (ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Calli
+        if (_stack.Count == 0
+            || insn.OpCode is not (ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Calli
                 or ILOpCode.Newobj or ILOpCode.Newarr or ILOpCode.Box or ILOpCode.Ldstr
                 or ILOpCode.Ldind_ref or ILOpCode.Ldobj)
-            || _stack.Count == 0)
+                && !StoresWrappedNfi(insn))
         {
             Translate(insn);
             return;

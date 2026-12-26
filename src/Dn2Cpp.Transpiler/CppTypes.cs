@@ -844,7 +844,9 @@ internal static class CppTypes
     /// is deliberately still <see cref="Of"/>-width — a boxed <c>byte</c> is 4 bytes,
     /// matching <c>dn2cpp_byte_type.instanceSize</c> — so the reflection field thunks read
     /// and write at <see cref="Of"/> and let C++ widen/truncate at the member.</para></summary>
-    public static string FieldOf(FieldInfo f) => StorageOf(f.Type);
+    // A reference field can be aliased by ref T inside a shared body. Its cell
+    // must hold a managed reference even when the typed stack value is headerless.
+    public static string FieldOf(FieldInfo f) => MethodCompiler.NfiErasedAbi(StorageOf(f.Type));
 
     public static StackKind KindOf(TypeDesc t) => t.Kind switch
     {

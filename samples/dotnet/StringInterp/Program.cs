@@ -46,6 +46,7 @@ namespace StringInterp
                 return;
             InterpHandlerSubset.Program.__NegativeHoleGate();
             Console.WriteLine($"long precisions: {0.1:E100} {1e300:G60} {1e300:F500}");
+            CustomFormatSubset.Program.__GenericCultureFieldsGate();
         }
     }
 }

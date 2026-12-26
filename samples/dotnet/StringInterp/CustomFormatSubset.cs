@@ -216,4 +216,71 @@ static class Program
         Console.WriteLine("long exponent sign=[" + longExponent + "]");
         Console.WriteLine("Decimal standard rounding and precision end");
     }
+
+    private sealed class Box<T>
+    {
+        public T Value = default!;
+    }
+
+    private sealed class Holder
+    {
+        public NumberFormatInfo? Value;
+    }
+
+    private static object? Swap<T>(ref T? field, T? value) where T : class
+    {
+        object? previous = field;
+        field = value;
+        return previous;
+    }
+
+    private static NumberFormatInfo Replace(ref NumberFormatInfo field, NumberFormatInfo value)
+    {
+        NumberFormatInfo previous = field;
+        field = value;
+        return previous;
+    }
+
+    private static void Set(bool first, ref NumberFormatInfo? arg, Holder holder, NumberFormatInfo value) =>
+        (first ? ref arg : ref holder.Value) = value;
+
+    internal static void __GenericCultureFieldsGate()
+    {
+        var culture = ("invariant", CultureInfo.GetCultureInfo(""));
+        var format = ("custom", new NumberFormatInfo { NumberDecimalSeparator = "~" });
+        var copy = format with { Item2 = new NumberFormatInfo { NumberDecimalSeparator = ":" } };
+        Console.WriteLine("generic tuple providers=" + 1.5.ToString("F1", culture.Item2)
+            + " " + 1.5.ToString("F1", format.Item2) + " " + format.Item2.NumberDecimalSeparator);
+
+        var box = new Box<NumberFormatInfo> { Value = format.Item2 };
+        Console.WriteLine("generic box before=" + 1.5.ToString("F1", box.Value));
+        NumberFormatInfo previous = Replace(ref box.Value, copy.Item2);
+        Console.WriteLine("generic box after=" + 1.5.ToString("F1", box.Value)
+            + " previous=" + previous.NumberDecimalSeparator);
+
+        var holder = new Holder { Value = format.Item2 };
+        NumberFormatInfo? local = null;
+        object? saved = Swap(ref holder.Value, copy.Item2);
+        object? empty = Swap(ref local, holder.Value);
+        Console.WriteLine("generic swap=" + ReferenceEquals(saved, format.Item2)
+            + " " + (empty is null) + " " + local!.NumberDecimalSeparator);
+
+        var field = System.Runtime.InteropServices.MemoryMarshal.CreateSpan(ref holder.Value, 1);
+        field.Fill(format.Item2);
+        object? filled = Swap(ref holder.Value, null);
+        var md = new NumberFormatInfo?[1, 1];
+        md[0, 0] = copy.Item2;
+        var source = System.Runtime.InteropServices.MemoryMarshal.CreateSpan(ref md[0, 0], 1);
+        source.CopyTo(field);
+        object?[] array = source.ToArray();
+        Console.WriteLine("generic span=" + ReferenceEquals(filled, format.Item2)
+            + " " + ReferenceEquals(Swap(ref holder.Value, null), copy.Item2)
+            + " " + ReferenceEquals(array[0], copy.Item2));
+
+        Set(true, ref local, holder, format.Item2);
+        bool first = holder.Value is null && ReferenceEquals(Swap(ref local, null), format.Item2);
+        Set(false, ref local, holder, copy.Item2);
+        bool second = local is null && ReferenceEquals(Swap(ref holder.Value, null), copy.Item2);
+        Console.WriteLine("generic conditional ref=" + first + " " + second);
+    }
 }

@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include <new>
 #include <atomic>
 #include <mutex>   // std::call_once for thread-safe culture-table init
 
@@ -67,8 +68,8 @@ static void dn2cpp_nfi_init_invariant(Dn2CppNumberFormatInfo* n)
 
 const Dn2CppNumberFormatInfo* dn2cpp_nfi_invariant()
 {
-    // C++11 magic static: thread-safe once-initialization.
-    static const Dn2CppNumberFormatInfo inv = [] {
+    // Static payloads also root their lazily allocated wrappers on Web.
+    static DN2CPP_GC_STATIC_ROOT Dn2CppNumberFormatInfo inv = [] {
         Dn2CppNumberFormatInfo n{};
         dn2cpp_nfi_init_invariant(&n);
         return n;
@@ -88,20 +89,17 @@ static Dn2CppTextInfo* dn2cpp_copy_culture_text_info(
 
 static Dn2CppCulturePayload* dn2cpp_culture_copy(const Dn2CppNumberFormatInfo* source, int32_t isReadOnly)
 {
-    auto* result = static_cast<Dn2CppCulturePayload*>(dn2cpp_alloc(sizeof(Dn2CppCulturePayload)));
-    static_cast<Dn2CppNumberFormatInfo&>(*result) = *source;
+    auto* result = new (dn2cpp_alloc(sizeof(Dn2CppCulturePayload))) Dn2CppCulturePayload{*source, nullptr};
     result->numberFormat = nullptr;
     result->isNfi = 0;
     result->isReadOnly = isReadOnly;
-    result->textInfo = nullptr;
     dn2cpp_gc_write_barrier(result);
     return result;
 }
 
 static Dn2CppNumberFormatInfo* dn2cpp_nfi_copy(const Dn2CppNumberFormatInfo* source, int32_t isReadOnly)
 {
-    auto* result = static_cast<Dn2CppNumberFormatInfo*>(dn2cpp_alloc(sizeof(Dn2CppNumberFormatInfo)));
-    *result = *source;
+    auto* result = new (dn2cpp_alloc(sizeof(Dn2CppNumberFormatInfo))) Dn2CppNumberFormatInfo(*source);
     result->numberFormat = nullptr;
     result->isNfi = 1;
     result->isReadOnly = isReadOnly;
@@ -1470,12 +1468,8 @@ static const Dn2CppNumberFormatInfo* dn2cpp_culture_intern(const Dn2CppCultureRo
     // Allocate and LINK first, then fill: once linked, the node is reachable from
     // a scanned static slot rather than resting on the conservative stack scan.
     // The invariant copy keeps every field valid meanwhile.
-    auto* node = static_cast<Dn2CppCultureCacheNode*>(dn2cpp_alloc(sizeof(Dn2CppCultureCacheNode)));
-    static_cast<Dn2CppNumberFormatInfo&>(node->nfi) = *dn2cpp_nfi_invariant();
-    node->nfi.textInfo = nullptr;
-    node->row = row;
-    node->numeric = numeric;
-    node->fallback = fallback;
+    auto* node = new (dn2cpp_alloc(sizeof(Dn2CppCultureCacheNode))) Dn2CppCultureCacheNode{
+        {*dn2cpp_nfi_invariant(), nullptr}, row, nullptr, numeric, fallback, nullptr};
     dn2cpp_gc_store_ref(&node->next, g_cultureCache);
     g_cultureCache = node;
     dn2cpp_gc_store_ref(&node->identity, identity);
@@ -2034,22 +2028,22 @@ Dn2CppString* dn2cpp_culture_tostring(const Dn2CppNumberFormatInfo* c)
     return c->cultureRealName;
 }
 
+// A typed handle can also carry a managed subclass. Only inspect the common
+// first word until the native payload's immutable marker has been verified.
+static const void* dn2cpp_nfi_header(const void* value)
+{
+    static_assert(offsetof(Dn2CppNumberFormatInfo, marker) == 0);
+    const void* header;
+    std::memcpy(&header, value, sizeof(header));
+    return header;
+}
+
 void dn2cpp_compare_info_require_native_culture(const Dn2CppNumberFormatInfo* c)
 {
     if (c == nullptr)
         dn2cpp_throw_null_reference();
-    // A native payload starts with a string pointer, not a managed type handle.
-    // Compare the word by value; never dereference an unverified type-info.
-    const void* header = nullptr;
-    std::memcpy(&header, c, sizeof(header));
-    if (header == nullptr)
-        return;
-    for (int32_t i = 0, count = dn2cpp_type_registry_handle_count(); i < count; ++i)
-        if (header == dn2cpp_type_registry_handle(i))
-            dn2cpp_throw_platform_not_supported("CompareInfo initialization requires a native CultureInfo payload");
-    for (const auto* entry = dn2cpp_type_registry_dynamic_head(); entry != nullptr; entry = entry->next)
-        if (header == entry->type)
-            dn2cpp_throw_platform_not_supported("CompareInfo initialization requires a native CultureInfo payload");
+    if (dn2cpp_nfi_header(c) != &Dn2CppNumberFormatInfo::nativeTag)
+        dn2cpp_throw_platform_not_supported("CompareInfo initialization requires a native CultureInfo payload");
 }
 
 Dn2CppString* dn2cpp_culture_sort_name(const Dn2CppNumberFormatInfo* c)
@@ -2078,7 +2072,7 @@ static Dn2CppTextInfo*& dn2cpp_culture_text_info_slot(const Dn2CppNumberFormatIn
     static DN2CPP_GC_STATIC_ROOT Dn2CppTextInfo* invariant = nullptr;
     if (culture == dn2cpp_nfi_invariant())
         return invariant;
-    if (culture->isNfi != 0)
+    if (dn2cpp_nfi_header(culture) != &Dn2CppNumberFormatInfo::nativeTag || culture->isNfi != 0)
         dn2cpp_throw_platform_not_supported("TextInfo requires a CultureInfo instance");
     return static_cast<const Dn2CppCulturePayload*>(culture)->textInfo;
 }
@@ -2209,7 +2203,7 @@ Dn2CppNumberFormatInfo* dn2cpp_nfi_new()
 // singleton, but a distinct instance tagged isNfi (see the header note).
 const Dn2CppNumberFormatInfo* dn2cpp_nfi_invariant_info()
 {
-    static const Dn2CppNumberFormatInfo inv = [] {
+    static DN2CPP_GC_STATIC_ROOT Dn2CppNumberFormatInfo inv = [] {
         Dn2CppNumberFormatInfo n = *dn2cpp_nfi_invariant();
         n.isNfi = 1;
         return n;
@@ -2252,15 +2246,12 @@ const Dn2CppTypeInfo dn2cpp_textinfo_type =
       0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppTextInfo), 0, DN2CPP_TF_SEALED,
       0, 0, 0, dn2cpp_cctor_only_reflection };
 
-// True when the header word of `o` names one of the wrapper type-infos. Safe
-// on a RAW Dn2CppNumberFormatInfo* that flowed through an erased context: the
-// probe reads the struct's first field (a string pointer) and compares it by
-// VALUE against the wrapper type addresses — it never dereferences the misread
-// header.
 static const Dn2CppTypeInfo* dn2cpp_nfi_box_ti(const void* o)
 {
-    const Dn2CppTypeInfo* t = static_cast<const Dn2CppObject*>(o)->type;
-    return (t == &dn2cpp_cultureinfo_type || t == &dn2cpp_numberformatinfo_type) ? t : nullptr;
+    const void* header = dn2cpp_nfi_header(o);
+    if (header == &dn2cpp_cultureinfo_type)
+        return &dn2cpp_cultureinfo_type;
+    return header == &dn2cpp_numberformatinfo_type ? &dn2cpp_numberformatinfo_type : nullptr;
 }
 
 const Dn2CppNumberFormatInfo* dn2cpp_nfi_unwrap(Dn2CppObject* o)
@@ -2342,37 +2333,23 @@ Dn2CppObject* dn2cpp_nfi_wrap(const Dn2CppNumberFormatInfo* n, int32_t kind)
 {
     if (n == nullptr)
         return nullptr;
-    // Already a wrapper (a value that crossed the boundary twice): pass through.
-    if (dn2cpp_nfi_box_ti(n) != nullptr)
+    // Wrappers and managed subclasses already have an object identity.
+    if (dn2cpp_nfi_header(n) != &Dn2CppNumberFormatInfo::nativeTag)
         return reinterpret_cast<Dn2CppObject*>(const_cast<Dn2CppNumberFormatInfo*>(n));
-    const Dn2CppTypeInfo* ti =
-        kind == DN2CPP_NFI_KIND_CULTURE ? &dn2cpp_cultureinfo_type
-        : kind == DN2CPP_NFI_KIND_NFI ? &dn2cpp_numberformatinfo_type
-        // PROVIDER: the static type was erased; recover the identity from the
-        // instance tag (nfi_new/InvariantInfo set it, cultures leave it 0).
-        : (n->isNfi != 0 ? &dn2cpp_numberformatinfo_type : &dn2cpp_cultureinfo_type);
-    // Intern per (pointer, identity): two escapes of one culture must satisfy
-    // ReferenceEquals, like .NET's single CultureInfo instance does. The chain
-    // is GC-visible (nodes on the GC heap, head a scanned static slot), so a
-    // heap culture (unknown-name cache node / nfi_new) stays alive while
-    // wrapped.
-    struct Dn2CppNfiBoxNode
-    {
-        Dn2CppNfiBox box;
-        Dn2CppNfiBoxNode* next;
-    };
-    static DN2CPP_GC_STATIC_ROOT Dn2CppNfiBoxNode* g_nfiBoxes = nullptr;
+    const bool number = kind == DN2CPP_NFI_KIND_NFI
+        || (kind != DN2CPP_NFI_KIND_CULTURE && n->isNfi != 0);
+    // Both sides keep the identity alive. Once neither is reachable the
+    // collector can reclaim the pair, including writable clones.
     static std::mutex& g_nfiBoxMutex = dn2cpp_never_destroyed<std::mutex>();
     std::lock_guard<std::mutex> lock(g_nfiBoxMutex);
-    for (Dn2CppNfiBoxNode* p = g_nfiBoxes; p != nullptr; p = p->next)
-        if (p->box.nfi == n && p->box.type == ti)
-            return &p->box;
-    auto* node = static_cast<Dn2CppNfiBoxNode*>(dn2cpp_alloc(sizeof(Dn2CppNfiBoxNode)));
-    node->box.type = ti;
-    node->box.nfi = n;
-    dn2cpp_gc_store_ref(&node->next, g_nfiBoxes);
-    g_nfiBoxes = node;
-    return &node->box;
+    auto*& slot = number ? n->wrappers.number : n->wrappers.culture;
+    if (slot != nullptr)
+        return slot;
+    auto* box = static_cast<Dn2CppNfiBox*>(dn2cpp_alloc(sizeof(Dn2CppNfiBox)));
+    box->type = number ? &dn2cpp_numberformatinfo_type : &dn2cpp_cultureinfo_type;
+    dn2cpp_gc_store_ref(&box->nfi, n);
+    dn2cpp_gc_store_ref(&slot, static_cast<Dn2CppObject*>(box));
+    return box;
 }
 
 std::atomic<bool> dn2cpp_nfi_digit_symbol{false};

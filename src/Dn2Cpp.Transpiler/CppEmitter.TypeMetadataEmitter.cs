@@ -4187,11 +4187,11 @@ internal sealed partial class CppEmitter
                     // shared struct layout carries the canonical owner's erased
                     // field types, so both accessors use that storage spelling
                     // (statics stay per-real and keep the real spelling).
-                    string memberT = cppT;
+                    string memberT = isRef ? CppTypes.FieldOf(f) : cppT;
                     if (!f.IsStatic && _c.SharedGenericsEnabled
                         && cls.SharedOwner is { } layoutOwner
                         && layoutOwner.Fields.FirstOrDefault(x => x.Name == f.Name) is { } ownerFld)
-                        memberT = CppTypes.Of(ownerFld.Type);
+                        memberT = isRef ? CppTypes.FieldOf(ownerFld) : CppTypes.Of(ownerFld.Type);
                     string access = f.IsStatic
                         ? f.CppStaticAccess
                         : (cls.IsValueType
@@ -4241,15 +4241,8 @@ internal sealed partial class CppEmitter
                                     cls.Module.AssemblyName, Compilation.PreservationTypeName(cls),
                                     new List<string> { ".cctor" }, "method"));
                     }
-                    // A headerless field (the NFI trio): a reflected GetValue is an
-                    // escape into `object`, so it wraps like every other escape
-                    // (MethodCompiler.Cast), and SetValue unwraps symmetrically.
-                    // Keyed on the DECLARED member spelling: a shared-layout field
-                    // (memberT erased to Dn2CppObject*) already holds the
-                    // managed-object form, so it takes the plain reference path.
-                    bool isHeaderless = MethodCompiler.IsNfiCppType(memberT);
                     // A struct no box allocated would dispatch into traps once boxed.
-                    var unboxed = !isRef && !isPointer && !isHeaderless ? _e.FieldBoxBlocker(cls, f) : null;
+                    var unboxed = !isRef && !isPointer ? _e.FieldBoxBlocker(cls, f) : null;
                     // The refusal names the getter so a SetValue that runs the getter only
                     // to initialize the type can tell it from any other fault.
                     string getBody = unboxed is not null
@@ -4258,17 +4251,13 @@ internal sealed partial class CppEmitter
                             + $", (const void*)&{getName});"
                         : ensure + (isPointer
                         ? $"return dn2cpp_invoke_box_pointer((void*)({access}), {pointee}, {pointerDepth});"
-                        : isHeaderless
-                        ? $"return {MethodCompiler.NfiWrapExpr(access, f.Type)};"
                         : isRef
                         ? $"return (Dn2CppObject*)({access});"
                         : $"{memberT} v = {access}; return dn2cpp_box({ftInfo}, &v, sizeof({memberT}));");
                     // A null value stores the default. The dispatcher converts null
                     // through the row's field type, which reads Object for a value type
                     // the image emits no type-info for.
-                    string value = isHeaderless
-                        ? MethodCompiler.NfiUnwrapExpr("val", memberT)
-                        : isRef
+                    string value = isRef
                         ? $"({memberT})val"
                         : $"val == nullptr ? {memberT}{{}} : *({memberT}*)((char*)val + sizeof(Dn2CppObject))";
                     bool refs = f.Type.ContainsGcReferences();

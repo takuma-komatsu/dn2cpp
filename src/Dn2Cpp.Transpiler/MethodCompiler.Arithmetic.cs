@@ -1536,6 +1536,11 @@ internal sealed partial class MethodCompiler
         var elem = sc.Context.TypeArgs[0];
         string elemCt = CppTypes.Of(elem);
         string elemSt = CppTypes.StorageOf(elem);
+        // A shared T or covariant read-only view can hide an MD array's raw
+        // CultureInfo/NumberFormatInfo cells behind object or an interface.
+        bool mayUseRawMd = IsNfiCppType(elemCt) || elemCt == "Dn2CppObject*" || elem.Class?.IsInterface == true;
+        string copy = mayUseRawMd ? "dn2cpp_span_memmove_refs"
+            : elem.ContainsGcReferences() ? "dn2cpp_gc_memmove_refs" : "std::memmove";
         string spanCt = CppTypes.Of(parent);
         var sig = mr.DecodeMethodSignature(_c.SigProvider, sc.Context);
         string i = NewTemp("int32_t");
@@ -1552,10 +1557,14 @@ internal sealed partial class MethodCompiler
             {
                 var value = Pop();
                 string sp = SpanPtr(Pop(), spanCt);
-                string vt = NewTemp(elemCt);
-                Emit($"{vt} = {Cast(value, elemCt)};");
+                string storage = mayUseRawMd ? "Dn2CppObject*" : elemSt;
+                string vt = NewTemp(mayUseRawMd ? storage : elemCt);
+                string fill = mayUseRawMd
+                    ? $"dn2cpp_byref_store_value({sp}->f__reference, {Cast(value, "Dn2CppObject*")})"
+                    : Cast(value, elemCt);
+                Emit($"{vt} = {fill};");
                 bool refs = elem.ContainsGcReferences();
-                string store = StoreValue($"(({elemSt}*){sp}->f__reference)[{i}]", $"({elemSt})({vt})",
+                string store = StoreValue($"(({storage}*){sp}->f__reference)[{i}]", $"({storage})({vt})",
                     refs && StoresReference(value));
                 Emit($"for ({i} = 0; {i} < {sp}->f__length; {i}++) {store}");
                 if (refs)
@@ -1563,21 +1572,6 @@ internal sealed partial class MethodCompiler
                 return true;
             }
             case "CopyTo":
-            {
-                string destCt = CppTypes.Of(sig.ParameterTypes[0]);
-                var dest = Pop();
-                string sp = SpanPtr(Pop(), spanCt);
-                string dt = NewTemp(destCt);
-                Emit($"{dt} = {(dest.Kind == StackKind.Ptr ? $"*({destCt}*)({dest.Expr})" : Cast(dest, destCt))};");
-                Emit($"if ({sp}->f__length > {dt}.f__length) dn2cpp_throw_argument_param(DN2CPP_SR_DESTINATION_TOO_SHORT, \"destination\");");
-                string copy = elem.ContainsGcReferences() ? "dn2cpp_gc_memmove_refs" : "std::memmove";
-                Emit($"if ({sp}->f__length != 0) {copy}({dt}.f__reference, {sp}->f__reference, (size_t){sp}->f__length * sizeof({elemSt}));");
-                return true;
-            }
-            // TryCopyTo(destination) — like CopyTo but returns false instead of throwing
-            // when the source doesn't fit. The real body routes through Buffer.Memmove ->
-            // BulkMoveWithWriteBarrier (an InternalCall); reached from JsonReaderHelper's
-            // string unescape. Emit the same element copy guarded by a fit check.
             case "TryCopyTo":
             {
                 string destCt = CppTypes.Of(sig.ParameterTypes[0]);
@@ -1585,11 +1579,17 @@ internal sealed partial class MethodCompiler
                 string sp = SpanPtr(Pop(), spanCt);
                 string dt = NewTemp(destCt);
                 Emit($"{dt} = {(dest.Kind == StackKind.Ptr ? $"*({destCt}*)({dest.Expr})" : Cast(dest, destCt))};");
-                string okT = NewTemp("int32_t");
-                Emit($"{okT} = ({sp}->f__length <= {dt}.f__length) ? 1 : 0;");
-                string copy = elem.ContainsGcReferences() ? "dn2cpp_gc_memmove_refs" : "std::memmove";
-                Emit($"if ({okT} && {sp}->f__length != 0) {copy}({dt}.f__reference, {sp}->f__reference, (size_t){sp}->f__length * sizeof({elemSt}));");
-                Push(StackKind.I4, "int32_t", okT);
+                string guard = "";
+                if (name == "TryCopyTo")
+                {
+                    string okT = NewTemp("int32_t");
+                    Emit($"{okT} = ({sp}->f__length <= {dt}.f__length) ? 1 : 0;");
+                    guard = $"{okT} && ";
+                    Push(StackKind.I4, "int32_t", okT);
+                }
+                else
+                    Emit($"if ({sp}->f__length > {dt}.f__length) dn2cpp_throw_argument_param(DN2CPP_SR_DESTINATION_TOO_SHORT, \"destination\");");
+                Emit($"if ({guard}{sp}->f__length != 0) {copy}({dt}.f__reference, {sp}->f__reference, (size_t){sp}->f__length * sizeof({elemSt}));");
                 return true;
             }
             case "ToArray":
@@ -1609,9 +1609,12 @@ internal sealed partial class MethodCompiler
                 // Compute the base (the N path bounds-checks index 0) only when non-empty.
                 Emit($"if ({lenT} > 0) {{");
                 Emit($"    {bt} = {baseExpr};");
-                Emit($"    for ({i} = 0; {i} < {lenT}; {i}++) {bt}[{i}] = (({elemSt}*){sp}->f__reference)[{i}];");
+                if (mayUseRawMd)
+                    Emit($"    {copy}({bt}, {sp}->f__reference, (size_t){lenT} * sizeof({elemSt}));");
+                else
+                    Emit($"    for ({i} = 0; {i} < {lenT}; {i}++) {bt}[{i}] = (({elemSt}*){sp}->f__reference)[{i}];");
                 Emit("}");
-                if (elem.ContainsGcReferences())
+                if (!mayUseRawMd && elem.ContainsGcReferences())
                     Emit($"dn2cpp_gc_write_barrier((void*)({arr.Expr}));");
                 _stack.Add(arr);
                 return true;
@@ -2019,19 +2022,8 @@ internal sealed partial class MethodCompiler
         Emit($"*(({memType}*)({p.Expr})) = ({memType})({val.Expr});");
     }
 
-    /// <summary>The C++ type a <c>ldind.ref</c>/<c>stind.ref</c> slot really holds.
-    /// The opcodes are type-ERASED — ECMA-335 spells one "object reference" load and
-    /// one store whatever the byref points at — but a headerless intrinsic
-    /// representation (CultureInfo/NumberFormatInfo: the
-    /// <c>const Dn2CppNumberFormatInfo*</c> lowering) is not an object, so punning the
-    /// slot through <c>Dn2CppObject*</c> is exactly the misread the wrap boundary
-    /// exists to prevent — <c>o.GetType()</c> on the loaded value reads the struct's
-    /// first field as a type header. The pointer operand's own C++ spelling is the
-    /// discriminator and is always present: a byref to a T-typed slot is emitted as
-    /// <c>T*</c>, so stripping one <c>*</c> recovers the slot type. Anything that is
-    /// not a headerless representation uses the managed reference spelling. An
-    /// erased readonly alias may still point into raw MD storage; its load must
-    /// recover the allocation's element representation at runtime.</summary>
+    /// <summary>The stack spelling of a typed ldind.ref, independent of the cell's
+    /// representation. An erased byref produces a managed reference.</summary>
     private static string RefSlotCppType(StackEntry p)
     {
         if (p.CppType.EndsWith("**", StringComparison.Ordinal))
@@ -2043,32 +2035,42 @@ internal sealed partial class MethodCompiler
         return "Dn2CppObject*";
     }
 
-    /// <summary>ldind.ref over a byref whose slot holds a headerless intrinsic
-    /// representation (see <see cref="RefSlotCppType"/>): load it in its own
-    /// spelling and carry the pointee's static type, so the ordinary
-    /// <see cref="Cast"/> boundary wraps it when — and only when — it escapes
-    /// into an <c>object</c> context.</summary>
+    private static string IndirectRefValue(StackEntry address, string type)
+    {
+        string load = IsNfiCppType(type) ? "dn2cpp_byref_load_nfi" : "dn2cpp_byref_load_ref";
+        return $"({type}){load}((const void*)({address.Expr}))";
+    }
+
+    private static string AtomicRefResult(StackEntry address, string type, string value)
+    {
+        if (IsNfiCppType(type))
+            return NfiUnwrapExpr(value, type);
+        return type == "Dn2CppObject*" && !address.SlotAddr
+            ? $"dn2cpp_byref_load_value((const void*)({address.Expr}), {value})"
+            : $"({type}){value}";
+    }
+
     private void LoadIndirectRef()
     {
         var p = Pop();
         string slot = RefSlotCppType(p);
-        Push(StackKind.Ref, slot, slot == "Dn2CppObject*"
-            ? $"dn2cpp_byref_load_ref((const void*)({p.Expr}))"
-            : $"({slot})(*(({slot}*)({p.Expr})))");
+        Push(StackKind.Ref, slot, IndirectRefValue(p, slot));
         if (p.StaticType is { Kind: TypeKind.ByRef, Element: { } el })
             _stack[^1] = _stack[^1] with { StaticType = el };
     }
 
-    /// <summary>stind.ref, the store half of <see cref="LoadIndirectRef"/>: route the
-    /// value through <see cref="Cast"/> so an NFI value entering an <c>object</c> slot
-    /// is wrapped and a wrapper entering an NFI slot is unwrapped. For every other
-    /// slot/value pair Cast is the same C cast the old code emitted.</summary>
+    private static string IndirectRefStoreValue(StackEntry address, StackEntry value)
+    {
+        string managed = Cast(value, "Dn2CppObject*");
+        return address.SlotAddr || value.KnownNull ? managed
+            : $"dn2cpp_byref_store_value((const void*)({address.Expr}), {managed})";
+    }
+
     private void StoreIndirectRef()
     {
         var val = Pop();
         var p = Pop();
-        string slot = RefSlotCppType(p);
-        Emit(StoreThrough(p, slot, Cast(val, slot), StoresReference(val)));
+        Emit(StoreThrough(p, "Dn2CppObject*", IndirectRefStoreValue(p, val), StoresReference(val)));
         if (StoresReference(val))
             Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({p.Expr}));");
     }
@@ -2330,7 +2332,7 @@ internal sealed partial class MethodCompiler
         }
         // Reference type (object / class / interface / array / T : class).
         string ct = CppTypes.Of(elem);
-        Push(StackKind.Ref, ct, $"({ct})__atomic_load_n((Dn2CppObject**)({p}), __ATOMIC_SEQ_CST)");
+        Push(StackKind.Ref, ct, AtomicRefResult(loc, ct, $"__atomic_load_n((Dn2CppObject**)({p}), __ATOMIC_SEQ_CST)"));
     }
 
     /// <summary>Volatile.Write(ref T, T): seq_cst atomic store at the element's
@@ -2368,7 +2370,7 @@ internal sealed partial class MethodCompiler
                     Emit($"dn2cpp_volatile_write_r8((double*)({p}), (double)({v}));"); return;
             }
         }
-        Emit($"__atomic_store_n((Dn2CppObject**)({p}), (Dn2CppObject*)({v}), __ATOMIC_SEQ_CST);");
+        Emit($"__atomic_store_n((Dn2CppObject**)({p}), {IndirectRefStoreValue(loc, value)}, __ATOMIC_SEQ_CST);");
         if (StoresReference(value))
             Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({p}));");
     }

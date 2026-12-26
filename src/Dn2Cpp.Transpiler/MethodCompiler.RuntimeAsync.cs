@@ -71,6 +71,8 @@ internal sealed partial class MethodCompiler
         /// <summary>The try blocks opened so far, in emission order: of two blocks
         /// holding the same offset, the outer one comes first.</summary>
         public readonly List<RuntimeAsyncTry> Tries = new();
+        /// <summary>Managed argument cells initialized only on the initial call.</summary>
+        public readonly List<(string Name, string Initializer)> ArgumentCells = new();
         /// <summary>Frame slots for evaluation-stack values live across a suspension.</summary>
         public readonly List<(string Type, string Name)> Slots = new();
         public readonly HashSet<string> SlotNames = new();
@@ -217,6 +219,8 @@ internal sealed partial class MethodCompiler
         sb.AppendLine("{");
         if (entryGuard is not null)
             sb.AppendLine($"    {entryGuard}();");
+        foreach (var (name, initializer) in body.ArgumentCells)
+            sb.AppendLine($"    Dn2CppObject* {name} = {initializer};");
         if (resumable)
         {
             var parameters = new List<string> { "void* __afp" };

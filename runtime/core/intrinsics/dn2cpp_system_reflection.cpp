@@ -13402,7 +13402,7 @@ bool dn2cpp_array_has_raw_ref_element(const Dn2CppTypeInfo* elem)
     return dn2cpp_array_headerless_kind(elem) != 0;
 }
 
-Dn2CppObject* dn2cpp_byref_load_ref_slow(const void* slot)
+const Dn2CppTypeInfo* dn2cpp_raw_md_slot_type(const void* slot)
 {
     auto* owner = dn2cpp_raw_md_owner(slot);
     if (owner != nullptr)
@@ -13414,9 +13414,9 @@ Dn2CppObject* dn2cpp_byref_load_ref_slow(const void* slot)
             cells *= static_cast<size_t>(owner->lengths[i]);
         if (owner->elemSize == sizeof(void*) && address >= data && (address - data) / sizeof(void*) < cells
             && (address - data) % sizeof(void*) == 0)
-            return dn2cpp_array_load_ref(owner->type->elementType, slot, true);
+            return owner->type->elementType;
     }
-    return dn2cpp_array_load_ref(nullptr, slot, false);
+    return nullptr;
 }
 
 Dn2CppObject* dn2cpp_array_load_ref(const Dn2CppTypeInfo* elem, const void* slot, bool rawReference)
@@ -13442,6 +13442,27 @@ void dn2cpp_array_store_ref(const Dn2CppTypeInfo* elem, void* slot, Dn2CppObject
     }
     dn2cpp_store_release(static_cast<Dn2CppObject**>(slot), value);
     dn2cpp_gc_write_barrier_if_heap(slot);
+}
+
+void dn2cpp_span_memmove_refs(void* destination, const void* source, size_t bytes)
+{
+    if (bytes != 0 && dn2cpp_has_raw_md.load(std::memory_order_acquire))
+    {
+        auto* src = dn2cpp_raw_md_slot_type(source);
+        auto* dst = dn2cpp_raw_md_slot_type(destination);
+        // Different representations imply distinct owners. Same-owner slices
+        // can overlap and must retain memmove semantics.
+        if ((src != nullptr) != (dst != nullptr))
+        {
+            for (size_t i = 0; i < bytes; i += sizeof(void*))
+            {
+                auto* value = dn2cpp_array_load_ref(src, static_cast<const uint8_t*>(source) + i, src != nullptr);
+                dn2cpp_array_store_ref(dst, static_cast<uint8_t*>(destination) + i, value, dst != nullptr);
+            }
+            return;
+        }
+    }
+    dn2cpp_gc_memmove_refs(destination, source, bytes);
 }
 
 void dn2cpp_array_store_boxed(Dn2CppObject* v, const Dn2CppTypeInfo* elem,

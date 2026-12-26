@@ -1629,10 +1629,11 @@ internal sealed partial class MethodCompiler
         if (InterlockedWidthOf(t) == InterlockedWidth.Ref)
         {
             string cpp = CppTypes.Of(t);
+            string next = IndirectRefStoreValue(loc, value);
             string call = comparand is { } rc
-                ? $"dn2cpp_interlocked_cmpxchg_ref((Dn2CppObject**)({loc.Expr}), {Cast(value, "Dn2CppObject*")}, {Cast(rc, "Dn2CppObject*")})"
-                : $"dn2cpp_interlocked_exchange_ref((Dn2CppObject**)({loc.Expr}), {Cast(value, "Dn2CppObject*")})";
-            Push(StackKind.Ref, cpp, $"({cpp}){call}");
+                ? $"dn2cpp_interlocked_cmpxchg_ref((Dn2CppObject**)({loc.Expr}), {next}, {IndirectRefStoreValue(loc, rc)})"
+                : $"dn2cpp_interlocked_exchange_ref((Dn2CppObject**)({loc.Expr}), {next})";
+            Push(StackKind.Ref, cpp, AtomicRefResult(loc, cpp, call));
             return;
         }
         var op = InterlockedOperand(InterlockedWidthOf(t))

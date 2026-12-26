@@ -44,9 +44,18 @@ internal sealed partial class MethodCompiler
         string value = v.Kind == StackKind.I4
             ? CoerceToSlot(new StackEntry(v.Name, v.Kind, v.CppType), v.Type, v.CppType)
             : v.Name;
-        Push(v.Kind, v.CppType, value);
+        if (v.CppType == "Dn2CppObject*" && v.Type?.Class?.IntrinsicCppName is { } raw && IsNfiCppType(raw))
+            Push(v.Kind, raw, NfiUnwrapExpr(value, raw));
+        else
+            Push(v.Kind, v.CppType, value);
         if (v.Type is not null)
             _stack[^1] = _stack[^1] with { StaticType = v.Type };
+    }
+
+    private void PushFieldValue(FieldInfo field, string value)
+    {
+        string type = CppTypes.Of(field.Type);
+        Push(CppTypes.KindOf(field.Type), type, IsNfiCppType(type) ? NfiUnwrapExpr(value, type) : value);
     }
 
     /// <summary>If <paramref name="t"/> is a closed <c>Nullable&lt;U&gt;</c>, returns its

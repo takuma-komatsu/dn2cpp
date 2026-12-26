@@ -271,7 +271,8 @@ gate_extra_asserts() {
         'runtime async force after thread exit: True' 'runtime async task Post: True/True' \
         'scheduler dequeue: False/True/False closed-null=False' \
         'custom Start: handoff=True canceled=True faulted=True calls=0' \
-        'custom Start: rejected after cancellation=True' || return 1
+        'custom Start: rejected after cancellation=True' \
+        'runtime async ref argument: ./,' || return 1
     # The block's methods are lowered as resumable bodies, not as state machines.
     if ! grep -qE 'struct Program_AwaitTasks_m[0-9]+__AsyncFrame' "$out"/generated*.cpp; then
         echo 'FAIL: RuntimeAsyncSubset.Program.AwaitTasks is not a runtime-async body' >&2

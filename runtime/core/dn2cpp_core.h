@@ -983,6 +983,19 @@ struct Dn2CppAggregateExceptionObject : Dn2CppExceptionObject
 // NumberFormatInfo managed types lower to a `const Dn2CppNumberFormatInfo*`.
 struct Dn2CppNumberFormatInfo
 {
+    // A managed CultureInfo subclass has a type handle in this position.
+    // Only native payloads may read or populate the wrapper slots below.
+    inline static const char nativeTag = 0;
+    const void* const marker = &nativeTag;
+    struct Wrappers
+    {
+        mutable Dn2CppObject* culture = nullptr;
+        mutable Dn2CppObject* number = nullptr;
+        Wrappers() = default;
+        // A copy has its own identity. Do not read concurrently populated slots.
+        Wrappers(const Wrappers&) {}
+    } wrappers;
+
     Dn2CppString* numberDecimal;     // NumberDecimalSeparator
     Dn2CppString* numberGroup;       // NumberGroupSeparator
     // NumberGroupSizes. Currency and percent use independent arrays because a
@@ -3004,16 +3017,39 @@ bool dn2cpp_array_has_raw_ref_element(const Dn2CppTypeInfo* elem);
 // Set before the first multi-dimensional array of headerless elements is handed out.
 // While it is clear, every slot holds an ordinary reference.
 extern std::atomic<bool> dn2cpp_has_raw_md;
-DN2CPP_COLD Dn2CppObject* dn2cpp_byref_load_ref_slow(const void* slot);
-inline Dn2CppObject* dn2cpp_byref_load_ref(const void* slot)
+DN2CPP_COLD const Dn2CppTypeInfo* dn2cpp_raw_md_slot_type(const void* slot);
+
+// Only raw MD arrays expose headerless payloads through a managed byref.
+// Use the owner even when the cell starts null. Atomic operations must convert
+// the value they observed, without reading the cell a second time.
+inline Dn2CppObject* dn2cpp_byref_load_value(const void* slot, Dn2CppObject* value)
 {
-    if (dn2cpp_has_raw_md.load(std::memory_order_acquire))
-        return dn2cpp_byref_load_ref_slow(slot);
-    Dn2CppObject* value;
-    std::memcpy(&value, slot, sizeof(value));
+    if (value != nullptr && dn2cpp_has_raw_md.load(std::memory_order_acquire))
+        if (auto* element = dn2cpp_raw_md_slot_type(slot))
+            return dn2cpp_array_load_ref(element, &value, true);
     return value;
 }
+inline Dn2CppObject* dn2cpp_byref_store_value(const void* slot, Dn2CppObject* value)
+{
+    if (value != nullptr && dn2cpp_has_raw_md.load(std::memory_order_acquire)
+        && dn2cpp_raw_md_slot_type(slot) != nullptr)
+        return reinterpret_cast<Dn2CppObject*>(const_cast<Dn2CppNumberFormatInfo*>(dn2cpp_nfi_unwrap(value)));
+    return value;
+}
+inline Dn2CppObject* dn2cpp_byref_load_ref(const void* slot)
+{
+    Dn2CppObject* value;
+    std::memcpy(&value, slot, sizeof(value));
+    return dn2cpp_byref_load_value(slot, value);
+}
+inline const Dn2CppNumberFormatInfo* dn2cpp_byref_load_nfi(const void* slot)
+{
+    Dn2CppObject* value;
+    std::memcpy(&value, slot, sizeof(value));
+    return dn2cpp_nfi_unwrap(value);
+}
 void dn2cpp_array_store_ref(const Dn2CppTypeInfo* elem, void* slot, Dn2CppObject* value, bool rawReference);
+void dn2cpp_span_memmove_refs(void* destination, const void* source, size_t bytes);
 Dn2CppObject* dn2cpp_array_box_element(const Dn2CppTypeInfo* elem, const void* src,
                                        int32_t elemSize, bool elemIsRef, bool rawReference = false);
 void dn2cpp_array_store_boxed(Dn2CppObject* v, const Dn2CppTypeInfo* elem,

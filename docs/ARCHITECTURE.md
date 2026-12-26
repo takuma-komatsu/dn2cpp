@@ -1631,10 +1631,15 @@ the real body be reachable — never approximate it.
 
 #### Headerless managed references
 
-Culture, number-format and text typed values use raw runtime payloads. Every
-conversion to an object or interface acquires an interned managed wrapper with
-the source CLR identity. `IFormatProvider` uses the managed reference
-ABI; numeric intrinsics extract a known provider's number-format payload only when
+Typed `CultureInfo` and `NumberFormatInfo` values use raw runtime payloads.
+Fields and SZ array elements hold managed wrappers. Locals and arguments use
+the same representation when their address is taken, so typed and shared
+generic code can alias the same cell. Multidimensional array elements retain
+their raw payload ABI. Each payload caches its wrappers by CLR type for object
+and interface conversions. Clones start with empty wrapper caches.
+
+`IFormatProvider` uses the managed reference ABI.
+Numeric intrinsics extract a known provider's number-format payload only when
 formatting or parsing consumes it. Composite formatting defers extraction until
 a numeric hole needs provider data, including empty and default formats.
 Culture identity and missing numeric data are separate payload state. Writable
@@ -1642,8 +1647,8 @@ constructor results own a lazy number-format slot independently of culture-data
 and readonly lookup caches. Assignments preserve the supplied NFI reference;
 clones copy initialized NFI data into a writable instance without forcing a lazy
 getter. Readonly wrapping freezes an initialized NFI only for specific cultures;
-neutral cultures retain its reference. Culture and text wrappers compare immutable
-names, including alternate sorts; number-format wrappers retain reference equality.
+neutral cultures retain its reference. `CultureInfo` and `TextInfo` compare immutable
+names, including alternate sorts. Number-format wrappers retain reference equality.
 Current-culture assignment and wrapper caching preserve missing-data state
 without forcing the number-format getter. Effective formatting and UI cultures
 independently choose the explicit process-wide override, the corresponding
