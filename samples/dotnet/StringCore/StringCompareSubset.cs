@@ -5,8 +5,7 @@ using System.Globalization;
 namespace StringCompareSubset
 {
     // Ordinal string comparison: String.CompareOrdinal, Compare(a, b, StringComparison)
-    // and Equals(StringComparison), under Ordinal and the exact BMP OrdinalIgnoreCase
-    // fold.
+    // and Equals(StringComparison), including OrdinalIgnoreCase surrogate ordering.
     internal static class Program
     {
         internal static void Run()
@@ -45,6 +44,22 @@ namespace StringCompareSubset
             CompareOrdinalSubstring();
             CompareOrdinalSubstringBounds();
             CultureOverloadsOrdinalApprox();
+        }
+
+        internal static void RunSurrogateOrdering()
+        {
+            const string pair = "\U0001F600";
+            string lone = new string('\uDC00', 1);
+            const StringComparison ignore = StringComparison.OrdinalIgnoreCase;
+            var comparer = StringComparer.OrdinalIgnoreCase;
+            string[] names = { pair, "Ａ", "ｱ", "あ", "a" };
+            Array.Sort(names, comparer);
+            Console.WriteLine("ordinal-ignore-case sort=" + string.Join(" ", names));
+            Console.WriteLine("lone vs pair=" + Math.Sign(string.Compare(lone, pair, ignore))
+                + " reverse span=" + Math.Sign(pair.AsSpan().CompareTo(lone.AsSpan(), ignore))
+                + " ordinal=" + Math.Sign(string.Compare(lone, pair, StringComparison.Ordinal)));
+            Console.WriteLine("pair equality=" + comparer.Equals(pair + "a", pair + "A")
+                + " hash=" + (comparer.GetHashCode(pair + "a") == comparer.GetHashCode(pair + "A")));
         }
 
         // The three culture-sensitive Compare overloads all lower to the same ordinal

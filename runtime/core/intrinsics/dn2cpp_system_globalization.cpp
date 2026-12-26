@@ -2997,10 +2997,8 @@ int32_t dn2cpp_enum_parse64(Dn2CppString* s, const int64_t* values,
     return dn2cpp_enum_parse_t(s, values, names, count, ignoreCase, uWidth, uUnsigned, out, overflow);
 }
 
-// String.Compare / CompareOrdinal. Ordinal (or OrdinalIgnoreCase) compare
-// over the UTF-16 buffer, returning the .NET difference: the signed gap of the
-// first differing code unit, else the length difference. null sorts first
-// (null,null -> 0). The comparisonType folds through
+// String.Compare / CompareOrdinal. Null sorts first (null,null -> 0).
+// The comparisonType folds through
 // dn2cpp_str_comparison_fold (dn2cpp_system_string.cpp): culture-sensitive
 // values compare ordinally — the invariant-globalization posture, with the
 // non-ASCII/ordering divergence documented at the fold.
@@ -3137,19 +3135,37 @@ int32_t dn2cpp_chars_equals_ignorecase_ordinal(const char16_t* a, const char16_t
     return 1;
 }
 
-// OrdinalIgnoreCase three-way compare over two raw buffers — the .NET difference
-// (signed gap of the first differing folded code unit, else the length
-// difference). Backs Globalization.Ordinal.CompareStringIgnoreCase(ref char, int,
-// ref char, int); same fold rule as dn2cpp_str_compare's case-5 path.
+// OrdinalIgnoreCase orders a valid pair above every single UTF-16 unit.
+// Keep supplementary characters case-sensitive, as in equality and hashing.
 int32_t dn2cpp_chars_compare_ignorecase_ordinal(const char16_t* a, int32_t lengthA, const char16_t* b, int32_t lengthB)
 {
     int32_t n = lengthA < lengthB ? lengthA : lengthB;
     for (int32_t i = 0; i < n; i++)
     {
-        char16_t ca = dn2cpp_ordinal_upper(a[i]);
-        char16_t cb = dn2cpp_ordinal_upper(b[i]);
-        if (ca != cb)
-            return static_cast<int32_t>(static_cast<uint16_t>(ca)) - static_cast<int32_t>(static_cast<uint16_t>(cb));
+        char16_t ca = a[i], cb = b[i];
+        bool highA = (ca & 0xfc00) == 0xd800;
+        if (ca == cb && !highA)
+            continue;
+        bool highB = (cb & 0xfc00) == 0xd800;
+        if (highA || highB)
+        {
+            // Even equal high surrogates may start a pair on only one side.
+            bool pairA = highA && i + 1 < lengthA && (a[i + 1] & 0xfc00) == 0xdc00;
+            bool pairB = highB && i + 1 < lengthB && (b[i + 1] & 0xfc00) == 0xdc00;
+            if (pairA != pairB)
+                return pairA ? 1 : -1;
+            if (pairA)
+            {
+                ++i;
+                int32_t difference = (ca - cb) * 0x400 + (a[i] - b[i]);
+                if (difference != 0)
+                    return difference;
+                continue;
+            }
+        }
+        int32_t difference = dn2cpp_ordinal_upper(ca) - dn2cpp_ordinal_upper(cb);
+        if (difference != 0)
+            return difference;
     }
     return lengthA - lengthB;
 }
