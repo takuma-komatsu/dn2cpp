@@ -150,10 +150,16 @@ In invariant globalization, public Rune casing follows the existing scalar casin
 path. Type-wide retention keeps the private non-invariant casing helper's metadata,
 not its executable body; an independent request to run it still fails explicitly.
 The CoreLib UTF-7 and UTF-32 `GetString(byte[], int, int)` overrides likewise
-keep their metadata under type-wide retention alone. Independent demands for
-these bodies still fail explicitly. UTF-7 lookup and the code-page 65000 opt-in
-policy are unchanged, as is the existing base-typed
-`Encoding.UTF32.GetString(byte*, int)` path.
+keep their metadata under type-wide retention alone. Calls reach the managed
+overrides. UTF-7 lookup and the code-page 65000 opt-in policy are unchanged.
+
+`Encoding.GetString` preserves virtual dispatch for both array overloads.
+The span and pointer overloads use CoreLib's `String.CreateStringFromEncoding`,
+which calls the receiver's `GetCharCount` and `GetChars`. A call can bypass
+these bodies only for an exact built-in UTF-8, ASCII, little-endian UTF-16
+or little-endian UTF-32 receiver with its default replacement. The check
+reads the current fallback because a clone can change it between calls.
+
 The internal CoreLib `CSTRMarshaler.ConvertFixedToManaged(IntPtr, int)` also
 keeps metadata under type-wide retention alone. `ByValTStr` remains modeled
 for unmanaged layout only; this does not add a native conversion path or make

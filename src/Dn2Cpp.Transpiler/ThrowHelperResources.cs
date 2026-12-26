@@ -59,7 +59,11 @@ internal static class ThrowHelperResources
 
     /// <summary>The parameter name an <c>ExceptionArgument</c> value names, or null.</summary>
     internal static string? ArgumentName(Module m, int value) =>
-        EnumMap(m, "ExceptionArgument").TryGetValue(value, out var n) ? n : null;
+        ArgumentNames(m).TryGetValue(value, out var n) ? n : null;
+
+    internal static Dictionary<int, string> ArgumentNames(Module m) => EnumMap(m, "ExceptionArgument");
+
+    internal static string ArgumentLookup(Module m) => $"dn2cpp_exception_argument_{m.Index}";
 
     private static Sink Decode(Module m, string name, int argCount)
     {
@@ -79,7 +83,8 @@ internal static class ThrowHelperResources
     }
 
     /// <summary>Abstract-interprets the sink's body over the only shape these have —
-    /// a run of <c>ldarg</c>/<c>ldc.i4</c> pushes feeding one <c>call</c>. Anything else
+    /// a run of <c>ldarg</c>/<c>ldc.i4</c> pushes feeding a helper call, optionally
+    /// followed by a separate resource lookup. Anything else
     /// (a branch, a field read, a string) ends the walk with what it has, which for an
     /// unmodeled sink is nothing.</summary>
     private static Sink Walk(Module m, TypeDefinitionHandle thh, MethodDefinition md)
@@ -122,6 +127,11 @@ internal static class ThrowHelperResources
                 case ILOpCode.Call:
                 {
                     var (res, arg, argCount) = Match(m, thh, insn.Token, pushes);
+                    // ThrowArgumentNullException builds its two constructor arguments
+                    // separately: GetArgumentName(argument), GetResourceString(resource).
+                    if (res is null && arg is not null && argCount == 1 && pushes.Count == 1 && at + 2 < insns.Count
+                        && insns[at + 1].OpCode == ILOpCode.Ldarg_1 && insns[at + 2].OpCode == ILOpCode.Call)
+                        res = Match(m, thh, insns[at + 2].Token, [new Source(false, 0, 1)]).Item1;
                     string? argumentOnly = res is null && arg is not null && argCount == pushes.Count
                         ? ArgumentOnlyException(reader, insns, at + 1) : null;
                     return new Sink(res, arg, argumentOnly);

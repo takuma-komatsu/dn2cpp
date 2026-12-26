@@ -2,26 +2,21 @@
 using System;
 using System.Text;
 
-// App-module code calls Encoding.GetString on the UTF8 / Unicode (UTF-16LE) / ASCII
-// encodings, covering valid, empty, and malformed byte runs. dn2cpp's own PEReader
-// reads PE section names via
-// Encoding.UTF8.GetString(byte[], int, int); the real GetString body reaches
-// String.CreateStringFromEncoding -> the SIMD UTF-8 transcode subtree we never
-// transpile, so the transpiler intercepts GetString and lowers it to a portable,
-// .NET-EXACT decode helper (with the U+FFFD DecoderReplacementFallback on bad
-// input), excluding the real bodies from reachability.
+// Default UTF-8, UTF-16LE and ASCII decoders must match .NET for valid, empty
+// and malformed input. The self-hosted PEReader uses the UTF-8 range overload
+// to read section names.
 //
 // To stay deterministic and ASCII-safe on stdout (the gate does an exact string
 // diff), we never print the decoded string directly — we print its length and each
 // UTF-16 code unit as 4 hex digits. This makes U+FFFD replacement chars visible and
 // avoids any terminal/locale dependence, while still being a byte-for-byte exact
-// diff against real .NET. CoreLib only (no Linq shim).
+// diff against real .NET.
 namespace EncodingGetStringSubset;
 
 class Program
 {
     // Render a decoded string as "n=<len> [XXXX XXXX ...]" (code units in hex).
-    static string Dump(string s)
+    internal static string Dump(string s)
     {
         string r = "n=" + s.Length + " [";
         for (int i = 0; i < s.Length; i++)

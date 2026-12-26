@@ -1253,13 +1253,6 @@ internal sealed partial class MethodCompiler
             return;
         if (TryEmitUtf8Transcode(callee))
             return;
-        // Encoding.GetString. TryEmitEncodingGetString raises its OWN throw for an unmodeled
-        // shape, so it never returns false.
-        if (callee.DeclaringClass.FullName
-                is "System.Text.Encoding" or "System.Text.ASCIIEncoding"
-                    or "System.Text.UTF8Encoding" or "System.Text.UnicodeEncoding"
-            && TryEmitEncodingGetString(callee.DeclaringClass.FullName, callee.Signature))
-            return;
         throw new NotSupportedException(
             $"{Method.DeclaringClass.FullName}.{Method.Name}: call to "
             + $"{callee.DeclaringClass.FullName}.{callee.Name} ({callee.Signature.ParameterTypes.Length} args) "

@@ -440,9 +440,9 @@ internal sealed partial class Compilation
             && root.GetDeclaringType().IsNil && root.BaseType.IsNil;
     }
 
-    // The concrete UTF-7 and UTF-32 range overrides have no lowering for their
-    // receiver state. A type sweep keeps their signatures, not executable bodies.
-    internal static bool IsUnsupportedEncodingRangeGetString(MethodInfo method)
+    // A type sweep alone keeps the UTF-7 and UTF-32 range signatures.
+    // An executable demand reaches the ordinary CoreLib overrides.
+    internal static bool IsEncodingRangeGetStringForTypeSweep(MethodInfo method)
     {
         const MethodAttributes expected = MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig;
         var owner = method.DeclaringClass;

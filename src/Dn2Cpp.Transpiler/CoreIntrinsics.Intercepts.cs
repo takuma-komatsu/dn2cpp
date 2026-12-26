@@ -223,10 +223,6 @@ internal enum InterceptEmitArm
     /// <summary>Object.Finalize() — the base call a C# destructor's finally block
     /// emits; a pure no-op, pop the receiver and discard.</summary>
     ObjectFinalizeNoOp,
-    /// <summary>Encoding.GetString — <c>TryEmitEncodingGetString</c>, which is
-    /// TOTAL over the modeled decoder shapes (an unmodeled shape leaves through
-    /// its own throw, never a fall-through), so the arm cannot decline.</summary>
-    EncodingGetString,
     /// <summary>A generic method lowered inline —
     /// <c>MethodCompiler.TranslateGenericIntrinsic(parentTypeName, methodName,
     /// specHandle)</c>. Every MethodSpecification-arm row routes here; the arm
@@ -3867,10 +3863,11 @@ internal static partial class CoreIntrinsics
         // Marshal's external call cut supplies no callable symbol for an object accessor.
         new(CallableBody.Refused, refusal: "unsupported AsAny marshalling",
             extra: Compilation.IsLegacyAsAnyMarshalAccessor),
-        // A type-wide sweep may retain the declaration, but no runtime body exists.
+        // A type-wide sweep retains only the declaration. Independent
+        // executable demands still follow each method's ordinary rules.
         new(CallableBody.Ordinary, signatureOnly: true, extra: static m => m.ConstantMode == ConstantMode.ConstEval),
         new(CallableBody.Ordinary, signatureOnly: true, extra: IsRuneNonInvariantCasingBody),
-        new(CallableBody.Ordinary, signatureOnly: true, extra: Compilation.IsUnsupportedEncodingRangeGetString),
+        new(CallableBody.Ordinary, signatureOnly: true, extra: Compilation.IsEncodingRangeGetStringForTypeSweep),
         new(CallableBody.Ordinary, signatureOnly: true, extra: Compilation.IsUnsupportedFixedCStrConversion),
         new(CallableBody.Ordinary, signatureOnly: true, extra: Compilation.IsCoreLibMarshalIsPinnable),
         new(CallableBody.Ordinary, signatureOnly: true, extra: Compilation.IsCoreLibMarshalHResultQCall),
@@ -4357,18 +4354,6 @@ internal static partial class CoreIntrinsics
         extra: static (_, n, _) => n is "BlockCopy" or "ByteLength" or "GetByte" or "SetByte"
             || IsBufferInternalReferenceMove(n));
 
-    /// <summary>Encoding.GetString (Encoding / ASCIIEncoding / UTF8Encoding / UnicodeEncoding) —
-    /// the core of the UTF-8-decode + SIMD cascade collapse. Symmetric and sound:
-    /// reach = name cut, emit = name gate + shape-total-throw
-    /// (<c>TryEmitEncodingGetString</c> has no false path). Name-only predicate;
-    /// the shape check lives in the emit arm.</summary>
-    public static readonly MemberRefIntercept MrEncodingGetString = new(
-        InterceptCutKind.Cut, InterceptEmitArm.EncodingGetString,
-        nameGate: "GetString",
-        extra: static (dt, _, _) =>
-            dt is "System.Text.Encoding" or "System.Text.ASCIIEncoding"
-                or "System.Text.UTF8Encoding" or "System.Text.UnicodeEncoding");
-
     /// <summary>AppContext.BaseDirectory → the running executable's directory.
     /// Only this member; the type's switch/data accessors transpile as real
     /// IL.</summary>
@@ -4411,7 +4396,6 @@ internal static partial class CoreIntrinsics
         MrObjectFinalize,
         MrSpanHelpersMemmove,
         MrBufferExtent,
-        MrEncodingGetString,
         MrAppContextBaseDir,
         MrDirectory,
     ];

@@ -10,6 +10,8 @@
 # String.GetHashCode(StringComparison) matches each comparer and rejects invalid values.
 # Char value equality and hashes agree across direct, boxed and generic calls.
 # TextInfo preserves instance state and the input CoreLib's invariant scalar casing.
+# GetString honors receiver byte order, fallbacks, overrides and registered code
+# pages across whole arrays, ranges, spans and pointers.
 source "$(dirname "$0")/_common.sh"
 DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|before-comparison-hashes|textinfo-named"
 
@@ -43,6 +45,9 @@ gate_extra_asserts() {
         --compare-exact "$before"
     gate_output witness "$native" 'encoding receivers end' --count any --policy crlf \
         || { echo "FAIL: Encoding receiver section did not run" >&2; exit 1; }
+    gate_output witness "$native" --count 1 --policy crlf '== GetString receiver dispatch ==' \
+        'CP932: n=3 [65E5 672C 8A9E] | n=3 [65E5 672C 8A9E] | n=3 [65E5 672C 8A9E] | n=3 [65E5 672C 8A9E]' \
+        'GetString receiver dispatch end' || exit 1
     gate_capture_ok "$out/assert-before-5" run_bounded dotnet "$_CG_APP" before-argument-fields
     before="$out/assert-before-5.stdout"
 
@@ -69,4 +74,4 @@ gate_extra_asserts() {
         'named rune refused' 'named default separator refused' 'named identity=tr-TR/1055/|' || exit 1
 }
 
-corelib_diff_gate CharText
+corelib_diff_gate CharText System.Text.Encoding.CodePages

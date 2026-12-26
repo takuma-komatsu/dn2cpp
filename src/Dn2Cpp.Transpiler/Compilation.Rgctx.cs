@@ -662,8 +662,7 @@ internal sealed partial class Compilation
         "dn2cpp_string_format",     // string.Format family (+ _arr/_spanobjs, _c variants)
         "dn2cpp_string_join_",      // string.Join family (ref/objs/i4/i8/u4/u8/r8/ch, _n/_range)
         "dn2cpp_string_decode_",    // utf8/utf16le decoders
-        "dn2cpp_encoding_get_string", // Encoding.GetString (+ _ptr)
-        "dn2cpp_encoding_decode_range(",
+        "dn2cpp_encoding_decode_",   // Encoding.GetString
         "dn2cpp_string_to_chararray", // String.ToCharArray (+ _range)
         "dn2cpp_string_intern(",    // first intern of a content allocates its pool cell
         "dn2cpp_marshal_ptr_to_string_utf16(",

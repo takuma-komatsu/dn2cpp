@@ -467,7 +467,12 @@ Dn2CppString* dn2cpp_string_decode_utf16le(const char* bytes, int32_t count)
         char16_t u = static_cast<char16_t>(
             static_cast<unsigned char>(bytes[i * 2]) |
             (static_cast<unsigned char>(bytes[i * 2 + 1]) << 8));
-        if (u >= 0xD800u && u <= 0xDBFFu)
+        if (u < 0xD800u)
+        {
+            buf[out++] = u;
+            continue;
+        }
+        if (u <= 0xDBFFu)
         {
             // High surrogate: pair it with a following low surrogate, otherwise
             // it is lone and replaced with U+FFFD.
@@ -486,7 +491,7 @@ Dn2CppString* dn2cpp_string_decode_utf16le(const char* bytes, int32_t count)
                 buf[out++] = 0xFFFDu;
             }
         }
-        else if (u >= 0xDC00u && u <= 0xDFFFu)
+        else if (u <= 0xDFFFu)
         {
             // Lone low surrogate.
             buf[out++] = 0xFFFDu;
@@ -522,7 +527,12 @@ Dn2CppString* dn2cpp_string_decode_utf32le(const char* bytes, int32_t count)
             | (static_cast<uint32_t>(static_cast<unsigned char>(bytes[i * 4 + 1])) << 8)
             | (static_cast<uint32_t>(static_cast<unsigned char>(bytes[i * 4 + 2])) << 16)
             | (static_cast<uint32_t>(static_cast<unsigned char>(bytes[i * 4 + 3])) << 24);
-        if (cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu))
+        if (cp < 0xD800u)
+        {
+            buf[out++] = static_cast<char16_t>(cp);
+            continue;
+        }
+        if (cp > 0x10FFFFu || cp <= 0xDFFFu)
         {
             buf[out++] = 0xFFFDu;
         }
@@ -546,7 +556,7 @@ Dn2CppString* dn2cpp_string_decode_utf32le(const char* bytes, int32_t count)
 
 Dn2CppString* dn2cpp_encoding_decode_range(Dn2CppArrayN* bytes, int32_t index,
                                           int32_t count,
-                                          Dn2CppString* (*decode)(const char*, int32_t))
+                                          Dn2CppDecoder decode)
 {
     // Each decoder validates as its encoding's GetString(byte[], int, int) does:
     // UTF8Encoding and ASCIIEncoding (whose range is byteIndex/byteCount) say "Array
@@ -577,60 +587,15 @@ Dn2CppString* dn2cpp_encoding_decode_range(Dn2CppArrayN* bytes, int32_t index,
     return decode(bytes->data + index, count);
 }
 
-using Dn2CppDecoder = Dn2CppString* (*)(const char*, int32_t);
-
-// The decoder of a receiver whose static type is the base System.Text.Encoding. The
-// Encoding properties return internal sealed subclasses, so the supported public
-// encoding type may be anywhere in the base chain. Anything else is unsupported (no
-// silent carve-out). Each decoder remembers the last type-info that led to it, which
-// spares the usual receivers the walk over type names.
-static Dn2CppDecoder dn2cpp_encoding_decoder(Dn2CppObject* encoding)
+Dn2CppString* dn2cpp_encoding_decode_array(Dn2CppArrayN* bytes, Dn2CppDecoder decode)
 {
-    static constexpr struct { const char* name; Dn2CppDecoder decode; } known[] = {
-        { "System.Text.UTF8Encoding", dn2cpp_string_decode_utf8 },
-        { "System.Text.ASCIIEncoding", dn2cpp_string_decode_ascii },
-        { "System.Text.UnicodeEncoding", dn2cpp_string_decode_utf16le },
-        { "System.Text.UTF32Encoding", dn2cpp_string_decode_utf32le },
-    };
-    static std::atomic<const Dn2CppTypeInfo*> seen[std::size(known)];
-    if (encoding == nullptr)
-        dn2cpp_throw_null_reference();
-    const Dn2CppTypeInfo* type = encoding->type;
-    for (size_t k = 0; k < std::size(known); k++)
-        if (seen[k].load(std::memory_order_relaxed) == type)
-            return known[k].decode;
-    for (const Dn2CppTypeInfo* t = type; t != nullptr; t = t->base)
-        for (size_t k = 0; t->name != nullptr && k < std::size(known); k++)
-            if (std::strcmp(t->name, known[k].name) == 0)
-            {
-                seen[k].store(type, std::memory_order_relaxed);
-                return known[k].decode;
-            }
-    dn2cpp_throw_not_supported();
-}
-
-Dn2CppString* dn2cpp_encoding_get_string(Dn2CppObject* encoding, Dn2CppArrayN* bytes,
-                                         int32_t index, int32_t count)
-{
-    return dn2cpp_encoding_decode_range(bytes, index, count, dn2cpp_encoding_decoder(encoding));
-}
-
-Dn2CppString* dn2cpp_encoding_get_string_ptr(Dn2CppObject* encoding, const char* bytes,
-                                             int32_t count)
-{
-    // Real .NET validates the pointer form unconditionally: a null byte* is
-    // ArgumentNullException (even with count 0), a negative count is
-    // ArgumentOutOfRangeException.
     if (bytes == nullptr)
         dn2cpp_throw_argument_null_param("bytes");
-    if (count < 0)
-        dn2cpp_throw_argument_out_of_range_value(DN2CPP_SR_MUST_BE_NON_NEGATIVE, "byteCount",
-            count);
-    return dn2cpp_encoding_decoder(encoding)(bytes, count);
+    return decode(bytes->data, bytes->length);
 }
 
 Dn2CppString* dn2cpp_encoding_decode_ptr(const char* bytes, int32_t count,
-    Dn2CppString* (*decode)(const char*, int32_t))
+    Dn2CppDecoder decode)
 {
     if (bytes == nullptr)
         dn2cpp_throw_argument_null_param("bytes");
@@ -641,20 +606,12 @@ Dn2CppString* dn2cpp_encoding_decode_ptr(const char* bytes, int32_t count,
 }
 
 Dn2CppString* dn2cpp_encoding_decode_span(const char* bytes, int32_t count,
-    Dn2CppString* (*decode)(const char*, int32_t))
+    Dn2CppDecoder decode)
 {
     // Only an empty span can decode a null data pointer without a buffer fault.
     if (bytes == nullptr && count != 0)
         return dn2cpp_encoding_decode_range(nullptr, 0, count, decode);
     return decode(bytes, count);
-}
-
-Dn2CppString* dn2cpp_encoding_get_string_span(Dn2CppObject* encoding, const char* bytes,
-    int32_t count)
-{
-    if (bytes == nullptr && count != 0)
-        return dn2cpp_encoding_get_string(encoding, nullptr, 0, count);
-    return dn2cpp_encoding_get_string_ptr(encoding, bytes == nullptr ? "" : bytes, count);
 }
 
 // P/Invoke string marshalling.

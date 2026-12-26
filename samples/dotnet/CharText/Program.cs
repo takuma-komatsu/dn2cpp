@@ -43,6 +43,7 @@ namespace CharText
             CharSubset.Program.RunValueMethods();
             CultureInvariantOverloadsSubset.Program.RunTitleCase();
             CultureInvariantOverloadsSubset.Program.RunTextInfoModel();
+            EncodingReceiverSubset.Program.RunDecoding();
         }
     }
 }

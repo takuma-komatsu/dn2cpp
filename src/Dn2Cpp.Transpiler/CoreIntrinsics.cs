@@ -675,9 +675,7 @@ internal static partial class CoreIntrinsics
         // (MemmoveNative) unreachable.
         "System.SpanHelpers" => name == "Memmove",
         // Get/SetLastPInvokeError -> the per-thread errno slot (FCalls). PtrToStringUTF8 ->
-        // the dn2cpp UTF-8 string decoders; its real body reaches
-        // String.CreateStringFromEncoding — an intrinsic-type member with no mapping, i.e.
-        // the UTF-8-decode + SIMD subtree.
+        // the dn2cpp UTF-8 string decoders.
         "System.Runtime.InteropServices.Marshal" =>
             name is "GetLastPInvokeError" or "SetLastPInvokeError" or "PtrToStringUTF8"
                 or "GetExceptionForHRInternal",
@@ -753,13 +751,10 @@ internal static partial class CoreIntrinsics
         // and the AppContext data dictionary out of the tree.
         "System.AppContext" => name == "get_BaseDirectory",
         // The transcode workhorses -> the portable .NET-exact runtime decoders/encoders.
-        // Encoding.GetString's real body reaches CreateStringFromEncoding and with it the SIMD
-        // UTF-8 transcode subtree; Ascii's Widen/Narrow ARE that subtree's leaves (the
+        // Ascii's Widen/Narrow are the leaves of the UTF-8 transcode subtree (the
         // `_Vector`/`_Intrinsified` paths over the generic ISimdVector abstraction, which dn2cpp
         // does not transpile); Utf8Utility.TranscodeToUtf8 is the DWORD/SIMD pointer-stepped
         // UTF-16 -> UTF-8 workhorse both Utf8.FromUtf16 and UTF8Encoding.GetBytes forward to.
-        "System.Text.Encoding" or "System.Text.ASCIIEncoding" or "System.Text.UTF8Encoding"
-            or "System.Text.UnicodeEncoding" => name == "GetString",
         "System.Text.Ascii" => name is "WidenAsciiToUtf16" or "NarrowUtf16ToAscii",
         "System.Text.Unicode.Utf8Utility" => name == "TranscodeToUtf8",
         // The compiled-Regex classes: the WHOLE of each, name ignored. Regex.Compile folds to

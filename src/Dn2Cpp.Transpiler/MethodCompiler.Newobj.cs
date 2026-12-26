@@ -1865,10 +1865,7 @@ internal sealed partial class MethodCompiler
                 string decode = $"dn2cpp_string_from_mbs_bytes({bytes}, {length})";
                 if (encoding is not null)
                 {
-                    var body = Comp.ReachStringStaticMethod("CreateStringFromEncoding", p =>
-                        p is [{ Kind: TypeKind.Pointer, Element.Primitive: PrimitiveTypeCode.Byte },
-                            { Primitive: PrimitiveTypeCode.Int32 }, { Class.FullName: "System.Text.Encoding" }])
-                        ?? throw new NotSupportedException("String construction with Encoding requires its CoreLib decoder");
+                    var body = StringFromEncodingBody();
                     // Encoding.GetString(span) pins an empty span at address 1. A custom
                     // GetCharCount can observe that call even with zero input bytes.
                     string data = $"({length} == 0 ? (void*)1 : (void*){bytes})";

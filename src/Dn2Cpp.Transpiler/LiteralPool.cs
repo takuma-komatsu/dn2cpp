@@ -15,6 +15,9 @@ internal sealed class LiteralPool
     private readonly Dictionary<string, int> _map = new();
     public List<string> Literals { get; } = new();
 
+    /// <summary>Only kept bodies with a runtime-selected ExceptionArgument need the module's names.</summary>
+    public HashSet<Module> ExceptionArgumentModules { get; } = new();
+
     /// <summary>Raw RVA blobs for static array initializers, by byte content.</summary>
     public List<byte[]> Blobs { get; } = new();
 
