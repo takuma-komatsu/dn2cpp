@@ -741,6 +741,10 @@ internal sealed partial class MethodCompiler : IEvalStack
         CoreIntrinsics.ValidateConcreteVectorElement(_method);
         TaintCanonicalVectorOwner(_method.DeclaringClass);
         TaintCanonicalFixedVectorValueOwner(_method.DeclaringClass, _method.Name == "Equals");
+        // The native BlockingCollection has no class RGCTX from which a
+        // shared factory could recover the closed iterator's allocation type.
+        if (SharedTrial && CoreIntrinsics.IsConsumingEnumerable(_method.DeclaringClass, _method.Name))
+            TaintIfCanonical(_method.DeclaringClass, "consuming-enumerable");
         if (SharedTrial && CoreIntrinsics.IsEnumStaticFormatSharedCandidate(_method))
             throw new SharedBodyTaintException("enum-raw-format",
                 "Enum raw integer formatting requires a closed primitive identity");
@@ -788,6 +792,8 @@ internal sealed partial class MethodCompiler : IEvalStack
         {
             insns = ILDecoder.Decode(bodyBlock.GetILBytes()!.ToImmutableArrayCompat());
             _c.ApplyConstantFolds(_method, insns);
+            if (_method.Name == "MoveNext" && _module.AssemblyName == "System.Collections.Concurrent")
+                PrepareBlockingConsumption(insns, bodyBlock);
         }
         catch (NotSupportedException ex)
         {

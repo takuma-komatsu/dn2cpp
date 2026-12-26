@@ -6,6 +6,80 @@ namespace Dn2Cpp;
 
 internal sealed partial class MethodCompiler
 {
+    private int _consumingTakeToken;
+
+    // The BCL iterator links the caller's token with a source signalled on
+    // completion. The native queue waits on both events directly, so the
+    // iterator needs no linked source to pass to TryTake or dispose.
+    private void PrepareBlockingConsumption(List<Instruction> il, MethodBodyBlock body)
+    {
+        var iterator = _reader.GetTypeDefinition(_method.DeclaringClass.Handle);
+        var owner = iterator.GetDeclaringType();
+        if (owner.IsNil || RawSignatureProvider.TypeDefinitionName(_reader, owner)
+            != "System.Collections.Concurrent.BlockingCollection`1")
+            return;
+
+        const string source = "System.Threading.CancellationTokenSource";
+        const string token = "System.Threading.CancellationToken";
+        const string error = "Unsupported BlockingCollection consuming iterator IL";
+        bool Member(Instruction insn, ILOpCode op, string name) =>
+            insn.OpCode == op && SRME.EntityHandle(insn.Token).Kind == HandleKind.MemberReference
+            && _reader.StringComparer.Equals(_reader.GetMemberReference((MemberReferenceHandle)SRME.EntityHandle(insn.Token)).Name, name);
+        bool CollectionMember(Instruction insn, ILOpCode op, string name) =>
+            Member(insn, op, name) && _c.DeclaringDefinitionOf(_module, SRME.EntityHandle(insn.Token)) is { } decl
+            && decl.Module == _module && decl.Handle == owner;
+
+        int start = il.FindIndex(i => CollectionMember(i, ILOpCode.Ldfld, "_consumersCancellationTokenSource"));
+        int take = il.FindIndex(i => CollectionMember(i, ILOpCode.Call, "TryTakeWithNoTimeValidation"));
+        if (start < 0 || take <= start + 4
+            || !Member(il[start + 1], ILOpCode.Callvirt, "get_Token")
+            || !Member(il[start + 2], ILOpCode.Call, "CreateLinkedTokenSource")
+            || il[start + 3].OpCode != ILOpCode.Stfld || il[take - 1].OpCode != ILOpCode.Ldfld
+            || il[start + 3].Token != il[take - 1].Token)
+            throw new NotSupportedException(error);
+        var getter = (MemberReferenceHandle)SRME.EntityHandle(il[start + 1].Token);
+        var link = (MemberReferenceHandle)SRME.EntityHandle(il[start + 2].Token);
+        var entries = BranchLiveness.NonFallthroughEntries(il, body);
+        if (_c.MemberRefParentTypeName(_module, getter) != source
+            || _c.MemberRefParentTypeName(_module, link) != source
+            || _reader.GetMemberReference(getter).DecodeMethodSignature(RawSignatureProvider.Instance, null)
+                is not { Header.IsInstance: true, ReturnType: token, ParameterTypes.Length: 0 }
+            || _reader.GetMemberReference(link).DecodeMethodSignature(RawSignatureProvider.Instance, null)
+                is not { Header.IsInstance: false, ReturnType: source, ParameterTypes: [token, token] }
+            || entries.Contains(il[start + 1].Offset) || entries.Contains(il[start + 2].Offset))
+            throw new NotSupportedException(error);
+
+        // Apart from the matched store and take, permit only a clear or a
+        // null-guarded Dispose, including the fault cleanup on a failed MoveNext.
+        int linked = il[start + 3].Token;
+        foreach (var handle in iterator.GetMethods())
+        {
+            bool move = handle == _method.Handle;
+            var code = move ? il : ILDecoder.Decode(_module.PE.GetMethodBody(
+                _reader.GetMethodDefinition(handle).RelativeVirtualAddress).GetILBytes()!.ToImmutableArrayCompat());
+            for (int i = 0; i < code.Count; i++)
+            {
+                if (code[i].Token != linked || move && (i == start + 3 || i == take - 1))
+                    continue;
+                if (i > 0 && code[i].OpCode == ILOpCode.Stfld && code[i - 1].OpCode == ILOpCode.Ldnull)
+                    continue;
+                if (i + 4 >= code.Count || code[i].OpCode != ILOpCode.Ldfld
+                    || code[i + 1].OpCode is not (ILOpCode.Brfalse or ILOpCode.Brfalse_s)
+                    || code[i + 1].Operand != code[i + 4].NextOffset || code[i + 2].OpCode != ILOpCode.Ldarg_0
+                    || code[i + 3].OpCode != ILOpCode.Ldfld || code[i + 3].Token != linked
+                    || !Member(code[i + 4], ILOpCode.Callvirt, "Dispose"))
+                    throw new NotSupportedException(error);
+                i += 4;
+            }
+        }
+
+        // Preserve offsets and the stack effect (token, collection -> source).
+        il[start] = il[start] with { OpCode = ILOpCode.Pop, Token = 0 };
+        il[start + 1] = il[start + 1] with { OpCode = ILOpCode.Pop, Token = 0 };
+        il[start + 2] = il[start + 2] with { OpCode = ILOpCode.Ldnull, Token = 0 };
+        _consumingTakeToken = il[take].Token;
+    }
+
     // Callvirt receivers are checked before an arm reads fields or validates arguments.
     private bool TryEmitConcurrentIntrinsic(string declType, string name, MethodSignature<TypeDesc> sig)
     {
@@ -65,11 +139,23 @@ internal sealed partial class MethodCompiler
                 Push(kind, ct, expr);
                 return true;
             }
+            case ("System.Collections.Concurrent.BlockingCollection", "TryTakeWithNoTimeValidation")
+                when _consumingTakeToken != 0 && _callSiteToken == _consumingTakeToken
+                    && sig.ParameterTypes is [{ Kind: TypeKind.ByRef }, { Primitive: PrimitiveTypeCode.Int32 },
+                        { Class.FullName: "System.Threading.CancellationToken" },
+                        { Class.FullName: "System.Threading.CancellationTokenSource" }]:
             case ("System.Collections.Concurrent.BlockingCollection", "TryTake"):
             {
                 var elemT = sig.ParameterTypes[0].Element!; // out T -> T
                 string ms;
-                if (sig.ParameterTypes.Length == 1)
+                string cancellation = "";
+                if (name == "TryTakeWithNoTimeValidation")
+                {
+                    Pop(); // unused linked source
+                    cancellation = $", ((Dn2CppCancelToken)({Pop().Expr})).source";
+                    ms = $"(int32_t)({Pop().Expr})";
+                }
+                else if (sig.ParameterTypes.Length == 1)
                     ms = "0"; // single immediate attempt
                 else if (sig.ParameterTypes.Length == 2
                     && sig.ParameterTypes[1] is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Int32 })
@@ -83,7 +169,7 @@ internal sealed partial class MethodCompiler
                 var coll = Pop();    // this
                 string box = NewTemp("Dn2CppObject*");
                 string ok = NewTemp("int32_t");
-                Emit($"{ok} = dn2cpp_blockingcoll_trytake((Dn2CppObject*)({coll.Expr}), {ms}, &{box});");
+                Emit($"{ok} = dn2cpp_blockingcoll_trytake((Dn2CppObject*)({coll.Expr}), {ms}, &{box}{cancellation});");
                 string ct = CppTypes.Of(elemT);
                 if (CppTypes.KindOf(elemT) == StackKind.Ref)
                 {

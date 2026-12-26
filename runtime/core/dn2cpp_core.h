@@ -7018,7 +7018,8 @@ Dn2CppObject* dn2cpp_blockingcoll_new(int32_t boundedCapacity, Dn2CppString* obj
 void dn2cpp_blockingcoll_add(Dn2CppObject* coll, Dn2CppObject* boxedOrRef);
 int32_t dn2cpp_blockingcoll_tryadd(Dn2CppObject* coll, Dn2CppObject* boxedOrRef, int32_t timeoutMs);
 Dn2CppObject* dn2cpp_blockingcoll_take(Dn2CppObject* coll);
-int32_t dn2cpp_blockingcoll_trytake(Dn2CppObject* coll, int32_t timeoutMs, Dn2CppObject** out);
+int32_t dn2cpp_blockingcoll_trytake(Dn2CppObject* coll, int32_t timeoutMs, Dn2CppObject** out,
+                                    Dn2CppCancelSource* source = nullptr);
 void dn2cpp_blockingcoll_complete_adding(Dn2CppObject* coll);
 int32_t dn2cpp_blockingcoll_count(Dn2CppObject* coll);
 int32_t dn2cpp_blockingcoll_is_adding_completed(Dn2CppObject* coll);
