@@ -9,6 +9,8 @@
 #include "platform/windows/dn2cpp_windows_timezone.h"
 #endif
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -23,6 +25,7 @@
 
 // ===== System.TimeSpan / System.DateTime =====
 // Tick scale (1 tick = 100ns). DateTime ticks are 0..MAX (year 0001..9999).
+static const int64_t DN2CPP_TPUS = 10LL;             // ticks per microsecond
 static const int64_t DN2CPP_TPMS = 10000LL;          // ticks per millisecond
 static const int64_t DN2CPP_TPS  = 10000000LL;       // ticks per second
 static const int64_t DN2CPP_TPM  = 600000000LL;      // ticks per minute
@@ -57,22 +60,22 @@ static int64_t dn2cpp_dt_date_to_ticks(int y, int mo, int d)
     int64_t n = (int64_t)yy * 365 + yy / 4 - yy / 100 + yy / 400 + days[mo - 1] + (d - 1);
     return n * DN2CPP_TPD;
 }
-// Unchecked, because most callers are NOT a clock reading: TimeSpan's
-// (d, h, m, s, ms) ctors take negative components by design, and localtime_r's
-// broken-down output is trusted. The clock-of-day callers use the _checked form.
+// The caller has validated the clock fields or obtained them from a trusted clock.
 static int64_t dn2cpp_dt_time_to_ticks(int h, int mi, int s, int ms)
 {
     return ((int64_t)h * 3600 + (int64_t)mi * 60 + s) * DN2CPP_TPS + (int64_t)ms * DN2CPP_TPMS;
 }
-void dn2cpp_datetime_check_millisecond(int32_t ms)
+static void dn2cpp_dt_check_subsecond(int32_t value, const char* paramName)
 {
-    if (ms < 0 || ms > 999)
+    if (value < 0 || value > 999)
     {
         Dn2CppString* range[2] = { dn2cpp_format_int(0, 4, nullptr), dn2cpp_format_int(999, 4, nullptr) };
         dn2cpp_throw_argument_sr(&dn2cpp_argument_out_of_range_exception_type, DN2CPP_SR_RANGE,
-            "millisecond", range, 2);
+            paramName, range, 2);
     }
 }
+void dn2cpp_datetime_check_millisecond(int32_t ms)
+{ dn2cpp_dt_check_subsecond(ms, "millisecond"); }
 // A time OF DAY: the components of `new DateTime(y, mo, d, h, mi, s[, ms])` and
 // `new TimeOnly(...)`, which real .NET bounds to a real wall-clock reading.
 static int64_t dn2cpp_dt_time_of_day_to_ticks(int h, int mi, int s, int ms)
@@ -105,18 +108,94 @@ static void dn2cpp_dt_datepart(int64_t ticks, int* py, int* pmo, int* pd, int* p
 
 // ---- TimeSpan ----
 Dn2CppTimeSpan dn2cpp_timespan_from_ticks(int64_t ticks) { return Dn2CppTimeSpan{ ticks }; }
+Dn2CppTimeSpan dn2cpp_timespan_from_integer(int64_t value, int64_t ticksPerUnit)
+{
+    int64_t ticks;
+    if (__builtin_mul_overflow(value, ticksPerUnit, &ticks))
+        dn2cpp_throw_sr0(&dn2cpp_argument_out_of_range_exception_type, DN2CPP_SR_TIMESPAN_TOO_LONG);
+    return Dn2CppTimeSpan{ ticks };
+}
 Dn2CppTimeSpan dn2cpp_timespan_from_hms(int32_t h, int32_t m, int32_t s)
-{ return Dn2CppTimeSpan{ dn2cpp_dt_time_to_ticks(h, m, s, 0) }; }
+{ return dn2cpp_timespan_from_integer(h * 3600LL + m * 60LL + s, DN2CPP_TPS); }
 Dn2CppTimeSpan dn2cpp_timespan_from_dhms(int32_t d, int32_t h, int32_t m, int32_t s)
-{ return Dn2CppTimeSpan{ (int64_t)d * DN2CPP_TPD + dn2cpp_dt_time_to_ticks(h, m, s, 0) }; }
-Dn2CppTimeSpan dn2cpp_timespan_from_dhmsms(int32_t d, int32_t h, int32_t m, int32_t s, int32_t ms)
-{ return Dn2CppTimeSpan{ (int64_t)d * DN2CPP_TPD + dn2cpp_dt_time_to_ticks(h, m, s, ms) }; }
+{ return dn2cpp_timespan_from_dhmsms(d, h, m, s, 0); }
+Dn2CppTimeSpan dn2cpp_timespan_from_dhmsms(int32_t d, int32_t h, int32_t m, int32_t s, int32_t ms, int32_t us)
+{
+    // The constructor checks the result of an unchecked Int64 microsecond sum.
+    int64_t seconds = ((d * 24LL + h) * 60 + m) * 60 + s;
+    uint64_t total = static_cast<uint64_t>(seconds) * 1000000 + static_cast<uint64_t>(ms * 1000LL + us);
+    return dn2cpp_timespan_from_integer(static_cast<int64_t>(total), DN2CPP_TPUS);
+}
+Dn2CppTimeSpan dn2cpp_timespan_from_parts(int32_t d, int32_t h, int64_t m, int64_t s, int64_t ms, int64_t us)
+{
+    // The factories sum in Int128. Split at whole minutes so even extreme
+    // components can cancel before scaling. The residue is under three minutes,
+    // too small to bring an Int64 microsecond overflow into the tick range.
+    constexpr int64_t usPerMinute = DN2CPP_TPM / DN2CPP_TPUS;
+    int64_t minutes = d * 1440LL + h * 60LL + s / 60 + ms / 60000 + us / usPerMinute;
+    int64_t remainder = s % 60 * 1000000 + ms % 60000 * 1000 + us % usPerMinute;
+    int64_t total;
+    if (__builtin_add_overflow(minutes, m, &minutes)
+        || __builtin_mul_overflow(minutes, usPerMinute, &total)
+        || __builtin_add_overflow(total, remainder, &total))
+        dn2cpp_throw_sr0(&dn2cpp_argument_out_of_range_exception_type, DN2CPP_SR_TIMESPAN_TOO_LONG);
+    return dn2cpp_timespan_from_integer(total, DN2CPP_TPUS);
+}
+static Dn2CppTimeSpan dn2cpp_timespan_double_ticks(double ticks)
+{
+    // Int64.MaxValue rounds to 2^63 as a double. Map that endpoint back
+    // explicitly before converting the remaining in-range values.
+    constexpr double limit = 0x1p63;
+    if (!(ticks >= -limit && ticks <= limit))
+        dn2cpp_throw_sr0(&dn2cpp_overflow_exception_type, DN2CPP_SR_TIMESPAN_TOO_LONG);
+    return Dn2CppTimeSpan{ ticks == limit ? INT64_MAX : static_cast<int64_t>(ticks) };
+}
 Dn2CppTimeSpan dn2cpp_timespan_from_unit(double value, int64_t ticksPerUnit)
-{ return Dn2CppTimeSpan{ (int64_t)(value * (double)ticksPerUnit) }; }
-Dn2CppTimeSpan dn2cpp_timespan_add(Dn2CppTimeSpan a, Dn2CppTimeSpan b) { return Dn2CppTimeSpan{ a.ticks + b.ticks }; }
-Dn2CppTimeSpan dn2cpp_timespan_sub(Dn2CppTimeSpan a, Dn2CppTimeSpan b) { return Dn2CppTimeSpan{ a.ticks - b.ticks }; }
-Dn2CppTimeSpan dn2cpp_timespan_neg(Dn2CppTimeSpan a) { return Dn2CppTimeSpan{ -a.ticks }; }
-Dn2CppTimeSpan dn2cpp_timespan_duration(Dn2CppTimeSpan a) { return Dn2CppTimeSpan{ a.ticks < 0 ? -a.ticks : a.ticks }; }
+{
+    if (std::isnan(value))
+        dn2cpp_throw_sr0(&dn2cpp_argument_exception_type, DN2CPP_SR_CANNOT_BE_NAN);
+    return dn2cpp_timespan_double_ticks(value * static_cast<double>(ticksPerUnit));
+}
+Dn2CppTimeSpan dn2cpp_timespan_add(Dn2CppTimeSpan a, Dn2CppTimeSpan b)
+{
+    int64_t ticks;
+    if (__builtin_add_overflow(a.ticks, b.ticks, &ticks))
+        dn2cpp_throw_sr0(&dn2cpp_overflow_exception_type, DN2CPP_SR_TIMESPAN_TOO_LONG);
+    return Dn2CppTimeSpan{ ticks };
+}
+Dn2CppTimeSpan dn2cpp_timespan_sub(Dn2CppTimeSpan a, Dn2CppTimeSpan b)
+{
+    int64_t ticks;
+    if (__builtin_sub_overflow(a.ticks, b.ticks, &ticks))
+        dn2cpp_throw_sr0(&dn2cpp_overflow_exception_type, DN2CPP_SR_TIMESPAN_TOO_LONG);
+    return Dn2CppTimeSpan{ ticks };
+}
+Dn2CppTimeSpan dn2cpp_timespan_mul(Dn2CppTimeSpan a, double factor)
+{
+    if (std::isnan(factor))
+        dn2cpp_throw_argument_param(DN2CPP_SR_CANNOT_BE_NAN, "factor");
+    return dn2cpp_timespan_double_ticks(std::nearbyint(static_cast<double>(a.ticks) * factor));
+}
+Dn2CppTimeSpan dn2cpp_timespan_div(Dn2CppTimeSpan a, double divisor)
+{
+    if (std::isnan(divisor))
+        dn2cpp_throw_argument_param(DN2CPP_SR_CANNOT_BE_NAN, "divisor");
+    return dn2cpp_timespan_double_ticks(std::nearbyint(static_cast<double>(a.ticks) / divisor));
+}
+double dn2cpp_timespan_ratio(Dn2CppTimeSpan a, Dn2CppTimeSpan b)
+{ return static_cast<double>(a.ticks) / static_cast<double>(b.ticks); }
+Dn2CppTimeSpan dn2cpp_timespan_neg(Dn2CppTimeSpan a)
+{
+    if (a.ticks == INT64_MIN)
+        dn2cpp_throw_sr0(&dn2cpp_overflow_exception_type, DN2CPP_SR_NEGATE_MIN);
+    return Dn2CppTimeSpan{ -a.ticks };
+}
+Dn2CppTimeSpan dn2cpp_timespan_duration(Dn2CppTimeSpan a)
+{
+    if (a.ticks == INT64_MIN)
+        dn2cpp_throw_sr0(&dn2cpp_overflow_exception_type, DN2CPP_SR_OVERFLOW_DURATION);
+    return Dn2CppTimeSpan{ a.ticks < 0 ? -a.ticks : a.ticks };
+}
 int32_t dn2cpp_timespan_cmp(Dn2CppTimeSpan a, Dn2CppTimeSpan b)
 { return a.ticks < b.ticks ? -1 : (a.ticks > b.ticks ? 1 : 0); }
 int32_t dn2cpp_timespan_days(Dn2CppTimeSpan a) { return (int32_t)(a.ticks / DN2CPP_TPD); }
@@ -124,7 +203,13 @@ int32_t dn2cpp_timespan_hours(Dn2CppTimeSpan a) { return (int32_t)((a.ticks / DN
 int32_t dn2cpp_timespan_minutes(Dn2CppTimeSpan a) { return (int32_t)((a.ticks / DN2CPP_TPM) % 60); }
 int32_t dn2cpp_timespan_seconds(Dn2CppTimeSpan a) { return (int32_t)((a.ticks / DN2CPP_TPS) % 60); }
 int32_t dn2cpp_timespan_milliseconds(Dn2CppTimeSpan a) { return (int32_t)((a.ticks / DN2CPP_TPMS) % 1000); }
-double dn2cpp_timespan_total(Dn2CppTimeSpan a, int64_t ticksPerUnit) { return (double)a.ticks / (double)ticksPerUnit; }
+double dn2cpp_timespan_total(Dn2CppTimeSpan a, int64_t ticksPerUnit)
+{
+    double total = static_cast<double>(a.ticks) / static_cast<double>(ticksPerUnit);
+    // Only TotalMilliseconds clamps to the largest whole unit count.
+    constexpr double maxMilliseconds = INT64_MAX / DN2CPP_TPMS;
+    return ticksPerUnit == DN2CPP_TPMS ? std::clamp(total, -maxMilliseconds, maxMilliseconds) : total;
+}
 int32_t dn2cpp_timespan_hash(Dn2CppTimeSpan a) { return (int32_t)a.ticks ^ (int32_t)(a.ticks >> 32); }
 
 Dn2CppString* dn2cpp_timespan_to_string(Dn2CppTimeSpan a)
@@ -2681,19 +2766,48 @@ Dn2CppDateOnly dn2cpp_dateonly_parse_exact(Dn2CppString* s, Dn2CppString* fmt)
 Dn2CppTimeOnly dn2cpp_timeonly_from_ticks(int64_t ticks) { return Dn2CppTimeOnly{ ticks }; }
 Dn2CppTimeOnly dn2cpp_timeonly_hms(int32_t h, int32_t m, int32_t s)
 { return Dn2CppTimeOnly{ dn2cpp_dt_time_of_day_to_ticks(h, m, s, 0) }; }
-Dn2CppTimeOnly dn2cpp_timeonly_hmsms(int32_t h, int32_t m, int32_t s, int32_t ms)
-{ return Dn2CppTimeOnly{ dn2cpp_dt_time_of_day_to_ticks(h, m, s, ms) }; }
+Dn2CppTimeOnly dn2cpp_timeonly_hmsms(int32_t h, int32_t m, int32_t s, int32_t ms, int32_t us)
+{
+    int64_t ticks = dn2cpp_dt_time_of_day_to_ticks(h, m, s, ms);
+    dn2cpp_dt_check_subsecond(us, "microsecond");
+    return Dn2CppTimeOnly{ ticks + us * DN2CPP_TPUS };
+}
 Dn2CppTimeOnly dn2cpp_timeonly_from_timespan(Dn2CppTimeSpan ts) { return Dn2CppTimeOnly{ ts.ticks }; }
 Dn2CppTimeOnly dn2cpp_timeonly_from_datetime(Dn2CppDateTime dt) { return Dn2CppTimeOnly{ dt.ticks() % DN2CPP_TPD }; }
 int32_t dn2cpp_timeonly_hour(Dn2CppTimeOnly t) { return (int32_t)((t.ticks / DN2CPP_TPH) % 24); }
 int32_t dn2cpp_timeonly_minute(Dn2CppTimeOnly t) { return (int32_t)((t.ticks / DN2CPP_TPM) % 60); }
 int32_t dn2cpp_timeonly_second(Dn2CppTimeOnly t) { return (int32_t)((t.ticks / DN2CPP_TPS) % 60); }
 int32_t dn2cpp_timeonly_millisecond(Dn2CppTimeOnly t) { return (int32_t)((t.ticks / DN2CPP_TPMS) % 1000); }
-// Add* wrap within the day (matches TimeOnly.Add / AddHours / AddMinutes).
-Dn2CppTimeOnly dn2cpp_timeonly_add(Dn2CppTimeOnly t, int64_t deltaTicks)
-{ int64_t r = (t.ticks + deltaTicks) % DN2CPP_TPD; if (r < 0) r += DN2CPP_TPD; return Dn2CppTimeOnly{ r }; }
-Dn2CppTimeOnly dn2cpp_timeonly_add_unit(Dn2CppTimeOnly t, double value, int64_t ticksPerUnit)
-{ return dn2cpp_timeonly_add(t, (int64_t)(value * (double)ticksPerUnit)); }
+Dn2CppTimeOnly dn2cpp_timeonly_add(Dn2CppTimeOnly t, int64_t deltaTicks, int32_t* wrappedDays)
+{
+    // Split before adding, since the delta can cover the full Int64 range.
+    int64_t days = deltaTicks / DN2CPP_TPD;
+    int64_t ticks = t.ticks + deltaTicks % DN2CPP_TPD;
+    if (ticks < 0)
+    {
+        ticks += DN2CPP_TPD;
+        --days;
+    }
+    else if (ticks >= DN2CPP_TPD)
+    {
+        ticks -= DN2CPP_TPD;
+        ++days;
+    }
+    if (wrappedDays != nullptr)
+        *wrappedDays = static_cast<int32_t>(days);
+    return Dn2CppTimeOnly{ ticks };
+}
+Dn2CppTimeOnly dn2cpp_timeonly_add_unit(Dn2CppTimeOnly t, double value, int64_t ticksPerUnit, int32_t* wrappedDays)
+{
+    int64_t delta = dn2cpp_convert_to_integer_native<int64_t>(value * static_cast<double>(ticksPerUnit));
+    return dn2cpp_timeonly_add(t, delta, wrappedDays);
+}
+int32_t dn2cpp_timeonly_is_between(Dn2CppTimeOnly t, Dn2CppTimeOnly start, Dn2CppTimeOnly end)
+{
+    if (start.ticks > end.ticks)
+        return t.ticks >= start.ticks || t.ticks < end.ticks;
+    return t.ticks >= start.ticks && t.ticks < end.ticks;
+}
 // TimeOnly - TimeOnly = the wrapped elapsed TimeSpan: ((a-b)+day)%day, always in [0, 24h).
 Dn2CppTimeSpan dn2cpp_timeonly_diff(Dn2CppTimeOnly a, Dn2CppTimeOnly b)
 { return Dn2CppTimeSpan{ (a.ticks - b.ticks + DN2CPP_TPD) % DN2CPP_TPD }; }
