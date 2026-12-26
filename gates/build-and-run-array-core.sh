@@ -576,7 +576,7 @@ array_core_tail_asserts() {
         'list byte array growth=10:True:True' 'list byte array regrowth=True' \
         'list int array growth=2:True' 'list reference array growth=2:True' \
         'constructed mismatch=Attempted to access an element as a type incompatible with the array./80131503' \
-        'covariant reference array stores end' \
+        'covariant reference array stores end' 'headerless fill identity=True' \
         || { echo "FAIL: covariant array store witness missing" >&2; exit 1; }
     witnesses=()
     for line in 'string rejected' 'argument rejected' 'field rejected' 'return rejected' \
