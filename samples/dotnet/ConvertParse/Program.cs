@@ -103,6 +103,7 @@ namespace ConvertParse
             FloatRoundtripSubset.Program.RunPowersOfTwo();
             ConvertValidationSubset.Program.RunIntegerStrings();
             ConvertObjectSubset.Program.RunStringProviders();
+            ConvertValidationSubset.Program.RunFromDecimal();
         }
     }
 }

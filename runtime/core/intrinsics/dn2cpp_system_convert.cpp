@@ -93,26 +93,6 @@ uint64_t dn2cpp_convert_r8_to_u64(double value)
     return static_cast<uint64_t>(r);
 }
 
-// Decimal source -> integer target: banker's-round at 0 digits then range-check
-// (Convert.ToInt16(2.5m) == 2, Convert.ToInt16(3.5m) == 4).
-int64_t dn2cpp_convert_dec_checked(Dn2CppDecimal value, int64_t lo, int64_t hi)
-{
-    Dn2CppDecimal r = dn2cpp_decimal_round(value, 0, 0 /* ToEven */);
-    if (dn2cpp_decimal_cmp(r, dn2cpp_decimal_from_i8(lo)) < 0
-        || dn2cpp_decimal_cmp(r, dn2cpp_decimal_from_i8(hi)) > 0)
-        dn2cpp_overflow();
-    return dn2cpp_decimal_to_i8(r);
-}
-
-uint64_t dn2cpp_convert_dec_to_u64(Dn2CppDecimal value)
-{
-    Dn2CppDecimal r = dn2cpp_decimal_round(value, 0, 0 /* ToEven */);
-    if (dn2cpp_decimal_cmp(r, dn2cpp_decimal_from_i4(0)) < 0
-        || dn2cpp_decimal_cmp(r, dn2cpp_decimal_from_u8(0xFFFFFFFFFFFFFFFFull)) > 0)
-        dn2cpp_overflow();
-    return dn2cpp_decimal_to_u8(r);
-}
-
 // Convert.ToDecimal(string): null -> 0m, else decimal.Parse (NumberStyles.Number).
 Dn2CppDecimal dn2cpp_convert_str_to_decimal(Dn2CppString* s)
 {

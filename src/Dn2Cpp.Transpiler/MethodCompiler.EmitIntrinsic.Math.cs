@@ -325,15 +325,7 @@ internal sealed partial class MethodCompiler
         // The Math.* decimal overloads (Round/Abs/Truncate/Floor/Ceiling/Min/Max/
         // Sign) route to the System.Decimal runtime helpers.
         if (!isFloat && sig.ParameterTypes.Any(IsDecimal))
-        {
-            if (name == "Sign" && sig.ParameterTypes.Length == 1)
-            {
-                var a = Pop();
-                Push(StackKind.I4, "int32_t", $"dn2cpp_decimal_cmp({DecVal(a)}, dn2cpp_decimal_from_i4(0))");
-                return true;
-            }
             return TryEmitDecimalIntrinsic(name, sig);
-        }
 
         // Sign always returns int (-1 / 0 / +1), whatever the numeric input. The
         // operand is spilled once — it appears twice in the three-way (plus the

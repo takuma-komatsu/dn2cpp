@@ -9552,8 +9552,8 @@ Dn2CppDecimal dn2cpp_decimal_floor(Dn2CppDecimal a);
 Dn2CppDecimal dn2cpp_decimal_ceiling(Dn2CppDecimal a);
 Dn2CppDecimal dn2cpp_decimal_abs(Dn2CppDecimal a);
 
-// Decimal.op_Explicit checks the full magnitude after truncation, so a
-// negative fraction that truncates to zero fits even an unsigned destination.
+// Decimal.ToX and explicit casts check the full magnitude after truncation.
+// A negative fraction that truncates to zero fits even an unsigned destination.
 template <typename T>
 inline T dn2cpp_decimal_to_integer(Dn2CppDecimal a)
 {
@@ -9609,12 +9609,8 @@ Dn2CppDecimal dn2cpp_decimal_parse_styles_str(Dn2CppString* s, int32_t styles,
 // mantissa/sign (the exact value need not match .NET's, only the contract). Used
 // by dn2cpp_object_gethashcode for a boxed System.Decimal.
 int32_t dn2cpp_decimal_hash(Dn2CppDecimal a);
-// Convert.To*(decimal): banker's-round at 0 digits then range-check (catchable
-// OverflowException). Convert.ToDecimal(string/object): null -> 0m, a string
-// parses NumberStyles.Number, a boxed source reads through the IConvertible
-// matrix.
-int64_t dn2cpp_convert_dec_checked(Dn2CppDecimal value, int64_t lo, int64_t hi);
-uint64_t dn2cpp_convert_dec_to_u64(Dn2CppDecimal value);
+// Convert.ToDecimal(string/object): null -> 0m, a string parses NumberStyles.Number,
+// a boxed source reads through the IConvertible matrix.
 Dn2CppDecimal dn2cpp_convert_str_to_decimal(Dn2CppString* s);
 Dn2CppDecimal dn2cpp_convert_obj_to_decimal(Dn2CppObject* v);
 

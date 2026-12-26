@@ -269,4 +269,20 @@ internal static class Program
             Observe("i64 current", () => Convert.ToInt64("~5").ToString(CultureInfo.InvariantCulture));
         }
     }
+
+    internal static void RunFromDecimal()
+    {
+        Observe("decimal byte overflow", () => Convert.ToByte(255.5m).ToString());
+        Console.WriteLine($"decimal i32={Convert.ToInt32(2.5m)}/{Convert.ToInt32(-3.5m)}");
+        Console.WriteLine($"decimal i64={Convert.ToInt64(2.5m)}/{Convert.ToInt64(-3.5m)}/{Convert.ToInt64(9007199254740992.9m)}");
+        Observe("decimal i32 overflow", () => Convert.ToInt32(2147483647.5m).ToString());
+        Observe("decimal i64 overflow", () => Convert.ToInt64(9223372036854775807.5m).ToString());
+        Console.WriteLine($"decimal double bits={BitConverter.DoubleToInt64Bits(Convert.ToDouble(1000000000000000.1m)):X16}");
+        Console.WriteLine($"decimal single bits={BitConverter.SingleToInt32Bits(Convert.ToSingle(16777217.000000001m)):X8}");
+        Console.WriteLine($"decimal bool={Convert.ToBoolean(decimal.Negate(0.00m))}/{Convert.ToBoolean(-0.1m)}");
+        using (SampleSupport.CultureScope.Use(new CultureInfo("de-DE", false)))
+        {
+            Console.WriteLine("decimal text=" + Convert.ToString(-1.50m));
+        }
+    }
 }
