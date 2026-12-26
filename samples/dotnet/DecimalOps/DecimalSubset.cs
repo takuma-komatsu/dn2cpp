@@ -227,4 +227,43 @@ internal static class Program
             Console.WriteLine(what + " -> " + e.GetType().Name);
         }
     }
+
+    internal static void RunIntegerCastsAndRemainders()
+    {
+        // Parse the operands at run time to avoid constant folding.
+        ShowCast("int", "5000000000", d => (int)d);
+        ShowCast("uint", "5000000000", d => (uint)d);
+        ShowCast("long", "100000000000000000000", d => (long)d);
+        ShowCast("uint", "-1", d => (uint)d);
+        ShowCast("ulong", "-1", d => (ulong)d);
+        ShowCast("ushort", "-1", d => (ushort)d);
+        ShowCast("byte", "300", d => (byte)d);
+        ShowCast("sbyte", "300", d => (sbyte)d);
+        ShowCast("short", "-32769", d => (short)d);
+        ShowCast("char", "65536", d => (int)(char)d);
+
+        // The range check applies after truncation toward zero.
+        ShowCast("uint", "-0.5", d => (uint)d);
+        ShowCast("long", "-9223372036854775808.9", d => (long)d);
+        ShowCast("ulong", "18446744073709551615.9", d => (ulong)d);
+        ShowRemainder("5", "19643.7");
+        ShowRemainder("0.00", "0.0003");
+    }
+
+    private static void ShowCast(string target, string text, Func<decimal, object> convert)
+    {
+        decimal value = decimal.Parse(text);
+        string label = "decimal to " + target + "(" + text + ")=";
+        try { Console.WriteLine(label + convert(value)); }
+        catch (OverflowException ex)
+        {
+            Console.WriteLine(label + ex.GetType().Name + ":" + ex.Message);
+        }
+    }
+
+    private static void ShowRemainder(string left, string right)
+    {
+        decimal result = decimal.Parse(left) % decimal.Parse(right);
+        Console.WriteLine("decimal remainder " + left + "%" + right + "=" + result + " scale=" + result.Scale);
+    }
 }

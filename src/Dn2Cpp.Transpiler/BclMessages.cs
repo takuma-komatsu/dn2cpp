@@ -226,6 +226,7 @@ internal static class BclMessages
         "Overflow_Currency",
         "Overflow_SByte",
         "Overflow_Byte",
+        "Overflow_Char",
         "Overflow_Int16",
         "Overflow_UInt16",
         "Overflow_Int32",

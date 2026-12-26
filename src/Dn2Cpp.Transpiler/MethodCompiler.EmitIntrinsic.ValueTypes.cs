@@ -85,9 +85,8 @@ internal sealed partial class MethodCompiler
             $"{Method.DeclaringClass.FullName}.{Method.Name}: decimal ctor with {ps.Length} args is not supported");
     }
 
-    /// <summary>Builds the C++ expression converting a decimal rvalue *out* of decimal
-    /// to the target primitive type (with the narrowing cast for the sub-32-bit
-    /// integers), typed at the target's natural width — not stack-widened.</summary>
+    /// <summary>Integer results here are unchecked for the generic-math TryConvert
+    /// approximation. Explicit casts check the destination before stack promotion.</summary>
     private string DecimalToScalarExpr(string v, TypeDesc t)
     {
         return t.Primitive switch
@@ -105,20 +104,21 @@ internal sealed partial class MethodCompiler
         };
     }
 
-    /// <summary>Pushes a decimal-returning result of a numeric conversion *out* of
-    /// decimal (op_Explicit / Convert) per the target primitive type.</summary>
+    /// <summary>Decimal.op_Explicit checks the declared integer width even in
+    /// an unchecked expression.</summary>
     private void PushDecimalToScalar(string v, TypeDesc ret)
     {
         switch (ret.Primitive)
         {
             case PrimitiveTypeCode.Double: Push(StackKind.R8, "double", DecimalToScalarExpr(v, ret)); break;
             case PrimitiveTypeCode.Single: Push(StackKind.R8, "float", DecimalToScalarExpr(v, ret)); break;
-            case PrimitiveTypeCode.Int64: Push(StackKind.I8, "int64_t", DecimalToScalarExpr(v, ret)); break;
-            case PrimitiveTypeCode.UInt64: Push(StackKind.I8, "int64_t", $"(int64_t){DecimalToScalarExpr(v, ret)}"); break;
-            case PrimitiveTypeCode.Int32 or PrimitiveTypeCode.Int16 or PrimitiveTypeCode.SByte:
-                Push(StackKind.I4, "int32_t", DecimalToScalarExpr(v, ret)); break;
-            case PrimitiveTypeCode.UInt32 or PrimitiveTypeCode.UInt16 or PrimitiveTypeCode.Byte or PrimitiveTypeCode.Char:
-                Push(StackKind.I4, "int32_t", $"(int32_t){DecimalToScalarExpr(v, ret)}"); break;
+            case PrimitiveTypeCode.Int64 or PrimitiveTypeCode.UInt64:
+                Push(StackKind.I8, "int64_t", $"(int64_t)dn2cpp_decimal_to_integer<{CppTypes.StorageOf(ret)}>({v})");
+                break;
+            case PrimitiveTypeCode.Int32 or PrimitiveTypeCode.UInt32 or PrimitiveTypeCode.Int16
+                or PrimitiveTypeCode.UInt16 or PrimitiveTypeCode.SByte or PrimitiveTypeCode.Byte or PrimitiveTypeCode.Char:
+                Push(StackKind.I4, "int32_t", $"(int32_t)dn2cpp_decimal_to_integer<{CppTypes.StorageOf(ret)}>({v})");
+                break;
             default:
                 throw new NotSupportedException(
                     $"{Method.DeclaringClass.FullName}.{Method.Name}: decimal conversion to {ret.Primitive} is not supported");
