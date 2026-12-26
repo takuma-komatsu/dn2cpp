@@ -35,11 +35,11 @@ PY
 
 # Cross-target emission must read the POSIX CoreLib, kept out of DOTNET_ROOT.
 python - "$DN2CPP_PREMERGE_LOGROOT" > "$PREMERGE_TOOLS/cross-runtime-input.txt" <<'PY'
-import json, pathlib, runpy, sys, urllib.request
-runtime = runpy.run_path('gates/setup-culture-reference.py')['PROFILES']['ci'][1]
+import json, pathlib, runpy, sys
+reference = runpy.run_path('gates/setup-culture-reference.py')
+runtime = reference['PROFILES']['ci'][1]
 url = 'https://builds.dotnet.microsoft.com/dotnet/release-metadata/11.0/releases.json'
-with urllib.request.urlopen(url, timeout=60) as response:
-    data = response.read()
+data = reference['download'](url)
 (pathlib.Path(sys.argv[1]) / 'dotnet-release-metadata.json').write_bytes(data)
 release = next(value for value in json.loads(data)['releases'] if value['runtime']['version'] == runtime)
 archive = next(value for value in release['runtime']['files'] if value['rid'] == 'linux-x64' and value['name'] == 'dotnet-runtime-linux-x64.tar.gz')

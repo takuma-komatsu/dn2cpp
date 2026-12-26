@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
+import urllib.error
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('reference_setup', ROOT / 'gates/setup-culture-reference.py')
@@ -31,13 +32,13 @@ class ReferenceSetupTests(unittest.TestCase):
                             'DOTNET_ROOT_X64': 'old-global-root'}
         self.data = b'controlled offline installer fixture\n'
 
-    def invoke(self, platform='linux', sdk=None, runtimes=None, fail=False, valid_hash=True):
+    def invoke(self, platform='linux', sdk=None, runtimes=None, fail=False, valid_hash=True, replies=None):
         sdk = sdk if sdk is not None else (self.sdk + '\n').encode()
         runtimes = runtimes if runtimes is not None else f'Microsoft.NETCore.App {self.runtime} [root]\n'.encode()
         hashes = {key: hashlib.sha256(self.data).hexdigest() if valid_hash else 'wrong'
                   for key in ('sh', 'ps1')}
-        with patch.object(setup.shutil, 'which', return_value=str(self.directory / 'PowerShell Space' / 'pwsh')), patch.object(setup.sys, 'platform', platform), patch.object(setup, 'INSTALLER_HASHES', hashes), patch.object(setup.urllib.request, 'urlopen', return_value=io.BytesIO(self.data)) as download, patch.object(setup.subprocess, 'run', side_effect=subprocess.CalledProcessError(1, []) if fail else None) as run, patch.object(setup.subprocess, 'check_output', side_effect=[sdk, runtimes]):
-            self.installer_run = run
+        with patch.object(setup.shutil, 'which', return_value=str(self.directory / 'PowerShell Space' / 'pwsh')), patch.object(setup.sys, 'platform', platform), patch.object(setup, 'INSTALLER_HASHES', hashes), patch('time.sleep'), patch.object(setup.urllib.request, 'urlopen', side_effect=replies or [io.BytesIO(self.data)]) as download, patch.object(setup.subprocess, 'run', side_effect=subprocess.CalledProcessError(1, []) if fail else None) as run, patch.object(setup.subprocess, 'check_output', side_effect=[sdk, runtimes]):
+            self.installer_run, self.download = run, download
             install = setup.install_reference(self.environment, **({'profile': self.profile} if self.profile != 'ci' else {}))
         return install, run.call_args, download.call_args
 
@@ -80,6 +81,18 @@ class ReferenceSetupTests(unittest.TestCase):
             self.invoke(valid_hash=False)
         self.installer_run.assert_not_called()
         self.assertFalse((self.directory / 'env').exists())
+
+    def test_only_passing_download_failures_are_tried_again(self):
+        def refusal(status):
+            return urllib.error.HTTPError('https://example.invalid', status, 'refused', None, None)
+
+        self.invoke(replies=[refusal(503), TimeoutError('timed out'), io.BytesIO(self.data)])
+        self.installer_run.assert_called_once()
+        for status, attempts in ((404, 1), (503, 4)):
+            with self.subTest(status=status), self.assertRaisesRegex(RuntimeError, f'dotnet-install.*{status}'):
+                self.invoke(replies=[refusal(status) for _ in range(9)])
+            self.assertEqual(self.download.call_count, attempts)
+            self.installer_run.assert_not_called()
 
     def test_installer_failure_never_exports(self):
         with self.assertRaises(subprocess.CalledProcessError):
