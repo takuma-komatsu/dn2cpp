@@ -100,6 +100,7 @@ namespace StringCore
                 return;
             StringTextBlockSubset.Program.Run();
             StringJoinSubset.Program.RunOnlyOperand();
+            StringCompareSubset.Program.RunSurrogateOrdering();
         }
     }
 }
