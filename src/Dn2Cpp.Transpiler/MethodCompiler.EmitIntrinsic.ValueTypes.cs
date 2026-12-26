@@ -2354,9 +2354,9 @@ internal sealed partial class MethodCompiler
         for (int i = 0; i < n && inner is null; i++)
             if (IsExceptionType(sig.ParameterTypes[i]))
                 inner = Cast(popped[i], "Dn2CppObject*");
-        var (resSrc, argSrc, argumentOnly) = ThrowHelperResources.Sources(Module, name, n);
+        var (resSrc, argSrc, argumentOnly, directKey) = ThrowHelperResources.Sources(Module, name, n);
         string? key = ValueOf(resSrc, popped) is { } rv
-            ? ThrowHelperResources.ResourceKey(Module, rv) : null;
+            ? ThrowHelperResources.ResourceKey(Module, rv) : directKey;
         string? text = key is null ? null : Comp.SrResourceText(Module, key);
         if (inner is not null)
         {
