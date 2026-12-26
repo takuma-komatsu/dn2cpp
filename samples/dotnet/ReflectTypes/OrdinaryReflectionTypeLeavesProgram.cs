@@ -68,6 +68,10 @@ static class Program
             return;
         TypeLayoutSubset.Program.Run();
         UnicodeTypeNames();
+
+        var local = new Outer.Box<int>();
+        var other = new NestedGenericTypeNameSubset.Outer.Box<int>();
+        Console.WriteLine("nested generic namespaces distinct=" + (local.GetType() != other.GetType()));
     }
 
     private static void UnicodeTypeNames()
@@ -96,6 +100,11 @@ static class Program
         Console.WriteLine(label + ": " + (Type.GetType(name) == expected)
             + "/" + (expected.Assembly.GetType(name) == expected));
     }
+}
+
+static class Outer
+{
+    internal sealed class Box<T> { }
 }
 
 sealed class Caf\u00e9
