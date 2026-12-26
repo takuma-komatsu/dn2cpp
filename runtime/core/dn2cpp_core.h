@@ -2584,6 +2584,7 @@ inline constexpr const char* DN2CPP_SR_BAD_IL_FORMAT = "BadImageFormat_BadILForm
 inline constexpr const char* DN2CPP_SR_OBJECT_CONVERSION = "Arg_ObjObjEx";
 inline constexpr const char* DN2CPP_SR_FORMAT_INVALID_STRING = "Format_InvalidString";
 inline constexpr const char* DN2CPP_SR_FORMAT_INVALID_STRING_WITH_VALUE = "Format_InvalidStringWithValue";
+inline constexpr const char* DN2CPP_SR_INVALID_ENUM_FORMAT_SPECIFICATION = "Format_InvalidEnumFormatSpecification";
 inline constexpr const char* DN2CPP_SR_BAD_DATETIME = "Format_BadDateTime";
 inline constexpr const char* DN2CPP_SR_BAD_FORMAT_SPECIFIER = "Format_BadFormatSpecifier";
 inline constexpr const char* DN2CPP_SR_NO_FORMAT_SPECIFIER = "Format_NoFormatSpecifier";
@@ -6016,6 +6017,9 @@ Dn2CppString* dn2cpp_str_trim_set(Dn2CppString* s, const char16_t* set, int32_t 
 Dn2CppString* dn2cpp_str_pad(Dn2CppString* s, int32_t totalWidth, char16_t pad, int32_t padLeft);
 Dn2CppString* dn2cpp_str_remove(Dn2CppString* s, int32_t start, int32_t count);
 Dn2CppString* dn2cpp_str_insert(Dn2CppString* s, int32_t start, Dn2CppString* value);
+// Boxed interpolation and composite formatting use the same IFormattable slot.
+void dn2cpp_set_formattable_dispatch(const Dn2CppTypeInfo* interfaceType, int32_t slot);
+Dn2CppString* dn2cpp_format_hole_value(Dn2CppObject* obj, Dn2CppString* spec, Dn2CppObject* provider);
 // string.Format composite formatting: holes `{index[,alignment][:spec]}`, with
 // `{{`/`}}` for literal braces. The arity wrappers cover the (string, object...)
 // overloads; the _arr variant the params object[] overload.

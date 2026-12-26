@@ -58,6 +58,7 @@ namespace StringBuild
             StringBuilderNullReceiverSubset.Program.RunReentrantFormatter();
             CompositeFormatSubset.Program.RunBuilderFormats();
             StringBuilderMoreSubset.Program.RunInsertCapacity();
+            StringFormatSubset.Program.RunFormattable();
         }
     }
 }

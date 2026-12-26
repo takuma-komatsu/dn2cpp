@@ -869,8 +869,10 @@ internal sealed partial class MethodCompiler
         }
         if (t.Kind == TypeKind.Class && t.Class!.IsEnum)
         {
-            // Enum hole: print the member name (default/"G"/"F"), or the
-            // underlying value for a numeric specifier ("D"/"X"). A [Flags]
+            // Enum.Format validates the specifier and handles F even on non-flags enums.
+            if (formatExpr != "nullptr")
+                return $"dn2cpp_format_hole_value({BoxFormatValue(t, val)}, {formatExpr}, nullptr)";
+            // With no specifier, keep the unboxed name lookup. A [Flags]
             // enum decomposes a combined value into "A, B"; a plain enum maps
             // a single value through a switch. Either way an undefined value
             // falls back to the decimal. The value is hoisted so the lookup and
@@ -897,11 +899,11 @@ internal sealed partial class MethodCompiler
                     Emit($"{narr}[{i}] = {Literals.GetOrAdd(ordered[i].name)};");
                 }
                 string flagsFn = wide ? "dn2cpp_enum_flags_to_string64" : "dn2cpp_enum_flags_to_string";
-                Emit($"if (!dn2cpp_fmt_numeric({formatExpr})) {ntmp} = {flagsFn}({vtmp}, {varr}, {narr}, {ordered.Count});");
+                Emit($"{ntmp} = {flagsFn}({vtmp}, {varr}, {narr}, {ordered.Count});");
             }
             else if (members.Count > 0)
             {
-                Emit($"if (!dn2cpp_fmt_numeric({formatExpr})) switch ({vtmp}) {{");
+                Emit($"switch ({vtmp}) {{");
                 foreach (var (value, memberName) in members)
                     Emit($"    case {EnumMemberLit(value, wide)}: {ntmp} = {Literals.GetOrAdd(memberName)}; break;");
                 Emit("}");
@@ -912,9 +914,8 @@ internal sealed partial class MethodCompiler
         }
         if (CppTypes.KindOf(t) == StackKind.Ref)
         {
-            // Reference-type hole: format via Object.ToString, which dispatches
-            // an overridden ToString (or the type name otherwise).
-            return $"dn2cpp_object_tostring({Cast(val, "Dn2CppObject*")})";
+            Comp.ReachFormattableDispatch();
+            return $"dn2cpp_format_hole_value({Cast(val, "Dn2CppObject*")}, {formatExpr}, nullptr)";
         }
         if (IsDecimal(t))
         {
@@ -997,14 +998,32 @@ internal sealed partial class MethodCompiler
         }
         if (t is { Kind: TypeKind.Class, Class: { IsValueType: true } vh })
         {
-            // Value-type hole (e.g. $"{tuple}") — AppendFormatted<T> passes the
-            // struct by value (no box). Spill it and call its ToString override
-            // on the address (the scan reached the impl). A `:fmt` specifier is
-            // threaded into the struct's ToString(string) overload when it has
-            // one (the IFormattable route the real handler takes — Guid);
-            // otherwise it is ignored (matches the BCL default for a struct
-            // without IFormattable).
+            if (Comp.NullableUnderlying(t) is { } underlying)
+            {
+                // A canonical integer can also be an enum inside a nullable.
+                TaintIfCanonical(underlying, "enum-interpolation");
+                if (underlying is { Kind: TypeKind.Class, Class: { } inner }
+                    && (inner.IsEnum || Comp.InterpolationFormatter(inner) is not null))
+                {
+                    if (!inner.IsEnum)
+                        Comp.ReachFormattableDispatch();
+                    return $"dn2cpp_format_hole_value({BoxFormatValue(t, val)}, {formatExpr}, nullptr)";
+                }
+            }
             string ct = CppTypes.Of(t);
+            if (Comp.InterpolationFormatter(vh) is { } formatter)
+            {
+                // A default interface implementation receives a boxed this.
+                if (formatter.DeclaringClass.IsInterface)
+                {
+                    Comp.ReachFormattableDispatch();
+                    return $"dn2cpp_format_hole_value({BoxFormatValue(t, val)}, {formatExpr}, nullptr)";
+                }
+                string tmp = NewTemp(ct);
+                Emit($"{tmp} = {Cast(val, ct)};");
+                string args = ArgsWithRgctx($"&{tmp}, {formatExpr}, nullptr", formatter);
+                return GuardEnteredCall(formatter, $"{DirectCallSym(formatter)}({args})");
+            }
             if (formatExpr != "nullptr" && Compilation.EffectiveToStringFormat(vh) is { } vhTsF)
             {
                 string tmpF = NewTemp(ct);

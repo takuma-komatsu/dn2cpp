@@ -7279,11 +7279,6 @@ internal sealed partial class Compilation
                             && IsObjectFormattingCall(module, handle)
                             && EffectiveToString(pb) is { } pbts)
                             Reach(pbts);
-                        // $"{struct}" lowers to a generic
-                        // DefaultInterpolatedStringHandler.AppendFormatted<T>(T) (no
-                        // box); when T is a value type overriding ToString the hole is
-                        // formatted via the struct's ToString — reach it so the emit
-                        // can call it directly.
                         if (handle.Kind == HandleKind.MethodSpecification)
                         {
                             var fms = module.Reader.GetMethodSpecification((MethodSpecificationHandle)handle);
@@ -7296,14 +7291,17 @@ internal sealed partial class Compilation
                                 && fms.DecodeSignature(SigProvider, m.Context).ToArray() is [{ Kind: TypeKind.Class, Class: { } fc }, ..]
                                 && EnsureShape(fc).IsValueType)
                             {
-                                if (EffectiveToString(fc) is { } fts)
-                                    ReachEntered(fts);
-                                // A `$"{struct:fmt}"` hole routes through the struct's
-                                // ToString(string) overload when it has one (the emit
-                                // can't tell here whether the spec carries a format
-                                // component, so reach it whenever present).
-                                if (EffectiveToStringFormat(fc) is { } ftsf)
-                                    ReachEntered(ftsf);
+                                // AppendFormatted<T> invokes a struct's IFormattable
+                                // implementation directly even without a format string.
+                                if (InterpolationFormatter(fc) is { } formatter)
+                                    ReachEntered(formatter);
+                                else
+                                {
+                                    if (EffectiveToString(fc) is { } fts)
+                                        ReachEntered(fts);
+                                    if (EffectiveToStringFormat(fc) is { } ftsf)
+                                        ReachEntered(ftsf);
+                                }
                             }
                             // string.Join<T>(sep, IEnumerable<T>) / Concat<T>(IEnumerable<T>)
                             // and StringBuilder.AppendJoin<T> over an operand not statically

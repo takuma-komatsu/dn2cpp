@@ -212,6 +212,7 @@ internal sealed partial class MethodCompiler
     /// runtime string.Format call over the span's data pointer + length.</summary>
     private string BuildStringFormatExprSpan(MethodSignature<TypeDesc> sig)
     {
+        Comp.ReachFormattableDispatch();
         string sp = PopSpanTemp(sig.ParameterTypes[^1]);
         string fmt = Cast(Pop(), "Dn2CppString*");
         return $"dn2cpp_string_format_spanobjs({fmt}, (Dn2CppObject* const*){sp}.f__reference, {sp}.f__length)";
@@ -221,6 +222,7 @@ internal sealed partial class MethodCompiler
     /// list and returns the culture-aware runtime string.Format call.</summary>
     private string BuildStringFormatExprSpanC(MethodSignature<TypeDesc> sig)
     {
+        Comp.ReachFormattableDispatch();
         string sp = PopSpanTemp(sig.ParameterTypes[^1]);
         string fmt = Cast(Pop(), "Dn2CppString*");
         string prov = PopCompositeFormatProvider();
@@ -249,6 +251,7 @@ internal sealed partial class MethodCompiler
     {
         if (sig.ParameterTypes is not [_, { Kind: TypeKind.SZArray }])
             return BuildStringFormatExpr(sig);
+        Comp.ReachFormattableDispatch();
         var args = Pop();
         var fmt = Pop();
         string f = NewTemp("Dn2CppString*"), a = NewTemp("Dn2CppArrayRef*");
@@ -263,6 +266,7 @@ internal sealed partial class MethodCompiler
     /// <see cref="BuildConsoleFormatExpr"/>, Console.Write/WriteLine.</summary>
     private string BuildStringFormatExpr(MethodSignature<TypeDesc> sig)
     {
+        Comp.ReachFormattableDispatch();
         if (sig.ParameterTypes is [_, { Kind: TypeKind.SZArray }])
         {
             var args = Pop();
@@ -281,6 +285,7 @@ internal sealed partial class MethodCompiler
     /// and returns the culture-aware runtime string.Format call.</summary>
     private string BuildStringFormatExprC(MethodSignature<TypeDesc> sig)
     {
+        Comp.ReachFormattableDispatch();
         if (sig.ParameterTypes is [_, _, { Kind: TypeKind.SZArray }])
         {
             var args = Cast(Pop(), "Dn2CppArrayRef*");
@@ -365,16 +370,23 @@ internal sealed partial class MethodCompiler
     /// <c>Format&lt;TArg0…&gt;</c> forms need it — the array/span forms already carry boxed
     /// elements. Pre-formatting each hole instead is not possible: the <c>:spec</c> a hole
     /// applies is in the format string, i.e. not known until run time.</summary>
-    private string BoxCompositeFormatArg(TypeDesc t)
+    private string BoxCompositeFormatArg(TypeDesc t) => BoxFormatValue(t, Pop());
+
+    private string BoxFormatValue(TypeDesc t, StackEntry v)
     {
-        var v = Pop();
         if (CppTypes.KindOf(t) == StackKind.Ref)
-            return $"(Dn2CppObject*)({v.Expr})";
+            return Cast(v, "Dn2CppObject*");
+        if (NullableLayout(t) is (var underlying, var hasValue, var value))
+        {
+            string nullable = StructLValue(v);
+            var item = new StackEntry($"{nullable}.{value}", CppTypes.KindOf(underlying), CppTypes.StorageOf(underlying));
+            return $"({nullable}.{hasValue} ? {BoxFormatValue(underlying, item)} : nullptr)";
+        }
         string ct = CppTypes.Of(t);
         string ti = TypeInfoExpr(t)
             ?? throw new NotSupportedException(
-                $"{Method.DeclaringClass.FullName}.{Method.Name}: string.Format(CompositeFormat) "
-                + $"argument type {t} has no boxable type-info");
+                $"{Method.DeclaringClass.FullName}.{Method.Name}: formatting {t} has no boxable type-info");
+        Comp.ReachFormatBox(t);
         string tmp = NewTemp(ct);
         Emit($"{tmp} = {Cast(v, ct)};");
         return $"dn2cpp_box({ti}, &{tmp}, sizeof({ct}))";
@@ -387,6 +399,7 @@ internal sealed partial class MethodCompiler
     /// there is no real body to fall through to (docs/ARCHITECTURE.md §4-B).</summary>
     private string BuildCompositeFormatExprC(MethodSignature<TypeDesc> sig)
     {
+        Comp.ReachFormattableDispatch();
         var pts = sig.ParameterTypes;
         // The two NON-generic forms carry the whole argument list in one operand. Gated on
         // arity 0 so an exotic Format<object[]>(provider, cf, arr) — which C# never binds,

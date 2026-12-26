@@ -16,6 +16,7 @@
 # Former gates: string-format, stringbuilder, stringbuilder-edit.
 # String.Format preserves argument precedence and reports argument-list index faults.
 # Composite formatting consumes managed number providers only for numeric specifiers.
+# Enum specifiers and explicit IFormattable implementations retain the supplied format and provider.
 # StringBuilder covers buffer transfers, rune edits, and provider-aware interpolation and composite formatting.
 source "$(dirname "$0")/_common.sh"
 source "$(dirname "$0")/_headerless-reference-identity.sh"
@@ -211,6 +212,9 @@ gate_extra_asserts() {
     gate_output witness "$native" 'initial capacity 32: 33/64 -> 34/64' 'initial capacity 64: 33/64 -> 34/65' \
         'bounded append after insert: ArgumentOutOfRangeException' 'bounded length/capacity=34/64' \
         'full remove after insert: length=0 capacity=16 allocated=0' --count 1 --policy crlf
+    gate_output witness "$native" 'flags format=5 00000005' 'flags builder=5' \
+        'invalid enum format type=FormatException' 'label hole=null/hole' \
+        'label format=same/format' 'label builder=same/composite|same/append' --count 1 --policy crlf
 }
 
 corelib_diff_gate StringBuild

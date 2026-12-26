@@ -1,5 +1,6 @@
 #nullable disable
 using System;
+using System.Text;
 
 namespace StringFormatSubset
 {
@@ -21,6 +22,31 @@ namespace StringFormatSubset
             Console.WriteLine(string.Format("{0}={1}", "n", 10L));   // n=10
             // Explicit object[] overload.
             Console.WriteLine(string.Format("{0}-{1}-{2}-{3}", new object[] { 1, 2, 3, 4 })); // 1-2-3-4
+        }
+
+        [Flags]
+        private enum Access { Read = 1, Exec = 4 }
+
+        private sealed class Label : IFormattable, IFormatProvider
+        {
+            public object GetFormat(Type type) => null;
+            string IFormattable.ToString(string format, IFormatProvider provider) =>
+                (provider is null ? "null" : ReferenceEquals(provider, this) ? "same" : "other") + "/" + format;
+        }
+
+        internal static void RunFormattable()
+        {
+            object flags = Access.Read | Access.Exec;
+            Console.WriteLine("flags format=" + string.Format("{0:D} {0:X}", flags));
+            Console.WriteLine("flags builder=" + new StringBuilder().AppendFormat("{0:D}", flags));
+            FormatObserve("invalid enum format", () => string.Format("{0:Q}", flags));
+
+            var label = new Label();
+            Console.WriteLine($"label hole={label:hole}");
+            Console.WriteLine("label format=" + string.Format(label, "{0:format}", label));
+            var builder = new StringBuilder().AppendFormat(label, "{0:composite}", label);
+            builder.Append(label, $"|{label:append}");
+            Console.WriteLine("label builder=" + builder.ToString());
         }
 
         private static string FormatUnits(string value)
