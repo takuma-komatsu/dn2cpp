@@ -250,6 +250,30 @@ internal static class Program
         ShowRemainder("0.00", "0.0003");
     }
 
+    internal static void RunStaticConversions()
+    {
+        static void Check(string target, string inside, string outside, Func<decimal, object> convert)
+        {
+            ShowCast(target, inside, convert);
+            ShowCast(target, outside, convert);
+        }
+
+        Check("Byte", "255.9", "256", d => decimal.ToByte(d));
+        Check("SByte", "-128.9", "-5000000000", d => decimal.ToSByte(d));
+        Check("Int16", "-32768.9", "-32769", d => decimal.ToInt16(d));
+        Check("UInt16", "65535.9", "65536", d => decimal.ToUInt16(d));
+        Check("Int32", "2147483647.5", "2147483648", d => decimal.ToInt32(d));
+        Check("UInt32", "-0.9", "-1", d => decimal.ToUInt32(d));
+        Check("Int64", "9223372036854775807.5", "9223372036854775808", d => decimal.ToInt64(d));
+        Check("UInt64", "18446744073709551615.9", "18446744073709551616", d => decimal.ToUInt64(d));
+
+        decimal zero = decimal.Negate(0.00m);
+        Console.WriteLine($"decimal single bits={BitConverter.SingleToInt32Bits(decimal.ToSingle(16777217.000000001m)):X8}");
+        Console.WriteLine($"decimal sign={decimal.Sign(-0.1m)}/{decimal.Sign(zero)}/{decimal.Sign(0.1m)}");
+        Console.WriteLine($"decimal equality={decimal.Equals(1m, 1.00m)}/{decimal.Equals(1m, -1m)}");
+        Console.WriteLine("decimal type code=" + zero.GetTypeCode());
+    }
+
     private static void ShowCast(string target, string text, Func<decimal, object> convert)
     {
         decimal value = decimal.Parse(text);

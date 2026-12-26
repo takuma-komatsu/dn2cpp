@@ -42,6 +42,7 @@ namespace DecimalOps
             Dn2Cpp.DecimalFloatSubset.Run();
             Dn2Cpp.DecimalFloatSubset.RunRoundDelegate();
             DecimalSubset.Program.RunIntegerCastsAndRemainders();
+            DecimalSubset.Program.RunStaticConversions();
         }
     }
 }

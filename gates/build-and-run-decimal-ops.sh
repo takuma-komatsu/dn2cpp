@@ -6,7 +6,8 @@
 # Scale reads the stored exponent, including signed zero and equal-value representations.
 # Decimal binary I/O preserves coefficient, flags, span bounds and evaluation order.
 # Coefficient division preserves sign and scale; malformed DecDivMod1E9 references are refused.
-# Integer casts truncate before checking range and report target-specific overflow.
+# Integer casts and Decimal.To* truncate before range checks and report target-specific overflow.
+# Decimal.ToSingle, Sign, Equals and GetTypeCode cover precision, signed zero and scale.
 # A dividend smaller in magnitude than the divisor keeps its scale in the remainder.
 #
 #   * DecimalSubset — the STATICALLY TYPED surface. The real corelib
@@ -84,7 +85,9 @@ gate_extra_asserts() {
     gate_output byte-witness "$native" 'Math.Round delegate=2.12' --count 1 --policy crlf \
         || { echo 'FAIL: Math.Round delegate row did not run' >&2; return 1; }
     gate_output witness "$native" --count 1 --policy crlf 'decimal to uint(-0.5)=0' \
-        'decimal remainder 5%19643.7=5 scale=0' 'decimal remainder 0.00%0.0003=0.00 scale=2' || return 1
+        'decimal remainder 5%19643.7=5 scale=0' 'decimal remainder 0.00%0.0003=0.00 scale=2' \
+        'decimal to Int32(2147483647.5)=2147483647' 'decimal to Int64(9223372036854775807.5)=9223372036854775807' \
+        'decimal sign=-1/0/1' 'decimal type code=Decimal' || return 1
 
     # A DecDivMod1E9 MemberRef whose return type differs from CoreLib's is refused.
     local fixture="gates/fixtures/ldftn-local/bin/$CONFIG/$TFM/LdftnLocalFixture.dll" root

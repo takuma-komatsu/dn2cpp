@@ -18,6 +18,10 @@ internal sealed partial class MethodCompiler
     private string DecVal(StackEntry e) =>
         e.Kind == StackKind.Ptr ? $"(*(Dn2CppDecimal*)({e.Expr}))" : e.Expr;
 
+    // A negative zero still compares equal to zero.
+    private string DecimalSign(StackEntry value) =>
+        $"dn2cpp_decimal_cmp({DecVal(value)}, dn2cpp_decimal_from_i4(0))";
+
     /// <summary>Builds the C++ expression for a decimal value from a single numeric
     /// scalar argument (the widening ctors and to-decimal conversions).</summary>
     private string DecimalFromScalar(StackEntry a, TypeDesc t)
@@ -104,8 +108,8 @@ internal sealed partial class MethodCompiler
         };
     }
 
-    /// <summary>Decimal.op_Explicit checks the declared integer width even in
-    /// an unchecked expression.</summary>
+    /// <summary>Decimal.ToX and explicit casts check the declared integer
+    /// width after truncation, even in an unchecked expression.</summary>
     private void PushDecimalToScalar(string v, TypeDesc ret)
     {
         switch (ret.Primitive)
@@ -238,7 +242,7 @@ internal sealed partial class MethodCompiler
         // Comparison operators (decimal, decimal) -> bool.
         string? cmpOp = name switch
         {
-            "op_Equality" => "== 0", "op_Inequality" => "!= 0",
+            "op_Equality" or "Equals" => "== 0", "op_Inequality" => "!= 0",
             "op_LessThan" => "< 0", "op_GreaterThan" => "> 0",
             "op_LessThanOrEqual" => "<= 0", "op_GreaterThanOrEqual" => ">= 0",
             _ => null,
@@ -247,6 +251,13 @@ internal sealed partial class MethodCompiler
         {
             var b = Pop(); var a = Pop();
             Push(StackKind.I4, "int32_t", $"(dn2cpp_decimal_cmp({DecVal(a)}, {DecVal(b)}) {cmpOp} ? 1 : 0)");
+            return true;
+        }
+
+        if (!sig.Header.IsInstance && ps.Length == 1 && IsDecimal(ps[0])
+            && (IsIntegerConversion(name) || name is "ToSingle" or "ToDouble"))
+        {
+            PushDecimalToScalar(DecVal(Pop()), sig.ReturnType);
             return true;
         }
 
@@ -336,6 +347,8 @@ internal sealed partial class MethodCompiler
             { var b = Pop(); var a = Pop(); Push(StackKind.I4, "int32_t", $"dn2cpp_decimal_cmp({DecVal(a)}, {DecVal(b)})"); return true; }
             case "Equals" when ps.Length == 1 && IsDecimal(ps[0]):
             { var b = Pop(); var a = Pop(); Push(StackKind.I4, "int32_t", $"(dn2cpp_decimal_cmp({DecVal(a)}, {DecVal(b)}) == 0 ? 1 : 0)"); return true; }
+            case "GetTypeCode" when sig.Header.IsInstance && ps.Length == 0:
+                Pop(); Push(StackKind.I4, "int32_t", "15"); return true; // TypeCode.Decimal
             // The runtime helper, not a field mix: equal decimals must hash equal, and
             // trailing zeros are significant in the representation but not in the value,
             // so the canonicalization has to happen. The boxed Object virtual already
@@ -363,13 +376,12 @@ internal sealed partial class MethodCompiler
                     Pop();
                     Push(StackKind.I4, "int32_t", "0");
                     return true;
-                case "IsZero":
-                {
-                    var a = Pop();
-                    Push(StackKind.I4, "int32_t",
-                        $"(dn2cpp_decimal_cmp({DecVal(a)}, dn2cpp_decimal_from_i4(0)) == 0 ? 1 : 0)");
+                case "Sign":
+                    Push(StackKind.I4, "int32_t", DecimalSign(Pop()));
                     return true;
-                }
+                case "IsZero":
+                    Push(StackKind.I4, "int32_t", $"({DecimalSign(Pop())} == 0 ? 1 : 0)");
+                    return true;
                 case "IsNegative":
                 {
                     var a = Pop();
@@ -563,14 +575,6 @@ internal sealed partial class MethodCompiler
         {
             var a = Pop();
             Push(StackKind.I4, "int32_t", $"(int32_t)(uint32_t)(({DecVal(a)}._lo64) >> 32)");
-            return true;
-        }
-
-        // Decimal.ToDouble(decimal) static — the same conversion as op_Explicit(decimal)->double.
-        if (name == "ToDouble" && ps.Length == 1 && IsDecimal(ps[0]))
-        {
-            var a = Pop();
-            Push(StackKind.R8, "double", $"dn2cpp_decimal_to_double({DecVal(a)})");
             return true;
         }
 

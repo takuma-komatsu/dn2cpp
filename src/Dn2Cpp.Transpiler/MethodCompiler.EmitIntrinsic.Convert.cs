@@ -6,15 +6,25 @@ namespace Dn2Cpp;
 
 internal sealed partial class MethodCompiler
 {
+    private static bool IsIntegerConversion(string name) =>
+        name is "ToByte" or "ToSByte" or "ToInt16" or "ToUInt16"
+            or "ToInt32" or "ToUInt32" or "ToInt64" or "ToUInt64";
+
     private bool TryEmitConvertIntrinsic(string declType, string name, MethodSignature<TypeDesc> sig)
     {
-        if (declType == "System.Convert"
-            && name is "ToByte" or "ToSByte" or "ToInt16" or "ToUInt16"
-                or "ToInt32" or "ToUInt32" or "ToInt64" or "ToUInt64"
-            && (sig.ParameterTypes is [{ IsString: true }]
-                || sig.ParameterTypes is [{ IsString: true }, var providerType] && IsFormatProvider(providerType))
-            && CoreIntrinsics.PrimitiveIntegerFullName(sig.ReturnType.Primitive) is { } integerType)
-            return TryEmitParseIntrinsic(integerType, "Parse", sig, convertInteger: true);
+        if (declType == "System.Convert" && IsIntegerConversion(name))
+        {
+            if (sig.ParameterTypes is [var dec] && IsDecimal(dec))
+            {
+                // Convert rounds ties to even before Decimal.ToX checks the destination width.
+                PushDecimalToScalar($"dn2cpp_decimal_round({DecVal(Pop())}, 0, 0)", sig.ReturnType);
+                return true;
+            }
+            if ((sig.ParameterTypes is [{ IsString: true }]
+                    || sig.ParameterTypes is [{ IsString: true }, var providerType] && IsFormatProvider(providerType))
+                && CoreIntrinsics.PrimitiveIntegerFullName(sig.ReturnType.Primitive) is { } integerType)
+                return TryEmitParseIntrinsic(integerType, "Parse", sig, convertInteger: true);
+        }
 
         if (declType == "System.Convert" && TryEmitConvertNarrowIntrinsic(name, sig))
             return true;
@@ -136,6 +146,10 @@ internal sealed partial class MethodCompiler
                 return true;
 
             case ("System.Convert", "ToDouble" or "ToSingle")
+                when sig.ParameterTypes is [var decFloat] && IsDecimal(decFloat):
+                PushDecimalToScalar(DecVal(Pop()), sig.ReturnType);
+                return true;
+            case ("System.Convert", "ToDouble" or "ToSingle")
                 when sig.ParameterTypes is [{ IsString: true }]
                     || sig.ParameterTypes is [{ IsString: true }, var fp] && IsFormatProvider(fp):
             {
@@ -169,6 +183,9 @@ internal sealed partial class MethodCompiler
                 return true;
 
             // ToBoolean: string -> "true"/"false"; numeric -> != 0.
+            case ("System.Convert", "ToBoolean") when sig.ParameterTypes is [var decBool] && IsDecimal(decBool):
+                Push(StackKind.I4, "int32_t", $"({DecimalSign(Pop())} != 0 ? 1 : 0)");
+                return true;
             case ("System.Convert", "ToBoolean") when sig.ParameterTypes is [{ IsString: true }]
                 or [{ IsString: true }, { Kind: TypeKind.Class }]:
                 if (sig.ParameterTypes.Length == 2) Pop();
@@ -588,8 +605,8 @@ internal sealed partial class MethodCompiler
     }
 
     /// <summary>The sub-word / unsigned Convert.To* family (ToByte/ToSByte/ToInt16/
-    /// ToUInt16/ToUInt32/ToUInt64) over its radix / floating / decimal / bool /
-    /// integer / char / boxed-object sources. Floating and decimal sources round
+    /// ToUInt16/ToUInt32/ToUInt64) over its radix / floating / bool /
+    /// integer / char / boxed-object sources. Floating sources round
     /// ties-to-even before the range check (Convert.ToByte(254.5) == 254 but 255.5
     /// rounds to the even 256 and overflows); every out-of-range source raises a
     /// catchable OverflowException. The main switch handles ToUInt64(object)
@@ -639,15 +656,6 @@ internal sealed partial class MethodCompiler
             PushNarrow(u64
                 ? $"dn2cpp_convert_r8_to_u64({Cast(Pop(), "double")})"
                 : $"dn2cpp_convert_r8_checked({Cast(Pop(), "double")}, {bounds})");
-            return true;
-        }
-        // decimal — banker's round at 0 digits then range-check.
-        if (ps is [var dec] && IsDecimal(dec))
-        {
-            var v = Pop();
-            PushNarrow(u64
-                ? $"dn2cpp_convert_dec_to_u64({DecVal(v)})"
-                : $"dn2cpp_convert_dec_checked({DecVal(v)}, {bounds})");
             return true;
         }
         // bool -> 0/1.
