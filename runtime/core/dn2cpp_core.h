@@ -6207,10 +6207,6 @@ double dn2cpp_convert_obj_to_f64(Dn2CppObject* v);
 float dn2cpp_convert_obj_to_f32(Dn2CppObject* v);
 int32_t dn2cpp_convert_obj_to_bool(Dn2CppObject* v);
 int32_t dn2cpp_convert_obj_to_char(Dn2CppObject* v);
-// Convert.ToString(object[, provider]): the boxed value's virtual ToString via the
-// shared dn2cpp_object_tostring dispatch; null yields "" (string.Empty), unlike the
-// (string)null identity overload, which stays null and never routes here.
-Dn2CppString* dn2cpp_convert_obj_to_string(Dn2CppObject* v);
 // Convert radix overloads. ToString(value, toBase): base 10 is ordinary signed
 // decimal; bases 2/8/16 format the two's-complement bit pattern (lowercase),
 // so a negative shows its full-width unsigned value (ToString(-1, 16) =
@@ -9917,6 +9913,9 @@ int32_t dn2cpp_datetime_is_leap_year(int32_t y);
 int32_t dn2cpp_datetime_days_in_month(int32_t y, int32_t mo);
 // Default ToString: the InvariantCulture "G" pattern MM/dd/yyyy HH:mm:ss.
 Dn2CppString* dn2cpp_datetime_to_string(Dn2CppDateTime a);
+// Convert.ToString and IConvertible.ToString consume the supplied date provider.
+void dn2cpp_set_convert_datetime_format(const Dn2CppTypeInfo* type, Dn2CppString* (*separator)(Dn2CppObject*));
+Dn2CppString* dn2cpp_convert_datetime_to_string(Dn2CppDateTime value, Dn2CppObject* provider);
 int32_t dn2cpp_datetime_hash(Dn2CppDateTime a);
 // ToString(format) — InvariantCulture. A single-char standard specifier
 // (d/D/f/F/g/G/M/m/O/o/R/r/s/t/T/u/Y/y) expands to its invariant pattern; anything

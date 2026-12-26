@@ -689,6 +689,7 @@ internal sealed partial class Compilation
         "dn2cpp_float_to_string",   // + _c
         "dn2cpp_char_to_string(",
         "dn2cpp_decimal_to_string(",
+        "dn2cpp_decimal_format",     // + _c
         "dn2cpp_datetime_to_string(",
         "dn2cpp_datetime_get_formats(",
         "dn2cpp_datetime_format(",
@@ -702,7 +703,7 @@ internal sealed partial class Compilation
         "dn2cpp_format_uint",       // + _c
         "dn2cpp_format_r4",         // + _c
         "dn2cpp_format_r8",         // + _c
-        "dn2cpp_convert_obj_to_string(",
+        "dn2cpp_convert_datetime_to_string(",
         "dn2cpp_convert_to_string_base_", // i32/i64
         // Family prefix, so the concat entry point and the _virtual dispatch one
         // both match. Returns a string — and dispatches; in both tables.

@@ -3370,6 +3370,8 @@ internal sealed partial class CppEmitter
             sb.AppendLine($"    dn2cpp_intrinsic_set_interfaces(&{tiSym}, {sym}, {count});");
         if (_runtimeInterfaceMaps is { } runtimeMaps)
             sb.AppendLine($"    dn2cpp_set_runtime_interface_maps({runtimeMaps.Sym}, {runtimeMaps.Count});");
+        if (_c.ConvertDateTimeFormat is { } dtfi)
+            sb.AppendLine($"    dn2cpp_set_convert_datetime_format({TypeInfoRef(dtfi, "date format provider")}, [](Dn2CppObject* obj) {{ return (({dtfi.CppStructName}*)obj)->dn2cpp_date_separator; }});");
         if (_c.FormatProviderGetFormat is { } getFormat)
             sb.AppendLine($"    dn2cpp_set_format_provider_dispatch({TypeInfoRef(getFormat.DeclaringClass, "numeric format provider")}, {getFormat.VtableSlot});");
         // The relation rows before any managed code can run a type test: the isinst pair

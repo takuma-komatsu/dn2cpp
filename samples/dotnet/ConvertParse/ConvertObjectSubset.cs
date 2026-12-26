@@ -6,8 +6,7 @@ using System.Globalization;
 // overloads dn2cpp itself uses for attribute-value rendering (CppEmitter.RenderAttrValue
 // + RenderPrimitiveAttrLiteral) but that had no intrinsic mapping. These take a *boxed*
 // source (object) and dispatch on its runtime type via IConvertible — distinct from the
-// existing statically-typed primitive/string overloads. The provider is InvariantCulture
-// everywhere in dn2cpp (it is ignored: an integer/float's invariant text is the default).
+// existing statically-typed primitive/string overloads.
 //
 // Covered: ToInt64 / ToInt32 / ToBoolean / ToChar / ToUInt32 / ToUInt64 / ToSingle /
 // ToDouble / ToString.
@@ -91,6 +90,35 @@ internal static class Program
 
         GetTypeCodes();
         return 0;
+    }
+
+    private readonly struct Formatted(IFormatProvider expected) : IFormattable
+    {
+        public override string ToString() => "plain";
+        string IFormattable.ToString(string format, IFormatProvider provider) =>
+            format is not null ? "unexpected format" : provider is null ? "null" :
+            ReferenceEquals(provider, expected) ? "same" : "other";
+    }
+
+    internal static void RunStringProviders()
+    {
+        var nfi = new NumberFormatInfo { NumberDecimalSeparator = ",", NegativeSign = "~" };
+        Console.WriteLine("boxed fractions=" + Convert.ToString((object)1.5, nfi) + "/"
+            + Convert.ToString((object)1.5f, nfi) + "/" + Convert.ToString((object)1.5m, nfi));
+        Console.WriteLine("boxed and typed signs=" + Convert.ToString((object)(-3), nfi) + "/"
+            + Convert.ToString((object)(-3L), nfi) + "/" + Convert.ToString(-3, nfi));
+        var date = new DateTime(2026, 12, 26);
+        using (SampleSupport.CultureScope.Use(new CultureInfo("de-DE", false)))
+        {
+            Console.WriteLine("boxed date=" + Convert.ToString((object)date));
+        }
+        object formatted = new Formatted(nfi);
+        Console.WriteLine("formatted provider=" + Convert.ToString(formatted) + "/" + Convert.ToString(formatted, nfi));
+        Console.WriteLine("convertible text=" + Convert.ToString(new ThrowingConvertible(), nfi));
+        Console.WriteLine("typed fractions=" + Convert.ToString(1.5, nfi) + "/" + Convert.ToString(1.5m, nfi));
+        Console.WriteLine("typed date=" + Convert.ToString(date, CultureInfo.GetCultureInfo("de-DE")));
+        Console.WriteLine("typed text=" + Convert.ToString(true, nfi) + "/" + Convert.ToString('x', nfi)
+            + "/" + Convert.ToString("text", nfi) + "/" + (Convert.ToString((string)null, nfi) is null));
     }
 
     // A user type implementing IConvertible — the one shape where "ask the value" and

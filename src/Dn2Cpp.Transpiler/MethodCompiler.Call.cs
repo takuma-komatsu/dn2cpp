@@ -1880,8 +1880,10 @@ internal sealed partial class MethodCompiler
             return;
         }
 
-        if (Compilation.RuntimeNumericProviderConsumer(callee))
-            FormatProviderDispatchArgs(_stack[^1]);
+        // Convert forwards its provider unchanged. Its callers retain the slot
+        // while they can still distinguish a built-in provider from a custom one.
+        if (Compilation.RuntimeFormatProviderConsumer(callee) && !CoreIntrinsics.IsConvertObjectToString(Method))
+            FormatProviderDispatchArgs(_stack[^1], Compilation.RuntimeDateTimeProviderConsumer(callee));
 
         if (IsDelegateInvoke(callee))
         {

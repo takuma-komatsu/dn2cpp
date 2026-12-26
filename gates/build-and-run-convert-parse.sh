@@ -48,6 +48,7 @@
 # Convert validates Base64/Hex slices, Boolean text, radix syntax, empty result
 # identity, and named faults with boxed bounds and UTF-16 messages.
 # Integer string conversions cover null, overflow, and explicit and current culture signs.
+# Convert.ToString honors numeric providers, current date culture and user conversion interfaces.
 # Boolean span Parse/TryParse and upper/lower hex encoding cover both UTF-16 and
 # UTF-8 destinations, including short buffers that must remain untouched.
 # Scalar Parse/TryParse overloads cover every string/UTF-16/UTF-8 entry point,
@@ -232,6 +233,9 @@ gate_extra_asserts() {
         'i32 overflow type=OverflowException' 'i64 overflow type=OverflowException' \
         'i64 long overflow type=OverflowException' 'i16 provider success=-5' \
         'i32 provider success=-5' 'i64 provider success=-5' 'i32 current success=-5' 'i64 current success=-5' \
+        'boxed fractions=1,5/1,5/1,5' 'boxed and typed signs=~3/~3/~3' \
+        'boxed date=26.12.2026 00:00:00' 'formatted provider=null/same' 'convertible text=1' \
+        'typed fractions=1,5/1,5' 'typed date=26.12.2026 00:00:00' 'typed text=True/x/text/True' \
         --count 1 --policy crlf
 
     # Parsing plain digits still depends on the culture: a neutral one gets its number format

@@ -1504,10 +1504,7 @@ internal sealed partial class Compilation
             ReachCctor(cls);
         try
         {
-            // A runtime numeric row consumes a managed provider through the demanded
-            // GetFormat slot, as a call site or ldftn of the same method demands it.
-            if (RuntimeNumericProviderConsumer(target))
-                ReachFormatProviderGetFormat();
+            ReachIndirectFormatProvider(target);
             NoteReflectionInvokeBoxes(target);
         }
         catch (NotSupportedException e) when (!IsMustEscape(e))
