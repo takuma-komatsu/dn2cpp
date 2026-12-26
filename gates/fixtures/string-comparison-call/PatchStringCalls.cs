@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 
@@ -26,6 +27,7 @@ internal static class PatchStringCalls
         Rewrite("DirectTrim", "Trim", typeof(ReadOnlySpan<char>));
         Rewrite("DirectTrimStart", "TrimStart", typeof(ReadOnlySpan<char>));
         Rewrite("DirectTrimEnd", "TrimEnd", typeof(ReadOnlySpan<char>));
+        RewriteLegacyFixed();
 
         // The staged oracle and native fixture only contain the test entry point.
         module.EntryPoint = type.Methods.Single(m => m.Name == "Run");
@@ -55,6 +57,39 @@ internal static class PatchStringCalls
             foreach (var parameter in source.Parameters)
                 il.Emit(OpCodes.Ldarg, parameter);
             il.Emit(OpCodes.Call, module.ImportReference(method));
+            il.Emit(OpCodes.Ret);
+        }
+
+        // netstandard2.0 lowers fixed (char* p = value) through a pinned string
+        // and a guarded byte offset. Modern targets use GetPinnableReference.
+        void RewriteLegacyFixed()
+        {
+            var source = type.Methods.Single(m => m.Name == "LegacyFixed");
+            source.Body = new MethodBody(source) { InitLocals = true };
+            source.Body.Variables.Add(new VariableDefinition(new PointerType(module.TypeSystem.Char)));
+            source.Body.Variables.Add(new VariableDefinition(new PinnedType(module.TypeSystem.String)));
+            var il = source.Body.GetILProcessor();
+            var check = Instruction.Create(OpCodes.Ldloc_0);
+            var read = Instruction.Create(OpCodes.Ldloc_0);
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Stloc_1);
+            il.Emit(OpCodes.Ldloc_1);
+            il.Emit(OpCodes.Conv_U);
+            il.Emit(OpCodes.Stloc_0);
+            il.Emit(OpCodes.Ldloc_0);
+            il.Emit(OpCodes.Brfalse_S, check);
+            il.Emit(OpCodes.Ldloc_0);
+            il.Emit(OpCodes.Call, module.ImportReference(typeof(RuntimeHelpers).GetMethod("get_OffsetToStringData")));
+            il.Emit(OpCodes.Add);
+            il.Emit(OpCodes.Stloc_0);
+            il.Append(check);
+            il.Emit(OpCodes.Brtrue_S, read);
+            il.Emit(OpCodes.Ldc_I4_M1);
+            il.Emit(OpCodes.Ret);
+            il.Append(read);
+            il.Emit(OpCodes.Ldind_U2);
+            il.Emit(OpCodes.Ldnull);
+            il.Emit(OpCodes.Stloc_1);
             il.Emit(OpCodes.Ret);
         }
     }

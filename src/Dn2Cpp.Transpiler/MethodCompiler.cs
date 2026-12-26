@@ -1063,6 +1063,9 @@ internal sealed partial class MethodCompiler : IEvalStack
                 index += consumed;
             else if (insn.OpCode == ILOpCode.Ldtoken && TryFoldValueTypeTest(insns, index))
                 index += 2;
+            else if (insn.OpCode == ILOpCode.Call && index + 1 < insns.Count && insns[index + 1].OpCode == ILOpCode.Add
+                && TryEmitLegacyStringPin(insns, index, bodyBlock))
+                index++;
             else if (insn.OpCode == ILOpCode.Box ? !TryKeepHasFlagOperand(insns, index)
                 : insn.OpCode != ILOpCode.Call || !TryKeepDefaultComparer(insns, index))
             {
