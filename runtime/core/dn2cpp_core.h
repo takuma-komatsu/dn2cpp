@@ -5855,9 +5855,8 @@ int32_t dn2cpp_enum_parse64(Dn2CppString* s, const int64_t* values, Dn2CppString
 // the emitted GetHashCode(ReadOnlySpan<char>, StringComparison) dispatch —
 // do not re-derive the mapping at a call site.
 int32_t dn2cpp_str_comparison_fold(int32_t comparisonType);
-// String.Compare / CompareOrdinal: ordinal (and OrdinalIgnoreCase)
-// comparison over the UTF-16 buffer. Returns the .NET difference — the signed
-// gap of the first differing code unit, else the length difference; null sorts
+// String.Compare / CompareOrdinal: Ordinal compares UTF-16 units, while
+// OrdinalIgnoreCase orders valid surrogate pairs by scalar value. Null sorts
 // first (null,null -> 0). `comparisonType` is the StringComparison enum,
 // folded through dn2cpp_str_comparison_fold (culture-sensitive values compare
 // ordinally — the invariant-globalization posture).
@@ -5879,7 +5878,7 @@ int32_t dn2cpp_chars_hashcode(const char16_t* p, int32_t length);
 // path). These back the Globalization.Ordinal.EqualsIgnoreCase /
 // CompareStringIgnoreCase and String.GetHashCodeOrdinalIgnoreCase
 // interceptions, replacing the real CompareStringIgnoreCaseNonAscii ->
-// GlobalizationMode -> ICU cascade with the same per-code-unit results.
+// GlobalizationMode -> ICU cascade.
 // Equality and hash share the fold so they stay consistent for hashed lookups
 // (the case-insensitive JSON property-name dictionary).
 int32_t dn2cpp_chars_equals_ignorecase_ordinal(const char16_t* a, const char16_t* b, int32_t length);

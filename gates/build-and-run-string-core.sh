@@ -11,6 +11,8 @@
 # a FIELD rather than a local (JoinCallResultSubset). OrdinalCultureComparerSubset
 # checks both culture getters through StringComparer and its generic and
 # nongeneric comparison and equality interfaces.
+# OrdinalIgnoreCase orders surrogate pairs in Array.Sort, string and span
+# comparisons, including a lone low surrogate and an Ordinal control.
 # StringJoinSubset.RunSequences asserts string.Join and string.Concat over
 # IEnumerable<string>: the ArgumentNullException a null List, collection or bare
 # interface raises, Concat(object) formatting a collection argument as itself
@@ -328,6 +330,8 @@ gate_extra_asserts() {
         gate_output witness "$out/ordinal-comparer.stdout" --policy crlf "$comparer compare 1 1 1" \
             "$comparer equals False False False" || return 1
     done
+    gate_output witness "$native" --count 1 --policy crlf 'ordinal-ignore-case sort=a あ Ａ ｱ 😀' \
+        'lone vs pair=-1 reverse span=1 ordinal=1' 'pair equality=True hash=True' || return 1
 }
 
 corelib_diff_gate StringCore System.Linq
