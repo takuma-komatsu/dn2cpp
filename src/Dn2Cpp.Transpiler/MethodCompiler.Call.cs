@@ -4812,7 +4812,7 @@ internal sealed partial class MethodCompiler
                 string estr = NewTemp("Dn2CppString*");
                 // dn2cpp_enum_format wants the reflection Type* (it reads t->typeInfo),
                 // not the raw type-info; dn2cpp_get_type_from_handle is the typeof seam.
-                Emit($"{estr} = dn2cpp_enum_format(dn2cpp_get_type_from_handle({eti}), dn2cpp_box({eti}, &{etmp}, sizeof({ect})), {efmt});");
+                Emit($"{estr} = dn2cpp_enum_format(dn2cpp_get_type_from_handle({eti}), {BoxValue(c, eti, etmp)}, {efmt});");
                 Push(StackKind.I4, "int32_t",
                     $"dn2cpp_string_try_copy_to_span({estr}, (char16_t*){eDst}->f__reference, {eDst}->f__length, {eWrote})");
                 return true;
@@ -5010,7 +5010,7 @@ internal sealed partial class MethodCompiler
                 // rule that an explicit ToString() names _virtual is what keeps the
                 // next arm added here from picking up the concat fold.
                 Push(StackKind.Ref, "Dn2CppString*",
-                    $"dn2cpp_object_tostring_virtual(dn2cpp_box({eti}, &{etmp}, sizeof({ect})))");
+                    $"dn2cpp_object_tostring_virtual({BoxValue(c, eti, etmp)})");
                 return true;
             }
             // object::ToString on a string key — String.ToString returns the
@@ -5130,7 +5130,7 @@ internal sealed partial class MethodCompiler
         if (_c.ContainsVectorStorage(c))
             Emit($"std::memcpy(&{tmp}, (const void*)({receiver.Expr}), sizeof({tmp}));");
         else Emit($"{tmp} = {ConstrainedReceiverValue(c, receiver)};");
-        return $"dn2cpp_box({ti}, &{tmp}, sizeof({ct}))";
+        return BoxValue(c, ti, tmp);
     }
 
     /// <summary>The concrete TSelf of a <c>constrained. call</c> to a static-abstract
