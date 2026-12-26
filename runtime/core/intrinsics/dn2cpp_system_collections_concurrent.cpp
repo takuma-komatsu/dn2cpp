@@ -17,6 +17,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 
 // The blocking/bounding state + sync primitives. `new`-ed (NOT GC-allocated): it
@@ -192,15 +193,40 @@ Dn2CppObject* dn2cpp_blockingcoll_take(Dn2CppObject* coll)
     return v;
 }
 
+static void dn2cpp_blockingcoll_cancel_wait(Dn2CppObject*, Dn2CppObject* coll)
+{
+    auto* ctl = static_cast<Dn2CppBlockingCollection*>(coll)->ctl;
+    // Serialize with the predicate-to-wait transition. Each consumer can have
+    // a different token, so waking an arbitrary one could strand the canceled one.
+    std::lock_guard<std::mutex> lk(ctl->mtx);
+    ctl->notEmpty.notify_all();
+}
+
 // TryTake(out item [, timeout]): 1 + *out set on success; 0 + *out = nullptr on
 // timeout or completed-empty (0 = single immediate attempt, -1 = infinite).
-int32_t dn2cpp_blockingcoll_trytake(Dn2CppObject* coll, int32_t timeoutMs, Dn2CppObject** out)
+int32_t dn2cpp_blockingcoll_trytake(Dn2CppObject* coll, int32_t timeoutMs, Dn2CppObject** out,
+                                    Dn2CppCancelSource* source)
 {
     dn2cpp_blockingcoll_require_timeout(timeoutMs);
     auto* c = static_cast<Dn2CppBlockingCollection*>(coll);
     auto* ctl = c->ctl;
+    std::unique_ptr<Dn2CppCancelReg, decltype(&dn2cpp_cts_unregister)> registration(
+        nullptr, &dn2cpp_cts_unregister);
     std::unique_lock<std::mutex> lk(ctl->mtx);
     dn2cpp_blockingcoll_require_live(c);
+#ifdef __EMSCRIPTEN__
+    // The threadless CancelAfter poll may run arbitrary callbacks synchronously.
+    if (source != nullptr)
+    {
+        lk.unlock();
+        dn2cpp_cts_is_cancelled(source);
+        lk.lock();
+        dn2cpp_blockingcoll_require_live(c);
+    }
+#endif
+    auto canceled = [source] { return source != nullptr && source->canceled.load(std::memory_order_acquire); };
+    if (canceled())
+        dn2cpp_throw_canceled(source);
     if (ctl->count == 0)
     {
         if (ctl->addingCompleted || timeoutMs == 0)
@@ -208,11 +234,34 @@ int32_t dn2cpp_blockingcoll_trytake(Dn2CppObject* coll, int32_t timeoutMs, Dn2Cp
             *out = nullptr;
             return 0;
         }
+        if (source != nullptr)
+        {
+            static Dn2CppDelegate wake{{&dn2cpp_object_type}, nullptr,
+                reinterpret_cast<void*>(&dn2cpp_blockingcoll_cancel_wait), nullptr, nullptr, nullptr, nullptr, false};
+            // Registration can invoke inline. A callback already detached by Cancel
+            // can outlive this call, so its state is the managed collection itself.
+            lk.unlock();
+            registration.reset(dn2cpp_cts_register_state(source, &wake, coll));
+            lk.lock();
+        }
+        auto ready = [&] {
+            return ctl->count > 0 || ctl->addingCompleted || canceled() || (source != nullptr && ctl->disposed);
+        };
         if (timeoutMs < 0)
-            ctl->notEmpty.wait(lk, [&] { return ctl->count > 0 || ctl->addingCompleted; });
+            ctl->notEmpty.wait(lk, ready);
         else
-            ctl->notEmpty.wait_for(lk, std::chrono::milliseconds(timeoutMs),
-                [&] { return ctl->count > 0 || ctl->addingCompleted; });
+            ctl->notEmpty.wait_for(lk, std::chrono::milliseconds(timeoutMs), ready);
+        if (source != nullptr)
+        {
+            dn2cpp_blockingcoll_require_live(c);
+            if (canceled())
+            {
+                // Add may have woken only this waiter while Cancel is still running other callbacks.
+                if (ctl->count > 0)
+                    ctl->notEmpty.notify_one();
+                dn2cpp_throw_canceled(source);
+            }
+        }
         if (ctl->count == 0)
         {
             *out = nullptr;

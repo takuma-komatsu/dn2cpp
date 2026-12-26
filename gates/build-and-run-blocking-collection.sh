@@ -12,6 +12,8 @@
 # Disposal through direct and IDisposable routes.
 # Closed nested generic names and namespaces, including disposal ObjectName.
 # Array assembly lookup and MemberInfo/Type module ownership agree.
+# GetConsumingEnumerable drains a bounded producer, preserves items after break
+# and reports the caller's cancellation token when waiting on an empty queue.
 source "$(dirname "$0")/_common.sh"
 source "$PWD/gates/_negative-search-assertions.sh"
 negative_search_assertions
@@ -83,7 +85,9 @@ gate_extra_asserts() {
         'plain-rank2-array assembly throwing=True' 'plain-rank2-array assembly ignore-case=True' \
         'plain-rank2-array member module=True' 'closed-generic assembly roundtrip=True' \
         'closed-generic assembly explicit=True' 'closed-generic assembly throwing=True' \
-        'closed-generic member module=True' || exit 1
+        'closed-generic member module=True' 'consuming fifo=123 completed=True' \
+        'consuming break=first' 'consuming remaining=second' 'consuming before cancel=7' \
+        'consuming cancel=OperationCanceledException token=True' || exit 1
     local fixture="$out/message-only" expected actual
     invoke_cli "$message_app" -r "$_CG_CORELIB" -r "$(dirname "$_CG_CORELIB")/System.Collections.Concurrent.dll" -o "$fixture"
     compile_console "$fixture" BlockingDisposalMessage

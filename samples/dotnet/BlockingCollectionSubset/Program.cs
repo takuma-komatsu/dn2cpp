@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Threading;
 
 // BlockingCollection<T> — a producer/consumer blocking queue on real threads. Every
@@ -239,6 +240,54 @@ static class Program
         back.Dispose();
     }
 
+    static IEnumerable<T> Drain<T>(BlockingCollection<T> queue) => queue.GetConsumingEnumerable();
+
+    static void ConsumingEnumerable()
+    {
+        using var queue = new BlockingCollection<int>(1);
+        var items = queue.GetConsumingEnumerable();
+        var producer = new Thread(() =>
+        {
+            for (int i = 1; i <= 3; i++)
+                queue.Add(i);
+            queue.CompleteAdding();
+        });
+        producer.Start();
+        int sequence = 0;
+        foreach (int item in items)
+            sequence = sequence * 10 + item;
+        producer.Join();
+        Console.WriteLine("consuming fifo=" + sequence + " completed=" + queue.IsCompleted);
+
+        using var words = new BlockingCollection<string>();
+        words.Add("first");
+        words.Add("second");
+        words.CompleteAdding();
+        foreach (string word in Drain(words))
+        {
+            Console.WriteLine("consuming break=" + word);
+            break;
+        }
+        Console.WriteLine("consuming remaining=" + words.Take());
+
+        using var open = new BlockingCollection<int>();
+        using var source = new CancellationTokenSource();
+        open.Add(7);
+        try
+        {
+            foreach (int item in open.GetConsumingEnumerable(source.Token))
+            {
+                Console.WriteLine("consuming before cancel=" + item);
+                // Only the next MoveNext waits on an empty, still-open queue.
+                source.CancelAfter(30);
+            }
+        }
+        catch (OperationCanceledException error)
+        {
+            Console.WriteLine("consuming cancel=" + error.GetType().Name + " token=" + (error.CancellationToken == source.Token));
+        }
+    }
+
     static void Main(string[] args)
     {
         System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
@@ -260,5 +309,6 @@ static class Program
         if (args.Length == 1 && args[0] == "before-closed-nested-names")
             return;
         NestedTypeNameProbe.ClosedNestedReflectionNamesSubset.RunChecks();
+        ConsumingEnumerable();
     }
 }

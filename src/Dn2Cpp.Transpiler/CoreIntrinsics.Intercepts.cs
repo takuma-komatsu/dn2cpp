@@ -3677,6 +3677,11 @@ internal static partial class CoreIntrinsics
         || IsDecimalBinaryBody(method)
         || IsPrimitiveWideConversionBody(method);
 
+    // Keep the BCL iterator factory and its state machine, including for ldftn.
+    internal static bool IsConsumingEnumerable(ClassInfo owner, string name) =>
+        name == "GetConsumingEnumerable" && owner.IntrinsicCppName == "Dn2CppBlockingCollection*"
+        && owner.Module.AssemblyName == "System.Collections.Concurrent";
+
     // The two-argument overload owns the IConvertible / IFormattable dispatch.
     // Its address must bind the same IL body as direct calls, never an intrinsic
     // wrapper that would forward straight back to itself.
@@ -3836,6 +3841,8 @@ internal static partial class CoreIntrinsics
 
         // Other members of intrinsic-mapped types whose own IL is the body.
         new(CallableBody.RealBody, extra: IsWaitHandleTimeoutConversion),
+        new(CallableBody.RealBody, nameGate: "GetConsumingEnumerable",
+            extra: static m => IsConsumingEnumerable(m.DeclaringClass, m.Name)),
         new(CallableBody.RealBody, typeGate: "System.Convert", nameGate: "ToString", extra: IsConvertObjectToString),
         new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsDateTimeCultureManagedBody),
         new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsTextInfoTitleCaseEntry),

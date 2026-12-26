@@ -653,6 +653,7 @@ internal sealed partial class MethodCompiler
             // not an emitted managed struct layout.
             string receiverType = CoreIntrinsics.IsScalarNumericLeaf(callee)
                 || callee.DeclaringClass.FullName == "System.Text.StringBuilder"
+                || CoreIntrinsics.IsConsumingEnumerable(callee.DeclaringClass, callee.Name)
                 || CoreIntrinsics.IsTaskFactoryApmBody(callee)
                 || CoreIntrinsics.IsTaskSchedulerOperation(callee) || CoreIntrinsics.IsTaskLifecycle(callee)
                 || CoreIntrinsics.IsDateTimeCultureManagedBody(callee)

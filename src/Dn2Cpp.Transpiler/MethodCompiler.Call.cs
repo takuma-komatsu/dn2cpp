@@ -1111,6 +1111,11 @@ internal sealed partial class MethodCompiler
                     // context.
                     if (parent is { Kind: TypeKind.Class, Class: { IntrinsicCppName: not null } pc })
                     {
+                        if (CoreIntrinsics.IsConsumingEnumerable(pc, mrName))
+                        {
+                            EmitManagedCall(_c.ResolveMemberRefMethod(_module, (MemberReferenceHandle)handle, _method.Context), isCallvirt);
+                            return;
+                        }
                         var pcSig = IsTypedGCHandle(pc)
                             ? _c.DecodeTypedGCHandleMember(_module, mr, _method.Context, pc)
                             : mr.DecodeMethodSignature(_c.SigProvider, pc.Context);

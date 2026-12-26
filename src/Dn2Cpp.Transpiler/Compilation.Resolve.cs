@@ -522,6 +522,9 @@ internal sealed partial class Compilation
                     // member, it is not a reachability edge.
                     if (parent.Kind == TypeKind.ExternalGeneric)
                         return null;
+                    if (parent is { Kind: TypeKind.Class, Class: { } owner }
+                        && CoreIntrinsics.IsConsumingEnumerable(owner, mrName))
+                        return ResolveMemberRefMethod(module, (MemberReferenceHandle)handle, ctx);
                     // A member on a generic Task-family async type (Task<T>,
                     // AsyncTaskMethodBuilder<T>, TaskAwaiter<T>) is emitted inline,
                     // not transpiled.
