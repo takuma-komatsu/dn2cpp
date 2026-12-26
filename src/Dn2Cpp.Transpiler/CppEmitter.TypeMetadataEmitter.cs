@@ -4266,12 +4266,14 @@ internal sealed partial class CppEmitter
                     // A null value stores the default. The dispatcher converts null
                     // through the row's field type, which reads Object for a value type
                     // the image emits no type-info for.
-                    string setBody = ensure + (isHeaderless
-                        ? $"{access} = {MethodCompiler.NfiUnwrapExpr("val", memberT)};"
+                    string value = isHeaderless
+                        ? MethodCompiler.NfiUnwrapExpr("val", memberT)
                         : isRef
-                        ? $"{access} = ({memberT})val;"
-                        : $"{access} = val == nullptr ? {memberT}{{}} : *({memberT}*)((char*)val + sizeof(Dn2CppObject));");
-                    if (f.Type.ContainsGcReferences())
+                        ? $"({memberT})val"
+                        : $"val == nullptr ? {memberT}{{}} : *({memberT}*)((char*)val + sizeof(Dn2CppObject))";
+                    bool refs = f.Type.ContainsGcReferences();
+                    string setBody = ensure + MethodCompiler.StoreValue(access, value, refs);
+                    if (refs)
                     {
                         if (f.IsStatic)
                         {

@@ -6172,8 +6172,8 @@ static void dn2cpp_invoke_write_back(Dn2CppObject* const* pass, Dn2CppObject** a
         if (cell == nullptr)
             continue;
         const auto* header = reinterpret_cast<const Dn2CppInvokeCell*>(cell);
-        args[i] = dn2cpp_array_box_element(header->type, cell + kInvokeCellData, header->size,
-            header->isRef != 0);
+        dn2cpp_store_release(&args[i], dn2cpp_array_box_element(header->type, cell + kInvokeCellData,
+            header->size, header->isRef != 0));
         dn2cpp_gc_write_barrier_if_heap(&args[i]);
     }
 }
@@ -13440,7 +13440,7 @@ void dn2cpp_array_store_ref(const Dn2CppTypeInfo* elem, void* slot, Dn2CppObject
         if (kind != 0)
             value = reinterpret_cast<Dn2CppObject*>(const_cast<Dn2CppNumberFormatInfo*>(dn2cpp_nfi_unwrap(value)));
     }
-    std::memcpy(slot, &value, sizeof(value));
+    dn2cpp_store_release(static_cast<Dn2CppObject**>(slot), value);
     dn2cpp_gc_write_barrier_if_heap(slot);
 }
 
@@ -13508,8 +13508,7 @@ void dn2cpp_array_store_boxed(Dn2CppObject* v, const Dn2CppTypeInfo* elem,
     // Any other value type (struct / IntPtr / decimal / …): exact type, bitwise.
     if (v->type != elem)
         dn2cpp_throw_array_store_mismatch();
-    std::memcpy(dst, v + 1, static_cast<size_t>(elemSize));
-    dn2cpp_gc_write_barrier_if_heap(dst);
+    dn2cpp_gc_memmove_refs(dst, v + 1, static_cast<size_t>(elemSize));
 }
 
 // Box the element of `elem` stored at `src` (`elemSize` bytes) — the
@@ -13850,8 +13849,7 @@ void dn2cpp_array_copy_checked(Dn2CppObject* src, int32_t srcIdx,
             Dn2CppObject* b = dn2cpp_array_box_element(
                 se, sp + static_cast<size_t>(k) * s.stride, static_cast<int32_t>(s.stride), false);
             char* slot = dp + static_cast<size_t>(k) * d.stride;
-            std::memcpy(slot, &b, sizeof(Dn2CppObject*));
-            dn2cpp_gc_write_barrier_if_heap(slot);
+            dn2cpp_array_store_ref(de, slot, b, d.rawReference);
         }
         return;
     }
@@ -13892,7 +13890,7 @@ void dn2cpp_array_copy_checked(Dn2CppObject* src, int32_t srcIdx,
             }
             else
             {
-                std::memcpy(slot, v + 1, d.stride);
+                dn2cpp_memmove_release(slot, v + 1, d.stride);
             }
             dn2cpp_gc_write_barrier_if_heap(slot);
         }

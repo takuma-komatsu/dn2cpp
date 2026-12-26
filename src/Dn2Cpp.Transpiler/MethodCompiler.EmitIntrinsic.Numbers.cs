@@ -165,9 +165,9 @@ internal sealed partial class MethodCompiler
                 }
                 string recv = Cast(Pop(), "Dn2CppExceptionObject*");
                 if (message != "nullptr")
-                    Emit($"{recv}->message = {message};");
+                    Emit($"dn2cpp_store_release(&{recv}->message, {message});");
                 if (inner != "nullptr")
-                    Emit($"{recv}->inner = {inner};");
+                    Emit($"dn2cpp_store_release(&{recv}->inner, {inner});");
                 if (message != "nullptr" || inner != "nullptr")
                     Emit($"dn2cpp_gc_write_barrier((void*)({recv}));");
                 return true;

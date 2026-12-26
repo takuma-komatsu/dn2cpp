@@ -1558,7 +1558,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 string result = NewTemp("Dn2CppType*");
                 Emit($"{result} = dn2cpp_type_is_generic_type_definition(dn2cpp_type_require({owner})) ? {owner} : dn2cpp_type_get_generic_type_definition({owner});");
                 // Match stfld: publish only after lookup succeeds, then mark the actual cache object.
-                Emit($"{FieldAccess(cls, resultField, cache)} = ({LayoutFieldType(cls, resultField)}){result};");
+                Emit(StoreValue(FieldAccess(cls, resultField, cache), $"({LayoutFieldType(cls, resultField)}){result}", release: true));
                 Emit($"dn2cpp_gc_write_barrier((void*)({cache.Expr}));");
                 Push(StackKind.Ref, "Dn2CppType*", result);
                 return true;
@@ -3324,7 +3324,9 @@ internal sealed partial class MethodCompiler : IEvalStack
                 // Store with the member's declared spelling — the owner's erased
                 // type when the declaring class shares its struct layout.
                 string storeType = LayoutFieldType(cls, fld);
-                if (TryVectorStorageFieldStore(cls, fld, obj, val))
+                bool refs = (fld.Type.ContainsGcReferences() || CoreIntrinsics.HoldsWeakSlot(fld)) && StoresReference(val);
+                bool release = refs && !obj.SlotAddr && obj.Kind != StackKind.Struct;
+                if (TryVectorStorageFieldStore(cls, fld, obj, val, release))
                 {
                     if (obj.Kind == StackKind.Struct) break;
                 }
@@ -3338,8 +3340,8 @@ internal sealed partial class MethodCompiler : IEvalStack
                     break;
                 }
                 else
-                    Emit($"{FieldAccess(cls, fld, obj)} = {Cast(val, storeType)};");
-                if ((fld.Type.ContainsGcReferences() || CoreIntrinsics.HoldsWeakSlot(fld)) && StoresReference(val))
+                    Emit(StoreValue(FieldAccess(cls, fld, obj), Cast(val, storeType), release));
+                if (refs)
                 {
                     string barrier = obj.Kind == StackKind.Ref
                         ? "dn2cpp_gc_write_barrier"
@@ -3492,25 +3494,26 @@ internal sealed partial class MethodCompiler : IEvalStack
             {
                 var (_, fld) = ResolveField(insn.Token, op);
                 if (TryTaskSchedulerIdStorage(fld, op)) break;
-                if (_stack.Count > 0)
-                    TaintPoisonedTypeEscape(_stack[^1]);
+                var staticValue = Pop();
+                TaintPoisonedTypeEscape(staticValue);
                 // Force the owner's static-field declarations into the emit set (the
                 // <>O method-group cache writes its delegate field here).
                 // Store at the slot's declared width (CppTypes.FieldOf), like Stfld:
                 // the cast IS the truncation ECMA-335 specifies for stsfld into a
                 // sub-int32 field, which the int32-promoted slot used to skip.
+                string destination;
                 if (SharedTrial && Compilation.ContainsCanonPlaceholder(fld.DeclaringClass))
+                    destination = $"*{RgctxStaticAddr(fld, insn.Token)}";
+                else
                 {
-                    string sfAddr = RgctxStaticAddr(fld, insn.Token);
-                    Emit($"*{sfAddr} = {Cast(Pop(), CppTypes.FieldOf(fld))};");
-                    break;
+                    EnsureCctorBefore(fld.DeclaringClass);
+                    _c.NoteForceEmit(fld.DeclaringClass);
+                    destination = fld.CppStaticAccess;
                 }
-                EnsureCctorBefore(fld.DeclaringClass);
-                _c.NoteForceEmit(fld.DeclaringClass);
-                var staticValue = Pop();
-                Emit($"{fld.CppStaticAccess} = {Cast(staticValue, CppTypes.FieldOf(fld))};");
+                bool release = fld.Type.ContainsGcReferences() && StoresReference(staticValue);
+                Emit(StoreValue(destination, Cast(staticValue, CppTypes.FieldOf(fld)), release));
                 if (fld.IsGcRootedThreadStatic && StoresReference(staticValue))
-                    Emit($"dn2cpp_gc_write_barrier((void*)&({fld.CppStaticAccess}));");
+                    Emit($"dn2cpp_gc_write_barrier((void*)&({destination}));");
                 break;
             }
 
@@ -3566,18 +3569,18 @@ internal sealed partial class MethodCompiler : IEvalStack
                 string mt = CppTypes.StorageOf(t);
                 var val = Pop();
                 var p = Pop();
+                bool refs = t.ContainsGcReferences() && StoresReference(val);
                 // Concrete stores also write a Vector2/3 into float storage that
                 // need not be aligned for, or contain, an object of the vector type.
                 if (_c.ContainsVectorStorage(t) || CoreIntrinsics.IsConcreteVectorWrapper(_method))
                 {
                     string value = NewTemp(mt);
                     Emit($"{value} = {Cast(val, mt)};");
-                    Emit($"std::memcpy((void*)({p.Expr}), &{value}, sizeof({value}));");
+                    string copy = refs && !p.SlotAddr ? "dn2cpp_memmove_release" : "std::memcpy";
+                    Emit($"{copy}((void*)({p.Expr}), &{value}, sizeof({value}));");
                 }
-                else Emit(mt == ct
-                    ? $"*(({ct}*)({p.Expr})) = {Cast(val, ct)};"
-                    : $"*(({mt}*)({p.Expr})) = ({mt})({Cast(val, ct)});");
-                if (t.ContainsGcReferences() && StoresReference(val))
+                else Emit(StoreThrough(p, mt, mt == ct ? Cast(val, ct) : $"({mt})({Cast(val, ct)})", refs));
+                if (refs)
                     Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({p.Expr}));");
                 break;
             }
@@ -3627,8 +3630,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 var size = Pop();
                 var src = Pop();
                 var dest = Pop();
-                Emit($"std::memmove((void*)({dest.Expr}), (void*)({src.Expr}), (size_t)({size.Expr}));");
-                Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({dest.Expr}));");
+                Emit($"dn2cpp_gc_memmove_refs((void*)({dest.Expr}), (const void*)({src.Expr}), (size_t)({size.Expr}));");
                 break;
             }
             case ILOpCode.Initblk:

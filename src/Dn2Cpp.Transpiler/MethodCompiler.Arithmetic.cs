@@ -872,16 +872,17 @@ internal sealed partial class MethodCompiler
         }
         string i = NewTemp("int32_t");
         string st = CppTypes.StorageOf(elem);
+        bool refs = elem.ContainsGcReferences();
         string store = RepOf(elem) switch
         {
-            ArrRep.I4 => $"{arrT}->data[{i}] = (int32_t)({vt})",
-            ArrRep.Ref => $"{arrT}->data[{i}] = (Dn2CppObject*)({vt})",
-            _ => $"(({st}*){arrT}->data)[{i}] = ({st})({vt})",
+            ArrRep.I4 => $"{arrT}->data[{i}] = (int32_t)({vt});",
+            ArrRep.Ref => StoreValue($"{arrT}->data[{i}]", $"(Dn2CppObject*)({vt})", StoresReference(value)),
+            _ => StoreValue($"(({st}*){arrT}->data)[{i}]", $"({st})({vt})", refs && StoresReference(value)),
         };
-        Emit($"for ({i} = {startT}; {i} < {startT} + {countT}; {i}++) {{ {store}; }}");
+        Emit($"for ({i} = {startT}; {i} < {startT} + {countT}; {i}++) {{ {store} }}");
         // Dirtying the array dirties every slot the loop wrote; an empty range
         // costs one no-op call.
-        if (elem.ContainsGcReferences())
+        if (refs)
             Emit($"dn2cpp_gc_write_barrier((void*){arrT});");
     }
 
@@ -1553,8 +1554,11 @@ internal sealed partial class MethodCompiler
                 string sp = SpanPtr(Pop(), spanCt);
                 string vt = NewTemp(elemCt);
                 Emit($"{vt} = {Cast(value, elemCt)};");
-                Emit($"for ({i} = 0; {i} < {sp}->f__length; {i}++) (({elemSt}*){sp}->f__reference)[{i}] = ({elemSt})({vt});");
-                if (elem.ContainsGcReferences())
+                bool refs = elem.ContainsGcReferences();
+                string store = StoreValue($"(({elemSt}*){sp}->f__reference)[{i}]", $"({elemSt})({vt})",
+                    refs && StoresReference(value));
+                Emit($"for ({i} = 0; {i} < {sp}->f__length; {i}++) {store}");
+                if (refs)
                     Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({sp}->f__reference));");
                 return true;
             }
@@ -1882,6 +1886,21 @@ internal sealed partial class MethodCompiler
     /// something to mark, and so needs the write barrier. The null constant cannot.</summary>
     private static bool StoresReference(StackEntry value) => !value.KnownNull;
 
+    // Publishing a reference orders the referent's initialization even for static
+    // slots, where the collector needs no write barrier. Pass the evaluated RHS
+    // into the helper because its conversion can itself allocate a wrapper.
+    internal static string StoreValue(string destination, string value, bool release) => release
+        ? $"dn2cpp_store_release(&({destination}), {value});"
+        : $"{destination} = {value};";
+
+    private static string StoreThrough(StackEntry address, string storageType, string value, bool release)
+    {
+        string slot = $"({storageType}*)({address.Expr})";
+        return release && !address.SlotAddr
+            ? $"dn2cpp_store_release({slot}, {value});"
+            : $"*({slot}) = {value};";
+    }
+
     private void EmitArrayValueStore(TypeDesc element, string stackType, string storageType,
         string address, StackEntry value)
     {
@@ -1894,9 +1913,9 @@ internal sealed partial class MethodCompiler
             return;
         }
 
-        // Capture the slot in the lvalue, keeping RHS evaluation first.
+        // Capture the checked slot once so the barrier dirties that same address.
         string slot = NewTemp("void*");
-        Emit($"*({storageType}*)({slot} = {address}) = {rhs};");
+        Emit($"dn2cpp_store_release(({storageType}*)({slot} = {address}), {rhs});");
         Emit($"dn2cpp_gc_write_barrier({slot});");
     }
 
@@ -2049,7 +2068,7 @@ internal sealed partial class MethodCompiler
         var val = Pop();
         var p = Pop();
         string slot = RefSlotCppType(p);
-        Emit($"*(({slot}*)({p.Expr})) = {Cast(val, slot)};");
+        Emit(StoreThrough(p, slot, Cast(val, slot), StoresReference(val)));
         if (StoresReference(val))
             Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({p.Expr}));");
     }

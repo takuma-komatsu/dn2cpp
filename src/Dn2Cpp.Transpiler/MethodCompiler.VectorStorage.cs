@@ -23,13 +23,14 @@ internal sealed partial class MethodCompiler
         return value;
     }
 
-    private bool TryVectorStorageFieldStore(ClassInfo owner, FieldInfo field, StackEntry receiver, StackEntry value)
+    private bool TryVectorStorageFieldStore(ClassInfo owner, FieldInfo field, StackEntry receiver, StackEntry value, bool release)
     {
         if (!NeedsVectorStorageFieldCopy(owner, field)) return false;
         string storage = LayoutFieldType(owner, field);
         string copy = NewTemp(storage);
         Emit($"{copy} = {Cast(value, storage)};");
-        Emit($"std::memcpy({VectorStorageFieldAddress(owner, field, receiver)}, &{copy}, sizeof({copy}));");
+        string move = release ? "dn2cpp_memmove_release" : "std::memcpy";
+        Emit($"{move}({VectorStorageFieldAddress(owner, field, receiver)}, &{copy}, sizeof({copy}));");
         return true;
     }
 }

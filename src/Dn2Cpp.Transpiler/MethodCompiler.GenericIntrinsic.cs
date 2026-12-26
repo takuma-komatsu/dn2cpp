@@ -982,7 +982,8 @@ internal sealed partial class MethodCompiler
                     string sv = SpanValue(span, CppTypes.Of(mmSig.ParameterTypes[0]));
                     string st = CppTypes.StorageOf(methodArgs[0]);
                     Emit($"if ((size_t)({sv}.f__length) < sizeof({st})) dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_ARGUMENT_OUT_OF_RANGE, \"length\");");
-                    Emit($"std::memcpy((void*)({sv}.f__reference), (const void*)({valRef.Expr}), sizeof({st}));");
+                    string copy = methodArgs[0].ContainsGcReferences() ? "dn2cpp_gc_memmove_refs" : "std::memcpy";
+                    Emit($"{copy}((void*)({sv}.f__reference), (const void*)({valRef.Expr}), sizeof({st}));");
                     return;
                 }
                 case "CreateSpan":         // CreateSpan<T>(ref T reference, int length) -> Span<T>
@@ -1599,7 +1600,7 @@ internal sealed partial class MethodCompiler
                 ArrayOperandKind.Unchecked, ArrayOperandKind.Unchecked,
                 sameElementByConstruction: true, elementType: t);
             Emit("}");
-            Emit($"{slot} = {nw};");
+            Emit(StoreThrough(arrRef, arrCpp, nw, release: true));
             // The ref may name a heap field; the conditional helper also accepts
             // local and static slots.
             Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({arrRef.Expr}));");

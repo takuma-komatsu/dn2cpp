@@ -248,8 +248,9 @@ internal sealed partial class MethodCompiler
                 var dest = Pop();
                 NoteBuiltStructLayout(ga[0]);
                 string st = CppTypes.StorageOf(ga[0]);
-                Emit($"*(({st}*)({dest.Expr})) = {Cast(val, st)};");
-                if (ga[0].ContainsGcReferences())
+                bool refs = ga[0].ContainsGcReferences();
+                Emit(StoreThrough(dest, st, Cast(val, st), refs && StoresReference(val)));
+                if (refs)
                     Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({dest.Expr}));");
                 return true;
             }
@@ -261,8 +262,10 @@ internal sealed partial class MethodCompiler
                 string st = CppTypes.StorageOf(ga[0]);
                 string tmp = NewTemp(st);
                 Emit($"{tmp} = {Cast(val, st)};");
-                Emit($"std::memcpy((void*)({dest.Expr}), &{tmp}, sizeof({st}));");
-                if (ga[0].ContainsGcReferences())
+                bool refs = ga[0].ContainsGcReferences();
+                string copy = refs && !dest.SlotAddr && StoresReference(val) ? "dn2cpp_memmove_release" : "std::memcpy";
+                Emit($"{copy}((void*)({dest.Expr}), &{tmp}, sizeof({st}));");
+                if (refs)
                     Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({dest.Expr}));");
                 return true;
             }
@@ -273,9 +276,8 @@ internal sealed partial class MethodCompiler
                 // Pointer operands and a bare sizeof(T) — the SizeOf<T> shape exactly.
                 NoteBuiltStructLayout(ga[0]);
                 string st = CppTypes.StorageOf(ga[0]);
-                Emit($"std::memcpy((void*)({dest.Expr}), (const void*)({src.Expr}), sizeof({st}));");
-                if (ga[0].ContainsGcReferences())
-                    Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({dest.Expr}));");
+                string copy = ga[0].ContainsGcReferences() ? "dn2cpp_gc_memmove_refs" : "std::memcpy";
+                Emit($"{copy}((void*)({dest.Expr}), (const void*)({src.Expr}), sizeof({st}));");
                 return true;
             }
             // NB: CopyBlock/InitBlock are non-generic, so they arrive on the

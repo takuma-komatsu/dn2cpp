@@ -169,10 +169,8 @@ internal sealed partial class MethodCompiler
                 var size = Pop();
                 var src = Pop();
                 var dest = Pop();
-                Emit($"std::memmove((void*)({dest.Expr}), (void*)({src.Expr}), (size_t)({size.Expr}));");
-                // The destination is untyped, so it may have received references:
-                // barrier conservatively, like the raw cpblk lowering.
-                Emit($"dn2cpp_gc_write_barrier_if_heap((void*)({dest.Expr}));");
+                // As in cpblk, an untyped move may publish references.
+                Emit($"dn2cpp_gc_memmove_refs((void*)({dest.Expr}), (const void*)({src.Expr}), (size_t)({size.Expr}));");
                 return true;
             }
             case ("System.Runtime.CompilerServices.Unsafe", "InitBlock"):

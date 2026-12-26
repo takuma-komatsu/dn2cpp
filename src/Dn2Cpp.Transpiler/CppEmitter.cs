@@ -5529,8 +5529,9 @@ internal sealed partial class CppEmitter
             return $"{target.Setter!.Emittable.CppName}(o, {value});";
 
         // The C++ struct chains through its base, so o-> also reaches inherited fields.
-        string store = $"o->{field.CppName} = {value};";
-        return declared.ContainsGcReferences()
+        bool refs = declared.ContainsGcReferences();
+        string store = MethodCompiler.StoreValue($"o->{field.CppName}", value, refs);
+        return refs
             ? store + " dn2cpp_gc_write_barrier((void*)o);"
             : store;
     }
@@ -8431,14 +8432,14 @@ internal sealed partial class CppEmitter
                 ? $"dn2cpp_signature_type({EmitBindingSignature(output, QuerySignature(ReflectionFieldSignature(f).Binding), query: true)})"
                 : MethodCompiler.PreciseArrayTypeInfoExprOf(f.Type.Element!);
             return CppTypes.ByValArrayRepIsI4(f)
-                ? $"dst->{fn} = dn2cpp_pinvoke_byvalarr_out_i4((const void*)src->{fn}, {f.ByValArraySize}, {elemTi});"
-                : $"dst->{fn} = dn2cpp_pinvoke_byvalarr_out_n((const void*)src->{fn}, {f.ByValArraySize}, "
-                    + $"sizeof({CppTypes.ByValArrayElemNative(f)}), {elemTi});";
+                ? $"dn2cpp_store_release(&dst->{fn}, dn2cpp_pinvoke_byvalarr_out_i4((const void*)src->{fn}, {f.ByValArraySize}, {elemTi}));"
+                : $"dn2cpp_store_release(&dst->{fn}, dn2cpp_pinvoke_byvalarr_out_n((const void*)src->{fn}, {f.ByValArraySize}, "
+                    + $"sizeof({CppTypes.ByValArrayElemNative(f)}), {elemTi}));";
         }
         if (ft.IsString)
             // Decode the current native pointer; free it only when the native replaced our
             // [In] buffer (result != insnap) — our buffer is GC memory, never free()d.
-            return $"dst->{fn} = dn2cpp_pinvoke_byref_str_result(src->{fn}, insnap->{fn}, {(unicode ? 1 : 0)});";
+            return $"dn2cpp_store_release(&dst->{fn}, dn2cpp_pinvoke_byref_str_result(src->{fn}, insnap->{fn}, {(unicode ? 1 : 0)}));";
         if (ft.Kind == TypeKind.Primitive && ft.Primitive == PrimitiveTypeCode.Boolean)
             return $"dst->{fn} = (src->{fn} != 0) ? 1 : 0;";
         if (CppTypes.IsBlittableStruct(ft))
