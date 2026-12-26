@@ -7,20 +7,29 @@
 
 ## 前回リリース（@@PREV_VERSION@@）からの変更
 
-### Vector and runtime compatibility
+### Code generation and runtime performance
 
-- Expanded portable .NET SIMD support, including concrete vector scalar access, geometry, square roots, scalar division, vector constants, sequences, permutations, conversions, aligned memory access and formatting. Improved signedness, floating-point rounding and exception behavior across native and Web backends. ([dn2cpp#1135](https://github.com/takuma-komatsu/dn2cpp/pull/1135), [#1136](https://github.com/takuma-komatsu/dn2cpp/pull/1136))
-- Improved compatibility with current .NET libraries: bounded `SemaphoreSlim.WaitAsync(int)`, asynchronous task scheduling and cancellation, span-based `DateTimeOffset.TryParse`, and retained delegate wrappers. Fixed protected-loop backedge lowering. ([dn2cpp#1138](https://github.com/takuma-komatsu/dn2cpp/pull/1138))
+- Reduce virtual/interface dispatch overhead through direct calls and inlining, including single-target delegates, small sets of virtual targets, and compile-time default comparer resolution. Remove redundant receiver null checks, type initializer checks and write barriers where proven unnecessary.
+- Speed up arrays, lists, reference access, boxing of reference-free values, portable vector products and shuffles, and string creation, search, comparison and UTF-8 transcoding. Improve integer and floating-point parsing, number formatting and decimal arithmetic/conversions.
+- Reduce GC allocation and collection work with per-thread small-object lists, single-block strings, unscanned reference-free arrays and scoped static-root scans on supported native hosts. Improve runtime GC reference handling and foreign-thread registration.
 
-### Internal maintainability and verification
+### Concurrency and .NET compatibility
 
-- Consolidated shared logic throughout the transpiler, ILDiet, native runtime, reflection, threading, marshalling, HotUpdate and Godot bindings. Completed 68 targeted maintenance issues, reducing duplicated rules without intentionally changing public behavior. ([transpiler stack](https://github.com/takuma-komatsu/dn2cpp/stack/1178), [runtime stack](https://github.com/takuma-komatsu/dn2cpp/stack/1232))
-- Updated third-party library versions in the compatibility gates, including gRPC, MagicOnion, MemoryPack, MessagePack, LuaCSharp, UniTask, ZLinq, GDTask and CAPCOM.REDox. These are verification dependencies, not additional libraries bundled with exported games. ([dn2cpp#1137](https://github.com/takuma-komatsu/dn2cpp/pull/1137))
-- Hardened release packaging and toolchain preflight, and pinned Android tools for nightly smoke tests. ([dn2cpp#1132](https://github.com/takuma-komatsu/dn2cpp/pull/1132), [#1133](https://github.com/takuma-komatsu/dn2cpp/pull/1133), [#1134](https://github.com/takuma-komatsu/dn2cpp/pull/1134))
+- Improve Monitor locking, CancellationToken polling, thread-pool wakeups, Parallel loop worker reuse, and asynchronous task completion. Preserve Task.Delay deadlines and support nested TaskExtensions.Unwrap.
+- Support consuming BlockingCollection enumerables, loaded-assembly enumeration, legacy fixed string pointers, vector-array structural comparisons, additional decimal conversions, TimeSpan microsecond/nanosecond and arithmetic APIs, TimeOnly operations and additional DateTimeOffset APIs.
+- Improve numeric formatting, culture/provider handling in Convert and interpolated strings, receiver-aware Encoding.GetString, UTF-16 ordinal case-insensitive ordering, generic type and reference storage resolution, exception semantics and memory ordering.
+- Improve Godot binding cache publication and managed-reference safety on concurrent native paths.
 
-**HotUpdate:** Rebuild the base and bake patches with the same dn2cpp version.
+### HotUpdate
 
-See the [full dn2cpp commit diff](https://github.com/takuma-komatsu/dn2cpp/compare/712ae100c4268e5e59018e0335863051ef36580f...@@DOCS_REF@@).
+- Support exception filters in register and stack-code patches.
+- The layout ABI policy has changed (14 → 16). **Rebuild the base and bake patches with the same dn2cpp version.** Existing bases and new patches must not be mixed.
+
+### Development verification
+
+- Experimental CRI gates are opt-in for Godot-inclusive pre-merge; the normal non-Godot and hosted smoke scopes are unchanged.
+
+See the [full dn2cpp commit diff](https://github.com/takuma-komatsu/dn2cpp/compare/00f5a5d15ba4c38487e5a93cbc6305d148bcbcb3...@@DOCS_REF@@).
 
 ## ダウンロード
 
