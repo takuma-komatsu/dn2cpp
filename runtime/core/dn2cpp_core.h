@@ -6580,6 +6580,8 @@ Dn2CppTask* dn2cpp_task_run_struct(Dn2CppObject* del, uint64_t (*invoke)(Dn2CppO
 // entry point for every result kind — the 8-byte result slot is copied opaquely and the
 // awaiting side reinterprets it by T (0 for a void inner Task).
 Dn2CppTask* dn2cpp_task_run_unwrap(Dn2CppObject* del, Dn2CppCancelSource* source = nullptr);
+// TaskExtensions.Unwrap retains its managed fast path for an already successful outer.
+Dn2CppTask* dn2cpp_task_unwrap(Dn2CppTask* outer, const Dn2CppTypeInfo* taskType, bool copyResult);
 // TaskFactory.StartNew(Func<Task> / Func<Task<T>>): the outer Task<Task<T>>
 // settles with the inner task pointer as soon as the delegate returns.
 Dn2CppTask* dn2cpp_task_run_nested(Dn2CppObject* del, int32_t options = 0, Dn2CppCancelSource* source = nullptr, Dn2CppTaskDispatch dispatch = {});

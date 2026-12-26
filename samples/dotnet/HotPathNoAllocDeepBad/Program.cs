@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 
 namespace Dn2Cpp.Runtime
 {
@@ -25,8 +26,8 @@ namespace HotPathNoAllocDeepBad
     /// calls (<c>Build</c>) allocates a reference type (<c>new Node()</c>).
     /// Transpiling this must FAIL (error: / exit 2), and the reported call chain
     /// must name the intermediate helper <c>Build</c>. A second call chain reaches
-    /// an opaque C++ body whose preamble allocates. The program is never built
-    /// to native.</summary>
+    /// an opaque C++ body whose preamble allocates. A generic Unwrap forwarder
+    /// reaches the shared body that can allocate a promise.</summary>
     internal static class Program
     {
         [HotPath(NoAlloc = true)]
@@ -49,10 +50,17 @@ namespace HotPathNoAllocDeepBad
         [InlineCpp("return allocate_for_probe();")]
         private static int NativeLeaf() => 42;
 
+        [HotPath(NoAlloc = true)]
+        private static Task<int> Flatten(Task<Task<int>> outer) => outer.Unwrap();
+
         private static void Main()
         {
             Console.WriteLine(Compute(7));
             Console.WriteLine(ComputeNative());
+            var outer = new TaskCompletionSource<Task<int>>();
+            Task<int> result = Flatten(outer.Task);
+            outer.SetResult(Task.FromResult(7));
+            Console.WriteLine(result.Result);
         }
     }
 }

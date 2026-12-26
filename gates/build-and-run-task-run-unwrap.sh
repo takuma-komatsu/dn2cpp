@@ -10,12 +10,17 @@
 # blocking work item. More nested Task.Run calls than workers must all return results.
 # A pool delay must reach a captured Post while the registering worker is blocked,
 # and a later delay on that same worker must complete while Post waits for it.
+# Both TaskExtensions.Unwrap overloads follow pending nested tasks, preserve
+# faults and cancellation tokens, and cancel when the inner task is null.
 source "$(dirname "$0")/_common.sh"
 
 export DN2CPP_RUN_WATCHDOG_SECS=60
 gate_extra_asserts() {
     gate_output witness "$1/native.stdout" --policy crlf --count 1 \
-        'blocked worker handoff: True' 'nested pool completed' 'blocked worker delay handoff'
+        'blocked worker handoff: True' 'nested pool completed' 'blocked worker delay handoff' \
+        'unwrap async: True/5' 'unwrap pending: True/True/42' 'unwrap faults: True/True' \
+        'unwrap canceled: True/True' 'unwrap null: True/True' 'run outer cancellation: True' \
+        'unwrap array: True'
 }
 
 corelib_diff_gate TaskRunUnwrap

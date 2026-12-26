@@ -1071,7 +1071,7 @@ internal sealed partial class MethodCompiler
             // fault/cancellation) settles the outer Task. No result is carried (void inner
             // Task). Matched before the Action case via the delegate's Task return type.
             case ("System.Threading.Tasks.Task", "Run")
-                when DelegateReturnsTask(sig.ParameterTypes[0]):
+                when Compilation.TaskRunUnwraps(sig):
             {
                 string source = sig.ParameterTypes.Length == 2 ? $"({Pop().Expr}).source" : "nullptr";
                 var del = Pop(); // Func<Task>
