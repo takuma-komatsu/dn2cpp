@@ -319,6 +319,7 @@ namespace ExceptionMessageSubset
             if (args.Length > 0 && args[0] == "before-help-link")
                 return;
             RunHelpLink();
+            FilterSubset.Program.RunThrowingFilters();
         }
 
         private sealed class HelpLinkException : Exception

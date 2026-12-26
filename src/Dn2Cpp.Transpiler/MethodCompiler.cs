@@ -158,6 +158,7 @@ internal sealed partial class MethodCompiler : IEvalStack
     private readonly Dictionary<int, CatchGroup> _catchDispatchAt = new();   // tryEnd -> group
     private readonly Dictionary<int, List<(CatchGroup G, int Clause)>> _clauseLabelAt = new();
     private readonly Dictionary<int, (CatchGroup G, int Clause)> _filterBlockAt = new(); // filterOffset -> clause
+    private (int Start, string? RejectLabel)? _guardedFilter;
     private readonly Dictionary<int, FinallyRegion> _finallyHandlerStarts = new();
     private readonly Dictionary<int, FaultRegion> _faultHandlerStarts = new();
     // Offset-keyed views of the two remaining per-instruction region scans in
@@ -935,8 +936,7 @@ internal sealed partial class MethodCompiler : IEvalStack
             }
 
             // 3. Catch dispatch: close try, open one C++ catch, route to the first
-            // handler in IL order (typed isinst tests; a filter clause hands off to
-            // its filter block, which resumes the chain at endfilter).
+            // handler in IL order (typed isinst tests or a filter block).
             if (_catchDispatchAt.TryGetValue(insn.Offset, out var grp))
             {
                 _body.AppendLine($"    }} catch (Dn2CppException& __ex{grp.Index}) {{");
@@ -949,6 +949,11 @@ internal sealed partial class MethodCompiler : IEvalStack
             if (_filterBlockAt.TryGetValue(insn.Offset, out var fb))
             {
                 _body.AppendLine($"F{fb.G.Index}_{fb.Clause}:;");
+                if (FilterCanThrow(insns, index, fb.G.Clauses[fb.Clause].Start))
+                {
+                    _guardedFilter = (insn.Offset, null);
+                    _body.AppendLine("    try {");
+                }
                 if (_declared.Add("bs0_Ref"))
                     _decls.Add(("Dn2CppObject*", "bs0_Ref"));
                 _body.AppendLine($"    bs0_Ref = __ex{fb.G.Index}.obj;");
@@ -961,6 +966,16 @@ internal sealed partial class MethodCompiler : IEvalStack
             {
                 foreach (var (g, ci) in clauses)
                 {
+                    if (_guardedFilter is { } filter && filter.Start == g.Clauses[ci].FilterStart)
+                    {
+                        // A fault rejects just this filter. Dispatch outside the inner
+                        // catch so a bare throw still propagates the original exception.
+                        _body.AppendLine("    } catch (const Dn2CppException& __filterEx) { dn2cpp_exc_inflight_pop(__filterEx.obj); }");
+                        if (filter.RejectLabel is not null)
+                            _body.AppendLine($"{filter.RejectLabel}:;");
+                        EmitDispatchFrom(g, ci + 1);
+                        _guardedFilter = null;
+                    }
                     _body.AppendLine($"H{g.Index}_{ci}:;");
                     if (_declared.Add("bs0_Ref"))
                         _decls.Add(("Dn2CppObject*", "bs0_Ref"));
@@ -1969,11 +1984,34 @@ internal sealed partial class MethodCompiler : IEvalStack
             _tryOpensAt[byStart.Key] = byStart.OrderByDescending(t => t.TryEnd).ToList();
     }
 
+    // Roslyn emits isinst and branches even for a simple comparison. Keep
+    // those filters free of nested EH. Unknown operations need protection.
+    private bool FilterCanThrow(List<Instruction> insns, int index, int handlerStart)
+    {
+        for (; index < insns.Count && insns[index].Offset < handlerStart; index++)
+        {
+            var insn = insns[index];
+            if (_nullReceiverDictionaryChecks?.Contains(insn.Offset) == true)
+                return true;
+            var op = insn.OpCode;
+            if (ILDecoder.IsBranch(op) || op is ILOpCode.Nop or ILOpCode.Dup or ILOpCode.Pop
+                or ILOpCode.Isinst or ILOpCode.Switch or ILOpCode.Endfilter or ILOpCode.Ldstr
+                or >= ILOpCode.Ldarg_0 and <= ILOpCode.Ldc_r8
+                or >= ILOpCode.Ldarg and <= ILOpCode.Stloc
+                or >= ILOpCode.Ceq and <= ILOpCode.Clt_un
+                or >= ILOpCode.Add and <= ILOpCode.Mul
+                or >= ILOpCode.And and <= ILOpCode.Conv_u8
+                or ILOpCode.Conv_r_un or ILOpCode.Conv_u2 or ILOpCode.Conv_u1 or ILOpCode.Conv_i or ILOpCode.Conv_u)
+                continue;
+            return true;
+        }
+        return false;
+    }
+
     /// <summary>Emits the ordered handler dispatch for a catch group starting at
     /// clause <paramref name="from"/>: each typed clause is an isinst test that
-    /// jumps to its handler; a filter clause hands off to its filter block (which
-    /// resumes the chain at its <c>endfilter</c>). If the run reaches the end with
-    /// no filter to hand off to, the exception is re-raised (continue search).</summary>
+    /// jumps to its handler; a filter block resumes the chain on rejection.
+    /// Exhausting the clauses re-raises the exception.</summary>
     private void EmitDispatchFrom(CatchGroup g, int from)
     {
         for (int j = from; j < g.Clauses.Count; j++)
@@ -3168,7 +3206,16 @@ internal sealed partial class MethodCompiler : IEvalStack
                 if (found is not { } fc)
                     throw new NotSupportedException($"{_method.Name}: endfilter outside a filter region");
                 Emit($"if (({result.Expr}) != 0) goto H{fc.G.Index}_{fc.Clause};");
-                EmitDispatchFrom(fc.G, fc.Clause + 1);
+                if (_guardedFilter is not { } filter)
+                    EmitDispatchFrom(fc.G, fc.Clause + 1);
+                else if (insn.NextOffset != fc.G.Clauses[fc.Clause].Start)
+                {
+                    // An early endfilter must skip the other paths to the
+                    // shared rejection dispatch after the guard.
+                    string reject = $"FR{fc.G.Index}_{fc.Clause}";
+                    Emit($"goto {reject};");
+                    _guardedFilter = (filter.Start, reject);
+                }
                 _unreachable = true;
                 break;
             }

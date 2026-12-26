@@ -32,7 +32,8 @@
 #   * FilterSubset — `filter`/`endfilter`. `catch (E) when (cond)` becomes an IL
 #     region yielding 1 (run this handler) or 0 (continue the search); handlers
 #     are tried in order, and a false filter on an inner try must let the
-#     exception reach the outer one.
+#     exception reach the outer one. Faults in a filter, including after an
+#     async suspension, preserve the original exception and its throw site.
 # Both arrived as `corelib_subset_gate` calls passing NO expected string at all,
 # i.e. they only asserted exit 0; here they gain real .NET as an oracle.
 #
@@ -95,6 +96,11 @@ gate_extra_asserts() {
     local out="$1" native before prefix line app name fixture expected actual
     gate_capture_ok "$out/assert-native-1" run_bounded "./$out/ExceptionMessageSubset"
     native="$out/assert-native-1.stdout"
+
+    gate_output witness "$native" --count 1 --policy crlf \
+        'filter null: InvalidOperationException/first same=True origin=True' \
+        'filter divide: InvalidOperationException/first same=True origin=True' \
+        'async filter entered' 'filter async: InvalidOperationException/first same=True origin=True' || return $?
 
     gate_capture_ok "$out/before-help-link" run_bounded dotnet "$_CG_APP" before-help-link
     gate_output prefix "$native" "$out/before-help-link.stdout" --before '== exception help link ==' --policy crlf || return $?
