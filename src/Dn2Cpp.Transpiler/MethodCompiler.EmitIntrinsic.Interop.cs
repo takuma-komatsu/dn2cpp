@@ -421,6 +421,18 @@ internal sealed partial class MethodCompiler
     /// runtime plumbing, so there is nothing worth falling through to.</para></summary>
     private void EmitRuntimePrimitive(MethodInfo callee)
     {
+        if (CoreIntrinsics.IsLoadedAssemblyQuery(callee))
+        {
+            // Each query owns its typed snapshot. Elements share identity with
+            // Type.Assembly and GetEntryAssembly, even across repeated queries.
+            Comp.NeedsCompiledAssemblies = true;
+            var element = callee.Signature.ReturnType.Element!;
+            Comp.NoteArrayEnumerableElement(element);
+            EmitNewarr(element, "dn2cpp_compiled_assembly_count");
+            Emit("for (int32_t i = 0; i < dn2cpp_compiled_assembly_count; ++i)");
+            Emit($"    dn2cpp_gc_store_ref(&{Top.Expr}->data[i], dn2cpp_asm_wrap(dn2cpp_compiled_assemblies[i], DN2CPP_ASM_KIND_ASSEMBLY));");
+            return;
+        }
         if (CoreIntrinsics.IsCultureInfoBaseConstructor(callee))
         {
             for (int i = 0; i <= callee.Signature.ParameterTypes.Length; i++) Pop();
