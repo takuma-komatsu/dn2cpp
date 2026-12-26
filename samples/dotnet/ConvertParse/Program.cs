@@ -102,6 +102,7 @@ namespace ConvertParse
                 return;
             FloatRoundtripSubset.Program.RunPowersOfTwo();
             ConvertValidationSubset.Program.RunIntegerStrings();
+            ConvertObjectSubset.Program.RunStringProviders();
         }
     }
 }

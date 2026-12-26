@@ -54,15 +54,16 @@ internal sealed partial class Compilation
         }
     }
 
-    internal static bool RuntimeNumericProviderConsumer(MethodInfo method) =>
+    internal static bool RuntimeFormatProviderConsumer(MethodInfo method) =>
         (method.DeclaringClass.FullName is "System.IFormattable"
             or "System.ISpanFormattable" or "System.IUtf8SpanFormattable"
-            || method.DeclaringClass.FullName == "System.IConvertible" && method.Name is "ToString" or "ToType")
+            || method.DeclaringClass.FullName == "System.IConvertible" && method.Name == "ToType"
+            || RuntimeDateTimeProviderConsumer(method))
         && method.Signature.ParameterTypes.Length > 0
         && method.Signature.ParameterTypes[^1] is
             { Kind: TypeKind.Class, Class.FullName: "System.IFormatProvider" };
 
-    /// <summary>Reaches the interface slot used when a numeric intrinsic consumes
+    /// <summary>Reaches the interface slot used when a formatting intrinsic consumes
     /// a managed provider; merely storing or returning that provider creates no edge.</summary>
     internal MethodInfo ReachFormatProviderGetFormat()
     {
@@ -77,5 +78,30 @@ internal sealed partial class Compilation
         NoteReferencedType(provider);
         FormatProviderGetFormat = getFormat;
         return getFormat;
+    }
+
+    internal ClassInfo? ConvertDateTimeFormat { get; private set; }
+
+    internal void ReachConvertDateTimeFormat()
+    {
+        if (ConvertDateTimeFormat is not null)
+            return;
+        ConvertDateTimeFormat = FindClassByFullName("System.Globalization.DateTimeFormatInfo")
+            ?? throw new NotSupportedException("DateTime provider dispatch requires DateTimeFormatInfo");
+        NoteReferencedType(ConvertDateTimeFormat);
+    }
+
+    internal static bool RuntimeDateTimeProviderConsumer(MethodInfo method) =>
+        method.DeclaringClass.FullName == "System.IConvertible" && method.Name == "ToString"
+        || CoreIntrinsics.IsConvertObjectToString(method);
+
+    // An address or reflection invocation has no known provider at the call site.
+    internal void ReachIndirectFormatProvider(MethodInfo method)
+    {
+        if (!RuntimeFormatProviderConsumer(method))
+            return;
+        if (RuntimeDateTimeProviderConsumer(method))
+            ReachConvertDateTimeFormat();
+        ReachFormatProviderGetFormat();
     }
 }

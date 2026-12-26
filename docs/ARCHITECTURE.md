@@ -1714,13 +1714,24 @@ retain their CoreLib IL above frozen invariant-data leaves. Shared precise
 String[] backing arrays use mutex-protected scanned pinned roots; public name
 arrays, including DayNames, MonthNames and MonthGenitiveNames, remain detached
 clones for invariant and cloned format providers. First use can allocate. Pattern
-setters and per-culture date formatting remain unsupported. The Char/Byte TChar
+setters remain unsupported. Ordinary DateTime formatting stays invariant. The Char/Byte TChar
 accessors read the existing mutable DateSeparator; other text stays invariant. Char spans
 borrow string storage, while Byte spans use GC-managed UTF-8 buffers, without
 promising CoreCLR cache identity.
 The exact full positive and negative TimeSpan pattern getters use the same
 invariant data boundary, including its decimal separator. Direct calls and
 callable wrappers check the receiver without constructing CultureData state.
+
+`Convert.ToString` for DateTime and boxed `IConvertible.ToString` for DateTime
+use the explicit culture or CurrentCulture for the Gregorian general format.
+`tools/gen-culture-table/gen-convert-dates.cs` freezes patterns for the culture
+candidates, supplemental identifiers and legacy aliases without user overrides.
+Variants use the existing culture resource lookup. Missing patterns and
+non-Gregorian defaults throw PlatformNotSupportedException. A custom provider
+receives `GetFormat(typeof(DateTimeFormatInfo))`. A missing or incompatible
+result selects CurrentCulture. Detached DateTimeFormatInfo instances, including
+those from CultureInfo.DateTimeFormat, retain only the invariant pattern and
+mutable DateSeparator for conversion.
 
 Native DateTimeFormatInfo values do not construct CultureData or Calendar state.
 Calendar access refuses explicitly; its setter preserves receiver, read-only and

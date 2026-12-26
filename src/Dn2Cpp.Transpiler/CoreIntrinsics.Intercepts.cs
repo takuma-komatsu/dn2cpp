@@ -3677,6 +3677,16 @@ internal static partial class CoreIntrinsics
         || IsDecimalBinaryBody(method)
         || IsPrimitiveWideConversionBody(method);
 
+    // The two-argument overload owns the IConvertible / IFormattable dispatch.
+    // Its address must bind the same IL body as direct calls, never an intrinsic
+    // wrapper that would forward straight back to itself.
+    internal static bool IsConvertObjectToString(MethodInfo method) =>
+        method.Name == "ToString" && method.DeclaringClass.FullName == "System.Convert"
+        && method.Module.AssemblyName is "System.Private.CoreLib" or "mscorlib"
+        && method.IsStatic && method.Rva != 0 && method.Signature.ReturnType.IsString
+        && method.Signature.ParameterTypes is
+            [{ IsObject: true }, { Kind: TypeKind.Class, Class.FullName: "System.IFormatProvider" }];
+
     /// <summary>The callable registry. Each asker walks only the rows carrying the facet it
     /// asks about (a body kind in its mask, a binding, a reflected slot, an owner) and takes
     /// the first match, so a row is invisible to askers of facets it lacks. Where rows
@@ -3826,6 +3836,7 @@ internal static partial class CoreIntrinsics
 
         // Other members of intrinsic-mapped types whose own IL is the body.
         new(CallableBody.RealBody, extra: IsWaitHandleTimeoutConversion),
+        new(CallableBody.RealBody, typeGate: "System.Convert", nameGate: "ToString", extra: IsConvertObjectToString),
         new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsDateTimeCultureManagedBody),
         new(CallableBody.RealBody, opaque: OpaqueRow.Listed, extra: IsTextInfoTitleCaseEntry),
         new(CallableBody.RealBody, extra: IsTextInfoTitleCaseBody),

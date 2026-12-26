@@ -2619,12 +2619,15 @@ internal sealed partial class MethodCompiler : IEvalStack
         return $"(({targetType}){e.Expr})";
     }
 
-    private string FormatProviderDispatchArgs(StackEntry? provider = null)
+    private string FormatProviderDispatchArgs(StackEntry? provider = null, bool dateTime = false)
     {
         if (provider is { } value && (value.KnownNull || IsNfiCppType(value.CppType)
             || value.StaticType is { Kind: TypeKind.Class, Class.FullName:
-                "System.Globalization.CultureInfo" or "System.Globalization.NumberFormatInfo"
-                or "System.Globalization.DateTimeFormatInfo" }))
+                "System.Globalization.CultureInfo" or "System.Globalization.NumberFormatInfo" }))
+            return "nullptr, 0";
+        if (dateTime)
+            _c.ReachConvertDateTimeFormat();
+        if (provider?.StaticType is { Kind: TypeKind.Class, Class.FullName: "System.Globalization.DateTimeFormatInfo" })
             return "nullptr, 0";
         var declaration = _c.ReachFormatProviderGetFormat();
         return $"{TypeInfoExpr(TypeDesc.MakeClass(declaration.DeclaringClass))}, {declaration.VtableSlot}";
@@ -4188,8 +4191,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                 var handle = SRME.EntityHandle(insn.Token);
                 TaintCanonicalVectorOperation(handle, includeFixed: true);
                 var m = ResolveMethodHandle(handle, "ldvirtftn");
-                if (Compilation.RuntimeNumericProviderConsumer(m))
-                    _c.ReachFormatProviderGetFormat();
+                _c.ReachIndirectFormatProvider(m);
                 NoteFtnTarget(m, virtFtn: true);
                 var obj = Pop();
                 var virtualTarget = PrimitiveObjectEqualsVirtualTarget(m, obj);
@@ -4500,8 +4502,7 @@ internal sealed partial class MethodCompiler : IEvalStack
         if (CoreIntrinsics.MdTypeAttributeFlags.Matches(m))
             throw new NotSupportedException(
                 $"{_method.DeclaringClass.FullName}.{_method.Name}: taking a nonvirtual address of abstract System.Type::GetAttributeFlagsImpl() is not supported");
-        if (Compilation.RuntimeNumericProviderConsumer(m))
-            _c.ReachFormatProviderGetFormat();
+        _c.ReachIndirectFormatProvider(m);
         NoteFtnTarget(m, virtFtn: false);
         if (SubstituteFtnAddress(m, insn.Offset, receiverSlot: false, delayedDelegate: null, out _) is { } substitute)
             return substitute;

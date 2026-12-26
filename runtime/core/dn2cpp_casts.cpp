@@ -480,6 +480,8 @@ static Dn2CppDateTime dn2cpp_bbi_conv_dt(Dn2CppObject* box, Dn2CppObject*)
 }
 static Dn2CppString* dn2cpp_bbi_conv_str(Dn2CppObject* box, Dn2CppObject* provider)
 {
+    if (box->type == &dn2cpp_datetime_type)
+        return dn2cpp_convert_datetime_to_string(*dn2cpp_boxed<Dn2CppDateTime>(box), provider);
     return dn2cpp_bbi_format(box, nullptr, provider);
 }
 static Dn2CppObject* dn2cpp_bbi_conv_type(Dn2CppObject* box, Dn2CppType* target,

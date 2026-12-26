@@ -331,9 +331,7 @@ static const char16_t* dn2cpp_culture_compatibility_name(Dn2CppString* name)
 
 static const Dn2CppCultureRow* dn2cpp_culture_find_row(Dn2CppString* name)
 {
-    // Linear scan: this runs on `new CultureInfo(x)` and once for the host
-    // default, never inside a format. A binary search would add an ordering
-    // invariant that, broken, fails by silently missing rows.
+    // The generated rows have no ordering invariant.
     for (const Dn2CppCultureRow& row : kCultureIdentifierFormats)
         if (dn2cpp_culture_name_eq_ci(name, row.name))
             return &row;
@@ -1856,9 +1854,8 @@ int32_t dn2cpp_culture_is_neutral(const Dn2CppNumberFormatInfo* c)
 // Known resource languages outside the modeled inventory retain invariant
 // symbols. No ICU is consulted; the PAL answers locale names only.
 //
-// Per-culture DATE formatting is NOT in the model (the DateTime formatters take
-// no NumberFormatInfo and are invariant unconditionally); this default does not
-// change that in either direction.
+// DateTime's ordinary formatters stay invariant. Convert.ToString(DateTime)
+// also uses this default when no explicit provider supplies date information.
 //
 // Resolved once, lazily rather than in dn2cpp_runtime_init: the resolution
 // allocates, which must not happen before the GC is up, and a program that never
@@ -2327,6 +2324,81 @@ const Dn2CppNumberFormatInfo* dn2cpp_format_provider_nfi(Dn2CppObject* provider)
 {
     return dn2cpp_format_provider_nfi(provider,
         dn2cpp_format_provider_interface, dn2cpp_format_provider_slot);
+}
+
+// DateTimeFormatInfo's managed layout belongs to the generated image.
+static const Dn2CppTypeInfo* dn2cpp_convert_dtfi = nullptr;
+static Dn2CppString* (*dn2cpp_convert_date_separator)(Dn2CppObject*) = nullptr;
+
+void dn2cpp_set_convert_datetime_format(const Dn2CppTypeInfo* type, Dn2CppString* (*separator)(Dn2CppObject*))
+{
+    dn2cpp_convert_dtfi = type;
+    dn2cpp_convert_date_separator = separator;
+}
+
+static const char16_t* dn2cpp_convert_date_pattern(Dn2CppString* name, bool afternoon)
+{
+    // Names sharing both patterns form a double-NUL-terminated list.
+    static constexpr struct
+    {
+        const char16_t* names;
+        const char16_t* am;
+        const char16_t* pm;
+    } patterns[] = {
+#include "dn2cpp_convert_dates.inc"
+    };
+    for (const auto& row : patterns)
+        for (auto* p = row.names; *p; p += std::char_traits<char16_t>::length(p) + 1)
+            if (dn2cpp_culture_name_eq_ci(name, p))
+                return afternoon && row.pm != nullptr ? row.pm : row.am;
+    return nullptr;
+}
+
+Dn2CppString* dn2cpp_convert_datetime_to_string(Dn2CppDateTime value, Dn2CppObject* provider)
+{
+    const Dn2CppNumberFormatInfo* culture = nullptr;
+    if (provider != nullptr)
+    {
+        auto* held = dn2cpp_nfi_box_ti(provider);
+        if (held == &dn2cpp_cultureinfo_type)
+            culture = dn2cpp_nfi_unwrap(provider);
+        else if (held == nullptr)
+        {
+            if (dn2cpp_convert_dtfi == nullptr)
+                dn2cpp_throw_invalid_operation_msg("Date conversion requires DateTimeFormatInfo metadata");
+            auto* result = dn2cpp_format_provider_get_format(provider, dn2cpp_get_type_from_handle(dn2cpp_convert_dtfi),
+                dn2cpp_format_provider_interface, dn2cpp_format_provider_slot);
+            if (result != nullptr && result->type == dn2cpp_convert_dtfi)
+            {
+                // A detached DateTimeFormatInfo has invariant fields except for
+                // DateSeparator. Substitute it as text, never as a format string.
+                auto* text = dn2cpp_datetime_to_string(value);
+                auto* separator = dn2cpp_convert_date_separator(result);
+                return separator != nullptr ? dn2cpp_str_replace_str(text, dn2cpp_lit16(u"/"), separator) : text;
+            }
+        }
+    }
+    auto* name = dn2cpp_culture_name(culture != nullptr ? culture : dn2cpp_culture_current());
+    if (name->length == 0)
+        return dn2cpp_datetime_to_string(value);
+    bool afternoon = dn2cpp_datetime_hour(value) >= 12;
+    const char16_t* pattern = dn2cpp_convert_date_pattern(name, afternoon);
+    if (pattern == nullptr)
+    {
+        if (const auto* row = dn2cpp_culture_find_format_row(name))
+        {
+            Dn2CppString base{};
+            base.chars = row->name;
+            base.length = static_cast<Dn2CppLength>(std::char_traits<char16_t>::length(row->name));
+            pattern = dn2cpp_convert_date_pattern(&base, afternoon);
+        }
+        if (pattern == nullptr)
+            dn2cpp_throw_platform_not_supported("Date conversion requires a supported Gregorian culture");
+    }
+    Dn2CppString format{};
+    format.chars = pattern;
+    format.length = static_cast<Dn2CppLength>(std::char_traits<char16_t>::length(pattern));
+    return dn2cpp_datetime_format(value, &format);
 }
 
 Dn2CppObject* dn2cpp_nfi_wrap(const Dn2CppNumberFormatInfo* n, int32_t kind)

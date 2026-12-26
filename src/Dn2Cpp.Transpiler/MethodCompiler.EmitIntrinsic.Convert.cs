@@ -306,86 +306,12 @@ internal sealed partial class MethodCompiler
                     $"dn2cpp_convert_obj_to_datetime({Cast(Pop(), "Dn2CppObject*")})");
                 return true;
 
-            // ToString: numeric/bool/char format like the primitive's ToString;
-            // string is identity. The UNSIGNED 32/64-bit overloads need separate arms,
-            // not aliases of the signed ones: routed through dn2cpp_long_to_string,
-            // every ulong above long.MaxValue (and uint above int.MaxValue) prints as
-            // its negative two's-complement twin. Format unsigned at the operand's own
-            // storage width.
             case ("System.Convert", "ToString")
-                when sig.ParameterTypes is [{ Primitive: PrimitiveTypeCode.Int32
-                    or PrimitiveTypeCode.SByte or PrimitiveTypeCode.Byte or PrimitiveTypeCode.Int16 or PrimitiveTypeCode.UInt16 }]:
-                Push(StackKind.Ref, "Dn2CppString*", $"dn2cpp_int_to_string({Cast(Pop(), "int32_t")})");
-                return true;
-            case ("System.Convert", "ToString")
-                when sig.ParameterTypes is [{ Primitive: PrimitiveTypeCode.UInt32 }]:
-                Push(StackKind.Ref, "Dn2CppString*",
-                    $"dn2cpp_format_uint({Cast(Pop(), "uint32_t")}, 4, nullptr)");
-                return true;
-            case ("System.Convert", "ToString")
-                when sig.ParameterTypes is [{ Primitive: PrimitiveTypeCode.Int64 }]:
-                Push(StackKind.Ref, "Dn2CppString*", $"dn2cpp_long_to_string({Cast(Pop(), "int64_t")})");
-                return true;
-            case ("System.Convert", "ToString")
-                when sig.ParameterTypes is [{ Primitive: PrimitiveTypeCode.UInt64 }]:
-                Push(StackKind.Ref, "Dn2CppString*",
-                    $"dn2cpp_format_uint({Cast(Pop(), "uint64_t")}, 8, nullptr)");
-                return true;
-            case ("System.Convert", "ToString")
-                when sig.ParameterTypes is [{ Primitive: PrimitiveTypeCode.Double or PrimitiveTypeCode.Single }]:
-                Push(StackKind.Ref, "Dn2CppString*", $"dn2cpp_double_to_string({Cast(Pop(), "double")})");
-                return true;
-            case ("System.Convert", "ToString")
-                when sig.ParameterTypes is [{ Primitive: PrimitiveTypeCode.Boolean }]:
-                Push(StackKind.Ref, "Dn2CppString*", $"dn2cpp_bool_to_string({Cast(Pop(), "int32_t")})");
-                return true;
-            case ("System.Convert", "ToString")
-                when sig.ParameterTypes is [{ Primitive: PrimitiveTypeCode.Char }]:
-                Push(StackKind.Ref, "Dn2CppString*", $"dn2cpp_char_to_string((char16_t)({Cast(Pop(), "int32_t")}))");
-                return true;
-            case ("System.Convert", "ToString") when sig.ParameterTypes is [{ IsString: true }]:
-                // string -> itself (identity).
-                Push(StackKind.Ref, "Dn2CppString*", Cast(Pop(), "Dn2CppString*"));
-                return true;
-            // ToString(object[, provider]) — the boxed value's virtual ToString; null
-            // yields "" (string.Empty), unlike the (string)null identity above.
-            case ("System.Convert", "ToString") when sig.ParameterTypes is [{ IsObject: true }, ..]:
-                if (sig.ParameterTypes.Length == 2) Pop();
-                Push(StackKind.Ref, "Dn2CppString*",
-                    $"dn2cpp_convert_obj_to_string({Cast(Pop(), "Dn2CppObject*")})");
-                return true;
-            // ToString(value, IFormatProvider), as the primitive's own ToString(provider):
-            // an integer asks the provider only for the sign of a negative value, a float
-            // prints its round-trip form (not the double path, so 0.1f prints "0.1").
-            case ("System.Convert", "ToString")
-                when sig.ParameterTypes is [{ Primitive: PrimitiveTypeCode.Int32 or PrimitiveTypeCode.Int64
-                    or PrimitiveTypeCode.SByte or PrimitiveTypeCode.Byte or PrimitiveTypeCode.Int16 or PrimitiveTypeCode.UInt16 } num,
-                    { Kind: TypeKind.Class }]:
+                when sig.ParameterTypes is [_]
+                    || sig.ParameterTypes is [_, var formatProvider] && IsFormatProvider(formatProvider):
             {
-                bool i64 = num.Primitive == PrimitiveTypeCode.Int64;
-                string prov = CastNumberFormatProvider(Pop());
-                string value = Cast(Pop(), i64 ? "int64_t" : "int32_t");
-                Push(StackKind.Ref, "Dn2CppString*",
-                    $"dn2cpp_format_int_c({value}, {(i64 ? 8 : 4)}, nullptr, ({value}) < 0 ? {prov} : nullptr)");
-                return true;
-            }
-            case ("System.Convert", "ToString")
-                when sig.ParameterTypes is [{ Primitive: PrimitiveTypeCode.UInt32 }, { Kind: TypeKind.Class }]:
-                Pop();
-                Push(StackKind.Ref, "Dn2CppString*",
-                    $"dn2cpp_format_uint({Cast(Pop(), "uint32_t")}, 4, nullptr)");
-                return true;
-            case ("System.Convert", "ToString")
-                when sig.ParameterTypes is [{ Primitive: PrimitiveTypeCode.UInt64 }, { Kind: TypeKind.Class }]:
-                Pop();
-                Push(StackKind.Ref, "Dn2CppString*",
-                    $"dn2cpp_format_uint({Cast(Pop(), "uint64_t")}, 8, nullptr)");
-                return true;
-            case ("System.Convert", "ToString")
-                when sig.ParameterTypes is [{ Primitive: PrimitiveTypeCode.Single }, { Kind: TypeKind.Class }]:
-            {
-                string prov = CastNumberFormatProvider(Pop());
-                Push(StackKind.Ref, "Dn2CppString*", $"dn2cpp_float_to_string_c({Cast(Pop(), "float")}, {prov})");
+                var provider = sig.ParameterTypes.Length == 2 ? Pop() : null;
+                Push(StackKind.Ref, "Dn2CppString*", ConvertToStringExpr(sig.ParameterTypes[0], Pop(), provider));
                 return true;
             }
             // Radix overloads: ToString(value, toBase) for base 2/8/10/16.
@@ -764,6 +690,72 @@ internal sealed partial class MethodCompiler
             return true;
         }
         return false;
+    }
+
+    private string ConvertToStringExpr(TypeDesc source, StackEntry value, StackEntry? provider)
+    {
+        if (source.IsString)
+            return Cast(value, "Dn2CppString*");
+        if (source.IsObject)
+        {
+            if (value.KnownNull)
+                return Literals.GetOrAdd("");
+            string obj = Cast(value, "Dn2CppObject*");
+            if (Comp.FindClassByFullName("System.Convert") is null)
+                return $"dn2cpp_object_tostring({obj})";
+            // CoreLib tests IConvertible before IFormattable and forwards the
+            // original provider (including null) to the selected implementation.
+            if (provider is not null)
+                _ = FormatProviderDispatchArgs(provider, dateTime: true);
+            var body = Comp.ReachIntrinsicStaticMethod("System.Convert", "ToString", CoreIntrinsics.IsConvertObjectToString);
+            string arg = provider is null ? "nullptr" : Cast(provider, CppTypes.Of(body.Signature.ParameterTypes[1]));
+            return $"{DirectCallSym(body)}({obj}, {arg})";
+        }
+        if (IsDateTime(source))
+        {
+            if (provider is not null)
+                _ = FormatProviderDispatchArgs(provider, dateTime: true);
+            string arg = provider is null ? "nullptr" : Cast(provider, "Dn2CppObject*");
+            return $"dn2cpp_convert_datetime_to_string({DTVal(value)}, {arg})";
+        }
+        if (IsDecimal(source))
+            return provider is null
+                ? $"dn2cpp_decimal_to_string({DecVal(value)})"
+                : $"dn2cpp_decimal_format_c({DecVal(value)}, nullptr, {CastNumberFormatProvider(provider)})";
+
+        // The default integer format needs a provider only for a negative sign.
+        // Keep unsigned values and single-precision round trips at their own width.
+        switch (source.Primitive)
+        {
+            case PrimitiveTypeCode.Boolean:
+                return $"dn2cpp_bool_to_string({Cast(value, "int32_t")})";
+            case PrimitiveTypeCode.Char:
+                return $"dn2cpp_char_to_string((char16_t)({Cast(value, "int32_t")}))";
+            case PrimitiveTypeCode.Byte or PrimitiveTypeCode.UInt16:
+                return $"dn2cpp_int_to_string({Cast(value, "int32_t")})";
+            case PrimitiveTypeCode.UInt32:
+                return $"dn2cpp_format_uint({Cast(value, "uint32_t")}, 4, nullptr)";
+            case PrimitiveTypeCode.UInt64:
+                return $"dn2cpp_format_uint({Cast(value, "uint64_t")}, 8, nullptr)";
+            case PrimitiveTypeCode.SByte or PrimitiveTypeCode.Int16 or PrimitiveTypeCode.Int32 or PrimitiveTypeCode.Int64:
+            {
+                bool i64 = source.Primitive == PrimitiveTypeCode.Int64;
+                string v = Cast(value, i64 ? "int64_t" : "int32_t");
+                if (provider is null)
+                    return i64 ? $"dn2cpp_long_to_string({v})" : $"dn2cpp_int_to_string({v})";
+                return $"dn2cpp_format_int_c({v}, {(i64 ? 8 : 4)}, nullptr, ({v}) < 0 ? {CastNumberFormatProvider(provider)} : nullptr)";
+            }
+            case PrimitiveTypeCode.Single:
+                return provider is null
+                    ? $"dn2cpp_float_to_string({Cast(value, "float")})"
+                    : $"dn2cpp_float_to_string_c({Cast(value, "float")}, {CastNumberFormatProvider(provider)})";
+            case PrimitiveTypeCode.Double:
+                return provider is null
+                    ? $"dn2cpp_double_to_string({Cast(value, "double")})"
+                    : $"dn2cpp_double_to_string_c({Cast(value, "double")}, {CastNumberFormatProvider(provider)})";
+            default:
+                throw new NotSupportedException($"Unsupported Convert.ToString source: {source}");
+        }
     }
 
     private string PopChangeTypeProvider(MethodSignature<TypeDesc> sig, bool typeCode)

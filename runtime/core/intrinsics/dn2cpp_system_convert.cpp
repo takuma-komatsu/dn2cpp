@@ -532,17 +532,6 @@ int32_t dn2cpp_convert_obj_to_char(Dn2CppObject* v)
     return v != nullptr ? static_cast<int32_t>(static_cast<uint16_t>(dn2cpp_box_read_i64(v))) : 0;
 }
 
-// Convert.ToString(object[, IFormatProvider]): the boxed value's virtual ToString,
-// through the shared dn2cpp_object_tostring dispatch (tostring slot for an overridden
-// body, the primitive formatters for a boxed primitive). A null source yields ""
-// (string.Empty — real .NET's Convert.ToString((object)null); the (string)null
-// identity overload stays null and never comes here), which is exactly what the
-// shared dispatch answers for null.
-Dn2CppString* dn2cpp_convert_obj_to_string(Dn2CppObject* v)
-{
-    return dn2cpp_object_tostring(v);
-}
-
 // Convert.ToDecimal(object): boxed IConvertible dispatch (null -> 0m).
 Dn2CppDecimal dn2cpp_convert_obj_to_decimal(Dn2CppObject* v)
 {
