@@ -1517,7 +1517,7 @@ Dn2CppString* enum_format_value(const Dn2CppTypeInfo* ti, int64_t ev, uint64_t u
             return s;
         }
         default:
-            dn2cpp_throw_format();
+            dn2cpp_throw_sr0(&dn2cpp_format_exception_type, DN2CPP_SR_INVALID_ENUM_FORMAT_SPECIFICATION);
     }
     return nullptr; // unreachable (all arms return or throw)
 }
@@ -1535,7 +1535,7 @@ Dn2CppString* dn2cpp_enum_format(Dn2CppType* t, Dn2CppObject* value, Dn2CppStrin
         dn2cpp_throw_argument_null_param("format");
     const Dn2CppTypeInfo* ti = dn2cpp_enum_type_require(t);
     if (format->length != 1)
-        dn2cpp_throw_format();
+        dn2cpp_throw_sr0(&dn2cpp_format_exception_type, DN2CPP_SR_INVALID_ENUM_FORMAT_SPECIFICATION);
     char16_t fc = format->chars[0];
 
     int32_t byteWidth;
@@ -1605,7 +1605,7 @@ Dn2CppString* dn2cpp_enum_format_raw_integer(Dn2CppType* type, const void* rawDa
                 dn2cpp_throw_argument_param("Enum formatter underlying type does not match enumType.", "enumType");
             break;
         default:
-            dn2cpp_throw_format();
+            dn2cpp_throw_sr0(&dn2cpp_format_exception_type, DN2CPP_SR_INVALID_ENUM_FORMAT_SPECIFICATION);
     }
     uint64_t mask = width == 8 ? ~0ULL : (1ULL << (width * 8)) - 1;
     return enum_format_value(ti, ev, uv, width, isUnsigned, mask, format);

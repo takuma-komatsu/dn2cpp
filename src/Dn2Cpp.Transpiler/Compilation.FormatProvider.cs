@@ -3,6 +3,56 @@ namespace Dn2Cpp;
 internal sealed partial class Compilation
 {
     internal MethodInfo? FormatProviderGetFormat { get; private set; }
+    internal MethodInfo? FormattableDispatch { get; private set; }
+
+    private MethodInfo? FormattableSlot()
+    {
+        if (FormattableDispatch is { } slot)
+            return slot;
+        if (FindClassByFullName("System.IFormattable") is not { } itf)
+            return null;
+        EnsureCompleted(itf);
+        return itf.Methods.FirstOrDefault(m => !m.IsStatic && m.Name == "ToString"
+            && m.Signature.ReturnType.IsString && m.Signature.ParameterTypes is
+                [{ IsString: true }, { Kind: TypeKind.Class, Class.FullName: "System.IFormatProvider" }])
+            ?? throw new NotSupportedException("IFormattable.ToString(string, IFormatProvider) has no supported slot");
+    }
+
+    // A boxed hole dispatches the slot on any allocated implementer. A typed
+    // struct hole instead reaches just its own implementation, without boxing.
+    internal void ReachFormattableDispatch()
+    {
+        if (FormattableDispatch is not null || FormattableSlot() is not { } slot)
+            return;
+        FormattableDispatch = slot;
+        NoteReferencedType(slot.DeclaringClass);
+        ReachUsedVirtual(slot);
+        DrainIfIdle();
+    }
+
+    internal MethodInfo? InterpolationFormatter(ClassInfo c)
+    {
+        if (c.IsEnum || c.IntrinsicCppName is not null || CoreIntrinsics.IsIntrinsicType(c.FullName)
+            || FormattableSlot() is not { } slot || !ImplementsInterface(c, slot.DeclaringClass))
+            return null;
+        return ResolveItfImplOrNull(c, slot);
+    }
+
+    // A formatting intrinsic can synthesize the only box of a struct or
+    // the only use of an enum's runtime identity.
+    internal void ReachFormatBox(TypeDesc type)
+    {
+        if (type is not { Kind: TypeKind.Class, Class: { } cls })
+            return;
+        // IsEnum and IsValueType describe distinct base types in the model.
+        if (EnsureShape(cls).IsEnum)
+            NoteTypeIdentityClosure(type, keepSeed: false);
+        else if (cls.IsValueType && cls.IntrinsicCppName is null && !CoreIntrinsics.IsIntrinsicType(cls.FullName))
+        {
+            ReachValueBox(cls);
+            DrainIfIdle();
+        }
+    }
 
     internal static bool RuntimeNumericProviderConsumer(MethodInfo method) =>
         (method.DeclaringClass.FullName is "System.IFormattable"

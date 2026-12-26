@@ -84,6 +84,34 @@ class Program
 
     private static string Try<T>(Func<T> f) => $"{f()}";
 
+    private readonly struct Money(int value) : IFormattable
+    {
+        public override string ToString() => "plain" + value;
+        public string ToString(string? format, IFormatProvider? provider) =>
+            provider is null ? "fmt(" + (format ?? "null") + ")" : "unexpected provider";
+    }
+
+    internal static void __BoxedFormatGate()
+    {
+        object i = 255, d = 1.5, date = new DateTime(2026, 12, 26);
+        object flags = InterpSubset.Perm.Read | InterpSubset.Perm.Execute;
+        Console.WriteLine($"boxed holes={i:X4}|{d:F2}|{date:yyyy}|{flags:D}");
+        object amount = 1.5m, duration = TimeSpan.FromSeconds(65), id = Guid.Empty;
+        Console.WriteLine($"boxed aligned=[{amount,6:F2}]|{duration:g}|{id:N}");
+
+        Enum asEnum = (Enum)flags;
+        InterpSubset.Perm? optional = (InterpSubset.Perm)flags;
+        object colors = InterpSubset.Color.Green | InterpSubset.Color.Blue;
+        Console.WriteLine($"enum holes={asEnum:X}|{optional:D}|{colors:G}|{colors:F}");
+        try { Console.WriteLine($"invalid enum hole={flags:Q}"); }
+        catch (FormatException) { Console.WriteLine("invalid enum hole=FormatException"); }
+
+        var money = new Money(4);
+        IFormattable formattable = money;
+        Console.WriteLine($"money holes={money}|{money:abc}|{formattable:iface}|{Try(() => money)}");
+        Console.WriteLine("money format=" + string.Format("{0}|{0:abc}", money));
+    }
+
     private enum I8 : sbyte { Signed = sbyte.MinValue }
     private enum U8 : byte { A }
     private enum I16 : short { Short = short.MinValue }

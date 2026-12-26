@@ -1718,16 +1718,39 @@ float dn2cpp_float_parse(Dn2CppString* s)
 // the boxed arg formatted by its runtime type. Numeric holes share their provider
 // and format handling with boxed IFormattable calls.
 
-static Dn2CppString* dn2cpp_format_hole_value(Dn2CppObject* obj, Dn2CppString* spec,
-                                             Dn2CppObject* provider)
+static const Dn2CppTypeInfo* dn2cpp_formattable_interface = nullptr;
+static int32_t dn2cpp_formattable_slot = 0;
+
+void dn2cpp_set_formattable_dispatch(const Dn2CppTypeInfo* interfaceType, int32_t slot)
 {
+    dn2cpp_formattable_interface = interfaceType;
+    dn2cpp_formattable_slot = slot;
+}
+
+Dn2CppString* dn2cpp_format_hole_value(Dn2CppObject* obj, Dn2CppString* spec, Dn2CppObject* provider)
+{
+    if (obj == nullptr || obj->type == nullptr || obj->type == &dn2cpp_string_type)
+        return dn2cpp_object_tostring(obj);
     if (Dn2CppString* formatted = dn2cpp_format_boxed_numeric(obj, spec, provider))
         return formatted;
-    if (spec == nullptr || spec->length == 0)
-        return dn2cpp_object_tostring(obj);
     if (Dn2CppString* formatted = dn2cpp_try_format_boxed_datetime(obj, spec))
         return formatted;
-    // Other boxed types with an explicit spec fall back to default text.
+    if ((obj->type->flags & DN2CPP_TF_ENUM) != 0)
+    {
+        if (spec == nullptr || spec->length == 0)
+            spec = dn2cpp_string_from_utf8("G", 1);
+        return dn2cpp_enum_format(dn2cpp_get_type_from_handle(obj->type), obj, spec);
+    }
+    if (dn2cpp_formattable_interface != nullptr)
+    {
+        if (const void** slots = dn2cpp_try_resolve_interface(obj->type, dn2cpp_formattable_interface))
+        {
+            auto format = reinterpret_cast<Dn2CppString* (*)(Dn2CppObject*, Dn2CppString*, Dn2CppObject*)>(
+                const_cast<void*>(slots[dn2cpp_formattable_slot]));
+            // A null result contributes an empty hole, including alignment padding.
+            return format(obj, spec, provider);
+        }
+    }
     return dn2cpp_object_tostring(obj);
 }
 
@@ -1830,10 +1853,8 @@ static Dn2CppString* dn2cpp_string_format_impl(Dn2CppString* fmt, Dn2CppObject**
                             dn2cpp_throw_format_at(i, DN2CPP_SR_FORMAT_UNCLOSED_ITEM);
                     }
                     int32_t specLen = i - specStart;
-                    char16_t* sbuf;
-                    spec = dn2cpp_string_alloc(&sbuf, specLen);
                     if (specLen > 0)
-                        std::memcpy(sbuf, p + specStart, static_cast<size_t>(specLen) * sizeof(char16_t));
+                        spec = dn2cpp_string_from_chars(p + specStart, specLen);
                 }
             }
             i++; // past '}'

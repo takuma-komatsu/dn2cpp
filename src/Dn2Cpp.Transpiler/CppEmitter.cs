@@ -3372,6 +3372,8 @@ internal sealed partial class CppEmitter
             sb.AppendLine($"    dn2cpp_set_runtime_interface_maps({runtimeMaps.Sym}, {runtimeMaps.Count});");
         if (_c.FormatProviderGetFormat is { } getFormat)
             sb.AppendLine($"    dn2cpp_set_format_provider_dispatch({TypeInfoRef(getFormat.DeclaringClass, "numeric format provider")}, {getFormat.VtableSlot});");
+        if (_c.FormattableDispatch is { } formattable)
+            sb.AppendLine($"    dn2cpp_set_formattable_dispatch({TypeInfoRef(formattable.DeclaringClass, "boxed formatting")}, {formattable.VtableSlot});");
         // The relation rows before any managed code can run a type test: the isinst pair
         // cache must never hold an answer from before.
         if (_relationRowSets is { } rrs)
