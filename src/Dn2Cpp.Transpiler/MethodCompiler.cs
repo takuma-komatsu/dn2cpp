@@ -1048,7 +1048,13 @@ internal sealed partial class MethodCompiler : IEvalStack
                 index += 2;
             else if (insn.OpCode == ILOpCode.Box ? !TryKeepHasFlagOperand(insns, index)
                 : insn.OpCode != ILOpCode.Call || !TryKeepDefaultComparer(insns, index))
+            {
                 TranslateWithPendingReferenceBarriers(insn);
+                if (insn.OpCode is (ILOpCode.Ldfld or ILOpCode.Ldsfld or ILOpCode.Ldobj
+                        or >= ILOpCode.Ldind_i1 and <= ILOpCode.Ldind_ref)
+                    && HasVolatilePrefix(insns, index))
+                    Emit("std::atomic_thread_fence(std::memory_order_acquire);");
+            }
             if (_testedLoads?.Contains(insn.Offset) == true)
                 Top = Top with { Receiver = ReceiverFact.NonNull };
             if (numberResults is not null && numberResults.TryGetValue(insn.Offset, out int narrow))
@@ -1062,6 +1068,14 @@ internal sealed partial class MethodCompiler : IEvalStack
         if (_async is not null)
             EndRuntimeAsyncBody();
         return FinishBody();
+    }
+
+    private static bool HasVolatilePrefix(List<Instruction> insns, int index)
+    {
+        // The CLI permits volatile. and unaligned. in either order.
+        if (index > 0 && insns[index - 1].OpCode == ILOpCode.Unaligned)
+            index--;
+        return index > 0 && insns[index - 1].OpCode == ILOpCode.Volatile;
     }
 
     private void EmitCatchGroupClosuresAt(int offset)
@@ -4350,10 +4364,8 @@ internal sealed partial class MethodCompiler : IEvalStack
                 TaintIfCanonAnyValue(_constrained, "constrained");
                 break;
 
-            // volatile. — a real seq_cst fence before the following load/store (the
-            // multithread model). For a volatile store this gives release ordering
-            // (fence-then-store); for a volatile load it forces a re-read and prevents
-            // hoisting (fence-then-load). Conservative but correct.
+            // Release stores and prevent load hoisting. A load also needs an
+            // acquire fence after its value has been read into the stack temp.
             case ILOpCode.Volatile:
                 Emit("__atomic_thread_fence(__ATOMIC_SEQ_CST);");
                 break;

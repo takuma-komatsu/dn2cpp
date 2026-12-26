@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Real OS threads (System.Threading.Thread). Spawns N worker threads that race a
-# shared counter (Interlocked) and a locked accumulator, joins them, and reads results
-# only after Join — so the output is fully deterministic (N*K) and diffed exact vs real
-# .NET. Also covers ParameterizedThreadStart (boxed arg), a Volatile producer->consumer
+# shared counter (Interlocked) and a locked accumulator, then checks the totals after Join.
+# A volatile field publishes a sequence to a concurrent reader before Join.
+# Also covers ParameterizedThreadStart (boxed arg), a Volatile producer->consumer
 # handoff, Thread.Sleep, and IsAlive. A racy atomics/lock implementation would not
 # reproduce the exact totals, so this is the genuine cross-thread correctness gate.
 # A cross-thread static-constructor cycle completes: the thread whose wait would close
@@ -12,7 +12,7 @@
 # The retained Lock waiter-aging query shares that native-only boundary coverage.
 source "$(dirname "$0")/_common.sh"
 DN2CPP_GATE_EXTRA_INPUTS="${DN2CPP_GATE_EXTRA_INPUTS:-} gates/fixtures/ldftn-local/ThreadingPrivateFixture.cs gates/fixtures/ldftn-local/Program.cs gates/fixtures/ldftn-local/LdftnLocalFixture.csproj gates/expected/threading-private-boundary.txt"
-DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|prefix:before-init-cycle,before-thread-names|threading-private:notification,waiter-clock,malformed-reference,no-ildiet|cli:$(_gate_cli_hash)"
+DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|prefix:before-init-cycle,before-thread-names,before-volatile-handoff|threading-private:notification,waiter-clock,malformed-reference,no-ildiet|cli:$(_gate_cli_hash)"
 gate_prepare_app() {
     local project="$1" out="$2"
     build_proj gates/fixtures/ldftn-local/LdftnLocalFixture.csproj
@@ -48,6 +48,9 @@ gate_extra_asserts() {
         --compare-exact "$out/before-thread-names.stdout"
     gate_output witness "$native" 'thread fresh name=null' 'thread worker names=worker-before/worker-after' \
         'thread cleared name=null' 'thread empty name=True' 'thread names end' --count 1 --policy crlf
+    gate_capture_ok "$out/before-volatile-handoff" run_bounded dotnet "$_CG_APP" before-volatile-handoff
+    gate_output select "$native" "$out/volatile-prefix.stdout" --before 'volatile handoff stale=0' --policy crlf \
+        --compare-exact "$out/before-volatile-handoff.stdout"
 
     gate_capture_ok "$out/thread-name-clr" run_bounded dotnet "$_CG_APP" threading-private-boundary
     gate_output witness "$out/thread-name-clr.stdout" --policy crlf \
