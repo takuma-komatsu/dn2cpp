@@ -85,7 +85,7 @@ internal sealed class TypeDesc
 
     /// <summary>Lazily cached <c>Compilation.MangleArg</c> fragment — write-once and
     /// content-derived, so the never-mutated-after-construction rule above stays honest. The
-    /// Class arm is NOT cached here (it reads the live <c>ClassInfo.CppName</c>, which the
+    /// Class arm is NOT cached here (it reads the live <c>ClassInfo.MangleFragment</c>, which the
     /// CppNamePrefix setter invalidates); the cached arms (SZArray-of-class among them) bake
     /// a CppName-derived string, which is sound only because every CppNamePrefix write
     /// happens in Pass 1 and the first mangle is asked no earlier than Pass 2.</summary>
@@ -1473,7 +1473,19 @@ internal sealed class ClassInfo
     // Cached: Namespace/Name are construction-only; the prefix setter above
     // invalidates on the only other input.
     private string? _cppName;
-    public string CppName => _cppName ??= CppNaming.Sanitize(CppNamePrefix + FullName);
+    public string CppName => _cppName ??= QualifiedName(sanitize: true);
+
+    internal string QualifiedName(bool sanitize)
+    {
+        string name = CppNamePrefix + FullName;
+        if (name.StartsWith(CppNaming.NestedClassPrefix, StringComparison.Ordinal))
+        {
+            // Within this prefix only generated qualifiers end in '_'.
+            // Literal enclosing-type chains end in '.'.
+            name = name.Insert(CppNaming.NestedClassPrefix.Length, CppNamePrefix.EndsWith('_') ? "D" : "U");
+        }
+        return sanitize ? CppNaming.Sanitize(name) : name;
+    }
 
     /// <summary>This class's fragment in a generic-argument mangle. Closed generics
     /// preserve their definition and argument boundaries; other names are escaped
@@ -1486,7 +1498,13 @@ internal sealed class ClassInfo
     internal string MangleFragment => _mangleFragment ??=
         !Handle.IsNil && Context.TypeArgs.Length > 0
             ? Compilation.ClosedTypeMangle(this)
-            : CppNaming.MangleFragment(CppName);
+            : CppNaming.MangleFragment(ArgumentName);
+
+    // A class symbol's reserved-prefix escape would change the enclosing
+    // specialization's name. Reuse the cached spelling for unescaped names.
+    private string ArgumentName => CppName.StartsWith(CppNaming.NestedClassPrefix, StringComparison.Ordinal)
+        ? CppNaming.Sanitize(CppNamePrefix + FullName)
+        : CppName;
 
     /// <summary>A content-derived order key: where this class sits in the *input*
     /// metadata, never where discovery happened to put it in
@@ -1620,6 +1638,10 @@ internal static class CppNaming
         return sb.ToString();
     }
 
+    // The class prefix and its tag must be alphanumeric: a shorter owner
+    // followed by the '_' separating a static field must never spell them.
+    internal const string NestedClassPrefix = "dn2cppNested";
+
     /// <summary>Nested generic definitions preserve punctuation in their symbol stem.
     /// Flat names reserve the same prefix, and '_' is escaped so a literal name cannot
     /// impersonate an encoded separator. Other flat definitions retain their symbols.</summary>
@@ -1715,7 +1737,7 @@ internal static class CppNaming
     private const string NamedTypeMarker = "_Cls";
 
     /// <summary>The generic-argument mangle fragment of a type whose identity is a
-    /// sanitized NAME — a loaded class's <see cref="ClassInfo.CppName"/>, or an external
+    /// sanitized NAME — a loaded class's qualified name before symbol escaping, or an external
     /// reference's sanitized full name. Normally the name itself; a name that could be
     /// read as another type's mangle is suffixed with <see cref="NamedTypeMarker"/>.
     ///

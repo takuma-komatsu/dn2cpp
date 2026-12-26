@@ -140,10 +140,10 @@ internal static class AbiContract
     /// specializations of one definition must serialize as distinct types.</summary>
     private static string CanonicalName(ClassInfo c)
     {
-        string name = c.CppNamePrefix + c.FullName;
+        // A patch resolves ordinary base types and interfaces by their CLR names.
         if (c.Context.TypeArgs.Length == 0)
-            return name;
-        var sb = new StringBuilder(name).Append('[');
+            return c.CppNamePrefix + c.FullName;
+        var sb = new StringBuilder(c.QualifiedName(sanitize: false)).Append('[');
         for (int i = 0; i < c.Context.TypeArgs.Length; i++)
         {
             if (i > 0)

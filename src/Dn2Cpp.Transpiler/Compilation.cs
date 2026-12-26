@@ -2998,19 +2998,45 @@ internal sealed partial class Compilation
         var key = (module.Index, SRME.GetToken(handle));
         if (_genericCppPrefixes.TryGetValue(key, out var prefix))
             return prefix;
-        var type = module.Reader.GetTypeDefinition(handle);
-        var name = (module.Reader.GetString(type.Namespace), module.Reader.GetString(type.Name));
+        var reader = module.Reader;
+        var type = reader.GetTypeDefinition(handle);
+        var name = (reader.GetString(type.Namespace), reader.GetString(type.Name));
+        var declaring = type.GetDeclaringType();
+        string? parentName = declaring.IsNil ? null : reader.GetString(reader.GetTypeDefinition(declaring).Name);
         string full = MethodCompiler.OpenDefBacktickName(module, handle)!;
-        prefix = "";
+        bool scoped = false, qualifyNested = false;
         if (TypeIndex().TryGetValue(name, out var candidates))
+        {
             foreach (var (other, definition) in candidates)
-                if (other != module && MethodCompiler.OpenDefBacktickName(other, definition) == full)
+            {
+                if (other == module && (parentName is null || definition == handle))
+                    continue;
+                if (parentName is not null)
                 {
-                    prefix = "m" + module.Index + "_";
-                    break;
+                    // Reject common leaf names such as Enumerator before building the full chain.
+                    var parent = other.Reader.GetTypeDefinition(definition).GetDeclaringType();
+                    if (parent.IsNil || !other.Reader.StringComparer.Equals(other.Reader.GetTypeDefinition(parent).Name, parentName))
+                        continue;
                 }
+                string candidate = MethodCompiler.OpenDefBacktickName(other, definition)!;
+                if (candidate == full)
+                    scoped = true;
+                else if (parentName is not null && NestedChain(candidate) == NestedChain(full))
+                    qualifyNested = true;
+            }
+        }
+        prefix = scoped ? "m" + module.Index + "_" : "";
+        if (qualifyNested)
+        {
+            // The separator before the flattened name could start another
+            // UTF-16 escape. Delimit the encoded definition by its length.
+            string encoded = GenericIdentitySymbol(full);
+            prefix = CppNaming.NestedClassPrefix + prefix + encoded.Length + "_" + encoded + "_";
+        }
         _genericCppPrefixes.Add(key, prefix);
         return prefix;
+
+        static string NestedChain(string name) => name[(name.LastIndexOf('.', name.IndexOf('+')) + 1)..];
     }
 
     /// <summary>Force-emits one hotupdate-refs.txt root — a closed generic

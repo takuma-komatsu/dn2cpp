@@ -852,7 +852,8 @@ gate_extra_asserts() {
         'nested generic type names end' 'neighbor nested definition=NestedGenericTypeNameSubset.Outer+Box`1' \
         'neighbor flat definition=NestedGenericTypeNameSubset.Outer_Box`1' \
         'neighbor definitions distinct=True' 'reserved shared=String[]/Object[]' \
-        'reserved closed definition=True' 'reserved open-only=dn2cpp_nested_neighbors.Open`1' || return 1
+        'reserved closed definition=True' 'reserved open-only=dn2cpp_nested_neighbors.Open`1' \
+        'nested generic namespaces distinct=True' || return 1
     for witness in 'top|Box`1' 'one class|Box`1' 'one struct|Point`1' \
         'two class|Box`1' 'two struct|Point`1' 'enclosing class|Box`1' \
         'enclosing struct|Point`1' 'enclosing node|Node' \
