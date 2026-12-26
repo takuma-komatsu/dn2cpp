@@ -42,12 +42,8 @@ void dn2cpp_dm_trace(const char* fmt, ...)
     va_end(args);
 }
 
-// Ensure the calling thread is registered with the collector before any GC
-// activity. Kept as a named entry point because GENERATED code calls it
-// (DotnetModuleBackend emits it at the top of every engine-invocable body);
-// the body is the core's shared register-once-and-leave hook, which also
-// serves the GDExtension lane — see dn2cpp_gc_ensure_thread_registered in
-// runtime/core for the full rationale.
+// DotnetModuleBackend emits this call before managed work on engine threads.
+// The core releases each new registration when its thread exits.
 void dn2cpp_dotnetmodule_thread_guard()
 {
     dn2cpp_gc_ensure_thread_registered();

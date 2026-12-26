@@ -311,103 +311,43 @@ void dn2cpp_enable_native_delegate_callback_gc_registration()
 
 void dn2cpp_native_callback_prologue()
 {
-    // Thread registration only matters in a threaded collector build. The wasm
-    // arm compiles without GC_THREADS (single-threaded, and bdwgc's EMSCRIPTEN
-    // arm #errors under it): no foreign host thread can exist, so the prologue is
-    // correctly inert — same empty body as the calloc fallback.
 #if defined(DN2CPP_USE_BOEHM_GC) && defined(GC_THREADS)
-    if (g_host_callback_gc_registration.load(std::memory_order_acquire) == 0
-        && g_delegate_callback_gc_registration.load(std::memory_order_acquire) == 0)
-        return;
-    // Register a foreign host thread with the collector on first entry, and — the
-    // point of the RAII latch below — unregister it when the thread exits.
-    //
-    // Unregistering is mandatory, not tidiness: on Linux bdwgc's pthread_stop_world
-    // signals every entry of its own thread table, so a short-lived foreign thread that
-    // never unregistered leaves a stale entry and every later collection signals a dead
-    // TID until the collector aborts ("Signals delivery fails constantly"); pthread_t
-    // reuse defeats the ESRCH check. On macOS the next collection aborts at once
-    // ("thread_suspend failed").
-    //
-    // So mirror Dn2CppGCThread: a thread_local guard whose destructor drops the
-    // thread-static block and unregisters at thread exit. We latch only when *we*
-    // newly registered the thread, so a thread the collector already owns (main, or a
-    // runtime-spawned one) is left to its real owner and never double-unregistered.
-    //
-    // The guard's destructor belongs to this runtime image. A shared-library host
-    // must stop every callback-capable foreign thread before unloading the image —
-    // the same lifetime rule the callback/export function pointer itself requires.
-    //
-    // Registration requires GC_INIT; if a callback fires before runtime init, fall
-    // through without latching so a later call retries after init.
-    struct NativeCallbackGuard
-    {
-        bool resolved = false;
-        bool ownsRegistration = false;
-        ~NativeCallbackGuard()
-        {
-            if (ownsRegistration)
-            {
-                // Drop the thread-static block first, while still registered —
-                // same ordering as Dn2CppGCThread's destructor.
-                dn2cpp_threadstatic_release();
-                dn2cpp_sync_ctx_release();
-                dn2cpp_isb_pool_release();
-                GC_unregister_my_thread();
-            }
-        }
-    };
-    thread_local NativeCallbackGuard t_guard;
-    if (t_guard.resolved)
-        return;
-    if (!GC_is_init_called())
+    if (g_host_callback_gc_registration.load(std::memory_order_acquire) != 0
+        || g_delegate_callback_gc_registration.load(std::memory_order_acquire) != 0)
+        dn2cpp_gc_ensure_thread_registered();
+#endif
+}
+
+void dn2cpp_gc_ensure_thread_registered()
+{
+#if defined(DN2CPP_USE_BOEHM_GC) && defined(GC_THREADS)
+    thread_local bool t_registered = false;
+    if (t_registered || !GC_is_init_called())
         return;
     if (!GC_thread_is_registered())
     {
         struct GC_stack_base sb;
         if (GC_get_stack_base(&sb) != GC_SUCCESS)
-            dn2cpp_fail("native callback: failed to discover the foreign thread stack");
-        int registration = GC_register_my_thread(&sb);
-        if (registration == GC_SUCCESS)
-            t_guard.ownsRegistration = true; // we registered it => we unregister it
+            dn2cpp_fail("failed to discover the foreign thread stack");
+        if (GC_register_my_thread(&sb) == GC_SUCCESS)
+        {
+            // A stale entry makes the next collection try to suspend a dead thread.
+            // Install a destructor only for registrations we own. The main thread
+            // and Dn2CppGCThread already have owners.
+            struct ForeignThreadGuard
+            {
+                ~ForeignThreadGuard()
+                {
+                    dn2cpp_threadstatic_release();
+                    dn2cpp_sync_ctx_release();
+                    dn2cpp_isb_pool_release();
+                    GC_unregister_my_thread();
+                }
+            };
+            thread_local ForeignThreadGuard guard;
+        }
         else if (!GC_thread_is_registered())
-            dn2cpp_fail("native callback: failed to register the foreign thread with the GC");
-    }
-    t_guard.resolved = true;
-#endif
-}
-
-// Ensure the calling thread is registered with the collector before any GC
-// activity (allocation, collection, stack scan) — the shared hook behind the
-// Godot lanes' entry bridges, which the engine calls from threads it spawned
-// itself (threaded resource loading, WorkerThreadPool, editor import) that
-// Boehm knows nothing about; an unregistered thread's stack is never scanned
-// and a collection triggered from it aborts. Engine threads are persistent, so
-// the right shape is register-once-and-leave (never unregister) — unlike
-// dn2cpp_native_callback_prologue's RAII guard for possibly short-lived foreign
-// host threads, and unlike Dn2CppGCThread's scoped guard for threads the
-// runtime spawns. The thread_local cache keeps the per-call hot path to a
-// single branch. Registration requires GC_INIT (run by dn2cpp_runtime_init at
-// module/extension init); if a call ever fires earlier, fall through without
-// caching so a later call retries after init.
-void dn2cpp_gc_ensure_thread_registered()
-{
-    // Threaded collector build only: the register/probe entry points are
-    // declared by gc.h just under GC_THREADS. The wasm arm compiles without it
-    // (single-threaded; bdwgc's EMSCRIPTEN arm #errors under GC_THREADS), so
-    // there is no foreign engine thread to register and the hook is correctly
-    // inert.
-#if defined(DN2CPP_USE_BOEHM_GC) && defined(GC_THREADS)
-    thread_local bool t_registered = false;
-    if (t_registered)
-        return;
-    if (!GC_is_init_called())
-        return;
-    if (!GC_thread_is_registered())
-    {
-        struct GC_stack_base sb;
-        if (GC_get_stack_base(&sb) == GC_SUCCESS)
-            GC_register_my_thread(&sb); // GC_DUPLICATE is fine — already known
+            dn2cpp_fail("failed to register the foreign thread with the GC");
     }
     t_registered = true;
 #endif
@@ -719,11 +659,8 @@ void* dn2cpp_threadstatic_block(int32_t size)
 
 // Thread exit: .NET drops a dead thread's thread-static values, so free the
 // (uncollectable, hence never collected) block or every dead thread would leak it
-// and everything it references. Called from the GC-thread guard destructor, after
-// which no managed code runs on the thread. Threads the runtime did not spawn
-// never pass through a guard; their blocks are deliberately leaked (such engine/
-// host threads normally live for the process anyway). A foreign thread entering a
-// native callback does pass through that prologue and releases its block on exit.
+// and everything it references. Both runtime and foreign thread guards release
+// this block while the thread is still registered.
 void dn2cpp_threadstatic_release()
 {
     if (t_threadstatic_block != nullptr)
