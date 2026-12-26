@@ -27,7 +27,7 @@
 
 ### Development verification
 
-- Experimental CRI gates are opt-in for Godot-inclusive pre-merge; the normal non-Godot and hosted smoke scopes are unchanged.
+- CRI integration gates are opt-in for Godot-inclusive pre-merge; the normal non-Godot and hosted smoke scopes are unchanged.
 
 See the [full dn2cpp commit diff](https://github.com/takuma-komatsu/dn2cpp/compare/00f5a5d15ba4c38487e5a93cbc6305d148bcbcb3...@@DOCS_REF@@).
 
