@@ -272,6 +272,17 @@ internal static class Program
         Console.WriteLine($"decimal sign={decimal.Sign(-0.1m)}/{decimal.Sign(zero)}/{decimal.Sign(0.1m)}");
         Console.WriteLine($"decimal equality={decimal.Equals(1m, 1.00m)}/{decimal.Equals(1m, -1m)}");
         Console.WriteLine("decimal type code=" + zero.GetTypeCode());
+
+        // One below divisor * 2^32. The integer quotient must stay below
+        // 2^32 even though the leading words alone suggest otherwise.
+        decimal dividend = new decimal(-1, -2, -1, false, 0);
+        decimal divisor = ulong.MaxValue;
+        Console.WriteLine($"decimal wide quotient={dividend / divisor} remainder={dividend % divisor}");
+
+        // The ten discarded digits are 5000000002. The last 2 breaks a tie
+        // that would otherwise round down to the even integer.
+        decimal multiplicand = 5000000000000000000.0000000002m;
+        Console.WriteLine($"decimal above midpoint={multiplicand * 2500000001m}");
     }
 
     private static void ShowCast(string target, string text, Func<decimal, object> convert)

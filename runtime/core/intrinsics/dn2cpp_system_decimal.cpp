@@ -23,9 +23,7 @@ typedef unsigned __int128 dec_u128;
 // Real MSVC (cl.exe) has no 128-bit integer type, not even as an extension
 // (clang-cl defines __clang__ and keeps the native unsigned __int128 above).
 // This reproduces exactly the operations this file uses on dec_u128 over a
-// two-limb {hi,lo} struct. Correctness over speed — decimal arithmetic is not a
-// hot path — so multiplication uses a portable widening 64x64->128 and division
-// a 128-iteration binary long division.
+// two-limb {hi,lo} struct. Full-width division uses binary long division.
 struct dec_u128
 {
     uint64_t hi, lo;
@@ -130,6 +128,52 @@ static const dec_u128 DEC_MANT_MAX = (((dec_u128)0xFFFFFFFFu) << 64) | 0xFFFFFFF
 
 static inline dec_u128 dec_mant(const Dn2CppDecimal& d) { return (((dec_u128)d._hi32) << 64) | d._lo64; }
 
+static constexpr uint64_t DEC_POW10[] = {
+    1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000,
+    10000000000ull, 100000000000ull, 1000000000000ull, 10000000000000ull,
+    100000000000000ull, 1000000000000000ull, 10000000000000000ull,
+    100000000000000000ull, 1000000000000000000ull, 10000000000000000000ull
+};
+
+// A 96-, 64- or 32-bit coefficient has room for 9, 19 or 28 more digits.
+// Outside these bounds the scaled value necessarily exceeds every 96-bit
+// coefficient. Leave it unchanged for callers that need the full sum.
+static inline bool dec_scale_up(dec_u128& m, int places)
+{
+    if (places <= 9)
+        m *= (uint32_t)DEC_POW10[places];
+    else if (m <= UINT64_MAX && places <= 19)
+        m *= DEC_POW10[places];
+    else if (m <= UINT32_MAX)
+        m = (m * DEC_POW10[19]) * DEC_POW10[places - 19];
+    else
+        return false;
+    return true;
+}
+
+// Divide from the most significant word down. The partial remainder always
+// fits in 32 bits, so no step requires a wide division, even on MSVC.
+static inline uint32_t dec_divmod32(dec_u128& m, uint32_t divisor)
+{
+    if (m <= UINT64_MAX)
+    {
+        uint64_t n = (uint64_t)m;
+        m = n / divisor;
+        return (uint32_t)(n % divisor);
+    }
+    uint64_t high = (uint64_t)(m >> 32);
+    dec_u128 q = 0;
+    if (m > DEC_MANT_MAX)
+    {
+        uint64_t top = (uint64_t)(m >> 64);
+        q = (dec_u128)(top / divisor) << 64;
+        high = ((top % divisor) << 32) | (uint32_t)high;
+    }
+    uint64_t low = ((high % divisor) << 32) | (uint32_t)m;
+    m = q | ((dec_u128)(high / divisor) << 32) | (low / divisor);
+    return (uint32_t)(low % divisor);
+}
+
 // Little-endian base-2^32 magnitude, wide enough for 10^28 * 2^96 (~189 bits)
 // plus a carry — 8 limbs (256 bits) is ample.
 struct DecBig { uint32_t d[8]; int n; };
@@ -151,7 +195,7 @@ static void decbig_mul_add_small(DecBig& b, uint32_t mul, uint32_t add)
 }
 static void decbig_mul_pow10(DecBig& b, int e)
 {
-    while (e > 0) { int chunk = e > 9 ? 9 : e; static const uint32_t p10[] = {1,10,100,1000,10000,100000,1000000,10000000,100000000,1000000000}; decbig_mul_add_small(b, p10[chunk], 0); e -= chunk; }
+    while (e > 0) { int chunk = e > 9 ? 9 : e; decbig_mul_add_small(b, (uint32_t)DEC_POW10[chunk], 0); e -= chunk; }
 }
 // Divide in place by a small divisor; returns the remainder.
 static uint32_t decbig_divmod_small(DecBig& b, uint32_t div)
@@ -161,12 +205,7 @@ static uint32_t decbig_divmod_small(DecBig& b, uint32_t div)
     decbig_norm(b);
     return (uint32_t)rem;
 }
-static int decbig_cmp(const DecBig& a, const DecBig& b)
-{
-    if (a.n != b.n) return a.n < b.n ? -1 : 1;
-    for (int i = a.n - 1; i >= 0; i--) if (a.d[i] != b.d[i]) return a.d[i] < b.d[i] ? -1 : 1;
-    return 0;
-}
+
 static DecBig decbig_add(const DecBig& a, const DecBig& b)
 {
     DecBig r; r.n = a.n > b.n ? a.n : b.n; uint64_t carry = 0;
@@ -216,9 +255,8 @@ static dec_u128 decbig_to_u128(const DecBig& b)
 uint32_t dn2cpp_decimal_divmod1e9(Dn2CppDecimal* value)
 {
     dn2cpp_null_check(value);
-    DecBig magnitude = decbig_from_u128(dec_mant(*value));
-    uint32_t remainder = decbig_divmod_small(magnitude, 1000000000u);
-    dec_u128 quotient = decbig_to_u128(magnitude);
+    dec_u128 quotient = dec_mant(*value);
+    uint32_t remainder = dec_divmod32(quotient, 1000000000u);
     value->_hi32 = (uint32_t)(quotient >> 64);
     value->_lo64 = (uint64_t)quotient;
     return remainder;
@@ -242,6 +280,74 @@ static inline void dec_set_sign(Dn2CppDecimal& d, int neg)
     d._flags = dn2cpp_dec_flags(d.scale(), neg);
 }
 
+// For bit lengths b in 1..64, floor(b * 1233/4096) == floor(b * log10(2)).
+// One comparison distinguishes the two possible decimal lengths.
+static inline int dec_digit_count(uint64_t value)
+{
+    if (value == 0) return 0;
+    int estimate = ((64 - __builtin_clzll(value)) * 1233) >> 12;
+    return estimate + (value >= DEC_POW10[estimate]);
+}
+
+static inline Dn2CppDecimal dec_pack_rounded(dec_u128 m, int sign, int scale)
+{
+    // A carry out of the top word gives exactly 2^96. Its last digit is 6,
+    // so the next coarser representation always rounds up.
+    if (m > DEC_MANT_MAX)
+    {
+        if (scale == 0) dn2cpp_overflow();
+        m = DEC_MANT_MAX / 10 + 1;
+        --scale;
+    }
+    return dec_pack(m, sign, scale);
+}
+
+static inline bool dec_round_up(uint64_t rem, uint64_t half, bool odd, bool sticky, int sign, int mode)
+{
+    switch (mode)
+    {
+        case 0: return rem > half || (rem == half && (sticky || odd));
+        case 1: return rem >= half;
+        case 2: return false;
+        case 3: return sign && (rem || sticky);
+        case 4: return !sign && (rem || sticky);
+        default: dn2cpp_throw_invalid_enum_value(mode, "MidpointRounding", "mode");
+    }
+}
+
+// Drop at least one digit. Earlier chunks, including a division's remaining
+// fraction, only distinguish an exact midpoint from a value above it.
+DN2CPP_NOINLINE static dec_u128 dec_round_wide(dec_u128 m, int drop, int sign, int mode, bool sticky)
+{
+    while (drop > 9)
+    {
+        sticky |= dec_divmod32(m, 1000000000u) != 0;
+        drop -= 9;
+    }
+    uint32_t divisor = (uint32_t)DEC_POW10[drop];
+    uint32_t rem = dec_divmod32(m, divisor);
+    return m + dec_round_up(rem, divisor / 2, (uint32_t)m & 1u, sticky, sign, mode);
+}
+
+static DN2CPP_FORCE_INLINE dec_u128 dec_round_places(dec_u128 m, int drop, int sign, int mode, bool sticky)
+{
+    if (m > UINT64_MAX || drop > 19) return dec_round_wide(m, drop, sign, mode, sticky);
+    uint64_t divisor = DEC_POW10[drop];
+    uint64_t q = (uint64_t)m / divisor;
+    uint64_t rem = (uint64_t)m % divisor;
+    return q + dec_round_up(rem, divisor / 2, q & 1u, sticky, sign, mode);
+}
+
+static Dn2CppDecimal dec_reduce_word(dec_u128 m, int sign, int scale, bool sticky = false)
+{
+    // floor(m / 10^k) fits precisely when floor(m / 2^96) < 10^k.
+    int drop = dec_digit_count((uint32_t)(m >> 96));
+    if (drop < scale - 28) drop = scale - 28;
+    if (drop > scale) dn2cpp_overflow();
+    if (drop > 0) m = dec_round_places(m, drop, sign, 0, sticky);
+    return dec_pack_rounded(m, sign, scale - drop);
+}
+
 // Reduce a magnitude (possibly > 96 bits) to fit in 96 bits with scale <= 28,
 // dropping least-significant digits and rounding the result half to even. A
 // non-zero digit dropped before the last one makes a last 5 round up.
@@ -259,12 +365,8 @@ static Dn2CppDecimal dec_reduce_round(DecBig s, int sign, int scale)
     }
     dec_u128 m = decbig_to_u128(s);
     if (lastDropped > 5 || (lastDropped == 5 && (sticky || (m & 1) != 0)))
-    {
         m += 1;
-        // The carry leaves exactly 2^96, whose tenth has remainder 6 and rounds up.
-        if (m > DEC_MANT_MAX) { m = m / 10 + 1; scale--; if (scale < 0) dn2cpp_overflow(); }
-    }
-    return dec_pack(m, sign, scale);
+    return dec_pack_rounded(m, sign, scale);
 }
 
 Dn2CppDecimal dn2cpp_decimal_from_parts(int32_t lo, int32_t mid, int32_t hi, int32_t isNeg, int32_t scale)
@@ -415,107 +517,259 @@ Dn2CppDecimal dn2cpp_decimal_from_float(float v)
     return dn2cpp_decimal_from_double((double)v);
 }
 
-static Dn2CppDecimal dec_addsub(Dn2CppDecimal a, Dn2CppDecimal b, bool subtract)
+static Dn2CppDecimal dec_add_wide(Dn2CppDecimal a, Dn2CppDecimal b)
 {
-    int bsign = subtract ? !b.sign() : b.sign();
-    int scale = a.scale() > b.scale() ? a.scale() : b.scale();
-    DecBig ma = decbig_from_u128(dec_mant(a)); decbig_mul_pow10(ma, scale - a.scale());
-    DecBig mb = decbig_from_u128(dec_mant(b)); decbig_mul_pow10(mb, scale - b.scale());
-    DecBig s; int sign;
-    if ((int)a.sign() == bsign) { s = decbig_add(ma, mb); sign = a.sign(); }
-    else
-    {
-        int c = decbig_cmp(ma, mb);
-        if (c > 0) { s = decbig_sub(ma, mb); sign = a.sign(); }
-        else { s = decbig_sub(mb, ma); sign = bsign; }
-        if (c == 0)
-        {
-            // .NET's DecAddSub keeps a sign on exact cancellation: the smaller-scale
-            // operand's (the left one on equal scales) — except a zero being rescaled,
-            // whose fast path hands back the other operand's effective sign instead.
-            if (a.scale() <= b.scale())
-                sign = (dec_mant(a) == 0 && a.scale() < b.scale()) ? bsign : a.sign();
-            else
-                sign = dec_mant(b) == 0 ? a.sign() : bsign;
-        }
-    }
-    return dec_reduce_round(s, sign, scale);
+    // The lower-scale operand is already known to dominate after alignment.
+    DecBig ma = decbig_from_u128(dec_mant(a));
+    decbig_mul_pow10(ma, b.scale() - a.scale());
+    DecBig mb = decbig_from_u128(dec_mant(b));
+    DecBig sum = a.sign() == b.sign() ? decbig_add(ma, mb) : decbig_sub(ma, mb);
+    return dec_reduce_round(sum, a.sign(), b.scale());
 }
-Dn2CppDecimal dn2cpp_decimal_add(Dn2CppDecimal a, Dn2CppDecimal b) { return dec_addsub(a, b, false); }
-Dn2CppDecimal dn2cpp_decimal_sub(Dn2CppDecimal a, Dn2CppDecimal b) { return dec_addsub(a, b, true); }
+
+static inline Dn2CppDecimal dec_pack_sum(dec_u128 sum, int sign, int scale)
+{
+    if (sum <= DEC_MANT_MAX) return dec_pack(sum, sign, scale);
+    return dec_reduce_word(sum, sign, scale);
+}
+
+Dn2CppDecimal dn2cpp_decimal_add(Dn2CppDecimal a, Dn2CppDecimal b)
+{
+    if (a._flags == b._flags)
+        return dec_pack_sum(dec_mant(a) + dec_mant(b), a.sign(), a.scale());
+
+    // On cancellation the lower-scale operand's sign wins, left on equal
+    // scales. Rescaling a zero instead returns the other operand unchanged.
+    if (a.scale() > b.scale())
+    {
+        Dn2CppDecimal tmp = a;
+        a = b;
+        b = tmp;
+    }
+    dec_u128 ma = dec_mant(a), mb = dec_mant(b);
+    if (a.scale() != b.scale())
+    {
+        if (ma == 0) return b;
+        if (!dec_scale_up(ma, b.scale() - a.scale())) return dec_add_wide(a, b);
+    }
+    if (a.sign() != b.sign() && ma < mb)
+        return dec_pack(mb - ma, b.sign(), b.scale());
+    dec_u128 sum = a.sign() == b.sign() ? ma + mb : ma - mb;
+    return dec_pack_sum(sum, a.sign(), b.scale());
+}
+
+Dn2CppDecimal dn2cpp_decimal_sub(Dn2CppDecimal a, Dn2CppDecimal b)
+{
+    dec_set_sign(b, !b.sign());
+    return dn2cpp_decimal_add(a, b);
+}
 
 Dn2CppDecimal dn2cpp_decimal_mul(Dn2CppDecimal a, Dn2CppDecimal b)
 {
+    int scale = a.scale() + b.scale();
+    int sign = a.sign() ^ b.sign();
     dec_u128 ma = dec_mant(a), mb = dec_mant(b);
-    // As in CoreLib's VarDecMul, the product is default(decimal) when it is zero
-    // and a mantissa is wider than 32 bits, or when both mantissas fit 32 bits and
-    // the scales sum above 47.
-    const bool wide = ma > 0xFFFFFFFFu || mb > 0xFFFFFFFFu;
-    if (wide ? (ma == 0 || mb == 0) : a.scale() + b.scale() > 47)
-        return dec_pack(0, 0, 0);
-    DecBig p = decbig_mul_u128(ma, mb);
-    return dec_reduce_round(p, a.sign() ^ b.sign(), a.scale() + b.scale());
+    // An exact zero keeps its sign and scale only on CoreLib's 32 x 32
+    // path. Above scale 47 even the largest such product rounds to zero.
+    if ((ma | mb) <= UINT32_MAX)
+    {
+        if (scale > 47) return dec_pack(0, 0, 0);
+        uint64_t p = a._lo64 * b._lo64;
+        if (scale <= 28) return dec_pack(p, sign, scale);
+        return dec_reduce_word(p, sign, scale);
+    }
+    if (ma == 0 || mb == 0) return dec_pack(0, 0, 0);
+    if ((a._hi32 | b._hi32) == 0 || ma <= UINT32_MAX || mb <= UINT32_MAX)
+    {
+        dec_u128 p = ma * mb;
+        if (p <= DEC_MANT_MAX && scale <= 28) return dec_pack(p, sign, scale);
+        return dec_reduce_word(p, sign, scale);
+    }
+    return dec_reduce_round(decbig_mul_u128(ma, mb), sign, scale);
 }
 
-// The two div-by-zero guards below raise the same catchable
-// DivideByZeroException the integer div/rem lowering does, so `1.0m / 0m`
-// behaves as it does in real .NET.
+// With a two-word divisor, estimate each quotient word from the leading
+// 32 divisor bits. The partial dividend is less than den * 2^32, so its
+// shifted value fits in 64 bits. Keep the estimate wide until correction,
+// since it can exceed the true quotient by up to two.
+static uint64_t dec_divmod64(dec_u128& num, uint64_t den)
+{
+    int shift = 32 - __builtin_clzll(den);
+    uint64_t top = den >> shift;
+    dec_u128 q = 0;
+    for (int offset = num > DEC_MANT_MAX ? 64 : 32; offset >= 0; offset -= 32)
+    {
+        dec_u128 part = num >> offset;
+        if (part < den) continue;
+        uint64_t digit = (uint64_t)(part >> shift) / top;
+        dec_u128 product = (dec_u128)digit * den;
+        while (product > part)
+        {
+            --digit;
+            product -= den;
+        }
+        q = q | ((dec_u128)digit << offset);
+        num -= product << offset;
+    }
+    uint64_t rem = (uint64_t)num;
+    num = q;
+    return rem;
+}
+
+DN2CPP_NOINLINE static dec_u128 dec_divmod_wide(dec_u128& num, dec_u128 den)
+{
+    if (den <= UINT32_MAX) return dec_divmod32(num, (uint32_t)den);
+    if (den <= UINT64_MAX) return dec_divmod64(num, (uint64_t)den);
+    dec_u128 q = num / den;
+    dec_u128 rem = num - q * den;
+    num = q;
+    return rem;
+}
+
+static inline dec_u128 dec_divmod(dec_u128& num, dec_u128 den)
+{
+    if ((num | den) > UINT64_MAX) return dec_divmod_wide(num, den);
+    uint64_t n = (uint64_t)num, d = (uint64_t)den;
+    num = n / d;
+    return n % d;
+}
+
+DN2CPP_NOINLINE static Dn2CppDecimal dec_div_extend(dec_u128 q, dec_u128 rem, dec_u128 den, int sign, int scale)
+{
+    // Both q and rem fit in 96 bits before each step. Nine more decimal
+    // digits fit in 128 bits, including the new quotient digits.
+    while (rem != 0 && scale < 28 && q <= DEC_MANT_MAX)
+    {
+        int step = scale <= 19 ? 9 : 28 - scale;
+        uint32_t factor = (uint32_t)DEC_POW10[step];
+        dec_u128 base = q * factor;
+        bool last = base > DEC_MANT_MAX;
+        if (last)
+        {
+            step -= dec_digit_count((uint32_t)(base >> 96));
+            if (step == 0) break;
+            factor = (uint32_t)DEC_POW10[step];
+            base = q * factor;
+        }
+        dec_u128 digits = rem * factor;
+        rem = dec_divmod(digits, den);
+        q = base + digits;
+        scale += step;
+        if (last) break;
+    }
+    if (q > DEC_MANT_MAX)
+    {
+        // The final chunk crossed the precision limit. Include all the
+        // remaining fraction in the sticky bit, without first rounding q.
+        Dn2CppDecimal reduced = dec_reduce_word(q, sign, scale, rem != 0);
+        scale = reduced.scale();
+        q = dec_mant(reduced);
+    }
+    else if (scale < 0)
+    {
+        if (rem != 0 || !dec_scale_up(q, -scale) || q > DEC_MANT_MAX) dn2cpp_overflow();
+        return dec_pack(q, sign, 0);
+    }
+    else if (rem * 2 > den || (rem * 2 == den && ((uint32_t)q & 1u)))
+    {
+        q += 1;
+        if (q > DEC_MANT_MAX) return dec_pack_rounded(q, sign, scale);
+    }
+
+    // Only quotients inexact at their natural scale lose trailing zeros.
+    while (scale > 0 && ((uint32_t)q & 1u) == 0)
+    {
+        dec_u128 shorter = q;
+        if (dec_divmod32(shorter, 10) != 0) break;
+        q = shorter;
+        --scale;
+    }
+    return dec_pack(q, sign, scale);
+}
+
+DN2CPP_NOINLINE static Dn2CppDecimal dec_div_large(dec_u128 num, dec_u128 den, int sign, int scale)
+{
+    dec_u128 rem = dec_divmod_wide(num, den);
+    if (rem == 0 && scale >= 0) return dec_pack(num, sign, scale);
+    return dec_div_extend(num, rem, den, sign, scale);
+}
+
 Dn2CppDecimal dn2cpp_decimal_div(Dn2CppDecimal a, Dn2CppDecimal b)
 {
     dec_u128 den = dec_mant(b);
     if (den == 0) dn2cpp_throw_divide_by_zero();
-    dec_u128 num = dec_mant(a);
     int sign = a.sign() ^ b.sign();
+    int scale = a.scale() - b.scale();
+    if ((a._hi32 | b._hi32) != 0) return dec_div_large(dec_mant(a), den, sign, scale);
 
-    dec_u128 Q = num / den;
-    dec_u128 r = num % den;
-    bool inexact = r != 0; // at the natural scale
-    int f = 0; // fractional digits produced
-    while (r != 0)
+    uint64_t q = a._lo64 / b._lo64, rem = a._lo64 % b._lo64;
+    if (rem == 0 && scale >= 0) return dec_pack(q, sign, scale);
+    if ((uint32_t)scale > 19 || (q | b._lo64) > UINT32_MAX)
+        return dec_div_extend(q, rem, den, sign, scale);
+
+    // With 32-bit q and rem < den, both rem * 10^9 and the quotient
+    // extended by nine digits fit in 64 bits.
+    uint64_t n = rem * DEC_POW10[9];
+    q = q * DEC_POW10[9] + n / b._lo64;
+    rem = n % b._lo64;
+    scale += 9;
+    if (rem != 0) return dec_div_extend(q, rem, den, sign, scale);
+
+    // The fractional chunk is nonzero, so it has at most eight trailing zeros.
+    if (q % 100000000 == 0) return dec_pack(q / 100000000, sign, scale - 8);
+    if (q % 10000 == 0) { q /= 10000; scale -= 4; }
+    if (q % 100 == 0) { q /= 100; scale -= 2; }
+    if (q % 10 == 0) { q /= 10; --scale; }
+    return dec_pack(q, sign, scale);
+}
+
+// When alignment would exceed the word path's bounds, the scaled dividend
+// exceeds any divisor. Reduction between chunks keeps the remainder exact.
+DN2CPP_NOINLINE static dec_u128 dec_scaled_rem(dec_u128 num, dec_u128 den, int places)
+{
+    dec_u128 rem = dec_divmod(num, den);
+    while (places > 0)
     {
-        if (f + a.scale() - b.scale() >= 28) break;
-        if (Q > DEC_MANT_MAX / 10) break;
-        r *= 10;
-        Q = Q * 10 + (r / den);
-        r %= den;
-        f++;
+        int step = places > 9 ? 9 : places;
+        dec_u128 scaled = rem * (uint32_t)DEC_POW10[step];
+        rem = dec_divmod(scaled, den);
+        places -= step;
     }
-    if (r != 0 && (2 * r > den || (2 * r == den && (Q & 1) != 0))) { Q += 1; } // round half to even
-    int scale = f + a.scale() - b.scale();
-    // An inexact quotient drops its trailing zeros; an exact one keeps the natural scale.
-    while (inexact && scale > 0 && Q % 10 == 0) { Q /= 10; scale--; }
-    if (scale < 0)
+    return rem;
+}
+
+DN2CPP_NOINLINE static Dn2CppDecimal dec_rem_wide(Dn2CppDecimal a, Dn2CppDecimal b)
+{
+    dec_u128 den = dec_mant(b);
+    dec_u128 num = dec_mant(a);
+    int scale = a.scale();
+    if (scale > b.scale())
     {
-        DecBig qb = decbig_from_u128(Q); decbig_mul_pow10(qb, -scale);
-        return dec_reduce_round(qb, sign, 0);
+        if (!dec_scale_up(den, scale - b.scale())) return a;
     }
-    DecBig qb = decbig_from_u128(Q);
-    return dec_reduce_round(qb, sign, scale);
+    else if (scale < b.scale())
+    {
+        int places = b.scale() - scale;
+        scale = b.scale();
+        if (!dec_scale_up(num, places))
+            return dec_pack(dec_scaled_rem(num, den, places), a.sign(), scale);
+    }
+    // A zero quotient preserves the dividend's original scale and signed zero.
+    if (num < den) return a;
+    return dec_pack(dec_divmod(num, den), a.sign(), scale);
 }
 
 Dn2CppDecimal dn2cpp_decimal_rem(Dn2CppDecimal a, Dn2CppDecimal b)
 {
-    dec_u128 den = dec_mant(b);
-    if (den == 0) dn2cpp_throw_divide_by_zero();
-    // a % b == a - truncate(a/b)*b. Compute on aligned mantissas to keep it exact.
-    int scale = a.scale() > b.scale() ? a.scale() : b.scale();
-    DecBig ma = decbig_from_u128(dec_mant(a)); decbig_mul_pow10(ma, scale - a.scale());
-    DecBig mb = decbig_from_u128(dec_mant(b)); decbig_mul_pow10(mb, scale - b.scale());
-    // A zero quotient preserves the dividend's original scale and signed zero.
-    if (decbig_cmp(ma, mb) < 0) return a;
-    // Compute ma mod mb on magnitudes; result keeps a's sign. Decimal long-division:
-    // find the largest power-of-10 multiple of mb that fits within ma, subtract it
-    // repeatedly, then continue until ma < mb.
-    do
+    if (dec_mant(b) == 0) dn2cpp_throw_divide_by_zero();
+    int delta = a.scale() - b.scale();
+    if (a._hi32 == 0 && dec_mant(b) <= UINT32_MAX && (uint32_t)delta <= 9)
     {
-        // shift mb left (×10) until just larger than ma, then subtract multiples.
-        DecBig t = mb; int shift = 0;
-        DecBig t10 = t; decbig_mul_pow10(t10, 1);
-        while (decbig_cmp(t10, ma) <= 0) { t = t10; t10 = t; decbig_mul_pow10(t10, 1); shift++; }
-        while (decbig_cmp(t, ma) <= 0) ma = decbig_sub(ma, t);
-        (void)shift;
-    } while (decbig_cmp(ma, mb) >= 0);
-    return dec_reduce_round(ma, a.sign(), scale);
+        // The dividend already has the result scale. This includes |a| < |b|.
+        uint64_t divisor = b._lo64 * DEC_POW10[delta];
+        return dec_pack(a._lo64 % divisor, a.sign(), a.scale());
+    }
+    return dec_rem_wide(a, b);
 }
 
 Dn2CppDecimal dn2cpp_decimal_neg(Dn2CppDecimal a) { dec_set_sign(a, !a.sign()); return a; }
@@ -573,10 +827,11 @@ int32_t dn2cpp_decimal_cmp(Dn2CppDecimal a, Dn2CppDecimal b)
     int bsg = bz ? 0 : (b.sign() ? -1 : 1);
     if (asg != bsg) return asg < bsg ? -1 : 1;
     if (asg == 0) return 0; // both zero
-    int scale = a.scale() > b.scale() ? a.scale() : b.scale();
-    DecBig ma = decbig_from_u128(dec_mant(a)); decbig_mul_pow10(ma, scale - a.scale());
-    DecBig mb = decbig_from_u128(dec_mant(b)); decbig_mul_pow10(mb, scale - b.scale());
-    int c = decbig_cmp(ma, mb);
+    dec_u128 ma = dec_mant(a), mb = dec_mant(b);
+    int delta = a.scale() - b.scale();
+    if (delta < 0 && !dec_scale_up(ma, -delta)) return asg;
+    if (delta > 0 && !dec_scale_up(mb, delta)) return -asg;
+    int c = (ma > mb) - (ma < mb);
     return asg > 0 ? c : -c; // negatives: larger magnitude is smaller
 }
 
@@ -611,8 +866,29 @@ static double dec_to_fp(Dn2CppDecimal a, bool single)
     snprintf(buf + o, sizeof(buf) - (size_t)o, "e-%d", (int)a.scale());
     return single ? (double)strtof(buf, nullptr) : strtod(buf, nullptr);
 }
-double dn2cpp_decimal_to_double(Dn2CppDecimal a) { return dec_to_fp(a, false); }
-float dn2cpp_decimal_to_float(Dn2CppDecimal a) { return (float)dec_to_fp(a, true); }
+
+// When both integers are exactly representable the division is the only
+// rounding. Powers of two don't consume significand bits, so only 5^scale
+// must fit. Apply the sign after conversion to retain negative zero.
+double dn2cpp_decimal_to_double(Dn2CppDecimal a)
+{
+    if (a._hi32 == 0 && a._lo64 <= (1ull << 53) && a.scale() <= 19)
+    {
+        double value = (double)a._lo64 / (double)DEC_POW10[a.scale()];
+        return a.sign() ? -value : value;
+    }
+    return dec_to_fp(a, false);
+}
+
+float dn2cpp_decimal_to_float(Dn2CppDecimal a)
+{
+    if (a._hi32 == 0 && a._lo64 <= (1u << 24) && a.scale() <= 10)
+    {
+        float value = (float)a._lo64 / (float)DEC_POW10[a.scale()];
+        return a.sign() ? -value : value;
+    }
+    return (float)dec_to_fp(a, true);
+}
 
 static uint16_t dec_to_fp16_bits(Dn2CppDecimal a, int fractionBits, int exponentBias)
 {
@@ -667,42 +943,11 @@ uint64_t dn2cpp_decimal_to_u8(Dn2CppDecimal a)
     return (uint64_t)m;
 }
 
-// Drop `drop` least-significant decimal places from a, rounding per the
-// MidpointRounding mode (0 = banker's/ToEven, 1 = away-from-zero, 2 = toward
-// zero, 3 = toward -infinity, 4 = toward +infinity — the directed modes are
-// scale-aware over the dropped digits, exactly like .NET's decimal.Round).
-// Used by Round/Truncate/Floor/Ceiling.
-static Dn2CppDecimal dec_drop_places(Dn2CppDecimal a, int drop, int mode)
+static inline Dn2CppDecimal dec_drop_places(Dn2CppDecimal a, int digits, int mode)
 {
-    if (drop <= 0) return a;
-    if (drop >= a.scale() + 1 + 30) return dec_pack(0, 0, 0);
-    DecBig b = decbig_from_u128(dec_mant(a));
-    uint32_t lastDropped = 0; bool sticky = false;
-    for (int i = 0; i < drop; i++)
-    {
-        if (lastDropped != 0) sticky = true;
-        lastDropped = decbig_divmod_small(b, 10);
-    }
-    dec_u128 m = decbig_to_u128(b);
-    // The mantissa is the magnitude, so "round up" grows away from zero; the
-    // directed modes therefore pick it by the sign of the value.
-    bool anyDropped = sticky || lastDropped != 0;
-    bool roundUp;
-    switch (mode)
-    {
-        case 0: // ToEven: exactly .5 goes to the even neighbor
-            if (lastDropped > 5) roundUp = true;
-            else if (lastDropped < 5) roundUp = false;
-            else roundUp = sticky ? true : ((m & 1) != 0);
-            break;
-        case 1: roundUp = lastDropped >= 5; break;       // AwayFromZero
-        case 2: roundUp = false; break;                  // ToZero: truncate
-        case 3: roundUp = a.sign() && anyDropped; break;   // ToNegativeInfinity
-        case 4: roundUp = !a.sign() && anyDropped; break;  // ToPositiveInfinity
-        default: dn2cpp_throw_invalid_enum_value(mode, "MidpointRounding", "mode");
-    }
-    if (roundUp) m += 1;
-    return dec_pack(m, a.sign(), a.scale() - drop);
+    if (a.scale() <= digits) return a;
+    dec_u128 m = dec_round_places(dec_mant(a), a.scale() - digits, a.sign(), mode, false);
+    return dec_pack(m, a.sign(), digits);
 }
 
 Dn2CppDecimal dn2cpp_decimal_round(Dn2CppDecimal a, int32_t digits, int32_t mode)
@@ -713,8 +958,7 @@ Dn2CppDecimal dn2cpp_decimal_round(Dn2CppDecimal a, int32_t digits, int32_t mode
         dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_DECIMAL_ROUND, "decimals");
     if ((uint32_t)mode > 4u)
         dn2cpp_throw_invalid_enum_value(mode, "MidpointRounding", "mode");
-    if (a.scale() <= digits) return a;
-    return dec_drop_places(a, a.scale() - digits, mode);
+    return dec_drop_places(a, digits, mode);
 }
 
 int64_t dn2cpp_decimal_to_oa_currency(Dn2CppDecimal a)
@@ -744,27 +988,9 @@ Dn2CppDecimal dn2cpp_decimal_from_oa_currency(int64_t value)
     return dec_pack(magnitude, negative, scale);
 }
 
-Dn2CppDecimal dn2cpp_decimal_truncate(Dn2CppDecimal a)
-{
-    if (a.scale() == 0) return a;
-    DecBig b = decbig_from_u128(dec_mant(a));
-    for (int i = 0; i < a.scale(); i++) decbig_divmod_small(b, 10);
-    return dec_pack(decbig_to_u128(b), a.sign(), 0);
-}
-Dn2CppDecimal dn2cpp_decimal_floor(Dn2CppDecimal a)
-{
-    Dn2CppDecimal t = dn2cpp_decimal_truncate(a);
-    if (a.sign() && dn2cpp_decimal_cmp(t, a) != 0) // negative with a fractional part -> toward -inf
-        t = dn2cpp_decimal_sub(t, dn2cpp_decimal_from_i4(1));
-    return t;
-}
-Dn2CppDecimal dn2cpp_decimal_ceiling(Dn2CppDecimal a)
-{
-    Dn2CppDecimal t = dn2cpp_decimal_truncate(a);
-    if (!a.sign() && dn2cpp_decimal_cmp(t, a) != 0) // positive with a fractional part -> toward +inf
-        t = dn2cpp_decimal_add(t, dn2cpp_decimal_from_i4(1));
-    return t;
-}
+Dn2CppDecimal dn2cpp_decimal_truncate(Dn2CppDecimal a) { return dec_drop_places(a, 0, 2); }
+Dn2CppDecimal dn2cpp_decimal_floor(Dn2CppDecimal a) { return dec_drop_places(a, 0, 3); }
+Dn2CppDecimal dn2cpp_decimal_ceiling(Dn2CppDecimal a) { return dec_drop_places(a, 0, 4); }
 
 // Decimal digits of the mantissa into `buf` (no sign), returning the length;
 // always at least "0".
@@ -808,16 +1034,65 @@ static int dec_layout(const Dn2CppDecimal& a, char* out)
     return o;
 }
 
-// decimal.ToString() — the provider-less overload, so the CURRENT culture, like
-// every other no-provider numeric ToString (dn2cpp_nfi_or_current's contract);
-// handing the ASCII layout back untouched would be wrong under, say, a de-DE
-// current culture. Identical to dn2cpp_decimal_format_c(a, nullptr, nullptr),
-// spelled out because that entry point is below this one.
-Dn2CppString* dn2cpp_decimal_to_string(Dn2CppDecimal a)
+// Fill from the right, including any zero padding, and return the unprinted
+// integer part. Copy pairs as UTF-16 without alignment or endian assumptions.
+static inline uint64_t dec_write_digits(char16_t* end, uint64_t value, int count)
+{
+    static constexpr char16_t pairs[] =
+        u"00010203040506070809101112131415161718192021222324"
+        u"25262728293031323334353637383940414243444546474849"
+        u"50515253545556575859606162636465666768697071727374"
+        u"75767778798081828384858687888990919293949596979899";
+    while (count >= 2)
+    {
+        end -= 2;
+        std::memcpy(end, pairs + (value % 100) * 2, 2 * sizeof(char16_t));
+        value /= 100;
+        count -= 2;
+    }
+    if (count != 0)
+    {
+        *--end = (char16_t)(u'0' + value % 10);
+        value /= 10;
+    }
+    return value;
+}
+
+DN2CPP_NOINLINE static Dn2CppString* dec_format_localized(Dn2CppDecimal a, const Dn2CppNumberFormatInfo* nfi)
 {
     char out[80];
     int o = dec_layout(a, out);
-    return dn2cpp_localize_ascii(out, o, dn2cpp_nfi_or_current(nullptr));
+    return dn2cpp_localize_ascii(out, o, nfi);
+}
+
+static Dn2CppString* dec_format_default(Dn2CppDecimal a, const Dn2CppNumberFormatInfo* nfi)
+{
+    int scale = a.scale();
+    bool negative = a.sign() && a._lo64 != 0;
+    if (a._hi32 == 0 && (!scale || (nfi->numberDecimal && nfi->numberDecimal->length == 1))
+        && (!negative || (nfi->negativeSign && nfi->negativeSign->length == 1)))
+    {
+        int whole = dec_digit_count(a._lo64) - scale;
+        if (whole < 1) whole = 1;
+        int length = negative + whole + (scale != 0) + scale;
+        char16_t* dst;
+        Dn2CppString* result = dn2cpp_string_alloc(&dst, length);
+        uint64_t value = a._lo64;
+        if (scale != 0)
+        {
+            value = dec_write_digits(dst + length, value, scale);
+            dst[negative + whole] = nfi->numberDecimal->chars[0];
+        }
+        dec_write_digits(dst + negative + whole, value, whole);
+        if (negative) dst[0] = nfi->negativeSign->chars[0];
+        return result;
+    }
+    return dec_format_localized(a, nfi);
+}
+
+Dn2CppString* dn2cpp_decimal_to_string(Dn2CppDecimal a)
+{
+    return dec_format_default(a, dn2cpp_nfi_or_current(nullptr));
 }
 
 Dn2CppString* dn2cpp_decimal_format_c(Dn2CppDecimal a, Dn2CppString* fmt, const Dn2CppNumberFormatInfo* nfi)
@@ -833,8 +1108,7 @@ Dn2CppString* dn2cpp_decimal_format_c(Dn2CppDecimal a, Dn2CppString* fmt, const 
             return r;
     }
     // Default (including a leading NUL) and G/R without precision preserve the stored scale.
-    char out[80]; int o = dec_layout(a, out);
-    return dn2cpp_localize_ascii(out, o, nfi);
+    return dec_format_default(a, nfi);
 }
 Dn2CppString* dn2cpp_decimal_format(Dn2CppDecimal a, Dn2CppString* fmt)
 {
