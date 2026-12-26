@@ -1528,7 +1528,7 @@ GFSTUB
     else st_bad "default: CRI selection or receipt is incorrect"; fi
     for gate in android web wasm-smoke; do rm "$FAKE/gates/build-and-run-cri-$gate.sh"; done
     DN2CPP_STUB_CRI_PRESENT=0 DN2CPP_STUB_FAIL_Debug=skip \
-        e2e cri-unrelated-skip 1 0 0 "Debug,"
+        e2e cri-unrelated-skip 1 0 0 "Debug," --with-cri
 
     # Phase 0's three outcomes. The one that matters is the middle case: a red
     # culture harness must stop the suites BEFORE they run (empty call list), or
@@ -1794,7 +1794,7 @@ GFSTUB
         st_ok "default: only stock Web templates baked with CRI SDK present"
     else st_bad "default: CRI Web template was baked"; fi
     DN2CPP_STUB_CRI_PRESENT=0 DN2CPP_STUB_FORKWEB_RC=1 DN2CPP_STUB_FORKROOT="$ST_WEBLESS" \
-        e2e forkweb-stock-error-no-cri-sdk 1 0 0 ""
+        e2e forkweb-stock-error-no-cri-sdk 1 0 0 "" --with-cri
 
     # The forkweb probe must schedule exactly the flavor whose builder contract
     # is broken: flavor, emcc and engine provenance are independent terms.
