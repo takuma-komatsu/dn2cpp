@@ -4430,11 +4430,14 @@ internal sealed partial class Compilation
         // Class virtual: the override sits at decl's slot in c's (longer) vtable,
         // which preserves base slot order. Only meaningful when c derives from the
         // declaring type.
-        if (DerivesFromOrIs(c, decl.DeclaringClass)
-            && decl.VtableSlot >= 0 && decl.VtableSlot < c.Vtable.Count
-            && c.Vtable[decl.VtableSlot] is { } over)
+        if (ClassVirtualTarget(c, decl) is { } over)
             Reach(over);
     }
+
+    internal static MethodInfo? ClassVirtualTarget(ClassInfo receiver, MethodInfo declaration) =>
+        DerivesFromOrIs(receiver, declaration.DeclaringClass)
+            && declaration.VtableSlot >= 0 && declaration.VtableSlot < receiver.Vtable.Count
+            ? receiver.Vtable[declaration.VtableSlot] : null;
 
     /// <summary>Reaches <paramref name="c"/>'s implementation of an interface slot it
     /// satisfies only through <b>generic variance</b>: a request for the covariant
