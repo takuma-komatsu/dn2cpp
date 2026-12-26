@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.IO;
 
 static class ArrayStaticRankOneOnlyProgram
 {
@@ -88,6 +89,20 @@ static class ArrayStaticRankOneOnlyProgram
         Console.WriteLine("vector member value slots=" + ArrayRankOneOwner.ReadVectorInt(vectorInts, 0) + ":" + vectorInts[1]
             + ":" + ArrayRankOneOwner.ReadVectorShort(vectorShorts, 0) + ":" + vectorShorts[1]);
         Console.WriteLine("vector Address member identity end");
+
+        var first = new MemoryStream();
+        var replacement = new MemoryStream();
+        Stream[] streams = { first };
+        ref Stream slot = ref ArrayRankOneOwner.StreamLdelema(streams, 0);
+        Console.WriteLine("Stream token reads=" + ReferenceEquals(ArrayRankOneOwner.StreamLdobj(ref slot), first)
+            + "/" + ReferenceEquals(ArrayRankOneOwner.StreamLdelem(streams, 0), first));
+        ArrayRankOneOwner.StreamStobj(ref slot, replacement);
+        Console.WriteLine("Stream token replaced=" + ReferenceEquals(streams[0], replacement));
+        ArrayRankOneOwner.StreamInitobj(ref slot);
+        Console.WriteLine("Stream token cleared=" + (streams[0] is null));
+        AddressFault("Stream load bounds", () => ArrayRankOneOwner.StreamLdelem(streams, 1));
+        AddressFault("Stream covariance", () => ArrayRankOneOwner.StreamLdelema(new MemoryStream[1], 0));
+        AddressFault("Stream bounds before type", () => ArrayRankOneOwner.StreamLdelema(new MemoryStream[1], 1));
     }
 
     static void Check(string name, Type literal)

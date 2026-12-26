@@ -38,6 +38,7 @@
 # ILDiet retains rank-one MD signatures without lower bounds and nested vector distinctions.
 # Nested MD elements retain precise identities through tokens, allocations and casts.
 # Rank-one MD MemberRefs distinguish nested array kinds before overload trimming.
+# Stream TypeRefs exercise ldobj, stobj, initobj, ldelem and writable ldelema.
 # Former gates: array-ops, array-contains, array-range, array-resize, array-sort,
 # array-data-ref, byte-array, getsubarray, packed-array, array-collection, enumarray,
 # arraypool.
@@ -1210,6 +1211,10 @@ gate_output byte-witness "$static_rank1_native" --policy crlf '== vector Address
     'rank1 address vector covariance=ArrayTypeMismatchException/80131503' \
     'rank1 address vector type before bounds=ArrayTypeMismatchException/80131503' \
     'rank1 address vector null=NullReferenceException/80004003' 'vector member readonly=True' \
+    'Stream token reads=True/True' 'Stream token replaced=True' 'Stream token cleared=True' \
+    'rank1 address Stream load bounds=IndexOutOfRangeException/80131508' \
+    'rank1 address Stream covariance=ArrayTypeMismatchException/80131503' \
+    'rank1 address Stream bounds before type=IndexOutOfRangeException/80131508' \
     'vector member value slots=29:11:-123:13' '== static rank1 MD identity ==' \
     'static=System.Int32[*]/Int32[*]/False/1' 'identity=True/True/False' 'static clone=True/23' \
     'static rank1 MD identity end' '== unsized rank1 array signatures ==' 'unsized rank1 array signatures end' \

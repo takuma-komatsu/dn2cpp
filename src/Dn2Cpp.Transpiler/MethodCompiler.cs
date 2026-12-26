@@ -3264,13 +3264,13 @@ internal sealed partial class MethodCompiler : IEvalStack
                 break;
             }
             case ILOpCode.Ldelem:
-                EmitLdelem(ResolveTypeToken(insn.Token));
+                EmitLdelem(ResolveStorageTypeToken(insn.Token));
                 break;
             case ILOpCode.Stelem:
                 EmitStelem(ResolveTypeToken(insn.Token));
                 break;
             case ILOpCode.Ldelema:
-                EmitLdelema(ResolveTypeToken(insn.Token), insn.Token);
+                EmitLdelema(ResolveStorageTypeToken(insn.Token), insn.Token);
                 _readonlyAddress = false;
                 break;
 
@@ -3623,7 +3623,7 @@ internal sealed partial class MethodCompiler : IEvalStack
             // ReadOnlySpan<char>.get_Item's ref into the string buffer).
             case ILOpCode.Initobj:
             {
-                var iot = ResolveTypeToken(insn.Token);
+                var iot = ResolveStorageTypeToken(insn.Token);
                 TaintIfCanonAnyValue(iot, "initobj");
                 string mt = CppTypes.StorageOf(iot);
                 var p = Pop();
@@ -3639,7 +3639,7 @@ internal sealed partial class MethodCompiler : IEvalStack
             }
             case ILOpCode.Ldobj:
             {
-                var t = ResolveTypeToken(insn.Token);
+                var t = ResolveStorageTypeToken(insn.Token);
                 TaintIfCanonAnyValue(t, "ldobj");
                 string ct = CppTypes.Of(t);
                 string mt = CppTypes.StorageOf(t);
@@ -3659,7 +3659,7 @@ internal sealed partial class MethodCompiler : IEvalStack
             }
             case ILOpCode.Stobj:
             {
-                var t = ResolveTypeToken(insn.Token);
+                var t = ResolveStorageTypeToken(insn.Token);
                 TaintIfCanonAnyValue(t, "stobj");
                 string ct = CppTypes.Of(t);
                 string mt = CppTypes.StorageOf(t);
