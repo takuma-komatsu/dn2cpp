@@ -49,8 +49,8 @@
 #       * the GC.CollectionCount / GetGCMemoryInfo bindings over
 #         the vendored Boehm GC, and AssemblyLoadContext.LoadFromAssemblyPath's trap;
 #       * the Thrive startup shape AppDomain.CurrentDomain.GetAssemblies().Where(...)
-#         .Count() — the degraded set must carry the DECLARED Assembly[] runtime
-#         identity, which is why System.Linq is on the -r set below;
+#         .Count() enumerates a nonempty Assembly[] through IEnumerable<Assembly>
+#         and accounts for every entry, including the owner of a live Barrier;
 #       * two null-receiver runtime helpers (dn2cpp_unbox and
 #         dn2cpp_task_exception), which must raise a CATCHABLE NullReferenceException
 #         rather than abort — i.e. the section's tail is an EH-recovery test;
@@ -170,7 +170,7 @@ gate_extra_asserts() {
 # delegate. Keep their tables without adding a closed typeof token to the
 # MakeGenericType formation cases.
 corelib_diff_gate SelfHostPrimSubset System.Linq System.Diagnostics.TraceSource \
-    System.Collections.Specialized System.Security.Claims \
+    System.Collections.Specialized System.Security.Claims System.Threading \
     -r "samples/dotnet/SelfHostPrimSubset/bin/$CONFIG/$TFM/DefaultStructCtorLib.dll" \
     --reflection-root 'RuntimeTypeMakeGenericSubset.Program+MakeGenericPlannedField`1[System.Int32]' \
     --reflection-root 'RuntimeTypeMakeGenericSubset.Program+MakeGenericForwardedField`1[System.Int32]' \

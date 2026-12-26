@@ -204,7 +204,7 @@ internal sealed partial class Compilation
             }
             return;
         }
-        // Retention/reflection cannot revive CoreCLR's native GC and JIT leaves.
+        // Retained callables replay the same runtime primitives as direct calls.
         if (CoreIntrinsics.HasCallableBody(m, CallableBody.CutReplay) && TryNoteCutCallable(m))
         {
             _predTrace.TryAdd(m, _currentScan);
@@ -337,16 +337,8 @@ internal sealed partial class Compilation
         // time, which --measure cannot see at all (it emits no C++).
         if (IsAbsentNetworkPalMember(m.DeclaringClass, m.Name))
             return;
-        // AssemblyLoadContext runtime-load internals + the GetLoadedAssemblies
-        // enumeration query. Their CALL SITES are handled at emit
-        // (MethodCompiler.EmitManagedCall — a trap for the load primitives, an empty
-        // array for GetLoadedAssemblies), so their real bodies must not enter the tree.
-        // GetLoadedAssemblies in particular carries a QCall-marshalling body
-        // (ObjectHandleOnStack over GetLoadedAssembliesInternal) that would otherwise be
-        // scanned and mis-emitted; cut it here, the cut half of that route-with-cut.
-        if (CoreIntrinsics.IsAssemblyLoadContextRuntimeLoad(m.DeclaringClass.FullName, m.Name)
-            || (m.DeclaringClass.FullName == "System.Runtime.Loader.AssemblyLoadContext"
-                && m.Name == "GetLoadedAssemblies"))
+        // EmitManagedCall traps attempts to load a new assembly into this image.
+        if (CoreIntrinsics.IsAssemblyLoadContextRuntimeLoad(m.DeclaringClass.FullName, m.Name))
             return;
         if (AddReachable(m))
         {

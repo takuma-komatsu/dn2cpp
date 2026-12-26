@@ -1,8 +1,10 @@
 extern alias metadataAlias;
 
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
 
 namespace MultiAssembly
 {
@@ -267,7 +269,39 @@ namespace MultiAssembly
             Console.WriteLine("feature-guard=" + (appValue == expected) + "/"
                 + (MiniBcl.FeatureGuards.LibraryValue() == expected) + "/" + MiniBcl.FeatureGuards.CanInspectMembers);
 
+            Assembly[] snapshot = AppDomain.CurrentDomain.GetAssemblies();
+            // CoreCLR returns a covariant RuntimeAssembly[], NativeAOT an exact Assembly[].
+            bool typed = RuntimeFeature.IsDynamicCodeSupported || snapshot.GetType() == typeof(Assembly[]);
+            Console.WriteLine("assembly snapshot=" + typed + "/" + !ReferenceEquals(snapshot, AppDomain.CurrentDomain.GetAssemblies()));
+            Console.WriteLine("assembly discovery=" + Discover(snapshot) + "/" + Discover(AssemblyLoadContext.Default.Assemblies));
             return 0;
+        }
+
+        private static bool Discover(IEnumerable<Assembly> assemblies)
+        {
+            var names = new HashSet<string>();
+            int found = 0;
+            foreach (Assembly assembly in assemblies)
+            {
+                string name = assembly.GetName().Name;
+                if (!names.Add(name))
+                    return false;
+                Type expected = name switch
+                {
+                    "MultiAssembly" => typeof(AssemblyScopeCollision.Box),
+                    "MultiAssemblyAlias" => typeof(metadataAlias::AssemblyScopeCollision.Box),
+                    "MiniCorlib" => typeof(MiniBcl.Tagged),
+                    "System.Private.CoreLib" => typeof(object),
+                    _ => null
+                };
+                if (expected is null)
+                    continue;
+                if (assembly != expected.Assembly || assembly.GetType(expected.FullName, false) != expected
+                    || Array.IndexOf(assembly.GetTypes(), expected) < 0)
+                    return false;
+                found++;
+            }
+            return found == 4;
         }
 
         // A deserializer's LoadDirectObject<T> shape: typeof(T) of the method type

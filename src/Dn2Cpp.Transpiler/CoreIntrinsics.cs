@@ -332,19 +332,22 @@ internal static partial class CoreIntrinsics
         // Process.get_TotalProcessorTime cut just below, not through anything here.
         // AssemblyLoadContext plumbing bounded to benign defaults (the surrounding
         // machinery of the LOAD trapped by IsAssemblyLoadContextRuntimeLoad — see its
-        // doc for why only the load traps and the rest default). All three are the same
+        // doc for why only the load traps and the rest default). These have the same
         // posture as the DotnetModuleBackend's ALC-reload bookkeeping cuts
         // (AddTypeForAlcReloading / TrackAlcForUnloading):
         //  - InitializeAssemblyLoadContext (the [LibraryImport] that mints the native
         //    ALC): default 0 handle. Creating an ALC object is harmless until something
         //    loads into it, and AssemblyLoadContext.Default's init runs this eagerly, so
         //    a trap here would abort startup.
-        //  - GetLoadContextForAssembly (which context loaded an assembly): default null,
-        //    a benign "no custom context" answer.
+        //  - QCallAssembly cannot read a CoreCLR native handle from an interned
+        //    RuntimeAssembly wrapper. Both the handle and the custom context are
+        //    absent, so the managed GetLoadContext returns Default for it.
         //  - PrepareForAssemblyLoadContextRelease (unload bookkeeping, from the ALC
         //    finalizer): no-op. Tears down a native ALC never created here; a finalizer
         //    must not throw.
         [("System.Runtime.Loader.AssemblyLoadContext", "<InitializeAssemblyLoadContext>g____PInvoke|0_0")]
+            = BoundedVerdict.Silent,
+        [("System.Reflection.RuntimeAssembly", "GetUnderlyingNativeHandle")]
             = BoundedVerdict.Silent,
         [("System.Runtime.Loader.AssemblyLoadContext", "GetLoadContextForAssembly")]
             = BoundedVerdict.Silent,
@@ -1305,9 +1308,9 @@ internal static partial class CoreIntrinsics
     /// defaults instead (see s_boundedMethods). Creating an ALC object and querying a
     /// context are harmless until something loads INTO the context, and trapping them would
     /// abort startup — <c>AssemblyLoadContext.Default</c>'s own initialization runs the
-    /// object ctor eagerly. GetLoadedAssemblies answers an empty array at its own call-site
-    /// arm for the same startup-safety reason, and PrepareForAssemblyLoadContextRelease is
-    /// unload bookkeeping bounded to a no-op (a finalizer must not throw).</para></summary>
+    /// object ctor eagerly. GetLoadedAssemblies enumerates the linked image, and
+    /// PrepareForAssemblyLoadContextRelease is unload bookkeeping bounded to a no-op
+    /// (a finalizer must not throw).</para></summary>
     public static bool IsAssemblyLoadContextRuntimeLoad(string declType, string name) =>
         declType == "System.Runtime.Loader.AssemblyLoadContext"
         && name == "<LoadFromPath>g____PInvoke|5_0";

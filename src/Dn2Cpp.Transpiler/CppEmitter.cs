@@ -1219,7 +1219,10 @@ internal sealed partial class CppEmitter
         // emission forward-declares (EmittedClasses) — else an undeclared t_ at the C++ compile.
         AssertNamedStructsDefined();
         Timing.Mark("emit-typeinfos");
-        EmitTypeRegistry(o.BeginDataBlock());
+        var compiledAssemblies = _c.NeedsCompiledAssemblies ? new HashSet<string>(StringComparer.Ordinal) : null;
+        EmitTypeRegistry(o.BeginDataBlock(), compiledAssemblies);
+        if (compiledAssemblies is not null)
+            EmitCompiledAssemblies(o, compiledAssemblies, compiledMethods);
         EmitBindingStandIns(o.Data);
         EmitRuntimeTemplates(o.Data);
         EmitTypeBinds(o.Data);
@@ -6328,7 +6331,7 @@ internal sealed partial class CppEmitter
     /// <summary>Assembly-scoped names resolve leaves and generic definitions.
     /// Handles without a name (constructed types, structurally named arrays) live in a
     /// pointer-only identity index for structural lookup and enumeration.</summary>
-    private void EmitTypeRegistry(StringBuilder sb)
+    private void EmitTypeRegistry(StringBuilder sb, HashSet<string>? compiledAssemblies)
     {
         sb.AppendLine("// ---- type name registry (Type.GetType) ----");
         var seen = new HashSet<(string Name, string? Assembly)>();
@@ -6370,8 +6373,12 @@ internal sealed partial class CppEmitter
             }
             return true;
         }
-        void Add(string? name, string handle, string? assembly = null)
+        void Add(string? name, string handle, string? assembly = null, bool runtimeSeed = false)
         {
+            // A nameless handle still belongs to its assembly. The unconditional
+            // runtime seed table alone is not evidence of a linked module.
+            if (!runtimeSeed && compiledAssemblies is not null && !string.IsNullOrEmpty(assembly))
+                compiledAssemblies.Add(assembly);
             if (name is not null && _namelessTypeInfos.Contains(handle.Substring(1)))
                 name = null;
             if (name is null)
@@ -6394,7 +6401,7 @@ internal sealed partial class CppEmitter
         // resolved through this table, an unresolved one binds to null WITHOUT failing the
         // load, and eh_catch_matches aborts the process the first time it is tested.
         foreach (var (name, handle) in CoreIntrinsics.RuntimeTypeInfoRows())
-            Add(name, handle, CoreIntrinsics.RuntimeTypeInfoAssemblyName(name));
+            Add(name, handle, CoreIntrinsics.RuntimeTypeInfoAssemblyName(name), runtimeSeed: true);
         // A runtime-template level is not a CLR type. Its synthesized clones
         // are interned separately by definition and ordered arguments.
         foreach (var cls in EmittedClasses.Where(c => !c.IsEnum && !IsCanonicalWorld(c)
@@ -6857,6 +6864,27 @@ internal sealed partial class CppEmitter
         public BindingTypeArgumentPattern GetFunctionPointerType(MethodSignature<BindingTypeArgumentPattern> signature) => Unknown;
         public BindingTypeArgumentPattern GetTypeFromSpecification(MetadataReader reader, object? genericContext, TypeSpecificationHandle handle, byte rawTypeKind) =>
             reader.GetTypeSpecification(handle).DecodeSignature(this, genericContext);
+    }
+
+    // The assembly registry also covers reference-only inputs for name lookup.
+    // Discovery is restricted to owners of emitted bodies and type identities.
+    private void EmitCompiledAssemblies(CppOutput output, HashSet<string> names, List<MethodInfo> methods)
+    {
+        names.Add(_c.AppModule.AssemblyName);
+        names.Add("System.Private.CoreLib");
+        if (_c.IntrinsicAssemblyOwners is { } owners)
+            names.UnionWith(owners);
+        foreach (var method in methods)
+            names.Add(method.Module.AssemblyName);
+        // A preservation root can retain a runtime handle without a referencing IL token.
+        foreach (var type in _c.ReferencedTypes.Concat(_c.ForceEmittedClasses))
+            if (CoreIntrinsics.RuntimeTypeInfoSymbol(type) is not null)
+                names.Add(type.Module.AssemblyName);
+        names.Remove("");
+        output.Header.AppendLine($"inline constexpr int32_t dn2cpp_compiled_assembly_count = {names.Count};");
+        output.Header.AppendLine("extern const char* const dn2cpp_compiled_assemblies[];");
+        var literals = names.OrderBy(n => n, StringComparer.Ordinal).Select(CppUtf8Literal);
+        output.Data.AppendLine($"const char* const dn2cpp_compiled_assemblies[] = {{ {string.Join(", ", literals)} }};");
     }
 
     /// <summary>Assembly registry: one entry per loaded module (app + -r references),
