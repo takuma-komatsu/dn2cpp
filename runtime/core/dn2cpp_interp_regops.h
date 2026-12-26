@@ -211,7 +211,9 @@ enum : uint32_t
     X(R_THROW, 157, C1) \
     X(R_RETHROW, 158, C0) \
     /* reserved (verifier-rejected) */ \
-    X(R_EXT, 159, C0)
+    X(R_EXT, 159, C0) \
+    /* filter decision */ \
+    X(R_ENDFILTER, 160, C1)
 
 enum Dn2CppRegOp : uint16_t
 {
@@ -228,8 +230,8 @@ enum : uint32_t
 #undef DN2CPP_REGOP_COUNT_ENTRY
 };
 
-static_assert(kRegOpCount == 160, "the register opcode table is 160 entries (values 0-159)");
-static_assert(R_INVALID == 0 && R_MOV == 1 && R_EXT == 159,
+static_assert(kRegOpCount == R_ENDFILTER + 1, "unexpected register opcode count");
+static_assert(R_INVALID == 0 && R_MOV == 1 && R_EXT == 159 && R_ENDFILTER == 160,
     "the register opcode table anchors moved");
 
 // The list must stay sequential in value: positional lookups (the operand-class

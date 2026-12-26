@@ -626,6 +626,7 @@ internal static class Program
         Counter.AggregateProbe = InterpretedAggregateSubset.Run;
         Counter.InitializerProbe = InterpretedInitializerSubset.Run;
         Counter.BindingIdentityProbe = SameAddBinding;
+        Counter.FilterProbe = InterpretedFilterSubset.Run;
         Counter.GenericIntImportProbe = GenericIntName;
         Counter.GenericStringImportProbe = GenericStringName;
         Counter.GenericVirtualProbe = GenericVirtualNames;
@@ -1370,7 +1371,11 @@ internal sealed class ShadowNote : IDescribable
 {
     public string Describe()
     {
-        throw new InvalidOperationException("shadow probe boom");
+        try { throw new InvalidOperationException("shadow probe boom"); }
+        catch (InvalidOperationException) when (InterpretedFilterSubset.ThrowInFilter())
+        {
+            return "unexpected filter match";
+        }
     }
 
     public int Weight()

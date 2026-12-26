@@ -46,7 +46,7 @@ invariants:
 |-----|------|-------|-------------|
 | 0  | 8 | `magic` | `"DN2BPI\0\0"` |
 | 8  | 4 | `formatVersion` | `DN2CPP_BPI_VERSION` (`runtime/core/dn2cpp_interp.h`); only the current format is accepted |
-| 12 | 4 | `flags` | bit0 selects the register code format (§Register code format — the converter's default; 0 = the stack encoding, forced by `--patch-stackcode`). Loaders reject unknown bits |
+| 12 | 4 | `flags` | Bit 0 selects register code (default) when set and stack code (`--patch-stackcode`) when clear. Bit 1 (`0x2`) marks images with exception filters in either encoding. Loaders reject unknown bits |
 | 16 | 8 | `baseImageAbiHash` | hash of the base-image ABI contract (below). The loader checks it against the running base |
 | 24 | 4 | `sectionCount` | |
 | 28 | 4 | `sectionTableOff` | blob-relative |
@@ -313,9 +313,11 @@ recorded; queries needing those values refuse explicitly.
 - `ldsfld`/`stsfld`: `a` = static-field `EntityRef`. For a PatchEntity ref
   `b` = the declaring TypeTable index, anchoring the lazy-cctor guard; the
   access is a plain slot copy against the image's static storage.
-- `throw`: no operand. `rethrow`: `a` = the **method-relative EHTable index** of
-  the enclosing catch clause (re-raises that handler's caught object; resolved
-  at conversion time, so no runtime handler scan).
+- `throw` has no operand. For `rethrow`, the converter sets `a` to the
+  **method-relative EHTable index** of the innermost enclosing catch or
+  filter handler. Rethrowing preserves the caught object and its trace.
+- `endfilter` (`0xFE11`) consumes the sole `int32` on the evaluation stack.
+  A nonzero result selects the handler and zero continues the search.
 - `leave` (short form normalized): `a` = target instruction index. The eval
   stack empties; the interpreter runs the finally handler of every region left
   between the leave and its target, innermost-first. `endfinally`
@@ -396,13 +398,27 @@ scan relies on. `catchTypeRef` is an Import-tagged type `EntityRef` for catch
 clauses (matched at run time by a base-chain walk of the thrown object's
 type-info; `System.Exception`/`System.Object` are catch-all, the same
 root-type rule as the AOT catch dispatch) and `0xFFFFFFFF` otherwise.
-kind 1 (filter) is defined but outside the converter fence.
 
-Propagation is unified with AOT code: a managed throw rides the runtime's own
-C++ exception (`dn2cpp_throw` / `Dn2CppException`) through interpreted and AOT
-frames alike — each interpreted frame scans its EHTable records
-innermost-first around the dispatch loop, and an unhandled exception continues
-unwinding as the same C++ exception into the AOT caller.
+A filter (`catch ... when`, kind 1) requires `Header.flags` bit 1 and
+`catchTypeRef = 0xFFFFFFFF`. Its condition includes any type test and
+occupies `[filterStart, handlerStart)`, with `0 < filterStart < handlerStart`.
+Other clauses set `filterStart` to `0xFFFFFFFF`. Only exception dispatch can
+enter a condition, and its last instruction must be `endfilter`. The
+converter rejects branches across this boundary and nested EH regions,
+`leave`, `ret`, `rethrow` or `endfinally` within it. A method called from
+the condition can have its own handlers.
+
+The interpreter searches catches and filters in metadata order before
+running intervening `finally` and `fault` handlers in the same frame.
+The filter and the selected handler each start with the original exception
+as the sole stack value and share the method's locals. A managed exception
+escaping the condition counts as false. The search resumes with the original
+exception without stamping a new trace. Invalid-image diagnostics still
+propagate.
+
+An unhandled exception unwinds through interpreted and AOT callers as the
+same `Dn2CppException`. Search is local to each frame, so a callee's
+`finally` handlers run before a caller's filters.
 
 ### VtableDescTable (8)
 `TypeRecord.vtableDescOff` points at
@@ -551,7 +567,7 @@ load-time verifier:
 ### Opcode table (normative)
 
 Values are assigned **sequentially in table order starting at 0** —
-160 opcodes, values 0–159. The set covers exactly the stack interpreter's
+161 opcodes, values 0–160. The set covers exactly the stack interpreter's
 surface: IL the converter fences (`box`/`unbox.any`, `switch`, …) has no
 register opcode, the same way it has no stack-interpreter arm.
 
@@ -771,7 +787,7 @@ sub-dispatch is retained.
 | 151 | `R_LDELEM` | C3 | `r0` = dst, `r1` = array, `r2` = index; `b` = element storage kind |
 | 152 | `R_STELEM` | C3 | `r0` = array, `r1` = index, `r2` = value; `b` = element storage kind |
 
-**Control / EH (153–158).**
+**Control / EH and reserved extension (153–160).**
 
 | value | name | class | operands / semantics |
 |-------|------|-------|----------------------|
@@ -780,26 +796,20 @@ sub-dispatch is retained.
 | 155 | `R_LEAVE` | C0 | `a` = target; the stack interpreter's leave machinery (§Exception handling below) |
 | 156 | `R_ENDFINALLY` | C0 | end finally/fault, as in the stack interpreter |
 | 157 | `R_THROW` | C1 | throw `r0` |
-| 158 | `R_RETHROW` | C0 | `a` = the enclosing catch's method-relative EHTable index, as in the stack encoding |
-
-**Reserved (159).**
-
-| value | name | class | operands / semantics |
-|-------|------|-------|----------------------|
-| 159 | `R_EXT` | C0 | immediate-extension record: `a`/`b` extend the **following** instruction — defined for future ops needing three registers plus two full u32 payloads. Unused; the verifier rejects it |
+| 158 | `R_RETHROW` | C0 | `a` = the enclosing catch or filter handler's method-relative EHTable index |
+| 159 | `R_EXT` | C0 | Reserved for `a`/`b` payloads extending the following instruction. The verifier rejects it |
+| 160 | `R_ENDFILTER` | C1 | `r0` supplies the `int32` filter result |
 
 ### Exception handling
 
-- The EHTable record layout is unchanged; all instruction indices — try and
-  handler ranges, `R_LEAVE` targets, `R_RETHROW`'s clause index — refer to the
-  **register-form stream**.
-- **Catch handler entry**: the exception object is written to `regs[tempBase]`
-  — a catch's entry depth is 1, so the handler body reads it as the depth-0
-  temp. **Finally/fault entry writes no register** (entry depth 0).
-- The `R_LEAVE`/`R_ENDFINALLY` machinery behaves as in the stack interpreter
-  (every finally between the leave and its target runs, innermost-first); its
-  "the eval stack empties" is vacuous here — temps above the target's depth
-  are dead by construction. Filter clauses remain unsupported.
+- The converter remaps try and handler ranges, `filterStart` and `R_LEAVE`
+  targets to **register-form instruction indices**. `R_RETHROW` retains its
+  clause index.
+- Filter conditions and catch handlers, including selected filter handlers,
+  receive the exception in `regs[tempBase]`. Finally and fault handlers
+  start with no live evaluation temps.
+- `R_LEAVE` and `R_ENDFINALLY` follow the stack interpreter's rules. Temps
+  above the target's depth are dead by construction.
 
 ### Load-time verification
 
@@ -1230,10 +1240,11 @@ i.e. `+=`/`-=`) is a conversion-time rejection.
 
 `dn2cpp_patch_load(const void* blob, size_t len) -> Dn2CppInterpImage*`:
 
-1. Validate `magic`/`formatVersion`. Check `baseImageAbiHash` (mismatch
-   throws).
+1. Validate `magic`, `formatVersion`, supported `flags` and `baseImageAbiHash`.
 2. Pin-allocate a `Dn2CppInterpImage` holding `blob` as-is (**code, strings,
-   and metadata are referenced in place — no copies**).
+   and metadata are referenced in place — no copies**). Verify EH ranges,
+   the filters flag, filter boundaries and the terminating `endfilter`
+   before binding imports.
 3. **Bind pass** (the only proportional allocation): pin-allocate
    `ImportBinding[importCount]` and resolve each `ImportRecord`:
    - Type → the type-name registry (may stay null for a pure intrinsic anchor
@@ -1354,8 +1365,8 @@ over the same load pipeline (`runtime/core/dn2cpp_interp.cpp`):
   directory is the normal fresh-install state and loads nothing (returns 0).
 - **Header pre-validation, skip on staleness**: each candidate is whole-read
   once and its 48-byte header checked — length, `magic`, `formatVersion`,
-  `baseImageAbiHash`. A failure skips the file with a one-line stderr
-  diagnostic and the load continues: patches baked against a previous base
+  supported `flags` and `baseImageAbiHash`. A failure skips the file with a
+  one-line stderr diagnostic and the load continues. Patches baked against a previous base
   build are the routine post-base-update deployment state and must never block
   startup (stdout is untouched — it belongs to the program).
 - **Ordering**: survivors are applied in ascending (`patchVersion`, byte-wise
@@ -1488,9 +1499,9 @@ arithmetic/comparison/conversion, intra-patch calls (static and instance,
 bindings — external static and instance calls (scalar/string/AOT-reference
 arguments and returns), `newobj` on AOT reference types, and
 `ldfld`/`stfld`/`ldsfld`/`stsfld` via field imports — and exception handling:
-try/catch/finally/fault regions baked into EHTable records with
-`throw`/`rethrow`/`leave`/`endfinally` (a `newobj` on an exception type binds
-to the runtime's `dn2cpp_exception_new` interception — the uniform
+try/catch/filter/finally/fault regions baked into EHTable records with
+`throw`/`rethrow`/`leave`/`endfilter`/`endfinally` (a `newobj` on an exception
+type binds to the runtime's `dn2cpp_exception_new` interception — the uniform
 message/inner allocation; a patched body constructing a BCL exception that
 declares fields of its own reads them back null, the AOT path having since
 grown a real ctor call the interpreter does not make). Plus reference-type
@@ -1504,9 +1515,9 @@ EntityRef.
 **Outside the fence** (conversion-time `NotSupportedException`): value-type
 instance access (constrained/boxed `this`), boxing (`box`/`unbox.any`),
 `ldtoken`/typeof, address-taking (`ldflda`/`ldelema`), jagged/
-multi-dimensional arrays, filter clauses (`catch ... when`), and generic
-members beyond the closed base-image instantiations of §Generics on the patch
-surface — see also the carve-out list below.
+multi-dimensional arrays and generic members beyond the closed base-image
+instantiations of §Generics on the patch surface — see also the carve-out
+list below.
 
 ## Carve-outs (known boundaries)
 
@@ -1526,8 +1537,7 @@ surface — see also the carve-out list below.
   ToString/GetHashCode/Equals/Finalize overrides (dedicated type-info entries,
   not vtable slots), patch-declared generic virtual methods (a generic method definition has
   no patch body, so its receivers would run the base image's),
-  exception-derived patch bases — and with them patch types in `catch` clauses
-  (C# only catches Exception-derived types) — and filter clauses. Closed
+  and patch types as the `catchTypeRef` of a typed catch. Closed
   generic base-image **types** on the patch surface are supported (§Generics
   on the patch surface); generic **methods** on generic types, generic patch
   types, and nested/value-type generic arguments are not.

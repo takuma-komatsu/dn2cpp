@@ -23,12 +23,13 @@
 // version would misread, a record layout or an import identity (sigShape).
 #define DN2CPP_BPI_VERSION 5u
 
-// Header.flags bits (offset 12). bit0 = register-based bytecode.
+// Header.flags bits (offset 12). Filters require support in both encodings.
 #define DN2CPP_BPI_FLAG_REGCODE 0x1u
+#define DN2CPP_BPI_FLAG_FILTERS 0x2u
 // Mask of flag bits this runtime understands: a BPI carrying any other bit
 // was baked for a newer runtime and must be rejected (or skipped by the
 // directory loader), never silently run through the stack interpreter.
-#define DN2CPP_BPI_FLAGS_SUPPORTED DN2CPP_BPI_FLAG_REGCODE
+#define DN2CPP_BPI_FLAGS_SUPPORTED (DN2CPP_BPI_FLAG_REGCODE | DN2CPP_BPI_FLAG_FILTERS)
 
 // Tagged reference EntityRef (u32): bits 30-31 = tag, bits 0-29 = index (or a
 // PrimitiveTypeCode for the Primitive tag). Sentinel 0xFFFFFFFF = none.
@@ -68,8 +69,7 @@ struct Dn2CppBpiHeader
 {
     char magic[8];             // "DN2BPI\0\0"
     uint32_t formatVersion;    // DN2CPP_BPI_VERSION
-    uint32_t flags;            // bit0 = register-based bytecode (the register
-                               // interpretation of the CodeSection records);
+    uint32_t flags;            // bit0 = register code, bit1 = exception filters
                                // loaders enforce DN2CPP_BPI_FLAGS_SUPPORTED
     uint64_t baseImageAbiHash; // must equal dn2cpp_base_image_abi_hash
     uint32_t sectionCount;

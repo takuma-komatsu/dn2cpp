@@ -35,7 +35,8 @@
 #      --hotupdate-base --shadow-stack, HotUpdatePatch baked to a BPI exactly as
 #      build-and-run-hotupdate-subset.sh does it, and the base's --shadow-trace
 #      mode drives an AOT -> interp -> AOT -> interp chain whose deepest patch
-#      method throws. Stdout is diffed EXACTLY against the frozen
+#      method throws and whose filter also throws. The original throw's trace
+#      is compared exactly against the frozen
 #      gates/expected/shadow-stack-hotupdate.txt: ONE kind-1 trace carrying the
 #      interpreted frames' loader-materialized "DeclType.Method()" names
 #      interleaved between the AOT guards' transpile-baked names. The plain-base

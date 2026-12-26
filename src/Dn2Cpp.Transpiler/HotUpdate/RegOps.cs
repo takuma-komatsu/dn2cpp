@@ -182,8 +182,8 @@ internal enum RegOp : ushort
     R_ENDFINALLY = 156,
     R_THROW = 157,
     R_RETHROW = 158,
-    // reserved (verifier-rejected)
-    R_EXT = 159,
+    R_EXT = 159, // reserved (verifier-rejected)
+    R_ENDFILTER = 160,
 }
 
 /// <summary>Operand-role predicates over <see cref="RegOp"/>, used by the
@@ -195,12 +195,12 @@ internal enum RegOp : ushort
 /// field.</summary>
 internal static class RegOpFold
 {
-    /// <summary>r0 is a source register: value stores, ret/throw, and every
+    /// <summary>r0 is a source register: value stores, ret/throw/endfilter, and every
     /// conditional branch (for compare-branches r0 is the first
     /// operand).</summary>
     public static bool ReadsR0(RegOp op) =>
         op is RegOp.R_STFLD or RegOp.R_STSFLD or RegOp.R_STELEM
-            or RegOp.R_RET or RegOp.R_THROW
+            or RegOp.R_RET or RegOp.R_THROW or RegOp.R_ENDFILTER
         || (op >= RegOp.R_BRTRUE_I32 && op <= RegOp.R_BNE_UN_REF);
 
     /// <summary>r1 is a source register.</summary>

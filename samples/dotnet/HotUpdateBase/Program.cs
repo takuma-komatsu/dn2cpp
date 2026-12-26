@@ -101,8 +101,8 @@ public class Counter
     public static Describer? AggregateProbe;
     public static Describer? InitializerProbe;
     public static Describer? TypeGetterSignatureProbe;
-    // Printed last, so the transcript before it stays a prefix.
     public static Describer? BindingIdentityProbe;
+    public static Describer? FilterProbe;
     // A patch-constructed receiver below GlassShelf, which Main reflects over.
     public static Shelf? PatchShelf;
     // A patch-constructed receiver below Plaque, which Main reflects over.
@@ -692,6 +692,32 @@ public class QuotaEx : InvalidEnumArgumentException
     {
         return "warn:" + s;
     }
+}
+
+// StackTrace is an AOT surface. Compare the two snapshots here because
+// the plain build can omit interpreted frames and platform-dependent PCs.
+public sealed class FilterObservation
+{
+    private Exception? _seen;
+    private string? _trace;
+
+    public bool Record(Exception error)
+    {
+        _seen = error;
+        _trace = error.StackTrace;
+        return true;
+    }
+
+    public bool LoadMissingPatch()
+    {
+        HotUpdate.Load("");
+        return true;
+    }
+
+    public string Describe(Exception first, Exception caught) =>
+        caught.GetType().Name + "/" + caught.Message
+        + " same=" + (first == caught && _seen == caught)
+        + " trace=" + (_trace == caught.StackTrace);
 }
 
 // AOT raisers for four runtime-raised exception types: ArithmeticException,
@@ -1345,6 +1371,8 @@ internal static class Program
             Console.WriteLine(Counter.TypeGetterSignatureProbe());
         if (Counter.BindingIdentityProbe is not null)
             Console.WriteLine(Counter.BindingIdentityProbe());
+        if (Counter.FilterProbe is not null)
+            Console.WriteLine(Counter.FilterProbe());
     }
 
     private static string Describe(MethodInfo method)

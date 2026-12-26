@@ -348,10 +348,17 @@ DN2CPP_GC_STATIC_ROOT Dn2CppInterpImage* g_loadedImages = nullptr;
 // Per-type lazy-cctor guard states (Dn2CppInterpImage::cctorStarted).
 enum : uint8_t { kCctorUntouched = 0, kCctorStarted = 1, kCctorFailed = 2 };
 
+// A bad image must stay diagnosable even inside a filter. A user-thrown
+// NotSupportedException has the same managed type but rejects only the filter.
+struct InterpFailure : Dn2CppException {};
+
 [[noreturn]] void interp_fail(const char* msg)
 {
-    dn2cpp_throw(dn2cpp_exception_new(&dn2cpp_not_supported_exception_type,
-        dn2cpp_string_from_utf8(msg, static_cast<int32_t>(std::strlen(msg))), nullptr));
+    auto* obj = dn2cpp_exception_new(&dn2cpp_not_supported_exception_type,
+        dn2cpp_string_from_utf8(msg, static_cast<int32_t>(std::strlen(msg))), nullptr);
+    dn2cpp_exc_stamp_trace(obj);
+    dn2cpp_exc_inflight_push(obj);
+    throw InterpFailure{ { obj } };
 }
 
 // Only this loader-created subclass carries DN2CPP_TF_PATCH. Trampolines
@@ -1825,6 +1832,78 @@ void build_patch_itf_map(const Dn2CppInterpImage* img, InterpTypeInfo* ti,
 void materialize_patch_methods(Dn2CppInterpImage* img);
 Dn2CppMetadataHandle<Dn2CppMethodInfo> patch_virtual_method(const Dn2CppTypeInfo* receiver, int32_t slot);
 
+constexpr uint16_t kEndFilter = 0xFE11;
+
+// A filter is entered only by the exception search, with its own decision
+// as the sole normal exit. Verify those boundaries before executing any code.
+void verify_filter(const Dn2CppInterpImage* img, const Dn2CppBpiMethod& m, const Dn2CppBpiEH& filter)
+{
+    if (filter.filterStart == 0 || filter.filterStart >= filter.handlerStart
+        || filter.catchTypeRef != DN2CPP_BPI_REF_NONE || m.maxStack == 0
+        || (filter.tryStart < filter.handlerEnd && filter.tryEnd > filter.filterStart))
+        interp_fail("BPI: invalid filter clause");
+    uint32_t first = m.codeOff / sizeof(Dn2CppBpiInsn);
+    if (m.codeOff % sizeof(Dn2CppBpiInsn) != 0 || first + static_cast<uint64_t>(m.codeInsnCount) > img->insnCount)
+        interp_fail("BPI: filter method code out of bounds");
+    const auto* code = img->code + first;
+    const bool reg = img->regCode;
+    if (code[filter.handlerStart - 1].op != (reg ? static_cast<uint16_t>(R_ENDFILTER) : kEndFilter))
+        interp_fail("BPI: filter must end with endfilter");
+    auto inside = [&](uint32_t pc) { return filter.filterStart <= pc && pc < filter.handlerStart; };
+    for (uint32_t i = 0; i < m.ehCount; i++)
+    {
+        const auto& other = img->eh[m.ehStart + i];
+        if (inside(other.tryStart) || inside(other.handlerStart)
+            || (&other != &filter && other.kind == 1 && inside(other.filterStart)))
+            interp_fail("BPI: nested EH inside a filter");
+    }
+    for (uint32_t pc = 0; pc < m.codeInsnCount; pc++)
+    {
+        const auto& insn = code[pc];
+        const uint16_t op = insn.op;
+        bool branch = reg ? op >= R_BR && op <= R_BNE_UN_REF : op >= 0x38 && op <= 0x44;
+        bool leave = reg ? op == R_LEAVE : op == 0xDD;
+        if ((branch || leave) && inside(pc) != inside(insn.a))
+            interp_fail("BPI: branch crosses a filter boundary");
+        bool invalidExit = reg ? op == R_RET || op == R_RET_VOID || op == R_ENDFINALLY || op == R_RETHROW
+                               : op == 0x2A || op == 0xDC || op == 0xFE1A;
+        if (inside(pc) && (leave || invalidExit))
+            interp_fail("BPI: invalid filter exit");
+        if (pc + 1 == filter.filterStart && !leave && !invalidExit
+            && !(reg ? op == R_THROW || op == R_BR : op == 0x7A || op == 0x38))
+            interp_fail("BPI: control falls through into a filter");
+    }
+}
+
+void verify_eh(const Dn2CppInterpImage* img, uint32_t flags)
+{
+    for (uint32_t mi = 0; mi < img->methodCount; mi++)
+    {
+        const auto& m = img->methods[mi];
+        if (m.ehCount == 0)
+            continue;
+        if (m.ehStart + static_cast<uint64_t>(m.ehCount) > img->ehCount)
+            interp_fail("BPI: EH table run out of bounds");
+        for (uint32_t i = 0; i < m.ehCount; i++)
+        {
+            const auto& r = img->eh[m.ehStart + i];
+            if (r.kind > 3)
+                interp_fail("BPI: unknown EH clause kind");
+            if (r.tryStart >= r.tryEnd || r.tryEnd > m.codeInsnCount
+                || r.handlerStart >= r.handlerEnd || r.handlerEnd > m.codeInsnCount)
+                interp_fail("BPI: EH clause range out of bounds");
+            if (r.kind == 1)
+            {
+                if (!(flags & DN2CPP_BPI_FLAG_FILTERS))
+                    interp_fail("BPI: filter clause requires the filters flag");
+                verify_filter(img, m, r);
+            }
+            else if (r.filterStart != DN2CPP_BPI_REF_NONE)
+                interp_fail("BPI: filter offset on a non-filter clause");
+        }
+    }
+}
+
 // ---- register code format: load-time verification ----
 
 // Operand-class lookup for the register opcode table, indexed by opcode value
@@ -1890,10 +1969,10 @@ void verify_reg_code(const Dn2CppInterpImage* img)
     for (uint32_t mi = 0; mi < img->methodCount; mi++)
     {
         const Dn2CppBpiMethod& m = img->methods[mi];
-        uint32_t slotCount = m.argCount + m.localCount;
+        uint64_t slotCount = static_cast<uint64_t>(m.argCount) + m.localCount;
         if (slotCount > kRegSlotLimit || m.maxStack > kRegTempLimit)
             interp_fail("BPI: register frame exceeds the 64-slot/64-temp limits");
-        uint32_t regCount = slotCount + m.maxStack;
+        uint32_t regCount = static_cast<uint32_t>(slotCount) + m.maxStack;
         if (m.codeOff % sizeof(Dn2CppBpiInsn) != 0)
             interp_fail("BPI: misaligned code offset");
         uint32_t first = m.codeOff / sizeof(Dn2CppBpiInsn);
@@ -1936,6 +2015,19 @@ void verify_reg_code(const Dn2CppInterpImage* img)
             }
             switch (insn.op)
             {
+                case R_ENDFILTER:
+                {
+                    bool inFilter = false;
+                    for (uint32_t i = 0; i < m.ehCount; i++)
+                    {
+                        const auto& r = img->eh[m.ehStart + i];
+                        if (r.kind == 1 && r.filterStart <= pc && pc < r.handlerStart)
+                            inFilter = true;
+                    }
+                    if (!inFilter)
+                        interp_fail("BPI: endfilter outside a filter");
+                    break;
+                }
                 case R_RETHROW:
                     if (insn.a >= m.ehCount)
                         interp_fail("BPI: rethrow record index out of bounds");
@@ -2036,6 +2128,8 @@ Dn2CppInterpImage* dn2cpp_patch_load(const void* blobPtr, size_t len)
                 img->fieldCount = s.count;
                 break;
             case DN2CPP_BPI_SEC_METHODTABLE:
+                if (static_cast<uint64_t>(s.count) * sizeof(Dn2CppBpiMethod) != s.length)
+                    interp_fail("BPI: method section extent mismatch");
                 img->methods = reinterpret_cast<const Dn2CppBpiMethod*>(data);
                 img->methodCount = s.count;
                 break;
@@ -2052,10 +2146,14 @@ Dn2CppInterpImage* dn2cpp_patch_load(const void* blobPtr, size_t len)
                 img->parameterMetadataCount = s.count;
                 break;
             case DN2CPP_BPI_SEC_CODE:
+                if (static_cast<uint64_t>(s.count) * sizeof(Dn2CppBpiInsn) != s.length)
+                    interp_fail("BPI: code section extent mismatch");
                 img->code = reinterpret_cast<const Dn2CppBpiInsn*>(data);
                 img->insnCount = s.count;
                 break;
             case DN2CPP_BPI_SEC_EHTABLE:
+                if (static_cast<uint64_t>(s.count) * sizeof(Dn2CppBpiEH) != s.length)
+                    interp_fail("BPI: EH section extent mismatch");
                 img->eh = reinterpret_cast<const Dn2CppBpiEH*>(data);
                 img->ehCount = s.count;
                 break;
@@ -2081,6 +2179,7 @@ Dn2CppInterpImage* dn2cpp_patch_load(const void* blobPtr, size_t len)
     }
     if (img->importCount != h->importCount || img->typeCount != h->patchTypeCount)
         interp_fail("BPI: header counts disagree with the section table");
+    verify_eh(img, h->flags);
 
     if (img->methodCount > 0)
         dn2cpp_gc_store_ref(&img->patchMethods, static_cast<Dn2CppMethodInfo*>(
@@ -2946,12 +3045,13 @@ struct InterpFrame
     int32_t depth;
 };
 
-// How one interp_run invocation completed: a method return, or a finally/
-// fault handler reaching its endfinally/endfault.
+// Nested runs share the frame. Only exception dispatch can request Resume.
 enum class ExecKind
 {
     Return,
     EndFinally,
+    EndFilter,
+    Resume,
 };
 
 struct ExecResult
@@ -3516,12 +3616,89 @@ bool eh_catch_matches(const Dn2CppInterpImage* img, uint32_t catchTypeRef, Dn2Cp
     return dn2cpp_isinst(exc, ti) != nullptr;
 }
 
-// Runs the frame's instructions from `pc` until the method returns or — when
-// entered at a finally/fault handler — the handler's endfinally. Managed
-// exceptions ride the runtime's C++ exception (dn2cpp_throw / Dn2CppException)
-// through interpreted and AOT frames alike; this frame's EH records are
-// scanned innermost-first (metadata order) around the dispatch loop.
-ExecResult interp_run(InterpFrame& f, uint32_t pc)
+using RunFrame = ExecResult (*)(InterpFrame&, uint32_t, bool);
+
+// Filter and catch entry both start with the original exception at depth 0.
+void enter_exception(InterpFrame& f, Dn2CppObject* exc)
+{
+    Slot value{};
+    value.ref = exc;
+    if (f.stack != nullptr)
+    {
+        f.stack[0] = value;
+        f.sp = 1;
+    }
+    else
+        f.frame[f.m->argCount + f.m->localCount] = value;
+}
+
+bool evaluate_filter(InterpFrame& f, const Dn2CppBpiEH& clause, Dn2CppObject* exc, RunFrame run)
+{
+    enter_exception(f, exc);
+    try
+    {
+        ExecResult result = run(f, clause.filterStart, true);
+        if (result.kind != ExecKind::EndFilter)
+            interp_fail("BPI: filter did not reach endfilter");
+        return static_cast<int32_t>(result.value.i) != 0;
+    }
+    catch (const InterpFailure&)
+    {
+        throw;
+    }
+    catch (const Dn2CppException& fault)
+    {
+        dn2cpp_exc_inflight_pop(fault.obj);
+        return false;
+    }
+}
+
+ExecResult dispatch_exception(InterpFrame& f, uint32_t& pc, Dn2CppObject* exc, RunFrame run)
+{
+    // Keep the original rooted through both passes. A finally can supersede
+    // it by throwing or transferring control to an enclosing handler.
+    struct Inflight
+    {
+        Dn2CppObject* obj;
+        ~Inflight() { if (obj != nullptr) dn2cpp_exc_inflight_pop(obj); }
+    } root{exc};
+
+    // Search in metadata order before any finally changes the state a
+    // filter sees. The search is local to this interpreted frame.
+    uint16_t match = 0;
+    for (; match < f.m->ehCount; match++)
+    {
+        const auto& r = f.eh[match];
+        if (pc < r.tryStart || pc >= r.tryEnd)
+            continue;
+        if ((r.kind == 0 && eh_catch_matches(f.img, r.catchTypeRef, exc))
+            || (r.kind == 1 && evaluate_filter(f, r, exc, run)))
+            break;
+    }
+    for (uint16_t i = 0; i < match; i++)
+    {
+        const auto& r = f.eh[i];
+        if ((r.kind != 2 && r.kind != 3) || pc < r.tryStart || pc >= r.tryEnd)
+            continue;
+        f.sp = 0;
+        ExecResult fin = run(f, r.handlerStart, false);
+        if (fin.kind != ExecKind::EndFinally)
+            return fin;
+    }
+    if (match == f.m->ehCount)
+    {
+        root.obj = nullptr; // The same C++ throw carries the root into the caller.
+        throw;
+    }
+    f.handlerExc[match] = exc;
+    enter_exception(f, exc);
+    pc = f.eh[match].handlerStart;
+    return { ExecKind::Resume, Slot{} };
+}
+
+// A filter runs against the same locals. Its faults go straight back to
+// evaluate_filter, bypassing the enclosing handlers of its instruction range.
+ExecResult interp_run(InterpFrame& f, uint32_t pc, bool filtering = false)
 {
     const Dn2CppInterpImage* img = f.img;
     const Dn2CppBpiMethod& m = *f.m;
@@ -4334,6 +4511,10 @@ ExecResult interp_run(InterpFrame& f, uint32_t pc)
                     case 0xDC: // endfinally / endfault — hand control back to whoever
                                // ran this handler (a leave routing or the unwinder)
                         return { ExecKind::EndFinally, Slot{} };
+                    case kEndFilter:
+                        if (!filtering || sp != 1)
+                            interp_fail("BPI: endfilter requires a single value in a running filter");
+                        return { ExecKind::EndFilter, pop() };
                     case 0x7A: // throw — the runtime's own unwinding machine
                         dn2cpp_throw(static_cast<Dn2CppObject*>(pop().ref));
                     case 0xFE1A: // rethrow (a = the enclosing catch's method-relative
@@ -4359,54 +4540,13 @@ ExecResult interp_run(InterpFrame& f, uint32_t pc)
             if (!haveLeave)
                 interp_fail("BPI: method body fell off the end (missing ret)");
         }
-        catch (Dn2CppException& ex)
+        catch (const Dn2CppException& ex)
         {
-            // The two-pass EH walk fused over the innermost-first record
-            // order: every finally/fault whose protected range contains the
-            // faulting pc and that sits inner to the matching catch runs
-            // before the catch handler gets control; with no matching catch
-            // in this frame every enclosing finally/fault runs and the
-            // exception continues out through the same C++ throw — an outer
-            // interpreter frame or an AOT try around dn2cpp_interp_exec picks
-            // it up, one unwinding machine end to end.
-            Dn2CppObject* exc = ex.obj;
-            int32_t match = -1;
-            for (uint16_t i = 0; i < m.ehCount && match < 0; i++)
-            {
-                const Dn2CppBpiEH& r = f.eh[i];
-                if (!(r.tryStart <= pc && pc < r.tryEnd))
-                    continue;
-                switch (r.kind)
-                {
-                    case 0: // catch
-                        if (eh_catch_matches(img, r.catchTypeRef, exc))
-                            match = static_cast<int32_t>(i);
-                        break;
-                    case 2: // finally
-                    case 3: // fault
-                    {
-                        sp = 0;
-                        ExecResult fin = interp_run(f, r.handlerStart);
-                        if (fin.kind != ExecKind::EndFinally)
-                            return fin;
-                        break;
-                    }
-                    default:
-                        interp_fail("interp: filter clauses are outside the interpreted surface");
-                }
-            }
-            if (match < 0)
+            if (filtering)
                 throw;
-            // The object now lives in this frame's conservatively scanned
-            // arrays, so the in-flight root can drop; rethrow re-raises
-            // through dn2cpp_throw, which pushes it again.
-            dn2cpp_exc_inflight_pop(exc);
-            f.handlerExc[match] = exc;
-            sp = 0;
-            Slot v{};
-            v.ref = exc;
-            stack[sp++] = v;
-            pc = f.eh[match].handlerStart;
+            ExecResult result = dispatch_exception(f, pc, ex.obj, interp_run);
+            if (result.kind != ExecKind::Resume)
+                return result;
         }
     }
 }
@@ -4439,14 +4579,13 @@ ExecResult interp_run(InterpFrame& f, uint32_t pc)
 // a C3 opcode's r2 in a's low byte). verify_reg_code has already validated every
 // opcode, register operand, branch target and call window at load, so the arms
 // trust the registers.
-ExecResult interp_run_reg(InterpFrame& f, uint32_t pc)
+ExecResult interp_run_reg(InterpFrame& f, uint32_t pc, bool filtering = false)
 {
     const Dn2CppInterpImage* img = f.img;
     const Dn2CppBpiMethod& m = *f.m;
     const Dn2CppBpiInsn* code = f.code;
     Slot* regs = f.frame;
     int32_t depth = f.depth;
-    const uint32_t tempBase = m.argCount + m.localCount;
 
     auto branch_target = [&](uint32_t t) -> uint32_t {
         if (t >= m.codeInsnCount)
@@ -5139,6 +5278,10 @@ ExecResult interp_run_reg(InterpFrame& f, uint32_t pc)
                         break;
                     case R_ENDFINALLY: // hand control back to whoever ran this handler
                         return { ExecKind::EndFinally, Slot{} };
+                    case R_ENDFILTER:
+                        if (!filtering)
+                            interp_fail("BPI: endfilter outside a running filter");
+                        return { ExecKind::EndFilter, regs[r0] };
                     case R_THROW: // throw regs[r0] — the runtime's own unwinding machine
                         dn2cpp_throw(static_cast<Dn2CppObject*>(regs[r0].ref));
                     case R_RETHROW: // a = the enclosing catch's method-relative EH index
@@ -5165,45 +5308,13 @@ ExecResult interp_run_reg(InterpFrame& f, uint32_t pc)
             if (!haveLeave)
                 interp_fail("BPI: method body fell off the end (missing ret)");
         }
-        catch (Dn2CppException& ex)
+        catch (const Dn2CppException& ex)
         {
-            // The same fused two-pass EH walk as interp_run; nested handler
-            // runs recurse into interp_run_reg over the shared register file.
-            Dn2CppObject* exc = ex.obj;
-            int32_t match = -1;
-            for (uint16_t i = 0; i < m.ehCount && match < 0; i++)
-            {
-                const Dn2CppBpiEH& r = f.eh[i];
-                if (!(r.tryStart <= pc && pc < r.tryEnd))
-                    continue;
-                switch (r.kind)
-                {
-                    case 0: // catch
-                        if (eh_catch_matches(img, r.catchTypeRef, exc))
-                            match = static_cast<int32_t>(i);
-                        break;
-                    case 2: // finally
-                    case 3: // fault
-                    {
-                        ExecResult fin = interp_run_reg(f, r.handlerStart);
-                        if (fin.kind != ExecKind::EndFinally)
-                            return fin;
-                        break;
-                    }
-                    default:
-                        interp_fail("interp: filter clauses are outside the interpreted surface");
-                }
-            }
-            if (match < 0)
+            if (filtering)
                 throw;
-            dn2cpp_exc_inflight_pop(exc);
-            f.handlerExc[match] = exc;
-            // Catch entry: the exception object is the handler's depth-0 temp
-            // (a catch's entry depth is 1); finally/fault entry writes nothing.
-            Slot v{};
-            v.ref = exc;
-            regs[tempBase] = v;
-            pc = f.eh[match].handlerStart;
+            ExecResult result = dispatch_exception(f, pc, ex.obj, interp_run_reg);
+            if (result.kind != ExecKind::Resume)
+                return result;
         }
     }
 }
@@ -5257,7 +5368,7 @@ Slot interp_call(const Dn2CppInterpImage* img, uint32_t methodIdx, const Slot* a
         st->depth++;
         __shadowFrame.s = st;
     }
-    uint32_t slotCount = m.argCount + m.localCount;
+    uint64_t slotCount = static_cast<uint64_t>(m.argCount) + m.localCount;
     if (slotCount > static_cast<uint32_t>(kMaxFrame))
         interp_fail("interp: frame larger than 64 slots needs a later slice (arena frames)");
     if (m.maxStack > kMaxStack)
@@ -5274,29 +5385,10 @@ Slot interp_call(const Dn2CppInterpImage* img, uint32_t methodIdx, const Slot* a
         interp_fail("BPI: method code out of bounds");
     const Dn2CppBpiInsn* code = img->code + first;
 
-    // The method's EHTable run, bounds-checked up front so the dispatch-loop
-    // scans stay branch-light.
-    const Dn2CppBpiEH* eh = nullptr;
-    if (m.ehCount > 0)
-    {
-        if (m.ehCount > kMaxEH)
-            interp_fail("interp: more than 32 EH records per method needs a later slice");
-        if (img->eh == nullptr
-            || m.ehStart + static_cast<uint64_t>(m.ehCount) > img->ehCount)
-            interp_fail("BPI: EH table run out of bounds");
-        eh = img->eh + m.ehStart;
-        for (uint16_t i = 0; i < m.ehCount; i++)
-        {
-            const Dn2CppBpiEH& r = eh[i];
-            if (r.kind == 1)
-                interp_fail("interp: filter clauses are outside the interpreted surface");
-            if (r.kind != 0 && r.kind != 2 && r.kind != 3)
-                interp_fail("BPI: unknown EH clause kind");
-            if (r.tryStart >= r.tryEnd || r.tryEnd > m.codeInsnCount
-                || r.handlerStart >= r.handlerEnd || r.handlerEnd > m.codeInsnCount)
-                interp_fail("BPI: EH clause range out of bounds");
-        }
-    }
+    // The loader validates EH ranges. An unused method need not fit this frame.
+    if (m.ehCount > kMaxEH)
+        interp_fail("interp: more than 32 EH records per method needs a later slice");
+    const Dn2CppBpiEH* eh = m.ehCount == 0 ? nullptr : img->eh + m.ehStart;
 
     if (img->regCode)
     {
@@ -5723,8 +5815,8 @@ uint8_t* hotupdate_read_file(const char* path, size_t* outLen, const char** err)
 }
 
 // Shared managed-path front end of the single-file drivers: UTF-8 conversion,
-// whole read, load. IO failures are managed NotSupportedExceptions like every
-// other loader failure.
+// whole read, load. File errors are ordinary managed faults, including when
+// user code calls this API inside an exception filter.
 Dn2CppInterpImage* hotupdate_load_path(Dn2CppString* bpiPath)
 {
     char* path = hotupdate_path_utf8(bpiPath, "bpiPath");
@@ -5732,7 +5824,7 @@ Dn2CppInterpImage* hotupdate_load_path(Dn2CppString* bpiPath)
     const char* err = nullptr;
     uint8_t* blob = hotupdate_read_file(path, &len, &err);
     if (blob == nullptr)
-        interp_fail(err);
+        dn2cpp_throw_not_supported_msg(err);
     return dn2cpp_patch_load(blob, len);
 }
 
@@ -5742,7 +5834,7 @@ void dn2cpp_hotupdate_run(Dn2CppString* bpiPath)
 {
     Dn2CppInterpImage* img = hotupdate_load_path(bpiPath);
     if (img->entryMethodIdx == DN2CPP_BPI_REF_NONE)
-        interp_fail("hotupdate: the BPI has no entry method");
+        dn2cpp_throw_not_supported_msg("hotupdate: the BPI has no entry method");
     dn2cpp_interp_exec(img, img->entryMethodIdx);
 }
 

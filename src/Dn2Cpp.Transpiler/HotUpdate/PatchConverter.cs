@@ -75,8 +75,8 @@ internal static class PatchConverter
     /// <summary>One exception region normalized to instruction-index ranges
     /// (half-open), kept in metadata order — ECMA-335 orders the table
     /// innermost-first, which is the order the interpreter's linear EH scan
-    /// relies on. Kind values match the EHTable encoding (0=catch / 2=finally /
-    /// 3=fault; filters are fenced out).</summary>
+    /// relies on. Kind values match the EHTable encoding (0=catch / 1=filter /
+    /// 2=finally / 3=fault).</summary>
     private sealed class EHRegion
     {
         public required uint Kind;
@@ -84,7 +84,9 @@ internal static class PatchConverter
         public required uint TryEnd;
         public required uint HandlerStart;
         public required uint HandlerEnd;
+        public required uint FilterStart;
         public required uint CatchTypeRef;
+        public bool IsCatchHandler => Kind is 0u or 1u;
     }
 
     // EntityRef encodings (docs/BPI-FORMAT.md "Tagged reference EntityRef").
@@ -1125,8 +1127,9 @@ internal static class PatchConverter
     /// undecidable, is rejected). Exception regions bake into EHTable records
     /// (instruction-index ranges, metadata order = innermost-first); handler
     /// entries are pre-seeded with their ECMA entry stack (the exception object
-    /// for catch, empty for finally/fault). Returns the instruction count, the
-    /// body's declared max stack depth, and the method's EHTable run.
+    /// for catch and both filter entries, empty for finally/fault). Returns the
+    /// instruction count, the body's declared max stack depth, and the method's
+    /// EHTable run.
     ///
     /// Under <paramref name="regCode"/> the SAME abstract simulation drives
     /// register-form emission instead (docs/BPI-FORMAT.md "Register code
@@ -1172,17 +1175,17 @@ internal static class PatchConverter
         }
 
         // Exception regions, normalized to instruction indices in metadata
-        // order (innermost-first, the interpreter's scan order). Filters stay
-        // outside the fence.
+        // order (innermost-first, the interpreter's scan order).
         var ehRegions = new List<EHRegion>();
         foreach (var r in body.ExceptionRegions)
         {
             uint kind = r.Kind switch
             {
                 ExceptionRegionKind.Catch => 0u,
+                ExceptionRegionKind.Filter => 1u,
                 ExceptionRegionKind.Finally => 2u,
                 ExceptionRegionKind.Fault => 3u,
-                _ => throw new NotSupportedException($"emit-patch: {site} — filter clauses (catch ... when) are not supported yet"),
+                _ => throw new NotSupportedException($"emit-patch: {site} — unsupported exception region kind {r.Kind}"),
             };
             uint catchTypeRef = 0xFFFFFFFFu;
             if (r.Kind == ExceptionRegionKind.Catch)
@@ -1205,6 +1208,8 @@ internal static class PatchConverter
                 TryEnd = (uint)EndIndexAt(r.TryOffset + r.TryLength, "try region"),
                 HandlerStart = (uint)IndexAt(r.HandlerOffset, "handler region"),
                 HandlerEnd = (uint)EndIndexAt(r.HandlerOffset + r.HandlerLength, "handler region"),
+                FilterStart = r.Kind == ExceptionRegionKind.Filter
+                    ? (uint)IndexAt(r.FilterOffset, "filter region") : 0xFFFFFFFFu,
                 CatchTypeRef = catchTypeRef,
             });
         }
@@ -1257,6 +1262,8 @@ internal static class PatchConverter
                 isLeader[(int)r.TryEnd] = true;
                 isLeader[(int)r.HandlerStart] = true;
                 isLeader[(int)r.HandlerEnd] = true;
+                if (r.Kind == 1u)
+                    isLeader[(int)r.FilterStart] = true;
             }
         }
 
@@ -1349,14 +1356,33 @@ internal static class PatchConverter
             regBuf.Add(rec);
         }
 
-        // Handler entries are reached by EH dispatch, not by an encoded edge:
-        // a catch handler starts with the exception object as the only stack
-        // slot, a finally/fault handler with an empty stack.
+        // Both the search pass (filter) and the selected catch enter with the
+        // original exception in slot zero. The filter has no normal CFG edges
+        // into or out of its instruction range.
+        EHRegion?[]? filterAt = null;
         foreach (var r in ehRegions)
         {
-            entryState[r.HandlerStart] = r.Kind == 0u
+            entryState[r.HandlerStart] = r.IsCatchHandler
                 ? new[] { SlotKind.Ref }
                 : Array.Empty<SlotKind>();
+            if (r.Kind != 1u)
+                continue;
+            if (r.FilterStart >= r.HandlerStart || insns[(int)r.HandlerStart - 1].OpCode != ILOpCode.Endfilter)
+                throw new NotSupportedException($"emit-patch: {site} — filter must end with endfilter before its handler");
+            entryState[r.FilterStart] = entryState[r.HandlerStart];
+            filterAt ??= new EHRegion?[insns.Count];
+            for (uint k = r.FilterStart; k < r.HandlerStart; k++)
+            {
+                if (filterAt[k] is not null)
+                    throw new NotSupportedException($"emit-patch: {site} — overlapping filter bodies");
+                filterAt[k] = r;
+            }
+        }
+        if (filterAt is not null)
+        {
+            foreach (var r in ehRegions)
+                if (filterAt[r.TryStart] is not null || filterAt[r.HandlerStart] is not null)
+                    throw new NotSupportedException($"emit-patch: {site} — nested exception regions inside a filter are not supported");
         }
 
         SlotKind Pop(int offset)
@@ -1388,6 +1414,8 @@ internal static class PatchConverter
         {
             if (!indexOf.TryGetValue(targetOffset, out int t))
                 throw new NotSupportedException($"emit-patch: {site} — branch target inside an instruction at IL_{atOffset:X4}");
+            if (filterAt is not null && filterAt[indexOf[atOffset]] != filterAt[t])
+                throw new NotSupportedException($"emit-patch: {site} — branch across a filter boundary at IL_{atOffset:X4}");
             var state = stack.ToArray();
             if (entryState[t] is { } existing)
             {
@@ -1404,6 +1432,10 @@ internal static class PatchConverter
         for (int i = 0; i < insns.Count; i++)
         {
             var insn = insns[i];
+            var filter = filterAt?[i];
+            if (filter is not null && ((filter.FilterStart == (uint)i && reachable)
+                || insn.OpCode is ILOpCode.Leave or ILOpCode.Leave_s or ILOpCode.Ret or ILOpCode.Endfinally or ILOpCode.Rethrow))
+                throw new NotSupportedException($"emit-patch: {site} — invalid filter control flow at IL_{insn.Offset:X4}");
             if (regCode)
             {
                 ilToReg[i] = regBuf.Count;
@@ -1863,7 +1895,7 @@ internal static class PatchConverter
                     int rec = -1;
                     for (int r = 0; r < ehRegions.Count; r++)
                     {
-                        if (ehRegions[r].Kind == 0u
+                        if (ehRegions[r].IsCatchHandler
                             && ehRegions[r].HandlerStart <= (uint)i && (uint)i < ehRegions[r].HandlerEnd)
                         {
                             rec = r;
@@ -1896,6 +1928,16 @@ internal static class PatchConverter
                     reachable = false;
                     break;
                 }
+
+                case ILOpCode.Endfilter:
+                    if (filter is null || stack.Count != 1 || Pop(insn.Offset) != SlotKind.I32)
+                        throw new NotSupportedException($"emit-patch: {site} — endfilter requires a single int32 in a filter at IL_{insn.Offset:X4}");
+                    if (regCode)
+                        Reg(RegOp.R_ENDFILTER, r0: RegOf(0));
+                    else
+                        w.AddInsn((uint)ILOpCode.Endfilter, 0, 0, 0);
+                    reachable = false;
+                    break;
 
                 case ILOpCode.Endfinally: // also endfault
                     if (regCode)
@@ -2392,11 +2434,11 @@ internal static class PatchConverter
             foreach (var r in ehRegions)
                 w.AddEH(r.Kind, (uint)ilToReg[(int)r.TryStart], (uint)ilToReg[(int)r.TryEnd],
                     (uint)ilToReg[(int)r.HandlerStart], (uint)ilToReg[(int)r.HandlerEnd],
-                    0xFFFFFFFFu, r.CatchTypeRef);
+                    r.Kind == 1u ? (uint)ilToReg[(int)r.FilterStart] : 0xFFFFFFFFu, r.CatchTypeRef);
             return ((uint)regBuf.Count, (uint)simMax, ehStart, (uint)ehRegions.Count);
         }
         foreach (var r in ehRegions)
-            w.AddEH(r.Kind, r.TryStart, r.TryEnd, r.HandlerStart, r.HandlerEnd, 0xFFFFFFFFu, r.CatchTypeRef);
+            w.AddEH(r.Kind, r.TryStart, r.TryEnd, r.HandlerStart, r.HandlerEnd, r.FilterStart, r.CatchTypeRef);
         return ((uint)insns.Count, (uint)body.MaxStack, ehStart, (uint)ehRegions.Count);
     }
 
