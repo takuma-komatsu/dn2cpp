@@ -1967,6 +1967,37 @@ internal sealed partial class MethodCompiler
             return;
         }
 
+        // The private helper erases its first argument to Task. Only the Unwrap
+        // overloads guarantee a nested task and request fault-preserving forwarding.
+        if (declType == "System.Threading.Tasks.Task" && name == "CreateUnwrapPromise")
+        {
+            if (Module.AssemblyName != "System.Private.CoreLib" || msh.IsNil
+                || Reader.GetMethodSpecification(msh).Method.Kind != HandleKind.MethodDefinition
+                || Method.DeclaringClass.FullName != "System.Threading.Tasks.TaskExtensions" || Method.Name != "Unwrap"
+                || Method.Signature.ParameterTypes is not [{ Class.Context.TypeArgs: [{ } inner] } outer]
+                || !NamesTask(outer) || !NamesTask(inner) || !Compilation.SameTypeArg(inner, Method.Signature.ReturnType))
+                throw new NotSupportedException("Task.CreateUnwrapPromise requires a nested task from CoreLib TaskExtensions.Unwrap");
+
+            var sig = MethodSpecSig(msh, methodArgs);
+            if (sig.Header.RawValue != 0x10 || sig.GenericParameterCount != 1 || methodArgs.Length != 1
+                || sig.ParameterTypes is not [{ Class.FullName: "System.Threading.Tasks.Task" },
+                    { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean }]
+                || !NamesTask(sig.ReturnType) || sig.ReturnType.Class?.Context.TypeArgs is not [{ } result]
+                || !Compilation.SameTypeArg(result, methodArgs[0]) || ConstIntOf(Top) != 0)
+                throw new NotSupportedException("Expected Task.CreateUnwrapPromise<TResult>(Task, bool) with lookForOce=false");
+            bool copyResult = Compilation.SameTypeArg(inner, sig.ReturnType);
+            if (!copyResult && (inner.Class?.FullName != "System.Threading.Tasks.Task"
+                || result.Class?.FullName != "System.Threading.Tasks.VoidTaskResult"))
+                throw new NotSupportedException("TaskExtensions.Unwrap requires a matching inner task and promise result");
+
+            Pop(); // lookForOce
+            string task = Cast(Pop(), "Dn2CppTask*");
+            EmitCanceledExcRegistration();
+            Push(StackKind.Ref, "Dn2CppTask*",
+                $"dn2cpp_task_unwrap({task}, {TaskTypeInfo(sig.ReturnType)}, {(copyResult ? "true" : "false")})");
+            return;
+        }
+
         // Task.Run<TResult>(Func<TResult> [, CancellationToken]) -> Task<TResult>,
         // dispatched to the worker pool. The result kind selects the run thunk.
         // Task.Run<TResult>(Func<Task<TResult>>) forwards the inner task's result,
@@ -1976,19 +2007,15 @@ internal sealed partial class MethodCompiler
         {
             var tres = methodArgs[0];
             var rsig = MethodSpecSig(msh, methodArgs);
-            // Explicit Run<Task<T>>(Func<Task<T>>) returns Task<Task<T>>; only
-            // the overload whose delegate result is Task<TResult> unwraps.
-            bool returnsTask = DelegateReturnsTask(rsig.ParameterTypes[0]);
-            bool unwrap = returnsTask && rsig.ParameterTypes[0].Class!.Context.TypeArgs[0].Class != tres.Class;
             string source = rsig.ParameterTypes.Length == 2 ? $"({Pop().Expr}).source" : "nullptr";
             var del = Pop(); // Func<TResult> or Func<Task<TResult>>
             EmitCanceledExcRegistration();
-            if (unwrap)
+            if (Compilation.TaskRunUnwraps(rsig))
             {
                 PushStampedTask($"dn2cpp_task_run_unwrap((Dn2CppObject*)({del.Expr}), {source})", rsig.ReturnType);
                 return;
             }
-            if (returnsTask)
+            if (DelegateReturnsTask(rsig.ParameterTypes[0]))
             {
                 PushStampedTask($"dn2cpp_task_run_nested((Dn2CppObject*)({del.Expr}), DN2CPP_TASK_DENY_CHILD_ATTACH, {source})",
                     rsig.ReturnType);

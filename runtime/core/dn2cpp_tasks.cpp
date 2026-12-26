@@ -3668,11 +3668,59 @@ static Dn2CppTaskProxy* dn2cpp_task_proxy(Dn2CppTask* input, Dn2CppTask* target)
     return proxy;
 }
 
+template<bool copyResult = true, bool copyNativeAggregate = false>
 static void dn2cpp_forward_promise(void* state)
 {
     auto* proxy = static_cast<Dn2CppTaskProxy*>(state);
     auto* input = proxy->antecedent;
-    dn2cpp_task_forward_completion(proxy->task, input, input->result);
+    dn2cpp_task_forward_completion(proxy->task, input, copyResult ? input->result : 0, copyNativeAggregate);
+}
+
+template<bool copyResult>
+static void dn2cpp_follow_inner(Dn2CppTask* task, Dn2CppTask* inner, Dn2CppTaskProxy* proxy = nullptr)
+{
+    if (inner == nullptr)
+        dn2cpp_task_try_set_canceled(task, nullptr);
+    else if (inner->status != DN2CPP_TASK_PENDING)
+        dn2cpp_task_forward_completion(task, inner, copyResult ? inner->result : 0, true);
+    else
+    {
+        // The outer callback owns its proxy until the inner registration publishes it.
+        if (proxy == nullptr)
+            proxy = dn2cpp_task_proxy(inner, task);
+        else
+            dn2cpp_gc_store_ref(&proxy->antecedent, inner);
+        dn2cpp_task_on_completed_sync(inner, &dn2cpp_forward_promise<copyResult, true>, proxy);
+    }
+}
+
+template<bool copyResult>
+static void dn2cpp_unwrap_outer(void* state)
+{
+    auto* proxy = static_cast<Dn2CppTaskProxy*>(state);
+    auto* outer = proxy->antecedent;
+    if (outer->status != DN2CPP_TASK_SUCCEEDED)
+    {
+        dn2cpp_task_forward_completion(proxy->task, outer, 0, true);
+        return;
+    }
+    dn2cpp_task_inherit_unbound(proxy->task, outer);
+    auto* inner = reinterpret_cast<Dn2CppTask*>(static_cast<uintptr_t>(outer->result));
+    dn2cpp_follow_inner<copyResult>(proxy->task, inner, proxy);
+}
+
+Dn2CppTask* dn2cpp_task_unwrap(Dn2CppTask* outer, const Dn2CppTypeInfo* taskType, bool copyResult)
+{
+    auto* task = static_cast<Dn2CppTask*>(dn2cpp_alloc(sizeof(Dn2CppTask)));
+    task->type = taskType;
+    dn2cpp_task_init_promise(task, nullptr, outer->creationOptions & DN2CPP_TASK_ATTACHED_TO_PARENT);
+    auto status = outer->status.load(std::memory_order_acquire);
+    if (status == DN2CPP_TASK_FAULTED || status == DN2CPP_TASK_CANCELED)
+        dn2cpp_task_forward_completion(task, outer, 0, true);
+    else
+        dn2cpp_task_on_completed_sync(outer, copyResult ? &dn2cpp_unwrap_outer<true> : &dn2cpp_unwrap_outer<false>,
+            dn2cpp_task_proxy(outer, task));
+    return task;
 }
 
 void dn2cpp_task_try_set_result_deferred(Dn2CppTask* t, uint64_t result, Dn2CppCont** batch)
@@ -5765,17 +5813,7 @@ static void dn2cpp_pool_worker()
                     scope.hiddenId = -1;
                     inner = dn2cpp_pool_inner_chain(it.del);
                 }
-                if (inner == nullptr)
-                    dn2cpp_task_set_canceled(it.task);
-                else if (inner->status != DN2CPP_TASK_PENDING)
-                    dn2cpp_task_forward_completion(it.task, inner, inner->result);
-                else
-                {
-                    // The inner task roots the proxy. Its producer owns
-                    // progress until the native completion callback runs.
-                    dn2cpp_task_on_completed_sync(inner, &dn2cpp_forward_promise,
-                        dn2cpp_task_proxy(inner, it.task));
-                }
+                dn2cpp_follow_inner<true>(it.task, inner);
             }
             else if (it.invoke2 != nullptr)
             {
@@ -5793,7 +5831,10 @@ static void dn2cpp_pool_worker()
         catch (const Dn2CppException& e)
         {
             int32_t origin = it.task->startKind.load(std::memory_order_acquire);
-            if (origin == DN2CPP_TASK_ORIGIN_COLD || origin == DN2CPP_TASK_ORIGIN_UNOWNED_QUEUE)
+            // Only Task.Run interprets an OCE thrown by the outer delegate as cancellation.
+            if (it.unwrap)
+                dn2cpp_task_set_exception_or_canceled(it.task, e.obj);
+            else if (origin == DN2CPP_TASK_ORIGIN_COLD || origin == DN2CPP_TASK_ORIGIN_UNOWNED_QUEUE)
                 dn2cpp_task_finish_cold_delegate(it.task, it.task->result, e.obj);
             else
                 dn2cpp_task_finish_recorded(it.task, DN2CPP_TASK_FAULTED, it.task->result, e.obj);

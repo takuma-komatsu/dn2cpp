@@ -3505,6 +3505,7 @@ internal sealed partial class Compilation
             ReachTaskExceptionSequence(name, target.Signature);
         string ownerDefinition = GenericDefFullName(cls);
         if (IsCancellationType(owner) || IsCanceledTaskFactory(owner, name)
+            || owner == "System.Threading.Tasks.Task" && name == "Run" && TaskRunUnwraps(target.Signature)
             || IsCompletionSourceCancel(ownerDefinition, name) || name == "SetException" && IsAsyncTaskBuilder(cls))
             ReachCancellationException();
         if (name == ".ctor" && ownerDefinition == "System.Threading.Tasks.ValueTask")
@@ -3562,6 +3563,26 @@ internal sealed partial class Compilation
 
     private static bool IsCanceledTaskFactory(string? owner, string name) =>
         name == "FromCanceled" && owner is "System.Threading.Tasks.Task" or "System.Threading.Tasks.ValueTask";
+
+    // Only unwrapping Run overloads return the same task type as the delegate.
+    // Explicit Run<Task<T>>(Func<Task<T>>) returns Task<Task<T>>.
+    internal static bool TaskRunUnwraps(MethodSignature<TypeDesc> signature) =>
+        signature.ParameterTypes is [{ Class.Context.TypeArgs: [{ } result] }, ..]
+        && SameTypeArg(result, signature.ReturnType);
+
+    private bool TaskRunUnwraps(Module module, EntityHandle handle, GenericContext context)
+    {
+        var reader = module.Reader;
+        if (handle.Kind == HandleKind.MethodSpecification)
+        {
+            var spec = reader.GetMethodSpecification((MethodSpecificationHandle)handle);
+            var args = spec.DecodeSignature(SigProvider, context).ToArray();
+            return TaskRunUnwraps(MethodSpecSignature(module, spec, args));
+        }
+        return TaskRunUnwraps(handle.Kind == HandleKind.MethodDefinition
+            ? reader.GetMethodDefinition((MethodDefinitionHandle)handle).DecodeSignature(SigProvider, context)
+            : reader.GetMemberReference((MemberReferenceHandle)handle).DecodeMethodSignature(SigProvider, context));
+    }
 
     private static bool IsCompletionSourceCancel(string? ownerDefinition, string name) =>
         name is "SetCanceled" or "TrySetCanceled" && ownerDefinition == "System.Threading.Tasks.TaskCompletionSource";
@@ -7345,7 +7366,12 @@ internal sealed partial class Compilation
                         // can produce a CANCELED task / ThrowIfCancellationRequested,
                         // which throws an OperationCanceledException built in the runtime
                         // — force-reach that type so it is catchable by a typed clause.
-                        if (IsCancellationType(CallTargetTypeName(module, handle)))
+                        // An unwrapping Run also classifies an OCE thrown by its
+                        // outer delegate, even without a CancellationToken API call.
+                        string? callOwner = CallTargetTypeName(module, handle);
+                        if (IsCancellationType(callOwner)
+                            || callOwner == "System.Threading.Tasks.Task" && CanceledExceptionTypeInfoName is null
+                                && CallTargetMethodName(module, handle) == "Run" && TaskRunUnwraps(module, handle, m.Context))
                             ReachCancellationException();
                         // Async Task/ValueTask builders turn an OperationCanceledException
                         // passed to SetException into a CANCELED task. The lowering tests
@@ -7356,7 +7382,7 @@ internal sealed partial class Compilation
                         // Internal FromCanceled(OCE) may be called without a token API
                         // edge. The native capture still needs the emitted token layout.
                         if (CallTargetMethodName(module, handle) is "FromCanceled" and var canceledName
-                            && IsCanceledTaskFactory(CallTargetTypeName(module, handle), canceledName))
+                            && IsCanceledTaskFactory(callOwner, canceledName))
                             ReachCancellationException();
                         // TaskCompletionSource(<T>).SetCanceled/TrySetCanceled builds the
                         // same runtime OperationCanceledException — same force-reach. The

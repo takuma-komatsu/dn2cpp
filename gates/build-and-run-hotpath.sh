@@ -451,11 +451,12 @@ assert_hotpath_reject() {
 # Depth-1 allocation: new int[n] in the marked body itself.
 assert_hotpath_reject "$arr_app" "a direct array allocation" \
     "HotPath(NoAlloc)" "MakeBuffer" "dn2cpp_newarr_"
-# A clean marked method can reach an allocation or opaque C++ via a helper.
-assert_hotpath_reject "$deep_app" "deep allocation and opaque C++" \
+# An allocation can sit behind a helper or an RGCTX forwarder.
+assert_hotpath_reject "$deep_app" "deep allocation, shared Unwrap and opaque C++" \
     "HotPathNoAllocDeepBad.Program::Compute allocates: HotPathNoAllocDeepBad.Program::Build emits dn2cpp_alloc(" \
     "HotPathNoAllocDeepBad.Program::ComputeNative cannot verify [InlineCpp] body: HotPathNoAllocDeepBad.Program::NativeLeaf" \
-    "HotPathNoAllocDeepBad.Program.ComputeNative -> HotPathNoAllocDeepBad.Program.CallNative -> HotPathNoAllocDeepBad.Program.NativeLeaf"
+    "HotPathNoAllocDeepBad.Program.ComputeNative -> HotPathNoAllocDeepBad.Program.CallNative -> HotPathNoAllocDeepBad.Program.NativeLeaf" \
+    "HotPathNoAllocDeepBad.Program::Flatten allocates: System.Threading.Tasks.TaskExtensions::Unwrap emits dn2cpp_task_unwrap("
 # Dynamic dispatch: a virtual/abstract call or a runtime handle's initializer the
 # verifier cannot prove.
 assert_hotpath_reject "$virt_app" "a dynamic dispatch" \

@@ -22,6 +22,7 @@ namespace TaskRunUnwrap
             IdleWorkerHandoff.Program.RunBlockedOwner();
             UnwrapNested.Program.RunSaturatedPool();
             IdleWorkerHandoff.Program.RunBlockedDelay();
+            UnwrapNested.Program.RunTaskExtensions().GetAwaiter().GetResult();
         }
     }
 }

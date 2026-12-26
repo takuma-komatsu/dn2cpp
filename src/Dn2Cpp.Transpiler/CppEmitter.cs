@@ -2010,10 +2010,13 @@ internal sealed partial class CppEmitter
         if (violations.Count == 0)
             return;
 
-        var ordered = violations
+        var byRoot = violations
             .OrderBy(v => v.Root.CppName, StringComparer.Ordinal)
             .ThenBy(v => v.Offender.CppName, StringComparer.Ordinal)
+            .GroupBy(v => v.Root.CppName, StringComparer.Ordinal)
             .ToList();
+        var ordered = byRoot.Select(group => group.First())
+            .Concat(byRoot.SelectMany(group => group.Skip(1)));
         var sb = new StringBuilder();
         const int more = 8;
         foreach (var v in ordered.Take(more))
@@ -2025,8 +2028,8 @@ internal sealed partial class CppEmitter
             sb.AppendLine();
             sb.AppendLine($"  call chain: {string.Join(" -> ", v.Chain.Select(m => m.DeclaringClass.FullName + "." + m.Name))}");
         }
-        if (ordered.Count > more)
-            sb.AppendLine($"  ... and {ordered.Count - more} more");
+        if (violations.Count > more)
+            sb.AppendLine($"  ... and {violations.Count - more} more");
         sb.AppendLine("Remove the offending construct from the closure, or drop NoAlloc from the [HotPath] attribute.");
         throw new NotSupportedException(sb.ToString());
     }
@@ -3046,7 +3049,7 @@ internal sealed partial class CppEmitter
                             // boundary (vtable, interface table, ldftn, reflection) uses.
                             if (m.SharedImpl is { } fwdImpl)
                             {
-                                _c.ForceInlineGraph?.Record(m, fwdImpl);
+                                _c.NoteNamedBodySymbol(m, fwdImpl, ReceiverFact.Own);
                                 string fwd = RgctxForwarderBody(m, fwdImpl);
                                 emitBody?.Invoke(m, fwd);
                                 compiledMethods.Add(m);

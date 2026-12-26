@@ -2183,9 +2183,7 @@ internal sealed partial class MethodCompiler
     };
 
     /// <summary>Whether <paramref name="t"/> names System.Threading.Tasks.Task or
-    /// Task&lt;T&gt; (the generic definition, ignoring the type argument). Used to tell a
-    /// Task.Run(Func&lt;Task&gt;/Func&lt;Task&lt;T&gt;&gt;) async-lambda overload — whose inner Task
-    /// is unwrapped — from Task.Run(Action)/Task.Run(Func&lt;T&gt;).</summary>
+    /// Task&lt;T&gt; (the generic definition, ignoring the type argument).</summary>
     private bool NamesTask(TypeDesc t) => t.Kind switch
     {
         TypeKind.External => t.ExternalName == "System.Threading.Tasks.Task",
@@ -2195,9 +2193,8 @@ internal sealed partial class MethodCompiler
         _ => false,
     };
 
-    /// <summary>Whether a Func&lt;...&gt; delegate parameter returns a Task — its last
-    /// closed type argument names Task / Task&lt;T&gt;. (Action and Func&lt;T:non-Task&gt; are
-    /// false.) Selects the Task.Run unwrap path.</summary>
+    /// <summary>A task-valued delegate can also produce a nested task in
+    /// StartNew or an explicit Run&lt;Task&lt;T&gt;&gt; call.</summary>
     private bool DelegateReturnsTask(TypeDesc del) =>
         del is { Kind: TypeKind.Class, Class: { } d }
         && d.Context.TypeArgs.Length > 0
