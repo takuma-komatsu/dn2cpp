@@ -2173,6 +2173,14 @@ returning to managed code. A task wait can still run its entry scheduler's
 queued work before parking. Returning to the host ends participation even if
 the thread stays registered with the collector.
 
+On threaded targets, a positive `Task.Delay` counts elapsed time from
+registration on the steady clock. A blocking wait or idle pool worker
+publishes local timers in deadline order, with registration order breaking
+ties. When no work is runnable it sleeps until the earliest deadline or a
+notification. The host frame pump checks elapsed time without sleeping.
+On threadless Web, blocking waits can advance cooperative delays in logical
+time once the run queue is empty.
+
 A zero-duration `Task.Wait(TimeSpan)` probes the task without running queued work.
 Finite waits publish elapsed local timers, including timeouts and joins. When
 the task is a delay on another thread, the wait observes both timer queues in

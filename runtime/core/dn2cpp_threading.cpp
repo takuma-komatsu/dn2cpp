@@ -2729,7 +2729,7 @@ int32_t dn2cpp_rwlock_recursion_policy(Dn2CppObject* o)
 // ===== System.Threading.Timer (per-timer OS thread) =========================
 // A Timer owns a dedicated OS thread that waits dueTime, fires TimerCallback(state),
 // and — when period is finite (> 0) — re-fires every period. (Distinct from the
-// scheduler's virtual-clock Dn2CppTimer above, which models Task.Delay.) Unlike the
+// scheduler's Dn2CppTimer, which models Task.Delay.) Unlike the
 // blocking primitives above (which hold only ints/bools), a Timer holds *managed*
 // references — the callback delegate and its state object — so it is GC-allocated
 // (dn2cpp_alloc). While the timer thread runs it keeps the Dn2CppManagedTimer* on its

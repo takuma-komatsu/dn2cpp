@@ -3,7 +3,7 @@
 # enumerable, ConfigureAwait, synchronized Delay consumers, CancellationToken, a custom
 # awaitable, and multiple awaiter types. Diffed exactly vs real .NET.
 # Infinite integer/TimeSpan delays prove suspension until controlled cancellation.
-# Unsynchronized virtual deadline order is frozen separately from the live oracle.
+# Unsynchronized native deadline order is frozen separately from the live oracle.
 # WaitAsyncContinueWithSubset.cs asserts Task.WaitAsync(CancellationToken)'s race in
 # both directions and Task.ContinueWith's CONDITIONAL continuations (every
 # TaskContinuationOptions filter spelling against every antecedent outcome, including

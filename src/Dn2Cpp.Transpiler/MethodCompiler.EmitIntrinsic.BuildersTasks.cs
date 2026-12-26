@@ -1036,10 +1036,7 @@ internal sealed partial class MethodCompiler
                 Push(StackKind.I4, "int32_t",
                     $"dn2cpp_task_wait_any({PopTaskArrayOperand(sig.ParameterTypes)})");
                 return true;
-            // Task.Delay(ms | TimeSpan [, CancellationToken]) — a task completing after
-            // the given virtual-time duration. The scheduler advances a logical clock
-            // (no wall clock), so concurrent delays complete in duration order without
-            // real sleeping. Validate the duration before inspecting cancellation.
+            // Task.Delay validates the duration before inspecting cancellation.
             case ("System.Threading.Tasks.Task", "Delay"):
             {
                 // A trailing CancellationToken makes the delay cancellable: if the
@@ -1299,8 +1296,7 @@ internal sealed partial class MethodCompiler
             // cancelled — WaitAsync bounds the wait, not the operation — which is exactly
             // what the shared timeout/cancellation runtime node does.
             //
-            // TimeProvider overloads retain their separate unsupported boundary: a
-            // custom provider cannot use the runtime's Task.Delay virtual clock.
+            // TimeProvider overloads need timers supplied by the custom provider.
             case ("System.Threading.Tasks.Task", "WaitAsync")
                 when sig.ParameterTypes.Length is 1 or 2
                     && IsTimeSpan(sig.ParameterTypes[0])

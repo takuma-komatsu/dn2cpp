@@ -4,12 +4,8 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
-// Task.Delay is settled by NEITHER a pool worker nor a user thread but by its own thread's
-// virtual clock, which advances only when that thread pumps or blocks — so a blocking
-// wait's own clock-advance (dn2cpp_task_drain's advance_timers) is load-bearing. Both
-// orders are here because they exercise opposite halves: delays owned by the WAITING
-// thread, and delays owned by a user thread the waiter must sleep behind. The per-frame
-// driver is where a clock that advances once and then stops shows up as a stall.
+// A blocking wait must service delays on its own scheduler and wake for work
+// completed on another thread. The frame loop checks for stalls across repeated waits.
 namespace UserThreadDelay;
 
 static class Program
@@ -71,8 +67,6 @@ static class Program
         }
     }
 
-    // Whichever thread starts this owns the delays, so a thread that later blocks on the
-    // returned task must advance that clock, or sleep while the owner does.
     static async Task<int> DelayChain(int steps, int ms)
     {
         int acc = 0;
@@ -85,7 +79,7 @@ static class Program
         return acc;
     }
 
-    // One task's completion depending on a user thread AND on a virtual clock.
+    // Delays on either side of a handoff to a user thread.
     static async Task<int> DelayThenHandOff(Executor ex, int ms)
     {
         await Task.Delay(ms);
@@ -100,18 +94,16 @@ static class Program
     {
         var ex = new Executor(2);
 
-        // 1. Delays owned by the WAITING thread: the blocking drain's own clock-advance is
-        //    the only thing that can make this finish.
-        Task<int> own = DelayChain(5, 10);
+        // 1. The waiting thread owns the delays.
+        Task<int> own = DelayChain(5, 2);
         Console.WriteLine("delay own-thread: " + own.Result); // 15
 
-        // 2. Delays owned by a USER thread: the waiter's own clock is irrelevant, it must
-        //    sleep and be woken.
+        // 2. A user thread owns the delays and wakes the waiter.
         int fromWorker = 0;
         var tcs = new TaskCompletionSource<int>();
         var runner = new Thread(() =>
         {
-            fromWorker = DelayChain(4, 10).Result; // 10
+            fromWorker = DelayChain(4, 2).Result; // 10
             tcs.SetResult(fromWorker);
         });
         runner.Start();
@@ -119,19 +111,18 @@ static class Program
         runner.Join();
 
         // 3. The delays belong to the executor worker, the wait to main.
-        var cold = new Task<int>(() => DelayChain(3, 10).Result); // 6
+        var cold = new Task<int>(() => DelayChain(3, 2).Result); // 6
         ex.Submit(cold);
         Console.WriteLine("delay cold-on-worker: " + cold.Result);
 
-        // 4. A delay, a hand-off to a worker, another delay: two principals plus a clock.
-        Console.WriteLine("delay handoff: " + DelayThenHandOff(ex, 10).Result); // 8
+        // 4. A delay, a handoff to a worker, then another delay.
+        Console.WriteLine("delay handoff: " + DelayThenHandOff(ex, 2).Result); // 8
 
-        // 5. The per-frame driver: a fresh delay-driven chain started and blocked on each
-        //    frame, so a clock that advances once and then stops shows up as a stall.
+        // 5. Start and block on a fresh delay chain each frame.
         int total = 0;
         for (int frame = 0; frame < 40; frame++)
         {
-            total += DelayChain(2, 5).Result; // 3 per frame
+            total += DelayChain(2, 1).Result; // 3 per frame
             if ((frame & 7) == 0)
             {
                 var handed = new Task<int>(() => 1);

@@ -830,13 +830,13 @@ void dn2cpp_task_throw_if_faulted_slow(Dn2CppTask* t)
     }
 }
 
-// Per-thread cooperative run queue + virtual clock (the "scheduler"). Each thread
+// Per-thread cooperative run queue and timers (the "scheduler"). Each thread
 // owns one (thread_local). Resumptions posted here run when the thread blocks on a
 // task (Task.Wait/.Result drains until it completes). Async on the main thread alone
 // behaves exactly as the old single-threaded model: every continuation's owner is
 // the main scheduler, every completion happens on main, the run-queue mutex is
 // uncontended, and no cross-thread wakeup ever fires.
-//   - virtual time advances only on the owner. Timer list changes use `mtx` so
+//   - the frame clock advances only on the owner. Timer list changes use `mtx` so
 //     another thread completing a timed wait can remove its losing timer.
 //   - the run queue may receive cross-thread pushes (a worker completing a Task the
 //     owner awaits routes the continuation here) -> guarded by `mtx`, with `cv` so
@@ -1265,7 +1265,7 @@ void dn2cpp_timer_principal_mark_self()
 // Global static-rooted mirrors of every scheduler's pending work. A scheduler lives
 // on the malloc heap, reached only through a thread-local pointer — neither is memory
 // the conservative collector scans — so a Dn2CppCont sitting in a run queue, or a
-// Dn2CppTimer waiting for the virtual clock, can be the ONLY path to a suspended state
+// Dn2CppTimer waiting for its deadline, can be the ONLY path to a suspended state
 // machine and still be invisible to the GC. Every cont enqueued on any scheduler and
 // every timer entry is therefore also linked into one of these doubly-linked lists
 // (their heads are `static`, and the static data segment IS scanned) and unlinked when
@@ -2154,14 +2154,14 @@ void dn2cpp_sched_post_action(Dn2CppObject* action)
     dn2cpp_async_yield_on_completed(&dn2cpp_action_continuation, action, false);
 }
 
-// Untimed drains can jump the owner's logical clock after its run queue empties.
-// Finite waits need the immutable wall deadline even when the owner is parked.
+// The immutable wall deadline counts time spent running other work before
+// a drain starts. Frame pumps and threadless Web also track logical time.
 struct Dn2CppTimer
 {
     Dn2CppTask* task;
     Dn2CppScheduler* owner;
-    int64_t due;        // virtual time (ms) at which the delay completes
-    Dn2CppTaskClock::time_point wall_due; // a finite wait can begin long after registration
+    int64_t due;        // logical milliseconds
+    Dn2CppTaskClock::time_point wall_due;
     Dn2CppResumeMode mode;
     uint64_t seq;       // registration order for equal wall deadlines across schedulers
     Dn2CppTimer* next;
@@ -2385,13 +2385,9 @@ static bool dn2cpp_sched_resume_timers()
     return queues.publish();
 }
 
-// Advance virtual time to the earliest pending timer and complete every timer due at
-// that instant (in insertion order), posting their continuations. Returns false when
-// no timers remain or the earliest due lies beyond `limit` (a blocking drain passes
-// INT64_MAX and keeps the classic jump-to-next-timer virtual clock; the frame pump
-// passes "virtual_now + real elapsed ms" so a delay completes only once its real
-// time has passed). Called only when this thread's run queue has drained.
-static bool dn2cpp_sched_advance_timers(int64_t limit, const Dn2CppSchedulerClock* clock = nullptr,
+// Publish one deadline in registration order. A frame pump supplies a logical
+// limit. A blocking drain or idle pool worker needs the next wake-up instead.
+static bool dn2cpp_sched_advance_timers(int64_t limit, const Dn2CppSchedulerClock* clock,
                                        Dn2CppTaskClock::time_point* wake = nullptr)
 {
     if (dn2cpp_sched_resume_timers())
@@ -2402,6 +2398,25 @@ static bool dn2cpp_sched_advance_timers(int64_t limit, const Dn2CppSchedulerCloc
         if (s->timers == nullptr)
             return false;
         auto now = Dn2CppTaskClock::now();
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
+        if (wake != nullptr)
+        {
+            // Logical time can stand still between registrations, so duration
+            // alone cannot order even a batch of already elapsed timers.
+            auto first = s->timers->wall_due;
+            for (auto* e = s->timers->next; e != nullptr; e = e->next)
+                first = std::min(first, e->wall_due);
+            if (first > now)
+            {
+                *wake = first;
+                return false;
+            }
+            dn2cpp_sched_claim_timers_locked(s, [&](Dn2CppTimer* e) { return e->wall_due == first; },
+                [&](Dn2CppTimer* e) { dn2cpp_sched_queue_timer_locked(s, e); });
+            queues.publish();
+            return true;
+        }
+#endif
         int64_t minDue = INT64_MAX;
         for (Dn2CppTimer* e = s->timers; e != nullptr; e = e->next)
         {
@@ -2415,7 +2430,7 @@ static bool dn2cpp_sched_advance_timers(int64_t limit, const Dn2CppSchedulerCloc
         s->virtual_now = std::max(s->virtual_now, minDue);
         if (s->clock != nullptr && clock == nullptr)
         {
-            // An unbounded drain inside a real-time pump may jump ahead.
+            // On threadless Web a nested drain may jump ahead of the pump.
             if (minDue > s->clock->at(now))
                 *s->clock = {now, minDue};
         }
@@ -4243,7 +4258,7 @@ static void dn2cpp_cts_timer_thread(Dn2CppCancelSource** cell)
 
 // CancellationTokenSource.CancelAfter(delay): cancel `src` after `ms` milliseconds on the
 // source's own timer thread — the same per-timer-thread device as System.Threading.Timer,
-// and distinct from the scheduler's virtual clock (which a synchronous program never
+// and distinct from the scheduler's timers (which a synchronous program never
 // pumps). On Emscripten there is no thread to spawn: the arm below records the deadline
 // and dn2cpp_cts_is_cancelled fires it lazily at the poll (reasoning at that arm).
 // Rescheduling and rooting are described above. Callvirt checks a null source before
@@ -4500,8 +4515,7 @@ static bool dn2cpp_task_drain_settle(Dn2CppTask* t)
     bool waker_registered = false;
     while (t->status == DN2CPP_TASK_PENDING)
     {
-        // Drain ready work first; only when nothing is runnable do we advance the
-        // virtual clock to the next Task.Delay.
+        // Drain ready work before checking the next timer deadline.
         if (dn2cpp_sched_run_one())
             continue;
         auto wake = Dn2CppTaskClock::time_point::max();

@@ -63,7 +63,7 @@ namespace MonotonicClockCore
             Console.WriteLine($"clocksAgree={clocksAgree}");
 
             // The threadless Web scheduler must honor a real timeout even inside
-            // a blocking Result; an ordinary Task.Delay can use virtual time.
+            // a blocking Result.
             var sem = new System.Threading.SemaphoreSlim(0);
             long before = Stopwatch.GetTimestamp();
             bool expired = !sem.WaitAsync(40).Result;
