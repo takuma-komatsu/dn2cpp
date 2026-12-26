@@ -11,6 +11,7 @@
 #     ./gates/pre-merge.sh --require-xcode # include them even without Xcode
 #     ./gates/pre-merge.sh --dry-run      # print the exact runs, execute nothing
 #     ./gates/pre-merge.sh --with-culture # include strict ICU-sensitive culture parity
+#     ./gates/pre-merge.sh --with-cri     # opt in to experimental CRI gates
 #     ./gates/pre-merge.sh --keep-going   # run selected suites after an earlier failure
 #     DN2CPP_PREMERGE_SELFTEST=1 ./gates/pre-merge.sh   # self-test, no suite run
 #
@@ -18,6 +19,8 @@
 # self-host/fork/template inputs, retains strict uncached suites in selected configs,
 # and records the excluded gates in its verdict and receipt. A passing default
 # Debug run is sufficient to merge a PR that changes no Godot-specific files.
+# Godot-inclusive pre-merge excludes experimental CRI gates and their Web
+# templates unless --with-cri is selected.
 # Godot-specific changes require a passing Godot-inclusive run. See AGENTS.md
 # for the file scope. This script does not classify the PR's changed files.
 #
@@ -33,7 +36,7 @@
 #      gates are selected when xcodebuild works, unless --skip-xcode is given.
 #
 #   - REQUIRE_ALL, because "all selected gates passed" must mean they *ran*.
-#     CRI SDK absence alone permits a selected gate skip, counted separately.
+#     When CRI is selected, SDK absence permits a gate skip, counted separately.
 #     With the SDK installed, cri-android may report partial playback coverage
 #     after verifying its APK if adb lists no devices.
 #     Without REQUIRE_ALL a missing prerequisite reports green over a hole, which is
@@ -125,7 +128,7 @@
 #     whatever the mode. A gate that exits 77 without going through gate_skip —
 #     a bare `exit 77`, a helper that forwards a child's status — is therefore
 #     recorded as a skip in a REQUIRE_ALL run that still exits 0. Asserting
-#     only declared CRI SDK skips are present is an independent check.
+#     only declared, selected CRI SDK skips are present is an independent check.
 #   - GATE_CACHE=0 is honoured by each gate's cache helper, not by the runner.
 #     Asserting no gate reported `cached` is what proves the cache was really
 #     off — i.e. that the Debug run actually compiled anything.
@@ -236,7 +239,7 @@ if [ "${DN2CPP_PREMERGE_PROBE:-0}" = "fork" ]; then
 fi
 # `=forkweb` names the Web template FLAVORS that have to be baked: `ok` alone when
 # required flavors are current, `ok <flavor…>` otherwise. CRI is required only
-# when its SDK is installed. The `ok` distinguishes "current" from "the probe
+# when selected and its SDK is installed. The `ok` distinguishes "current" from "the probe
 # could not answer", which must
 # mean bake, not skip.
 #
@@ -263,7 +266,9 @@ if [ "${DN2CPP_PREMERGE_PROBE:-0}" = "forkweb" ]; then
     probe_want="$(godot_fork_engine_provenance)"
     probe_stale=""
     probe_flavors=stock
-    cri_nuget_root >/dev/null && probe_flavors="stock cri"
+    if [ "${SKIP_CRI:-1}" = 0 ] && cri_nuget_root >/dev/null; then
+        probe_flavors="stock cri"
+    fi
     for probe_flavor in $probe_flavors; do
         case "$probe_flavor" in
             stock)
@@ -317,6 +322,7 @@ CONFIG=${CONFIG:-Debug}
 SKIP_GODOT=${SKIP_GODOT:-0}
 XCODE_SELECTION=auto
 DN2CPP_INCLUDE_CULTURE=0
+WITH_CRI=0
 for arg in "$@"; do
     case "$arg" in
         --dry-run)    DRY_RUN=1 ;;
@@ -324,10 +330,11 @@ for arg in "$@"; do
         --both-configs) BOTH_CONFIGS=1 ;;
         --skip-godot) SKIP_GODOT=1 ;;
         --with-culture) DN2CPP_INCLUDE_CULTURE=1 ;;
+        --with-cri) WITH_CRI=1 ;;
         --skip-xcode) XCODE_SELECTION=skip ;;
         --require-xcode) XCODE_SELECTION=require ;;
         -h|--help)
-            sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+            sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
             exit 0
             ;;
         *)
@@ -336,6 +343,9 @@ for arg in "$@"; do
             ;;
     esac
 done
+# Keep the non-Godot suite unchanged; only the default Godot scope excludes CRI.
+SKIP_CRI=0
+if [ "$SKIP_GODOT" != 1 ] && [ "$WITH_CRI" = 0 ]; then SKIP_CRI=1; fi
 if [ "$XCODE_SELECTION" = auto ]; then
     if command -v xcodebuild >/dev/null 2>&1 && xcodebuild -version >/dev/null 2>&1; then
         SKIP_XCODE=0
@@ -426,7 +436,13 @@ CULTURE_EXCLUDED=0
 if ! culture_gate_selected "$CULTURE_GATE" && [ -f "$REPO/$CULTURE_GATE" ]; then
     CULTURE_EXCLUDED=1
 fi
-EXCLUDED_GATES=$((GODOT_EXCLUDED + XCODE_EXCLUDED + CULTURE_EXCLUDED))
+CRI_EXCLUDED=0
+if [ "$SKIP_CRI" = 1 ]; then
+    for gate in "${CRI_GATES[@]}"; do
+        [ ! -f "$REPO/$gate" ] || CRI_EXCLUDED=$((CRI_EXCLUDED + 1))
+    done
+fi
+EXCLUDED_GATES=$((GODOT_EXCLUDED + XCODE_EXCLUDED + CULTURE_EXCLUDED + CRI_EXCLUDED))
 EXPECTED_GATES=$((ALL_GATES - EXCLUDED_GATES))
 
 say()  { printf '\n\033[1;36m══ %s\033[0m\n' "$*"; }
@@ -681,13 +697,14 @@ premerge_argv() {
         "DN2CPP_PLATFORM_ISA_FULL=0"
         "DN2CPP_VECTOR_FULL=0"
         "DN2CPP_DEFAULT_CULTURE_FULL=0"
-        "DN2CPP_ALLOW_MISSING_CRI_SDK=1"
-        "DN2CPP_ALLOW_MISSING_CRI_ANDROID_DEVICE=1"
+        "DN2CPP_ALLOW_MISSING_CRI_SDK=$([ "${SKIP_CRI:-0}" = 1 ] && printf 0 || printf 1)"
+        "DN2CPP_ALLOW_MISSING_CRI_ANDROID_DEVICE=$([ "${SKIP_CRI:-0}" = 1 ] && printf 0 || printf 1)"
         "DN2CPP_GATE_CACHE=0"
         "SKIP_GODOT=$SKIP_GODOT"
         "SKIP_XCODE=$SKIP_XCODE"
         "DN2CPP_INCLUDE_CULTURE=$DN2CPP_INCLUDE_CULTURE"
-        "DN2CPP_REQUIRE_SCOPE=$([ "$SKIP_GODOT" = 1 ] && printf non-godot || printf all)$([ "$SKIP_XCODE" = 1 ] && printf -- -except-xcode)$([ "$DN2CPP_INCLUDE_CULTURE" = 1 ] || printf -- -except-culture)"
+        "SKIP_CRI=${SKIP_CRI:-0}"
+        "DN2CPP_REQUIRE_SCOPE=$([ "$SKIP_GODOT" = 1 ] && printf non-godot || printf all)$([ "$SKIP_XCODE" = 1 ] && printf -- -except-xcode)$([ "$DN2CPP_INCLUDE_CULTURE" = 1 ] || printf -- -except-culture)$([ "${SKIP_CRI:-0}" != 1 ] || printf -- -except-cri)"
         bash "$REPO/gates/run-all-gates.sh"
     )
 }
@@ -799,9 +816,11 @@ premerge_cri_sdk_absent() {
 # this function holds no $FORK.
 premerge_fork_web_state() {
     local out="" tag=""
-    FORK_WEB_FLAVORS="stock cri"
-    premerge_cri_sdk_absent && FORK_WEB_FLAVORS=stock
-    out=$(DN2CPP_PREMERGE_PROBE=forkweb bash "$REPO/gates/pre-merge.sh" 2>/dev/null) || out=""
+    FORK_WEB_FLAVORS=stock
+    if [ "$SKIP_CRI" = 0 ] && ! premerge_cri_sdk_absent; then
+        FORK_WEB_FLAVORS="stock cri"
+    fi
+    out=$(SKIP_CRI="$SKIP_CRI" DN2CPP_PREMERGE_PROBE=forkweb bash "$REPO/gates/pre-merge.sh" 2>/dev/null) || out=""
     read -r tag FORK_WEB_STALE <<<"$out" || :
     if [ "${tag:-}" != "ok" ]; then
         # The probe did not answer. Bake required flavors rather than assume current:
@@ -899,7 +918,7 @@ premerge_verdict() {
     # Independent of the exit code on purpose — see the header. DN2CPP_REQUIRE_ALL
     # is enforced inside gate_skip, and the runner returns 0 for any exit 77.
     if [ -s "$skips" ]; then
-        premerge_cri_sdk_absent && cri_absent=1
+        [ "$SKIP_CRI" = 1 ] || { premerge_cri_sdk_absent && cri_absent=1; }
         while IFS=$'\t' read -r n reason; do
             case "$n" in
                 cri-android|cri-web|cri-wasm-smoke)
@@ -927,6 +946,11 @@ premerge_verdict() {
             bad "$label: $n_bad_skips gate(s) SKIPPED under DN2CPP_REQUIRE_ALL=1 without the CRI SDK exception."
             bad_count=$((bad_count + 1))
         fi
+    fi
+
+    if [ "$SKIP_CRI" = 1 ] && grep -Eq '^cri-(android|web|wasm-smoke) ' "$timings"; then
+        bad "$label: an unselected CRI gate produced a timing record."
+        bad_count=$((bad_count + 1))
     fi
 
     n_lines=$(wc -l < "$timings" | tr -d ' ')
@@ -975,6 +999,7 @@ if [ "${DN2CPP_PREMERGE_SELFTEST:-0}" = "1" ]; then
     unset CONFIG
     SKIP_GODOT=0
     SKIP_XCODE=0
+    SKIP_CRI=1
     ST_PASS=0
     ST_FAIL=0
     st_ok()  { printf '  \033[32mPASS\033[0m %s\n' "$*"; ST_PASS=$((ST_PASS + 1)); }
@@ -1010,8 +1035,8 @@ if [ "${DN2CPP_PREMERGE_SELFTEST:-0}" = "1" ]; then
     premerge_argv Debug /tmp/x-dbg
     ARGV_DBG="${PREMERGE_ARGV[*]}"
 
-    for tok in "CONFIG=Release" "LOGDIR=/tmp/x-rel" "DN2CPP_REQUIRE_ALL=1" "DN2CPP_ALLOW_MISSING_CRI_SDK=1" \
-        "DN2CPP_ALLOW_MISSING_CRI_ANDROID_DEVICE=1" "DN2CPP_GATE_CACHE=0" "gates/run-all-gates.sh"; do
+    for tok in "CONFIG=Release" "LOGDIR=/tmp/x-rel" "DN2CPP_REQUIRE_ALL=1" "DN2CPP_ALLOW_MISSING_CRI_SDK=0" \
+        "DN2CPP_ALLOW_MISSING_CRI_ANDROID_DEVICE=0" "DN2CPP_GATE_CACHE=0" "gates/run-all-gates.sh"; do
         case "$ARGV_REL" in
             *"$tok"*) st_ok "Release argv carries $tok" ;;
             *)        st_bad "Release argv is missing $tok: $ARGV_REL" ;;
@@ -1030,10 +1055,11 @@ if [ "${DN2CPP_PREMERGE_SELFTEST:-0}" = "1" ]; then
         st_bad "the two argvs differ beyond CONFIG/LOGDIR:\n  $ARGV_REL\n  $ARGV_DBG"
     fi
     case "$ARGV_REL" in
-        *SKIP_GODOT=0*DN2CPP_REQUIRE_SCOPE=all*) st_ok "full argv selects all gates" ;;
-        *) st_bad "full argv does not select all gates" ;;
+        *SKIP_GODOT=0*SKIP_CRI=1*DN2CPP_REQUIRE_SCOPE=all*-except-cri*) st_ok "default Godot argv excludes only experimental CRI and optional culture" ;;
+        *) st_bad "default Godot argv lost strict CRI scope" ;;
     esac
     SKIP_GODOT=1
+    SKIP_CRI=0
     premerge_argv Debug /tmp/x-dbg
     case "${PREMERGE_ARGV[*]}" in
         *DN2CPP_REQUIRE_ALL=1*DN2CPP_GATE_CACHE=0*SKIP_GODOT=1*DN2CPP_REQUIRE_SCOPE=non-godot*)
@@ -1041,6 +1067,7 @@ if [ "${DN2CPP_PREMERGE_SELFTEST:-0}" = "1" ]; then
         *) st_bad "non-Godot argv lost strict scope settings" ;;
     esac
     SKIP_GODOT=0
+    SKIP_CRI=1
 
     say "premerge_verdict"
 
@@ -1066,6 +1093,13 @@ if [ "${DN2CPP_PREMERGE_SELFTEST:-0}" = "1" ]; then
     st_case "skip-with-exit-0"   bad 0 3 ran ran skipped
     st_case "cached-under-nocache" bad 0 3 ran cached ran
     st_case "short-of-gate-count"  bad 0 4 ran ran ran
+    fixture "$ST_TMP/unselected-cri" ran ran
+    printf 'gate01 1 ran\ncri-web 1 ran\n' > "$ST_TMP/unselected-cri/_timings.txt"
+    if premerge_verdict "unselected-cri" 0 "$ST_TMP/unselected-cri" 2 >/dev/null 2>&1; then
+        st_bad "unselected CRI gate replaced a required timing record"
+    else
+        st_ok "unselected CRI record rejected even with matching gate count"
+    fi
 
     # Two more that the fixture shape cannot express.
     mkdir -p "$ST_TMP/no-timings"
@@ -1178,7 +1212,7 @@ case "$fail_mode" in
         ;;
     *) printf 'gate01 1 ran\ngate02 1 ran\n' > "$LOGDIR/_timings.txt" ;;
 esac
-if [ "${DN2CPP_STUB_CRI_RUNNER:-0}" = 1 ]; then
+if [ "${DN2CPP_STUB_CRI_RUNNER:-0}" = 1 ] && [ "${SKIP_CRI:-0}" = 0 ]; then
     for name in cri-android cri-web cri-wasm-smoke; do
         if [ "${SKIP_GODOT:-0}" = 1 ] && [ "$name" != cri-wasm-smoke ]; then continue; fi
         if [ "${DN2CPP_STUB_CRI_PRESENT:-1}" = 0 ] || [ "${DN2CPP_STUB_CRI_FORCE_SKIP:-0}" = 1 ]; then
@@ -1454,7 +1488,7 @@ GFSTUB
 
     for gate in android web wasm-smoke; do : > "$FAKE/gates/build-and-run-cri-$gate.sh"; done
     DN2CPP_STUB_CRI_RUNNER=1 DN2CPP_STUB_CRI_PRESENT=0 \
-        e2e cri-sdk-absent 0 0 0 "Release,Debug," --both-configs
+        e2e cri-sdk-absent 0 0 0 "Release,Debug," "--both-configs --with-cri"
     for cfg in Release Debug; do
         for gate in android web wasm-smoke; do
             if grep -q "^$cfg: cri-$gate — CRI ADX LE SDK not installed$" "$ST_TMP/e2e-cri-sdk-absent/_receipt.txt"; then
@@ -1472,7 +1506,7 @@ GFSTUB
         "$ST_TMP/e2e-cri-sdk-absent-nongodot/_receipt.txt"; then
         st_ok "CRI absent: non-Godot receipt includes the console-wasm skip"
     else st_bad "CRI absent: non-Godot receipt omits the console-wasm skip"; fi
-    DN2CPP_STUB_CRI_RUNNER=1 e2e cri-sdk-present 0 0 0 "Release,Debug," --both-configs
+    DN2CPP_STUB_CRI_RUNNER=1 e2e cri-sdk-present 0 0 0 "Release,Debug," "--both-configs --with-cri"
     if grep -q '5/5 gates ran and passed, 0 optional CRI skips' "$ST_TMP/e2e-cri-sdk-present/_out.txt"; then
         st_ok "CRI present: every gate executes"
     else st_bad "CRI present: gates did not execute"; fi
@@ -1481,9 +1515,17 @@ GFSTUB
         st_ok "CRI Android: receipt identifies the configuration without device playback"
     else st_bad "CRI Android: receipt misstates device playback coverage"; fi
     DN2CPP_STUB_CRI_RUNNER=1 DN2CPP_STUB_CRI_FAIL=cri-web \
-        e2e cri-sdk-present-error 1 0 1 "Debug,"
+        e2e cri-sdk-present-error 1 0 1 "Debug," --with-cri
     DN2CPP_STUB_CRI_RUNNER=1 DN2CPP_STUB_CRI_FORCE_SKIP=1 \
-        e2e cri-sdk-present-skip 1 0 0 "Debug,"
+        e2e cri-sdk-present-skip 1 0 0 "Debug," --with-cri
+    # CRI failure and SDK availability must not affect the default selection.
+    DN2CPP_STUB_CRI_RUNNER=1 DN2CPP_STUB_CRI_FAIL=cri-web \
+        e2e cri-default-excluded 0 0 0 "Release,Debug," --both-configs
+    if grep -q '^gates:   2 per config$' "$ST_TMP/e2e-cri-default-excluded/_receipt.txt" \
+        && [ "$(grep -c '^excluded: gates/build-and-run-cri-.* (experimental CRI)$' "$ST_TMP/e2e-cri-default-excluded/_receipt.txt")" = 3 ] \
+        && ! grep -q '^cri-' "$ST_TMP/e2e-cri-default-excluded/debug/_timings.txt"; then
+        st_ok "default: CRI gates are outside the selection, not skipped or passed"
+    else st_bad "default: CRI selection or receipt is incorrect"; fi
     for gate in android web wasm-smoke; do rm "$FAKE/gates/build-and-run-cri-$gate.sh"; done
     DN2CPP_STUB_CRI_PRESENT=0 DN2CPP_STUB_FAIL_Debug=skip \
         e2e cri-unrelated-skip 1 0 0 "Debug,"
@@ -1694,7 +1736,7 @@ GFSTUB
     cp "$ST_FORKROOT/ios_template.zip" "$ST_WEBLESS/ios_template.zip"
     cp "$ST_FORKROOT/ios_template.zip.provenance" "$ST_WEBLESS/ios_template.zip.provenance"
     DN2CPP_STUB_EMSDK_RESOLVE=1 DN2CPP_STUB_FORKROOT="$ST_WEBLESS" \
-        e2e forkweb-provision 0 0 0 "Release,Debug," --both-configs
+        e2e forkweb-provision 0 0 0 "Release,Debug," "--both-configs --with-cri"
     ST_EMSDK_CALLS="$(cat "$ST_TMP/e2e-forkweb-provision/_emsdk_calls.txt" 2>/dev/null | tr '\n' ',')"
     ST_BAKED="$(cat "$ST_TMP/e2e-forkweb-provision/_forkweb_calls.txt" 2>/dev/null | tr '\n' ',')"
     if [ "$ST_EMSDK_CALLS" = "called," ] && [ "$ST_BAKED" = "stock,cri," ]; then
@@ -1721,7 +1763,7 @@ GFSTUB
     # reads as "an SDK is provisioned", and the stub records the CRI pin each
     # flavor was invoked under — an ambient CRI=1 leaking into the stock bake
     # (premerge_fork_web_argv's mislabel) would surface here as a wrong line.
-    DN2CPP_STUB_FORKROOT="$ST_WEBLESS" e2e forkweb-bake 0 0 0 "Release,Debug," --both-configs
+    DN2CPP_STUB_FORKROOT="$ST_WEBLESS" e2e forkweb-bake 0 0 0 "Release,Debug," "--both-configs --with-cri"
     ST_BAKED="$(cat "$ST_TMP/e2e-forkweb-bake/_forkweb_calls.txt" 2>/dev/null | tr '\n' ',')"
     if [ "$ST_BAKED" = "stock,cri," ]; then
         st_ok "forkweb-bake: both flavors baked, each under its own CRI pin"
@@ -1735,9 +1777,9 @@ GFSTUB
     fi
 
     DN2CPP_STUB_CRI_PRESENT=0 DN2CPP_STUB_FORKROOT="$ST_WEBLESS" \
-        e2e forkweb-no-cri-sdk 0 0 0 "Debug,"
+        e2e forkweb-no-cri-sdk 0 0 0 "Debug," --with-cri
     DN2CPP_STUB_CRI_PRESENT=0 DN2CPP_STUB_EMSDK_RESOLVE=1 DN2CPP_STUB_FORKROOT="$ST_WEBLESS" \
-        e2e forkweb-no-cri-sdk-provision 0 0 0 "Debug,"
+        e2e forkweb-no-cri-sdk-provision 0 0 0 "Debug," --with-cri
     for name in forkweb-no-cri-sdk forkweb-no-cri-sdk-provision; do
         ST_BAKED="$(cat "$ST_TMP/e2e-$name/_forkweb_calls.txt" 2>/dev/null | tr '\n' ',')"
         if [ "$ST_BAKED" = stock, ]; then
@@ -1745,7 +1787,12 @@ GFSTUB
         else st_bad "$name: flavors [$ST_BAKED] (want [stock,])"; fi
     done
     DN2CPP_STUB_FORKWEB_CRI_RC=1 DN2CPP_STUB_FORKROOT="$ST_WEBLESS" \
-        e2e forkweb-cri-error 1 0 0 ""
+        e2e forkweb-cri-error 1 0 0 "" --with-cri
+    DN2CPP_STUB_FORKWEB_CRI_RC=1 DN2CPP_STUB_FORKROOT="$ST_WEBLESS" \
+        e2e forkweb-cri-default 0 0 0 "Debug,"
+    if [ "$(cat "$ST_TMP/e2e-forkweb-cri-default/_forkweb_calls.txt")" = stock ]; then
+        st_ok "default: only stock Web templates baked with CRI SDK present"
+    else st_bad "default: CRI Web template was baked"; fi
     DN2CPP_STUB_CRI_PRESENT=0 DN2CPP_STUB_FORKWEB_RC=1 DN2CPP_STUB_FORKROOT="$ST_WEBLESS" \
         e2e forkweb-stock-error-no-cri-sdk 1 0 0 ""
 
@@ -1766,7 +1813,7 @@ GFSTUB
             sdk-absent-cri) rm -f "$root/web_template_cri.zip" "$root/web_template_cri_debug.zip" ;;
             sdk-absent-stock) rm -f "$root/web_template_debug.zip" ;;
         esac
-        got="$(DN2CPP_GODOT_FORK_ROOT="$root" DN2CPP_PREMERGE_PROBE=forkweb \
+        got="$(SKIP_CRI=0 DN2CPP_GODOT_FORK_ROOT="$root" DN2CPP_PREMERGE_PROBE=forkweb \
             bash "$FAKE/gates/pre-merge.sh" 2>/dev/null || true)"
         if [ "$got" = "$want" ]; then
             st_ok "forkweb $name -> [$got]"
@@ -2554,6 +2601,9 @@ note "gates:  $EXPECTED_GATES"
 if [ "$CULTURE_EXCLUDED" = 1 ]; then
     note "CultureInfoAPI: excluded (opt in with --with-culture); not counted as passed."
 fi
+if [ "$SKIP_CRI" = 1 ]; then
+    note "CRI: $CRI_EXCLUDED experimental gate(s) excluded (opt in with --with-cri); not counted as passed."
+fi
 note "configs: $CONFIGS"
 note "stripping: High/Medium member reachability, Low type retention and initializer regressions."
 note "coverage: representative aggregate gates; shared binaries retain runtime and output assertions."
@@ -2666,7 +2716,11 @@ if [ "$DRY_RUN" = "1" ]; then
         printf '\n'
         printf '    then assert: exit 0, %s timing records, no cached records, %s empty\n' \
             "$EXPECTED_GATES" "$logdir/_failures.txt"
-        printf '    every gate must run; only CRI SDK absence may appear in %s\n' "$logdir/_skips.txt"
+        if [ "$SKIP_CRI" = 1 ]; then
+            printf '    every selected gate must run; %s empty\n' "$logdir/_skips.txt"
+        else
+            printf '    every gate must run; only CRI SDK absence may appear in %s\n' "$logdir/_skips.txt"
+        fi
     done
     printf '\n'
     note "Every selected run ($CONFIGS) must be green."
@@ -2889,7 +2943,11 @@ fi
 FORK_WEB_NOTE="not asked"
 if [ "$INPUTS_RED" -eq 0 ]; then
     premerge_fork_web_state
-    [ "$FORK_WEB_FLAVORS" != stock ] || note "CRI SDK not installed: CRI Web templates are not required."
+    if [ "$SKIP_CRI" = 1 ]; then
+        note "Experimental CRI excluded: only stock Web templates are required."
+    elif [ "$FORK_WEB_FLAVORS" = stock ]; then
+        note "CRI SDK not installed: CRI Web templates are not required."
+    fi
     FORK_WEB_BAKE=1
     if [ -z "$FORK_WEB_STALE" ]; then
         FORK_WEB_NOTE="reused ($FORK_WEB_FLAVORS current)"
@@ -3033,6 +3091,12 @@ if [ "$OVERALL" -eq 0 ]; then
         else
             printf 'Xcode:   selected (%s selection)\n' "$XCODE_SELECTION"
         fi
+        if [ "$SKIP_CRI" = 1 ]; then
+            printf 'CRI:     %s experimental gate(s) excluded\n' "$CRI_EXCLUDED"
+            for gate in "${CRI_GATES[@]}"; do
+                [ ! -f "$REPO/$gate" ] || printf 'excluded: %s (experimental CRI)\n' "$gate"
+            done
+        fi
         printf 'configs: %s\n' "$CONFIGS"
         printf 'stripping: High/Medium member reachability, Low type retention and initializer regressions.\n'
         printf 'coverage: representative aggregate gates; shared binaries retain runtime and output assertions.\n'
@@ -3050,7 +3114,7 @@ if [ "$OVERALL" -eq 0 ]; then
         printf 'forkweb: %s\n' "$FORK_WEB_NOTE"
         printf 'runs:    %s\n' "$RESULTS"
         [ "$OPTIONAL_CRI_SKIP_COUNT" -eq 0 ] || printf 'optional CRI skips:\n%s' "$OPTIONAL_CRI_SKIPS"
-        if [ "$SKIP_GODOT" != 1 ]; then
+        if [ "$SKIP_GODOT" != 1 ] && [ "$SKIP_CRI" = 0 ]; then
             for cfg in $CONFIGS; do
                 cri_log="$LOGROOT/$(printf '%s' "$cfg" | tr 'A-Z' 'a-z')/cri-android.log"
                 if [ -f "$cri_log" ]; then

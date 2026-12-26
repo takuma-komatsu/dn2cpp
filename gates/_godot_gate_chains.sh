@@ -60,6 +60,18 @@ GODOT_GATES=(
     "${CHAIN_F[@]}"
 )
 
+# Experimental CRI paths, shared by the runner and pre-merge accounting.
+CRI_GATES=(
+    "gates/build-and-run-cri-android.sh"
+    "gates/build-and-run-cri-web.sh"
+    "gates/build-and-run-cri-wasm-smoke.sh"
+)
+cri_gate_selected() {
+    [ "${SKIP_CRI:-0}" != 1 ] && return 0
+    case " ${CRI_GATES[*]} " in *" $1 "*) return 1 ;; esac
+    return 0
+}
+
 # The iOS simulator and export gates require the Xcode toolchain. Keep this
 # selection shared with pre-merge so its expected count matches the runner.
 XCODE_GATES=(

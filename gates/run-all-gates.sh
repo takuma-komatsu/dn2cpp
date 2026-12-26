@@ -164,6 +164,8 @@ TFM=net11.0
 GODOT=${GODOT:-godot}
 SKIP_GODOT=${SKIP_GODOT:-0}
 SKIP_XCODE=${SKIP_XCODE:-0}
+SKIP_CRI=${SKIP_CRI:-0}
+case "$SKIP_CRI" in 0|1) ;; *) echo "error: SKIP_CRI must be 0 or 1" >&2; exit 2 ;; esac
 source gates/_culture_gate_scope.sh || exit 2
 REQUIRE_ALL=${DN2CPP_REQUIRE_ALL:-0}
 export DN2CPP_REQUIRE_ALL="$REQUIRE_ALL"   # read by gate_skip/gate_partial in _common.sh
@@ -174,6 +176,7 @@ if [ "$REQUIRE_ALL" = "1" ]; then
     [ "$SKIP_GODOT" != "1" ] || scope=non-godot
     [ "$SKIP_XCODE" != "1" ] || scope="$scope-except-xcode"
     [ "$DN2CPP_INCLUDE_CULTURE" = 1 ] || scope="$scope-except-culture"
+    [ "$SKIP_CRI" != 1 ] || scope="$scope-except-cri"
     if [ "${DN2CPP_REQUIRE_SCOPE:-all}" != "$scope" ]; then
         echo "error: DN2CPP_REQUIRE_ALL=1 with SKIP_GODOT=$SKIP_GODOT and SKIP_XCODE=$SKIP_XCODE requires DN2CPP_REQUIRE_SCOPE=$scope." >&2
         exit 2
@@ -677,6 +680,18 @@ if [ "$SKIP_XCODE" = "1" ]; then
     done
     SELECTED_GODOT_GATES=("${selected[@]}")
 fi
+if [ "$SKIP_CRI" = 1 ]; then
+    selected=()
+    for g in "${CHAIN_E[@]}"; do
+        cri_gate_selected "$g" && selected+=("$g")
+    done
+    CHAIN_E=("${selected[@]}")
+    selected=()
+    for g in "${SELECTED_GODOT_GATES[@]}"; do
+        cri_gate_selected "$g" && selected+=("$g")
+    done
+    SELECTED_GODOT_GATES=("${selected[@]}")
+fi
 
 # These package-native gates own projects under gates/fixtures (outside the
 # Phase-3 samples scan) and use disjoint artifact/feed/source-cache directories.
@@ -701,6 +716,7 @@ NON_GODOT_GATES=("${PACKAGE_NATIVE_GATES[@]}")
 ISOLATED_NON_GODOT_GATES=()
 while IFS= read -r g; do
     culture_gate_selected "$g" || continue
+    cri_gate_selected "$g" || continue
     in_list "$g" "${GODOT_GATES[@]}" && continue
     in_list "$g" "${PACKAGE_NATIVE_GATES[@]}" && continue
     if [ "$SKIP_XCODE" = "1" ] && in_list "$g" "${XCODE_GATES[@]}"; then continue; fi
@@ -1058,8 +1074,15 @@ echo ""
 if [ "$DN2CPP_INCLUDE_CULTURE" != 1 ]; then
     printf '⊘ CultureInfoAPI NOT RUN (optional strict culture parity): %s\n' "$CULTURE_GATE"
 fi
+if [ "$SKIP_CRI" = 1 ]; then
+    echo "⊘ Experimental CRI gates NOT RUN (SKIP_CRI=1):"
+    for g in "${CRI_GATES[@]}"; do
+        if [ "$SKIP_GODOT" = 1 ] && in_list "$g" "${GODOT_GATES[@]}"; then continue; fi
+        echo "    $(gate_name "$g")"
+    done
+fi
 if [ ${#FAILED[@]} -eq 0 ]; then
-    if [ "$N_SKIPPED" -eq 0 ] && [ "$SKIP_GODOT" = "0" ] && [ "$SKIP_XCODE" = "0" ] && [ "$DN2CPP_INCLUDE_CULTURE" = 1 ]; then
+    if [ "$SKIP_CRI" = 0 ] && [ "$N_SKIPPED" -eq 0 ] && [ "$SKIP_GODOT" = "0" ] && [ "$SKIP_XCODE" = "0" ] && [ "$DN2CPP_INCLUDE_CULTURE" = 1 ]; then
         if [ "$N_EXPECTED" -gt 0 ]; then
             printf '\033[1;32m✔ All %d gates passed\033[0m\033[1;36m — %d with a declared expected-partial section (listed above).\033[0m\n' \
                 "$TOTAL" "$N_EXPECTED"
