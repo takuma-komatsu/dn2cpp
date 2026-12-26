@@ -728,6 +728,19 @@ int main()
     std::printf("cycle starts inside a sort: %s\n",
                 LosesSortedPayload(false, &startMet) ? "lost" : "kept");
 
+    // A host thread leaves registration to the entry hook. Collect before
+    // another thread can reuse its ID and hide a stale collector entry.
+    std::thread([] {
+        dn2cpp_gc_ensure_thread_registered();
+        if (!GC_thread_is_registered())
+        {
+            g_thread_failed = true;
+            return;
+        }
+        dn2cpp_alloc(64);
+    }).join();
+    GC_gcollect();
+
     if (g_thread_failed)
     {
         std::fprintf(stderr, "FAIL: a probe thread could not register with the"
@@ -740,5 +753,6 @@ int main()
                              " that sort tested nothing\n", endMet ? "start" : "end");
         return 1;
     }
+    std::puts("collection after host thread exit: ok");
     return 0;
 }

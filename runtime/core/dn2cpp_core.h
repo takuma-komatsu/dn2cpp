@@ -3865,12 +3865,9 @@ extern "C" DN2CPP_RT_EXPORT void dn2cpp_set_native_callback_gc_registration(int 
 // Latch callback registration on before a delegate thunk becomes visible to
 // native code. A published function pointer has no observable retirement point.
 void dn2cpp_enable_native_delegate_callback_gc_registration();
-// Register the calling thread with the collector, once, and never unregister —
-// the shared hook the Godot lanes call at the top of every entry point the
-// engine can invoke (the engine calls them from threads it spawned itself,
-// which Boehm knows nothing about; engine threads are persistent, hence
-// register-once-and-leave rather than dn2cpp_native_callback_prologue's RAII
-// unregister-at-exit shape). thread_local-cached: the hot path is one branch.
+// Engine entries and native callbacks share one registration per foreign thread.
+// Only a thread registered here gets a thread-exit guard. A host must let those
+// threads exit before unmapping the runtime image that owns the destructor.
 // Requires GC_INIT (a pre-init call falls through uncached and retries later);
 // a no-op in a non-threaded collector build (wasm) and under DN2CPP_NO_GC.
 void dn2cpp_gc_ensure_thread_registered();

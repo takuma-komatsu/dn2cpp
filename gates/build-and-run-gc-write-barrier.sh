@@ -19,7 +19,8 @@
 # a sort, which takes the record ahead of the moves, and one starts there, which
 # takes the record behind them. Barrier calls in EMITTED code are a separate
 # question, asserted by build-and-run-weak-references.sh and
-# build-and-run-external-ref-barrier.sh.
+# build-and-run-external-ref-barrier.sh. Both modes also collect after a
+# short-lived host thread registers through the runtime entry hook and exits.
 # Former gates: none (new area).
 source "$(dirname "$0")/_common.sh"
 
@@ -28,7 +29,7 @@ mkdir -p "$out"
 
 ctx="gc_write_barrier|runs:DN2CPP_GC_INCREMENTAL=0+1|DN2CPP_GC_STATS=1"
 ctx="$ctx|assert:mode+stw-all-survive+incremental-unbarriered-lost+window-held"
-ctx="$ctx|assert:unpublished-control|assert:moves-in-place"
+ctx="$ctx|assert:unpublished-control|assert:moves-in-place|assert:host-thread-exit"
 ctx="$ctx$(_gate_ctx_extras)"
 if gate_cache_check "$out" "$ctx" \
     samples/native/gcbarrier/gcbarrier.cpp samples/native/gcbarrier/CMakeLists.txt; then
@@ -111,7 +112,8 @@ dn2cpp_sort_pair keys: kept
 dn2cpp_sort_pair items: kept
 dn2cpp_array_sort_str: kept
 cycle ends inside a sort: kept
-cycle starts inside a sort: kept" || assertions_failed=1
+cycle starts inside a sort: kept
+collection after host thread exit: ok" || assertions_failed=1
 gate_output status "$stw_code" 0 || assertions_failed=1
 
 # Incremental: an unbarriered store is lost at every increment count (the payload
@@ -141,7 +143,8 @@ dn2cpp_sort_pair keys: kept
 dn2cpp_sort_pair items: kept
 dn2cpp_array_sort_str: kept
 cycle ends inside a sort: kept
-cycle starts inside a sort: kept" || assertions_failed=1
+cycle starts inside a sort: kept
+collection after host thread exit: ok" || assertions_failed=1
 gate_output status "$incremental_code" 0 || assertions_failed=1
 if [ "$assertions_failed" -ne 0 ]; then
     gate_run_diag_once

@@ -506,10 +506,8 @@ namespace
     // Ensure the calling thread is registered with the collector before any GC
     // activity — the engine calls the entry bridges below from threads it
     // spawned itself (threaded resource loading, WorkerThreadPool, editor
-    // import) that Boehm knows nothing about. The body is the core's shared
-    // register-once-and-leave hook (also serving the .NET-module lane's
-    // dn2cpp_dotnetmodule_thread_guard); see
-    // dn2cpp_gc_ensure_thread_registered in runtime/core for the rationale.
+    // import) that Boehm knows nothing about. The core releases each new
+    // registration when its thread exits.
     inline void EnsureGcThreadRegistered()
     {
         dn2cpp_gc_ensure_thread_registered();
