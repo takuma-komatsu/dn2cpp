@@ -65,6 +65,8 @@
 #     including canonical reference dispatch, null arguments and custom receivers.
 #   * NullReceiverVirtualSubset's final section preserves the result of a constrained
 #     String ToString call, so a null return cannot mask a missing receiver fault.
+#   * NullableBoxDispatchSubset calls ToString, Equals and GetHashCode on one
+#     closed Nullable<T> and formats another only through interpolation.
 #
 # The culture pin is the driver's first two statements, NOT an InvariantGlobalization
 # property — that one pins only the oracle and drops ICU (stated at the
@@ -205,7 +207,8 @@ gate_extra_asserts() {
         exit 1
     fi
     gate_output witness "$native" --policy crlf '== nonescaping boxes ==' \
-        'null results: False/20:True/10:True/10:False/20' 'null operands: 8' || exit 1
+        'null results: False/20:True/10:True/10:False/20' 'null operands: 8' \
+        'constrained nullable: Five/True/5 interpolated=Seven' || exit 1
     # Allocation counts need not match CoreCLR's optimization choices.
     gate_capture_ok "$out/nonescaping-box-allocations" \
         run_bounded "./$out/BoxingPrimitives" nonescaping-box-allocations

@@ -72,5 +72,20 @@ namespace NullableBoxDispatchSubset
             object empty = none;
             Console.WriteLine("empty: " + (empty is null));
         }
+
+        // Resolving either override can complete other pending specializations.
+        // Use Marker? before introducing the nullable in the interpolation.
+        private enum Marker { Five = 5 }
+        private enum InterpolatedMarker { Seven = 7 }
+
+        internal static void RunConstrainedNullable()
+        {
+            object boxed = Marker.Five;
+            Marker? value = boxed as Marker?;
+            string constrained = "constrained nullable: " + value + "/" + value.Equals(boxed) + "/" + value.GetHashCode();
+            object other = InterpolatedMarker.Seven;
+            string formatted = $"interpolated={other as InterpolatedMarker?}";
+            Console.WriteLine(constrained + " " + formatted);
+        }
     }
 }

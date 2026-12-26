@@ -2030,12 +2030,9 @@ internal sealed partial class Compilation
         if (constrained.IsObject && !constrained.IsCanonPlaceholder
             && ConstrainedCalleeName(module, calleeHandle) == "CompareTo")
             NoteNonGenericIComparableUsed();
-        // A vector first encountered through an inline generic field can still be
-        // an unshaped shell; emission completes this same receiver before dispatch.
-        if (constrained is { Kind: TypeKind.Class, Class: { } vector }
-            && CoreIntrinsics.IsVectorManagedValueCandidateClass(vector))
-            EnsureShape(vector);
-        if (constrained is not { Kind: TypeKind.Class, Class: { IsValueType: true } c })
+        // A constrained call can be the first use of a generic specialization.
+        // Its base type determines IsValueType during shape completion.
+        if (constrained is not { Kind: TypeKind.Class, Class: { } c } || !EnsureShape(c).IsValueType)
             return;
         string name;
         MethodSignature<TypeDesc> sig;
@@ -7296,7 +7293,8 @@ internal sealed partial class Compilation
                                 ReachMinMaxBoundFormatting(fms.DecodeSignature(SigProvider, m.Context).ToArray());
                             if (specOwner == "System.Runtime.CompilerServices.DefaultInterpolatedStringHandler"
                                 && specName == "AppendFormatted"
-                                && fms.DecodeSignature(SigProvider, m.Context).ToArray() is [{ Kind: TypeKind.Class, Class: { IsValueType: true } fc }, ..])
+                                && fms.DecodeSignature(SigProvider, m.Context).ToArray() is [{ Kind: TypeKind.Class, Class: { } fc }, ..]
+                                && EnsureShape(fc).IsValueType)
                             {
                                 if (EffectiveToString(fc) is { } fts)
                                     ReachEntered(fts);

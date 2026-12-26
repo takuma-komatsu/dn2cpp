@@ -103,6 +103,7 @@ namespace BoxingPrimitives
                 return;
             NullReceiverVirtualSubset.Program.RunStringText();
             NonescapingBoxSubset.Program.Run();
+            NullableBoxDispatchSubset.Program.RunConstrainedNullable();
         }
     }
 }
