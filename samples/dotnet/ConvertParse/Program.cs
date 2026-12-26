@@ -101,6 +101,7 @@ namespace ConvertParse
             if (args.Length > 0 && args[0] == "before-powers-of-two")
                 return;
             FloatRoundtripSubset.Program.RunPowersOfTwo();
+            ConvertValidationSubset.Program.RunIntegerStrings();
         }
     }
 }

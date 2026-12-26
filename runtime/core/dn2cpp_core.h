@@ -6054,7 +6054,6 @@ Dn2CppArrayRef* dn2cpp_str_split_str(Dn2CppString* s, Dn2CppString* sep, int32_t
 // decimal digits). TryParse writes the result and returns 0/1; Parse traps on a
 // malformed/out-of-range input. IsNullOrWhiteSpace is null-or-all-whitespace.
 int32_t dn2cpp_int_tryparse(Dn2CppString* s, int32_t* out);
-int32_t dn2cpp_int_parse(Dn2CppString* s);
 int32_t dn2cpp_long_tryparse(Dn2CppString* s, int64_t* out);
 int64_t dn2cpp_long_parse(Dn2CppString* s);
 // bool.TryParse: "True"/"False" ordinal-case-insensitive after trimming; 0/1.
@@ -6078,8 +6077,6 @@ double dn2cpp_double_parse_c(Dn2CppString* s, const Dn2CppNumberFormatInfo* nfi)
 float dn2cpp_float_parse_c(Dn2CppString* s, const Dn2CppNumberFormatInfo* nfi);
 int32_t dn2cpp_double_tryparse_c(Dn2CppString* s, const Dn2CppNumberFormatInfo* nfi, double* out);
 int32_t dn2cpp_float_tryparse_c(Dn2CppString* s, const Dn2CppNumberFormatInfo* nfi, float* out);
-int32_t dn2cpp_int_parse_c(Dn2CppString* s, const Dn2CppNumberFormatInfo* nfi);
-int64_t dn2cpp_long_parse_c(Dn2CppString* s, const Dn2CppNumberFormatInfo* nfi);
 int32_t dn2cpp_int_tryparse_c(Dn2CppString* s, const Dn2CppNumberFormatInfo* nfi, int32_t* out);
 int32_t dn2cpp_long_tryparse_c(Dn2CppString* s, const Dn2CppNumberFormatInfo* nfi, int64_t* out);
 int32_t dn2cpp_str_is_null_or_whitespace(Dn2CppString* s);
@@ -6166,15 +6163,12 @@ int32_t dn2cpp_convert_to_bool(Dn2CppString* s);
 // Generalized checked narrowing for the sub-word / unsigned Convert.To* family:
 // integer/rounded-floating sources range-checked into [lo, hi] (or the UInt64
 // range), raising a catchable OverflowException. The floating forms round
-// ties-to-even first, like the BCL. Convert.To*(string) yields the target's
-// zero for a null string (unlike Parse) and otherwise runs the NumberStyles
-// engine at the target width.
+// ties-to-even first, like the BCL.
 int64_t dn2cpp_convert_i64_checked(int64_t value, int64_t lo, int64_t hi);
 int64_t dn2cpp_convert_u64_checked(uint64_t value, uint64_t hi);
 uint64_t dn2cpp_convert_i64_to_u64(int64_t value);
 int64_t dn2cpp_convert_r8_checked(double value, int64_t lo, int64_t hi);
 uint64_t dn2cpp_convert_r8_to_u64(double value);
-int64_t dn2cpp_convert_str_to_int(Dn2CppString* s, int32_t bits, int32_t isSigned);
 // Convert.ChangeType(object, Type): convert a boxed value to the runtime target type via
 // the IConvertible matrix (primitives + string + Decimal + DateTime). Decimal targets/sources and a
 // boxed-enum source (read as its underlying, or its member name for a string target) are

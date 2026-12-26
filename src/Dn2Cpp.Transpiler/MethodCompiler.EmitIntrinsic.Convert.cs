@@ -8,6 +8,14 @@ internal sealed partial class MethodCompiler
 {
     private bool TryEmitConvertIntrinsic(string declType, string name, MethodSignature<TypeDesc> sig)
     {
+        if (declType == "System.Convert"
+            && name is "ToByte" or "ToSByte" or "ToInt16" or "ToUInt16"
+                or "ToInt32" or "ToUInt32" or "ToInt64" or "ToUInt64"
+            && (sig.ParameterTypes is [{ IsString: true }]
+                || sig.ParameterTypes is [{ IsString: true }, var providerType] && IsFormatProvider(providerType))
+            && CoreIntrinsics.PrimitiveIntegerFullName(sig.ReturnType.Primitive) is { } integerType)
+            return TryEmitParseIntrinsic(integerType, "Parse", sig, convertInteger: true);
+
         if (declType == "System.Convert" && TryEmitConvertNarrowIntrinsic(name, sig))
             return true;
 
@@ -27,8 +35,6 @@ internal sealed partial class MethodCompiler
                 return true;
             }
             // ---- Convert numeric conversions ----
-            // ToInt32: string -> parse; double/float -> banker's round (range-checked);
-            // long -> range-checked narrowing; bool -> 0/1; int -> identity.
             // Convert.ChangeType(object, Type[, IFormatProvider]) — runtime-Type-driven
             // conversion via the IConvertible matrix. Provider extraction is deferred
             // until the runtime selects a numeric parse or format conversion.
@@ -68,11 +74,6 @@ internal sealed partial class MethodCompiler
                     $"dn2cpp_convert_change_type({Cast(value, "Dn2CppObject*")}, {Cast(target, "Dn2CppType*")}, {provider})");
                 return true;
             }
-            case ("System.Convert", "ToInt32") when sig.ParameterTypes is [{ IsString: true }]
-                or [{ IsString: true }, { Kind: TypeKind.Class }]:
-                if (sig.ParameterTypes.Length == 2) Pop(); // provider (invariant) — dropped
-                Push(StackKind.I4, "int32_t", $"dn2cpp_int_parse({Cast(Pop(), "Dn2CppString*")})");
-                return true;
             case ("System.Convert", "ToInt32")
                 when sig.ParameterTypes is [{ Primitive: PrimitiveTypeCode.Double or PrimitiveTypeCode.Single }]:
                 Push(StackKind.I4, "int32_t", $"dn2cpp_convert_r8_to_i32({Cast(Pop(), "double")})");
@@ -107,13 +108,6 @@ internal sealed partial class MethodCompiler
                 Push(StackKind.I4, "int32_t", Cast(Pop(), "int32_t"));
                 return true;
 
-            // ToInt64: string -> parse; double/float -> banker's round (range-checked);
-            // int/bool -> widen.
-            case ("System.Convert", "ToInt64") when sig.ParameterTypes is [{ IsString: true }]
-                or [{ IsString: true }, { Kind: TypeKind.Class }]:
-                if (sig.ParameterTypes.Length == 2) Pop();
-                Push(StackKind.I8, "int64_t", $"dn2cpp_long_parse({Cast(Pop(), "Dn2CppString*")})");
-                return true;
             case ("System.Convert", "ToInt64")
                 when sig.ParameterTypes is [{ Primitive: PrimitiveTypeCode.Double or PrimitiveTypeCode.Single }]:
                 Push(StackKind.I8, "int64_t", $"dn2cpp_convert_r8_to_i64({Cast(Pop(), "double")})");
@@ -668,13 +662,12 @@ internal sealed partial class MethodCompiler
     }
 
     /// <summary>The sub-word / unsigned Convert.To* family (ToByte/ToSByte/ToInt16/
-    /// ToUInt16/ToUInt32/ToUInt64) over its string / floating / decimal / bool /
+    /// ToUInt16/ToUInt32/ToUInt64) over its radix / floating / decimal / bool /
     /// integer / char / boxed-object sources. Floating and decimal sources round
     /// ties-to-even before the range check (Convert.ToByte(254.5) == 254 but 255.5
     /// rounds to the even 256 and overflows); every out-of-range source raises a
-    /// catchable OverflowException; a null string yields 0, unlike Parse. The
-    /// ToUInt64 boxed-object form stays in the main switch (a boxed UInt64 needs
-    /// the raw-bit-pattern read, not a signed range check).</summary>
+    /// catchable OverflowException. The main switch handles ToUInt64(object)
+    /// because a boxed UInt64 needs its raw bit pattern.</summary>
     private bool TryEmitConvertNarrowIntrinsic(string name, MethodSignature<TypeDesc> sig)
     {
         (string Store, long Lo, ulong Hi, int Bits)? map = name switch
@@ -703,14 +696,6 @@ internal sealed partial class MethodCompiler
                 Push(StackKind.I4, "int32_t", $"(int32_t)({w.Store})({expr})");
         }
 
-        // string [+ provider] — the NumberStyles engine at the target width.
-        if (ps is [{ IsString: true }] or [{ IsString: true }, { Kind: TypeKind.Class }])
-        {
-            if (ps.Length == 2)
-                Pop(); // provider (invariant) — dropped
-            PushNarrow($"dn2cpp_convert_str_to_int({Cast(Pop(), "Dn2CppString*")}, {w.Bits}, {(w.Lo < 0 ? 1 : 0)})");
-            return true;
-        }
         // string + fromBase — the ParseNumbers radix model at the target width
         // (non-decimal bases parse the raw bit pattern: "FF" -> byte 255 /
         // sbyte -1; base 10 range-checks signed/unsigned; the helper raises

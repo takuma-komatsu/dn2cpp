@@ -1476,20 +1476,6 @@ int32_t dn2cpp_int_tryparse(Dn2CppString* s, int32_t* out)
     return 1;
 }
 
-// .NET answers a malformed string and a well-formed out-of-range one with
-// DIFFERENT exception types, and a caller catching one must not be handed the
-// other — so the two failures are told apart here rather than through TryParse,
-// which reports only that it failed.
-int32_t dn2cpp_int_parse(Dn2CppString* s)
-{
-    int64_t wide;
-    if (!dn2cpp_try_parse_i64(s, &wide))
-        dn2cpp_throw_format_value(s);
-    if (wide < -2147483648LL || wide > 2147483647LL)
-        dn2cpp_overflow();
-    return static_cast<int32_t>(wide);
-}
-
 int32_t dn2cpp_long_tryparse(Dn2CppString* s, int64_t* out)
 {
     if (dn2cpp_try_parse_i64(s, out))
@@ -1679,16 +1665,6 @@ int32_t dn2cpp_float_tryparse_c(Dn2CppString* s, const Dn2CppNumberFormatInfo* n
 // Integer culture parse: NumberStyles.Integer (no thousands) — normalize the
 // negative sign only (the group separator stays, so a grouped integer fails to
 // parse, matching .NET's default integer style).
-int32_t dn2cpp_int_parse_c(Dn2CppString* s, const Dn2CppNumberFormatInfo* nfi)
-{
-    return dn2cpp_int_parse(dn2cpp_culture_normalize(s, nfi, false));
-}
-
-int64_t dn2cpp_long_parse_c(Dn2CppString* s, const Dn2CppNumberFormatInfo* nfi)
-{
-    return dn2cpp_long_parse(dn2cpp_culture_normalize(s, nfi, false));
-}
-
 int32_t dn2cpp_int_tryparse_c(Dn2CppString* s, const Dn2CppNumberFormatInfo* nfi, int32_t* out)
 {
     return dn2cpp_int_tryparse(dn2cpp_culture_normalize(s, nfi, false), out);

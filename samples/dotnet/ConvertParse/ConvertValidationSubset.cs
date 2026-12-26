@@ -245,4 +245,28 @@ internal static class Program
         }
         Console.WriteLine("decimal parse fault text end");
     }
+
+    internal static void RunIntegerStrings()
+    {
+        Console.WriteLine("== Convert integer strings ==");
+        Observe("i32 null", () => Convert.ToInt32((string)null).ToString());
+        Observe("i64 null", () => Convert.ToInt64((string)null).ToString());
+        Observe("i32 null provider", () => Convert.ToInt32((string)null, CultureInfo.InvariantCulture).ToString());
+        Observe("i64 null provider", () => Convert.ToInt64((string)null, CultureInfo.InvariantCulture).ToString());
+        Observe("i32 overflow", () => Convert.ToInt32("2147483648").ToString());
+        Observe("i64 overflow", () => Convert.ToInt64("9223372036854775808").ToString());
+        Observe("i64 long overflow", () => Convert.ToInt64("99999999999999999999").ToString());
+
+        var culture = new CultureInfo("en-US", false);
+        var nfi = culture.NumberFormat;
+        nfi.NegativeSign = "~";
+        Observe("i16 provider", () => Convert.ToInt16("~5", nfi).ToString());
+        Observe("i32 provider", () => Convert.ToInt32("~5", nfi).ToString());
+        Observe("i64 provider", () => Convert.ToInt64("~5", nfi).ToString());
+        using (SampleSupport.CultureScope.Use(culture))
+        {
+            Observe("i32 current", () => Convert.ToInt32("~5").ToString(CultureInfo.InvariantCulture));
+            Observe("i64 current", () => Convert.ToInt64("~5").ToString(CultureInfo.InvariantCulture));
+        }
+    }
 }

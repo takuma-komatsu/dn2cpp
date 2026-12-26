@@ -1874,7 +1874,8 @@ internal sealed partial class MethodCompiler
     /// every one of these types, sub-word included, and a call site binds whichever it was
     /// handed. They differ only in how the runtime reaches the characters; ONE engine
     /// decides what a number is.</para></summary>
-    private bool TryEmitParseIntrinsic(string declType, string name, MethodSignature<TypeDesc> sig, bool nativeInteger = false)
+    private bool TryEmitParseIntrinsic(string declType, string name, MethodSignature<TypeDesc> sig,
+        bool nativeInteger = false, bool convertInteger = false)
     {
         if (name is not ("Parse" or "TryParse"))
             return false;
@@ -1926,23 +1927,29 @@ internal sealed partial class MethodCompiler
         // PROVENANCE to decide whether an int32-promoted slot has to be re-normalized.
         StackEntry? outEntry = isTry ? Pop() : null;
         string? outRef = outEntry?.Expr;
-        string nfiExpr = hasProvider ? CastNumberFormatProvider(Pop()) : "nullptr";
+        var provider = hasProvider ? Pop() : null;
         string stylesExpr = hasStyles
             ? $"(int32_t)({Pop().Expr})"
             : isFloat ? DefaultFloatingParseStyles : "7" /* Integer */;
+        var input = Pop();
+        // A known-null conversion must not root the provider's GetFormat body.
+        string nfiExpr = provider is null || (convertInteger && input.KnownNull)
+            ? "nullptr" : CastNumberFormatProvider(provider);
         string validateStyles = isFloat ? "dn2cpp_parse_validate_fp_styles" : "dn2cpp_parse_validate_integer_styles";
         string args, suffix;
+        string? convertInput = null;
         if (isString)
         {
-            string text = Cast(Pop(), "Dn2CppString*");
-            if (nativeInteger || hasProvider)
+            string text = Cast(input, "Dn2CppString*");
+            if (nativeInteger || hasProvider || convertInteger)
             {
                 string value = NewTemp("Dn2CppString*");
                 Emit($"{value} = {text};");
                 text = value;
                 // Parse checks a null string before styles; TryParse checks styles
                 // first and then queries the provider, for a null string too.
-                if (!isTry) Emit($"if ({value} == nullptr) dn2cpp_throw_argument_null_param(\"s\");");
+                if (convertInteger) convertInput = value;
+                else if (!isTry) Emit($"if ({value} == nullptr) dn2cpp_throw_argument_null_param(\"s\");");
                 if (hasStyles) Emit($"{validateStyles}({stylesExpr});");
             }
             args = $"{text}, {stylesExpr}, {nfiExpr}";
@@ -1950,7 +1957,7 @@ internal sealed partial class MethodCompiler
         }
         else
         {
-            string sp = SpanValue(Pop(), CppTypes.Of(ps[0]));
+            string sp = SpanValue(input, CppTypes.Of(ps[0]));
             // The _utf8 helpers widen the bytes and hand them to the engine the char16
             // ones use; its utf8 flag drops the space-separator equivalence, as .NET's
             // UTF-8 parsing does.
@@ -1991,8 +1998,9 @@ internal sealed partial class MethodCompiler
             }
             else
             {
-                Push(kind, stackCt,
-                    $"(({stackCt})({storeCt})dn2cpp_integer_parse_{suffix}({args}, {bits}, {iw.Signed}))");
+                string parsed = $"(({stackCt})({storeCt})dn2cpp_integer_parse_{suffix}({args}, {bits}, {iw.Signed}))";
+                // Convert returns zero for null without calling the provider's GetFormat.
+                Push(kind, stackCt, convertInput is null ? parsed : $"({convertInput} == nullptr ? 0 : {parsed})");
             }
             return true;
         }

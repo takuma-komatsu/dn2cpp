@@ -166,6 +166,7 @@ public static class Program
         Console.WriteLine("ChangeType unused UInt16=" + Convert.ChangeType((ushort)12, typeof(string), unused) + "/" + Convert.ChangeType((ushort)12, TypeCode.String, unused));
         Console.WriteLine("ChangeType unused UInt32=" + Convert.ChangeType(uint.MaxValue, typeof(string), unused) + "/" + Convert.ChangeType(uint.MaxValue, TypeCode.String, unused));
         Console.WriteLine("ChangeType unused UInt64=" + Convert.ChangeType(ulong.MaxValue, typeof(string), unused) + "/" + Convert.ChangeType(ulong.MaxValue, TypeCode.String, unused));
+        Console.WriteLine("ToInt32 null unused provider=" + Convert.ToInt32((string?)null, unused));
 #endif
     }
 
