@@ -23,7 +23,8 @@
 #     clean and bounded with the worker live,
 #   - separately enters a precise-init type's export first from a foreign thread:
 #     its allocating initializer runs at that entry, not at startup, on the thread
-#     the export registered, and once.
+#     the export registered, and once. A managed static in the loaded library
+#     then keeps its target alive across collections.
 source "$(dirname "$0")/_common.sh"
 
 OUT=artifacts/ucoshared
@@ -40,7 +41,7 @@ app="$SAMPLE/bin/$CONFIG/$TFM/UcoShared.dll"
 invoke_cli "$app" -r "$corelib" -o "$OUT"
 # driver.cpp is a key input beyond the transpile surface: the run drives the
 # library through it, so its content must miss the cache when it changes.
-if gate_cache_check "$OUT" "uco-shared|$corelib" \
+if gate_cache_check "$OUT" "uco-shared|$corelib|lazy:DN2CPP_GC_STATS=1|windows:DN2CPP_GC_SELF_ROOTS=default+0" \
         "$app" "${app%.dll}.runtimeconfig.json" "${app%.dll}.deps.json" \
         "$SAMPLE/driver.cpp"; then
     gate_cache_hit_msg
@@ -109,7 +110,15 @@ lazy_answer_thread=77
 lazy_runs_after=1
 lazy_sum=1199997
 lazy_answer_again=77
-lazy_runs_again=1'
-gate_capture_ok "$OUT/driver-lazy" run_bounded "$OUT/driver$EXE_EXT" "$DYLIB" --lazy-initializer
+lazy_runs_again=1
+static_root=1'
+DN2CPP_GC_STATS=1 gate_capture_ok "$OUT/driver-lazy" run_bounded "$OUT/driver$EXE_EXT" "$DYLIB" --lazy-initializer
 gate_assert_text "$OUT/driver-lazy.stdout" "$LAZY_EXPECTED"
+if [ "$DN2CPP_OS" = windows ] && [ "${DN2CPP_GC_SELF_ROOTS:-1}" = 1 ] && [ -z "${DN2CPP_NO_GC:-}" ]; then
+    gate_output byte-witness "$OUT/driver-lazy.stderr" '[dn2cpp] GC static roots: own image' --count 1 --policy crlf
+    DN2CPP_GC_STATS=1 DN2CPP_GC_SELF_ROOTS=0 gate_capture_ok "$OUT/driver-full-scan" \
+        run_bounded "$OUT/driver$EXE_EXT" "$DYLIB" --lazy-initializer
+    gate_output compare "$OUT/driver-full-scan.stdout" "$OUT/driver-lazy.stdout"
+    gate_output byte-witness "$OUT/driver-full-scan.stderr" '[dn2cpp] GC static roots: all images' --count 1 --policy crlf
+fi
 gate_cache_commit

@@ -147,6 +147,8 @@ int main(int argc, char** argv)
         check("lazy_sum", initializer_sum(), alloc_sum_expected(400000));
         check("lazy_answer_again", lazy_answer(), 77);
         check("lazy_runs_again", initializer_runs(), 1);
+        auto static_root = (int32_t (*)())sym("uco_static_root");
+        check("static_root", static_root(), 1);
         return 0;
     }
 
