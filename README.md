@@ -503,13 +503,20 @@ The real `System.Private.CoreLib.dll` loads whole and tree-shakes to reachable I
 | LINQ | Real `System.Linq.dll` transpiled as-is (size-optimized default; `--fast-linq` for speed-optimized) |
 | JSON | Real `System.Text.Json` source-gen path (`[JsonSerializable]` + `JsonSerializerContext`) |
 | Iterators & async | Real state machines, cooperative scheduler, `Task.Yield`/`WhenAll`, `ConfiguredValueTaskAwaitable`, `async IAsyncEnumerable<T>` |
-| `decimal` | Intrinsic 96-bit base-10 value type (round half to even, parse/format, LINQ `Sum`/`Average`, boxed virtuals) |
+| `decimal` | Intrinsic 96-bit base-10 value type (arithmetic rounds half to even, parse/format, LINQ `Sum`/`Average`, boxed virtuals) |
 | Culture & formatting | Culture-aware numeric/currency/percent/exponent formatting and parsing, shortest-round-trip floats; host locale PAL + frozen numeric profiles (no ICU) |
 | Regex | Real `System.Text.RegularExpressions.dll` — backtracking interpreter and `NonBacktracking` symbolic DFA |
 | Compression | Deflate, GZip, ZLib, Brotli, Zstandard (`ZstandardDictionary`), `ZipArchive`/`ZipFile`, async ZIP. Opening a WinZip AES entry with a password or writing one throws `PlatformNotSupportedException`; opening it without a password follows .NET's validation (e.g. `InvalidDataException` in read mode); `DeflateEncoder`/`GZipEncoder`/`ZLibEncoder` `Reset` fails to link |
 | HTTP / HTTPS | Native `HttpClient` over vendored libcurl + Mbed TLS + embedded Mozilla CA bundle (always verified), HTTP/2, and real `Grpc.Net.Client` (unary and streaming RPCs) |
 | File I/O | Real `System.IO.File`/`FileStream` and directory enumeration over `SystemNative_*` PAL |
 | Low-level interop | `Unsafe.*` (incl. `Unbox<T>`), `NativeMemory`, `Marshal` heap/struct/string and delegate function-pointer APIs, `MemoryMarshal`, custom `MemoryManager<T>` |
+
+**`decimal` formatting.** The default format and `G`/`R` without precision preserve the
+stored scale. Supported custom patterns and the standard `C`, `E`, `F`, `G`, `N`, `P`, and
+`R` formats (in either case) use the exact decimal digits and round midpoints away from
+zero. The runtime caps `E`/`e` precision at
+[`DN2CPP_MAX_REAL_PRECISION`](runtime/core/dn2cpp_core.h). Other standard specifiers
+throw `FormatException`.
 
 **Managed native-implementation substitution.** Marking a static method with
 `[Dn2Cpp.Runtime.NativeImplementation(module, entryPoint)]` replaces matching bodyless
@@ -837,9 +844,6 @@ Settled boundaries shared with the IL2CPP family or imposed by AOT compilation. 
   `RegexOptions.Compiled` degrades to the interpreter (same results, NativeAOT posture).
 - **`Utf8JsonReader` over multi-segment `ReadOnlySequence<byte>`.** `Deserialize(string)`
   and `Deserialize(byte[])` stay on the single-segment path.
-- **`decimal` formatting fallback for unhandled specifiers (such as `E`/`e`).** Default,
-  custom, `F`/`N`/`C`/`P`, and `G` formats use the exact 96-bit mantissa; remaining
-  standard specifiers fall back through `double` (15–17 digits).
 - **Struct equality for unrepresentable fields.** Default `ValueType.Equals`
   uses the translated instance fields, including loaded explicit layouts.
   `[MarshalAs(ByValArray)]` loses managed-array identity in the inline native

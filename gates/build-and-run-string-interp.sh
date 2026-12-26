@@ -24,6 +24,9 @@
 # byte that shell command substitution would discard.
 # Decimal standard fixed formats round exact digits; explicit G precision rounds
 # significant digits without changing the unqualified exact layout.
+# Standard P/E/G formats retain integer precision and round percent midpoints.
+# Floating X handles rounding and subnormals. Invalid specifiers report FormatException.
+# NaN and infinities use the provider's symbols before precision validation.
 # MemoryExtensions.TryWrite formats an interpolated integer hole into a span.
 # Generic interpolation preserves enum names at each integer width.
 # Generic fields preserve numeric format providers across tuple copies and ref writes.
@@ -151,6 +154,16 @@ gate_extra_asserts() {
         'money format=fmt(null)|fmt(abc)' --count 1 --policy crlf
     gate_output byte-witness "$out/native.stdout" 'create invariant=1234.5' 'create null=1234,5' \
         'create buffer=~7|[  1:50]' 'create custom=D4:42' 'create currency=$1,234.50' --count 1 --policy crlf
+    local invalid='FormatException: Format specifier was invalid.'
+    gate_output byte-witness "$out/native.stdout" 'standard rounding=3 %|3E+01|3E+001' \
+        'standard long=9007199254740993|9.0071992547409930E+015|922,337,203,685,477,580,700 %' \
+        'standard ulong=18446744073709551615|1,844,674,407,370,955,161,500 %' \
+        'floating hex=0X1.4P+1|0X1.0P+1|0x1p-149' \
+        "int Q=$invalid" "int Y2=$invalid" "int Z=$invalid" \
+        "double Q=$invalid" "double Y2=$invalid" "double D=$invalid" \
+        'double NaN G1000000000=NaN' 'float +infinity X1000000000=Infinity' \
+        'float NaN provider G1000000000=customNaN' 'double -infinity provider X1000000000=customNegInf' \
+        --count 1 --policy crlf
 
     gate_capture_ok "$out/negative-holes-before" run_bounded dotnet "$_CG_APP" before-negative-holes
     gate_output select "$out/native.stdout" "$out/negative-holes-prefix.stdout" \

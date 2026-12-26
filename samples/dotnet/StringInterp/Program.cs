@@ -49,6 +49,7 @@ namespace StringInterp
             CustomFormatSubset.Program.__GenericCultureFieldsGate();
             InterpHandlerSubset.Program.__BoxedFormatGate();
             InterpHandlerSubset.Program.__CreateProviderGate();
+            CustomFormatSubset.Program.__StandardNumericGate();
         }
     }
 }

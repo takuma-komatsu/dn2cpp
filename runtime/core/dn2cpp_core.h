@@ -2590,6 +2590,7 @@ inline constexpr const char* DN2CPP_SR_FORMAT_INVALID_STRING_WITH_VALUE = "Forma
 inline constexpr const char* DN2CPP_SR_INVALID_ENUM_FORMAT_SPECIFICATION = "Format_InvalidEnumFormatSpecification";
 inline constexpr const char* DN2CPP_SR_BAD_DATETIME = "Format_BadDateTime";
 inline constexpr const char* DN2CPP_SR_BAD_FORMAT_SPECIFIER = "Format_BadFormatSpecifier";
+inline constexpr const char* DN2CPP_SR_BAD_NUMERIC_FORMAT = "Argument_BadFormatSpecifier";
 inline constexpr const char* DN2CPP_SR_NO_FORMAT_SPECIFIER = "Format_NoFormatSpecifier";
 inline constexpr const char* DN2CPP_SR_DELEGATE_TYPE = "Arg_DlgtTypeMis";
 inline constexpr const char* DN2CPP_SR_BAD_BOOLEAN = "Format_BadBoolean";

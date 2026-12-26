@@ -823,12 +823,7 @@ Dn2CppString* dn2cpp_decimal_to_string(Dn2CppDecimal a)
 Dn2CppString* dn2cpp_decimal_format_c(Dn2CppDecimal a, Dn2CppString* fmt, const Dn2CppNumberFormatInfo* nfi)
 {
     nfi = dn2cpp_nfi_or_current(nfi);
-    // A leading NUL is the default format and must keep decimal's exact digits.
-    if (fmt == nullptr || fmt->length == 0 || fmt->chars[0] == u'\0')
-    {
-        char out[80]; int o = dec_layout(a, out);
-        return dn2cpp_localize_ascii(out, o, nfi);
-    }
+    if (fmt != nullptr && fmt->length != 0 && fmt->chars[0] != u'\0')
     {
         char digits[40];
         int count = dec_digits(dec_mant(a), digits);
@@ -837,15 +832,9 @@ Dn2CppString* dn2cpp_decimal_format_c(Dn2CppDecimal a, Dn2CppString* fmt, const 
         if (Dn2CppString* r = dn2cpp_format_decimal_standard_c(digits, count, a.scale(), a.sign(), fmt, nfi))
             return r;
     }
-    // G without precision preserves decimal's stored scale, unlike G with
-    // precision, which rounds significant digits and trims trailing zeros.
-    char letter = (char)fmt->chars[0];
-    if (letter == 'G' || letter == 'g')
-    {
-        char out[80]; int o = dec_layout(a, out);
-        return dn2cpp_localize_ascii(out, o, nfi);
-    }
-    return dn2cpp_format_r8_c(dn2cpp_decimal_to_double(a), fmt, nfi);
+    // Default (including a leading NUL) and G/R without precision preserve the stored scale.
+    char out[80]; int o = dec_layout(a, out);
+    return dn2cpp_localize_ascii(out, o, nfi);
 }
 Dn2CppString* dn2cpp_decimal_format(Dn2CppDecimal a, Dn2CppString* fmt)
 {
