@@ -723,8 +723,11 @@ internal sealed partial class MethodCompiler
         string arrCt = CppTypes.ArrayCppType(elem), elemCt = CppTypes.Of(elem);
         string arrT = NewTemp(arrCt);
         Emit($"{arrT} = {Cast(array, arrCt)};");
-        string vt = NewTemp(elemCt);
-        Emit($"{vt} = {Cast(value, elemCt)};");
+        bool wrap = IsNfiCppType(elemCt) && IsNfiCppType(value.CppType) && !value.KnownNull;
+        string slotType = NfiErasedAbi(elemCt);
+        string vt = NewTemp(slotType);
+        if (!wrap)
+            Emit($"{vt} = {Cast(value, slotType)};");
         string startT = NewTemp("int32_t"), countT = NewTemp("int32_t");
         if (start is not null)
         {
@@ -745,6 +748,9 @@ internal sealed partial class MethodCompiler
             Emit($"if ((uint32_t){countT} > (uint32_t)({len} - {startT})) "
                 + "dn2cpp_throw_argument_out_of_range_param(DN2CPP_SR_COUNT, \"count\");");
         }
+        // SZ arrays store managed references. Intern once, only for a valid nonempty range.
+        if (wrap)
+            Emit($"{vt} = {countT} == 0 ? nullptr : {NfiWrapExpr(value.Expr, elem)};");
         string i = NewTemp("int32_t");
         string st = CppTypes.StorageOf(elem);
         bool refs = elem.ContainsGcReferences();

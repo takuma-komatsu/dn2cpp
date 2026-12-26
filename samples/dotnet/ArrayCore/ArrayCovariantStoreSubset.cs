@@ -468,6 +468,15 @@ internal static class Program
         return value;
     }
 
+    internal static void RunHeaderlessFill()
+    {
+        var number = new NumberFormatInfo();
+        var numbers = new NumberFormatInfo[2];
+        Array.Fill(numbers, number);
+        object[] erased = numbers;
+        Console.WriteLine("headerless fill identity=" + ReferenceEquals(erased[0], number));
+    }
+
     internal static void RunHeaderlessMdStores()
     {
         Console.WriteLine("== headerless multidimensional reference identity ==");

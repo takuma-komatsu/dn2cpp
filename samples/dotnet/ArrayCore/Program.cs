@@ -153,6 +153,7 @@ namespace ArrayCore
             if (args.Length > 0 && args[0] == "before-lower-bound-faults")
                 return;
             ArrayIndexFaultSubset.Program.RunLowerBounds();
+            ArrayCovariantStoreSubset.Program.RunHeaderlessFill();
 #endif
         }
     }
