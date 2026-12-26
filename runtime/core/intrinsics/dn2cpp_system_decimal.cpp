@@ -501,10 +501,12 @@ Dn2CppDecimal dn2cpp_decimal_rem(Dn2CppDecimal a, Dn2CppDecimal b)
     int scale = a.scale() > b.scale() ? a.scale() : b.scale();
     DecBig ma = decbig_from_u128(dec_mant(a)); decbig_mul_pow10(ma, scale - a.scale());
     DecBig mb = decbig_from_u128(dec_mant(b)); decbig_mul_pow10(mb, scale - b.scale());
+    // A zero quotient preserves the dividend's original scale and signed zero.
+    if (decbig_cmp(ma, mb) < 0) return a;
     // Compute ma mod mb on magnitudes; result keeps a's sign. Decimal long-division:
     // find the largest power-of-10 multiple of mb that fits within ma, subtract it
     // repeatedly, then continue until ma < mb.
-    while (decbig_cmp(ma, mb) >= 0)
+    do
     {
         // shift mb left (×10) until just larger than ma, then subtract multiples.
         DecBig t = mb; int shift = 0;
@@ -512,7 +514,7 @@ Dn2CppDecimal dn2cpp_decimal_rem(Dn2CppDecimal a, Dn2CppDecimal b)
         while (decbig_cmp(t10, ma) <= 0) { t = t10; t10 = t; decbig_mul_pow10(t10, 1); shift++; }
         while (decbig_cmp(t, ma) <= 0) ma = decbig_sub(ma, t);
         (void)shift;
-    }
+    } while (decbig_cmp(ma, mb) >= 0);
     return dec_reduce_round(ma, a.sign(), scale);
 }
 

@@ -2586,6 +2586,7 @@ inline constexpr const char* DN2CPP_SR_NEGATIVE_NON_DECIMAL = "Arg_CannotHaveNeg
 inline constexpr const char* DN2CPP_SR_NEGATIVE_UNSIGNED = "Overflow_NegativeUnsigned";
 inline constexpr const char* DN2CPP_SR_OVERFLOW_I8 = "Overflow_SByte";
 inline constexpr const char* DN2CPP_SR_OVERFLOW_U8 = "Overflow_Byte";
+inline constexpr const char* DN2CPP_SR_OVERFLOW_CHAR = "Overflow_Char";
 inline constexpr const char* DN2CPP_SR_OVERFLOW_I16 = "Overflow_Int16";
 inline constexpr const char* DN2CPP_SR_OVERFLOW_U16 = "Overflow_UInt16";
 inline constexpr const char* DN2CPP_SR_OVERFLOW_I32 = "Overflow_Int32";
@@ -9498,11 +9499,12 @@ int32_t dn2cpp_decimal_is_odd_integer(Dn2CppDecimal a);
 Dn2CppDecimal dn2cpp_decimal_max_magnitude(Dn2CppDecimal x, Dn2CppDecimal y);
 Dn2CppDecimal dn2cpp_decimal_min_magnitude(Dn2CppDecimal x, Dn2CppDecimal y);
 
-// Conversions out (explicit casts). The integer forms truncate toward zero.
+// Floating-point conversions.
 double  dn2cpp_decimal_to_double(Dn2CppDecimal a);
 float   dn2cpp_decimal_to_float(Dn2CppDecimal a);
 uint16_t dn2cpp_decimal_to_half_bits(Dn2CppDecimal a);
 uint16_t dn2cpp_decimal_to_bfloat16_bits(Dn2CppDecimal a);
+// Raw integer extraction for Convert and generic-math TryConvert.
 int64_t dn2cpp_decimal_to_i8(Dn2CppDecimal a);
 uint64_t dn2cpp_decimal_to_u8(Dn2CppDecimal a);
 
@@ -9520,6 +9522,30 @@ Dn2CppDecimal dn2cpp_decimal_truncate(Dn2CppDecimal a);
 Dn2CppDecimal dn2cpp_decimal_floor(Dn2CppDecimal a);
 Dn2CppDecimal dn2cpp_decimal_ceiling(Dn2CppDecimal a);
 Dn2CppDecimal dn2cpp_decimal_abs(Dn2CppDecimal a);
+
+// Decimal.op_Explicit checks the full magnitude after truncation, so a
+// negative fraction that truncates to zero fits even an unsigned destination.
+template <typename T>
+inline T dn2cpp_decimal_to_integer(Dn2CppDecimal a)
+{
+    using Limits = std::numeric_limits<T>;
+    constexpr uint64_t positiveLimit = Limits::max();
+    constexpr uint64_t negativeLimit = Limits::is_signed ? positiveLimit + 1 : 0;
+    a = dn2cpp_decimal_truncate(a);
+    if (a._hi32 != 0 || a._lo64 > (a.sign() ? negativeLimit : positiveLimit))
+    {
+        if constexpr (std::is_same_v<T, char16_t>)
+            dn2cpp_throw_sr0(&dn2cpp_overflow_exception_type, DN2CPP_SR_OVERFLOW_CHAR);
+        else
+            dn2cpp_integer_overflow(sizeof(T) * 8, Limits::is_signed);
+    }
+    if constexpr (Limits::is_signed)
+    {
+        if (a.sign())
+            return a._lo64 == negativeLimit ? Limits::min() : static_cast<T>(-static_cast<int64_t>(a._lo64));
+    }
+    return static_cast<T>(a._lo64);
+}
 
 // ToString: default ("G", preserves scale) and the standard-format-string form
 // (F/N/C/P/E/G/D-less number specifiers via the shared number path); culture

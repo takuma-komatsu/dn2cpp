@@ -41,6 +41,7 @@ namespace DecimalOps
             if (args.Length > 0 && args[0] == "before-decimal-float") return;
             Dn2Cpp.DecimalFloatSubset.Run();
             Dn2Cpp.DecimalFloatSubset.RunRoundDelegate();
+            DecimalSubset.Program.RunIntegerCastsAndRemainders();
         }
     }
 }
