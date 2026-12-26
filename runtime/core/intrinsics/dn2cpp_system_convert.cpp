@@ -113,16 +113,6 @@ uint64_t dn2cpp_convert_dec_to_u64(Dn2CppDecimal value)
     return dn2cpp_decimal_to_u8(r);
 }
 
-// Convert.To*(string): unlike Parse, a null string yields the target's zero.
-// Otherwise the NumberStyles engine parses at the target width with the
-// default integer styles.
-int64_t dn2cpp_convert_str_to_int(Dn2CppString* s, int32_t bits, int32_t isSigned)
-{
-    if (s == nullptr)
-        return 0;
-    return dn2cpp_integer_parse_chars(s->chars, s->length, 7 /* Integer */, nullptr, bits, isSigned);
-}
-
 // Convert.ToDecimal(string): null -> 0m, else decimal.Parse (NumberStyles.Number).
 Dn2CppDecimal dn2cpp_convert_str_to_decimal(Dn2CppString* s)
 {

@@ -47,6 +47,7 @@
 # try-format-subset, float-parse-format-info.
 # Convert validates Base64/Hex slices, Boolean text, radix syntax, empty result
 # identity, and named faults with boxed bounds and UTF-16 messages.
+# Integer string conversions cover null, overflow, and explicit and current culture signs.
 # Boolean span Parse/TryParse and upper/lower hex encoding cover both UTF-16 and
 # UTF-8 destinations, including short buffers that must remain untouched.
 # Scalar Parse/TryParse overloads cover every string/UTF-16/UTF-8 entry point,
@@ -225,7 +226,13 @@ gate_extra_asserts() {
     gate_output select "$native" "$out/powers-of-two-prefix.stdout" \
         --before 'Powers of two: 5.960464477539063E-08 1.5474251E+26' --policy crlf \
         --compare-exact "$out/powers-of-two-before.stdout"
-    gate_output byte-witness "$native" 'Powers of two: 5.960464477539063E-08 1.5474251E+26' --count 1 --policy crlf
+    gate_output byte-witness "$native" 'Powers of two: 5.960464477539063E-08 1.5474251E+26' \
+        '== Convert integer strings ==' 'i32 null success=0' 'i64 null success=0' \
+        'i32 null provider success=0' 'i64 null provider success=0' \
+        'i32 overflow type=OverflowException' 'i64 overflow type=OverflowException' \
+        'i64 long overflow type=OverflowException' 'i16 provider success=-5' \
+        'i32 provider success=-5' 'i64 provider success=-5' 'i32 current success=-5' 'i64 current success=-5' \
+        --count 1 --policy crlf
 
     # Parsing plain digits still depends on the culture: a neutral one gets its number format
     # created, and a sign is matched before digits even when it is one.
@@ -252,7 +259,8 @@ corelib_diff_gate ConvertParse System.Private.Uri System.ComponentModel.TypeConv
             'ChangeType unused parse Boolean=True/True' 'ChangeType unused parse Char=x/x' \
             'ChangeType NumberFormatInfo=minus12/minus12' 'ChangeType unused Byte=12/12' \
             'ChangeType unused UInt16=12/12' 'ChangeType unused UInt32=4294967295/4294967295' \
-            'ChangeType unused UInt64=18446744073709551615/18446744073709551615'
+            'ChangeType unused UInt64=18446744073709551615/18446744073709551615' \
+            'ToInt32 null unused provider=0'
         if grep -Eq 'UnusedProvider_GetFormat_m[0-9]+[[:space:]]*\(' "$out/generated.h" "$out"/generated*.cpp; then
             echo 'FAIL: known ChangeType providers retained an unused GetFormat body' >&2
             exit 1
