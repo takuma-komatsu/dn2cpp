@@ -183,9 +183,13 @@ internal sealed partial class MethodCompiler : IEvalStack
     // this activation. Repeating one does nothing: the first returned with the
     // initializer complete, or into a run of it that cannot end before this frame does.
     // A guard enters only as the first text of an instruction's lowering, where no
-    // block of that lowering encloses it; the set empties wherever another path joins.
+    // block of that lowering encloses it. The local set resets at a possible join;
+    // the remaining checks are compared across blocks once all edges are known.
     private readonly HashSet<string> _dominatingGuards = new(StringComparer.Ordinal);
     private int _insnBodyStart; // _body.Length where the current instruction's lowering begins
+    private int _guardIndex = -1;
+    private Dictionary<int, string>? _guardLines;
+    private Dictionary<int, int>? _guardPositions;
     private int _resultCast; // the class token of a castclass right behind the current instruction, or 0
     // Folded-guard branch liveness for this body (null: everything live). The
     // reachability scanner computed the identical pass, so the offsets skipped
@@ -1061,6 +1065,14 @@ internal sealed partial class MethodCompiler : IEvalStack
             if (_nullReceiverDictionaryChecks?.Contains(insn.Offset) == true)
                 Emit("dn2cpp_null_check(a0);");
             _insnBodyStart = _body.Length;
+            // Runtime-async bodies have additional resume entries and retain text offsets.
+            if (_async is null && (_labels.Count != 0 || _tryOpensAt.Count != 0))
+            {
+                _guardIndex = index;
+                if (insn.OpCode is ILOpCode.Br or ILOpCode.Br_s && _stack.Count == 0
+                    && insn.Operand > insn.NextOffset && _backwardBranchTargets.Contains(insn.NextOffset))
+                    (_guardPositions ??= new())[index] = _body.Length;
+            }
             _resultCast = index + 1 < insns.Count && insns[index + 1].OpCode == ILOpCode.Castclass
                 ? insns[index + 1].Token : 0;
             if (simplifyBoxUses && insn.OpCode == ILOpCode.Box
@@ -1089,6 +1101,8 @@ internal sealed partial class MethodCompiler : IEvalStack
 
         if (_async is not null)
             EndRuntimeAsyncBody();
+        else if (_guardLines is not null)
+            PruneCctorGuards(insns, bodyBlock);
         return FinishBody();
     }
 
@@ -2446,8 +2460,149 @@ internal sealed partial class MethodCompiler : IEvalStack
         if (_dominatingGuards.Contains(guard))
             return;
         if (_body.Length == _insnBodyStart)
+        {
             _dominatingGuards.Add(guard);
+            if (_guardIndex >= 0)
+            {
+                string line = "    " + guard + Environment.NewLine;
+                (_guardPositions ??= new())[_guardIndex] = _body.Length;
+                (_guardLines ??= new())[_guardIndex] = line;
+                _body.Append(line);
+                return;
+            }
+        }
         Emit(guard);
+    }
+
+    // The complement of "initialized on every incoming edge" is reachability
+    // from entry without ever crossing that guard. Stop at the first check on
+    // each path, so a backedge alone cannot prove its own loop initialized.
+    private void PruneCctorGuards(List<Instruction> insns, MethodBodyBlock body)
+    {
+        var guards = _guardLines!;
+        var positions = _guardPositions!;
+        if (positions.Count < 2)
+            return;
+        var indexAt = new int[insns[^1].NextOffset];
+        bool hasMoves = positions.Count > guards.Count;
+        HashSet<int>? addressed = null;
+        for (int i = 0; i < insns.Count; ++i)
+        {
+            var insn = insns[i];
+            indexAt[insn.Offset] = i;
+            if (!hasMoves)
+                continue;
+            // Match LoadedSlot's numbering. An initializer can write back
+            // through an escaped address before the loop condition reads it.
+            if (insn.OpCode is ILOpCode.Ldloca or ILOpCode.Ldloca_s)
+                (addressed ??= new()).Add((int)insn.Operand);
+            else if (insn.OpCode is ILOpCode.Ldarga or ILOpCode.Ldarga_s)
+                (addressed ??= new()).Add(~(int)insn.Operand);
+        }
+
+        // br test; body: ...; test: ldloc; ldsfld; ...; blt body
+        // Treat the jump as a provisional check. Commit a move only if the
+        // original site cannot also be entered without passing the check.
+        var moves = new Dictionary<int, int>();
+        foreach (int i in positions.Keys)
+        {
+            if (guards.ContainsKey(i))
+                continue;
+            int test = indexAt[(int)insns[i].Operand];
+            if (test <= i || !CanMoveGuard(insns, body, addressed, i, ref test)
+                || !guards.ContainsKey(test) || moves.ContainsValue(test))
+                continue;
+            moves.Add(i, test);
+        }
+        if (guards.Count == 1 && moves.Count == 0)
+            return;
+
+        var visited = new int[insns.Count];
+        var work = new Stack<int>();
+        var done = new HashSet<string>(StringComparer.Ordinal);
+        var edits = new Dictionary<int, string>();
+        foreach (string line in guards.Values)
+        {
+            if (!done.Add(line))
+                continue;
+            int pass = done.Count;
+            work.Push(0);
+            while (work.Count != 0)
+            {
+                int i = work.Pop();
+                if (i == insns.Count || visited[i] == pass)
+                    continue;
+                visited[i] = pass;
+                var insn = insns[i];
+                // The very first guard in the try can throw. No handler,
+                // including a finally or filter, inherits its success.
+                if (_tryOpensAt.ContainsKey(insn.Offset))
+                    foreach (var region in body.ExceptionRegions)
+                        if (region.TryOffset == insn.Offset)
+                        {
+                            work.Push(indexAt[region.HandlerOffset]);
+                            if (region.Kind == ExceptionRegionKind.Filter)
+                                work.Push(indexAt[region.FilterOffset]);
+                        }
+                if (guards.TryGetValue(i, out var check) && check == line
+                    || moves.TryGetValue(i, out int test) && guards[test] == line)
+                    continue;
+                if (insn.SwitchTargets is { } targets)
+                    foreach (int target in targets)
+                        work.Push(indexAt[target]);
+                if (ILDecoder.IsBranch(insn.OpCode))
+                    work.Push(indexAt[(int)insn.Operand]);
+                if (!ILDecoder.IsUnconditionalTransfer(insn.OpCode)
+                    && insn.OpCode is not (ILOpCode.Endfinally or ILOpCode.Endfilter or ILOpCode.Jmp))
+                    work.Push(i + 1);
+            }
+            foreach (var site in guards)
+                if (site.Value == line && visited[site.Key] != pass)
+                    edits.Add(site.Key, "");
+            foreach (var move in moves)
+                if (guards[move.Value] == line && visited[move.Key] == pass && visited[move.Value] != pass)
+                    edits.Add(move.Key, line);
+        }
+        // Apply from the end so all positions still refer to the original body.
+        for (int i = insns.Count - 1; i >= 0; --i)
+            if (edits.TryGetValue(i, out var text))
+            {
+                if (text.Length == 0)
+                    _body.Remove(positions[i], guards[i].Length);
+                else
+                    _body.Insert(positions[i], text);
+            }
+    }
+
+    private bool CanMoveGuard(List<Instruction> insns, MethodBodyBlock body, HashSet<int>? addressed,
+        int source, ref int test)
+    {
+        // Even a beforefieldinit initializer can fail. Cross only inert
+        // loads in the same protected region, never another trigger or call.
+        while (test < insns.Count)
+        {
+            if (_nullReceiverDictionaryChecks?.Contains(insns[test].Offset) == true)
+                return false;
+            if (LoadedSlot(insns[test]) is { } slot)
+            {
+                if (addressed?.Contains(slot) == true)
+                    return false;
+            }
+            else if (insns[test].OpCode is not (ILOpCode.Nop or >= ILOpCode.Ldnull and <= ILOpCode.Ldc_r8))
+                break;
+            ++test;
+        }
+        if (test == insns.Count)
+            return false;
+        int start = insns[source].Offset, end = insns[test].Offset;
+        foreach (var region in body.ExceptionRegions)
+            if (region.TryOffset > start && region.TryOffset <= end
+                || region.HandlerOffset > start && region.HandlerOffset <= end
+                || region.Kind == ExceptionRegionKind.Filter && region.FilterOffset > start && region.FilterOffset <= end
+                || region.TryOffset + region.TryLength > start && region.TryOffset + region.TryLength <= end
+                || region.HandlerOffset + region.HandlerLength > start && region.HandlerOffset + region.HandlerLength <= end)
+                return false;
+        return true;
     }
 
     private FieldInfo ReflectionStaticFieldAlias(FieldInfo field) =>
