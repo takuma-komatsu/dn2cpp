@@ -2455,6 +2455,9 @@ inline constexpr const char* DN2CPP_SR_BLOCKING_COMPLETED = "System.Collections.
 inline constexpr const char* DN2CPP_SR_BLOCKING_TIMEOUT_INVALID = "System.Collections.Concurrent:BlockingCollection_TimeoutInvalid";
 inline constexpr const char* DN2CPP_SR_OVERFLOW_DECIMAL = "Overflow_Decimal";
 inline constexpr const char* DN2CPP_SR_NEGATE_MIN = "Overflow_NegateTwosCompNum";
+inline constexpr const char* DN2CPP_SR_TIMESPAN_TOO_LONG = "Overflow_TimeSpanTooLong";
+inline constexpr const char* DN2CPP_SR_OVERFLOW_DURATION = "Overflow_Duration";
+inline constexpr const char* DN2CPP_SR_CANNOT_BE_NAN = "Arg_CannotBeNaN";
 inline constexpr const char* DN2CPP_SR_OVERFLOW_CURRENCY = "Overflow_Currency";
 inline constexpr const char* DN2CPP_SR_DECIMAL_ROUND = "ArgumentOutOfRange_DecimalRound";
 inline constexpr const char* DN2CPP_SR_DESTINATION_TOO_SHORT = "Argument_DestinationTooShort";
@@ -9836,16 +9839,19 @@ extern const Dn2CppTypeInfo dn2cpp_datetimeoffset_type;
 extern const Dn2CppTypeInfo dn2cpp_dateonly_type;
 extern const Dn2CppTypeInfo dn2cpp_timeonly_type;
 
-// TimeSpan ctors / static factories. `from_unit(value, ticksPerUnit)` backs
-// FromDays/FromHours/FromMinutes/FromSeconds/FromMilliseconds — modern .NET
-// truncates value*ticksPerUnit toward zero (no millisecond rounding).
+// Floating-point factories truncate fractional ticks. Multiply and Divide round to even.
 Dn2CppTimeSpan dn2cpp_timespan_from_ticks(int64_t ticks);
 Dn2CppTimeSpan dn2cpp_timespan_from_hms(int32_t h, int32_t m, int32_t s);
 Dn2CppTimeSpan dn2cpp_timespan_from_dhms(int32_t d, int32_t h, int32_t m, int32_t s);
-Dn2CppTimeSpan dn2cpp_timespan_from_dhmsms(int32_t d, int32_t h, int32_t m, int32_t s, int32_t ms);
+Dn2CppTimeSpan dn2cpp_timespan_from_dhmsms(int32_t d, int32_t h, int32_t m, int32_t s, int32_t ms, int32_t us = 0);
+Dn2CppTimeSpan dn2cpp_timespan_from_integer(int64_t value, int64_t ticksPerUnit);
+Dn2CppTimeSpan dn2cpp_timespan_from_parts(int32_t d, int32_t h, int64_t m, int64_t s, int64_t ms, int64_t us);
 Dn2CppTimeSpan dn2cpp_timespan_from_unit(double value, int64_t ticksPerUnit);
 Dn2CppTimeSpan dn2cpp_timespan_add(Dn2CppTimeSpan a, Dn2CppTimeSpan b);
 Dn2CppTimeSpan dn2cpp_timespan_sub(Dn2CppTimeSpan a, Dn2CppTimeSpan b);
+Dn2CppTimeSpan dn2cpp_timespan_mul(Dn2CppTimeSpan a, double factor);
+Dn2CppTimeSpan dn2cpp_timespan_div(Dn2CppTimeSpan a, double divisor);
+double dn2cpp_timespan_ratio(Dn2CppTimeSpan a, Dn2CppTimeSpan b);
 Dn2CppTimeSpan dn2cpp_timespan_neg(Dn2CppTimeSpan a);
 Dn2CppTimeSpan dn2cpp_timespan_duration(Dn2CppTimeSpan a);
 int32_t dn2cpp_timespan_cmp(Dn2CppTimeSpan a, Dn2CppTimeSpan b);
@@ -10063,15 +10069,16 @@ Dn2CppDateOnly dn2cpp_dateonly_parse_exact(Dn2CppString* s, Dn2CppString* fmt);
 // 24h; TimeOnly - TimeOnly is the wrapped elapsed TimeSpan ((a-b+day)%day).
 Dn2CppTimeOnly dn2cpp_timeonly_from_ticks(int64_t ticks);
 Dn2CppTimeOnly dn2cpp_timeonly_hms(int32_t h, int32_t m, int32_t s);
-Dn2CppTimeOnly dn2cpp_timeonly_hmsms(int32_t h, int32_t m, int32_t s, int32_t ms);
+Dn2CppTimeOnly dn2cpp_timeonly_hmsms(int32_t h, int32_t m, int32_t s, int32_t ms, int32_t us = 0);
 Dn2CppTimeOnly dn2cpp_timeonly_from_timespan(Dn2CppTimeSpan ts);
 Dn2CppTimeOnly dn2cpp_timeonly_from_datetime(Dn2CppDateTime dt);
 int32_t dn2cpp_timeonly_hour(Dn2CppTimeOnly t);
 int32_t dn2cpp_timeonly_minute(Dn2CppTimeOnly t);
 int32_t dn2cpp_timeonly_second(Dn2CppTimeOnly t);
 int32_t dn2cpp_timeonly_millisecond(Dn2CppTimeOnly t);
-Dn2CppTimeOnly dn2cpp_timeonly_add(Dn2CppTimeOnly t, int64_t deltaTicks);          // wraps within 24h
-Dn2CppTimeOnly dn2cpp_timeonly_add_unit(Dn2CppTimeOnly t, double value, int64_t ticksPerUnit);
+Dn2CppTimeOnly dn2cpp_timeonly_add(Dn2CppTimeOnly t, int64_t deltaTicks, int32_t* wrappedDays = nullptr);
+Dn2CppTimeOnly dn2cpp_timeonly_add_unit(Dn2CppTimeOnly t, double value, int64_t ticksPerUnit, int32_t* wrappedDays = nullptr);
+int32_t dn2cpp_timeonly_is_between(Dn2CppTimeOnly t, Dn2CppTimeOnly start, Dn2CppTimeOnly end);
 Dn2CppTimeSpan dn2cpp_timeonly_diff(Dn2CppTimeOnly a, Dn2CppTimeOnly b);            // (a-b+day)%day
 int32_t dn2cpp_timeonly_cmp(Dn2CppTimeOnly a, Dn2CppTimeOnly b);
 int32_t dn2cpp_timeonly_hash(Dn2CppTimeOnly t);

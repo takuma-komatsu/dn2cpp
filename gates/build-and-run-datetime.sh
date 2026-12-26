@@ -22,6 +22,9 @@
 # FromBinary/ToBinary and daylight checks cover kind flags and local-zone overlaps.
 # DateTimeOffset.ToLocalTime preserves the distinct offsets of repeated local clocks.
 # DateTime general and exact parsing apply numeric offsets in local or UTC output.
+# TimeSpan arithmetic, factories and constructor preserve overflow and NaN diagnostics.
+# TimeSpan scaling and ratios, sub-millisecond precision, DateTimeOffset exact
+# equality and TimeOnly midnight ranges and wrapped days match CoreCLR.
 # DTFI names, patterns, private arithmetic and culture-name validation share one
 # image. Private calls/calli and closed span delegates use exact CoreLib
 # declarations; Calendar and Tokenize refusals have an explicitly frozen
@@ -207,7 +210,9 @@ gate_extra_asserts() {
     done
 
     gate_output witness "$out/native.stdout" --policy crlf 'DateTime exact format arrays end' \
-        'DateTime public surface end' 'DateTimeOffset date-only span=True:2026-03-04T00:00:00.0000000+00:00'
+        'DateTime public surface end' 'DateTimeOffset date-only span=True:2026-03-04T00:00:00.0000000+00:00' \
+        'TimeSpan faults end' 'span products=2:-8:9223372036854775807' 'span quotients=-2:4:2.5' \
+        'dto exact=True:False:False' 'clock between=True:True:False:False'
 
     local isolated="$out/direct-only" method
     mkdir -p "$isolated/input"

@@ -109,6 +109,9 @@ namespace DateTimeOps
             DateTimeParse.Program.RunGeneralOffset();
             DateTimeExactFormatsSubset.Run();
             DateTimePublicSurfaceSubset.Run();
+            DateTimeBoundaryParitySubset.Program.RunTimeSpanFaults();
+            DateTimeBoundaryParitySubset.Program.RunTimeSpanArithmetic();
+            DateTimeBoundaryParitySubset.Program.RunClockArithmetic();
         }
     }
 }

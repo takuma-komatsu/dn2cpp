@@ -877,6 +877,7 @@ internal sealed partial class MethodCompiler
             3 => $"dn2cpp_timespan_from_hms({I(0)}, {I(1)}, {I(2)})",
             4 => $"dn2cpp_timespan_from_dhms({I(0)}, {I(1)}, {I(2)}, {I(3)})",
             5 => $"dn2cpp_timespan_from_dhmsms({I(0)}, {I(1)}, {I(2)}, {I(3)}, {I(4)})",
+            6 => $"dn2cpp_timespan_from_dhmsms({I(0)}, {I(1)}, {I(2)}, {I(3)}, {I(4)}, {I(5)})",
             _ => throw new NotSupportedException(
                 $"{Method.DeclaringClass.FullName}.{Method.Name}: TimeSpan ctor with {ps.Length} args is not supported"),
         };
@@ -966,28 +967,45 @@ internal sealed partial class MethodCompiler
             return true;
         }
 
-        // Static factories: From<Unit>(value). A double arg truncates value*ticks toward
-        // zero; an integer arg is the exact.NET 8+ integer overload (value*ticks). Both
-        // shapes produce identical ticks for whole values, so one path serves either.
         switch (name)
         {
+            case "FromTicks" when ps is [{ Primitive: PrimitiveTypeCode.Int64 }]:
+                Push(StackKind.Struct, "Dn2CppTimeSpan", $"dn2cpp_timespan_from_ticks({Pop().Expr})");
+                return true;
             case "FromDays" or "FromHours" or "FromMinutes" or "FromSeconds"
-                or "FromMilliseconds" or "FromTicks" when ps.Length == 1 && ps[0].Kind == TypeKind.Primitive:
+                or "FromMilliseconds" or "FromMicroseconds":
             {
-                string tpu = name switch
+                var (ticks, parts) = name switch
                 {
-                    "FromDays" => "864000000000LL",
-                    "FromHours" => "36000000000LL",
-                    "FromMinutes" => "600000000LL",
-                    "FromSeconds" => "10000000LL",
-                    "FromMilliseconds" => "10000LL",
-                    _ => "1LL", // FromTicks
+                    "FromDays" => ("864000000000LL", 6),
+                    "FromHours" => ("36000000000LL", 5),
+                    "FromMinutes" => ("600000000LL", 4),
+                    "FromSeconds" => ("10000000LL", 3),
+                    "FromMilliseconds" => ("10000LL", 2),
+                    _ => ("10LL", 1),
                 };
-                var a = Pop();
-                string expr = ps[0].Primitive is PrimitiveTypeCode.Double or PrimitiveTypeCode.Single
-                    ? $"dn2cpp_timespan_from_unit((double)({a.Expr}), {tpu})"
-                    : $"dn2cpp_timespan_from_ticks((int64_t)({a.Expr}) * {tpu})";
-                Push(StackKind.Struct, "Dn2CppTimeSpan", expr);
+                if (ps is [{ Primitive: PrimitiveTypeCode.Double }])
+                {
+                    Push(StackKind.Struct, "Dn2CppTimeSpan", $"dn2cpp_timespan_from_unit({Pop().Expr}, {ticks})");
+                    return true;
+                }
+
+                // Integral overloads take one unit or the suffix through microseconds.
+                // Days and hours are Int32, the remaining components are Int64.
+                if (ps.Length != 1 && ps.Length != parts)
+                    return false;
+                for (int i = 0; i < ps.Length; i++)
+                    if (ps[i].Primitive != (parts - i >= 5 ? PrimitiveTypeCode.Int32 : PrimitiveTypeCode.Int64))
+                        return false;
+                if (ps.Length == 1)
+                {
+                    Push(StackKind.Struct, "Dn2CppTimeSpan", $"dn2cpp_timespan_from_integer({Cast(Pop(), CppTypes.Of(ps[0]))}, {ticks})");
+                    return true;
+                }
+                string[] args = ["0", "0", "0", "0", "0", "0"];
+                for (int i = args.Length - 1; i >= args.Length - parts; i--)
+                    args[i] = Pop().Expr;
+                Push(StackKind.Struct, "Dn2CppTimeSpan", $"dn2cpp_timespan_from_parts({string.Join(", ", args)})");
                 return true;
             }
             case "Compare" when ps.Length == 2:
@@ -1059,16 +1077,35 @@ internal sealed partial class MethodCompiler
             case "get_Minutes": { var r = Pop(); Push(StackKind.I4, "int32_t", $"dn2cpp_timespan_minutes({TSVal(r)})"); return true; }
             case "get_Seconds": { var r = Pop(); Push(StackKind.I4, "int32_t", $"dn2cpp_timespan_seconds({TSVal(r)})"); return true; }
             case "get_Milliseconds": { var r = Pop(); Push(StackKind.I4, "int32_t", $"dn2cpp_timespan_milliseconds({TSVal(r)})"); return true; }
+            case "get_Microseconds": { var r = Pop(); Push(StackKind.I4, "int32_t", $"(int32_t)(({TSVal(r)}).ticks / 10 % 1000)"); return true; }
+            case "get_Nanoseconds": { var r = Pop(); Push(StackKind.I4, "int32_t", $"(int32_t)(({TSVal(r)}).ticks % 10 * 100)"); return true; }
             case "get_TotalDays": { var r = Pop(); Push(StackKind.R8, "double", $"dn2cpp_timespan_total({TSVal(r)}, 864000000000LL)"); return true; }
             case "get_TotalHours": { var r = Pop(); Push(StackKind.R8, "double", $"dn2cpp_timespan_total({TSVal(r)}, 36000000000LL)"); return true; }
             case "get_TotalMinutes": { var r = Pop(); Push(StackKind.R8, "double", $"dn2cpp_timespan_total({TSVal(r)}, 600000000LL)"); return true; }
             case "get_TotalSeconds": { var r = Pop(); Push(StackKind.R8, "double", $"dn2cpp_timespan_total({TSVal(r)}, 10000000LL)"); return true; }
             case "get_TotalMilliseconds": { var r = Pop(); Push(StackKind.R8, "double", $"dn2cpp_timespan_total({TSVal(r)}, 10000LL)"); return true; }
+            case "get_TotalMicroseconds": { var r = Pop(); Push(StackKind.R8, "double", $"dn2cpp_timespan_total({TSVal(r)}, 10LL)"); return true; }
+            case "get_TotalNanoseconds": { var r = Pop(); Push(StackKind.R8, "double", $"(double)({TSVal(r)}).ticks * 100.0"); return true; }
         }
 
-        // Instance methods.
+        // The scalar overloads round to ticks. Dividing two spans returns an
+        // IEEE ratio, including infinities and NaN for a zero denominator.
         switch (name)
         {
+            case "Multiply" or "Divide" when ps is [{ Primitive: PrimitiveTypeCode.Double }]:
+            case "op_Multiply" or "op_Division" when ps is [var left, { Primitive: PrimitiveTypeCode.Double }] && IsTimeSpan(left):
+            case "op_Multiply" when ps is [{ Primitive: PrimitiveTypeCode.Double }, var right] && IsTimeSpan(right):
+            {
+                var b = Pop(); var a = Pop();
+                if (ps.Length == 2 && IsTimeSpan(ps[1]))
+                    (a, b) = (b, a);
+                string helper = name is "Multiply" or "op_Multiply" ? "dn2cpp_timespan_mul" : "dn2cpp_timespan_div";
+                Push(StackKind.Struct, "Dn2CppTimeSpan", $"{helper}({TSVal(a)}, {b.Expr})");
+                return true;
+            }
+            case "Divide" when ps.Length == 1 && IsTimeSpan(ps[0]):
+            case "op_Division" when ps.Length == 2 && IsTimeSpan(ps[0]) && IsTimeSpan(ps[1]):
+            { var b = Pop(); var a = Pop(); Push(StackKind.R8, "double", $"dn2cpp_timespan_ratio({TSVal(a)}, {TSVal(b)})"); return true; }
             case "Add" when ps.Length == 1:
             { var b = Pop(); var a = Pop(); Push(StackKind.Struct, "Dn2CppTimeSpan", $"dn2cpp_timespan_add({TSVal(a)}, {TSVal(b)})"); return true; }
             case "Subtract" when ps.Length == 1:
@@ -1080,6 +1117,7 @@ internal sealed partial class MethodCompiler
             case "CompareTo" when ps.Length == 1 && IsTimeSpan(ps[0]):
             { var b = Pop(); var a = Pop(); Push(StackKind.I4, "int32_t", $"dn2cpp_timespan_cmp({TSVal(a)}, {TSVal(b)})"); return true; }
             case "Equals" when ps.Length == 1 && IsTimeSpan(ps[0]):
+            case "Equals" when ps.Length == 2 && IsTimeSpan(ps[0]) && IsTimeSpan(ps[1]):
             { var b = Pop(); var a = Pop(); Push(StackKind.I4, "int32_t", $"(dn2cpp_timespan_cmp({TSVal(a)}, {TSVal(b)}) == 0 ? 1 : 0)"); return true; }
             case "GetHashCode" when ps.Length == 0:
             { var a = Pop(); Push(StackKind.I4, "int32_t", $"dn2cpp_timespan_hash({TSVal(a)})"); return true; }
@@ -1711,8 +1749,7 @@ internal sealed partial class MethodCompiler
     }
 
     /// <summary>Pops a TimeOnly ctor's args and returns the C++ expression constructing the
-    /// Dn2CppTimeOnly. (long ticks) / (hour, minute) / (hour, minute, second) / (…, millisecond);
-    /// the (…, microsecond).NET 7+ overload is a carve-out (NotSupported).</summary>
+    /// Dn2CppTimeOnly from ticks or clock components through microseconds.</summary>
     private string EmitTimeOnlyCtorExpr(MethodSignature<TypeDesc> sig)
     {
         var ps = sig.ParameterTypes;
@@ -1725,6 +1762,7 @@ internal sealed partial class MethodCompiler
             2 => $"dn2cpp_timeonly_hms({I(0)}, {I(1)}, 0)",
             3 => $"dn2cpp_timeonly_hms({I(0)}, {I(1)}, {I(2)})",
             4 => $"dn2cpp_timeonly_hmsms({I(0)}, {I(1)}, {I(2)}, {I(3)})",
+            5 => $"dn2cpp_timeonly_hmsms({I(0)}, {I(1)}, {I(2)}, {I(3)}, {I(4)})",
             _ => throw new NotSupportedException(
                 $"{Method.DeclaringClass.FullName}.{Method.Name}: TimeOnly ctor with {ps.Length} args is not supported"),
         };
@@ -1803,22 +1841,35 @@ internal sealed partial class MethodCompiler
             case "get_Millisecond": { var r = Pop(); Push(StackKind.I4, "int32_t", $"dn2cpp_timeonly_millisecond({TOnlyVal(r)})"); return true; }
             // Microsecond = (int)((Ticks / TicksPerMicrosecond) % 1000), TicksPerMicrosecond = 10.
             case "get_Microsecond": { var r = Pop(); Push(StackKind.I4, "int32_t", $"(int32_t)((({TOnlyVal(r)}).ticks / 10) % 1000)"); return true; }
+            case "get_Nanosecond": { var r = Pop(); Push(StackKind.I4, "int32_t", $"(int32_t)(({TOnlyVal(r)}).ticks % 10 * 100)"); return true; }
         }
 
-        // Add<Unit>(double) — wraps within the day (the `out int wrappedDays` overload is a carve-out).
         string? addUnit = name switch { "AddHours" => "36000000000LL", "AddMinutes" => "600000000LL", _ => null };
-        if (addUnit is not null && ps.Length == 1)
+        if ((ps.Length == 1 || ps is [_, { Kind: TypeKind.ByRef, Element.Primitive: PrimitiveTypeCode.Int32 }])
+            && (name == "Add" && IsTimeSpan(ps[0]) || addUnit is not null && ps[0].Primitive == PrimitiveTypeCode.Double))
         {
+            var wrapped = ps.Length == 2 ? Pop() : null;
             var b = Pop(); var a = Pop();
-            Push(StackKind.Struct, "Dn2CppTimeOnly", $"dn2cpp_timeonly_add_unit({TOnlyVal(a)}, (double)({b.Expr}), {addUnit})");
+            string? days = wrapped is null ? null : NewTemp("int32_t");
+            string output = days is null ? "" : $", &{days}";
+            Push(StackKind.Struct, "Dn2CppTimeOnly", addUnit is null
+                ? $"dn2cpp_timeonly_add({TOnlyVal(a)}, ({TSVal(b)}).ticks{output})"
+                : $"dn2cpp_timeonly_add_unit({TOnlyVal(a)}, {b.Expr}, {addUnit}{output})");
+            // The out argument can be a packed field or alias the receiver.
+            if (wrapped is not null)
+                Emit($"std::memcpy(dn2cpp_null_check((void*)({wrapped.Expr})), &{days}, sizeof({days}));");
             return true;
         }
 
         // Instance methods.
         switch (name)
         {
-            case "Add" when ps.Length == 1 && IsTimeSpan(ps[0]):
-            { var b = Pop(); var a = Pop(); Push(StackKind.Struct, "Dn2CppTimeOnly", $"dn2cpp_timeonly_add({TOnlyVal(a)}, ({TSVal(b)}).ticks)"); return true; }
+            case "IsBetween" when ps.Length == 2 && IsTimeOnly(ps[0]) && IsTimeOnly(ps[1]):
+            {
+                var end = Pop(); var start = Pop(); var time = Pop();
+                Push(StackKind.I4, "int32_t", $"dn2cpp_timeonly_is_between({TOnlyVal(time)}, {TOnlyVal(start)}, {TOnlyVal(end)})");
+                return true;
+            }
             case "ToTimeSpan" when ps.Length == 0:
             { var a = Pop(); Push(StackKind.Struct, "Dn2CppTimeSpan", $"dn2cpp_timespan_from_ticks(({TOnlyVal(a)}).ticks)"); return true; }
             // The internal 0-arg ToDateTime: day one at the same ticks, Kind Unspecified.
@@ -2029,6 +2080,7 @@ internal sealed partial class MethodCompiler
             case "get_Ticks": { var r = Pop(); Push(StackKind.I8, "int64_t", $"({DTOVal(r)}).ticks"); return true; }
             case "get_UtcTicks": { var r = Pop(); Push(StackKind.I8, "int64_t", $"dn2cpp_datetimeoffset_utc_ticks({DTOVal(r)})"); return true; }
             case "get_Offset": { var r = Pop(); Push(StackKind.Struct, "Dn2CppTimeSpan", $"dn2cpp_datetimeoffset_offset({DTOVal(r)})"); return true; }
+            case "get_TotalOffsetMinutes": { var r = Pop(); Push(StackKind.I4, "int32_t", $"({DTOVal(r)}).offsetMinutes"); return true; }
             case "get_DateTime" or "get_ClockDateTime": { var r = Pop(); Push(StackKind.Struct, "Dn2CppDateTime", $"dn2cpp_datetimeoffset_clock({DTOVal(r)})"); return true; }
             case "get_UtcDateTime": { var r = Pop(); Push(StackKind.Struct, "Dn2CppDateTime", $"dn2cpp_datetimeoffset_utc({DTOVal(r)})"); return true; }
             case "get_LocalDateTime": { var r = Pop(); Push(StackKind.Struct, "Dn2CppDateTime", $"dn2cpp_datetime_to_local(dn2cpp_datetimeoffset_utc({DTOVal(r)}))"); return true; }
@@ -2039,6 +2091,8 @@ internal sealed partial class MethodCompiler
             case "get_Minute": { var r = Pop(); Push(StackKind.I4, "int32_t", $"dn2cpp_datetime_minute(dn2cpp_datetimeoffset_clock({DTOVal(r)}))"); return true; }
             case "get_Second": { var r = Pop(); Push(StackKind.I4, "int32_t", $"dn2cpp_datetime_second(dn2cpp_datetimeoffset_clock({DTOVal(r)}))"); return true; }
             case "get_Millisecond": { var r = Pop(); Push(StackKind.I4, "int32_t", $"dn2cpp_datetime_millisecond(dn2cpp_datetimeoffset_clock({DTOVal(r)}))"); return true; }
+            case "get_Microsecond": { var r = Pop(); Push(StackKind.I4, "int32_t", $"(int32_t)(({DTOVal(r)}).ticks / 10 % 1000)"); return true; }
+            case "get_Nanosecond": { var r = Pop(); Push(StackKind.I4, "int32_t", $"(int32_t)(({DTOVal(r)}).ticks % 10 * 100)"); return true; }
             case "get_DayOfWeek": { var r = Pop(); Push(StackKind.I4, "int32_t", $"dn2cpp_datetime_dayofweek(dn2cpp_datetimeoffset_clock({DTOVal(r)}))"); return true; }
             case "get_DayOfYear": { var r = Pop(); Push(StackKind.I4, "int32_t", $"dn2cpp_datetime_dayofyear(dn2cpp_datetimeoffset_clock({DTOVal(r)}))"); return true; }
             case "get_Date":
@@ -2080,6 +2134,12 @@ internal sealed partial class MethodCompiler
             { var b = Pop(); var a = Pop(); Push(StackKind.I4, "int32_t", $"dn2cpp_datetimeoffset_cmp({DTOVal(a)}, {DTOVal(b)})"); return true; }
             case "Equals" when ps.Length == 1 && IsDateTimeOffset(ps[0]):
             { var b = Pop(); var a = Pop(); Push(StackKind.I4, "int32_t", $"dn2cpp_datetimeoffset_equals({DTOVal(a)}, {DTOVal(b)})"); return true; }
+            case "EqualsExact" when ps.Length == 1 && IsDateTimeOffset(ps[0]):
+            {
+                string b = DTOVal(Pop()); string a = DTOVal(Pop());
+                Push(StackKind.I4, "int32_t", $"(({a}).ticks == ({b}).ticks && ({a}).offsetMinutes == ({b}).offsetMinutes)");
+                return true;
+            }
             case "GetHashCode" when ps.Length == 0:
             { var a = Pop(); Push(StackKind.I4, "int32_t", $"dn2cpp_datetimeoffset_hash({DTOVal(a)})"); return true; }
             // ISpanFormattable.TryFormat(Span<char> dest, out charsWritten, ROS<char> format,
@@ -2127,12 +2187,11 @@ internal sealed partial class MethodCompiler
             }
         }
 
-        // Add<Unit>(double) — truncates value*ticks toward zero, like DateTime.
         string? dtoAddUnit = name switch
         {
             "AddDays" => "864000000000LL", "AddHours" => "36000000000LL",
             "AddMinutes" => "600000000LL", "AddSeconds" => "10000000LL",
-            "AddMilliseconds" => "10000LL", _ => null,
+            "AddMilliseconds" => "10000LL", "AddMicroseconds" => "10LL", _ => null,
         };
         if (dtoAddUnit is not null && ps.Length == 1)
         {

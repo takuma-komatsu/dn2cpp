@@ -125,4 +125,65 @@ internal static class Program
         }
         Console.WriteLine("datetime exact spans end");
     }
+
+    internal static void RunTimeSpanFaults()
+    {
+        Show("span add overflow", () => (TimeSpan.MaxValue + TimeSpan.FromTicks(1)).Ticks.ToString());
+        Show("span subtract overflow", () => (TimeSpan.MinValue - TimeSpan.FromTicks(1)).Ticks.ToString());
+        Show("span negate minimum", () => (-TimeSpan.MinValue).Ticks.ToString());
+        Show("span duration minimum", () => TimeSpan.MinValue.Duration().Ticks.ToString());
+        Show("span days overflow", () => TimeSpan.FromDays(1e10).Ticks.ToString());
+        Show("span seconds NaN", () => TimeSpan.FromSeconds(double.NaN).Ticks.ToString());
+        Show("span constructor overflow", () => new TimeSpan(int.MaxValue, 0, 0, 0).Ticks.ToString());
+        Console.WriteLine("TimeSpan faults end");
+    }
+
+    internal static void RunTimeSpanArithmetic()
+    {
+        var five = TimeSpan.FromTicks(5);
+        var two = TimeSpan.FromTicks(2);
+        Console.WriteLine($"span products={(five * 0.5).Ticks}:{(-1.5 * five).Ticks}:{TimeSpan.MaxValue.Multiply(1).Ticks}");
+        Console.WriteLine($"span quotients={(five / -2d).Ticks}:{TimeSpan.FromTicks(7).Divide(2d).Ticks}:{five / two}");
+        Console.WriteLine($"span zero ratios={five.Divide(TimeSpan.Zero)}:{TimeSpan.Zero / TimeSpan.Zero}");
+        Show("span scale overflow", () => (TimeSpan.MaxValue * 2d).Ticks.ToString());
+        Show("span factor NaN", () => five.Multiply(double.NaN).Ticks.ToString());
+        Show("span divisor NaN", () => five.Divide(double.NaN).Ticks.ToString());
+        Show("span divide by zero", () => (five / 0d).Ticks.ToString());
+        Show("span zero by zero", () => (TimeSpan.Zero / 0d).Ticks.ToString());
+
+        var fraction = TimeSpan.FromTicks(-12345);
+        Console.WriteLine($"span parts={fraction.Microseconds}:{fraction.Nanoseconds}:{fraction.TotalMicroseconds}:{fraction.TotalNanoseconds}");
+        Console.WriteLine($"span millisecond limits={TimeSpan.MaxValue.TotalMilliseconds == 922337203685477.0d}:{TimeSpan.MinValue.TotalMilliseconds == -922337203685477.0d}");
+        Console.WriteLine($"span microseconds={TimeSpan.FromMicroseconds(-1.25).Ticks}:{TimeSpan.FromMicroseconds(922337203685477579L).Ticks}");
+        static TimeSpan SignedDays(uint raw) => TimeSpan.FromDays(unchecked((int)raw));
+        Show("span signed days", () => SignedDays(uint.MaxValue).Ticks.ToString());
+        Show("span integral days overflow", () => TimeSpan.FromDays(10675200).Ticks.ToString());
+        Show("span microseconds overflow", () => TimeSpan.FromMicroseconds(922337203685477581L).Ticks.ToString());
+
+        var full = new TimeSpan(1, 2, 3, 4, 5, 6);
+        var days = TimeSpan.FromDays(1, 2, 3, 4, 5, 6);
+        Console.WriteLine($"span days={full.Ticks}:{TimeSpan.Equals(full, days)}:{TimeSpan.Equals(full, five)}");
+        Console.WriteLine($"span hours/minutes={TimeSpan.FromHours(-2, 3, 4, 5, 6).Ticks}:{TimeSpan.FromMinutes(3, -4, 5, 6).Ticks}");
+        Console.WriteLine($"span seconds/millis={TimeSpan.FromSeconds(4, 5, -6).Ticks}:{TimeSpan.FromMilliseconds(922337203685477L, 580).Ticks}");
+    }
+
+    internal static void RunClockArithmetic()
+    {
+        var dto = new DateTimeOffset(2024, 2, 29, 12, 34, 56, TimeSpan.FromMinutes(-210)).AddTicks(1234);
+        var moved = dto.AddMicroseconds(-1.25);
+        Console.WriteLine($"dto fraction={dto.Microsecond}:{dto.Nanosecond}:{moved.Ticks - dto.Ticks}:{moved.TotalOffsetMinutes}");
+        Console.WriteLine($"dto exact={dto.EqualsExact(dto)}:{dto.EqualsExact(dto.ToOffset(TimeSpan.Zero))}:{dto.EqualsExact(moved)}");
+        Show("dto microseconds overflow", () => DateTimeOffset.MaxValue.AddMicroseconds(1).Ticks.ToString());
+
+        var time = new TimeOnly(0, 15, 1, 2, 3).Add(TimeSpan.FromTicks(4));
+        var start = new TimeOnly(23, 0);
+        var end = new TimeOnly(1, 0);
+        Console.WriteLine($"clock fraction={time.Ticks}:{time.Nanosecond}");
+        Console.WriteLine($"clock between={time.IsBetween(start, end)}:{start.IsBetween(start, end)}:{end.IsBetween(start, end)}:{time.IsBetween(start, start)}");
+        var sum = time.Add(TimeSpan.MaxValue, out int days);
+        var hours = time.AddHours(-24.5, out int hourDays);
+        var minutes = time.AddMinutes(1440.5, out int minuteDays);
+        Console.WriteLine($"clock wraps={sum.Ticks}:{days}/{hours.Ticks}:{hourDays}/{minutes.Ticks}:{minuteDays}");
+        Show("clock microsecond high", () => new TimeOnly(0, 0, 0, 0, 1000).Ticks.ToString());
+    }
 }
