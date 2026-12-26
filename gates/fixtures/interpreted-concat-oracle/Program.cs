@@ -14,6 +14,7 @@ internal static class Program
         if (args.Length > 0 && args[0] == "--object-delegate-binding")
         {
             Console.WriteLine(HotUpdatePatch.InterpretedObjectBinding.Run());
+            Console.WriteLine(HotUpdatePatch.InterpretedFilterSubset.Run());
             return;
         }
         if (args.Length > 0 && args[0] == "--type-getter-signature")

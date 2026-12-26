@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Default coverage runs the aggregate patch through register and stack codecs
-# using one native base. DN2CPP_HOTUPDATE_FULL=1 selects the additional import,
+# using one native base. Filters search before finally and discard exceptions
+# from the condition while preserving the original exception and trace.
+# DN2CPP_HOTUPDATE_FULL=1 selects the additional import,
 # rejection, deployment and metadata matrices described below.
 #
 # Closed AOT generic virtual imports dispatch class and interface receivers,
@@ -83,10 +85,7 @@
 #     real emitted AOT ctor body
 #   - the interpreter's eleven NULL checks, each caught by the interpreted code
 #     that tripped it. They used to abort() rather than throw, so a regression
-#     ends the process and the diff is the whole tail. Div-by-zero is
-#     deliberately NOT probed and still aborts: the emitted AOT path lowers IL
-#     div/rem to raw C++ / and %, so making only the interpreter catchable would
-#     have it catch what the shipped path dies on.
+#     ends the process and the diff is the whole tail.
 #   - four "fault:" lines for the type-name registry: a BPI catch clause is a
 #     type IMPORT bound by name, so a runtime-raised exception type the registry
 #     does not carry cannot be caught by interpreted code at all. The load does
@@ -111,6 +110,9 @@
 #   - String.Concat rejects a null string[] and accepts empty arrays and null
 #     elements. These patch cases run after the original transcript and match
 #     a live managed oracle compiled from the same source, through both encodings.
+#   - true and false filters, a null read, a throwing call, division by zero
+#     and a HotUpdate.Load failure through an AOT import.
+#     The shared oracle checks the selected handler and exception snapshots.
 #
 # The expected output is fixed (not a real-.NET diff): on real .NET,
 # Dn2Cpp.Runtime.HotUpdate.Run has no interpreter to run a BPI against — the
@@ -271,6 +273,14 @@ assert_derived_aggregate_prefix() {
     gate_output witness "$native" --count any --policy crlf '== AOT derived aggregates ==' \
         'AOT derived aggregates end' '== interpreted derived aggregates ==' \
         'interpreted derived aggregates end' || return 1
+}
+
+# The little-endian flags word at offset 12 declares register code (bit 0)
+# and the presence of filters (bit 1) independently.
+assert_bpi_flags() {
+    local actual
+    actual=$(od -An -tx1 -j12 -N4 "$1" | tr -d ' ')
+    [ "$actual" = "$2" ] || { echo "FAIL: $1 flags $actual, expected $2" >&2; return 1; }
 }
 
 echo "== 1/5 Building base + patch C# assemblies =="
@@ -779,7 +789,14 @@ gate_output witness "$derived_aggregate_oracle" --count any --policy crlf '== AO
     'interpreted initializer imports end' || exit 1
 hotupdate_capture object_binding_oracle _hotupdate_status stdout run_bounded dotnet "$concat_oracle_app" --object-delegate-binding
 gate_output status "$_hotupdate_status" 0
-gate_output witness "$object_binding_oracle" 'base.ToString=True/True/System.Object.ToString/True' --count 1 --policy crlf
+gate_output witness "$object_binding_oracle" 'base.ToString=True/True/System.Object.ToString/True' \
+    '== interpreted filters ==' 'null next InvalidOperationException/first same=True trace=True' \
+    'call next InvalidOperationException/first same=True trace=True' \
+    'true match InvalidOperationException/first same=True trace=True' \
+    'false next InvalidOperationException/first same=True trace=True' \
+    'divide outer InvalidOperationException/first same=True trace=True' \
+    'load next InvalidOperationException/first same=True trace=True' \
+    'interpreted filters end' --count 1 --policy crlf
 hotupdate_fixture expected --file "$expected_before_derived_aggregate" --file "$derived_aggregate_oracle" --text "True/True" --file "$object_binding_oracle"
 # Exit status captured explicitly (`$(...)` inline would swallow it): a base
 # that aborts in teardown AFTER printing the full transcript must not pass.
@@ -835,12 +852,8 @@ echo "-- stack format: --patch-stackcode bake replays the identical transcript -
 # transcript above re-running identically is the end-to-end equivalence proof
 # for the two encodings.
 invoke_cli --emit-patch "$patch_app" --base-abi "$OUT/base-abi.json" --patch-stackcode -o "$OUT/stack"
-# flags bit0 clear in the header (offset 12, LE u32 = 00 00 00 00) — and the
-# default bake above must have set it (register code is the default).
-[ "$(od -An -tx1 -j12 -N4 "$OUT/stack/HotUpdatePatch.bpi" | tr -d ' ')" = "00000000" ] \
-    || { echo "FAIL: --patch-stackcode set header flags bits" >&2; exit 1; }
-[ "$(od -An -tx1 -j12 -N4 "$OUT/HotUpdatePatch.bpi" | tr -d ' ')" = "01000000" ] \
-    || { echo "FAIL: the default bake did not set header flags bit0 (register code)" >&2; exit 1; }
+assert_bpi_flags "$OUT/stack/HotUpdatePatch.bpi" 02000000
+assert_bpi_flags "$OUT/HotUpdatePatch.bpi" 03000000
 set +e
 hotupdate_capture hu_out hu_rc stdout run_bounded "./$OUT/HotUpdateBase" "$OUT/stack/HotUpdatePatch.bpi"
 set -e
@@ -1477,6 +1490,11 @@ for getter_codec in register stack; do
     getter_flags=(--emit-patch "$dgsig_app" --base-abi "$OUT/trigger/base-abi.json" -o "$getter_dir")
     [ "$getter_codec" = stack ] && getter_flags+=(--patch-stackcode)
     invoke_cli "${getter_flags[@]}"
+    if [ "$getter_codec" = stack ]; then
+        assert_bpi_flags "$getter_dir/HotUpdateDgSigPatch.bpi" 00000000
+    else
+        assert_bpi_flags "$getter_dir/HotUpdateDgSigPatch.bpi" 01000000
+    fi
     hotupdate_capture getter_control _hotupdate_status stdout run_bounded "./$OUT/trigger/HotUpdateBase" "$getter_dir/HotUpdateDgSigPatch.bpi"
     gate_output status "$_hotupdate_status" 0
     hotupdate_capture getter_before _hotupdate_status stdout run_bounded "./$OUT/trigger/HotUpdateBase" "$getter_dir/HotUpdateDgSigPatch.bpi" before-type-getter-signature

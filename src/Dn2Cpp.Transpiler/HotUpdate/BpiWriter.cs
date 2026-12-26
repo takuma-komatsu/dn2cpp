@@ -115,6 +115,8 @@ internal sealed class BpiWriter
     private readonly LeBuffer _parameterMetadata = new(); // ParameterMetadata (13)
     private uint _methodMetadataCount;
     private uint _parameterMetadataCount;
+    private uint _requiredFlags;
+    private const uint BpiFlagFilters = 0x2u;
 
     private readonly Dictionary<string, uint> _stringOffsets = new(StringComparer.Ordinal);
     private readonly Dictionary<string, uint> _userStringOffsets = new(StringComparer.Ordinal);
@@ -272,6 +274,9 @@ internal sealed class BpiWriter
     public uint AddEH(uint kind, uint tryStart, uint tryEnd, uint handlerStart,
         uint handlerEnd, uint filterStart, uint catchTypeRef)
     {
+        // Older stack interpreters must refuse the patch before executing it.
+        if (kind == 1u)
+            _requiredFlags |= BpiFlagFilters;
         _eh.U32(kind);
         _eh.U32(tryStart);
         _eh.U32(tryEnd);
@@ -336,9 +341,8 @@ internal sealed class BpiWriter
     }
 
     /// <summary>Assembles the final blob: header, section table, then each
-    /// populated section on a 16-byte boundary. <paramref name="flags"/> is the
-    /// header's flags word (bit0 selects the register interpretation of the
-    /// CodeSection; 0 = the default stack encoding).</summary>
+    /// populated section on a 16-byte boundary. Bit 0 of <paramref name="flags"/>
+    /// selects register code. The EH table determines whether bit 1 is required.</summary>
     public byte[] Finish(ulong baseImageAbiHash, uint entryMethodIdx, uint patchVersion = 0, uint flags = 0)
     {
         // (kind, buffer, record count) for every populated section, in kind order.
@@ -389,7 +393,7 @@ internal sealed class BpiWriter
         head.Byte(0);
         head.Byte(0);
         head.U32(5);                    // formatVersion (DN2CPP_BPI_VERSION)
-        head.U32(flags);                // flags (bit0 = register code format)
+        head.U32(flags | _requiredFlags);
         head.U64(baseImageAbiHash);
         head.U32((uint)sections.Count);
         head.U32((uint)sectionTableOff);

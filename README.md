@@ -268,8 +268,9 @@ iOS and consoles):
     and logs/skips stale BPIs. Old BPI/manifest versions are not migrated.
 - **Limits.** Generic instantiations absent from the base image throw
   `NotSupportedException` unless pre-emitted via `--hotupdate-refs`. Patch generic
-  types/methods, exception `filter` clauses inside patches, and value-type `Synchronized`
-  methods fail at bake time.
+  types/methods and value-type `Synchronized` methods fail at bake time.
+  Exception filters run before unwinding the current patch frame. A callee's
+  `finally` handlers run before the caller's filters.
 
 ### Cross-platform
 
