@@ -6,6 +6,66 @@ namespace Dn2Cpp;
 
 internal sealed partial class MethodCompiler
 {
+    // Older C# targets add RuntimeHelpers.OffsetToStringData to a pinned string
+    // on the non-null path. Literals can store their chars separately, so only
+    // the guarded getter + add has a direct equivalent, not the offset alone.
+    private bool TryEmitLegacyStringPin(List<Instruction> code, int i, MethodBodyBlock body)
+    {
+        static bool Loads(Instruction insn, int slot) =>
+            insn.OpCode is not (ILOpCode.Ldloca or ILOpCode.Ldloca_s)
+            && !ILDecoder.IsStoreLocal(insn.OpCode) && ILDecoder.LocalIndex(insn) == slot;
+
+        if (i < 7 || i + 2 >= code.Count || code[i - 5].OpCode is not (ILOpCode.Conv_u or ILOpCode.Conv_i)
+            || !ILDecoder.IsStoreLocal(code[i - 7].OpCode) || ILDecoder.LocalIndex(code[i - 7]) is not int pin
+            || !Loads(code[i - 6], pin)
+            || !ILDecoder.IsStoreLocal(code[i - 4].OpCode) || ILDecoder.LocalIndex(code[i - 4]) is not int ptr
+            || !Loads(code[i - 3], ptr) || ILDecoder.CanonicalBranch(code[i - 2].OpCode) != ILOpCode.Brfalse
+            || code[i - 2].Operand != code[i + 2].NextOffset || !Loads(code[i - 1], ptr)
+            || !ILDecoder.IsStoreLocal(code[i + 2].OpCode) || ILDecoder.LocalIndex(code[i + 2]) != ptr
+            || _locals[ptr].Type is not { Kind: TypeKind.Pointer, Element.Primitive: PrimitiveTypeCode.Char }
+            || _stack.Count == 0 || Top.Kind != StackKind.Ptr
+            || SRME.EntityHandle(code[i].Token) is not { Kind: HandleKind.MemberReference } handle)
+            return false;
+        var member = _reader.GetMemberReference((MemberReferenceHandle)handle);
+        if (!_reader.StringComparer.Equals(member.Name, "get_OffsetToStringData")
+            || member.Parent.Kind != HandleKind.TypeReference
+            || !Compilation.IsRuntimeSystemTypeReference(_module, (TypeReferenceHandle)member.Parent,
+                "RuntimeHelpers", "System.Runtime.CompilerServices"))
+            return false;
+        var sig = _reader.GetBlobReader(member.Signature);
+        if (sig.RemainingBytes != 3 || sig.ReadByte() != 0 || sig.ReadByte() != 0
+            || sig.ReadSignatureTypeCode() != SignatureTypeCode.Int32)
+            return false;
+
+        // No entry may bypass the string-to-pointer conversion or its null guard.
+        for (int j = i - 6; j <= i + 2; j++)
+            if (!CanConsumeBoxInstruction(code[j]))
+                return false;
+        bool Inside(int offset) => offset > code[i - 7].Offset && offset < code[i + 2].NextOffset;
+        foreach (var region in body.ExceptionRegions)
+            if (Inside(region.TryOffset) || Inside(region.TryOffset + region.TryLength)
+                || Inside(region.HandlerOffset) || Inside(region.HandlerOffset + region.HandlerLength)
+                || region.Kind == ExceptionRegionKind.Filter && Inside(region.FilterOffset))
+                return false;
+
+        // The ordinary local decoder erases the pin qualifier.
+        var locals = _reader.GetBlobReader(_reader.GetStandaloneSignature(body.LocalSignature).Signature);
+        if (locals.ReadSignatureHeader().Kind != SignatureKind.LocalVariables || locals.ReadCompressedInteger() <= pin)
+            return false;
+        var decoder = new System.Reflection.Metadata.Ecma335.SignatureDecoder<string, object?>(
+            RawSignatureProvider.Instance, _reader, null);
+        for (int j = 0; j < pin; j++)
+            decoder.DecodeType(ref locals);
+        if (locals.ReadSignatureTypeCode() != SignatureTypeCode.Pinned
+            || locals.ReadSignatureTypeCode() != SignatureTypeCode.String)
+            return false;
+        PushStringData();
+        return true;
+    }
+
+    private void PushStringData() =>
+        Push(StackKind.Ptr, "char16_t*", $"(char16_t*)({Cast(Pop(), "Dn2CppString*")})->chars");
+
     private MethodInfo StringFromEncodingBody() =>
         Comp.ReachStringStaticMethod("CreateStringFromEncoding", p =>
             p is [{ Kind: TypeKind.Pointer, Element.Primitive: PrimitiveTypeCode.Byte },
@@ -605,11 +665,8 @@ internal sealed partial class MethodCompiler
             // non-moving GC makes the pin itself a no-op.
             case ("System.String", "GetRawStringData"):
             case ("System.String", "GetPinnableReference"):
-            {
-                var str = Pop();
-                Push(StackKind.Ptr, "char16_t*", $"(char16_t*)({Cast(str, "Dn2CppString*")})->chars");
+                PushStringData();
                 return true;
-            }
             // The receiver owns both character counting and decoding, including
             // custom fallbacks and pointer overloads.
             case ("System.String", "CreateStringFromEncoding")

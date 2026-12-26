@@ -42,6 +42,7 @@
 # Empty repeat/span string constructors and char-span ToString share String.Empty.
 # StringComparison faults preserve named messages and each overload's null precedence.
 # Equals guards callvirt receivers while a direct IL call enters the real method.
+# Legacy fixed uses OffsetToStringData for literals and heap strings and distinguishes empty from null.
 # Search windows preserve named faults, empty-source precedence and unchecked counts.
 # String argument validation preserves named faults, values and validation order.
 # Composite format faults preserve UTF-16 positions, grammar reasons and argument effects.
@@ -221,6 +222,7 @@ gate_extra_asserts() {
     gate_output byte-witness "$actual" --count any --policy crlf 'direct both null valid=True' \
         'direct ignore case=True' 'direct String overrides=True:False:True:abc:True' \
         'direct span trim=X:Xba:abbaX:X' \
+        'legacy fixed=65:12354:0:-1' \
         "direct both null invalid=ArgumentException:The string comparison type passed in is currently not supported. (Parameter 'comparisonType')" \
         "direct same invalid=ArgumentException:The string comparison type passed in is currently not supported. (Parameter 'comparisonType')" \
         'virtual both null valid=NullReferenceException:Object reference not set to an instance of an object.' \

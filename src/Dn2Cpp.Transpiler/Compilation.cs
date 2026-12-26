@@ -1901,11 +1901,12 @@ internal sealed partial class Compilation
             && IsRuntimeSystemTypeReference(cls.Module, (TypeReferenceHandle)handle, "Object");
     }
 
-    internal static bool IsRuntimeSystemTypeReference(Module module, TypeReferenceHandle handle, string name)
+    internal static bool IsRuntimeSystemTypeReference(Module module, TypeReferenceHandle handle, string name,
+        string typeNamespace = "System")
     {
         var reader = module.Reader;
         var type = reader.GetTypeReference(handle);
-        if (!reader.StringComparer.Equals(type.Namespace, "System") || !reader.StringComparer.Equals(type.Name, name)
+        if (!reader.StringComparer.Equals(type.Namespace, typeNamespace) || !reader.StringComparer.Equals(type.Name, name)
             || type.ResolutionScope.Kind != HandleKind.AssemblyReference)
             return false;
         var reference = reader.GetAssemblyReference((AssemblyReferenceHandle)type.ResolutionScope);
