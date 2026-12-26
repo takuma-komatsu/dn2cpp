@@ -60,17 +60,12 @@ void dn2cpp_fill_nonsecure_random(void* buffer, int32_t length)
 
 Dn2CppString* dn2cpp_int_to_string(int32_t v)
 {
-    return dn2cpp_long_to_string(v);
+    return dn2cpp_format_int(v, 4, nullptr);
 }
 
 Dn2CppString* dn2cpp_long_to_string(int64_t v)
 {
-    if (v < 0)
-        return dn2cpp_format_int(v, 8, nullptr); // the sign is the current culture's
-    char16_t text[20];
-    char16_t* end = text + 20;
-    char16_t* start = dn2cpp_write_decimal(end, static_cast<uint64_t>(v));
-    return dn2cpp_string_from_chars(start, static_cast<int32_t>(end - start));
+    return dn2cpp_format_int(v, 8, nullptr);
 }
 
 // ---- Math.Round with an explicit MidpointRounding mode ----

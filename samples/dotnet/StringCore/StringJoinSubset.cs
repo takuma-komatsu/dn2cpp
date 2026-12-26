@@ -110,6 +110,17 @@ namespace StringJoinSubset
             Console.WriteLine("concat returns its only text: " + ReferenceEquals(empty + text, text) + " " + ReferenceEquals(text + empty, text) + " "
                 + ReferenceEquals(empty + text + empty, text) + " " + ReferenceEquals(empty + empty + empty + text, text) + " "
                 + ReferenceEquals(empty + empty, "") + " array: " + ReferenceEquals(string.Concat(new[] { empty, text }), text));
+
+            int reused = 0;
+            for (int i = 0; i < 300; i++)
+                if (ReferenceEquals(i.ToString(), i.ToString()))
+                    reused++;
+            string five = 5.ToString();
+            Console.WriteLine("integer reuse=" + reused + " outside=" + ReferenceEquals((-1).ToString(), (-1).ToString())
+                + "/" + ReferenceEquals(300.ToString(), 300.ToString())
+                + " widths=" + ReferenceEquals(five, ((sbyte)5).ToString()) + "/" + ReferenceEquals(five, 5UL.ToString())
+                + " concat=" + ReferenceEquals(five, string.Concat((object)5))
+                + " join=" + ReferenceEquals(five, string.Join(",", new[] { 5 })));
         }
 
         private static string Either(bool first, string[] arr, List<string> list) =>
