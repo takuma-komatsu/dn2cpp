@@ -8,8 +8,8 @@
 # faults re-raised through the outer await, a nested Task.Run, and the existing non-unwrap
 # Task.Run(Func<int>)/Task.Run(Action) cohabiting to prove no regression. A continuation
 # that blocks its worker until a new item has run proves that another idle worker takes
-# the item. Every Task is awaited/joined, so the output is deterministic and diffed exact
-# vs real .NET.
+# the item. The void case also checks the elapsed time of Task.Delay on both the console
+# thread and the worker. Every Task is awaited/joined and output is diffed against .NET.
 source "$(dirname "$0")/_common.sh"
 
 corelib_diff_gate TaskRunUnwrap

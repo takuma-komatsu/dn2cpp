@@ -6632,7 +6632,7 @@ Dn2CppTask* dn2cpp_task_continue_with_state_result(Dn2CppTask* t, Dn2CppObject* 
 // cancellation section defines the struct further down this header.)
 struct Dn2CppCancelSource;
 Dn2CppTask* dn2cpp_task_wait_async(Dn2CppTask* t, Dn2CppCancelSource* src);
-// TimeSpan overloads use Task.Delay's virtual clock and fault on timeout.
+// TimeSpan overloads use the same timers as Task.Delay and fault on timeout.
 // Only a newly allocated wrapper is stamped; fast paths preserve task identity.
 Dn2CppTask* dn2cpp_task_wait_async_timeout(Dn2CppTask* t, int64_t ticks,
     Dn2CppCancelSource* src, const Dn2CppTypeInfo* resultType);
@@ -8492,8 +8492,6 @@ inline void* dn2cpp_md_elem_addr(Dn2CppMDArray* arr, const int32_t* indices)
 // continuation on the awaited task. Completing a task posts its continuations to
 // a single-threaded cooperative run queue (the "scheduler"); a blocking
 // Task.Wait/.Result at the top level drains that queue until the task completes.
-// Task.Delay produces a pending task the scheduler completes on its next turn
-// (duration is not modeled — there is no wall clock).
 enum
 {
     DN2CPP_TASK_PENDING = 0,
@@ -8502,7 +8500,7 @@ enum
     DN2CPP_TASK_CANCELED = 3,   // canceled via a CancellationToken
 };
 
-// The per-thread cooperative scheduler (run queue + virtual clock). Defined in
+// The per-thread cooperative scheduler (run queue and timers). Defined in
 // dn2cpp_tasks.cpp; opaque here so generated TUs never pull in <thread>/<mutex>.
 struct Dn2CppScheduler;
 
@@ -8945,9 +8943,8 @@ void dn2cpp_paramthread_invoke(Dn2CppObject* action, Dn2CppObject* state);
 // TaskAwaiter.OnCompleted(Action) and the custom-awaitable await continuation.
 void dn2cpp_task_on_completed_action(Dn2CppTask* t, Dn2CppObject* action, bool captureContext = true,
     bool postToContext = false);
-// Task.Delay(ms): a task that completes after `ms` of virtual time. There is no
-// wall clock — a logical clock advances only when no work is runnable, so concurrent
-// delays complete in duration order, deterministically and without real sleeping.
+// Task.Delay(ms) records a steady-clock deadline at registration. Threadless
+// Web can advance cooperative delays in logical time during blocking waits.
 // Zero returns a completed task; -1 arms no timer and remains pending until canceled.
 Dn2CppTask* dn2cpp_task_delay(int64_t ms);
 int64_t dn2cpp_task_delay_ms(int32_t ms);

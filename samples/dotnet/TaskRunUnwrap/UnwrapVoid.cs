@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Threading.Tasks;
 
 namespace UnwrapVoid
@@ -9,12 +10,22 @@ namespace UnwrapVoid
     {
         private static int s_sink;
 
+        private static async Task CheckDelay(string owner)
+        {
+            long start = Stopwatch.GetTimestamp();
+            await Task.Delay(50);
+            // Allow for coarse system timers. Late wakeups under load are valid.
+            if (Stopwatch.GetElapsedTime(start).TotalMilliseconds < 30)
+                Console.WriteLine(owner + " delay completed too early");
+        }
+
         private static async Task VoidSideEffect()
         {
             s_sink = 0;
+            await CheckDelay("console");
             await Task.Run(async () =>
             {
-                await Task.Delay(1);
+                await CheckDelay("worker");
                 s_sink = 7;
             });
         }

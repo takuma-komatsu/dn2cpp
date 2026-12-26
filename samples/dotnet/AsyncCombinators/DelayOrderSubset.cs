@@ -6,8 +6,8 @@ using System.Threading.Tasks;
 namespace DelayOrderSubset
 {
     // Timer deadlines do not order .NET's callback execution. The live oracle
-    // orders appends through task dependencies; native virtual deadlines have a
-    // separate frozen probe with no such dependencies.
+    // orders appends through task dependencies. The independent native probe
+    // leaves wide gaps between deadlines and has no such dependencies.
     internal static class Program
     {
         private static readonly object s_gate = new object();
@@ -42,10 +42,10 @@ namespace DelayOrderSubset
 
         private static async Task RunOrdered()
         {
-            Task aDelay = Task.Delay(1600);
-            Task bDelay = Task.Delay(400);
-            Task cDelay = Task.Delay(1200);
-            Task dDelay = Task.Delay(800);
+            Task aDelay = Task.Delay(16);
+            Task bDelay = Task.Delay(4);
+            Task cDelay = Task.Delay(12);
+            Task dDelay = Task.Delay(8);
             Task b = AppendAfter("B", bDelay, Task.CompletedTask);
             Task d = AppendAfter("D", dDelay, b);
             Task c = AppendAfter("C", cDelay, d);
@@ -53,14 +53,14 @@ namespace DelayOrderSubset
             await Task.WhenAll(a, b, c, d);
             s_log += "|";
 
-            Task xDelay = Task.Delay(TimeSpan.FromMilliseconds(600));
-            Task yDelay = Task.Delay(TimeSpan.FromMilliseconds(200));
+            Task xDelay = Task.Delay(TimeSpan.FromMilliseconds(6));
+            Task yDelay = Task.Delay(TimeSpan.FromMilliseconds(2));
             Task y = AppendAfter("y", yDelay, Task.CompletedTask);
             Task x = AppendAfter("x", xDelay, y);
             await Task.WhenAll(x, y);
             s_log += "|";
 
-            await Task.Delay(100);
+            await Task.Delay(1);
             s_log += "done";
         }
 
@@ -87,7 +87,7 @@ namespace DelayOrderSubset
             Console.WriteLine("== native delay deadlines ==");
             RunNativeDeadlines().Wait();
             Console.WriteLine(s_log);
-            // Native Wait drains its owner's virtual timer and all synchronous
+            // Native Wait drains its owner's timer and all synchronous
             // completion cleanup before the younger cancellation callback returns.
             using (var source = new CancellationTokenSource())
             {

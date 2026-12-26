@@ -12,8 +12,6 @@ namespace AsyncSuspend
     // so it survives the returning frame.
     internal static class Program
     {
-        // Suspends on a pending Task.Delay, then returns. The scheduler completes
-        // the delay on its next turn (duration is not modeled).
         private static async Task<int> DelayedAdd(int a, int b)
         {
             await Task.Delay(1);

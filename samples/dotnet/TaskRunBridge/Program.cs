@@ -2,7 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 
-// Task.Run on the real worker pool, bridged back to the cooperative virtual-time async
+// Task.Run on the real worker pool, bridged back to the cooperative async
 // scheduler: a worker completes the Task and the bridge routes the continuation to the
 // awaiting thread's scheduler. Every result is awaited, so the output diffs exact vs .NET.
 
@@ -66,7 +66,7 @@ static class Program
     static async Task<string> RefResult()
     {
         string s = await Task.Run(() => "hello");
-        // A virtual-time delay on the awaiting thread: the cooperative path stays intact.
+        // A delay on the awaiting thread exercises the cooperative scheduler.
         await Task.Delay(5);
         return s + "/done";      // hello/done
     }

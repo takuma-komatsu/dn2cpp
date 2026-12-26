@@ -6,7 +6,7 @@
 // continuation it must invoke once it completes. dn2cpp synthesizes that continuation
 // as a System.Action wrapping the boxed state machine's MoveNext and calls the
 // awaiter's OnCompleted/UnsafeOnCompleted; the awaiter here bridges to a Task, so the
-// continuation fires off the virtual-time scheduler. Covers: an int-result suspending
+// continuation fires off the cooperative scheduler. Covers: an int-result suspending
 // awaiter (INotifyCompletion); a string-result one via UnsafeOnCompleted
 // (ICriticalNotifyCompletion); a *synchronous* awaiter (IsCompleted == true, never
 // suspends) as a regression; interleaving with a real Task.Delay; and out-of-order
