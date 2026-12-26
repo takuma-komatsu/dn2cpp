@@ -318,7 +318,8 @@ gate_extra_asserts() {
         --compare-exact "$out/assert-before-text-blocks.stdout"
     gate_output witness "$native" --count 1 --policy crlf 'malformed EDA080=FFFD FFFD FFFD ' \
         'replace identity=True:True:True:True' 'string text blocks end' \
-        'concat returns its only text: True True True True True array: False' || return 1
+        'concat returns its only text: True True True True True array: False' \
+        'integer reuse=300 outside=False/False widths=True/True concat=True join=True' || return 1
 
     # Ordinal ordering puts 'a' after 'B', and ordinal equality counts embedded NULs.
     gate_capture_ok "$out/ordinal-comparer" run_bounded "./$out/StringCore$EXE_EXT" ordinal-comparer || return 1

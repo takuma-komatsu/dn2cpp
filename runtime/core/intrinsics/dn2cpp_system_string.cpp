@@ -2008,10 +2008,12 @@ static Dn2CppString* dn2cpp_join_values(Dn2CppString* sep, int32_t n, Append app
 }
 
 // The _n overloads receive a List<T>'s Count, which can be smaller than
-// the capacity of its backing array.
+// the capacity of its backing array. A single integer returns its own
+// ToString result so Join and Concat preserve cached string identity.
 Dn2CppString* dn2cpp_string_join_i4_n(Dn2CppString* sep, Dn2CppArrayI4* a, int32_t n)
 {
     if (a == nullptr) n = 0;
+    if (n == 1) return dn2cpp_int_to_string(a->data[0]);
     return dn2cpp_join_values(sep, n, [a](Dn2CppISB* h, int32_t i) { dn2cpp_isb_append_int(h, a->data[i]); });
 }
 
@@ -2023,6 +2025,7 @@ Dn2CppString* dn2cpp_string_join_i4(Dn2CppString* sep, Dn2CppArrayI4* a)
 Dn2CppString* dn2cpp_string_join_i8_n(Dn2CppString* sep, Dn2CppArrayN* a, int32_t n)
 {
     if (a == nullptr) n = 0;
+    if (n == 1) return dn2cpp_long_to_string(*reinterpret_cast<const int64_t*>(a->data));
     return dn2cpp_join_values(sep, n, [a](Dn2CppISB* h, int32_t i) {
         dn2cpp_isb_append_int(h, reinterpret_cast<const int64_t*>(a->data)[i]);
     });
@@ -2038,6 +2041,7 @@ Dn2CppString* dn2cpp_string_join_i8(Dn2CppString* sep, Dn2CppArrayN* a)
 Dn2CppString* dn2cpp_string_join_u4_n(Dn2CppString* sep, Dn2CppArrayI4* a, int32_t n)
 {
     if (a == nullptr) n = 0;
+    if (n == 1) return dn2cpp_format_uint(static_cast<uint32_t>(a->data[0]), 4, nullptr);
     return dn2cpp_join_values(sep, n, [a](Dn2CppISB* h, int32_t i) {
         dn2cpp_isb_append_uint(h, static_cast<uint32_t>(a->data[i]));
     });
@@ -2051,6 +2055,7 @@ Dn2CppString* dn2cpp_string_join_u4(Dn2CppString* sep, Dn2CppArrayI4* a)
 Dn2CppString* dn2cpp_string_join_u8_n(Dn2CppString* sep, Dn2CppArrayN* a, int32_t n)
 {
     if (a == nullptr) n = 0;
+    if (n == 1) return dn2cpp_format_uint(*reinterpret_cast<const uint64_t*>(a->data), 8, nullptr);
     return dn2cpp_join_values(sep, n, [a](Dn2CppISB* h, int32_t i) {
         dn2cpp_isb_append_uint(h, reinterpret_cast<const uint64_t*>(a->data)[i]);
     });

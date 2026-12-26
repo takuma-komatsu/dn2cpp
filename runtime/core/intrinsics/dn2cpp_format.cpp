@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <cstdint>
 #include <cstdio>
@@ -671,12 +672,31 @@ static Dn2CppString* dn2cpp_format_custom_real(double v, int precision, Dn2CppSt
                                   true, fmt, nfi);
 }
 
+// All integer widths share these plain decimal strings. Static roots are
+// rescanned even in incremental mode. A racing creator returns the winner.
+static Dn2CppString* dn2cpp_unsigned_decimal(uint64_t value)
+{
+    static DN2CPP_GC_STATIC_ROOT std::array<std::atomic<Dn2CppString*>, 300> cache{};
+    if (value >= cache.size())
+        return dn2cpp_decimal_padded(value, false, -1, nullptr);
+    auto& slot = cache[value];
+    Dn2CppString* cached = slot.load(std::memory_order_acquire);
+    if (cached != nullptr)
+        return cached;
+    Dn2CppString* created = dn2cpp_decimal_padded(value, false, -1, nullptr);
+    if (!slot.compare_exchange_strong(cached, created, std::memory_order_acq_rel, std::memory_order_acquire))
+        return cached;
+    return created;
+}
+
 // Keep the original value typed for the floating-point and default fallbacks.
 // X/B use its bits at the declared width, including for negative values.
 template<typename T>
 static DN2CPP_FORCE_INLINE Dn2CppString* dn2cpp_format_integral(T value, bool neg, uint64_t mag,
     int32_t byteWidth, Dn2CppString* fmt, const Dn2CppNumberFormatInfo* nfi)
 {
+    if (!neg && (fmt == nullptr || fmt->length == 0))
+        return dn2cpp_unsigned_decimal(mag);
     nfi = dn2cpp_integral_format_uses_provider(fmt, neg)
         ? dn2cpp_nfi_or_current(nfi) : dn2cpp_nfi_invariant();
     if (!dn2cpp_is_standard_fmt(fmt))
