@@ -677,12 +677,6 @@ internal sealed partial class Compilation
                 // Get/SetByte's the non-generic MemoryMarshal.GetArrayDataReference(Array).
                 if (CoreIntrinsics.MrBufferExtent.Matches(mrParent, mrName, Sig))
                     return null;
-                // Encoding.GetString (Encoding / UTF8Encoding / UnicodeEncoding) — cutting it
-                // collapses the whole String.CreateStringFromEncoding -> SIMD UTF-8 transcode
-                // subtree. Name+type cut (reach) / name gate + shape-total-throw (emit). The
-                // encoding-creation path (get_UTF8 / get_Unicode) is deliberately NOT cut.
-                if (CoreIntrinsics.MrEncodingGetString.Matches(mrParent, mrName, Sig))
-                    return null;
                 // The MemoryExtensions.ToUpperInvariant/ToLowerInvariant OVERLOADS lowered
                 // inline to the runtime BMP invariant fold are NOT a reachability edge — the
                 // real bodies reach GlobalizationMode.get_Invariant -> LoadICU /

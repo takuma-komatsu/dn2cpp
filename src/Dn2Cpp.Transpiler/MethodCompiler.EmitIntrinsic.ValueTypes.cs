@@ -2336,6 +2336,15 @@ internal sealed partial class MethodCompiler
             if ((Comp.CoreLibSrText("Arg_ParamName_Name") ?? Comp.SrResourceText(Module, "Arg_ParamName_Name")) is { } tail)
                 text += " " + tail.Replace("{0}", paramName);
         }
+        else if (name == "ThrowArgumentOutOfRangeException" && argSrc is { IsConst: false, ArgIndex: 0 }
+            && sig.ParameterTypes is [{ Class.FullName: "System.ExceptionArgument" }, { Class.FullName: "System.ExceptionResource" }])
+        {
+            // A range check can select its parameter at a branch join.
+            _literals.ExceptionArgumentModules.Add(Module);
+            string lookup = ThrowHelperResources.ArgumentLookup(Module);
+            Emit($"dn2cpp_throw_argument_text(&{ti}, \"{CppLiteralBody(text)}\", {lookup}({popped[0].Expr}));");
+            return;
+        }
         Emit($"dn2cpp_throw_of_msg(&{ti}, \"{CppLiteralBody(text)}\");");
     }
 

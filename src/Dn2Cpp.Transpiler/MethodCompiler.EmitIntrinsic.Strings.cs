@@ -6,6 +6,40 @@ namespace Dn2Cpp;
 
 internal sealed partial class MethodCompiler
 {
+    private MethodInfo StringFromEncodingBody() =>
+        Comp.ReachStringStaticMethod("CreateStringFromEncoding", p =>
+            p is [{ Kind: TypeKind.Pointer, Element.Primitive: PrimitiveTypeCode.Byte },
+                { Primitive: PrimitiveTypeCode.Int32 }, { Class.FullName: "System.Text.Encoding" }])
+        ?? throw new NotSupportedException("String construction with Encoding requires its CoreLib decoder");
+
+    // Optimize the ordinary managed call only after binding its virtual target.
+    // A custom override can even accept a null array, so validation belongs
+    // inside the branch for known default decoders.
+    private string EncodingGetStringCall(MethodInfo callee, List<string> args, string managed)
+    {
+        var ps = callee.Signature.ParameterTypes;
+        string decoder = NewTemp("Dn2CppDecoder");
+        string? fast = ps switch
+        {
+            [{ Kind: TypeKind.SZArray, Element.Primitive: PrimitiveTypeCode.Byte }] =>
+                $"dn2cpp_encoding_decode_array({args[1]}, {decoder})",
+            [{ Kind: TypeKind.SZArray, Element.Primitive: PrimitiveTypeCode.Byte },
+                { Primitive: PrimitiveTypeCode.Int32 }, { Primitive: PrimitiveTypeCode.Int32 }] =>
+                $"dn2cpp_encoding_decode_range({args[1]}, {args[2]}, {args[3]}, {decoder})",
+            [{ Kind: TypeKind.Pointer, Element.Primitive: PrimitiveTypeCode.Byte },
+                { Primitive: PrimitiveTypeCode.Int32 }] =>
+                $"dn2cpp_encoding_decode_ptr((const char*)({args[1]}), {args[2]}, {decoder})",
+            [var span] when IsByteSpan(span) =>
+                $"dn2cpp_encoding_decode_span((const char*)({args[1]}).f__reference, ({args[1]}).f__length, {decoder})",
+            _ => null,
+        };
+        if (fast is null)
+            return managed;
+        Comp.NeedsEncodingDecoder = true;
+        Emit($"{decoder} = dn2cpp_encoding_decoder((Dn2CppObject*)({args[0]}));");
+        return $"({decoder} != nullptr ? {fast} : {managed})";
+    }
+
     /// <summary>Instance delegate helpers preserve the callvirt null check.</summary>
     private string DelegateReceiver(StackEntry receiver) =>
         CallIsVirtual
@@ -574,6 +608,16 @@ internal sealed partial class MethodCompiler
             {
                 var str = Pop();
                 Push(StackKind.Ptr, "char16_t*", $"(char16_t*)({Cast(str, "Dn2CppString*")})->chars");
+                return true;
+            }
+            // The receiver owns both character counting and decoding, including
+            // custom fallbacks and pointer overloads.
+            case ("System.String", "CreateStringFromEncoding")
+                when sig.ParameterTypes is [{ Kind: TypeKind.Pointer, Element.Primitive: PrimitiveTypeCode.Byte },
+                    { Primitive: PrimitiveTypeCode.Int32 }, { Class.FullName: "System.Text.Encoding" }]:
+            {
+                var body = StringFromEncodingBody();
+                EmitCallResult(body, DirectCall(body, PopArgs(body, hasThis: false)));
                 return true;
             }
             // FastAllocateString(length): an uninitialized (zeroed here, matching

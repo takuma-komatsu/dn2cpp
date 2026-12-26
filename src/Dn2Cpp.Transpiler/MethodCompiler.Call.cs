@@ -251,14 +251,6 @@ internal sealed partial class MethodCompiler
             case InterceptEmitArm.ObjectFinalizeNoOp:
                 Pop(); // the receiver (`this`); a bare ldarg.0, side-effect free
                 return true;
-            case InterceptEmitArm.EncodingGetString:
-                // Total over the modeled decoder shapes: TryEmitEncodingGetString
-                // raises its own throw for an unmodeled shape and never returns
-                // false, so a decline here is an internal invariant break.
-                if (!TryEmitEncodingGetString(declType!, sig()))
-                    throw new InvalidOperationException(
-                        $"EncodingGetString arm declined {declType}.{name}");
-                return true;
             case InterceptEmitArm.SpanCaseFold:
             {
                 var csePs = sig().ParameterTypes;
@@ -1316,12 +1308,6 @@ internal sealed partial class MethodCompiler
                 // remaining self-host cascade if the real System.Number.TryFormat* body were
                 // ever an edge.
                 if (TryEmitMemberRefIntercept(CoreIntrinsics.MrWideIntTryFormat, mr, mrParent, mrName, Sig))
-                    return;
-                // Encoding.GetString (Encoding / UTF8Encoding / UnicodeEncoding) -> the
-                // portable .NET-exact decode helper, collapsing the SIMD UTF-8 transcode
-                // cascade. The row is name+type (reach cut); the emit arm adds the
-                // shape-total-throw of TryEmitEncodingGetString (it has no false path).
-                if (TryEmitMemberRefIntercept(CoreIntrinsics.MrEncodingGetString, mr, mrParent, mrName, Sig))
                     return;
                 // Only a statically known Console.Error singleton can write straight
                 // to stderr. A TextWriter local or another writer needs its vtable.
@@ -2684,6 +2670,12 @@ internal sealed partial class MethodCompiler
             call = DirectCall(callee, args, receiverFact);
         }
 
+        if (callee.Name == "GetString" && !callee.IsStatic && (isCallvirt || !callee.IsVirtual)
+            && callee.Module.AssemblyName == "System.Private.CoreLib"
+            && callee.DeclaringClass.FullName is "System.Text.Encoding" or "System.Text.UTF8Encoding"
+                or "System.Text.ASCIIEncoding" or "System.Text.UnicodeEncoding" or "System.Text.UTF32Encoding"
+                or "UTF8EncodingSealed")
+            call = EncodingGetStringCall(callee, args, call);
         EmitCallResult(callee, call);
         EmitByRefSlotFixups();
     }

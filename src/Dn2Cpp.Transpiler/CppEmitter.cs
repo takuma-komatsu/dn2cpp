@@ -1227,6 +1227,9 @@ internal sealed partial class CppEmitter
         // infos (ti_ handles) and method forward decls (the ctor prototype) it references.
         EmitConsoleErrorWriterAccessor(o);
         EmitCompletedTaskAccessor(o);
+        if (_c.NeedsEncodingDecoder)
+            EmitEncodingDecoder(o.Header);
+        EmitThrowHelperArgumentNames(o);
         EmitInvariantCompareInfoFactories(o);
         EmitTaskExceptionHolderHooks(o);
         EmitTaskSchedulerQueue(o);
@@ -4676,6 +4679,54 @@ internal sealed partial class CppEmitter
         o.Data.AppendLine("}");
     }
 
+    // Only exact CoreLib receiver types can bypass virtual GetString/GetChars.
+    // Clones can change fallback without changing type, so inspect the live
+    // replacement on every call. Unknown layouts use the managed body.
+    private void EmitEncodingDecoder(StringBuilder sb)
+    {
+        ClassInfo? Layout(string name) =>
+            _c.FindClassByFullName(name) is { Module.AssemblyName: "System.Private.CoreLib" } c
+            && _emit.Contains(c) && !IsOpaque(c) ? c : null;
+
+        sb.AppendLine("inline Dn2CppDecoder dn2cpp_encoding_decoder(Dn2CppObject* receiver) {");
+        if (Layout("System.Text.Encoding") is { } encoding
+            && encoding.Fields.FirstOrDefault(f => !f.IsStatic && f.Name == "decoderFallback") is { } fallback
+            && Layout("System.Text.DecoderReplacementFallback") is { } replacement
+            && TypeInfoSymbolDefined(replacement.CppTypeInfoName)
+            && replacement.Fields.FirstOrDefault(f => !f.IsStatic && f.Name == "_strDefault") is { } text)
+        {
+            sb.AppendLine("    if (receiver == nullptr) return nullptr;");
+            sb.AppendLine($"    auto* fallback = (Dn2CppObject*)(({encoding.CppStructName}*)receiver)->{fallback.CppName};");
+            sb.AppendLine($"    if (fallback == nullptr || fallback->type != &{replacement.CppTypeInfoName}) return nullptr;");
+            sb.AppendLine($"    auto* text = (({replacement.CppStructName}*)fallback)->{text.CppName};");
+            sb.AppendLine("    if (text == nullptr || text->length != 1) return nullptr;");
+
+            void Add(string name, string decoder, string? endian = null)
+            {
+                if (Layout(name) is not { } cls || !TypeInfoSymbolDefined(cls.CppTypeInfoName))
+                    return;
+                string condition = $"receiver->type == &{cls.CppTypeInfoName}";
+                if (endian is not null)
+                {
+                    var big = cls.Fields.FirstOrDefault(f => !f.IsStatic && f.Name == endian);
+                    if (big is null)
+                        return;
+                    condition += $" && !(({cls.CppStructName}*)receiver)->{big.CppName}";
+                }
+                string expected = decoder == "ascii" ? "'?'" : "0xfffd";
+                sb.AppendLine($"    if ({condition} && text->chars[0] == {expected}) return dn2cpp_string_decode_{decoder};");
+            }
+            Add("UTF8EncodingSealed", "utf8");
+            Add("System.Text.UTF8Encoding", "utf8");
+            Add("ASCIIEncodingSealed", "ascii");
+            Add("System.Text.ASCIIEncoding", "ascii");
+            Add("System.Text.UnicodeEncoding", "utf16le", "bigEndian");
+            Add("System.Text.UTF32Encoding", "utf32le", "_bigEndian");
+        }
+        sb.AppendLine("    return nullptr;");
+        sb.AppendLine("}");
+    }
+
     /// <summary>Emits the lazy, cached <c>Console.Error</c> managed-writer singleton
     /// accessor — the "generated lazy static" the get_Error intrinsic pushes. It
     /// allocates one <c>Dn2CppConsoleWriter</c>, stamps its type header (so a callvirt
@@ -6209,6 +6260,27 @@ internal sealed partial class CppEmitter
             && cls.Fields.FirstOrDefault(f => !f.IsStatic && f.Name == field) is { } fi
             ? (cls, fi)
             : null;
+
+    private void EmitThrowHelperArgumentNames(CppOutput o)
+    {
+        foreach (var module in _c.Modules)
+        {
+            if (!_literals.ExceptionArgumentModules.Contains(module))
+                continue;
+            string signature = $"const char* {ThrowHelperResources.ArgumentLookup(module)}(int32_t argument)";
+            o.Header.AppendLine(signature + ";");
+            var lookup = o.BeginDataBlock();
+            lookup.AppendLine(signature);
+            lookup.AppendLine("{");
+            lookup.AppendLine("    switch (argument)");
+            lookup.AppendLine("    {");
+            foreach (var entry in ThrowHelperResources.ArgumentNames(module))
+                lookup.AppendLine($"        case {entry.Key}: return {CppUtf8Literal(entry.Value)};");
+            lookup.AppendLine("        default: return nullptr;");
+            lookup.AppendLine("    }");
+            lookup.AppendLine("}");
+        }
+    }
 
     /// <summary>The SR texts the C++ runtime's own throw sites raise, folded in
     /// here for the reason every other SR read is: at run time the table they live in may
