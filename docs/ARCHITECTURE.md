@@ -2158,6 +2158,25 @@ their scheduling phase; unwrapping promises do not inherit the delegate's phase.
 A settled status takes precedence over WaitingToRun or Running. Await registration
 leaves the awaited task's start claim alone.
 
+`Task.Run` unwraps a pending inner task through a native completion callback.
+The delegate releases its worker after registering the callback. The inner
+task keeps the proxy reachable and forwards its result, fault or cancellation.
+`Task.Factory.StartNew` returns the inner task as its result immediately.
+Only work that can make progress counts toward the blocking wait's deadlock
+check. A pending proxy adds no claim of its own.
+
+A pool worker shares uncaptured awaits and yields with other pool workers.
+The continuation stays on the registering worker's queue until a worker
+claims it under the queue lock. This also lets a synchronous wait on that
+worker run the continuation when all other workers are busy. The shared
+clock offers elapsed pool timers to the same fixed pool. A worker and a
+local wait compete for the same timer entry. A synchronous `Post` or scheduler
+hook can wait on a later timer in any queue the publisher has reserved.
+While a pool queue is reserved, the pool submits these hooks to their
+captured targets after native joins finish. This includes local timers in
+a mixed batch and nested publications. Host-only batches retain inline
+submission. Host frame queues and blocking wait wake-ups keep their affinity.
+
 A blocking task wait counts another thread executing a console entry, a native
 callback or an engine callback as a possible settler. Nested callbacks share
 the thread's existing participation. A timed `Thread.Join` can return control

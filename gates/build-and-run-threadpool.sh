@@ -64,10 +64,8 @@
 # dies here with a false deadlock; the section loops the shape because the window is a
 # few instructions wide.
 #
-# The WorkerLocalFairness section covers worker-owned continuations left by async-void
-# callbacks. More self-rescheduling delay loops than Environment.ProcessorCount run
-# ahead of a sentinel Task.Run: draining any one loop to emptiness starves the global
-# queue forever, while a fair worker pump reaches the sentinel and lets every loop exit.
+# WorkerLocalFairness queues more async-void delay loops than workers. The pool
+# must run a later Task.Run that signals every loop to exit.
 # Keep the final run under a short watchdog so that starvation is a named gate failure.
 # Named argument faults, boxed bounds, validation order and GC-retained fields.
 source "$(dirname "$0")/_common.sh"

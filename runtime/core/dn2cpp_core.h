@@ -6489,9 +6489,8 @@ Dn2CppString* dn2cpp_thread_get_name(Dn2CppThread* t);          // Name (get)
 void dn2cpp_thread_set_name(Dn2CppThread* t, Dn2CppString* n);  // Name (set)
 
 // ---- Task.Run / ThreadPool (real worker pool, bridged to the cooperative scheduler) ----
-// Each submits the delegate to a fixed pool of GC-registered worker threads and returns
-// a Task the worker completes; an awaiting cooperative thread is woken via the bridge
-// (Dn2CppCont.owner). The result kind selects how the worker's return value is packed.
+// A fixed pool of GC-registered workers shares unbound resumptions. A cooperative
+// host scheduler retains its own queue. The result kind selects the return packing.
 struct Dn2CppTask; // full definition below
 struct Dn2CppCancelSource;
 struct Dn2CppCancelToken;
@@ -6528,11 +6527,8 @@ Dn2CppTask* dn2cpp_task_run_struct(Dn2CppObject* del, uint64_t (*invoke)(Dn2CppO
 // entry point for every result kind — the 8-byte result slot is copied opaquely and the
 // awaiting side reinterprets it by T (0 for a void inner Task).
 Dn2CppTask* dn2cpp_task_run_unwrap(Dn2CppObject* del, Dn2CppCancelSource* source = nullptr);
-// TaskFactory.StartNew(Func<Task> / Func<Task<T>>): NO unwrap — the outer Task<Task<T>>
-// settles with the inner task pointer as soon as the delegate returns (real .NET's
-// nested-task semantics). The pool worker then drives its own scheduler until the inner
-// settles: a suspended async lambda parks its Task.Delay timers and continuations on the
-// worker's thread-local scheduler, which no other thread can drain.
+// TaskFactory.StartNew(Func<Task> / Func<Task<T>>): the outer Task<Task<T>>
+// settles with the inner task pointer as soon as the delegate returns.
 Dn2CppTask* dn2cpp_task_run_nested(Dn2CppObject* del, int32_t options = 0, Dn2CppCancelSource* source = nullptr, Dn2CppTaskDispatch dispatch = {});
 // TaskFactory.StartNew(Action<object?>, object? state[, hints...]): like
 // dn2cpp_task_run_void but the worker invokes the 1-arg delegate with `state`
@@ -8489,9 +8485,8 @@ inline void* dn2cpp_md_elem_addr(Dn2CppMDArray* arr, const int32_t* indices)
 // and calls AwaitUnsafeOnCompleted, which (1) boxes the struct state machine to
 // the heap the first time so it
 // survives the returning frame and (2) registers the boxed MoveNext as a
-// continuation on the awaited task. Completing a task posts its continuations to
-// a single-threaded cooperative run queue (the "scheduler"); a blocking
-// Task.Wait/.Result at the top level drains that queue until the task completes.
+// continuation on the awaited task. A blocking Task.Wait/.Result can drain the
+// caller's scheduler. Pool workers can also run each other's unbound continuations.
 enum
 {
     DN2CPP_TASK_PENDING = 0,

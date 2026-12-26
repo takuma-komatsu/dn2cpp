@@ -869,10 +869,12 @@ struct Dn2CppScheduler
     int64_t virtual_now = 0;             // owner-only
     Dn2CppSchedulerClock frame_clock{};
     Dn2CppSchedulerClock* clock = nullptr; // owner-only, frame clock or outer finite wait
-    // Pool workers alternate this scheduler's owner-only work with the global
+    // Pool workers alternate this scheduler's local work with the global
     // pool queue. The flag is also the scheduler's single settler principal:
     // an arbitrary number of queued resumptions/timers costs one count.
     bool pool_worker = false;                 // fixed before the worker runs managed code
+    bool pool_offer = false;                  // guarded by mtx: one outstanding request for a peer
+    bool pool_stopped = false;                // guarded by mtx: no posts after queue teardown
 #if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
     // A foreign completer must check the registering thread's host affinity.
     const bool runtime_thread = Dn2CppGCThread::active;
@@ -881,8 +883,8 @@ struct Dn2CppScheduler
     bool deadline_callback_owner = false;
 #endif
     std::atomic<bool> pool_local_principal{false}; // transitions under mtx; read by pool wait
-    // An idle worker sleeps on its own variable under g_pool_mtx: only the owner can run
-    // what arrives here, so waking any other worker is wasted.
+    // An idle worker sleeps on its own variable under g_pool_mtx. Targeted
+    // wakes include owner-affine work and changes to this worker's timers.
     std::condition_variable pool_cv;
     bool pool_asleep = false;            // guarded by g_pool_mtx: listed in g_pool_sleepers
     bool pool_item_left = false;         // guarded by g_pool_mtx: woken for an item another worker left
@@ -1136,8 +1138,8 @@ bool dn2cpp_scheduler_has_work()
 }
 
 // Number of pool principals that may still complete a Task some cooperative thread is
-// blocked on. Each global item contributes one from dispatch through completion; each
-// pool worker with owner-local continuations/timers contributes one until both queues
+// blocked on. Each global item contributes one until its delegate returns. Each
+// pool worker with local continuations/timers contributes one until both queues
 // empty. When it is >0 task_block sleeps instead of concluding anything. It is only ONE
 // input to dn2cpp_task_settler_exists: it cannot see a user-space executor.
 std::atomic<int> g_inflight_async_tasks{0};
@@ -1403,8 +1405,9 @@ static void dn2cpp_resume_posted_await(Dn2CppObject*, Dn2CppObject* state)
 // continuation is simply never run: a spawned thread that awaits and returns before
 // the task completes drops its post-await tail. (Real .NET resumes it on the pool,
 // having captured no synchronization context.)
-#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
 static void dn2cpp_noop_cont(void*);
+static void dn2cpp_pool_offer_cont(Dn2CppScheduler* s);
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
 static void dn2cpp_deadline_post(Dn2CppCont* c);
 #endif
 
@@ -1416,6 +1419,11 @@ static bool dn2cpp_is_deadline_callback_owner(const Dn2CppScheduler* s)
     (void)s;
     return false;
 #endif
+}
+
+static bool dn2cpp_sched_unbound(const Dn2CppCont* c)
+{
+    return !c->capturedContext && c->fn != &dn2cpp_noop_cont;
 }
 
 static void dn2cpp_sched_enqueue(Dn2CppScheduler* s, Dn2CppCont* c)
@@ -1439,10 +1447,20 @@ static void dn2cpp_sched_enqueue(Dn2CppScheduler* s, Dn2CppCont* c)
     }
 #endif
     dn2cpp_pending_link<g_pending_conts>(c); // rooted before the queue makes it poppable
-    bool wakePool;
+    bool wakePool, offer;
     {
-        std::lock_guard<std::mutex> lk(s->mtx);
+        std::unique_lock<std::mutex> lk(s->mtx);
+        if (s->pool_stopped)
+        {
+            // Another worker can finish an antecedent during quiesce.
+            lk.unlock();
+            dn2cpp_pending_unlink<g_pending_conts>(c);
+            return;
+        }
         wakePool = s->pool_worker;
+        offer = wakePool && !s->pool_offer && dn2cpp_sched_unbound(c);
+        if (offer)
+            s->pool_offer = true;
         if (wakePool && !s->pool_local_principal.load(std::memory_order_relaxed))
         {
             // Join before publishing the continuation. The completing principal
@@ -1461,6 +1479,8 @@ static void dn2cpp_sched_enqueue(Dn2CppScheduler* s, Dn2CppCont* c)
     }
     if (wakePool)
         dn2cpp_pool_wake_for_scheduler(s);
+    if (offer)
+        dn2cpp_pool_offer_cont(s);
 }
 
 // Post a fresh resumption onto scheduler `s` (owner = `s`).
@@ -1507,6 +1527,7 @@ static bool dn2cpp_sched_run_one()
 static void dn2cpp_cont_with_submit(void* state);
 static void dn2cpp_schedule_await(void* state);
 static void dn2cpp_schedule_yield(Dn2CppCapturedAwait* work, Dn2CppTask* asyncTask);
+static Dn2CppScheduler* dn2cpp_publishing_pool_timer();
 
 struct Dn2CppJoinDrain
 {
@@ -1565,8 +1586,8 @@ struct Dn2CppJoinDrain
             return (c->workerDispatch & DN2CPP_WORKER_CAPTURED) != 0;
         // An unbound owner may be blocked inside a sibling Post or QueueTask.
         // Only affinity and a blocking wait's wake-up require its local queue.
-        return (c->workerDispatch & DN2CPP_WORKER_UNBOUND) && !c->capturedContext
-            && c->fn != &dn2cpp_noop_cont && dn2cpp_sched_can_leave_owner(c->owner->runtime_thread);
+        return (c->workerDispatch & DN2CPP_WORKER_UNBOUND) && dn2cpp_sched_unbound(c)
+            && dn2cpp_sched_can_leave_owner(c->owner->runtime_thread);
     }
 #endif
 
@@ -1605,7 +1626,15 @@ struct Dn2CppJoinDrain
 #endif
         while (auto* c = posts.pop())
         {
-            if (c->fn == &dn2cpp_cont_with_submit || c->fn == &dn2cpp_schedule_await)
+            // A synchronous hook can wait for a timer on any reserved queue.
+            // Share the submission with the pool while retaining the captured
+            // context or scheduler in the callback's state.
+            if (auto* pool = dn2cpp_publishing_pool_timer())
+            {
+                c->owner = pool;
+                dn2cpp_sched_enqueue(pool, c);
+            }
+            else if (c->fn == &dn2cpp_cont_with_submit || c->fn == &dn2cpp_schedule_await)
                 c->fn(c->state);
             else
                 dn2cpp_task_invoke_as(nullptr, [&] { c->fn(c->state); });
@@ -2024,7 +2053,7 @@ static void dn2cpp_task_queue_cont(Dn2CppTask* t, void (*fn)(void*), void* state
     if (auto* ready = dn2cpp_task_register_cont(t, fn, state, false, needsOwner, nullptr, taskAwait))
     {
         // A ready forced await cannot rely on an ordinary owner's pump.
-        // Pool workers can drain their own queue while unwrapping Task.Run.
+        // Pool workers already share their unbound queue with their peers.
         if (poolIfReady && !t->workerDispatch && !needsOwner && !ready->owner->pool_worker
             && !dn2cpp_is_deadline_callback_owner(ready->owner) && dn2cpp_sched_can_dispatch_pool())
             dn2cpp_sched_queue_pool_cont(ready);
@@ -2251,6 +2280,7 @@ struct Dn2CppTimerQueues
     std::unique_lock<std::mutex> locks[2];
     bool claimed[2]{};
     bool foreign = false;
+    Dn2CppScheduler* publishingPool = nullptr;
     Dn2CppTimerQueues* previous = nullptr;
     static thread_local Dn2CppTimerQueues* active;
 
@@ -2305,9 +2335,16 @@ struct Dn2CppTimerQueues
             return false;
         previous = active;
         active = this;
+        // Even a local timer can block a pool queue reserved by a finite
+        // wait. Carry outer reservations across reentry and sample each
+        // new owner's pool membership under its lock.
+        if (previous != nullptr)
+            publishingPool = previous->publishingPool;
         for (int i = 0; i < count; ++i)
         {
             auto* s = owners[i];
+            if (s->pool_worker)
+                publishingPool = s;
             claimed[i] = s->timer_publisher == std::thread::id{};
             s->timer_publisher = std::this_thread::get_id();
             if (claimed[i] && s != t_sched_ptr)
@@ -2323,6 +2360,9 @@ struct Dn2CppTimerQueues
             if (s->ready_timers == nullptr)
                 s->ready_timers_tail = nullptr;
             dn2cpp_gc_store_ref(&e->next, static_cast<Dn2CppTimer*>(nullptr));
+            // When both owners are workers, prefer the firing timer's queue.
+            if (s->pool_worker)
+                publishingPool = s;
             unlock();
             dn2cpp_sched_fire_timer(e);
             lock();
@@ -2373,6 +2413,12 @@ struct Dn2CppTimerQueues
 };
 
 thread_local Dn2CppTimerQueues* Dn2CppTimerQueues::active = nullptr;
+
+static Dn2CppScheduler* dn2cpp_publishing_pool_timer()
+{
+    auto* active = Dn2CppTimerQueues::active;
+    return active != nullptr ? active->publishingPool : nullptr;
+}
 
 // A reentrant timer observation finishes already claimed work in its original
 // order before claiming timers from a different pair of schedulers.
@@ -2466,6 +2512,17 @@ static Dn2CppTimer* dn2cpp_task_timer_new(Dn2CppTask* task, int64_t ms)
 static void dn2cpp_cancel_task_deadline(void* p);
 
 #if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
+static void dn2cpp_expire_pool_timer(Dn2CppObject*, Dn2CppObject* state);
+
+static void dn2cpp_queue_pool_timer(void* state)
+{
+    // Ordinary task completion can invoke a managed Post or QueueTask.
+    // Keep that work off the shared clock.
+    static Dn2CppDelegate runner{{&dn2cpp_object_type}, nullptr,
+        reinterpret_cast<void*>(&dn2cpp_expire_pool_timer), nullptr, nullptr, nullptr, nullptr, false};
+    dn2cpp_threadpool_queue(&runner, static_cast<Dn2CppObject*>(state));
+}
+
 static void dn2cpp_expire_task_timer(void* p)
 {
     // A due-only poll or a cancellation can win the same timer. Claim it
@@ -2497,6 +2554,8 @@ static void dn2cpp_task_timer_schedule(Dn2CppTimer* e, Dn2CppTask* target)
     // For WaitAsync the public proxy can win without firing its private timer.
     if (e->mode == Dn2CppResumeMode::Deadline)
         dn2cpp_task_arm_wall_deadline(target, e->wall_due, dn2cpp_expire_task_timer, dn2cpp_cancel_task_deadline, e);
+    else if (s->pool_worker)
+        dn2cpp_task_arm_wall_deadline(target, e->wall_due, dn2cpp_queue_pool_timer, dn2cpp_cancel_task_deadline, e);
 #else
     (void)target;
 #endif
@@ -3595,6 +3654,27 @@ static void dn2cpp_task_forward_completion(Dn2CppTask* target, Dn2CppTask* input
         dn2cpp_task_try_complete(target, status, result, nullptr, nullptr, nullptr, input);
 }
 
+struct Dn2CppTaskProxy
+{
+    Dn2CppTask* antecedent;
+    Dn2CppTask* task;
+};
+
+static Dn2CppTaskProxy* dn2cpp_task_proxy(Dn2CppTask* input, Dn2CppTask* target)
+{
+    auto* proxy = static_cast<Dn2CppTaskProxy*>(dn2cpp_alloc(sizeof(Dn2CppTaskProxy)));
+    dn2cpp_gc_store_ref(&proxy->antecedent, input);
+    dn2cpp_gc_store_ref(&proxy->task, target);
+    return proxy;
+}
+
+static void dn2cpp_forward_promise(void* state)
+{
+    auto* proxy = static_cast<Dn2CppTaskProxy*>(state);
+    auto* input = proxy->antecedent;
+    dn2cpp_task_forward_completion(proxy->task, input, input->result);
+}
+
 void dn2cpp_task_try_set_result_deferred(Dn2CppTask* t, uint64_t result, Dn2CppCont** batch)
 {
     Dn2CppCont* conts = nullptr;
@@ -4472,9 +4552,7 @@ Dn2CppTask* dn2cpp_task_delay_ct(int64_t ms, Dn2CppCancelSource* src)
 // this thread's queue.
 static void dn2cpp_noop_cont(void*) {}
 
-// The diagnosis a defeated wait carries, wherever it surfaces. Kept as one string so
-// the message is identical whether it aborts (a drain with no managed frame under it)
-// or is thrown (Task.Wait / .Result / GetResult, which have one).
+// Keep the stderr diagnosis and the managed exception message identical.
 // The parenthetical is the principal set, item by item: it names every question the
 // verdict asked, so a reader can tell which one they expected to answer yes. Adding a
 // principal without adding its clause here makes the diagnosis quietly incomplete.
@@ -4502,11 +4580,7 @@ static void dn2cpp_report_defeated_wait()
 // fault — the caller decides what to do with the settled status. Returns false if the
 // wait is unsatisfiable: nothing runnable here, no pool work in flight (global items or
 // worker-local scheduler work), no other live user thread and no armed timer,
-// so no principal can ever settle `t`. Shared by the public blocking
-// get (dn2cpp_task_block, which throws) and the Task.Run(Func<Task>) unwrap worker
-// (which aborts — see dn2cpp_task_drain). The unwrap worker keeps its outer task counted
-// in g_inflight_async_tasks while draining, so the guard never fires spuriously while
-// the inner task is still in flight.
+// so no principal can ever settle `t`.
 static bool dn2cpp_task_drain_settle(Dn2CppTask* t)
 {
     // Before the verdict below: an unarmed source-backed task has no settler counted yet.
@@ -4569,23 +4643,6 @@ static bool dn2cpp_task_drain_settle(Dn2CppTask* t)
     return true;
 }
 
-// The abort-on-defeat drain, for the callers with no managed frame beneath them: the
-// pool worker's unwrap/nested arms, where the drain runs at the top of a worker's stack.
-//
-// This one stays an abort. dn2cpp_task_throw_deadlock below is the same verdict as a
-// catchable InvalidOperationException, and every caller with a managed frame under it
-// uses that one; here there is none, so a throw would unwind out of the worker
-// entrypoint into the C++ runtime with no handler — a crash with the diagnosis thrown
-// away. The other aborts in this file are parity: real .NET also terminates the process
-// for an unhandled exception on a thread or a pool item.
-static void dn2cpp_task_drain(Dn2CppTask* t)
-{
-    if (!dn2cpp_task_drain_settle(t))
-        dn2cpp_fail(kDn2CppDeadlockMsg);
-}
-
-// The defeated-wait report for a caller that DOES have a managed frame beneath it.
-//
 // INVARIANT — a deliberate divergence from real .NET, do not "fix" it into a hang:
 // real .NET has no deadlock detector, so a Wait() nothing can satisfy blocks forever
 // there. dn2cpp throws instead, because a transpiled game is the wrong place to lose a
@@ -4679,7 +4736,7 @@ static Dn2CppCont* dn2cpp_sched_take_unbound_locked(Dn2CppScheduler* s)
     Dn2CppCont* prev = nullptr;
     for (auto* c = s->head; c != nullptr; c = c->next)
     {
-        if (!c->capturedContext)
+        if (dn2cpp_sched_unbound(c))
         {
             if (prev == nullptr)
                 s->head = c->next;
@@ -4695,20 +4752,39 @@ static Dn2CppCont* dn2cpp_sched_take_unbound_locked(Dn2CppScheduler* s)
     return nullptr;
 }
 
-// A timeout and the delay it observes can be on different schedulers. Snapshot
-// both against the same wall instant before either one's notifications can win.
-static bool dn2cpp_task_observe_timers(Dn2CppTask* task, Dn2CppTaskClock::time_point through,
-                                       Dn2CppTaskClock::time_point* wake = nullptr)
+// Leave the work on its owner's queue until a worker actually claims it.
+// This also lets a worker synchronously waiting on its own async method
+// make progress when the pool has no spare thread.
+static void dn2cpp_pool_take_cont(Dn2CppObject*, Dn2CppObject* state)
 {
-    dn2cpp_sched_resume_timers();
-    auto* timer = task->delayTimer.load(std::memory_order_acquire);
-    auto* owner = timer != nullptr && timer->task == task ? timer->owner : nullptr;
-    auto* local = t_sched_ptr;
-    if (local == nullptr && owner == nullptr)
-        return false;
-    Dn2CppTimerQueues queues(local != nullptr ? local : owner, owner);
-    if (queues.busy(wake != nullptr))
-        return false;
+    auto* s = reinterpret_cast<Dn2CppScheduler*>(state);
+    Dn2CppCont* c;
+    bool more;
+    {
+        std::lock_guard<std::mutex> lock(s->mtx);
+        c = dn2cpp_sched_take_unbound_locked(s);
+        more = c != nullptr && s->head != nullptr;
+        s->pool_offer = more;
+    }
+    if (c == nullptr)
+        return;
+    // This callback may itself block waiting for the next continuation.
+    if (more)
+        dn2cpp_pool_offer_cont(s);
+    dn2cpp_pending_unlink<g_pending_conts>(c);
+    dn2cpp_sched_invoke_cont(c);
+}
+
+static void dn2cpp_pool_offer_cont(Dn2CppScheduler* s)
+{
+    static Dn2CppDelegate runner{{&dn2cpp_object_type}, nullptr,
+        reinterpret_cast<void*>(&dn2cpp_pool_take_cont), nullptr, nullptr, nullptr, nullptr, false};
+    dn2cpp_threadpool_queue(&runner, reinterpret_cast<Dn2CppObject*>(s));
+}
+
+static bool dn2cpp_publish_elapsed_timers(Dn2CppTimerQueues& queues, Dn2CppTaskClock::time_point through,
+                                          Dn2CppTaskClock::time_point* wake)
+{
     std::vector<Dn2CppTimer*> elapsed;
     for (int i = 0; i < queues.count; ++i)
     {
@@ -4730,6 +4806,34 @@ static bool dn2cpp_task_observe_timers(Dn2CppTask* task, Dn2CppTaskClock::time_p
             dn2cpp_sched_queue_timer_locked(e->owner, e);
     }
     return queues.publish();
+}
+
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
+static void dn2cpp_expire_pool_timer(Dn2CppObject*, Dn2CppObject* state)
+{
+    auto* timer = reinterpret_cast<Dn2CppTimer*>(state);
+    // Workers can pick up deadlines out of order. Claim earlier timers too,
+    // appending behind any batch the owner or a finite waiter is publishing.
+    Dn2CppTimerQueues queues(timer->owner);
+    dn2cpp_publish_elapsed_timers(queues, timer->wall_due, nullptr);
+}
+#endif
+
+// A timeout and the delay it observes can be on different schedulers. Snapshot
+// both against the same wall instant before either one's notifications can win.
+static bool dn2cpp_task_observe_timers(Dn2CppTask* task, Dn2CppTaskClock::time_point through,
+                                       Dn2CppTaskClock::time_point* wake = nullptr)
+{
+    dn2cpp_sched_resume_timers();
+    auto* timer = task->delayTimer.load(std::memory_order_acquire);
+    auto* owner = timer != nullptr && timer->task == task ? timer->owner : nullptr;
+    auto* local = t_sched_ptr;
+    if (local == nullptr && owner == nullptr)
+        return false;
+    Dn2CppTimerQueues queues(local != nullptr ? local : owner, owner);
+    if (queues.busy(wake != nullptr))
+        return false;
+    return dn2cpp_publish_elapsed_timers(queues, through, wake);
 }
 
 static bool dn2cpp_task_drain_timed(Dn2CppTask* t, int32_t ms)
@@ -5290,22 +5394,15 @@ void dn2cpp_thread_set_name(Dn2CppThread* t, Dn2CppString* n)
 }
 
 // ===== Task.Run / ThreadPool (real worker pool) ==============================
-// A fixed pool of GC-registered worker threads drains a thread-safe work queue. Each
-// item runs its delegate, completes its Task (dn2cpp_task_set_result/exception), and
-// routes the awaiting state machine's continuation back to the
-// scheduler that registered the await (so `await Task.Run(...)` resumes on the awaiting
-// thread). g_inflight_async_tasks keeps a blocked task_block sleeping (rather than
-// deadlock-failing) while a global item or worker-local continuation can still settle it.
-// A GC-allocated holder rooting one queued work item's managed pieces from enqueue
-// until the worker is done with them. The work queue itself is a malloc-backed deque
+// The work queue itself is a malloc-backed deque
 // the collector never scans, so while an item waits for a worker NOTHING else is
 // guaranteed to keep its object graph alive: a fire-and-forget item returns no Task,
 // and a Task.Run whose caller discarded the returned Task (or suspended without a
 // scanned reference to it) roots neither the task nor the delegate. The holders are
 // linked into g_pool_pending, whose head is a `static` pointer — Boehm scans the
 // static data segment, so the whole list (and everything each node points at) stays
-// reachable; the worker unlinks the node only after the item has fully run (for a
-// Task item: after the task has settled).
+// reachable. The worker unlinks the node once the delegate has returned and
+// any inner task has its forwarding registration.
 struct Dn2CppPoolNode
 {
     Dn2CppTask* task;    // Task.Run item: the outer task (null for fire-and-forget)
@@ -5327,7 +5424,6 @@ struct Dn2CppWorkItem
     uint64_t (*invoke2)(Dn2CppObject*, Dn2CppObject*) = nullptr;
     bool ff = false;                // fire-and-forget: invoke node->del(node->state); no Task
     bool unwrap = false;            // Task.Run(Func<Task>): `del` returns an inner task to unwrap (invoke is unused)
-    bool nested = false;            // TaskFactory.StartNew(Func<Task>): no unwrap — settle outer with the inner pointer, then drain the inner (invoke is unused)
     Dn2CppResumeMode resumeMode = Dn2CppResumeScope::current();
 };
 
@@ -5357,9 +5453,7 @@ static void dn2cpp_pool_unlist_sleeper_locked(Dn2CppScheduler* s)
     s->pool_asleep = false;
 }
 
-// The worker for a new item: the longest idle, because one that has just suspended an
-// async method must stay free to resume it. The caller notifies it after dropping
-// g_pool_mtx.
+// Wake the longest idle worker after dropping g_pool_mtx.
 static Dn2CppScheduler* dn2cpp_pool_take_sleeper_locked()
 {
     if (g_pool_sleepers.empty())
@@ -5461,6 +5555,7 @@ static void dn2cpp_sched_abandon_pool_local(Dn2CppScheduler* s)
     {
         std::lock_guard<std::mutex> lk(s->mtx);
         s->pool_worker = false;
+        s->pool_stopped = true;
         conts = s->head;
         timers = s->timers;
         if (s->ready_timers != nullptr)
@@ -5551,6 +5646,9 @@ static void dn2cpp_pool_worker()
     auto localWake = Dn2CppTaskClock::time_point::min();
     for (;;)
     {
+        // A continuation claimed from another queue must not inherit the
+        // preceding delegate's SynchronizationContext on this worker.
+        dn2cpp_sync_ctx_set(nullptr);
         Dn2CppWorkItem it;
         bool runLocal = false;
         Dn2CppScheduler* successor = nullptr;
@@ -5583,8 +5681,8 @@ static void dn2cpp_pool_worker()
             dn2cpp_pool_unlist_sleeper_locked(scheduler);
             if (g_pool_stop)
                 break; // quiesce: the queue was already dropped, leave at once
-            // Another idle worker can take an item, but not this one's own work. The last
-            // idle one runs an item that was left to it, or nobody would.
+            // Owner-affine work may need this worker specifically. The last
+            // idle worker must still run an item that was left to it.
             if (slept)
                 preferLocal = !g_pool_sleepers.empty() || (preferLocal && !scheduler->pool_item_left);
             if (!g_pool_q.empty() && (!preferLocal || !localReady()))
@@ -5660,15 +5758,6 @@ static void dn2cpp_pool_worker()
                 dn2cpp_task_set_canceled(it.task, source);
             else if (it.unwrap)
             {
-                // Task.Run(Func<Task> / Func<Task<T>>): the async lambda returns its INNER
-                // task. Drive THIS worker's own scheduler until the inner settles — its
-                // Task.Delay timers and any nested Task.Run continuations are owned by and
-                // land on this worker — then settle the outer task with the inner's exact
-                // status/result/exception. A canceled inner makes the outer canceled, a
-                // faulted inner makes it faulted, and the 8-byte result slot copies opaquely
-                // (0 for a void inner Task). A synchronous throw before the inner Task is
-                // returned (a non-async Func<Task> body) is caught below and faults the
-                // outer, matching real .NET's eager fault.
                 // The hidden Task.Run owner denies child attachment.
                 Dn2CppTask* inner;
                 {
@@ -5676,53 +5765,16 @@ static void dn2cpp_pool_worker()
                     scope.hiddenId = -1;
                     inner = dn2cpp_pool_inner_chain(it.del);
                 }
-                // Unwrapping a null task is CANCELED on .NET, not a crash: an async lambda
-                // whose body returns null hands one back, and the outer is all the caller
-                // holds.
                 if (inner == nullptr)
-                {
                     dn2cpp_task_set_canceled(it.task);
-                }
+                else if (inner->status != DN2CPP_TASK_PENDING)
+                    dn2cpp_task_forward_completion(it.task, inner, inner->result);
                 else
                 {
-                    dn2cpp_task_drain(inner);
-                    dn2cpp_task_forward_completion(it.task, inner, inner->result);
-                }
-            }
-            else if (it.nested)
-            {
-                // TaskFactory.StartNew(Func<Task> / Func<Task<T>>): real .NET's
-                // Task<Task<T>> semantics — NO unwrap. The async lambda returns its
-                // INNER task; the outer task settles with that pointer as its result
-                // the moment the delegate returns. But if the lambda suspended, the
-                // inner task's Task.Delay timers and MoveNext continuations are owned
-                // by THIS worker's thread-local scheduler — no other thread can drive
-                // them — so keep draining until the inner settles. The epilogue below
-                // decrements g_inflight_async_tasks only after the drain, so a thread
-                // awaiting the inner task stays asleep (counted in flight) instead of
-                // tripping the deadlock guard.
-                Dn2CppTask* inner = dn2cpp_task_invoke_as(it.task, [&] { return dn2cpp_pool_inner_chain(it.del); });
-                dn2cpp_task_finish_recorded(it.task, DN2CPP_TASK_SUCCEEDED,
-                    static_cast<uint64_t>(reinterpret_cast<uintptr_t>(inner)), nullptr);
-                if (inner != nullptr)
-                {
-                    // The outer task has already settled, so a managed exception
-                    // escaping the drain must NOT reach the shared catch below (a
-                    // set_exception there would double-settle the outer). The inner
-                    // task's own fault is captured in `inner`, not thrown by the
-                    // drain; anything leaking out of a resumed continuation here is
-                    // unobservable — fail loudly, like an unhandled fire-and-forget
-                    // exception. (A synchronous throw before the delegate returns
-                    // its inner task still flows to the shared catch and faults the
-                    // outer, matching real .NET's eager fault.)
-                    try
-                    {
-                        dn2cpp_task_drain(inner);
-                    }
-                    catch (const Dn2CppException& exception)
-                    {
-                        dn2cpp_abort_unhandled_exception(exception.obj);
-                    }
+                    // The inner task roots the proxy. Its producer owns
+                    // progress until the native completion callback runs.
+                    dn2cpp_task_on_completed_sync(inner, &dn2cpp_forward_promise,
+                        dn2cpp_task_proxy(inner, it.task));
                 }
             }
             else if (it.invoke2 != nullptr)
@@ -5750,7 +5802,7 @@ static void dn2cpp_pool_worker()
         dn2cpp_sched_sync_pool_principal(scheduler);
         // Work done: allow the delegate to be collected.
         dn2cpp_gc_store_ref(&it.task->workerKeepAlive, static_cast<void*>(nullptr));
-        dn2cpp_pool_unlink(it.node);        // the task has settled; drop the queue root
+        dn2cpp_pool_unlink(it.node);
         dn2cpp_principal_left(g_inflight_async_tasks);
     }
     dn2cpp_sched_abandon_pool_local(scheduler);
@@ -5877,7 +5929,7 @@ static DN2CPP_FORCE_INLINE Dn2CppPoolNode* dn2cpp_pool_task_node(Dn2CppTask* tas
     return dn2cpp_pool_node_new(task, del, state);
 }
 
-enum class Dn2CppPoolSubmission { Delegate, Unwrap, Nested, FireAndForget };
+enum class Dn2CppPoolSubmission { Delegate, Unwrap, FireAndForget };
 
 static DN2CPP_FORCE_INLINE void dn2cpp_pool_publish(Dn2CppPoolNode* node, Dn2CppPoolSubmission kind,
     uint64_t (*invoke)(Dn2CppObject*) = nullptr,
@@ -5900,7 +5952,6 @@ static DN2CPP_FORCE_INLINE void dn2cpp_pool_publish(Dn2CppPoolNode* node, Dn2Cpp
         wi.invoke2 = invoke2;
         wi.ff = ff;
         wi.unwrap = kind == Dn2CppPoolSubmission::Unwrap;
-        wi.nested = kind == Dn2CppPoolSubmission::Nested;
         g_pool_q.push_back(wi);
         sleeper = dn2cpp_pool_take_sleeper_locked();
     }
@@ -5976,11 +6027,7 @@ Dn2CppTask* dn2cpp_pool_submit(Dn2CppObject* del, uint64_t (*invoke)(Dn2CppObjec
     return dn2cpp_task_submit(del, nullptr, invoke, nullptr, options, source, dispatch);
 }
 
-// Task.Run(Func<Task> / Func<Task<T>>): like dn2cpp_pool_submit but the queued item is
-// flagged `unwrap`, so the worker invokes `del` for its inner Task and settles the outer
-// task with the inner's status/result/exception (see the worker loop). The outer task
-// stays counted in g_inflight_async_tasks from here until the worker settles it, keeping
-// an awaiting thread asleep (not deadlock-failed) for the whole inner-task lifetime.
+// Only the hidden delegate uses the scheduling token.
 static Dn2CppTask* dn2cpp_pool_submit_unwrap(Dn2CppObject* del, Dn2CppCancelSource* source)
 {
     if (source != nullptr && dn2cpp_cts_is_cancelled(source))
@@ -5989,20 +6036,6 @@ static Dn2CppTask* dn2cpp_pool_submit_unwrap(Dn2CppObject* del, Dn2CppCancelSour
     auto* node = dn2cpp_pool_task_node(t, del, nullptr);
     dn2cpp_gc_store_ref(&node->cancellationSource, source);
     dn2cpp_pool_publish(node, Dn2CppPoolSubmission::Unwrap);
-    return t;
-}
-
-// TaskFactory.StartNew(Func<Task> / Func<Task<T>>): like dn2cpp_pool_submit_unwrap but
-// the queued item is flagged `nested`, so the worker settles the outer task with the
-// inner task POINTER (real .NET's Task<Task<T>> — no unwrap) and then drains its own
-// scheduler until the inner settles (see the worker loop). The outer task stays counted
-// in g_inflight_async_tasks from here until the drain finishes, keeping a thread that
-// awaits the inner task asleep (not deadlock-failed) for the whole inner-task lifetime.
-static Dn2CppTask* dn2cpp_pool_submit_nested(Dn2CppObject* del, int32_t options, Dn2CppCancelSource* source, Dn2CppTaskDispatch dispatch)
-{
-    Dn2CppTask* t = dn2cpp_scheduled_task(options, source, dispatch);
-    auto* node = dn2cpp_pool_task_node(t, del, nullptr);
-    dn2cpp_pool_publish(node, Dn2CppPoolSubmission::Nested);
     return t;
 }
 
@@ -6111,9 +6144,8 @@ Dn2CppTask* dn2cpp_task_run_unwrap(Dn2CppObject* del, Dn2CppCancelSource* source
 Dn2CppTask* dn2cpp_task_run_nested(Dn2CppObject* del, int32_t options, Dn2CppCancelSource* source, Dn2CppTaskDispatch dispatch)
 {
     dn2cpp_task_require_delegate(del, "function");
-    if (dispatch.scheduler != nullptr && !dn2cpp_is_pool_scheduler(dispatch.scheduler))
-        return dn2cpp_pool_submit(del, &dn2cpp_run_ref, options, source, dispatch);
-    return dn2cpp_pool_submit_nested(del, options, source, dispatch);
+    // StartNew publishes the inner task itself as an ordinary reference result.
+    return dn2cpp_pool_submit(del, &dn2cpp_run_ref, options, source, dispatch);
 }
 
 // TaskFactory.StartNew(Action<object?>, state): run the 1-arg delegate chain with the
@@ -6995,25 +7027,10 @@ Dn2CppTask* dn2cpp_task_continue_with_state_result(Dn2CppTask* t, Dn2CppObject* 
 // `task` is settled by whichever arrives first, and dn2cpp_task_try_set_* is what makes
 // "first" mean exactly once — the loser's attempt returns false and is dropped, so no
 // double settle is possible even when both fire on different threads.
-struct Dn2CppWaitAsync
-{
-    Dn2CppTask* antecedent;
-    Dn2CppTask* task;
-};
-
-static void dn2cpp_wait_async_settle(void* p)
-{
-    auto* w = static_cast<Dn2CppWaitAsync*>(p);
-    Dn2CppTask* a = w->antecedent;
-    dn2cpp_task_forward_completion(w->task, a, a->result);
-}
-
 Dn2CppTask* dn2cpp_task_wait_async(Dn2CppTask* t, Dn2CppCancelSource* src)
 {
     Dn2CppTask* wt = dn2cpp_task_alloc();
-    auto* w = static_cast<Dn2CppWaitAsync*>(dn2cpp_alloc(sizeof(Dn2CppWaitAsync)));
-    dn2cpp_gc_store_ref(&w->antecedent, t);
-    dn2cpp_gc_store_ref(&w->task, wt);
+    auto* w = dn2cpp_task_proxy(t, wt);
     // THE ANTECEDENT'S COMPLETION WINS OVER AN ALREADY-REQUESTED TOKEN, and the order of
     // these two blocks is that rule. .NET's WaitAsyncCore tests `IsCompleted` and returns
     // `this` BEFORE it ever looks at the token, so `Task.FromResult(5).WaitAsync(ct)` on an
@@ -7023,7 +7040,7 @@ Dn2CppTask* dn2cpp_task_wait_async(Dn2CppTask* t, Dn2CppCancelSource* src)
     // WaitAsyncContinueWithSubset caught.
     if (t->status != DN2CPP_TASK_PENDING)
     {
-        dn2cpp_wait_async_settle(w);
+        dn2cpp_forward_promise(w);
         return wt;
     }
     // A PENDING antecedent: arm the cancel side. The registration is a `task` node, the
@@ -7061,7 +7078,7 @@ Dn2CppTask* dn2cpp_task_wait_async(Dn2CppTask* t, Dn2CppCancelSource* src)
     }
     // Forwarding the result has no context affinity. The proxy's own awaits
     // capture their contexts independently.
-    dn2cpp_task_on_completed(t, &dn2cpp_wait_async_settle, w, false);
+    dn2cpp_task_on_completed(t, &dn2cpp_forward_promise, w, false);
     return wt;
 }
 

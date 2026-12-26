@@ -48,12 +48,8 @@ namespace TaskFactorySubset
             hinted.Wait();
             int d = s_hinted;
 
-            // StartNew never unwraps an async delegate (unlike Task.Run): the
-            // result is a nested Task<Task<int>>, so the value needs two awaits.
-            // The async body may really suspend: the suspension parks the inner
-            // task's timers/continuations on the pool worker's own scheduler,
-            // and that worker keeps draining it until the inner settles — so
-            // awaiting the inner from here is safe.
+            // StartNew returns Task<Task<int>>. The first await gets the inner
+            // task, which can still be suspended on its delay or yield.
             Task<Task<int>> nested = Task.Factory.StartNew(async () =>
             {
                 await Task.Delay(20);
