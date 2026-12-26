@@ -18,6 +18,7 @@ internal static class Program
     private static string DirectTrim(string receiver, ReadOnlySpan<char> set) => throw new NotSupportedException();
     private static string DirectTrimStart(string receiver, ReadOnlySpan<char> set) => throw new NotSupportedException();
     private static string DirectTrimEnd(string receiver, ReadOnlySpan<char> set) => throw new NotSupportedException();
+    private static int LegacyFixed(string value) => throw new NotSupportedException();
 
     private static void Show(string label, Func<bool> body)
     {
@@ -51,5 +52,7 @@ internal static class Program
             DirectTrim(" X ", ReadOnlySpan<char>.Empty));
         Show("virtual both null valid", () => absent.Equals(null, StringComparison.Ordinal));
         Show("virtual both null invalid", () => absent.Equals(null, (StringComparison)6));
+        Console.WriteLine("legacy fixed=" + LegacyFixed("A") + ":" + LegacyFixed(new string('\u3042', 2)) +
+            ":" + LegacyFixed("") + ":" + LegacyFixed(null));
     }
 }
