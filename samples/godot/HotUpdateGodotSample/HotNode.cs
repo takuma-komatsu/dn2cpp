@@ -16,10 +16,8 @@ public class HotNode : Godot.Node
         Console.WriteLine("HotNode._Ready: start");
         Console.WriteLine(string.Concat("hot: before ", TickHook.Current.Describe()));
 
-        // Reachability anchors for the engine APIs the interpreted patch code calls: a
-        // skipped shim method gets its bindable fnPtr/invoker pair only when the base image
-        // reaches it. IsInGroup is instead rooted through hotupdate-refs.txt, the
-        // file-driven alternative for methods the base never calls.
+        // FileExists also needs an import row even though this AOT call is
+        // lowered inline. The patch roots include it and the patch-only IsInGroup.
         AddToGroup("base-group");
         Console.WriteLine(GetChildCount() == 0
             ? "hot: base child count ok"

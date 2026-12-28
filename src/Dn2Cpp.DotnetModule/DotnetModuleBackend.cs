@@ -55,8 +55,6 @@ internal sealed class DotnetModuleBackend : IEmitBackend
 
     public void ConfigureILDiet(ILDietRootPolicy policy, IReadOnlyList<string> paths, TranspileOptions options)
     {
-        if (options.HotupdateBase)
-            return;
         var metadata = new GodotILDietMetadata(paths);
         policy.RewriteAssemblies.Add("GodotSharp");
         foreach (string assembly in metadata.Assemblies)

@@ -86,8 +86,7 @@ a previous selection. Non-MSVC compilers retain their existing options.
 in ILDiet and in the transpiler. The separate reflection member-table policy
 defaults to Aggressive for High, Conservative for Medium, and None for Low.
 `--reflection-trim-level <none|conservative|aggressive>` overrides only that
-policy; the last explicit value wins. Hot-update bases and patch conversion
-keep the full required surface.
+policy. The last explicit value wins, including on a hot-update base.
 
 **Low** roots all declared types in the primary non-framework input and
 retains every declared member of a statically used non-framework type. The
@@ -319,13 +318,12 @@ actual type constructed by each factory, including factories already redirected
 by ILDiet. A further redirect preserves the registration key and selects a
 retained ancestor factory. Explicit reflection roots and preservation rules
 retain concrete wrapper factories as well as their requested metadata. ILDiet
-does not enable or suppress this pass;
-hot-update keeps its independent suppression rule. Reflection trimming and shared
+does not enable or suppress this pass. Reflection trimming and shared
 generics likewise depend on their own options, not the ILDiet result.
 
 With High, `Compilation` admits bodies from explicit roots: the entry point,
 preservation rules, non-framework `<Module>` initializers, `[UnmanagedCallersOnly]` methods,
-a hot-update base's export contract, and the backend's `AdditionalRootMethods`,
+patch import roots, and the backend's `AdditionalRootMethods`,
 `ExternallyAllocatedClasses` and attribute-read owners. From there a body enters
 only through a static edge, the used-slot and allocated-type dispatch closure,
 the bounded runtime-support closures below, or a recognized reflection site. A
@@ -602,8 +600,9 @@ what the sites select on it, else a static instantiation when the constraints
 admit the tuple, else a ClosedGeneric diagnostic. Definitions with a type
 initializer cannot supply a runtime template. A known tuple for such a definition
 uses a closed static instantiation; invoking a precise-init static member retains
-that type's initializer and enters its first-use guard. Unknown arguments require
-an independently emitted instantiation with the selected body retained.
+that type's initializer and enters its first-use guard. For unknown arguments
+outside the template surface, supply a closed AOT instantiation with the
+selected body or explicitly retain a supported definition for interpretation.
 A body that runs, binds, constructs or instantiates through an operand depending on the class type
 parameters cannot serve a clone, which applies the body's sites only in the
 placeholder context, so such a request takes the static instantiation, whose
@@ -767,13 +766,42 @@ cannot be folded. Unsupported operations, exceptions and exhausted budgets leave
 a `[ConstExpr]` call intact. A `[ConstEval]` call requires a result, and the
 method has no runtime body. Requesting one through a delegate or a preservation
 rule naming the method is an error. Reflection and member-wide retention,
-including link.xml type rules, hot-update export contracts and Godot binds, keep
+including link.xml type rules and Godot binds, keep
 only its declaration. Invoking it reflectively throws.
 
 BPI patch conversion (`--emit-patch`) shares `ILDecoder` branch normalization and
 offset indexing with the AOT evaluator. It emits ordinary patch code for supported
 `[ConstExpr]` methods and rejects `[ConstEval]` methods and calls in the patch
 assembly. Referenced assemblies run natively in the base, which folded their calls.
+
+### Runtime IL conversion
+
+`--runtime-il` roots `PatchConverter.ConvertRuntime` in the base. The CLI adds
+the matching transpiler assembly to the load set. The converter's own static
+dependencies follow ordinary reachability. File and in-memory patches bind to
+the same retained metadata and invokers. Preserve imported members with
+`link.xml` or `[Preserve]`. For `--hotupdate-refs`, ILDiet keeps the named
+definitions and argument types, then the transpiler roots the selected AOT
+specializations. A type root includes its members. A method root selects a
+name and, for generic methods, its method arguments.
+
+After ILDiet, each `--retain-il` selector projects a single definition into
+a PE with the signatures, constraints, locals, exception regions and scoped
+references needed for substitution. The source table pairs those bytes with
+the base module's definition handle and member tokens. A retained source
+carries no request to instantiate a particular closed tuple.
+
+`Compilation.ReadPatch` builds the ordinary model from PE bytes in a closed
+context and follows local calls. The CLI and the AOT converter share
+`PatchConverter.Bake`, `AbiContract` and `BpiWriter`. Only the CLI drives file
+I/O. The generated initialization code registers a typed conversion callback
+and the part of the ABI manifest that the converter can consume. Both modes emit dispatch
+layouts and N2M trampolines for retained non-generic interfaces and unsealed
+non-generic base classes.
+Closed generic types can be import targets, but a patch cannot derive from
+or implement them. The ABI hash covers the emitted base. The native loader
+binds and validates the concrete image before publishing a patch or attaching
+private rows to a closed definition. See [the BPI contract](BPI-FORMAT.md#in-memory-conversion).
 
 ## 2. Modules and the core⇄target contract
 

@@ -542,6 +542,17 @@ internal sealed partial class MethodCompiler
                 Pop(); // assembly
                 Push(StackKind.Ref, "Dn2CppString*", "nullptr");
                 return true;
+            case ("System.Reflection.Assembly", "get_ImageRuntimeVersion") when sig.ParameterTypes.Length == 0:
+            {
+                // Cecil uses the metadata version when creating a module. Only
+                // fold it when every possible receiver has the same value.
+                string version = Comp.Reader.MetadataVersion;
+                if (Comp.Modules.Any(m => m.Reader.MetadataVersion != version))
+                    throw new NotSupportedException("Assembly.ImageRuntimeVersion requires a single metadata version across the image.");
+                Emit($"if (!{AssemblyNameOf(Pop())}) dn2cpp_throw_null_reference();");
+                Push(StackKind.Ref, "Dn2CppString*", _literals.GetOrAdd(version));
+                return true;
+            }
             // Assembly.GetCustomAttributes([attrType,] inherit) / IsDefined(attrType,
             // inherit): the assembly-registry attribute table of the receiver handle.
             // inherit is popped and ignored like the member forms (assemblies have no

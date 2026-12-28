@@ -349,7 +349,7 @@ internal static class AbiContract
         }
         sb.Append("\n  },\n");
 
-        // "interfaces": per emitted interface, its method-slot SigKeys in slot
+        // "interfaces": per retained patch interface, its method-slot SigKeys in slot
         // (declaration) order — the same I lines the hash freezes. The patch
         // converter resolves an interface-implementation override to its frozen
         // slot here without loading the base assembly.

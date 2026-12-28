@@ -45,8 +45,8 @@ calls have separate capabilities with explicit support boundaries.
   A missing invoker cannot masquerade as an empty member set or a successful call.
 - Executable code is the static dependencies of admitted bodies, the explicit
   entries (the entry point, backend contract roots, `[UnmanagedCallersOnly]`
-  methods, non-framework module initializers and a hot-update base's export
-  contract), what recognized reflection selects, and explicit preservation. A
+  methods, non-framework module initializers and explicit patch import roots),
+  what recognized reflection selects, and explicit preservation. A
   public member is not an entry, and any other `.cctor` enters only on a use of
   its type or through explicit preservation. An entry or a preserved member uses
   its own type as a call to it would.
@@ -135,6 +135,31 @@ because a clone may be built from any of them. A generic definition's
 preservation rule applies to the instantiations the program mints, never to one
 minted only by applying the rule, so preservation cannot expand a self-nesting
 generic.
+
+When a base opts into [retained IL](BPI-FORMAT.md#in-memory-conversion),
+`MakeGenericType` and `MakeGenericMethod` check constraints before consulting
+the retained definition. Existing closed rows, shared AOT bodies and eligible
+runtime templates take precedence. A missing executable body can be filled
+when an invocation plan or import is bound. That path keeps the existing
+declaring type, field accessors, initializer and reflection identity.
+
+A retained static generic method can reuse a reference-canonical body
+when it needs no generic context and its invoker uses the ordinary
+reference ABI. Invokers that wrap headerless culture data are ineligible.
+The method interner substitutes the requested arguments in the definition
+signature. If a parameter or return type would require a formal placeholder,
+binding falls back to retained IL to resolve the executable type.
+
+A new specialization is keyed by the source's defining type handle and
+method token, the existing owner if any and ordered argument handles.
+Reflection and in-memory TypeSpec and MethodSpec imports use the same
+construction functions. A recursive lock serializes conversion and cache
+publication. A composed type name can find an already published specialization
+without causing conversion. Each complete entry roots the image, contextual method rows
+and arguments. A new class owns its instance layout and static slots. Its
+initializer uses the runtime once guard for reentry and failure replay.
+The conversion lock is released before managed entry execution. The ordinary
+direct call and cached invocation paths perform no IL lookup.
 
 Field reads, constructor results, reflected method returns and delegate invokers
 can introduce boxes. Discovery records those producer edges before applying

@@ -76,7 +76,7 @@ internal sealed partial class AssemblyDiet : IDisposable
         InitializeBudget();
         if (_request.CopyAll || !_cutsValidated)
         {
-            _fallback = _request.CopyAll ? "hot-update" : "generic-cut";
+            _fallback = _request.CopyAll ? "copy-all" : "generic-cut";
             foreach (var assembly in _assemblies) assembly.Copy = true;
         }
         else

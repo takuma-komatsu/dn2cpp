@@ -168,7 +168,7 @@ HU_APP="samples/dotnet/HotUpdateBase/bin/$CONFIG/$TFM/HotUpdateBase.dll"
 HU_PATCH="samples/dotnet/HotUpdatePatch/bin/$CONFIG/$TFM/HotUpdatePatch.dll"
 HU_EXPECTED="$(dirname "$0")/expected/shadow-stack-hotupdate.txt"
 OUT=artifacts/shadowstack-hotupdate
-invoke_cli "$HU_APP" -r "$CORELIB" --hotupdate-base \
+invoke_cli "$HU_APP" -r "$CORELIB" --hotupdate-base --link-xml samples/dotnet/HotUpdateBase/patch.xml \
     --hotupdate-refs samples/dotnet/HotUpdatePatch/hotupdate-refs.txt \
     --shadow-stack -o "$OUT"
 [ -f "$OUT/base-abi.json" ] || { echo "FAIL: base-abi.json sidecar missing" >&2; exit 1; }

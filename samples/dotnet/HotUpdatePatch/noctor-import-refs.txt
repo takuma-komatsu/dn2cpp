@@ -4,3 +4,4 @@ HotUpdateNoCtor.GenericImportSurface::Echo[System.Int32]
 HotUpdateNoCtor.GenericImportSurface::Echo[System.String]
 HotUpdateNoCtor.LegacyImportSurface::Pair[System.Int32]
 HotUpdateNoCtor.LegacyImportSurface::Pair[System.String]
+HotUpdateNoCtor.LegacyImportSurface::Name

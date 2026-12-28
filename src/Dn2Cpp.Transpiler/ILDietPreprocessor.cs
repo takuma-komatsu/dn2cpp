@@ -5,8 +5,154 @@ using System.Text;
 
 namespace Dn2Cpp;
 
+internal sealed record RetainedDefinition(string Assembly, TypeDefinitionHandle Handle, string Method,
+    int FirstMethod, int FirstField, byte[] Image);
+
 internal static class ILDietPreprocessor
 {
+    private static int Invoke(List<string> args)
+    {
+        string directory = Path.Combine(AppContext.BaseDirectory, "ildiet");
+        string host = Path.Combine(directory, Path.DirectorySeparatorChar == '\\' ? "ILDiet.exe" : "ILDiet");
+        try
+        {
+            var arguments = new List<string>();
+            if (!File.Exists(host))
+            {
+                string dll = Path.Combine(directory, "ILDiet.dll");
+                if (!File.Exists(dll))
+                    throw new NotSupportedException(
+                        $"ILDiet companion not found: {dll}; restore the CLI installation or use --no-ildiet");
+                host = "dotnet";
+                arguments.Add("exec");
+                arguments.Add(dll);
+            }
+            arguments.AddRange(args);
+            return ToolProcess.Run(host, arguments.ToArray());
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new NotSupportedException("ILDiet could not start: " + ex.Message, ex);
+        }
+    }
+
+    private static string[] ParseDefinition(string selector)
+    {
+        var parts = selector.Split(new[] { "::" }, StringSplitOptions.None);
+        if (parts.Length is not (2 or 3) || parts.Any(string.IsNullOrEmpty))
+            throw new NotSupportedException("--retain-il expects Assembly::Type[::Method]: " + selector);
+        return parts;
+    }
+
+    internal static TranspileOptions RetainDefinitions(IReadOnlyList<string> paths, TranspileOptions options)
+    {
+        if (!options.RuntimeIL)
+            throw new NotSupportedException("--retain-il requires --runtime-il");
+        var definitions = new List<RetainedDefinition>();
+        var args = new List<string> { "--extract-il" };
+        Directory.CreateDirectory(options.OutDir);
+        try
+        {
+            foreach (string selector in options.RetainedIL.Distinct(StringComparer.Ordinal))
+            {
+                var parts = ParseDefinition(selector);
+                string method = parts.Length == 3 ? parts[2] : "";
+                string? path = paths.FirstOrDefault(p => Path.GetFileNameWithoutExtension(p) == parts[0]);
+                if (path is null)
+                    throw new NotSupportedException("--retain-il: add the defining assembly with -r: " + selector);
+                using var pe = new PEReader(ImmutableCollectionsMarshal.AsImmutableArray(File.ReadAllBytes(path)));
+                var reader = pe.GetMetadataReader();
+                if (reader.GetString(reader.GetAssemblyDefinition().Name) != parts[0])
+                    throw new NotSupportedException("--retain-il: assembly mismatch: " + selector);
+                var handle = reader.TypeDefinitions.FirstOrDefault(h => RawSignatureProvider.TypeDefinitionName(reader, h) == parts[1]);
+                if (handle.IsNil)
+                    throw new NotSupportedException("--retain-il: missing type: " + selector);
+                var type = reader.GetTypeDefinition(handle);
+                var first = type.GetMethods().FirstOrDefault(h => method.Length == 0 || reader.GetString(reader.GetMethodDefinition(h).Name) == method);
+                if (first.IsNil)
+                    throw new NotSupportedException("--retain-il: missing method: " + selector);
+                definitions.Add(new RetainedDefinition(parts[0], handle, method,
+                    System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(first),
+                    System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(type.GetFields().FirstOrDefault()), Array.Empty<byte>()));
+                args.Add(path);
+                args.Add(parts[1]);
+                args.Add(method);
+                args.Add(Path.Combine(options.OutDir, ".retained-" + Guid.NewGuid().ToString("N") + ".dll"));
+            }
+            if (Invoke(args) != 0)
+                throw new NotSupportedException("ILDiet failed to extract --retain-il definitions");
+            for (int i = 0; i < definitions.Count; i++)
+                definitions[i] = definitions[i] with { Image = File.ReadAllBytes(args[4 * i + 4]) };
+            return options with { RuntimeDefinitions = definitions };
+        }
+        finally
+        {
+            for (int i = 4; i < args.Count; i += 4)
+                File.Delete(args[i]);
+        }
+    }
+
+    // ILDiet sees definitions. Only the AOT model instantiates the requested
+    // tuples, including argument types that have no other use in the base.
+    private static void AddPatchRoots(IReadOnlyList<string> paths, IReadOnlyList<string> roots, ILDietRootPolicy policy)
+    {
+        var requested = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        void Add(string name, string? method)
+        {
+            int bracket = name.IndexOf('[');
+            if (bracket >= 0 && name.EndsWith("]", StringComparison.Ordinal))
+            {
+                var args = Compilation.SplitTopLevel(name.Substring(bracket + 1, name.Length - bracket - 2));
+                foreach (var arg in args)
+                    Add(arg.Trim(), null);
+                name = name.Substring(0, bracket).Trim() + "`" + args.Count;
+            }
+            if (!requested.TryGetValue(name, out var members))
+                requested[name] = members = new HashSet<string>(StringComparer.Ordinal);
+            if (method is not null)
+                members.Add(method);
+        }
+        foreach (var root in roots)
+        {
+            int split = root.IndexOf("::", StringComparison.Ordinal);
+            if (split < 0)
+                Add(root, "");
+            else
+            {
+                var method = root.Substring(split + 2);
+                int bracket = method.IndexOf('[');
+                if (bracket >= 0 && method.EndsWith("]", StringComparison.Ordinal))
+                {
+                    foreach (var arg in Compilation.SplitTopLevel(method.Substring(bracket + 1, method.Length - bracket - 2)))
+                        Add(arg.Trim(), null);
+                    method = method.Substring(0, bracket);
+                }
+                Add(root.Substring(0, split).Trim(), method.Trim());
+            }
+        }
+        foreach (string path in paths)
+        {
+            if (requested.Count == 0)
+                break;
+            using var pe = new PEReader(ImmutableCollectionsMarshal.AsImmutableArray(File.ReadAllBytes(path)));
+            var reader = pe.GetMetadataReader();
+            string assembly = reader.GetString(reader.GetAssemblyDefinition().Name);
+            foreach (var handle in reader.TypeDefinitions)
+            {
+                string name = RawSignatureProvider.TypeDefinitionName(reader, handle);
+                if (!requested.Remove(name, out var methods))
+                    continue;
+                if (methods.Count == 0)
+                    policy.TypeRoots.Add((assembly, name));
+                else if (methods.Contains(""))
+                    policy.FullTypeRoots.Add((assembly, name));
+                else
+                    foreach (var method in methods)
+                        policy.MethodRoots.Add((assembly, name, method));
+            }
+        }
+    }
+
     internal static List<string> Run(AssemblyLoadSet loadSet, TranspileOptions options,
         IEmitBackend backend, out string preservation, out bool cutsValidated, out ILDietResultState state)
     {
@@ -28,7 +174,7 @@ internal static class ILDietPreprocessor
         var text = new StringBuilder();
         text.Append("<ildiet version=\"2\" input=\"").Append(Escape(Path.GetFullPath(paths[0])))
             .Append("\" output=\"").Append(Escape(output))
-            .Append("\" copyAll=\"").Append(options.HotupdateBase ? "true" : "false").Append('"');
+            .Append('\"');
         // High and Medium use the same member-level ILDiet policy. Only Low needs
         // the type-wide request and its verified framework membership.
         if (options.StrippingLevel.UsesTypeWideRetention())
@@ -51,6 +197,20 @@ internal static class ILDietPreprocessor
             Element(text, "cut", "method", method);
         var policy = new ILDietRootPolicy();
         backend.ConfigureILDiet(policy, paths, options);
+        if (options.HotupdateRefs is { Count: > 0 })
+            AddPatchRoots(paths, options.HotupdateRefs, policy);
+        if (options.RuntimeIL)
+        {
+            policy.MethodRoots.Add(("Dn2Cpp.Transpiler", "Dn2Cpp.PatchConverter", "ConvertRuntime"));
+            foreach (string selector in options.RetainedIL)
+            {
+                var parts = ParseDefinition(selector);
+                if (parts.Length == 2)
+                    policy.FullTypeRoots.Add((parts[0], parts[1]));
+                else
+                    policy.MethodRoots.Add((parts[0], parts[1], parts[2]));
+            }
+        }
         foreach (string assembly in policy.RewriteAssemblies)
             Element(text, "rewriteAssembly", "name", assembly);
         foreach (var root in policy.TypeRoots)
@@ -82,34 +242,14 @@ internal static class ILDietPreprocessor
             File.WriteAllText(requestPath, text.ToString());
             ownsRequest = true;
             string contract = ILDietProtocol.ContractDigest(LinkXml.Parse(requestPath));
-            string directory = Path.Combine(AppContext.BaseDirectory, "ildiet");
-            string host = Path.Combine(directory, Path.DirectorySeparatorChar == '\\' ? "ILDiet.exe" : "ILDiet");
-            int exitCode;
-            try
-            {
-                var arguments = new List<string>();
-                if (!File.Exists(host))
-                {
-                    string dll = Path.Combine(directory, "ILDiet.dll");
-                    if (!File.Exists(dll))
-                        throw new NotSupportedException(
-                            $"ILDiet companion not found: {dll}; restore the CLI installation or use --no-ildiet");
-                    host = "dotnet";
-                    arguments.Add("exec");
-                    arguments.Add(dll);
-                }
-                arguments.Add("--request");
-                arguments.Add(requestPath);
-                arguments.Add("--result");
-                arguments.Add(resultPath);
-                arguments.AddRange(options.ILDietArguments);
-                ownsResult = true;
-                exitCode = ToolProcess.Run(host, arguments.ToArray());
-            }
-            catch (InvalidOperationException ex)
-            {
-                throw new NotSupportedException("ILDiet could not start: " + ex.Message, ex);
-            }
+            var arguments = new List<string>();
+            arguments.Add("--request");
+            arguments.Add(requestPath);
+            arguments.Add("--result");
+            arguments.Add(resultPath);
+            arguments.AddRange(options.ILDietArguments);
+            ownsResult = true;
+            int exitCode = Invoke(arguments);
             if (exitCode != 0)
                 throw new NotSupportedException($"ILDiet failed with exit code {exitCode}");
             if (!File.Exists(resultPath))
@@ -130,14 +270,11 @@ internal static class ILDietPreprocessor
             cutsValidated = Boolean(result, "cutsValidated");
             bool registries = Boolean(result, "constructorRegistriesRewritten");
             string fallback = RequiredAttribute(result, "fallback");
-            if (fallback is not ("none" or "hot-update" or "generic-cut" or "budget"))
+            if (fallback is not ("none" or "generic-cut" or "budget"))
                 throw new NotSupportedException("ILDiet returned an invalid fallback state");
             var stripped = new List<string> { RequiredAttribute(result, "input") };
             preservation = RequiredAttribute(result, "preservation");
-            if (options.HotupdateBase && fallback != "hot-update"
-                || !options.HotupdateBase && fallback == "hot-update"
-                || fallback == "generic-cut" && cutsValidated
-                || !cutsValidated && fallback is not ("hot-update" or "generic-cut"))
+            if ((fallback == "generic-cut") == cutsValidated)
                 throw new NotSupportedException("ILDiet returned an inconsistent fallback reason");
             var assemblies = new List<LinkNode>();
             LinkNode? counters = null;

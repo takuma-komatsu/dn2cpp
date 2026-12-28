@@ -1,0 +1,11 @@
+<linker>
+  <assembly fullname="GvmCallReferenceBase">
+    <type fullname="HotGvmCall.CultureControl" preserve="methods" />
+  </assembly>
+  <assembly fullname="HotUpdateBase">
+    <type fullname="HotUpdateBase.GlassBin" preserve="methods" />
+    <type fullname="HotUpdateBase.IOverriddenBin" preserve="nothing">
+      <method name="Cold" />
+    </type>
+  </assembly>
+</linker>

@@ -26,7 +26,11 @@ internal sealed class SignatureProvider : ISignatureTypeProvider<TypeDesc, objec
         // Prefer a real cross-assembly definition; otherwise treat as external.
         if (_compilation.ResolveTypeRef(_compilation.ModuleOf(reader), handle) is { } resolved)
             return resolved;
-        return _compilation.ExternalTypeRef(_compilation.ModuleOf(reader), handle);
+        var external = _compilation.ExternalTypeRef(_compilation.ModuleOf(reader), handle);
+        if (_compilation.RuntimeImports is not null && rawTypeKind == (byte)SignatureTypeKind.ValueType)
+            return Compilation.WellKnownPrimitive(external.ExternalName!)
+                ?? throw new NotSupportedException($"RunIL: unsupported value type ABI {external}");
+        return external;
     }
 
     public TypeDesc GetSZArrayType(TypeDesc elementType) => TypeDesc.MakeSZArray(elementType);
@@ -58,7 +62,7 @@ internal sealed class SignatureProvider : ISignatureTypeProvider<TypeDesc, objec
         if (genericType.Kind == TypeKind.External && _compilation.ExternalGenericResolver is { } resolve)
         {
             var args = typeArguments.ToArray();
-            return resolve(genericType.ExternalName!, args)
+            return resolve(genericType, args)
                 ?? throw new NotSupportedException(
                     $"emit-patch: the generic instantiation {genericType.ExternalName}<{string.Join(", ", args.Select(a => a.ToString()))}> is not present in the base image (pre-reference it in hotupdate-refs.txt, the AOT-instantiation boundary)");
         }

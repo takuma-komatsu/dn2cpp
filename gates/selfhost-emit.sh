@@ -198,6 +198,8 @@ compile_console "$OUT" dn2cpp
 # would not merely lose fidelity, it would make step 5 diff two different programs;
 # see the header.
 cp -f "$BIN/Dn2Cpp.Runtime.dll" "$OUT/Dn2Cpp.Runtime.dll"
+# --runtime-il consumes the converter as managed input during transpilation.
+cp -f "$BIN/Dn2Cpp.Transpiler.dll" "$OUT/Dn2Cpp.Transpiler.dll"
 cp -f "$BIN/DnZlib.dll"   "$OUT/DnZlib.dll"
 cp -f "$BIN/DnBrotli.dll" "$OUT/DnBrotli.dll"
 cp -f "$BIN/DnZstd.dll"   "$OUT/DnZstd.dll"

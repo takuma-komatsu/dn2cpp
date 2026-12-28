@@ -11,6 +11,12 @@ internal static class Program
     {
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
+        if (args.Length > 0 && args[0] == "--runtime-il")
+        {
+            HotUpdateCoreLibBase.RuntimeILProbe.Run("clr");
+            HotUpdateCoreLibPatch.Program.Library();
+            return;
+        }
         if (args.Length > 0 && args[0] == "--object-delegate-binding")
         {
             Console.WriteLine(HotUpdatePatch.InterpretedObjectBinding.Run());

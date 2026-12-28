@@ -8,6 +8,7 @@
     <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../../samples/dotnet/HotUpdateCoreLibPatch/RuntimeILLibrary.cs" Link="RuntimeILLibrary.cs" />
     <Compile Include="../../../samples/dotnet/HotUpdatePatch/InterpretedObjectBinding.cs" Link="InterpretedObjectBinding.cs" />
     <Compile Include="../../../samples/dotnet/HotUpdatePatch/InterpretedFilterSubset.cs" Link="InterpretedFilterSubset.cs" />
     <Compile Include="../../../samples/dotnet/HotUpdateCoreLibPatch/InterpretedDelegateBindings.cs" Link="InterpretedDelegateBindings.cs" />

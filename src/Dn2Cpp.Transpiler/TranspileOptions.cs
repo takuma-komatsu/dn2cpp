@@ -103,9 +103,11 @@ public sealed record TranspileOptions
 
     /// <summary>Hot-update base build (<c>--hotupdate-base</c>): the emitter adds
     /// the ABI-contract hash constant, the driver writes the base-abi.json sidecar
-    /// (docs/BPI-FORMAT.md), and the compilation takes the hot-update posture
-    /// (see <see cref="HotUpdatePosture"/>).</summary>
+    /// (docs/BPI-FORMAT.md), and emits import shapes for retained members.</summary>
     public bool HotupdateBase { get; init; }
+    public bool RuntimeIL { get; init; }
+    public IReadOnlyList<string> RetainedIL { get; init; } = Array.Empty<string>();
+    internal IReadOnlyList<RetainedDefinition> RuntimeDefinitions { get; init; } = Array.Empty<RetainedDefinition>();
 
     /// <summary>Hot-update base build: the <c>--hotupdate-refs</c> roots — extra
     /// patch-bindable instantiations/methods to force-emit even when the base
@@ -124,8 +126,7 @@ public sealed record TranspileOptions
 
     /// <summary>Override the stripping level's reflection member-table policy
     /// (<c>--reflection-trim-level</c>). Low defaults to None, Medium to
-    /// Conservative, and High to Aggressive. Hot-update images keep the tables
-    /// for patch binding regardless of this option.</summary>
+    /// Conservative, and High to Aggressive.</summary>
     public ReflectionTrimLevel? ReflectionTrimLevel { get; init; }
 
     /// <summary>Types whose reflection metadata is kept when trimming is enabled
@@ -219,13 +220,10 @@ public sealed record TranspileOptions
     /// <summary>Hot-update patch converter: resolves a closed generic instantiation
     /// of a base-image type against the base manifest during signature decoding
     /// (the converter never loads the base assembly).</summary>
-    internal Func<string, TypeDesc[], TypeDesc?>? ExternalGenericResolver { get; init; }
+    internal Func<TypeDesc, TypeDesc[], TypeDesc?>? ExternalGenericResolver { get; init; }
 
-    /// <summary>Hot-update world without a base build: the patch converter's own
-    /// model sets this directly. A <see cref="HotupdateBase"/> build implies the
-    /// same posture — <see cref="Compilation"/> reads the OR of the two — so the
-    /// driver never has to remember to copy one flag into the other.</summary>
-    internal bool HotUpdatePosture { get; init; }
+    /// <summary>Converting patch IL for the interpreter.</summary>
+    internal bool ConvertingPatch { get; init; }
 
     /// <summary>Diagnostic (<c>--dump-isa-surface &lt;file&gt;</c>): write the platform-ISA
     /// contract surface — every facade family and every public static instruction with its

@@ -1141,9 +1141,8 @@ The later `--trim-godot-classes` pass follows the actual constructed type even
 when ILDiet has already redirected a factory, and can redirect it again while
 preserving its registration key. ILDiet's availability and rewrite result do
 not change the export options or the rules governing later optimization.
-Hot-update keeps its independent trim suppression; copy-all DLL output retains
-its original registration metadata. Different managed inputs may produce
-different generated code and sizes; neither path guarantees a smaller result
+Copy-all DLL output retains its original registration metadata. Different managed inputs
+may produce different generated code and sizes; neither path guarantees a smaller result
 for every input.
 
 Unused code still disappears through ordinary reachability, and manifest-resource

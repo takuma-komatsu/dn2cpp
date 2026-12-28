@@ -1,0 +1,33 @@
+<linker>
+  <assembly fullname="HotUpdateBase">
+    <type fullname="HotUpdateBase.Counter" preserve="all" />
+    <type fullname="HotUpdateBase.DoubleCounter" preserve="methods" />
+    <type fullname="HotUpdateBase.Badge" preserve="methods" />
+    <type fullname="HotUpdateBase.IDescribable" preserve="methods" />
+    <type fullname="HotUpdateBase.Faults" preserve="methods" />
+    <type fullname="HotUpdateBase.FilterObservation" preserve="methods" />
+    <type fullname="HotUpdateBase.QuotaEx" preserve="methods" />
+    <type fullname="HotUpdateBase.AggregateProbe" preserve="all" />
+    <type fullname="HotUpdateBase.DerivedAggregateSubset" preserve="methods" />
+    <type fullname="HotUpdateBase.UnavailableAggregateProbe" preserve="methods" />
+    <type fullname="HotUpdateBase.UnavailableOrdinaryProbe" preserve="all" />
+    <type fullname="HotUpdateBase.InitializerStage" preserve="methods" />
+    <type fullname="HotUpdateBase.ImportedConstructedInitializer" preserve="methods" />
+    <type fullname="HotUpdateBase.ImportedFieldInitializer" preserve="fields" />
+    <type fullname="HotUpdateBase.ImportedStaticInitializer" preserve="methods" />
+    <type fullname="HotUpdateBase.GlassShelf" preserve="methods" />
+    <type fullname="HotUpdateBase.Plaque" preserve="methods" />
+    <type fullname="HotUpdateBase.Slate" preserve="methods" />
+    <type fullname="HotUpdateBase.PredicateBindings" preserve="methods" />
+    <type fullname="HotUpdateBase.Sorter" preserve="methods" />
+    <type fullname="HotUpdateBase.Crate" preserve="methods" />
+    <type fullname="HotUpdateBase.SteelCrate" preserve="methods" />
+    <type fullname="HotUpdateBase.InkStamp" preserve="methods" />
+    <type fullname="HotUpdateBase.AbstractRecord" preserve="methods" />
+    <type fullname="HotUpdateBase.AotRecord" preserve="methods" />
+    <type fullname="HotUpdateBase.Bin" preserve="methods" />
+    <type fullname="HotUpdateBase.GlassBin" preserve="methods" />
+    <type fullname="HotUpdateBase.RenamedMeasure" preserve="methods" />
+    <type fullname="HotUpdateBase.RenamedSlotProbe" preserve="all" />
+  </assembly>
+</linker>

@@ -261,14 +261,29 @@ iOS and consoles):
   `dn2cpp_interp.cpp` stays unlinked in the final binary unless reachable code references
   hot-update APIs (such as `HotUpdate.LoadDirectory`).
 - **Invoke & deploy.**
-  - Base: `dn2cpp "input.dll" -r "/path/to/System.Private.CoreLib.dll" --hotupdate-base [--hotupdate-refs "roots.txt"]`
+  - Base: `dn2cpp "input.dll" -r "/path/to/System.Private.CoreLib.dll" --hotupdate-base [--link-xml "patch.xml"] [--hotupdate-refs "roots.txt"]`
   - Patch: `dn2cpp --emit-patch <patch.dll> --base-abi <base-abi.json> [--patch-version N]`
   - Load with `Dn2Cpp.Runtime.HotUpdate.LoadDirectory("<dir>")` in `(patchVersion, filename)`
     order. `baseImageAbiHash` ([`docs/BPI-FORMAT.md`](docs/BPI-FORMAT.md)) detects ABI drift
     and logs/skips stale BPIs. Old BPI/manifest versions are not migrated.
-- **Limits.** Generic instantiations absent from the base image throw
-  `NotSupportedException` unless pre-emitted via `--hotupdate-refs`. Patch generic
-  types/methods and value-type `Synchronized` methods fail at bake time.
+- **In-memory IL (opt in).** Build the base with `--auto-ref --runtime-il` to
+  include the AOT converter and ABI contract. This increases the base image
+  size. If the native CLI lacks a sibling `Dn2Cpp.Transpiler.dll`, supply the
+  matching assembly with `-r` at build time. Pass trusted PE bytes to
+  `Dn2Cpp.Runtime.HotUpdate.RunIL(bytes)` or select a library's static,
+  parameterless void method with `HotUpdate.RunIL(bytes, "Example.Entry::Run")`.
+  Add ``--retain-il 'App::Example.Box`1'`` or `--retain-il App::Example.Api::Echo`
+  to allow runtime specialization of those definitions. Each selector implies
+  `--runtime-il`. See [the conversion boundary](docs/BPI-FORMAT.md#in-memory-conversion).
+- **Patch imports.** Both modes use the base's normal stripping and reflection
+  settings. Preserve the constructors, methods and fields that a patch imports
+  with `--link-xml` or `[Preserve]`, including virtual and interface declarations
+  and delegate targets. Use `--hotupdate-refs` for closed generic types and
+  methods. A `--reflection-root` keeps tables on an emitted type and does not
+  supply missing code. Retaining open IL also requires preserving its imports.
+  See the [sample roots](samples/dotnet/HotUpdateCoreLibBase/patch.xml).
+- **Limits.** File patches require generic instantiations in the base image.
+  Patch generic types/methods and value-type `Synchronized` methods fail at bake time.
   Exception filters run before unwinding the current patch frame. A callee's
   `finally` handlers run before the caller's filters.
 
@@ -320,8 +335,8 @@ is available (otherwise files under `user://` disappear when the page session en
 
 Before model construction, dn2cpp runs the bundled **ILDiet** pre-stripper to remove
 unreachable app/library IL into `<output-dir>/ildiet/` (selected atomically via
-`ildiet-result.xml`; framework assemblies, support shims, and hot-update base inputs stay
-intact). Toolchain and editor bundles ship natively compiled ILDiet, so transpiling
+`ildiet-result.xml`; framework assemblies and support shims stay intact).
+Toolchain and editor bundles ship natively compiled ILDiet, so transpiling
 existing IL needs no .NET runtime. Control ILDiet with `--ildiet-output <dir>`,
 `--no-ildiet`, `--ildiet-skip-assembly <name>` (exact simple name; adds no transpiler
 roots), or repeatable `--ildiet-arg <arg>` (e.g. `--ildiet-arg --work-budget --ildiet-arg 100000`).
@@ -329,9 +344,7 @@ Work-budget exhaustion falls back to copying the full load set with a diagnostic
 
 `--stripping-level` selects managed reachability and the default reflection member-table
 trimming (override with `--reflection-trim-level <none|conservative|aggressive>`; last
-explicit override wins, `none` never resurrects stripped bodies, and `--hotupdate-base`
-always forces `None`, ignoring conflicting `conservative`/`aggressive` overrides with a
-warning so patches can bind against base tables):
+explicit override wins). Even `none` cannot restore stripped bodies.
 
 | Level | Managed code retention | Default reflection table trim |
 |-------|------------------------|-------------------------------|
@@ -589,7 +602,7 @@ library's documented AOT path (e.g. `AllowDynamicGenericConverters = false` for 
   `FieldInfo`/`PropertyInfo` access, virtual and generic-virtual dispatch, byref copy-back,
   `Delegate.DynamicInvoke`, `GetCustomAttributes`, `Type.GetType`,
   `Activator.CreateInstance`, and `MakeGenericType` over AOT instantiations (plus eligible
-  runtime-instantiation templates), with lock-free interned static `Type` handles. CoreCLR-private VM
+  runtime-instantiation templates and opted-in retained IL), with lock-free interned static `Type` handles. CoreCLR-private VM
   descriptor InternalCalls on `Runtime*Handle` and `Signature` throw
   `PlatformNotSupportedException`; use the public `Type`/`MethodInfo`/`FieldInfo` APIs
   instead. See [`docs/REFLECTION-DISPATCH-DESIGN.md`](docs/REFLECTION-DISPATCH-DESIGN.md).
@@ -806,17 +819,20 @@ Settled boundaries shared with the IL2CPP family or imposed by AOT compilation. 
 
 - **`System.Reflection.Emit`, `dynamic`/DLR, and expression-tree `Compile()`.** No JIT
   exists to emit into (the BPI hot-update interpreter executes baked bytecode with no
-  native codegen).
-- **`MakeGenericType`/`MakeGenericMethod` over missing AOT instantiations.** For a
+  native codegen). Accepting an already compiled PE through `RunIL` does
+  not provide these APIs, `DynamicMethod`, or a compiler.
+- **Unrestricted `MakeGenericType`/`MakeGenericMethod` over missing AOT instantiations.** For a
   recognized `MakeGenericType` with statically known, constraint-satisfying arguments,
   dn2cpp first reuses an existing instantiation, next uses an eligible
   runtime-instantiation template when it can serve the requested members, and falls back to
   emitting a closed static instantiation (a recognized `MakeGenericMethod` with known,
   constraint-satisfying arguments instantiates that closed method row and emits its body
   when invoked or bound); unknown arguments can request template identity without retaining
-  executable members. Absent instantiations at run time throw `PlatformNotSupportedException`
-  (use source-gen, e.g. `System.Text.Json`, instead of reflection-based generic
-  serialization). Open compositions retain metadata only. With shared generics enabled, the
+  executable members. Missing instantiations normally throw
+  `PlatformNotSupportedException`. An explicit `--retain-il` permits the BPI
+  interpreter to supply a supported closed type or method after AOT and template
+  lookup. Unselected definitions and unsupported signatures remain unavailable.
+  Open compositions retain metadata only. With shared generics enabled, the
   runtime-template carve-in is an ordinary concrete, top-level class (not a value type,
   delegate, intrinsic, or adopted async type) whose placeholder-bearing generic chain
   carries no non-literal static fields, type initializers, type-parameter fields, or

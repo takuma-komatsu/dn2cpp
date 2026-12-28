@@ -237,7 +237,7 @@ internal sealed partial class Compilation
     /// base image never emitted (the HybridCLR missing-AOT-instantiation
     /// boundary). Given the open-definition name (with its arity backtick, e.g.
     /// <c>System.Collections.Generic.List`1</c>) and the closed type arguments.</summary>
-    public Func<string, TypeDesc[], TypeDesc?>? ExternalGenericResolver { get; set; }
+    public Func<TypeDesc, TypeDesc[], TypeDesc?>? ExternalGenericResolver { get; set; }
 
     /// <summary>Methods reachable from the program roots; only these have
     /// their bodies decoded and emitted (tree-shaking). This is what lets us
@@ -515,15 +515,8 @@ internal sealed partial class Compilation
     /// <c>GBase.Box[System.String]</c>.</summary>
     private readonly IReadOnlyList<string>? _genericRoots;
 
-    /// <summary>Hot-update world (a <c>--hotupdate-base</c> build, or the patch
-    /// converter's own model): the typeof-equality branch fold
-    /// (<c>typeof(A)==typeof(B)</c>) is disabled — a patch may import an instantiation the fold would have
-    /// pruned from the base image, and hot update's whole posture is "keep
-    /// everything" (see the base-abi member tables). The const-folded GETTER
-    /// verdicts stay on: they encode capabilities the runtime genuinely lacks
-    /// either way, or (Enumerable.IsSizeOptimized) select arms inside System.Linq
-    /// bodies, which a patch calls but never re-lowers.</summary>
-    private readonly bool _hotUpdatePosture;
+    // The patch writer consumes the original IL, including branches an AOT body can fold.
+    private readonly bool _convertingPatch;
 
     /// <summary>A <c>--hotupdate-base</c> build, whose generic virtual rows a patch can
     /// call virtually (<see cref="ReachPatchCallableGvms"/>).</summary>
@@ -542,24 +535,23 @@ internal sealed partial class Compilation
     /// vtable pass, with no reachability fixpoint run.</summary>
     internal bool StopBeforeReachability { get; }
 
-    private Compilation(IReadOnlyList<string> assemblyPaths, TranspileOptions options)
+    private Compilation(TranspileOptions options)
     {
         _backend = options.Backend;
         _strippingLevel = options.StrippingLevel;
         if (!_strippingLevel.IsValid())
             throw new NotSupportedException("Unknown stripping level: " + _strippingLevel);
         StopBeforeReachability = options.IsaSurfaceDump is not null;
-        // Must be set before Build(): the reachability drain computes the
-        // typeof-equality branch folds, and a hot-update world must not prune (see the field).
-        // A --hotupdate-base build IS a hot-update world, hence the OR.
-        _hotUpdatePosture = options.HotUpdatePosture || options.HotupdateBase;
+        _convertingPatch = options.ConvertingPatch;
         _hotUpdateBase = options.HotupdateBase;
+        RuntimeIL = options.RuntimeIL;
+        RuntimeDefinitions = options.RuntimeDefinitions;
         _noAdoptAsync = options.NoAdoptAsync ?? Array.Empty<string>();
         _cliCutMethods = (options.CutMethods ?? Array.Empty<string>()).Select(ParseCutSpec).ToHashSet();
         var reflectionTrimLevel = options.ReflectionTrimLevel ?? ReflectionTrimLevelPolicy.DefaultFor(_strippingLevel);
         if (!reflectionTrimLevel.IsValid())
             throw new NotSupportedException("Unknown reflection trim level: " + reflectionTrimLevel);
-        _reflectionTrimLevel = _hotUpdatePosture ? ReflectionTrimLevel.None : reflectionTrimLevel;
+        _reflectionTrimLevel = reflectionTrimLevel;
         _reflectionRoots = (options.ReflectionRoots ?? Array.Empty<string>()).Distinct(StringComparer.Ordinal)
             .Select(text => (text, Dn2Cpp.ReflectionTypeName.Parse(text)
                 ?? throw new NotSupportedException("--reflection-root: invalid CLR type name " + text))).ToArray();
@@ -591,13 +583,16 @@ internal sealed partial class Compilation
         ShadowStackEnabled = options.ShadowStack;
         // Set before the first LoadModule, which already asks ConstFoldedGetter.
         _fastLinq = options.FastLinq;
+        ExternalGenericResolver = options.ExternalGenericResolver;
+        SigProvider = new SignatureProvider(this);
+    }
+
+    private Compilation(IReadOnlyList<string> assemblyPaths, TranspileOptions options) : this(options)
+    {
         // Grouped specializations name their canonical owner's struct layout
         // (ClassInfo.CppStructName) only when sharing is on; a per-process
         // switch because CppStructName has no compilation context.
         ClassInfo.ShareStructLayout = options.SharedGenerics;
-        // Set before Build() so a patch signature naming a base-image generic
-        // type resolves during eager signature decoding (hot-update converter).
-        ExternalGenericResolver = options.ExternalGenericResolver;
         // Self-hosting feasibility harness (CppEmitter.MeasureGaps): collect
         // reachability-phase gaps instead of aborting at the first. Must be set
         // before Build() drives the reachability fixpoint.
@@ -634,7 +629,6 @@ internal sealed partial class Compilation
         // validate against does not exist any earlier.
         ValidateManifestResourceFlags();
         Timing.Mark("load-modules");
-        SigProvider = new SignatureProvider(this);
         Build();
     }
 
@@ -880,9 +874,12 @@ internal sealed partial class Compilation
     /// became large-object garbage at exactly the moment the heap is otherwise empty.
     /// <c>AsImmutableArray</c> hands over the array the read just produced, which
     /// nothing else references.</para></summary>
-    private Module LoadModule(string path, bool isTargetFramework, bool isILDietRewritten)
+    private Module LoadModule(string path, bool isTargetFramework, bool isILDietRewritten) =>
+        LoadModule(path, isTargetFramework, isILDietRewritten,
+            new PEReader(ImmutableCollectionsMarshal.AsImmutableArray(File.ReadAllBytes(path))));
+
+    private Module LoadModule(string path, bool isTargetFramework, bool isILDietRewritten, PEReader pe)
     {
-        var pe = new PEReader(ImmutableCollectionsMarshal.AsImmutableArray(File.ReadAllBytes(path)));
         var reader = pe.GetMetadataReader();
         var module = new Module
         {
@@ -1322,14 +1319,10 @@ internal sealed partial class Compilation
         owners.AddRange(_reflectionMemberMetadataOwners);
         if (_backend is not null)
             owners.AddRange(_backend.ReflectionMemberMetadataRoots);
-        if (_reflectionRoots.Length > 0)
+        if (_reflectionRoots.Length > 0 || RuntimeIL)
             foreach (var cls in Classes.ToList())
-                foreach (var root in _reflectionRoots)
-                    if (MatchesReflectionRoot(cls, root.Name))
-                    {
-                        owners.Add(cls);
-                        break;
-                    }
+                if (IsReflectionRoot(cls) || IsRetainedILOwner(cls))
+                    owners.Add(cls);
         var seen = new HashSet<ClassInfo>();
         void NoteAncestry(ClassInfo cls)
         {
@@ -1411,7 +1404,7 @@ internal sealed partial class Compilation
                     keep.Add(cls);
                     rootsHit.Add(root.Text);
                 }
-            if (_explicitReflectionKeep.Contains(cls))
+            if (_explicitReflectionKeep.Contains(cls) || IsRetainedILOwner(cls))
                 keep.Add(cls);
         }
         // A virtual binding names its selected declaration, which can belong to
@@ -1488,6 +1481,16 @@ internal sealed partial class Compilation
                         work.Push(itf);
             }
         }
+    }
+
+    private bool IsRetainedILOwner(ClassInfo cls, string? method = null)
+    {
+        if (RuntimeIL)
+            foreach (var root in RuntimeDefinitions)
+                if (root.Handle == cls.Handle && root.Assembly == cls.Module.AssemblyName
+                    && (method is null || root.Method.Length == 0 || root.Method == method))
+                    return true;
+        return false;
     }
 
     // Use the same CLR name grammar as the reflection recognizer. Once parsed,
@@ -2377,6 +2380,14 @@ internal sealed partial class Compilation
         // is written out at the check itself — in particular it does NOT see whether both
         // of a row's askers reference it.
         CoreIntrinsics.VerifyInterceptRegistry();
+        BuildModel(null);
+        BuildDispatchAndReachability();
+    }
+
+    // A retained module contains one definition. Its fields and method bodies
+    // decode in the requested context without opening an AOT specialization.
+    private void BuildModel(GenericContext? closed)
+    {
         // Pass 1 (all modules): create shells so signature decoding can resolve
         // TypeDefs. Generic type definitions are held back as templates.
         foreach (var module in Modules)
@@ -2399,7 +2410,7 @@ internal sealed partial class Compilation
                 // (rooted in CompleteAndDiscover, run in the startup pass).
                 if (name == "<Module>" && td.GetMethods().Count == 0 && td.GetFields().Count == 0)
                     continue;
-                if (td.GetGenericParameters().Count > 0)
+                if (td.GetGenericParameters().Count > 0 && closed is null)
                 {
                     module.GenericTemplates.Add(tdh);
                     continue;
@@ -2407,8 +2418,10 @@ internal sealed partial class Compilation
                 ModelCensus.ClassesPass1++;
                 var cls = new ClassInfo
                 {
+                    Context = closed ?? GenericContext.Empty,
                     Namespace = reader.GetString(td.Namespace),
-                    Name = name,
+                    // Self types in a retained signature use the same spelling as the importing PE.
+                    Name = closed is { TypeArgs.Length: > 0 } ? AbiContract.InstantiationKey(name, closed.TypeArgs) : name,
                     Handle = tdh,
                     Module = module,
                     IsAbstract = (td.Attributes & TypeAttributes.Abstract) != 0,
@@ -2637,7 +2650,7 @@ internal sealed partial class Compilation
             foreach (var mdh in td.GetMethods())
             {
                 var md = reader.GetMethodDefinition(mdh);
-                if (md.GetGenericParameters().Count > 0)
+                if (md.GetGenericParameters().Count > 0 && closed is null)
                 {
                     module.GenericMethodTemplates.Add(mdh);
                     continue;
@@ -2647,6 +2660,7 @@ internal sealed partial class Compilation
                 var mi = new MethodInfo
                 {
                     DeclaringClass = cls,
+                    Context = cls.Context,
                     Name = reader.GetString(md.Name),
                     Handle = mdh,
                     Module = module,
@@ -2666,7 +2680,10 @@ internal sealed partial class Compilation
         foreach (var loaded in Modules)
             ReadMethodBodyAttributes(loaded);
         Timing.Mark("build-pass2");
+    }
 
+    private void BuildDispatchAndReachability()
+    {
         // --cut specs validate against the Pass-2 member lists (a spec resolving
         // to nothing is a hard error), before reachability — the first consumer
         // of the cut set — runs.
@@ -3079,9 +3096,16 @@ internal sealed partial class Compilation
                     continue;
                 var spec = Instantiate(module, h, argDescs);
                 EnsureCompleted(spec);
+                NoteForceEmit(spec);
+                _explicitReflectionKeep.Add(spec);
+                foreach (var field in spec.Fields)
+                    if (!field.IsLiteral)
+                        PreserveField(field);
                 foreach (var mth in spec.Methods.ToList())
-                    if (mth.Rva != 0 && mth.ConstantMode != ConstantMode.ConstEval)
-                        Reach(mth);
+                    if (mth.ConstantMode != ConstantMode.ConstEval)
+                        PreserveMethod(mth);
+                if (!spec.IsValueType && !spec.IsAbstract && !spec.IsInterface && !spec.IsDelegate)
+                    ReachAllocatedType(spec);
                 return;
             }
         }
@@ -3130,7 +3154,8 @@ internal sealed partial class Compilation
                 || md.GetGenericParameters().Count != methodArgs.Length)
                 continue;
             var inst = InstantiateMethodOnClass(cls, cls.Module, mh, methodArgs);
-            Reach(inst);
+            _explicitReflectionKeep.Add(cls);
+            PreserveMethod(inst);
             // A patch callvirt of a generic virtual instantiation enters the
             // dispatcher an AOT callvirt would, so the root registers it with the
             // allocated types' overrides. A final method's or a sealed class's
@@ -3149,8 +3174,8 @@ internal sealed partial class Compilation
     /// pair, which exists only for reachable methods — so a method the base
     /// program never calls (most usefully an engine-shim method of a
     /// GDExtension hot-update base, whose synthesized wrapper is also
-    /// reachability-gated) is rooted here. Reaches every same-name overload
-    /// with a body (the base cannot know which one the patch calls).</summary>
+    /// reachability-gated) is rooted here. Abstract declarations bind through
+    /// the receiver's dispatch slots.</summary>
     private void SeedMethodRoot(string root, string decl, string methodName)
     {
         var cls = FindClassByFullName(decl);
@@ -3158,20 +3183,21 @@ internal sealed partial class Compilation
             throw new NotSupportedException($"hotupdate-refs: no loaded non-generic type '{decl}' for method root '{root}'");
         EnsureCompleted(cls);
         bool any = false;
-        foreach (var m in cls.Methods)
+        foreach (var m in cls.Methods.ToList())
         {
-            if (m.Name != methodName || m.Rva == 0)
+            if (m.Name != methodName || m.Rva == 0 && !m.IsAbstract)
                 continue;
-            Reach(m);
+            _explicitReflectionKeep.Add(cls);
+            PreserveMethod(m);
             any = true;
         }
         if (!any)
-            throw new NotSupportedException($"hotupdate-refs: no method '{decl}::{methodName}' with a body for root '{root}'");
+            throw new NotSupportedException($"hotupdate-refs: no callable method '{decl}::{methodName}' for root '{root}'");
     }
 
     /// <summary>Splits a comma-separated generic-argument list at top-level
     /// commas only (a nested instantiation's own args are bracketed).</summary>
-    private static List<string> SplitTopLevel(string s)
+    internal static List<string> SplitTopLevel(string s)
     {
         var parts = new List<string>();
         int depth = 0, start = 0;
@@ -4705,43 +4731,6 @@ internal sealed partial class Compilation
             DrainReachability();
     }
 
-    // Only retained interface types have rows a patch can bind. Keep both the
-    // named default body for call and the allocated receivers' callvirt targets.
-    internal bool ReachPatchCallableInterfaceBodies(IReadOnlyList<ClassInfo> retained)
-    {
-        if (!_hotUpdateBase)
-            return false;
-        bool marked = false;
-        foreach (var cls in retained)
-        {
-            if (!cls.IsInterface || IsFrameworkAssemblyName(cls.Module.AssemblyName)
-                || ContainsCanonPlaceholder(cls) || ContainsGenericVar(cls))
-                continue;
-            foreach (var m in cls.Methods.ToList())
-            {
-                if (m.IsStatic || m.Rva == 0 || m.ConstantMode == ConstantMode.ConstEval
-                    || m.Context.MethodArgs.Any(a => ContainsCanonPlaceholder(a) || ContainsGenericVar(a))
-                    || m.Context.MethodArgs.Length == 0
-                        && m.Module.Reader.GetMethodDefinition(m.Handle).GetGenericParameters().Count > 0
-                    || _backend?.ShouldSkipMethodBody(cls, m) == true)
-                    continue;
-                if (m.IsVirtual && !IsGvmCall(m) && !_usedVirtualDecls.Contains(m))
-                {
-                    ReachUsedVirtual(m);
-                    marked = true;
-                }
-                if (!Reachable.Contains(m))
-                {
-                    Reach(m);
-                    marked |= Reachable.Contains(m);
-                }
-            }
-        }
-        if (marked)
-            DrainReachability();
-        return marked;
-    }
-
     /// <summary>Registers the dispatchers of the rows the logs gained since the last
     /// visit; returns whether any was registered.</summary>
     private bool MarkPatchCallableGvms()
@@ -4920,7 +4909,7 @@ internal sealed partial class Compilation
     internal bool KeepsUnreachedRow(MethodInfo m)
     {
         if (KeepsDelegateTargetRow(m) || IsReflectionListedRow(m) || _mediumTypes.Contains(m.DeclaringClass)
-            || IsReflectionRoot(m.DeclaringClass))
+            || IsReflectionRoot(m.DeclaringClass) || IsRetainedILOwner(m.DeclaringClass, m.Name))
             return true;
         if (!_gvmChainRoots.TryGetValue(m, out var overrides))
             return false;
@@ -5622,6 +5611,10 @@ internal sealed partial class Compilation
     /// <see cref="ManifestResourcesUsed"/>.</summary>
     internal void NoteManifestResourceUse() => ManifestResourcesUsed = true;
 
+    internal bool RuntimeIL { get; }
+    internal MethodInfo? RuntimeConverter { get; private set; }
+    internal IReadOnlyList<RetainedDefinition> RuntimeDefinitions { get; }
+
     // A patch may take either address even when no compiled ldftn rooted it.
     internal MethodInfo? HotUpdateGetType { get; private set; }
     internal MethodInfo? HotUpdateToString { get; private set; }
@@ -5633,9 +5626,8 @@ internal sealed partial class Compilation
         SeedPreservedMembers();
         SeedLowInputTypes();
 
-        // The roots: the entry point, the members preservation keeps, a hot-update base's
-        // export contract, module initializers, native entry points and what the backend
-        // names. Every other body, in the application and its references alike, enters
+        // The roots: the entry point, preserved members, module initializers,
+        // native entry points and what the backend names. Every other body enters
         // only through a static edge or a recognized reflection site, and a .cctor only
         // through a use of its type (ReachCctor). A root runs with no IL caller, so it
         // triggers its own type's initializer (ReachRootInitializer): .NET runs a
@@ -5645,7 +5637,31 @@ internal sealed partial class Compilation
             Reach(EntryPoint);
             ReachRootInitializer(EntryPoint);
         }
-        SeedExportContract();
+        if (RuntimeIL)
+        {
+            RuntimeConverter = Classes.FirstOrDefault(c => c.Module.AssemblyName == "Dn2Cpp.Transpiler"
+                && c.FullName == "Dn2Cpp.PatchConverter")?.Methods.FirstOrDefault(m => m.Name == "ConvertRuntime")
+                ?? throw new NotSupportedException("--runtime-il requires the matching Dn2Cpp.Transpiler.dll and --auto-ref");
+            Reach(RuntimeConverter);
+            ReachRootInitializer(RuntimeConverter);
+            // An external PE may be the only consumer of the open type.
+            foreach (var root in RuntimeDefinitions)
+            {
+                var module = Modules.Single(m => m.AssemblyName == root.Assembly);
+                if (root.Method.Length != 0)
+                {
+                    var owner = module.ClassMap[root.Handle];
+                    NoteForceEmit(owner);
+                    _explicitReflectionKeep.Add(owner);
+                    // External IL can enter this static method without any AOT caller.
+                    if (RequiresPreciseInitialization(owner))
+                        ReachCctor(owner);
+                    continue;
+                }
+                NoteTypeofOpenGenericDef(GenericDefinitionKey(module, root.Handle),
+                    ResolveOpenGenericDefKind(module, root.Handle), GenericParamNames(module, root.Handle));
+            }
+        }
         if (_hotUpdateBase && FindClassByFullName("System.Object") is { } obj)
         {
             foreach (var method in obj.EnsureMembers().Methods)
@@ -5786,7 +5802,6 @@ internal sealed partial class Compilation
             InstantiateGvmChainRoots();
             ReachPatchCallableGvms();
             ReachLateBoundGvmRows();
-            ReachExportContractInstances();
             ReachRuntimeArrayInitializeCtors();
             if (ReachBoxedValueEquality())
                 DrainReachability();
@@ -5808,69 +5823,6 @@ internal sealed partial class Compilation
         // last drain and before ANY emission (including the emitter's planning
         // pass), and compute the ldftn redirect table (cut ⟹ route, sealed).
         TrimFreeze();
-    }
-
-    /// <summary>A hot-update base's export contract: a patch binds, as a friend assembly
-    /// and with no call site in the base, any non-private application method through row
-    /// metadata, and reads the statics every application .cctor sets, so each is a root.
-    /// A <c>[ConstEval]</c> method keeps only its declaration: a patch cannot call it.</summary>
-    private void SeedExportContract()
-    {
-        if (!_hotUpdateBase)
-            return;
-        foreach (var cls in Classes.ToList())
-        {
-            // Undecoded specializations wait for ReachExportContractInstances, which covers
-            // the ones the program reaches whenever they appear; decoding them here would
-            // root every app generic named anywhere. Whatever IS decoded by now (a generic
-            // base of a non-generic class, via BuildVtables) is seeded.
-            if (cls.Module != AppModule || !cls.MembersReady)
-                continue;
-            foreach (var m in cls.Methods)
-                if (m.Rva != 0 && (m.Name == ".cctor" || !m.IsPrivate) && m.ConstantMode != ConstantMode.ConstEval)
-                    Reach(m);
-        }
-    }
-
-    private int _exportContractCursor;
-    private int _exportContractDepth = -1;
-    private readonly HashSet<ClassInfo> _exportContractInstances = new();
-
-    /// <summary>The export contract over closed instantiations of application generics:
-    /// the base ABI lists every instantiation the image carries, and a patch binds any
-    /// non-private method of one. Covers each instantiation a reached body belongs to, up
-    /// to the generic depth reached before the first walk, so a contract body that nests
-    /// its own type deeper cannot feed the walk up to the instantiation bound. Generic
-    /// methods stay with the hotupdate-refs roots. Driven by discovery's fixpoint and again
-    /// each compile round.</summary>
-    internal void ReachExportContractInstances()
-    {
-        if (!_hotUpdateBase)
-            return;
-        if (_exportContractDepth < 0)
-            _exportContractDepth = MaxGenericArgDepth;
-        var order = Reachable.Order;
-        bool reached = false;
-        while (_exportContractCursor < order.Count)
-        {
-            var cls = order[_exportContractCursor++].DeclaringClass;
-            if (cls.Module != AppModule || cls.GenericArity == 0 || cls.GenericDepth > _exportContractDepth
-                || ContainsCanonPlaceholder(cls) || ContainsGenericVar(cls) || !_exportContractInstances.Add(cls))
-                continue;
-            foreach (var m in cls.EnsureMembers().Methods.ToList())
-            {
-                if (m.Rva == 0 || m.IsPrivate || m.Name == ".cctor" || m.Context.MethodArgs.Length > 0
-                    || m.Module.Reader.GetMethodDefinition(m.Handle).GetGenericParameters().Count > 0
-                    || m.ConstantMode == ConstantMode.ConstEval || _backend?.ShouldSkipMethodBody(cls, m) == true)
-                    continue;
-                // A patch enters it through its row, which runs the initializer it triggers.
-                Reach(m);
-                ReachRootInitializer(m);
-                reached = true;
-            }
-        }
-        if (reached)
-            DrainReachability();
     }
 
     /// <summary>What reflection runs over delegates with no site naming a body: the Clone

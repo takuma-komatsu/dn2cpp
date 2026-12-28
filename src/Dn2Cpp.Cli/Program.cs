@@ -33,6 +33,8 @@ var linkXmlFiles = new List<string>();
 bool sharedGenerics = true;
 bool obfuscate = false;
 bool hotupdateBase = false;
+bool runtimeIL = false;
+var retainedIL = new List<string>();
 bool emitPatch = false;
 string baseAbiPath = "";
 uint patchVersion = 0;
@@ -193,6 +195,13 @@ for (int i = 0; i < args.Length; i++)
         // per-item detail. A flag rather than an env var for consistency; it
         // changes no emitted byte.
         verbose = true;
+    }
+    else if (args[i] == "--runtime-il")
+        runtimeIL = true;
+    else if (args[i] == "--retain-il" && i + 1 < args.Length)
+    {
+        runtimeIL = true;
+        retainedIL.Add(args[++i]);
     }
     else if (args[i] == "--hotupdate-base")
     {
@@ -611,7 +620,7 @@ if (generateBindings)
 
 if (string.IsNullOrEmpty(input))
 {
-    Console.Error.WriteLine("Usage: dn2cpp <assembly.dll> [-o <output-dir>] [-r <ref.dll>] [--no-default-ref <DnZlib|DnBrotli|DnZstd|DnHttp>] [--direct-pinvoke <module[!entrypoint]|*>] [--auto-ref] [--stripping-level <high|medium|low>] [--no-ildiet] [--ildiet-output <dir>] [--ildiet-skip-assembly <name>] [--ildiet-arg <argument>] [--link-xml <file>] [--project-root <dir>] [--link-feature <com|sre|remoting>] [--jobs <n>] [--fp-mode <strict|precise>] [--no-shared-generics] [--obfuscate] [--shadow-stack] [--fast-linq] [--no-metadata-compression] [--reflection-metadata <type>=native|packed] [--reflection-trim-level <none|conservative|aggressive>] [--reflection-root <Type.Full.Name>] [--no-manifest-resources <Assembly>] [--manifest-resource-root <manifest.name>] [--trim-godot-classes] [--godot-class-root <Godot.Full.Name>] [--max-heap-mb <n>] [--verbose] [--dump-isa-surface <file>] [--gdextension [--godot-api <extension_api.json>]] [--dotnet-module] [--hotupdate-base] [--emit-patch <patch.dll> --base-abi <base-abi.json> [--patch-version <n>] [--patch-stackcode]] [--generate-bindings <extension_api.json>] [--check-wasm-imports <side.wasm> <main.wasm> [<main.js>] [--peer-module <peer.wasm>]...] [--set-wasm-initial-memory <main.wasm> <MiB>] [--print-runtime-dir]");
+    Console.Error.WriteLine("Usage: dn2cpp <assembly.dll> [-o <output-dir>] [-r <ref.dll>] [--no-default-ref <DnZlib|DnBrotli|DnZstd|DnHttp>] [--direct-pinvoke <module[!entrypoint]|*>] [--auto-ref] [--stripping-level <high|medium|low>] [--no-ildiet] [--ildiet-output <dir>] [--ildiet-skip-assembly <name>] [--ildiet-arg <argument>] [--link-xml <file>] [--project-root <dir>] [--link-feature <com|sre|remoting>] [--jobs <n>] [--fp-mode <strict|precise>] [--no-shared-generics] [--obfuscate] [--shadow-stack] [--fast-linq] [--no-metadata-compression] [--reflection-metadata <type>=native|packed] [--reflection-trim-level <none|conservative|aggressive>] [--reflection-root <Type.Full.Name>] [--no-manifest-resources <Assembly>] [--manifest-resource-root <manifest.name>] [--trim-godot-classes] [--godot-class-root <Godot.Full.Name>] [--max-heap-mb <n>] [--verbose] [--dump-isa-surface <file>] [--gdextension [--godot-api <extension_api.json>]] [--dotnet-module] [--hotupdate-base] [--runtime-il] [--retain-il Assembly::Type[::Method]] [--emit-patch <patch.dll> --base-abi <base-abi.json> [--patch-version <n>] [--patch-stackcode]] [--generate-bindings <extension_api.json>] [--check-wasm-imports <side.wasm> <main.wasm> [<main.js>] [--peer-module <peer.wasm>]...] [--set-wasm-initial-memory <main.wasm> <MiB>] [--print-runtime-dir]");
     return 1;
 }
 
@@ -643,17 +652,6 @@ if (godotClassRoots.Count != 0 && (!dotnetModule || (!useILDiet && !trimGodotCla
     Console.Error.WriteLine("error: --godot-class-root requires --dotnet-module with ILDiet or --trim-godot-classes");
     return 1;
 }
-// A hot-update base build must keep every wrapper patch code could bind against
-// — the same whole-surface contract that disables reflection trimming there.
-// Warn and disable rather than rejecting the base build.
-if (trimGodotClasses && hotupdateBase)
-{
-    Console.Error.WriteLine(
-        "[dn2cpp] --trim-godot-classes is ignored under --hotupdate-base: a patch "
-        + "may bind against any engine wrapper, so the base image keeps them all.");
-    trimGodotClasses = false;
-}
-
 if (emitPatch && obfuscate)
 {
     Console.Error.WriteLine("error: --obfuscate does not support hot-update patch emission");
@@ -695,6 +693,8 @@ return TranspileDriver.Run(new TranspileOptions
     SharedGenerics = sharedGenerics,
     Obfuscate = obfuscate,
     HotupdateBase = hotupdateBase,
+    RuntimeIL = runtimeIL,
+    RetainedIL = retainedIL,
     HotupdateRefs = hotupdateRefs,
     NoAdoptAsync = noAdoptAsync,
     CutMethods = cutMethods,

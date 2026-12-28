@@ -14,7 +14,7 @@ namespace Dn2Cpp.Runtime;
 /// name lookups; a missing directory loads nothing.
 ///
 /// The bodies below never run: the transpiler maps this type to runtime
-/// intrinsics (<c>dn2cpp_hotupdate_run/load/load_dir</c>), and real .NET has no
+/// intrinsics (<c>dn2cpp_hotupdate_run/run_il/load/load_dir</c>), and real .NET has no
 /// interpreter to run a BPI against.</summary>
 public static class HotUpdate
 {
@@ -27,4 +27,10 @@ public static class HotUpdate
     /// <summary>Returns the number of BPIs actually loaded.</summary>
     public static int LoadDirectory(string dirPath) =>
         throw new NotSupportedException("Dn2Cpp.Runtime.HotUpdate.LoadDirectory is a dn2cpp intrinsic (no managed implementation)");
+
+    /// <summary>Convert and run trusted managed IL on a --runtime-il image.
+    /// For a library, name a unique static void method as Type::Method.
+    /// Omit baseAbi to use the image's own ABI contract.</summary>
+    public static void RunIL(byte[] assembly, string? entry = null, byte[][]? references = null, string? baseAbi = null) =>
+        throw new NotSupportedException("HotUpdate.RunIL requires a dn2cpp --runtime-il image");
 }

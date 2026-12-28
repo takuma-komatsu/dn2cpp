@@ -15,6 +15,7 @@
          the emit-patch converter resolves them name-based into BPI imports
          bound against the running base at load time. -->
     <ProjectReference Include="../HotUpdateCoreLibBase/HotUpdateCoreLibBase.csproj" />
+    <ProjectReference Include="../HotUpdateCoreLibBadPatch/HotUpdateCoreLibBadPatch.csproj" Aliases="peer" />
   </ItemGroup>
 
 </Project>

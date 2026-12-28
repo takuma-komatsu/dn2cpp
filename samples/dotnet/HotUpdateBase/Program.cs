@@ -77,9 +77,8 @@ public sealed class Badge : IDescribable
 
 // A stateful AOT class the hot-update interpreter touches from patch code:
 // instance + static fields, a constructor, an instance method, a virtual
-// method (overridden below), and a static helper. The base Main exercises
-// every member so tree-shaking keeps them — with their reflection metadata
-// and vtable slots — in the base image the patch imports bind against.
+// method (overridden below), and a static helper. The patch import roots
+// keep the member tables independently of the calls in Main.
 public class Counter
 {
     public static int TotalCounters;

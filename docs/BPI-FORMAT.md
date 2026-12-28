@@ -5,8 +5,9 @@ The distributable format for dn2cpp hot update.
 ## Purpose and invariants
 
 A **Baked Patch Image (BPI)** is a binary produced by baking a managed DLL (a
-patch) into an interpretation-optimized form **at build time**. The core
-invariants:
+patch) into concrete bytecode. The CLI can produce a distributable file.
+An opt-in base can also bake a private image in memory. Both obey these
+invariants.
 
 1. **Position independence**: every cross-reference inside the blob is either
    a table index or a byte offset from the blob start. **No absolute pointers
@@ -17,9 +18,68 @@ invariants:
    ImportBinding array (proportional to import count) + the patch types'
    `Dn2CppTypeInfo`/vtables (proportional to type count). Not proportional to
    code size.
-4. **No token resolution, IL decoding, or signature parsing exists in the
-   runtime.** The converter (`dn2cpp --emit-patch`) has done all of it; only
-   the results are baked into the BPI.
+4. **Execution uses resolved operands.** IL decoding, metadata-token resolution
+   and signature parsing finish during conversion and binding. Neither interpreter
+   loop consults a PE or performs generic substitution.
+
+## In-memory conversion
+
+`HotUpdate.RunIL(byte[] assembly, string? entry = null, byte[][]? references = null,
+string? baseAbi = null)` accepts trusted managed PE bytes. The default entry is
+the PE's managed entry point. A unique `Namespace.Type::Method` can also be
+selected on a library. Both require a static parameterless void method. Supply
+reference PEs to check referenced metadata and an optional matching
+`base-abi.json` string to override the embedded manifest. References supply
+metadata only. All imports must still bind against the live base. There is
+no dependency search, file output, JIT or generation of WebAssembly modules.
+
+The AOT converter uses the register encoding. Temporary binding records for
+runtime generic imports travel beside the blob and are consumed once by the
+loader. It resolves each argument in its assembly scope, follows type
+forwarders and matches the ordered type handles even for AOT types and
+methods.
+The loader checks the same header, ABI hash, imports and bytecode as a file
+load. It owns an aligned GC allocation for the blob and retains the image for
+the lifetime of the process. Neither the caller's buffer nor the temporary
+binding records are required during execution. File patches keep their
+existing version, records and missing-instantiation checks.
+
+`--retain-il Assembly::Type[::Method]` selects an auto-layout, concrete,
+top-level generic class or a unique static generic method on a non-generic
+class. Use the CLR name including generic arity. A class supplies its fields,
+constructors and non-generic methods. Fields and signatures can refer to
+the same specialization, as in `Node<T>.Next`. A closed type already in the
+base can receive virtual and interface calls even when retained IL supplies
+its constructor. A retained static method uses its declaring type's AOT
+initialization guard under the usual precise initialization rules.
+
+References to other definitions use the caller's type and method arguments.
+The resulting members must be bindable BPI imports. For example, a retained
+method can use `List<T>.Add` with the closed list rooted by `--hotupdate-refs`.
+An intrinsic such as `Array.Empty<T>()` has no callable import row even
+when the AOT helper is present. The loader reports an unresolved import.
+
+Calls back into the same specialization are local edges. A cycle that
+would need another unfinished specialization is refused. The same patch
+instruction and dispatch limits apply after
+substitution. In particular, assigning `default(T)` to a field can emit
+`ldflda` or `ldsflda` followed by `initobj`. Conversion rejects these field
+addresses even in a retained initializer.
+
+Arguments can be registered non-generic reference types or
+Boolean, Char, Int32, Int64, Single and Double. Pre-generate other supported
+AOT shapes with `--hotupdate-refs`. Nested generic arguments, arbitrary
+struct ABIs, thread statics and declarations of new virtual slots stay
+outside this path.
+
+A receiver and slot identify virtual and interface targets. A delegate
+closure or contextual invoker carries the image and method identity. These
+paths share the base's typed bridges. Only context-free field accessors and
+initializer guards consume the fixed pool in `dn2cpp_runtime_il.cpp`. A field
+uses one slot for its getter/setter pair and an initializer uses one.
+Slots live with the closed type. Insufficient capacity fails the entire
+specialization before assignment. Set `DN2CPP_RUNTIME_IL_TRACE=1` to report
+conversions and pool usage on standard error.
 
 ## Conventions
 
@@ -116,8 +176,9 @@ is encoded as a Type import with `aux0` bit 0 set, named by the CLR array name
 Primitive code, a type Import, or a PatchEntity TypeTable index — so no new
 EntityRef tag is consumed). The loader binds it by name against the type
 registry first (a hit is the base image's precise per-element array type-info)
-and otherwise constructs an array type-info from the resolved element **after
-patch-type construction** (§Load step 5b), so patch-class elements resolve too.
+or reuses the array handle of a shared AOT signature with the same element
+type. It constructs the remaining arrays **after patch-type construction**
+(§Load step 5b), so patch-class elements resolve too.
 Only single-dimension zero-based arrays over the fenced element kinds exist.
 
 The `sigShape` string (both here and in MethodTable) is the transpiler's
@@ -910,12 +971,19 @@ build, consumed by `--emit-patch`) is:
 ```
 
 The converter requires the current sidecar version and all four maps below.
-`vtables` carries the vtable layout of every emitted class that has a live
+Both file and in-memory patches use the base's ordinary stripping and reflection
+policy. Preserve external imports with `link.xml`, `[Preserve]` or
+`--hotupdate-refs`. A direct call in the base can keep a body without retaining
+its lookup row. The loader reports an unresolved import if the required row or
+callable target is missing. Dispatch maps and their native trampolines cover
+non-generic interfaces and unsealed classes whose metadata the image retains.
+
+`vtables` carries the vtable layout of each such class with a live
 vtable (the same per-slot SigKeys as the contract's V lines, so the manifest
 cannot drift from the hash): the converter resolves a patch override to its
 frozen slot index here, without loading the base assembly, and bakes the
 list's length as the VtableDescTable's `vtableLen`. `interfaces` mirrors that
-for every emitted interface (the same per-slot SigKeys as the I lines): the
+for each such interface (the same per-slot SigKeys as the I lines): the
 converter resolves a patch interface-implementation to its frozen slot and
 bakes the list's length as the ItfDesc entry's `fullSlotCount`.
 `instantiations` maps every emitted **closed generic reference-type**
@@ -994,17 +1062,15 @@ prefix, keeping named types disjoint from structural identities. This rendering
 also leads generic-method import shapes, so same-ABI function signatures remain
 distinct without changing native parameter or return marshalling.
 
-**Missing-AOT-instantiation boundary.** An instantiation the base image never
+**File-patch boundary.** An instantiation the base image never
 emitted is absent from the `instantiations` map, so the converter rejects it
 with `NotSupportedException` (`--emit-patch` exit 2) — HybridCLR's rule that a
-generic instantiation absent from the AOT image is unavailable. The escape
-hatch is a **`hotupdate-refs.txt`** root file: a `--hotupdate-base` build reads
-it via `--hotupdate-refs <file>` (one root per line, CLR type names, `#`
-comments), resolves each open definition by name+arity and its arguments,
-instantiates the specialization, and **reaches every one of its methods** (the
-base cannot know which members the patch will call), so the whole
-instantiation is emitted and listed. A generic type the base uses itself needs
-no root; one only the patch uses does.
+generic instantiation absent from the AOT image is unavailable. Use
+`--hotupdate-refs <file>` to root closed types (one CLR name per line, `#`
+comments). For example, `Example.Box[System.String]` preserves the closed type
+and its fields and non-generic methods. An instantiation listed in the map
+still needs the particular member used by the patch. A plain
+`Example.Service::Run` root selects the named method overloads.
 
 ### Generic methods
 
@@ -1081,7 +1147,7 @@ An AOT `callvirt` site a patch can override loads `receiver->type->vtable[slot]`
 as a raw function pointer and calls it with the slot's AOT C++ signature, so
 pointing a slot at an interpreted method needs a native bridge with exactly that
 ABI. A `--hotupdate-base` build pre-emits one **N2M trampoline per distinct
-(slot, signature shape) pair** over the emitted classes' vtables — a set known
+(slot, signature shape) pair** over the dispatch map's vtables — a set known
 and finite at base-build time (the contract's V lines), with the slot number
 safely baked in under the slot-freeze rule. Each trampoline (receiver typed as
 the base object pointer) packs its arguments into interpreter slots (i32
@@ -1099,7 +1165,7 @@ loudly; slots whose signature falls outside the bridged marshalling shapes
 converter's method fence rejects such override shapes at bake time.
 
 **Interface trampolines.** A `--hotupdate-base` build pre-emits one **N2M
-interface trampoline per (emitted interface, method slot)** with a bridgeable
+interface trampoline per (mapped interface, method slot)** with a bridgeable
 signature, plus a second registration table (`dn2cpp_n2m_itf_trampolines[]` /
 `dn2cpp_n2m_itf_trampoline_count`, rows of `{ itf, slot, fnPtr }`). An interface
 method's identity is `(interface, slot)` — the interface pointer disambiguates
@@ -1250,8 +1316,8 @@ i.e. `+=`/`-=`) is a conversion-time rejection.
    - Type → the type-name registry (may stay null for a pure intrinsic anchor
      like `System.Console`; a member bind against a null type throws). An
      SZArray record whose CLR array name hits the registry binds the base
-     image's precise per-element array type-info here; a miss defers to step 5b
-     (never a bind failure — an array value is always a plain reference).
+     image's precise per-element array type-info here. A miss defers to step 5b
+     unless a shared AOT method supplies the matching array handle.
    - Method → first the runtime's **intrinsic import table** (exact declaring
      type + name + staticness + `sigShape`): the hand-curated surface for
      intrinsic types with no emitted bodies — the `Console.WriteLine`
@@ -1524,9 +1590,9 @@ list below.
 - **No unloading** (append-only loading; avoids stale patch-type instances).
   Same-name re-loads follow §Load step 6: the newest registration wins in name
   lookups, old instances keep their old type-info.
-- **Generic instantiations absent from the AOT image**: without a
-  pre-reference in the base (`hotupdate-refs.txt`),
-  `dn2cpp_throw_not_supported` (the same AOT boundary as HybridCLR).
+- **Missing generic instantiations.** File patches require pre-emission
+  (`hotupdate-refs.txt`). The [in-memory path](#in-memory-conversion)
+  can use an eligible template or explicitly retained definition.
 - **Inter-patch dependencies**: references are limited to the base image + the
   same BPI (a multi-BPI dependency graph is future work). Patch bases in
   particular must live in the same BPI.

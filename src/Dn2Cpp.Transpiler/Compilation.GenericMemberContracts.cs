@@ -127,7 +127,17 @@ internal sealed partial class Compilation
             var type = EnsureShape(_pendingContractTypes.Dequeue());
             ApplyDynamicDependencyTemplates(type);
             if (type.GenericArity != 0)
+            {
                 NoteGenericParameterContracts(type.Module, type.Handle, type.Context.TypeArgs);
+                // A retained constructor can allocate an existing AOT specialization
+                // even when the base only touches its static storage.
+                if (IsRetainedILOwner(type) && !ContainsCanonPlaceholder(type) && !ContainsGenericVar(type))
+                {
+                    // Referenced assemblies otherwise permit an opaque layout.
+                    NoteForceEmit(type);
+                    ReachAllocatedType(type);
+                }
+            }
             if (type.BaseClass is { } parent)
                 NoteTypeContracts(parent);
             foreach (var contract in type.Interfaces)

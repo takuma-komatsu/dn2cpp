@@ -229,6 +229,11 @@ internal sealed partial class AssemblyDiet
 
     private void ApplyPlan(DietPlan plan)
     {
+        // A referenced executable can lose Main along with its declaring
+        // type. Cecil cannot write an entry-point token for a removed row.
+        foreach (var assembly in _assemblies)
+            if (!assembly.Copy && assembly.Index != 0 && assembly.Assembly.EntryPoint is { } entry && !KeepsMethod(entry))
+                assembly.Assembly.EntryPoint = null;
         foreach (var item in plan.Types) ApplyTypePlan(item);
         foreach (var redirect in plan.Redirects)
         {

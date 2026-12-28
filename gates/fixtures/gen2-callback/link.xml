@@ -5,4 +5,13 @@
       <method name="Finalize" />
     </type>
   </assembly>
+  <assembly fullname="Gen2CallbackBase">
+    <type fullname="Gen2CallbackInterp.OrdinaryImported" preserve="nothing">
+      <method name=".ctor" />
+      <field name="Value" />
+    </type>
+    <type fullname="Gen2CallbackInterp.BoundaryAssertions" preserve="nothing">
+      <method name="IsAllocationMessage" />
+    </type>
+  </assembly>
 </linker>
