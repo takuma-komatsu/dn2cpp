@@ -3,19 +3,10 @@ using SRME = System.Reflection.Metadata.Ecma335.MetadataTokens;
 
 namespace Dn2Cpp;
 
-/// <summary>The <c>--emit-patch</c> driver: bakes a managed patch assembly into
-/// a Baked Patch Image (docs/BPI-FORMAT.md) for the hot-update interpreter. The
-/// converter is an ordinary build-time consumer of <see cref="Compilation"/> —
-/// metadata loading, signature decoding, and reachability run unchanged; only
-/// the results are re-encoded, so the normal transpile pipeline carries no
-/// patch awareness.
-///
-/// The supported patch surface — the type/member/body fence, what each shape
-/// bakes into, and what stays outside — is specified in docs/BPI-FORMAT.md
-/// §"Conversion surface (the patch fence)" (with §"Carve-outs" for the
-/// boundary list). Everything outside the fence throws
-/// <see cref="NotSupportedException"/> at conversion.</summary>
-internal static class PatchConverter
+/// <summary>Both the CLI and the optional AOT converter bake concrete
+/// methods with the same signature, operand and control-flow checks.
+/// See docs/BPI-FORMAT.md for the conversion surface.</summary>
+internal static partial class PatchConverter
 {
     /// <summary>Operand-kind hint values baked into arithmetic/comparison/
     /// conversion/branch instructions (docs/BPI-FORMAT.md "Operand-kind
@@ -149,7 +140,7 @@ internal static class PatchConverter
             // loads the base, so a base-image generic type is bound by name like
             // any external reference type (docs/BPI-FORMAT.md "instantiations").
             // The resolver must be live before Build() decodes patch signatures.
-            // HotUpdatePosture: the patch model must keep every branch arm — the
+            // ConvertingPatch: the patch model must keep every branch arm — the
             // typeof fold could otherwise prune a call the interpreted patch body
             // still takes at run time.
             // SharedGenerics off: the converter emits no C++ — its model feeds the
@@ -169,256 +160,13 @@ internal static class PatchConverter
             // CheckDefaultRefSymmetry rejects it above against the sidecar's record.
             var compilation = Compilation.Create(paths, new TranspileOptions
             {
-                ExternalGenericResolver = (openDef, args) => ResolveExternalGeneric(baseInstantiations, openDef, args),
-                HotUpdatePosture = true,
+                ExternalGenericResolver = (openDef, args) => ResolveExternalGeneric(baseInstantiations, openDef.ExternalName!, args),
+                ConvertingPatch = true,
                 SharedGenerics = false,
             });
 
             var w = new BpiWriter();
-            // Import dedupe: type imports by FullName; method imports by
-            // declaring type + name + staticness + sigShape; field imports by
-            // declaring type + name.
-            var typeImports = new Dictionary<string, uint>(StringComparer.Ordinal);
-            var methodImports = new Dictionary<string, uint>(StringComparer.Ordinal);
-            var fieldImports = new Dictionary<string, uint>(StringComparer.Ordinal);
-            uint entryMethodIdx = 0xFFFFFFFFu;
-
-            // Pass 1: fence every baked type/method and assign its
-            // TypeTable/MethodTable index up front, so bodies can reference
-            // forward (an intra-patch call operand is a method-table index; a
-            // patch-typed slot reference is a type-table index). A `.cctor`
-            // goes FIRST in its type's run (the has-cctor TypeRecord flag
-            // points the runtime's lazy guard at MethodTable[methodStart]) and
-            // is baked whenever it has a body — lazy initialization must run
-            // even when no reachability edge reaches the initializer itself.
-            var collected = new List<(ClassInfo Class, List<MethodInfo> Baked, bool HasCctor)>();
-            // Per patch type: the base-image interfaces it implements, each with
-            // the (slot, interpreted implementing method) pairs. Computed here so
-            // FenceType can exempt interface-implementation methods from the
-            // new-virtual-slot fence, and pass 2 can bake the ItfDesc run.
-            var itfImplsByType = new Dictionary<ClassInfo, List<(string ItfName, List<(uint Slot, MethodInfo Impl)> Slots)>>();
-            // Snapshot. Reading a specialization's .Methods decodes it, decoding instantiates
-            // the generics its signatures name, and those are appended to Classes — which is
-            // the list being walked. The emit-patch flow never goes through
-            // CppEmitter.ComputeEmitted, so nothing has decoded the app module's
-            // specializations before this point; here is where it would first happen.
-            foreach (var c in compilation.Classes.ToList())
-            {
-                if (c.Module != compilation.AppModule)
-                    continue;
-                // A patch may implement a base-image interface, but declaring one
-                // in the patch is not supported — its slots are frozen in no base
-                // ABI, so nothing anchors its dispatch. Reject here (a fields-only
-                // or all-abstract interface would otherwise skip the collect
-                // below and dodge FenceType).
-                if (c.IsInterface)
-                    throw new NotSupportedException($"emit-patch: patch type {c.FullName} must be a plain class (declaring an interface in a patch is not supported — implement a base-image interface instead)");
-                var baked = new List<MethodInfo>();
-                MethodInfo? cctor = null;
-                foreach (var m in c.Methods)
-                {
-                    if (m.Rva == 0)
-                        continue;
-                    if (m.IsStatic && m.Name == ".cctor")
-                        cctor = m;
-                    // A virtual override bakes even without a patch-side call
-                    // edge: its callers can be AOT callvirt sites the
-                    // reachability walk never sees (dispatch reaches it through
-                    // the patched vtable slot).
-                    else if (compilation.Reachable.Contains(m) || m.IsVirtual)
-                        baked.Add(m);
-                }
-                // A type is baked when anything of it is: reachable methods, a
-                // static constructor (a fields-only type still initializes
-                // lazily), or fields another patch type touches.
-                bool hasFields = false;
-                foreach (var f in c.Fields)
-                    if (!f.IsLiteral)
-                        hasFields = true;
-                if (baked.Count == 0 && cctor is null && !hasFields)
-                    continue;
-                if (cctor is not null)
-                    baked.Insert(0, cctor);
-
-                var itfImpls = ResolveTypeInterfaces(compilation, c, baseInterfaces);
-                itfImplsByType[c] = itfImpls;
-                var itfImplMethods = new HashSet<MethodInfo>();
-                foreach (var (_, slots) in itfImpls)
-                    foreach (var (_, impl) in slots)
-                        itfImplMethods.Add(impl);
-                FenceType(c, itfImplMethods);
-                collected.Add((c, baked, cctor is not null));
-            }
-
-            // TypeTable order is base-before-derived: a patch type's patch
-            // base (if any) bakes at a smaller index, so the loader constructs
-            // types in one pass (each base type-info — and the instance size
-            // the derived field append builds on — exists before its derived
-            // types). Ordering by patch-base-chain depth is enough (a base is
-            // always strictly shallower); the sort is stable, so unrelated
-            // types keep their declaration order.
-            var patchClasses = new List<(ClassInfo Class, List<MethodInfo> Baked, uint MethodStart, bool HasCctor)>();
-            var typeIndex = new Dictionary<ClassInfo, uint>();
-            var methodIndex = new Dictionary<MethodInfo, uint>();
-            var fieldIndex = new Dictionary<FieldDefinitionHandle, PatchField>();
-            uint nextMethodIdx = 0;
-            foreach (var (c, baked, hasCctor) in collected.OrderBy(e => PatchBaseDepth(e.Class)))
-            {
-                typeIndex[c] = (uint)patchClasses.Count;
-                patchClasses.Add((c, baked, nextMethodIdx, hasCctor));
-                foreach (var m in baked)
-                {
-                    FenceMethod(compilation, m);
-                    methodIndex[m] = nextMethodIdx;
-                    nextMethodIdx++;
-                }
-            }
-
-            // Pass 1b: bake the FieldTable — after every patch type has its
-            // index, so a patch-class-typed field can reference forward.
-            // Static fields get image-consecutive staticSlot indices; instance
-            // fields carry only their per-type declaration ordinal in `offset`
-            // (the loader assigns real byte offsets against the live base
-            // layout — the converter never computes numeric layout).
-            var fieldRuns = new (uint Start, uint Count)[patchClasses.Count];
-            uint nextStaticSlot = 0;
-            for (int t = 0; t < patchClasses.Count; t++)
-            {
-                var c = patchClasses[t].Class;
-                uint fieldStart = w.FieldCount;
-                uint instanceOrdinal = 0;
-                foreach (var f in c.Fields)
-                {
-                    if (f.IsLiteral)
-                        continue;
-                    var (typeRef, kind) = EncodeSlot(compilation, w, typeImports, typeIndex, f.Type, c.FullName,
-                        $"{(f.IsStatic ? "static " : "")}field {f.Name}");
-                    uint fieldIdx = f.IsStatic
-                        ? w.AddField(
-                            nameOff: w.InternName(f.Name),
-                            typeRef: typeRef,
-                            offset: 0,
-                            flags: 0x1, // static (mirrors DN2CPP_FLDA_STATIC)
-                            staticSlot: nextStaticSlot++)
-                        : w.AddField(
-                            nameOff: w.InternName(f.Name),
-                            typeRef: typeRef,
-                            offset: instanceOrdinal++,
-                            flags: 0,
-                            staticSlot: 0xFFFFFFFFu);
-                    fieldIndex[f.Handle] = new PatchField
-                    {
-                        FieldIdx = fieldIdx,
-                        TypeIdx = (uint)t,
-                        IsStatic = f.IsStatic,
-                        Kind = kind,
-                    };
-                }
-                fieldRuns[t] = (fieldStart, w.FieldCount - fieldStart);
-            }
-
-            // Pass 2: bake bodies. Record append order matches the pass-1 index
-            // assignment, so AddMethod returns the pre-assigned indices.
-            for (int t = 0; t < patchClasses.Count; t++)
-            {
-                var (c, baked, methodStart, hasCctor) = patchClasses[t];
-                // Virtual overrides: each resolves to its frozen base-image
-                // vtable slot (manifest V lines) — stamped into the
-                // MethodRecord and collected into the type's VtableDesc run,
-                // which the loader applies to the copied base vtable.
-                var overrides = new List<(uint Slot, uint MethodIdx)>();
-                foreach (var m in baked)
-                {
-                    var body = m.DeclaringClass.Module.PE.GetMethodBody(m.Rva);
-                    var frame = BuildFrame(compilation, w, typeImports, typeIndex, m, body);
-                    uint localSigOff = w.LocalSigCount;
-                    foreach (var slotRef in frame.SlotRefs)
-                        w.AddLocalSig(slotRef);
-                    uint codeOff = (uint)w.CodeByteLength;
-                    var (insnCount, maxStack, ehStart, ehCount) = BakeBody(compilation, w, typeImports, methodImports, fieldImports, typeIndex, methodIndex, fieldIndex, m, body, frame, regCode);
-                    uint vtableSlot = 0xFFFFu;
-                    // A class-virtual override occupies a frozen base vtable slot;
-                    // a new virtual slot that is a base-image interface
-                    // implementation occupies no class vtable slot (0xFFFF) — it is
-                    // reached through the interface-dispatch map (the ItfDesc run
-                    // below), not the vtable.
-                    if (m.IsVirtual && !m.IsNewSlot)
-                    {
-                        vtableSlot = ResolveOverrideSlot(baseVtables, c, m);
-                        overrides.Add((vtableSlot, methodIndex[m]));
-                    }
-                    uint idx = w.AddMethod(
-                        nameOff: w.InternName(m.Name),
-                        declTypeIdx: (uint)t,
-                        sigShapeOff: w.InternName(SigShape(m.Signature)),
-                        maxStack: maxStack,
-                        localCount: (uint)frame.LocalKinds.Length,
-                        argCount: (uint)frame.ArgKinds.Length,
-                        localSigOff: localSigOff,
-                        codeOff: codeOff,
-                        codeInsnCount: insnCount,
-                        ehStart: ehStart,
-                        ehCount: ehCount,
-                        vtableSlot: vtableSlot);
-                    if (compilation.EntryPoint == m)
-                        entryMethodIdx = idx;
-                    if (itfImplsByType.Values.Any(entries => entries.Any(entry => entry.Slots.Any(slot => slot.Impl == m))))
-                        BakeInterfaceMethodMetadata(compilation, w, typeImports, typeIndex, m, idx);
-
-                }
-
-                // ItfDesc run: for each base-image interface this type
-                // implements, its import + full slot count + the (slot,
-                // implementing patch method) pairs. The loader builds an extended
-                // interface-dispatch map from it (base entries + these overrides,
-                // each overridden slot filled with an N2M interface trampoline).
-                uint itfDescOff = 0xFFFFFFFFu;
-                var typeItfImpls = itfImplsByType[c];
-                if (typeItfImpls.Count > 0)
-                {
-                    var itfEntries = new List<(uint ItfImport, uint FullSlotCount, List<(uint Slot, uint MethodIdx)> Impls)>();
-                    foreach (var (itfName, slots) in typeItfImpls)
-                    {
-                        uint itfImport = ImportRef(TypeImportOf(w, typeImports, itfName));
-                        uint fullSlotCount = (uint)baseInterfaces[itfName].Count;
-                        var impls = new List<(uint Slot, uint MethodIdx)>();
-                        foreach (var (slot, impl) in slots)
-                            impls.Add((slot, methodIndex[impl]));
-                        itfEntries.Add((itfImport, fullSlotCount, impls));
-                    }
-                    itfDescOff = w.AddItfDesc(itfEntries);
-                }
-
-                uint vtableDescOff = 0xFFFFFFFFu;
-                if (overrides.Count > 0)
-                {
-                    // The desc leads with the base vtable's total slot count —
-                    // the copy length the loader needs (Dn2CppTypeInfo carries
-                    // no vtable length; the manifest's slot list is the same V
-                    // lines the ABI hash freezes against the live base). The
-                    // AOT ancestor owns every occupiable slot, so its count is
-                    // the length for patch-derived types too.
-                    var baseSlots = baseVtables[AotAncestorName(c)!];
-                    vtableDescOff = w.AddVtableDesc((uint)baseSlots.Count, overrides);
-                }
-
-                w.AddType(
-                    nameOff: w.InternName(c.FullName),
-                    baseRef: BakeBaseRef(w, typeImports, typeIndex, c),
-                    flags: hasCctor ? TypeFlagHasCctor : 0,
-                    itfDescOff: itfDescOff, // repurposed instanceSize slot; loader owns layout
-                    fieldStart: fieldRuns[t].Start,
-                    fieldCount: fieldRuns[t].Count,
-                    methodStart: methodStart,
-                    methodCount: (uint)baked.Count,
-                    vtableDescOff: vtableDescOff);
-            }
-
-            if (entryMethodIdx == 0xFFFFFFFFu)
-                throw new NotSupportedException("emit-patch: the patch assembly has no reachable entry point (build it as an Exe with a static void Main())");
-
-            byte[] blob = w.Finish(baseHash, entryMethodIdx, patchVersion, regCode ? BpiFlagRegCode : 0u);
-
+            byte[] blob = Bake(compilation, w, baseVtables, baseInterfaces, baseHash, patchVersion, regCode, false);
             Directory.CreateDirectory(outDir);
             string fileName = Path.GetFileName(patchDll);
             int dot = fileName.LastIndexOf('.');
@@ -433,6 +181,268 @@ internal static class PatchConverter
             Console.Error.WriteLine($"error: {ex.Message}");
             return 2;
         }
+    }
+
+    private static byte[] Bake(Compilation compilation, BpiWriter w,
+        Dictionary<string, List<string>> baseVtables, Dictionary<string, List<string>> baseInterfaces,
+        ulong baseHash, uint patchVersion, bool regCode, bool retained)
+    {
+        // Import dedupe: type imports by FullName; method imports by
+        // declaring type + name + staticness + sigShape; field imports by
+        // declaring type + name.
+        var typeImports = new Dictionary<string, uint>(StringComparer.Ordinal);
+        var methodImports = new Dictionary<string, uint>(StringComparer.Ordinal);
+        var fieldImports = new Dictionary<string, uint>(StringComparer.Ordinal);
+        uint entryMethodIdx = 0xFFFFFFFFu;
+
+        // Pass 1: fence every baked type/method and assign its
+        // TypeTable/MethodTable index up front, so bodies can reference
+        // forward (an intra-patch call operand is a method-table index; a
+        // patch-typed slot reference is a type-table index). A `.cctor`
+        // goes FIRST in its type's run (the has-cctor TypeRecord flag
+        // points the runtime's lazy guard at MethodTable[methodStart]) and
+        // is baked whenever it has a body — lazy initialization must run
+        // even when no reachability edge reaches the initializer itself.
+        var collected = new List<(ClassInfo Class, List<MethodInfo> Baked, bool HasCctor)>();
+        // Per patch type: the base-image interfaces it implements, each with
+        // the (slot, interpreted implementing method) pairs. Computed here so
+        // FenceType can exempt interface-implementation methods from the
+        // new-virtual-slot fence, and pass 2 can bake the ItfDesc run.
+        var itfImplsByType = new Dictionary<ClassInfo, List<(string ItfName, List<(uint Slot, MethodInfo Impl)> Slots)>>();
+        // Snapshot. Reading a specialization's .Methods decodes it, decoding instantiates
+        // the generics its signatures name, and those are appended to Classes — which is
+        // the list being walked. The emit-patch flow never goes through
+        // CppEmitter.ComputeEmitted, so nothing has decoded the app module's
+        // specializations before this point; here is where it would first happen.
+        foreach (var c in compilation.Classes.ToList())
+        {
+            if (c.Module != compilation.AppModule)
+                continue;
+            // A patch may implement a base-image interface, but declaring one
+            // in the patch is not supported — its slots are frozen in no base
+            // ABI, so nothing anchors its dispatch. Reject here (a fields-only
+            // or all-abstract interface would otherwise skip the collect
+            // below and dodge FenceType).
+            if (c.IsInterface)
+                throw new NotSupportedException($"emit-patch: patch type {c.FullName} must be a plain class (declaring an interface in a patch is not supported — implement a base-image interface instead)");
+            var baked = new List<MethodInfo>();
+            MethodInfo? cctor = null;
+            foreach (var m in c.Methods)
+            {
+                if (m.Rva == 0)
+                    continue;
+                if (m.IsStatic && m.Name == ".cctor")
+                    cctor = w.Runtime?.ExistingType is null ? m : null;
+                // A virtual override bakes even without a patch-side call
+                // edge: its callers can be AOT callvirt sites the
+                // reachability walk never sees (dispatch reaches it through
+                // the patched vtable slot).
+                else if (compilation.Reachable.Contains(m) || m.IsVirtual)
+                    baked.Add(m);
+            }
+            // A type is baked when anything of it is: reachable methods, a
+            // static constructor (a fields-only type still initializes
+            // lazily), or fields another patch type touches.
+            bool hasFields = false;
+            foreach (var f in c.Fields)
+                if (!f.IsLiteral)
+                    hasFields = true;
+            if (baked.Count == 0 && cctor is null && !hasFields)
+                continue;
+            if (retained)
+                baked = baked.OrderBy(m => m.Name == ".ctor" ? 0 : 1).ToList();
+            if (cctor is not null)
+                baked.Insert(0, cctor);
+
+            var itfImpls = ResolveTypeInterfaces(compilation, c, baseInterfaces);
+            itfImplsByType[c] = itfImpls;
+            var itfImplMethods = new HashSet<MethodInfo>();
+            foreach (var (_, slots) in itfImpls)
+                foreach (var (_, impl) in slots)
+                    itfImplMethods.Add(impl);
+            FenceType(c, itfImplMethods);
+            collected.Add((c, baked, cctor is not null));
+        }
+
+        // TypeTable order is base-before-derived: a patch type's patch
+        // base (if any) bakes at a smaller index, so the loader constructs
+        // types in one pass (each base type-info — and the instance size
+        // the derived field append builds on — exists before its derived
+        // types). Ordering by patch-base-chain depth is enough (a base is
+        // always strictly shallower); the sort is stable, so unrelated
+        // types keep their declaration order.
+        var patchClasses = new List<(ClassInfo Class, List<MethodInfo> Baked, uint MethodStart, bool HasCctor)>();
+        var typeIndex = new Dictionary<ClassInfo, uint>();
+        var methodIndex = new Dictionary<MethodInfo, uint>();
+        var fieldIndex = new Dictionary<FieldDefinitionHandle, PatchField>();
+        uint nextMethodIdx = 0;
+        foreach (var (c, baked, hasCctor) in collected.OrderBy(e => PatchBaseDepth(e.Class)))
+        {
+            typeIndex[c] = (uint)patchClasses.Count;
+            patchClasses.Add((c, baked, nextMethodIdx, hasCctor));
+            foreach (var m in baked)
+            {
+                FenceMethod(compilation, m);
+                methodIndex[m] = nextMethodIdx;
+                nextMethodIdx++;
+            }
+        }
+
+        // Pass 1b: bake the FieldTable — after every patch type has its
+        // index, so a patch-class-typed field can reference forward.
+        // Static fields get image-consecutive staticSlot indices; instance
+        // fields carry only their per-type declaration ordinal in `offset`
+        // (the loader assigns real byte offsets against the live base
+        // layout — the converter never computes numeric layout).
+        var fieldRuns = new (uint Start, uint Count)[patchClasses.Count];
+        uint nextStaticSlot = 0;
+        for (int t = 0; t < patchClasses.Count; t++)
+        {
+            var c = patchClasses[t].Class;
+            uint fieldStart = w.FieldCount;
+            uint instanceOrdinal = 0;
+            foreach (var f in c.Fields)
+            {
+                if (f.IsLiteral)
+                    continue;
+                var (typeRef, kind) = EncodeSlot(compilation, w, typeImports, typeIndex, f.Type, c.FullName,
+                    $"{(f.IsStatic ? "static " : "")}field {f.Name}");
+                uint fieldIdx;
+                if (w.Runtime?.ExistingType is { } existing)
+                {
+                    // A body on a live AOT type must use that type's accessors,
+                    // static storage and initializer, including through self calls.
+                    uint owner = TypeImportOf(w, typeImports, existing);
+                    w.Runtime.Bindings[(int)owner] = Array.Empty<string>();
+                    if (f.Type.Class == c)
+                        typeRef = ImportRef(owner);
+                    fieldIdx = ImportRef(w.AddImport(3, w.InternName(f.Name), owner,
+                        w.InternName(f.Type.ToString()), 0, typeRef));
+                }
+                else
+                {
+                    if (retained)
+                    {
+                        w.Runtime!.Fields.Add(SRME.GetRowNumber(f.Handle) - 1);
+                        w.Runtime.Fields.Add((int)f.Attributes);
+                    }
+                    fieldIdx = w.AddField(w.InternName(f.Name), typeRef,
+                        f.IsStatic ? 0 : instanceOrdinal++, f.IsStatic ? 1u : 0u,
+                        f.IsStatic ? nextStaticSlot++ : 0xFFFFFFFFu);
+                }
+                fieldIndex[f.Handle] = new PatchField
+                {
+                    FieldIdx = fieldIdx,
+                    TypeIdx = (uint)t,
+                    IsStatic = f.IsStatic,
+                    Kind = kind,
+                };
+            }
+            fieldRuns[t] = (fieldStart, w.FieldCount - fieldStart);
+        }
+
+        // Pass 2: bake bodies. Record append order matches the pass-1 index
+        // assignment, so AddMethod returns the pre-assigned indices.
+        for (int t = 0; t < patchClasses.Count; t++)
+        {
+            var (c, baked, methodStart, hasCctor) = patchClasses[t];
+            // Virtual overrides: each resolves to its frozen base-image
+            // vtable slot (manifest V lines) — stamped into the
+            // MethodRecord and collected into the type's VtableDesc run,
+            // which the loader applies to the copied base vtable.
+            var overrides = new List<(uint Slot, uint MethodIdx)>();
+            foreach (var m in baked)
+            {
+                var body = m.DeclaringClass.Module.PE.GetMethodBody(m.Rva);
+                var frame = BuildFrame(compilation, w, typeImports, typeIndex, m, body);
+                uint localSigOff = w.LocalSigCount;
+                foreach (var slotRef in frame.SlotRefs)
+                    w.AddLocalSig(slotRef);
+                uint codeOff = (uint)w.CodeByteLength;
+                var (insnCount, maxStack, ehStart, ehCount) = BakeBody(compilation, w, typeImports, methodImports, fieldImports, typeIndex, methodIndex, fieldIndex, m, body, frame, regCode);
+                uint vtableSlot = 0xFFFFu;
+                // A class-virtual override occupies a frozen base vtable slot;
+                // a new virtual slot that is a base-image interface
+                // implementation occupies no class vtable slot (0xFFFF) — it is
+                // reached through the interface-dispatch map (the ItfDesc run
+                // below), not the vtable.
+                if (m.IsVirtual && !m.IsNewSlot)
+                {
+                    vtableSlot = ResolveOverrideSlot(baseVtables, c, m);
+                    overrides.Add((vtableSlot, methodIndex[m]));
+                }
+                uint idx = w.AddMethod(
+                    nameOff: w.InternName(m.Name),
+                    declTypeIdx: (uint)t,
+                    sigShapeOff: w.InternName(retained ? AbiContract.ImportShape(m.Signature, m.Context.MethodArgs)
+                        : SigShape(m.Signature)),
+                    maxStack: maxStack,
+                    localCount: (uint)frame.LocalKinds.Length,
+                    argCount: (uint)frame.ArgKinds.Length,
+                    localSigOff: localSigOff,
+                    codeOff: codeOff,
+                    codeInsnCount: insnCount,
+                    ehStart: ehStart,
+                    ehCount: ehCount,
+                    vtableSlot: vtableSlot);
+                if (compilation.EntryPoint == m)
+                    entryMethodIdx = idx;
+                if (retained || itfImplsByType.Values.Any(entries => entries.Any(entry => entry.Slots.Any(slot => slot.Impl == m))))
+                    BakeMethodMetadata(compilation, w, typeImports, typeIndex, m, idx);
+
+            }
+
+            // ItfDesc run: for each base-image interface this type
+            // implements, its import + full slot count + the (slot,
+            // implementing patch method) pairs. The loader builds an extended
+            // interface-dispatch map from it (base entries + these overrides,
+            // each overridden slot filled with an N2M interface trampoline).
+            uint itfDescOff = 0xFFFFFFFFu;
+            var typeItfImpls = itfImplsByType[c];
+            if (typeItfImpls.Count > 0)
+            {
+                var itfEntries = new List<(uint ItfImport, uint FullSlotCount, List<(uint Slot, uint MethodIdx)> Impls)>();
+                foreach (var (itfName, slots) in typeItfImpls)
+                {
+                    uint itfImport = ImportRef(TypeImportOf(w, typeImports, itfName));
+                    uint fullSlotCount = (uint)baseInterfaces[itfName].Count;
+                    var impls = new List<(uint Slot, uint MethodIdx)>();
+                    foreach (var (slot, impl) in slots)
+                        impls.Add((slot, methodIndex[impl]));
+                    itfEntries.Add((itfImport, fullSlotCount, impls));
+                }
+                itfDescOff = w.AddItfDesc(itfEntries);
+            }
+
+            uint vtableDescOff = 0xFFFFFFFFu;
+            if (overrides.Count > 0)
+            {
+                // The desc leads with the base vtable's total slot count —
+                // the copy length the loader needs (Dn2CppTypeInfo carries
+                // no vtable length; the manifest's slot list is the same V
+                // lines the ABI hash freezes against the live base). The
+                // AOT ancestor owns every occupiable slot, so its count is
+                // the length for patch-derived types too.
+                var baseSlots = baseVtables[AotAncestorName(c)!];
+                vtableDescOff = w.AddVtableDesc((uint)baseSlots.Count, overrides);
+            }
+
+            w.AddType(
+                nameOff: w.InternName(c.FullName),
+                baseRef: BakeBaseRef(w, typeImports, typeIndex, c),
+                flags: hasCctor ? TypeFlagHasCctor : 0,
+                itfDescOff: itfDescOff, // repurposed instanceSize slot; loader owns layout
+                fieldStart: fieldRuns[t].Start,
+                fieldCount: fieldRuns[t].Count,
+                methodStart: methodStart,
+                methodCount: (uint)baked.Count,
+                vtableDescOff: vtableDescOff);
+        }
+
+        if (!retained && entryMethodIdx == 0xFFFFFFFFu)
+            throw new NotSupportedException("emit-patch: the patch assembly has no reachable entry point (build it as an Exe with a static void Main())");
+
+        return w.Finish(baseHash, entryMethodIdx, patchVersion, regCode ? BpiFlagRegCode : 0u);
     }
 
     /// <summary>The length of a class's same-module (patch) base chain: 0 for
@@ -586,7 +596,7 @@ internal static class PatchConverter
         foreach (var itfName in c.ExternalInterfaceNames)
         {
             if (!baseInterfaces.TryGetValue(itfName, out var slots))
-                throw new NotSupportedException($"emit-patch: {c.FullName} implements interface {itfName}, which is not a non-generic base-image interface in the base-image ABI manifest (is the base built with --hotupdate-base?)");
+                throw new NotSupportedException($"emit-patch: {c.FullName} implements interface {itfName}, which is not a non-generic base-image interface in the base-image ABI manifest (preserve the declaration in link.xml)");
             var slotImpls = new List<(uint, MethodInfo)>();
             for (int k = 0; k < slots.Count; k++)
             {
@@ -662,7 +672,7 @@ internal static class PatchConverter
     {
         string? baseName = AotAncestorName(c);
         if (baseName is null || !baseVtables.TryGetValue(baseName, out var slots))
-            throw new NotSupportedException($"emit-patch: {c.FullName}.{m.Name} overrides a virtual method, but base type {baseName ?? "System.Object"} has no vtable in the base-image ABI manifest (is the base built with --hotupdate-base?)");
+            throw new NotSupportedException($"emit-patch: {c.FullName}.{m.Name} overrides a virtual method, but base type {baseName ?? "System.Object"} has no vtable in the base-image ABI manifest (preserve the declaration in link.xml)");
         // The most derived match, as the base image's vtable builder binds it.
         int slot = -1;
         for (int i = slots.Count - 1; i >= 0; i--)
@@ -741,6 +751,7 @@ internal static class PatchConverter
     // mangled name binds a type import but cannot name a synthetic array.
     private static SlotType? ClassifyValue(Compilation compilation, TypeDesc t) => t.Kind switch
     {
+        TypeKind.Primitive when t.IsObject && compilation.RuntimeImports is not null => new(SlotReference.Import, ElemKind.Ref, "System.Object"),
         TypeKind.Primitive => ClassifyPrimitive(t.Primitive),
         TypeKind.External when t.IsString => ClassifyPrimitive(PrimitiveTypeCode.String),
         TypeKind.External when !t.IsObject => new(SlotReference.Import, ElemKind.Ref, t.ExternalName),
@@ -783,7 +794,7 @@ internal static class PatchConverter
                 case SlotReference.Primitive:
                     return (PrimRef(slot.Primitive), slot);
                 case SlotReference.Import:
-                    return (ImportRef(TypeImportOf(w, typeImports, t.ExternalName!)), slot);
+                    return (ImportRef(TypeImportOf(w, typeImports, t.IsObject ? "System.Object" : t.ExternalName!)), slot);
                 case SlotReference.Patch when typeIndex.TryGetValue(t.Class!, out uint patchTypeIdx):
                     return (patchTypeIdx, slot);
             }
@@ -888,10 +899,12 @@ internal static class PatchConverter
             typeImport = w.AddImport(1, w.InternName(typeName), 0xFFFFFFFFu, w.InternName(""), 0, 0);
             typeImports[typeName] = typeImport;
         }
+        if (w.Runtime is { } runtime && runtime.Types.TryGetValue(typeName, out var binding))
+            runtime.Bindings[(int)typeImport] = binding;
         return typeImport;
     }
 
-    private static void BakeInterfaceMethodMetadata(Compilation compilation, BpiWriter writer,
+    private static void BakeMethodMetadata(Compilation compilation, BpiWriter writer,
         Dictionary<string, uint> typeImports, Dictionary<ClassInfo, uint> typeIndex,
         MethodInfo method, uint methodIdx)
     {
@@ -2484,11 +2497,10 @@ internal static class PatchConverter
         var mr = reader.GetMemberReference((MemberReferenceHandle)handle);
         if (mr.Parent.Kind == HandleKind.TypeReference)
         {
-            var tr = reader.GetTypeReference((TypeReferenceHandle)mr.Parent);
-            string ns = reader.GetString(tr.Namespace);
-            string typeName = string.IsNullOrEmpty(ns)
-                ? reader.GetString(tr.Name)
-                : ns + "." + reader.GetString(tr.Name);
+            var owner = compilation.ExternalTypeRef(m.Module, (TypeReferenceHandle)mr.Parent);
+            string typeName = owner.ExternalName!;
+            compilation.RuntimeImports?.Reference(owner, reader.GetString(mr.Name),
+                what == "field" ? "field" : "method", methodArgs.Length != 0);
             return (typeName, reader.GetString(mr.Name), mr, new GenericContext(Array.Empty<TypeDesc>(), methodArgs));
         }
         if (mr.Parent.Kind == HandleKind.TypeSpecification)
@@ -2567,12 +2579,9 @@ internal static class PatchConverter
         // concrete types and the baked sigShape (led by those type arguments) and
         // param EntityRefs are the instantiation's — the loader binds the import to
         // that one instantiation among the several the base emits under this name,
-        // even when its signature never names a type argument. The instantiation must
-        // be AOT-present: the --hotupdate-base build must have emitted this closed
-        // method (a hotupdate-refs.txt method root force-emits one the base program
-        // never calls), else the loader's method-import bind fails as unresolved —
-        // the missing-AOT-instantiation boundary for methods. An open generic
-        // method reached without a MethodSpecification stays a rejection.
+        // even when its signature never names a type argument. File patches
+        // require the closed method in the base. RunIL can also close a retained
+        // definition. Both require concrete method arguments.
         if (sig.GenericParameterCount != declCtx.MethodArgs.Length)
             throw new NotSupportedException($"emit-patch: {site} — generic external call {typeName}.{methodName} is not a closed instantiation");
         if (isNewobj)
@@ -2607,6 +2616,13 @@ internal static class PatchConverter
         uint typeImport = TypeImportOf(w, typeImports, typeName);
         string shape = AbiContract.ImportShape(sig, declCtx.MethodArgs);
         string key = typeName + "::" + methodName + (isInstance ? "#i" : "#s") + shape;
+        string[]? binding = null;
+        if (w.Runtime is { } runtime && declCtx.MethodArgs.Length != 0)
+        {
+            // The wire shape names arguments without their assembly scopes.
+            binding = runtime.Describe(null, declCtx.MethodArgs);
+            key += "\0" + string.Join("\0", binding);
+        }
         if (!methodImports.TryGetValue(key, out uint methodImport))
         {
             // The signature run: return EntityRef (0xFFFFFFFF for void), then
@@ -2618,6 +2634,8 @@ internal static class PatchConverter
             uint aux0 = (uint)sig.ParameterTypes.Length | (isInstance ? 0x10000u : 0u);
             methodImport = w.AddImport(2, w.InternName(methodName), typeImport,
                 w.InternName(shape), aux0, sigOff);
+            if (binding is not null)
+                w.Runtime!.Bindings[(int)methodImport] = binding;
             methodImports[key] = methodImport;
         }
         return new ImportCall

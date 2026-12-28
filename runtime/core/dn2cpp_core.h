@@ -1439,6 +1439,22 @@ struct Dn2CppMethodInfo
     int32_t constructorBinding;
 };
 
+// Whether a row closes the instantiation whose arguments argAt(0..argc-1) name.
+template<class ArgAt>
+inline bool dn2cpp_row_args_equal(const Dn2CppMethodInfo& row, int32_t argc, ArgAt argAt)
+{
+    if (row.genericParamCount != argc)
+        return false;
+    if (argc == 0)
+        return true;
+    if (row.genericArgs == nullptr)
+        return false;
+    for (int32_t i = 0; i < argc; i++)
+        if (row.genericArgs[i] != argAt(i))
+            return false;
+    return true;
+}
+
 inline constexpr int32_t DN2CPP_CTOR_PARAM_ARRAY = 1;
 inline constexpr int32_t DN2CPP_CTOR_VARARGS = 2;
 inline constexpr int32_t DN2CPP_MTHB_NAMED_TYPED_ONLY = 4;
@@ -10299,6 +10315,7 @@ void dn2cpp_pinvoke_sb_from_buffer(Dn2CppStringBuilder* sb, void* buf, int32_t u
 // Dn2Cpp.Runtime.HotUpdate.Run(string). Defined in dn2cpp_interp.cpp, which the
 // static archive only links into programs that call this.
 void dn2cpp_hotupdate_run(Dn2CppString* bpiPath);
+void dn2cpp_hotupdate_run_il(Dn2CppArrayN* image, Dn2CppString* entry, Dn2CppArrayRef* references, Dn2CppString* abi);
 
 // Hot-update deployment drivers (lowered from Dn2Cpp.Runtime.HotUpdate.Load /
 // LoadDirectory). _load loads a single BPI like _run but treats the entry

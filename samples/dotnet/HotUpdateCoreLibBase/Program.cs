@@ -158,6 +158,21 @@ internal static class Program
     {
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
+        if (args.Length > 0 && args[0] == "--il-race")
+        {
+            RuntimeILProbe.Race(typeof(string));
+            return;
+        }
+        if (args.Length > 1 && args[0] == "--il-errors")
+        {
+            RuntimeILProbe.Errors(Convert.FromBase64String(args[1]));
+            return;
+        }
+        if (args.Length > 1 && args[0] == "--runtime-il")
+        {
+            RuntimeILProbe.Run(args[1]);
+            return;
+        }
         Console.WriteLine("base: start");
         // Reach System.Enum's REAL bodies: CompareTo/Equals through Enum-typed
         // receivers are transpiled CoreLib IL (ToString alone would route
@@ -191,7 +206,10 @@ internal static class Program
         // NotSupportedException, printed here — never a silent bind.
         try
         {
-            HotUpdate.Run(args[0]);
+            if (args[0] == "--il-main")
+                HotUpdate.RunIL(Convert.FromBase64String(args[1]));
+            else
+                HotUpdate.Run(args[0]);
         }
         catch (NotSupportedException e)
         {

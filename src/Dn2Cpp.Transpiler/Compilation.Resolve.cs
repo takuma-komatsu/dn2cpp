@@ -3047,10 +3047,10 @@ internal sealed partial class Compilation
     /// through <see cref="WellKnownPrimitive"/> so <c>typeof(bool)</c> (a
     /// TypeRef resolving to the Boolean class) and a substituted
     /// <c>typeof(T)</c> (the interned Boolean primitive) agree.
-    /// Disabled wholesale in the hot-update world (see <see cref="_hotUpdatePosture"/>).</remarks>
+    /// Disabled during patch conversion (see <see cref="_convertingPatch"/>).</remarks>
     private bool? TypeEqualityVerdict(Module module, int tokenA, int tokenB, GenericContext ctx)
     {
-        if (_hotUpdatePosture)
+        if (_convertingPatch)
             return null;
         if (FoldableTypeIdentityKey(module, tokenA, ctx) is not { } a
             || FoldableTypeIdentityKey(module, tokenB, ctx) is not { } b)

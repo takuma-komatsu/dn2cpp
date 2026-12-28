@@ -344,7 +344,7 @@ A summary's local budget produces an unknown summary; it does not by itself
 trigger whole-load-set fallback.
 
 Exhausting the graph budget copies the entire resolved load set byte for byte.
-Hot-update copy-all requests and generic `--cut` selectors that require model
+Explicit copy-all requests and generic `--cut` selectors that require model
 specialization also copy the original set. Roots, descriptors and policies are
 validated before these paths publish. Fallback exports original preservation
 only and changes neither registries nor registration attributes. Other input

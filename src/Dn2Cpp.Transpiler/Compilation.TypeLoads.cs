@@ -31,7 +31,7 @@ internal sealed partial class Compilation
     {
         // The patch converter uses reachability without emitting native method bodies
         // or a type-name registry. It needs neither import guards nor a name snapshot.
-        if (_hotUpdatePosture && !_hotUpdateBase)
+        if (_convertingPatch)
             return false;
         _ = OriginalTypeNames();
         return _hasInvalidInitializers;

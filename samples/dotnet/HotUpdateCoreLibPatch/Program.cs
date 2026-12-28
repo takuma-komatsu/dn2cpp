@@ -1,3 +1,5 @@
+extern alias peer;
+using Namesake = peer::HotUpdateCoreLibBase.RuntimeBase;
 using System;
 using System.Collections;
 using HotUpdateCoreLibBase;
@@ -16,8 +18,17 @@ namespace HotUpdateCoreLibPatch;
 // Main has run, i.e. with alpha/beta present — is the oracle for the
 // interpreted lines. It also hands the base two patch receivers, over which the
 // base binds Object virtuals as method groups after the run.
-internal static class Program
+internal static partial class Program
 {
+    public static void WrongAotType() => Console.WriteLine(new System.Collections.Generic.List<Namesake>().Count);
+    public static void WrongAotArgument() => RuntimeILProbe.Echo<Namesake>(null!);
+
+    public static void MixedArguments()
+    {
+        RuntimeILProbe.Relay<RuntimeBase>(null!);
+        RuntimeILProbe.Relay<Namesake>(null!);
+    }
+
     private static void Main()
     {
         Console.WriteLine("patch: start");

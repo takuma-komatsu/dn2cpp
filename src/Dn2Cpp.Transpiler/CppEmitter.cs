@@ -337,13 +337,12 @@ internal sealed partial class CppEmitter
         && !IsRuntimeTemplateLevel(c);
 
     /// <summary>A canonical interface the image gives no type-info, and its implementers
-    /// no alias row for; its layout-set membership is unaffected. Outside a hot-update
-    /// base only a form a compiled body probes (<see cref="Compilation.CanonicalInterfaceProbes"/>)
+    /// no alias row for. Its layout-set membership is unaffected. Only a form a compiled body probes (<see cref="Compilation.CanonicalInterfaceProbes"/>)
     /// or a runtime-template level's tables name (<see cref="_templateCanonicalInterfaces"/>)
     /// has a reader: a probe matches rows by handle, and no reader hands a canonical
     /// handle outward.</summary>
     private bool SkipsCanonicalInterfaceTypeInfo(ClassInfo c) =>
-        c.IsInterface && c.IntrinsicCppName is null && !_hotUpdateBase && IsCanonicalWorld(c)
+        c.IsInterface && c.IntrinsicCppName is null && IsCanonicalWorld(c)
         && !_c.CanonicalInterfaceProbes.Contains(c) && !_templateCanonicalInterfaces.Contains(c);
 
     /// <summary>Whether implementers carry an alias row for the canonical form
@@ -905,11 +904,6 @@ internal sealed partial class CppEmitter
         // casts) via Compilation.ReferencedTypes, which feed the opaque emit set
         // below. CompileReachableBodies drives this to a fixpoint.
         var compiledMethods = new List<MethodInfo>();
-        if (_hotUpdateBase && !_c.SharedGenericsEnabled)
-        {
-            _c.EnterPhase(EmitPhase.LayoutClosure);
-            while (_c.ReachPatchCallableInterfaceBodies(ComputeEmitted().ToList())) { }
-        }
         if (_c.SharedGenericsEnabled)
         {
             // Canonical shared generics: a planning pass first compiles every reachable body
@@ -933,9 +927,7 @@ internal sealed partial class CppEmitter
             // EventHandler<T> stops canonicalizing — so the phase transitions make the
             // ordering contract loud.
             _c.EnterPhase(EmitPhase.LayoutClosure);
-            var layouts = ComputeEmitted();
-            while (_c.ReachPatchCallableInterfaceBodies(layouts.ToList()))
-                layouts = ComputeEmitted();
+            ComputeEmitted();
             Timing.Mark("layout-closure");
             _c.EnterPhase(EmitPhase.Planning);
             // Runtime-instantiation templates root here — after the scan and the
@@ -969,10 +961,6 @@ internal sealed partial class CppEmitter
             _c.EmittedClassVtableLayout = new ClassVtableLayout();
         var forceInlineGraph = _c.ForceInlineGraph = new ForceInlineGraph();
         CompileReachableBodies(_literals, EmitBody, compiledMethods, diagnostics: null);
-        // Bodies can retain further interface types through signatures and fields.
-        // Close their callable defaults before freezing the defined-symbol set.
-        while (_hotUpdateBase && _c.ReachPatchCallableInterfaceBodies(ComputeEmitted().ToList()))
-            CompileReachableBodies(_literals, EmitBody, compiledMethods, diagnostics: null);
         _c.ForceInlineGraph = null;
         var inlineCycles = forceInlineGraph.CyclicSymbols();
         if (_c.SharedGenericsEnabled)
@@ -1066,9 +1054,7 @@ internal sealed partial class CppEmitter
         // (MethodCompiler.ItfDispatchTi) or a runtime-template level's tables name
         // gets a type-info; any other canonical interface keeps at most its struct
         // layout and gets neither a type-info nor alias rows
-        // (SkipsCanonicalInterfaceTypeInfo). A hot-update base keeps every canonical
-        // form, so the dispatch surface a patch binds against does not depend on which
-        // probes the base image compiled.
+        // (SkipsCanonicalInterfaceTypeInfo). Patch imports use real identities.
         if (_c.SharedGenericsEnabled)
         {
             // The alias row rides on the REAL interface's slot table, which only
@@ -1094,24 +1080,16 @@ internal sealed partial class CppEmitter
                             && probedCanonItfs.Contains(citf) && EmitAdd(itf))
                             _opaque.Add(itf);
             }
-            // Every canonical form is decoded either way: a slot thunk compares the
-            // implementation with the canonical form's signature (NfiErasedSlotThunk).
-            void NoteCanonicalInterface(ClassInfo citf)
-            {
-                if (!_hotUpdateBase)
-                    _c.EnsureCompleted(citf);
-                else if (EmitAdd(citf))
-                    _opaque.Add(citf);
-            }
+            // Slot thunks compare against the canonical signature even without a probe.
             foreach (var cls in _emit.ToList())
                 for (var c = cls; c is not null; c = c.BaseClass)
                     foreach (var itf in c.Interfaces)
                         if (_c.CanonicalInterfaceOf(itf) is { } citf && !_emit.Contains(citf))
-                            NoteCanonicalInterface(citf);
+                            _c.EnsureCompleted(citf);
             foreach (var aei in _c.ArrayEnumerableElementTypes.Values.ToList())
                 foreach (var disp in aei.Dispatches)
                     if (_c.CanonicalInterfaceOf(disp.Itf) is { } citf && !_emit.Contains(citf))
-                        NoteCanonicalInterface(citf);
+                        _c.EnsureCompleted(citf);
             _c.CompletePendingSpecializations();
         }
         // Signature-only delegates need declarations, without recursively rooting invokers.
@@ -1253,11 +1231,13 @@ internal sealed partial class CppEmitter
             // per-instantiation metadata — no type-info, no registry row — so
             // they can neither appear in the manifest nor back an N2M
             // trampoline/bridge table entry; the per-real group members do.
-            var vtableClasses = EmittedClasses.Where(c =>
-                !c.IsValueType && !c.IsEnum && !c.IsInterface && !c.IsDelegate && !IsOpaque(c)
-                && !IsCanonicalWorld(c) && !IsRuntimeTemplateLevel(c)).ToList();
-            var itfClasses = EmittedClasses.Where(c => c.IsInterface && !IsOpaque(c)
-                && !IsCanonicalWorld(c)).ToList();
+            // Closed generics can be called but cannot be patch ancestors.
+            // Use the same dispatch owners for both manifests and the bridges.
+            bool PatchOwner(ClassInfo c) => c.Context.TypeArgs.Length == 0 && !IsOpaque(c)
+                && !IsCanonicalWorld(c) && _c.KeepsReflectionMetadata(c);
+            var patchBases = EmittedClasses.Where(c => !c.IsValueType && !c.IsEnum && !c.IsInterface
+                && !c.IsDelegate && !c.IsSealed && !IsRuntimeTemplateLevel(c) && PatchOwner(c)).ToList();
+            var patchInterfaces = EmittedClasses.Where(c => c.IsInterface && PatchOwner(c)).ToList();
             var delegateClasses = _delegateInvokerClasses.Where(c => !IsOpaque(c)
                 && !IsCanonicalWorld(c)).ToList();
             // Struct names actually declared in this image: a slot signature can
@@ -1266,25 +1246,35 @@ internal sealed partial class CppEmitter
             // bridge over such a slot would not compile.
             var declaredStructs = EmittedClasses.Select(c => c.CppStructName)
                 .ToHashSet(StringComparer.Ordinal);
-            EmitN2MTrampolines(o.Data, vtableClasses, declaredStructs);
-            EmitN2MItfTrampolines(o.Data, itfClasses, declaredStructs);
+            EmitN2MTrampolines(o.Data, patchBases, declaredStructs);
+            EmitN2MItfTrampolines(o.Data, patchInterfaces, declaredStructs);
             EmitDelegateInterpBridges(o.Data, delegateClasses, declaredStructs);
             // Closed generic reference-type instantiations (collections, generic
             // delegates, generic interfaces): the manifest maps each one's
             // base⇄converter key to its mangled registry name so the patch
             // converter can bind a base-image generic type it never loaded.
-            var genericInstantiations = EmittedClasses
+            var genericClasses = EmittedClasses
                 .Where(c => c.GenericArity > 0 && c.Context.TypeArgs.Length > 0
                     && !c.IsValueType && !c.IsEnum && !IsOpaque(c) && !IsCanonicalWorld(c)
-                    && !IsRuntimeTemplateLevel(c))
-                .Select(c => (Key: AbiContract.InstantiationKey(_c.GenericDefFullName(c), c.Context.TypeArgs),
-                    Mangled: c.FullName));
+                    && !IsRuntimeTemplateLevel(c));
+            (string Key, string Mangled) Instantiation(ClassInfo c) =>
+                (AbiContract.InstantiationKey(_c.GenericDefFullName(c), c.Context.TypeArgs), c.FullName);
             // The conditional default-reference verdicts ride along as a build-input
             // record: the base injects and the converter does not, so the converter needs
             // to know which shims the base carried to tell that expected asymmetry from a
             // wrong -r set. Outside the hash — see AbiContract.ManifestJson.
-            baseAbiJson = AbiContract.ManifestJson(abiHash, vtableClasses, itfClasses,
-                genericInstantiations, _c.DefaultRefRecord);
+            baseAbiJson = AbiContract.ManifestJson(abiHash, patchBases, patchInterfaces,
+                genericClasses.Select(Instantiation), _c.DefaultRefRecord);
+            if (_c.RuntimeIL)
+            {
+                o.Header.AppendLine("void dn2cpp_install_runtime_il();");
+                // SignatureProvider rejects external non-primitive value types
+                // before the runtime converter can look up an instantiation.
+                var imports = genericClasses.Where(c => c.Context.TypeArgs.All(t =>
+                    t.Class is not { IsValueType: true } value || Compilation.WellKnownPrimitive(value.FullName) is not null));
+                EmitRuntimeIL(o.BeginDataBlock(), AbiContract.ManifestJson(abiHash,
+                    patchBases, patchInterfaces, imports.Select(Instantiation), _c.DefaultRefRecord));
+            }
         }
         EmitAssemblyRegistry(o);
         _c.ValidateReflectionMetadataFormats();
@@ -2566,8 +2556,6 @@ internal sealed partial class CppEmitter
             _c.ReachPatchCallableGvms();
             // Reflection can enter the generic virtual rows those bodies reached.
             _c.ReachLateBoundGvmRows();
-            // A patch binds any non-private method of an instantiation those bodies reached.
-            _c.ReachExportContractInstances();
             // Array.Initialize's run-time lowering names each element constructor through
             // its row; reach the ones the classes just minted declare.
             _c.ReachRuntimeArrayInitializeCtors();
@@ -3331,6 +3319,8 @@ internal sealed partial class CppEmitter
         sb.AppendLine(_c.UsesPlatformIsa
             ? "    dn2cpp_runtime_init(&dn2cpp_cpu_features_resolve);"
             : "    dn2cpp_runtime_init();");
+        if (_c.RuntimeIL)
+            sb.AppendLine("    dn2cpp_install_runtime_il();");
         // Install the reached cancellation layout before any managed entry point.
         // A linked token or an exported callback need not run a CTS constructor.
         if (_c.CanceledExceptionTypeInfoName is { } canceledType
@@ -4757,7 +4747,7 @@ internal sealed partial class CppEmitter
         o.Data.AppendLine("// ---- managed Console.Error writer singleton ----");
         o.Data.AppendLine($"{st}* dn2cpp_console_error_writer()");
         o.Data.AppendLine("{");
-        o.Data.AppendLine($"    static {st}* w = nullptr;");
+        o.Data.AppendLine($"    static DN2CPP_GC_STATIC_ROOT {st}* w = nullptr;");
         o.Data.AppendLine("    if (w == nullptr)");
         o.Data.AppendLine("    {");
         o.Data.AppendLine($"        w = ({st}*)dn2cpp_alloc(sizeof({st}));");
@@ -5845,9 +5835,8 @@ internal sealed partial class CppEmitter
     /// uniform <c>void*</c> in the thunk, so only a BY-VALUE type spells its exact C++
     /// name — and that name must be one the emit set actually declares
     /// (<see cref="StructDeclared"/> over the emitted classes' struct names, the set
-    /// <see cref="EmitStructs"/> defines; runtime-provided types always pass). A row a
-    /// <c>--hotupdate-base</c> build keeps regardless of reachability — chiefly an
-    /// interface's signature-only rows — can name a struct nothing else in the image
+    /// <see cref="EmitStructs"/> defines; runtime-provided types always pass). An
+    /// interface's signature-only row can name a struct nothing else in the image
     /// ever laid out (an uninstantiated specialization, an intrinsic-represented value
     /// type such as <c>Span&lt;char&gt;</c>), and a thunk over it is C++ that does not
     /// compile. A REACHED method can never be blocked: its emitted body's own

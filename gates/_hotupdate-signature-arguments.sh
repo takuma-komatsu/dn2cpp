@@ -83,7 +83,7 @@ imported managed providers end'
     gate_assert_text "$out/address.stdout" '1'
     for metadata in packed native; do
         arm="$out/$metadata"
-        invoke_cli "$base" -r "$corelib" --hotupdate-base --reflection-metadata "$int_owner=$metadata" \
+        invoke_cli "$base" -r "$corelib" --hotupdate-base --link-xml "$signature_arguments_fixture/Base/patch.xml" --reflection-metadata "$int_owner=$metadata" \
             --reflection-metadata "$string_owner=$metadata" -o "$arm"
         local table=md_record_fldtab
         [ "$metadata" != native ] || table=md_native_fldtab

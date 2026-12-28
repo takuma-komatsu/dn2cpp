@@ -226,7 +226,7 @@ internal sealed partial class CppEmitter
                 if (!ctor && (name is ".ctor" or ".cctor"
                     || !_c.KeepsReflectionMetadata(existing)))
                     continue;
-                if (module != _c.AppModule && !_e._hotUpdateBase && method.RelativeVirtualAddress != 0
+                if (module != _c.AppModule && method.RelativeVirtualAddress != 0
                     && !accessors.Contains(handle))
                 {
                     var model = existing is { MembersReady: true }
@@ -729,7 +729,7 @@ internal sealed partial class CppEmitter
             : !_c.KeepsReflectionMetadata(cls) || !HasReflectableMethodArguments(method))
             return false;
         // Only final emission applies reference-row trimming to opaque application owners.
-        if (cls.Module != _c.AppModule && !_hotUpdateBase && CanTrimMethodRow(method, propertyAccessors))
+        if (cls.Module != _c.AppModule && CanTrimMethodRow(method, propertyAccessors))
             return false;
         return CanDescribeReflectionDefinition(method);
     }
@@ -4362,8 +4362,8 @@ internal sealed partial class CppEmitter
             bool appCls = cls.Module == _c.AppModule && !_e.IsOpaque(cls);
             // Attribute retention is independent of whether a member has an invoker.
             bool attrCls = _c.KeepsTypeAttributeMetadata(cls) && !_e.IsOpaque(cls);
-            // Delegate identities and the interpreter's import contract survive ordinary row trimming.
-            bool trim = !nativeImplementation && table.Role != MemberTableRole.Delegate && !appCls && !_e._hotUpdateBase;
+            // Delegate identities survive ordinary row trimming.
+            bool trim = !nativeImplementation && table.Role != MemberTableRole.Delegate && !appCls;
             List<(int Index, string Entry)>? adapters = null;
             var propertyAccessors = ReflectionAccessorHandles(cls);
             var lastBareCtor = table.Role == MemberTableRole.Constructors ? LoaderSelectedBareDefaultCtor(cls) : default;

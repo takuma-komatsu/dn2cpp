@@ -2,7 +2,7 @@ using HotGvmCall.Library;
 
 namespace HotGvmCall;
 
-// An application class is always carried; its field names the library carrier without
+// The explicitly preserved field names the library carrier without
 // reaching or allocating it.
 [LateLayoutTag(typeof(LateLayoutCarriedTag))]
 internal sealed class LateLayoutTaggedByApp

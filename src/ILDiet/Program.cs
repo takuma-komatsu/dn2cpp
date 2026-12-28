@@ -17,6 +17,12 @@ internal static class Program
                 Console.WriteLine("       ildiet --request <request.xml> --result <result.xml> [--work-budget <n>]");
                 return args.Length == 0 ? 1 : 0;
             }
+            if (args[0] == "--extract-il" && args.Length > 1 && args.Length % 4 == 1)
+            {
+                for (int i = 1; i < args.Length; i += 4)
+                    RetainedIL.Extract(args[i], args[i + 1], args[i + 2], args[i + 3]);
+                return 0;
+            }
             var request = new DietRequest();
             string? requestPath = null;
             string? resultPath = null;

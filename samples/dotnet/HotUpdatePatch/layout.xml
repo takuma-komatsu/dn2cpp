@@ -1,0 +1,11 @@
+<linker>
+  <assembly fullname="GvmCallLateLayout" ignoreIfMissing="1">
+    <type fullname="HotGvmCall.LateLayoutTaggedByApp" preserve="fields" />
+  </assembly>
+  <assembly fullname="GvmCallLateLayoutLibrary" ignoreIfMissing="1">
+    <type fullname="HotGvmCall.Library.ILateLayoutBin`1" preserve="methods" />
+  </assembly>
+  <assembly fullname="GvmCallLateNoAllocLibrary" ignoreIfMissing="1">
+    <type fullname="HotGvmCall.Library.ILateLayoutBin`1" preserve="methods" />
+  </assembly>
+</linker>

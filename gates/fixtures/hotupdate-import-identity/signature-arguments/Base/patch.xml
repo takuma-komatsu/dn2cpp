@@ -1,0 +1,6 @@
+<linker>
+  <assembly fullname="SignatureArgumentBase">
+    <type fullname="SignatureArgumentImports.Surface" preserve="all" />
+    <type fullname="SignatureArgumentImports.Cell`1" preserve="all" />
+  </assembly>
+</linker>

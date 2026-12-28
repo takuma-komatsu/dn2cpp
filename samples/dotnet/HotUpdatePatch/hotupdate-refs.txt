@@ -1,8 +1,10 @@
-# Hot-update generic roots (HybridCLR's AOTGenericReferences): closed generic
-# instantiations the patch binds but the base program itself never uses, so the
-# --hotupdate-base build must force-emit them (CLR type names). A generic-type
+# A direct call can enter the default even when every receiver overrides it.
+HotUpdateBase.IOverriddenBin::Cold
+
+# Closed generic roots (HybridCLR's AOTGenericReferences). A generic-type
 # root is OpenDef[arg,...]; a generic-method root is DeclType::Method[arg,...]
 # (each closed instantiation the patch calls). See docs/BPI-FORMAT.md.
+HotUpdateBase.Holder[System.Int32]
 HotUpdateBase.Holder[System.String]
 HotUpdateBase.Holder[System.Object]
 HotUpdateBase.Holder[HotUpdateBase.PredicateCell[System.String]]

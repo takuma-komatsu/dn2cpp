@@ -590,6 +590,9 @@ internal sealed partial class Compilation
         ReachRootInitializer(m);
     }
 
+    private static bool RequiresPreciseInitialization(ClassInfo cls) =>
+        (!cls.IsBeforeFieldInit || cls.InvalidStaticCctor is not null) && cls.IntrinsicCppName is null;
+
     /// <summary>Whether entering <paramref name="m"/> runs its declaring type's precise-init
     /// initializer first, as a call to it does: a static method, an instance constructor, a
     /// value type's instance method or an interface's default method of a type that is not
@@ -602,8 +605,7 @@ internal sealed partial class Compilation
         var cls = m.DeclaringClass;
         bool isCctor = m.IsStatic && m.Name == ".cctor" && (m.Attributes & MethodAttributes.RTSpecialName) != 0;
         bool isCtor = !m.IsStatic && m.Name == ".ctor" && (m.Attributes & MethodAttributes.RTSpecialName) != 0;
-        return (!cls.IsBeforeFieldInit || cls.InvalidStaticCctor is not null) && cls.IntrinsicCppName is null
-            && !isCctor && !m.IsSynthetic
+        return RequiresPreciseInitialization(cls) && !isCctor && !m.IsSynthetic
             && (m.IsStatic || isCtor || EnsureShape(cls).IsValueType
                 || cls.IsInterface && !m.IsAbstract);
     }

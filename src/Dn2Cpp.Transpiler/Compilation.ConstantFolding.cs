@@ -34,7 +34,7 @@ internal sealed partial class Compilation
         string reason;
         // Patch conversion bakes only patch-assembly bodies. Referenced library
         // bodies run natively in the base build, which folded them the same way.
-        if (_hotUpdatePosture && !_hotUpdateBase && caller.Module == AppModule)
+        if (_convertingPatch && caller.Module == AppModule)
             reason = "patch methods run in the interpreter";
         else if (instructions[index].OpCode != ILOpCode.Call || constrained || !target.IsStatic)
             reason = "only direct static calls can be evaluated";

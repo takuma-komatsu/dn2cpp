@@ -158,18 +158,6 @@ public static class TranspileDriver
         }
         IEmitBackend backend = options.Backend ?? new ConsoleBackend();
         options = options with { Backend = backend };
-        // A hot-update base build needs every method and field row: the interpreter binds a
-        // patch's imports by walking the base image's registry into those tables, so
-        // trimming them leaves a patch unable to bind. Warn on an explicit request
-        // for trimming when the hot-update policy overrides it.
-        if (options.HotupdateBase && options.ReflectionTrimLevel is ReflectionTrimLevel.Conservative or ReflectionTrimLevel.Aggressive)
-        {
-            Console.Error.WriteLine(
-                "[dn2cpp] --reflection-trim-level is ignored under --hotupdate-base: the patch "
-                + "interpreter binds a patch's imports through the base image's method and "
-                + "field tables.");
-        }
-
         // Set once this run starts replacing the output's generated sources: a refusal
         // before then leaves the directory untouched, and one after leaves it none, never
         // a partial set.
@@ -194,6 +182,17 @@ public static class TranspileDriver
                 && !paths.Any(p =>
                     Path.GetFileName(p).Equals("Dn2Cpp.Runtime.dll", StringComparison.OrdinalIgnoreCase)))
                 paths.Add(runtimeShim);
+            if (options.RuntimeIL)
+            {
+                const string converter = "Dn2Cpp.Transpiler.dll";
+                if (!paths.Any(p => Path.GetFileName(p).Equals(converter, StringComparison.OrdinalIgnoreCase)))
+                {
+                    string path = Path.Combine(AppContext.BaseDirectory, converter);
+                    if (!File.Exists(path))
+                        throw new NotSupportedException($"--runtime-il requires the matching {converter} beside the CLI or supplied with -r");
+                    paths.Add(path);
+                }
+            }
             options = options with { DefaultRefDir = AppContext.BaseDirectory };
             Timing.Mark("setup");
             var loadSet = AssemblyLoadSet.Resolve(paths, options, allowHostCoreLib: true);
@@ -225,6 +224,11 @@ public static class TranspileDriver
                 backend.ValidateILDiet(options);
                 Timing.Mark("ildiet");
             }
+            // Use the tokens of the modules the base will actually load.
+            if (options.RetainedIL.Count != 0)
+                options = ILDietPreprocessor.RetainDefinitions(paths, options);
+            if (options.RuntimeIL)
+                options = options with { HotupdateBase = true };
             var compilation = Compilation.Create(paths, options);
 
             if (options.IsaSurfaceDump is { } isaDump)

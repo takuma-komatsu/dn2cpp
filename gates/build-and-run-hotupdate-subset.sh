@@ -3,7 +3,8 @@
 # using one native base. Filters search before finally and discard exceptions
 # from the condition while preserving the original exception and trace.
 # DN2CPP_HOTUPDATE_FULL=1 selects the additional import,
-# rejection, deployment and metadata matrices described below.
+# rejection, deployment and metadata matrices described below. Its runtime
+# converter takes the same PE directly and closes retained IL on demand.
 #
 # Closed AOT generic virtual imports dispatch class and interface receivers,
 # including patch receivers below an AOT override. A delegate over such a
@@ -45,11 +46,9 @@
 # and null-bound delegates, including generic value arguments and exception regions.
 # Default interface bodies remain callable even when every implementer replaces them;
 # a --cut default does not prevent retention from reaching a fixpoint.
-# A generic default retained by a local value layout after planning emits its
-# closed body without reopening canonical sharing candidates; its Object method
-# group address is prepared before body compilation.
-# A late NoAlloc default verifies its direct-call closure, including allocation
-# facts and transitive edges from helpers compiled before the root.
+# A preserved generic default can use an Object method group. Its NoAlloc
+# closure includes the helpers Main calls, even if the image compiles them first.
+# A metadata-only root must not make that default callable.
 # Unloaded generic field owners import distinct closed static storage, lazy
 # initializers and substituted static/instance field types in both metadata formats.
 # Hot update (BPI interpretation): the base program is AOT-transpiled with
@@ -167,8 +166,7 @@
 # newest-wins Describe line and the Type-identity probes; and an entry-less BPI
 # that Load accepts as a registration-only image while Run rejects it.
 #
-# A separate real-CoreLib-closure section builds HotUpdateCoreLibBase. Such a base
-# keeps every method row, and an interface row's invoker thunk can name a struct
+# HotUpdateCoreLibBase explicitly retains interfaces whose invokers name a struct
 # type the emit set never declared (Span<char> at ISpanFormattable.TryFormat; DictionaryEntry
 # at IDictionaryEnumerator.get_Entry). The section asserts the base transpiles
 # AND compiles+links, that the blocked rows carry trapping invmiss_ stubs
@@ -264,6 +262,10 @@ hotupdate_before() {
     printf '%s\n' "$selected"
 }
 
+patch_roots=samples/dotnet/HotUpdateBase/patch.xml
+corelib_roots=samples/dotnet/HotUpdateCoreLibBase/patch.xml
+corelib_imports=(--link-xml "$corelib_roots" --reflection-root System.Collections.IDictionaryEnumerator
+    --reflection-root System.ISpanFormattable)
 field_packed='HotUpdateBase.Counter=packed'
 field_native='HotUpdateBase.Counter=native'
 
@@ -343,8 +345,8 @@ build_proj samples/dotnet/HotUpdateFtnPatch/HotUpdateFtnPatch.csproj
 build_proj samples/dotnet/HotUpdateDgRecvPatch/HotUpdateDgRecvPatch.csproj
 build_proj samples/dotnet/HotUpdateDgSigPatch/HotUpdateDgSigPatch.csproj
 build_proj samples/dotnet/HotUpdateCoreLibBase/HotUpdateCoreLibBase.csproj
-build_proj samples/dotnet/HotUpdateCoreLibPatch/HotUpdateCoreLibPatch.csproj
 build_proj samples/dotnet/HotUpdateCoreLibBadPatch/HotUpdateCoreLibBadPatch.csproj
+build_proj samples/dotnet/HotUpdateCoreLibPatch/HotUpdateCoreLibPatch.csproj
 fi
 base_app="samples/dotnet/HotUpdateBase/bin/$CONFIG/$TFM/HotUpdateBase.dll"
 patch_app="samples/dotnet/HotUpdatePatch/bin/$CONFIG/$TFM/HotUpdatePatch.dll"
@@ -389,7 +391,7 @@ echo "== 2/5 Transpiling the base with --hotupdate-base =="
 corelib=$(resolve_pinned_corelib)
 invoke_cli "$base_app" -r "$corelib" --hotupdate-base \
     --reflection-metadata "$field_packed" \
-    --hotupdate-refs samples/dotnet/HotUpdatePatch/hotupdate-refs.txt -o "$OUT"
+    --link-xml "$patch_roots" --hotupdate-refs samples/dotnet/HotUpdatePatch/hotupdate-refs.txt -o "$OUT"
 grep -qw 'md_record_fldtab_HotUpdateBase_Counter' "$OUT"/generated*.cpp \
     || { echo "FAIL: Counter field metadata was not emitted packed" >&2; exit 1; }
 grep -Eq '^const Dn2CppTypeInfo ti_HotUpdateBase_Slate = \{[^,]+, &dn2cpp_object_type,' "$OUT"/generated*.cpp \
@@ -416,13 +418,15 @@ grep -q dn2cpp_base_image_abi_hash "$OUT/generated.cpp" \
 if gate_cache_check "$OUT" "hotupdate-subset|full:$DN2CPP_HOTUPDATE_FULL|abort-host:$DN2CPP_OS|cli:$(_gate_cli_hash)|field-metadata:$field_packed/$field_native|corelib:$corelib|delegate-bindings:object/gettype/headerless-remove|before-derived-aggregate|before-aggregate-collection|before-aggregate-message|before-ordinary-exception-message|oracle:--derived-aggregate/--aggregate-collection|unavailable-aggregate-ctor|type-getter-signature:--type-getter-signature/before-type-getter-signature/register/stack/HotUpdateBase.TypeGetterSignatureFixture::EmitSurface|patch-method-identities:private-rows/roundtrip/virtual-override/invoke/refusal-variant/compact-metadata|renamed-slots:--renamed-slot-prefix/before-renamed-slots/register/stack/corelib/framework-closure|renamed-object:--object/--finalize/--renamed-object-oracle/--renamed-finalize-oracle/--measure/corelib-loaded|instance-body-calls:call/callvirt/default/dictionary/folded-predicates/same-owner/predicate-nops/null-bound/try/method-context/register/stack/corelib/framework-closure/--no-shared-generics/--cut-HotUpdateBase.IOverriddenBin::Cold|late-default-layout:object-method-group/noalloc-constant/transitive-helper/normal/--hotupdate-base/--no-shared-generics|signature-generic-imports:packed/native/register/stack/fields/field-address-refusal|carried-attribute-type-infos" \
         "$corelib" "$base_app" "$patch_app" "$bad_app" "$badgvm_app" "$baditf_app" "$baddg_app" \
         "$concat_oracle_app" \
-        "$signature_arguments_base" "$signature_arguments_patch" "$signature_arguments_address" gates/_hotupdate-signature-arguments.sh \
+        "$signature_arguments_fixture/Base/patch.xml" "$signature_arguments_base" "$signature_arguments_patch" "$signature_arguments_address" gates/_hotupdate-signature-arguments.sh \
         "$badmc_app" "$dir1_app" "$dir2_app" "$dgrecv_app" "$dgsig_app" \
         "$recv_app" "$arg_app" "$inv_app" "$ftn_app" \
         samples/dotnet/HotUpdateCoreLibBase/bin/$CONFIG/$TFM/HotUpdateCoreLibBase.dll \
         samples/dotnet/HotUpdateCoreLibPatch/bin/$CONFIG/$TFM/HotUpdateCoreLibPatch.dll \
         samples/dotnet/HotUpdateCoreLibBadPatch/bin/$CONFIG/$TFM/HotUpdateCoreLibBadPatch.dll \
-        samples/dotnet/HotUpdatePatch/hotupdate-refs.txt \
+        samples/dotnet/HotUpdatePatch/reference.xml samples/dotnet/HotUpdatePatch/layout.xml \
+        "$patch_roots" "$corelib_roots" samples/dotnet/HotUpdatePatch/hotupdate-refs.txt \
+        samples/dotnet/HotUpdateCoreLibBase/hotupdate-refs.txt \
         "$noctor_base_app" "$noctor_patch_app" "$noctor_oracle_app" \
         "$gvmhit_app" "$gvmmiss_app" "$gvmcall_app" "$renamed_slot_app" \
         "$gvmcall_reference_base" "$gvmcall_reference_patch" \
@@ -912,7 +916,7 @@ for arm in trigger notrigger; do
     [ "$arm" = trigger ] && trig_refs+=(-r "$trig_comp")
     invoke_cli "$base_app" "${trig_refs[@]}" --auto-ref --hotupdate-base \
         --reflection-metadata "$field_native" \
-        --hotupdate-refs "$trig_method_roots" -o "$OUT/$arm"
+        --link-xml "$patch_roots" --hotupdate-refs "$trig_method_roots" -o "$OUT/$arm"
     grep -qw 'md_native_fldtab_HotUpdateBase_Counter' "$OUT/$arm"/generated*.cpp \
         || { echo "FAIL: Counter field metadata was not emitted native" >&2; exit 1; }
     invoke_cli --emit-patch "$patch_app" --base-abi "$OUT/$arm/base-abi.json" -o "$OUT/$arm"
@@ -1060,7 +1064,7 @@ assert_exit_code "$gvmrow_rc" 0
 set +e
 hotupdate_capture gvmrow_out gvmrow_rc stdout run_bounded "./$OUT/HotUpdateBase" --load-refused "$OUT/gvm-row/GvmRowMissPatch.bpi"
 set -e
-gate_assert_text "$gvmrow_out" "refused:BPI bind: unresolved method import
+gate_assert_text "$gvmrow_out" "refused:BPI bind: unresolved method import HotUpdateBase.Crate::Tag, check link.xml or --hotupdate-refs
 published nothing"
 assert_exit_code "$gvmrow_rc" 0
 echo "OK (unreached generic virtual instantiation refused, nothing published)"
@@ -1603,8 +1607,7 @@ echo "OK (entry-less BPI)"
 
 echo "-- a hot-update base over a real-CoreLib closure --"
 # Every base above is intrinsic-BCL only; this one is transpiled against the
-# real pinned CoreLib, whose member tables a --hotupdate-base build keeps in
-# full — including interface rows whose signature-only invoker thunks name
+# real pinned CoreLib. The selected interface rows have invoker thunks naming
 # struct types the emit set never declared (Span<char>/ReadOnlySpan<char> at
 # ISpanFormattable.TryFormat, pulled in by System.Enum's real bodies;
 # DictionaryEntry at IDictionaryEnumerator.get_Entry, pulled in by a
@@ -1619,7 +1622,7 @@ echo "-- a hot-update base over a real-CoreLib closure --"
 cl_base="samples/dotnet/HotUpdateCoreLibBase/bin/$CONFIG/$TFM/HotUpdateCoreLibBase.dll"
 cl_patch="samples/dotnet/HotUpdateCoreLibPatch/bin/$CONFIG/$TFM/HotUpdateCoreLibPatch.dll"
 cl_bad="samples/dotnet/HotUpdateCoreLibBadPatch/bin/$CONFIG/$TFM/HotUpdateCoreLibBadPatch.dll"
-invoke_cli "$cl_base" -r "$corelib" --auto-ref --hotupdate-base -o "$OUT/corelib"
+invoke_cli "$cl_base" -r "$corelib" --auto-ref --hotupdate-base "${corelib_imports[@]}" -o "$OUT/corelib"
 grep -q 'System.ISpanFormattable.TryFormat: no reflection invoker in this image (the signature names t_System_Span_Char' \
         "$OUT/corelib"/generated_m*.cpp \
     || { echo "FAIL: the blocked ISpanFormattable.TryFormat row carries no invmiss_ trap" >&2; exit 1; }
@@ -1736,6 +1739,77 @@ done
 gate_output witness "$cl_stack_normalized" 'interpreted aggregate collections end' --count any --policy crlf \
     || { echo 'FAIL: stack-format aggregate collection block did not complete' >&2; exit 1; }
 
+# Only the opt-in build may link the converter. Reuse the two managed
+# inputs and the file-patch transcript, including the aggregate probes.
+echo "-- in-memory PE, retained generic definitions and cold-path refusals --"
+il_bytes=$(gate_python -c 'import base64, pathlib, sys; print(base64.b64encode(pathlib.Path(sys.argv[1]).read_bytes()).decode())' "$cl_patch")
+hotupdate_capture il_off il_rc stdout run_bounded "./$OUT/corelib/HotUpdateCoreLibBase$EXE_EXT" --il-main "$il_bytes"
+gate_output status "$il_rc" 0
+gate_output witness "$il_off" 'base caught: HotUpdate.RunIL requires --runtime-il' --count 1 --policy crlf
+if grep -q 'dn2cpp_install_runtime_il' "$OUT/corelib"/generated*.cpp; then
+    echo 'FAIL: runtime converter in a file-only base' >&2
+    exit 1
+fi
+il_out="$OUT/runtime-il"
+invoke_cli "$cl_base" -r "$corelib" --auto-ref --runtime-il "${corelib_imports[@]}" \
+    --retain-il 'HotUpdateCoreLibBase::HotUpdateCoreLibBase.RuntimeBox`1' \
+    --retain-il 'HotUpdateCoreLibBase::HotUpdateCoreLibBase.ExternalBox`1' \
+    --hotupdate-refs samples/dotnet/HotUpdateCoreLibBase/hotupdate-refs.txt \
+    --retain-il 'HotUpdateCoreLibBase::HotUpdateCoreLibBase.RuntimeILProbe::Vector' \
+    --retain-il 'HotUpdateCoreLibBase::HotUpdateCoreLibBase.RuntimeILProbe::Pass' \
+    --retain-il 'HotUpdateCoreLibBase::HotUpdateCoreLibBase.RuntimeILProbe::Relay' \
+    --retain-il 'HotUpdateCoreLibBase::HotUpdateCoreLibBase.Ready::Relay' \
+    --retain-il 'HotUpdateCoreLibBase::HotUpdateCoreLibBase.Faulted::Relay' \
+    --retain-il 'HotUpdateCoreLibBase::HotUpdateCoreLibBase.RuntimeILProbe::Echo' -o "$il_out"
+if grep -Eq 'HotUpdateCoreLibBase.RuntimeBox\[(String|Int32|Int64)\]' "$il_out/base-abi.json"; then
+    echo 'FAIL: a runtime-only closed type was emitted ahead of time' >&2
+    exit 1
+fi
+# The converter is a dependency, not a patch API. Its own table is unused.
+if grep -Ewq '(md_record_)?methtab_Dn2Cpp_PatchConverter' "$il_out"/generated_m*.cpp; then
+    echo 'FAIL: the converter retained its private method table' >&2
+    exit 1
+fi
+compile_console "$il_out" RuntimeIL
+il_base="./$il_out/RuntimeIL$EXE_EXT"
+hotupdate_capture il_main il_rc stdout run_bounded "$il_base" --il-main "$il_bytes"
+gate_output status "$il_rc" 0
+gate_output compare "$il_main" "$cl_expected" --policy crlf
+hotupdate_capture il_expected il_rc stdout run_bounded dotnet "$concat_oracle_app" --runtime-il
+gate_output status "$il_rc" 0
+DN2CPP_RUNTIME_IL_TRACE=1 hotupdate_capture il_native il_rc stdout run_bounded "$il_base" --runtime-il "$il_bytes"
+gate_output status "$il_rc" 0
+gate_output compare "$il_native" "$il_expected" --policy crlf
+# Echo<String> can share the reference body with Object and RuntimeBase.
+# Relay<String> has no donor. Pass<String> needs the interpreted box
+# signature. The PE reuses the reflective closures.
+il_trace="${il_native%.stdout}.stderr"
+[ "$(grep -c '^RunIL: .* us, slots ' "$il_trace")" = 9 ] || { cat "$il_trace" >&2; exit 1; }
+for arg in String Int32 Int64 Double; do
+    grep -Fq "RuntimeBox\`1:: <System.$arg>" "$il_trace" || exit 1
+done
+grep -Fq 'RuntimeILProbe::Echo <System.String> shared AOT' "$il_trace" || exit 1
+grep -Fq 'RuntimeILProbe::Vector <HotUpdateCoreLibBase.Plaque> shared AOT' "$il_trace" || exit 1
+grep -Fq 'RuntimeILProbe::Pass <System.String>' "$il_trace" || exit 1
+grep -Fq 'RuntimeILProbe::Relay <System.String>' "$il_trace" || exit 1
+grep -Fq 'ExternalBox`1:: <System.Exception>' "$il_trace" || exit 1
+hotupdate_capture il_race il_rc stdout run_bounded "$il_base" --il-race
+gate_output status "$il_rc" 0
+gate_output witness "$il_race" True --count 1 --policy crlf
+hotupdate_capture il_errors il_rc stdout run_bounded "$il_base" --il-errors "$il_bytes"
+gate_output status "$il_rc" 0
+hotupdate_fixture il_refusals --text 'base ABI mismatch
+missing entry
+unsupported generic argument ABI
+no compiled code
+slots exhausted
+slots exhausted
+True
+HotUpdateCoreLibBadPatch::HotUpdateCoreLibBase.RuntimeBase
+HotUpdateCoreLibBadPatch::HotUpdateCoreLibBase.RuntimeBase
+HotUpdateCoreLibBadPatch::HotUpdateCoreLibBase.RuntimeBase'
+gate_output compare "$il_errors" "$il_refusals" --policy crlf
+
 # Invoking the trapped row: HotUpdateCoreLibBadPatch callvirts get_Entry. The
 # refusal is LOUD and CATCHABLE — the loader's one-shot bind pass rejects the
 # image with a NotSupportedException the base's own catch prints, because the
@@ -1838,8 +1912,11 @@ for noctor_axis in duplicate missing missing-shape; do
     hotupdate_capture noctor_result _hotupdate_status stdout run_bounded "./$noctor_out/$noctor_axis/NoCtorImportBase$EXE_EXT" "$noctor_bpi"
     gate_output status "$_hotupdate_status" 0
     case "$noctor_axis" in
-        missing|missing-shape) gate_assert_text "$noctor_result" "noctor: start
-noctor rejected:BPI bind: unresolved method import" ;;
+        missing|missing-shape)
+            missing_member=GenericImportSurface::TypeName
+            [ "$noctor_axis" != missing-shape ] || missing_member=LegacyImportSurface::Name
+            gate_assert_text "$noctor_result" "noctor: start
+noctor rejected:BPI bind: unresolved method import HotUpdateNoCtor.$missing_member, check link.xml or --hotupdate-refs" ;;
         duplicate) gate_assert_text "$noctor_result" "noctor: start
 noctor rejected:BPI bind: ambiguous method import (same-arity overloads share a sigShape)" ;;
     esac
@@ -1878,7 +1955,7 @@ source, target, mode = sys.argv[1:]
 document = json.loads(Path(source).read_bytes())
 if mode == "nested-name":
     # A valid type name is not a top-level property.
-    document["vtables"]["interfaces"] = next(iter(document["vtables"].values()))
+    document["vtables"]["interfaces"] = ["ToString():String"]
 elif mode == "version":
     document["contractVersion"] = 1
 elif mode == "missing-map":
@@ -2198,7 +2275,7 @@ for gvmcall_reference_sharing in shared monomorphic; do
     gvmcall_reference_flags=()
     [ "$gvmcall_reference_sharing" = monomorphic ] && gvmcall_reference_flags+=(--no-shared-generics)
     gvmcall_reference_out="$OUT/gvm-reference/$gvmcall_reference_sharing"
-    invoke_cli "$gvmcall_reference_base" -r "$corelib" -r "$base_app" --hotupdate-base \
+    invoke_cli "$gvmcall_reference_base" -r "$corelib" -r "$base_app" --hotupdate-base --link-xml samples/dotnet/HotUpdatePatch/reference.xml \
         ${gvmcall_reference_flags[@]+"${gvmcall_reference_flags[@]}"} -o "$gvmcall_reference_out"
     compile_console "$gvmcall_reference_out" GvmCallReferenceBase
     for gvmcall_reference_codec in register stack; do
@@ -2218,7 +2295,7 @@ for gvmcall_reference_sharing in shared monomorphic; do
     # prefix does not call it, and stays runnable with the same retained interface.
     gvmcall_reference_cut_out="$OUT/gvm-reference/cut-$gvmcall_reference_sharing"
     run_bounded dotnet exec "$DN2CPP_CLI_DLL" "$gvmcall_reference_base" -r "$corelib" -r "$base_app" \
-        --hotupdate-base --cut HotUpdateBase.IOverriddenBin::Cold \
+        --hotupdate-base --link-xml samples/dotnet/HotUpdatePatch/reference.xml --cut HotUpdateBase.IOverriddenBin::Cold \
         ${gvmcall_reference_flags[@]+"${gvmcall_reference_flags[@]}"} -o "$gvmcall_reference_cut_out"
     compile_console "$gvmcall_reference_cut_out" GvmCallReferenceBase
     hotupdate_capture gvmcall_reference_cut_prefix _hotupdate_status stdout run_bounded "./$gvmcall_reference_cut_out/GvmCallReferenceBase$EXE_EXT" --prefix
@@ -2245,7 +2322,8 @@ late NoAlloc closure end"
 gate_output compare "$gvmcall_late_layout_oracle" "$gvmcall_late_layout_expected" --policy crlf
 for gvmcall_late_layout_mode in normal shared monomorphic; do
     gvmcall_late_layout_flags=()
-    [ "$gvmcall_late_layout_mode" = normal ] || gvmcall_late_layout_flags+=(--hotupdate-base)
+    [ "$gvmcall_late_layout_mode" = normal ] || gvmcall_late_layout_flags+=(--hotupdate-base
+        --link-xml samples/dotnet/HotUpdatePatch/layout.xml)
     [ "$gvmcall_late_layout_mode" = monomorphic ] && gvmcall_late_layout_flags+=(--no-shared-generics)
     gvmcall_late_layout_out="$OUT/gvm-late-layout/$gvmcall_late_layout_mode"
     run_bounded dotnet exec "$DN2CPP_CLI_DLL" "$gvmcall_late_layout_app" -r "$corelib" -r "$gvmcall_late_layout_library" \
@@ -2262,7 +2340,7 @@ for gvmcall_late_layout_mode in normal shared monomorphic; do
     # A Type argument of an attribute row gets a type-info only on a carried class: the
     # application class's row names LateLayoutCarriedTag, while the row of a library
     # class only a field type names leaves LateLayoutUnusedTag out of the base. ILDiet
-    # drops all of them from the normal image; a hot-update base keeps every class.
+    # drops the unrooted application class from the normal image.
     if [ "$gvmcall_late_layout_mode" != normal ]; then
         grep -qw ti_HotGvmCall_Library_LateLayoutCarriedTag \
             "$gvmcall_late_layout_out"/generated*.cpp "$gvmcall_late_layout_out/generated.h" \
@@ -2280,14 +2358,15 @@ done
 echo "OK (late retained generic default layouts and Object method groups, normal and both hotupdate sharing modes)"
 echo "OK (attribute Type arguments mint type-infos only on carried classes, both hotupdate sharing modes)"
 
-# The allocating helper is reached by Main before the late default. A verifier
-# that starts recording at the late root loses both Count's edge and Allocate's facts.
+# Only the explicit method root below should admit the allocating default.
+# The monomorphic base retains the interface table without requesting its body.
 hotupdate_capture gvmcall_late_noalloc_oracle _hotupdate_status stdout run_bounded dotnet "$gvmcall_late_noalloc_app"
 gate_output status "$_hotupdate_status" 0
 gate_output compare "$gvmcall_late_noalloc_oracle" "$gvmcall_late_layout_oracle"
 for gvmcall_late_noalloc_mode in normal monomorphic; do
     gvmcall_late_noalloc_flags=()
-    [ "$gvmcall_late_noalloc_mode" = normal ] || gvmcall_late_noalloc_flags+=(--hotupdate-base --no-shared-generics)
+    [ "$gvmcall_late_noalloc_mode" = normal ] || gvmcall_late_noalloc_flags+=(--hotupdate-base --no-shared-generics
+        --reflection-root HotGvmCall.Library.ILateLayoutBin)
     gvmcall_late_noalloc_out="$OUT/gvm-late-noalloc/$gvmcall_late_noalloc_mode"
     run_bounded dotnet exec "$DN2CPP_CLI_DLL" "$gvmcall_late_noalloc_app" -r "$corelib" -r "$gvmcall_late_noalloc_library" \
         ${gvmcall_late_noalloc_flags[@]+"${gvmcall_late_noalloc_flags[@]}"} -o "$gvmcall_late_noalloc_out"
@@ -2299,7 +2378,7 @@ done
 gvmcall_late_noalloc_rejected="$OUT/gvm-late-noalloc/shared"
 set +e
 run_bounded dotnet exec "$DN2CPP_CLI_DLL" "$gvmcall_late_noalloc_app" -r "$corelib" -r "$gvmcall_late_noalloc_library" \
-    --hotupdate-base -o "$gvmcall_late_noalloc_rejected" > "$OUT/gvm-late-noalloc/shared.err" 2>&1
+    --hotupdate-base --link-xml samples/dotnet/HotUpdatePatch/layout.xml -o "$gvmcall_late_noalloc_rejected" > "$OUT/gvm-late-noalloc/shared.err" 2>&1
 gvmcall_late_noalloc_rc=$?
 set -e
 assert_exit_code "$gvmcall_late_noalloc_rc" 2
@@ -2326,7 +2405,7 @@ aggregate_ctor_base="$OUT/aggregate-ctor/base"
 invoke_cli "$base_app" -r "$corelib" --hotupdate-base \
     --reflection-metadata HotUpdateBase.UnavailableAggregateProbe=native \
     --reflection-metadata HotUpdateBase.UnavailableOrdinaryProbe=native \
-    --hotupdate-refs samples/dotnet/HotUpdatePatch/hotupdate-refs.txt -o "$aggregate_ctor_base"
+    --link-xml "$patch_roots" --hotupdate-refs samples/dotnet/HotUpdatePatch/hotupdate-refs.txt -o "$aggregate_ctor_base"
 aggregate_ctor_fixture=$(gate_python gates/fixtures/hotupdate-import-identity/clear-aggregate-ctor-bodies.py \
     "$aggregate_ctor_base")
 assert_output "$(strip_cr_win "$aggregate_ctor_fixture")" \
@@ -2434,7 +2513,7 @@ echo "OK (inherited and replaced interface identities, Invoke and delegate round
 # a separate base so the unreached-default-shim ABI comparison stays unchanged.
 metadata_base="$OUT/patch-method-metadata"
 invoke_cli "samples/dotnet/HotUpdateBase/bin/metadata/$CONFIG/$TFM/HotUpdateBase.dll" -r "$corelib" \
-    --hotupdate-base --hotupdate-refs samples/dotnet/HotUpdatePatch/hotupdate-refs.txt -o "$metadata_base"
+    --hotupdate-base --link-xml "$patch_roots" --hotupdate-refs samples/dotnet/HotUpdatePatch/hotupdate-refs.txt -o "$metadata_base"
 compile_console "$metadata_base" HotUpdateBase
 if grep -q 'RunUnavailablePatchMetadata' "$OUT"/generated*.cpp; then
     echo "FAIL: patch metadata refusal query leaked into the ordinary base" >&2

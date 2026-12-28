@@ -24,7 +24,7 @@ def manifest(output, result=None):
     assert re.fullmatch(r"g-[0-9a-f]{16}", name), "invalid ILDiet generation"
     generation = output / name
     assert generation.is_dir(), "published generation is missing"
-    assert root.get("fallback") in ("none", "hot-update", "generic-cut", "budget"), "invalid fallback"
+    assert root.get("fallback") in ("none", "copy-all", "generic-cut", "budget"), "invalid fallback"
     assert re.fullmatch(r"[0-9a-f]{16}", root.get("contract", "")), "invalid contract digest"
     assert root.get("cutsValidated") in ("true", "false"), "invalid cut-validation state"
     for value in (root.get("input"), root.get("preservation"), *(r.get("path") for r in root.findall("reference"))):

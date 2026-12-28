@@ -6,6 +6,7 @@
 // descriptor tables the backend emits) instead of the BCL's reflection IL.
 // Behavior matches real .NET for the modeled surface.
 #include "dn2cpp_core.h"
+#include "dn2cpp_runtime_il.h"
 #include "dn2cpp_metadata_native.h"
 
 #include <algorithm>
@@ -15,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <new>
 #include <mutex>
 #include <string>
@@ -26,6 +28,9 @@
 #ifdef _WIN32
 #include <windows.h>
 #endif
+
+// Installed before managed startup, only on images with retained IL.
+const Dn2CppILFallback* dn2cpp_il_fallback = nullptr;
 
 // ---- generic reflection ----
 
@@ -681,6 +686,9 @@ Dn2CppType* dn2cpp_type_make_generic(Dn2CppType* def, Dn2CppArrayRef* args)
     // emitter shipped one for this definition.
     if (haveArgs)
         if (const Dn2CppTypeInfo* made = dn2cpp_try_synthesize_generic(defTi, argv.data(), argc))
+            return dn2cpp_get_type_from_handle(made);
+    if (haveArgs && dn2cpp_il_fallback != nullptr)
+        if (auto* made = dn2cpp_il_fallback->type(defTi, argv.data(), argc, true))
             return dn2cpp_get_type_from_handle(made);
     // No AOT-generated candidate. The catch site (a deserializer's contract
     // resolver, typically) is far from the cause, so the message names WHICH
@@ -2106,7 +2114,12 @@ static const Dn2CppTypeInfo* dn2cpp_resolve_type_name(const char* s, size_t len,
     // The typeof-only template fallback — the same relation MakeGenericType
     // resolves on, so a GetType(t.FullName) round-trip over a synthesized
     // instantiation answers the same pointer.
-    return dn2cpp_validate_type_load(dn2cpp_try_synthesize_generic(def, args, argc));
+    const auto* type = dn2cpp_try_synthesize_generic(def, args, argc);
+    // A name may recover an already published IL specialization, but must
+    // never trigger conversion or bypass MakeGenericType's constraint checks.
+    if (type == nullptr && dn2cpp_il_fallback != nullptr)
+        type = dn2cpp_il_fallback->type(def, args, argc, false);
+    return dn2cpp_check_loaded_type(type, owningAssembly);
 }
 
 // Registry keys and CLR name delimiters are byte-addressed UTF-8.
@@ -3847,15 +3860,20 @@ static void dn2cpp_complete_formal_type(Dn2CppFormalType* node);
 static std::vector<const Dn2CppTypeInfo*> dn2cpp_formal_type_arguments(const Dn2CppTypeInfo* owner);
 
 static const Dn2CppTypeInfo* dn2cpp_constraint_type(const Dn2CppBindingSignature& recipe,
-    const std::vector<const Dn2CppTypeInfo*>& types, const std::vector<const Dn2CppTypeInfo*>& methods);
+    const std::vector<const Dn2CppTypeInfo*>& types, const std::vector<const Dn2CppTypeInfo*>& methods,
+    bool allowFormal = true);
 
 static const Dn2CppTypeInfo* dn2cpp_constraint_instantiation(
-    const Dn2CppTypeInfo* definition, const std::vector<const Dn2CppTypeInfo*>& arguments)
+    const Dn2CppTypeInfo* definition, const std::vector<const Dn2CppTypeInfo*>& arguments, bool allowFormal = true)
 {
     if (const auto* aot = dn2cpp_find_aot_instantiation(definition, arguments.data(), static_cast<int32_t>(arguments.size())))
         return aot;
     if (const auto* synthesized = dn2cpp_try_synthesize_generic(definition, arguments.data(), static_cast<int32_t>(arguments.size())))
         return synthesized;
+    // A shared invoker requires a real closed signature. Let the caller
+    // bind retained IL after releasing the reflection locks.
+    if (!allowFormal)
+        return nullptr;
     for (auto* node : g_constraint_instances)
         if (node->type.genericDef == definition && node->typeArguments == arguments)
             return &node->type;
@@ -3887,7 +3905,8 @@ static const Dn2CppTypeInfo* dn2cpp_open_generic_type(const Dn2CppTypeInfo* defi
 }
 
 static const Dn2CppTypeInfo* dn2cpp_constraint_type(const Dn2CppBindingSignature& recipe,
-    const std::vector<const Dn2CppTypeInfo*>& types, const std::vector<const Dn2CppTypeInfo*>& methods)
+    const std::vector<const Dn2CppTypeInfo*>& types, const std::vector<const Dn2CppTypeInfo*>& methods,
+    bool allowFormal)
 {
     if (recipe.kind == 5 || recipe.kind == 9)
     {
@@ -3906,7 +3925,12 @@ static const Dn2CppTypeInfo* dn2cpp_constraint_type(const Dn2CppBindingSignature
     }
     std::vector<const Dn2CppTypeInfo*> children;
     for (int32_t i = 0; i < recipe.childCount; i++)
-        children.push_back(dn2cpp_constraint_type(recipe.children[i], types, methods));
+    {
+        const auto* child = dn2cpp_constraint_type(recipe.children[i], types, methods, allowFormal);
+        if (child == nullptr)
+            return nullptr;
+        children.push_back(child);
+    }
     if (recipe.kind == 4)
     {
         const auto* definition = recipe.type != nullptr ? recipe.type : recipe.name != nullptr
@@ -3915,7 +3939,7 @@ static const Dn2CppTypeInfo* dn2cpp_constraint_type(const Dn2CppBindingSignature
             dn2cpp_throw_platform_not_supported("Reflection: generic constraint type is not retained");
         if ((definition->flags & DN2CPP_TF_GENERICDEF) == 0)
             dn2cpp_throw_invalid_operation();
-        return dn2cpp_constraint_instantiation(definition, children);
+        return dn2cpp_constraint_instantiation(definition, children, allowFormal);
     }
     if ((recipe.kind == 6 || recipe.kind == 7) && children.size() == 1)
         return dn2cpp_array_ti(children[0], recipe.kind == 6 ? 1 : recipe.value, recipe.kind == 7);
@@ -4794,9 +4818,9 @@ static std::string dn2cpp_reflection_method_display(const Dn2CppMethodInfo& row,
     return display.text;
 }
 
-static Dn2CppMetadataHandle<Dn2CppMethodInfo> dn2cpp_open_method(
+static Dn2CppMetadataHandle<Dn2CppMethodInfo> dn2cpp_construct_method(
     Dn2CppMetadataHandle<Dn2CppMethodInfo> definition, const Dn2CppTypeInfo* declaring,
-    const std::vector<const Dn2CppTypeInfo*>& arguments)
+    const std::vector<const Dn2CppTypeInfo*>& arguments, bool shareBody)
 {
     std::lock_guard<std::recursive_mutex> lock(g_formal_types_mtx);
     std::lock_guard<std::recursive_mutex> methodLock(g_open_methods_mtx);
@@ -4815,7 +4839,7 @@ static Dn2CppMetadataHandle<Dn2CppMethodInfo> dn2cpp_open_method(
         {
             const auto* signature = parameter < 0 ? original.definitionSignature->returnType
                 : &original.definitionSignature->parameters[parameter];
-            return dn2cpp_constraint_type(*signature, types, arguments);
+            return dn2cpp_constraint_type(*signature, types, arguments, !shareBody);
         }
         const char* key = parameter < 0 ? original.genericDefinitionReturnKey
             : original.parameters[parameter]->genericDefinitionKey;
@@ -4827,27 +4851,55 @@ static Dn2CppMetadataHandle<Dn2CppMethodInfo> dn2cpp_open_method(
             dn2cpp_throw_platform_not_supported("Reflection: generic method signature metadata is not retained");
         return closed;
     };
-    auto* node = new Dn2CppOpenMethod();
+    auto node = std::make_unique<Dn2CppOpenMethod>();
     node->definition = definition;
     node->arguments = arguments;
     node->row = original;
     node->row.declaringType = declaring;
     node->row.genericArgs = node->arguments.data();
     node->row.attrs &= ~DN2CPP_MTHA_METAANSWER;
-    node->row.fnPtr = nullptr;
-    node->row.invoker = nullptr;
+    if (!shareBody)
+    {
+        node->row.fnPtr = nullptr;
+        node->row.invoker = nullptr;
+    }
+    else
+    {
+        // The donor's textual shape describes its own arguments. Bind the
+        // shared row against the substituted signature below.
+        node->row.sigShape = nullptr;
+    }
     node->row.returnType = resolve(-1);
+    if (node->row.returnType == nullptr)
+        return nullptr;
     node->row.returnReflectionSignature = nullptr;
     for (int32_t i = 0; i < original.paramCount; i++)
     {
         Dn2CppParamInfo parameter = *original.parameters[i];
         parameter.paramType = resolve(i);
+        if (parameter.paramType == nullptr)
+            return nullptr;
         parameter.reflectionSignature = nullptr;
         node->parameters.push_back(parameter);
     }
     node->row.parameters = node->parameters.data();
-    g_open_methods.push_back(node);
-    return &node->row;
+    g_open_methods.push_back(node.get());
+    return &node.release()->row;
+}
+
+Dn2CppILMethod dn2cpp_bind_shared_method(const Dn2CppRetainedIL& source,
+    const Dn2CppTypeInfo* const* args, int32_t count)
+{
+    const auto table = source.owner->reflection();
+    for (int32_t i = 0; i < table.methodCount; ++i)
+    {
+        const auto row = table.methods[i];
+        if (row->metadataToken == source.firstMethod && row->genericParamCount == count
+            && row->fnPtr != nullptr && row->invoker != nullptr && row->sigShape != nullptr
+            && std::strcmp(row->sigShape, source.sharedShape) == 0)
+            return dn2cpp_construct_method(row, source.owner, {args, args + count}, true);
+    }
+    return nullptr;
 }
 
 // System.ValueType's type-info, found by name because no value type-info names it as
@@ -6858,6 +6910,9 @@ DN2CPP_NOINLINE static const Dn2CppInvokePlan& dn2cpp_invoke_plan_miss(
     std::atomic<const Dn2CppPublishedPlan*>& bucket, Dn2CppMetadataHandle<Dn2CppMethodInfo> mi,
     bool withParamTypes, Dn2CppInvokePlan& local)
 {
+    if (dn2cpp_il_fallback != nullptr && (mi->invoker == nullptr || mi->fnPtr == nullptr))
+        if (auto body = dn2cpp_il_fallback->body(mi))
+            return dn2cpp_invoke_plan_publish(bucket, mi.identity(), *body);
     if (const Dn2CppMethodInfo* row = mi.native())
         return dn2cpp_invoke_plan_publish(bucket, mi.identity(), *row);
     Dn2CppMethodInfo row;
@@ -7594,7 +7649,8 @@ Dn2CppObject* dn2cpp_delegate_create(Dn2CppType* dt, Dn2CppObject* target,
     // A metadata-answered row needs no body; dn2cpp_invoke_row answers it.
     bool answered = (row.attrs & DN2CPP_MTHA_METAANSWER) != 0;
     if (!bodiless && !answered
-        && (row.invoker == nullptr || (row.fnPtr == nullptr && !slotBound)))
+        && (row.invoker == nullptr || (row.fnPtr == nullptr && !slotBound))
+        && (dn2cpp_il_fallback == nullptr || !dn2cpp_il_fallback->body(mi)))
         dn2cpp_throw_invoke_unavailable(mi, m->reflectedType);
     auto* node = static_cast<Dn2CppReflBind*>(dn2cpp_alloc(sizeof(Dn2CppReflBind)));
     node->type = &dn2cpp_reflbind_type;
@@ -8212,22 +8268,6 @@ Dn2CppObject* dn2cpp_delegate_get_target(Dn2CppObject* d)
     if (t != nullptr && t->type == &dn2cpp_reflbind_type)
         return reinterpret_cast<Dn2CppReflBind*>(t)->target;
     return t;
-}
-
-// Whether a row closes the instantiation whose arguments argAt(0..argc-1) name.
-template<class ArgAt>
-static bool dn2cpp_row_args_equal(const Dn2CppMethodInfo& row, int32_t argc, ArgAt argAt)
-{
-    if (row.genericParamCount != argc)
-        return false;
-    if (argc == 0)
-        return true;
-    if (row.genericArgs == nullptr)
-        return false;
-    for (int32_t i = 0; i < argc; i++)
-        if (row.genericArgs[i] != argAt(i))
-            return false;
-    return true;
 }
 
 // The row compiled for definition `token` at the given arguments; token 0 names no
@@ -12608,9 +12648,7 @@ Dn2CppMethodRef* dn2cpp_methodref_get_generic_definition(Dn2CppMethodRef* m)
 // MethodInfo.MakeGenericMethod(Type[]): in-image resolution. Rows on the
 // declaring type sharing the receiver's definition metadata token are the
 // definition's compiled instantiations; match their closed arguments against
-// the request. An instantiation the transpile never generated cannot be built
-// at runtime (the IL2CPP AOT boundary, like MakeGenericType) — it throws a
-// catchable PlatformNotSupportedException naming the missing instantiation.
+// the request. Only a miss can consult an opt-in retained IL definition.
 Dn2CppMethodRef* dn2cpp_methodref_make_generic(Dn2CppMethodRef* m, Dn2CppArrayRef* types)
 {
     Dn2CppMetadataHandle<Dn2CppMethodInfo> def = dn2cpp_methodref_require(m);
@@ -12645,7 +12683,7 @@ Dn2CppMethodRef* dn2cpp_methodref_make_generic(Dn2CppMethodRef* m, Dn2CppArrayRe
         if (dn2cpp_signature_kind(argument) != 0)
             dn2cpp_throw_argument_msg("A pointer, by-reference or function-pointer type cannot be a generic argument.");
     if (open)
-        return dn2cpp_make_methodref(dn2cpp_open_method(def, declaring, arguments), m->reflectedType);
+        return dn2cpp_make_methodref(dn2cpp_construct_method(def, declaring, arguments, false), m->reflectedType);
     for (const auto* argument : arguments)
         if (argument == &dn2cpp_void_type)
             dn2cpp_throw_sr1(&dn2cpp_argument_exception_type, DN2CPP_SR_NEVER_VALID_GENERIC_ARGUMENT,
@@ -12680,6 +12718,9 @@ Dn2CppMethodRef* dn2cpp_methodref_make_generic(Dn2CppMethodRef* m, Dn2CppArrayRe
     if (const auto selected = dn2cpp_delegate_find_method(ti, def->metadataToken, argc,
             [&arguments](int32_t i) { return arguments[static_cast<size_t>(i)]; }))
         return dn2cpp_make_methodref(selected, m->reflectedType);
+    if (dn2cpp_il_fallback != nullptr)
+        if (auto method = dn2cpp_il_fallback->method(declaring, def->metadataToken, arguments.data(), argc))
+            return dn2cpp_make_methodref(method, m->reflectedType);
     std::string closed = def->name != nullptr ? def->name : "?";
     closed += "[";
     for (int32_t i = 0; i < argc; i++)
@@ -12690,6 +12731,29 @@ Dn2CppMethodRef* dn2cpp_methodref_make_generic(Dn2CppMethodRef* m, Dn2CppArrayRe
     }
     dn2cpp_throw_unretained(ti, dn2cpp_unretained_subject(ti, closed + "]"), kDn2CppUnretainedClosedGeneric,
         nullptr, nullptr);
+}
+
+// An imported MethodSpec must pass the very same constraint checks and
+// select the same canonical row as a reflective construction.
+Dn2CppILMethod dn2cpp_bind_generic_method(const Dn2CppTypeInfo* owner, const char* name,
+    int32_t length, Dn2CppArrayRef* arguments)
+{
+    const auto table = owner->reflection();
+    Dn2CppILMethod def = nullptr;
+    for (int32_t i = 0; i < table.methodCount; ++i)
+    {
+        const auto candidate = table.methods[i];
+        if (candidate->genericParamCount != arguments->length
+            || std::strlen(candidate->name) != static_cast<size_t>(length)
+            || std::memcmp(candidate->name, name, length) != 0)
+            continue;
+        if (def && def->metadataToken != candidate->metadataToken)
+            dn2cpp_throw_not_supported_msg("RunIL: ambiguous generic method, pre-generate with --hotupdate-refs");
+        def = candidate;
+    }
+    if (!def)
+        return nullptr;
+    return dn2cpp_methodref_make_generic(dn2cpp_make_methodref_defview(def, owner), arguments)->method;
 }
 
 // The Object row the override chain through `mi` roots at: `mi` is a ValueType row, an

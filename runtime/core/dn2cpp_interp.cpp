@@ -16,6 +16,8 @@
 // execution never infers types.
 
 #include "dn2cpp_interp.h"
+#include "dn2cpp_runtime_il.h"
+#include <mutex>
 
 #include "dn2cpp_interp_regops.h"
 
@@ -26,6 +28,7 @@
 #include <cstdio>
 #include <cstring>
 #include <new>
+#include <string>
 
 // POSIX directory enumeration for the deployment driver
 // (dn2cpp_hotupdate_load_dir). Deliberately not std::filesystem: the runtime
@@ -334,6 +337,7 @@ struct Dn2CppInterpImage
     bool regCode; // Header.flags bit0: CodeSection records carry the register
                   // encoding (dn2cpp_interp_regops.h) — dispatched by
                   // interp_run_reg, verified up front by verify_reg_code
+    void (*ensureRetained)();
     Dn2CppInterpImage* nextLoaded;
 };
 
@@ -887,8 +891,25 @@ const char* const kImportRecvFail
 // kShapeExceptionNew's is a constructor — both pass `b.isInstance && b.fnPtr`
 // and neither is callable through an Invoke thunk, which is a signature
 // mismatch no receiver test would ever notice.
+struct PatchMethodContext
+{
+    const Dn2CppInterpImage* image;
+    uint32_t methodIdx;
+    const Dn2CppBpiMethodMetadata* metadata;
+};
+
+Dn2CppObject* invoke_patch_method(void*, Dn2CppObject*, Dn2CppObject**, const Dn2CppTypeInfo*);
+
 void dg_ftn_bind_aot(Dn2CppInterpDgFtn* c, const ImportBinding& b)
 {
+    if (b.invoker == reinterpret_cast<void*>(&invoke_patch_method))
+    {
+        const auto* context = static_cast<const PatchMethodContext*>(b.fnPtr);
+        c->kind = kDgFtnPatch;
+        c->img = context->image;
+        c->methodIdx = context->methodIdx;
+        return;
+    }
     if (!b.isInstance || b.fnPtr == nullptr)
         interp_fail("interp: a delegate over a base-image method needs a bound instance method (static AOT targets need an adapter)");
     if (b.callShape != kShapeInvoker && b.callShape != kShapeRefRetObj)
@@ -1063,8 +1084,7 @@ bool patch_receiver_ok(const Dn2CppInterpImage* img, uint32_t methodIdx,
 const char* const kPatchRecvFail
     = "interp: call receiver is not an instance of the patch method's declaring type";
 
-// Decodes one signature EntityRef (a Primitive-tagged code or an Import-tagged
-// type import) into the marshalling the invoker/accessor boundary needs.
+// Decode a signature EntityRef for the invoker/accessor boundary.
 // 0xFFFFFFFF (none) is a void return.
 MarshalDesc marshal_from_ref(const Dn2CppInterpImage* img, uint32_t ref)
 {
@@ -1106,6 +1126,12 @@ MarshalDesc marshal_from_ref(const Dn2CppInterpImage* img, uint32_t ref)
                 interp_fail("BPI bind: value types in import signatures need a later slice");
             return { kMarshalRef, nullptr };
         }
+        case DN2CPP_BPI_TAG_PATCH:
+            // A projected class can name itself in fields and method signatures.
+            if (img->patchTypes == nullptr || DN2CPP_BPI_REF_INDEX(ref) >= img->typeCount
+                || img->patchTypes[DN2CPP_BPI_REF_INDEX(ref)] == nullptr)
+                interp_fail("BPI: unresolved patch type in signature");
+            return { kMarshalRef, nullptr };
         default:
             interp_fail("BPI bind: unsupported signature EntityRef tag");
     }
@@ -1131,7 +1157,7 @@ OverloadStatus resolve_overload(
     const char* name, uint32_t nameLen, bool matchName,
     uint32_t paramCount, bool wantStatic,
     const char* shape, uint32_t shapeLen,
-    Dn2CppMetadataHandle<Dn2CppMethodInfo>* out)
+    Dn2CppMetadataHandle<Dn2CppMethodInfo>* out, Dn2CppArrayRef* methodArgs = nullptr)
 {
     Dn2CppMetadataHandle<Dn2CppMethodInfo> exact = nullptr;
     for (int32_t i = 0; i < count; i++)
@@ -1146,6 +1172,11 @@ OverloadStatus resolve_overload(
         if (matchName && !name_equals(name, nameLen, mi->name))
             continue;
         if (!name_equals(shape, shapeLen, mi->sigShape))
+            continue;
+        if (methodArgs != nullptr && !dn2cpp_row_args_equal(*mi, methodArgs->length,
+                [methodArgs](int32_t j) {
+                    return dn2cpp_type_require(reinterpret_cast<Dn2CppType*>(methodArgs->data[j]));
+                }))
             continue;
         if (exact != nullptr)
             return kOverloadAmbiguous;
@@ -1213,7 +1244,19 @@ void bind_from_intrinsic_row(ImportBinding& b, const IntrinsicImport& ii)
     b.retType = ii.retTi;
 }
 
-void bind_method_import(const Dn2CppInterpImage* img, const Dn2CppBpiImport& imp, ImportBinding& b)
+const Dn2CppTypeInfo* patch_metadata_type(const Dn2CppInterpImage* img, uint32_t reference);
+
+[[noreturn]] void unresolved_import(const Dn2CppInterpImage* img, const Dn2CppBpiImport& imp, const char* kind)
+{
+    uint32_t ownerLen, memberLen;
+    const char* owner = pool_name(img, img->imports[imp.declTypeImport].nameOff, &ownerLen);
+    const char* member = pool_name(img, imp.nameOff, &memberLen);
+    interp_fail((std::string("BPI bind: unresolved ") + kind + " import " + std::string(owner, ownerLen)
+        + "::" + std::string(member, memberLen) + ", check link.xml or --hotupdate-refs").c_str());
+}
+
+void bind_method_import(const Dn2CppInterpImage* img, const Dn2CppBpiImport& imp, ImportBinding& b,
+    const Dn2CppILBindings* links, Dn2CppArrayRef* recipe)
 {
     uint32_t nameLen, shapeLen;
     const char* name = pool_name(img, imp.nameOff, &nameLen);
@@ -1257,7 +1300,10 @@ void bind_method_import(const Dn2CppInterpImage* img, const Dn2CppBpiImport& imp
     // bind to the exact one; a genuine tie (or no shape match) is rejected.
     const Dn2CppTypeInfo* declTi = img->bindings[imp.declTypeImport].type;
     if (declTi == nullptr)
-        interp_fail("BPI bind: unresolved method import (declaring type not in the base image)");
+        unresolved_import(img, imp, "method");
+
+    // Resolve scoped arguments once, even if a name-matching AOT body exists.
+    auto* methodArgs = recipe == nullptr ? nullptr : links->arguments(recipe, 0);
 
     // An interface-typed callvirt (the declaring type is a base-image
     // interface): the concrete implementation is resolved from the receiver's
@@ -1273,12 +1319,12 @@ void bind_method_import(const Dn2CppInterpImage* img, const Dn2CppBpiImport& imp
             interp_fail("BPI bind: static interface method imports need a later slice");
         Dn2CppMetadataHandle<Dn2CppMethodInfo> im = nullptr;
         if (resolve_overload(declTi->reflection().methods, declTi->reflection().methodCount, name, nameLen, /*matchName*/ true,
-                paramCount, /*wantStatic*/ false, shape, shapeLen, &im) == kOverloadAmbiguous)
+                paramCount, /*wantStatic*/ false, shape, shapeLen, &im, methodArgs) == kOverloadAmbiguous)
             interp_fail("BPI bind: ambiguous interface method import (same-arity overloads share a sigShape)");
         // A row without an invoker is unresolved whatever its dispatcher.
         void* gvm = im != nullptr && im->invoker != nullptr ? gvm_row_dispatcher(img, imp, *im) : nullptr;
         if (im == nullptr || im->invoker == nullptr || (im->vtableSlot < 0 && gvm == nullptr))
-            interp_fail("BPI bind: unresolved interface method import (is the base built with --hotupdate-base?)");
+            unresolved_import(img, imp, "interface method");
         if (paramCount > kMaxImportArgs)
             interp_fail("BPI bind: import call arity needs a later slice");
         if (static_cast<uint64_t>(imp.aux1) + paramCount + 1 > img->localSigCount)
@@ -1461,8 +1507,11 @@ void bind_method_import(const Dn2CppInterpImage* img, const Dn2CppBpiImport& imp
             interp_fail("BPI bind: value-type instance calls need a later slice");
         for (const Dn2CppTypeInfo* ti = declTi; ti != nullptr && found == nullptr; ti = ti->base)
         {
+            // A stripped declaration may hide a different inherited member.
+            if ((ti->flags & DN2CPP_TF_METADATA_STRIPPED) != 0)
+                break;
             if (resolve_overload(ti->reflection().methods, ti->reflection().methodCount, name, nameLen, /*matchName*/ true,
-                    paramCount, /*wantStatic*/ !isInstance, shape, shapeLen, &found) == kOverloadAmbiguous)
+                    paramCount, /*wantStatic*/ !isInstance, shape, shapeLen, &found, methodArgs) == kOverloadAmbiguous)
                 interp_fail("BPI bind: ambiguous method import (same-arity overloads share a sigShape)");
         }
         // Object-inherited intrinsics imported through a DERIVED declaring type:
@@ -1506,10 +1555,56 @@ void bind_method_import(const Dn2CppInterpImage* img, const Dn2CppBpiImport& imp
                 return;
         }
     }
+    if (methodArgs != nullptr && !isCtor && (found == nullptr || found->invoker == nullptr || found->fnPtr == nullptr))
+    {
+        auto selected = links->method(declTi, name, static_cast<int32_t>(nameLen), methodArgs);
+        if (selected != nullptr)
+        {
+            if (isInstance != ((selected->attrs & DN2CPP_MTHA_STATIC) == 0)
+                || selected->paramCount != static_cast<int32_t>(paramCount)
+                || (selected->sigShape != nullptr && !name_equals(shape, shapeLen, selected->sigShape)))
+                interp_fail("RunIL: closed method ABI mismatch");
+            if (selected->sigShape == nullptr)
+            {
+                // A shared AOT row has no pre-baked closed shape. Its
+                // MethodSpec has already fixed the definition and arguments.
+                if (static_cast<uint64_t>(imp.aux1) + paramCount + 1 > img->localSigCount)
+                    interp_fail("BPI: import signature run out of bounds");
+                const auto* run = img->localSigs + imp.aux1;
+                auto matches = [&](uint32_t ref, const Dn2CppTypeInfo* expected) {
+                    if (ref == DN2CPP_BPI_REF_NONE)
+                        return expected == &dn2cpp_void_type;
+                    // The shared signature already owns the canonical array.
+                    // Bind it by element identity before the patch-array pass.
+                    if (dn2cpp_is_sz_array(expected) && DN2CPP_BPI_REF_TAG(ref) == DN2CPP_BPI_TAG_IMPORT
+                        && DN2CPP_BPI_REF_INDEX(ref) < img->importCount)
+                    {
+                        const uint32_t index = DN2CPP_BPI_REF_INDEX(ref);
+                        const auto& array = img->imports[index];
+                        if (array.kind == DN2CPP_BPI_IMPORT_TYPE && (array.aux0 & 1u) != 0
+                            && img->bindings[index].type == nullptr
+                            && patch_metadata_type(img, array.aux1) == expected->elementType)
+                            dn2cpp_gc_store_ref(&img->bindings[index].type, expected);
+                    }
+                    return patch_metadata_type(img, ref) == expected;
+                };
+                if (!matches(run[0], selected->returnType))
+                    interp_fail("RunIL: closed method return type mismatch");
+                for (uint32_t i = 0; i < paramCount; ++i)
+                    if (!matches(run[1 + i], selected->parameters[i]->paramType))
+                        interp_fail("RunIL: closed method parameter type mismatch");
+            }
+            found = selected;
+        }
+    }
+    if (links != nullptr && found != nullptr && (found->invoker == nullptr || found->fnPtr == nullptr)
+        && dn2cpp_il_fallback != nullptr)
+        if (auto body = dn2cpp_il_fallback->body(found))
+            found = body;
     // Abstract rows keep a signature-only invoker for receiver-slot or GVM dispatch.
     if (found == nullptr || found->invoker == nullptr
         || (found->fnPtr == nullptr && (isCtor || (found->ilAttrs & DN2CPP_MA_ABSTRACT) == 0)))
-        interp_fail("BPI bind: unresolved method import");
+        unresolved_import(img, imp, "method");
 
     // The [return, params...] signature run drives argument boxing and result
     // unboxing across the invoker-thunk boundary.
@@ -1527,7 +1622,7 @@ void bind_method_import(const Dn2CppInterpImage* img, const Dn2CppBpiImport& imp
     void* gvm = isCtor ? nullptr : gvm_row_dispatcher(img, imp, *found);
     if (found->fnPtr == nullptr && gvm == nullptr
         && (!isInstance || found->vtableSlot < 0))
-        interp_fail("BPI bind: unresolved method import");
+        unresolved_import(img, imp, "method");
 
     b.callShape = kShapeInvoker;
     b.fnPtr = found->fnPtr;
@@ -1538,7 +1633,9 @@ void bind_method_import(const Dn2CppInterpImage* img, const Dn2CppBpiImport& imp
     b.type = declTi;
     b.isCtor = isCtor;
     b.allocationUnsupported = isCtor && dn2cpp_allocation_unsupported(declTi);
-    b.vtableSlot = found->vtableSlot;
+    // The contextual invoker dispatches its own overrides. A native
+    // vtable slot can never be used as a PatchMethodContext.
+    b.vtableSlot = b.invoker == reinterpret_cast<void*>(&invoke_patch_method) ? -1 : found->vtableSlot;
     b.gvmDispatcher = gvm;
 }
 
@@ -1554,10 +1651,12 @@ void bind_field_import(const Dn2CppInterpImage* img, const Dn2CppBpiImport& imp,
         interp_fail("BPI: field import has no declaring type");
     const Dn2CppTypeInfo* declTi = img->bindings[imp.declTypeImport].type;
     if (declTi == nullptr)
-        interp_fail("BPI bind: unresolved field import (declaring type not in the base image)");
+        unresolved_import(img, imp, "field");
     Dn2CppMetadataHandle<Dn2CppFieldInfo> found = nullptr;
     for (const Dn2CppTypeInfo* ti = declTi; ti != nullptr && found == nullptr; ti = ti->base)
     {
+        if ((ti->flags & DN2CPP_TF_METADATA_STRIPPED) != 0)
+            unresolved_import(img, imp, "field");
         for (int32_t i = 0; i < ti->reflection().fieldCount; i++)
         {
             if (name_equals(name, nameLen, ti->reflection().fields[i]->name))
@@ -1568,7 +1667,7 @@ void bind_field_import(const Dn2CppInterpImage* img, const Dn2CppBpiImport& imp,
         }
     }
     if (found == nullptr)
-        interp_fail("BPI bind: unresolved field import");
+        unresolved_import(img, imp, "field");
     b.field = found;
     b.fieldVal = marshal_from_ref(img, imp.aux1);
     if (b.fieldVal.kind == kMarshalNone)
@@ -2075,16 +2174,23 @@ BpiHeaderCheck check_bpi_header(const Dn2CppBpiHeader* h, size_t len)
 
 } // namespace
 
-// The interner can publish the type-info. Establish the external slot before that
-// call, then publish the managed reference through the collector's write barrier.
+// The image owns the canonical Type object. Keep it private until validation
+// finishes so a rejected load leaves no entry in the global interner.
 static void wire_patch_type_object(Dn2CppTypeInfo* ti)
 {
     const Dn2CppType** slot = ti->typeObject.reset_external();
-    const Dn2CppType* object = dn2cpp_get_type_from_handle_slow(ti);
+    const Dn2CppType* object = new (dn2cpp_alloc(sizeof(Dn2CppType))) Dn2CppType({ &dn2cpp_type_type }, ti);
     dn2cpp_gc_store_ref(slot, object);
 }
 
 Dn2CppInterpImage* dn2cpp_patch_load(const void* blobPtr, size_t len)
+{
+    auto* img = dn2cpp_patch_prepare(blobPtr, len, nullptr);
+    dn2cpp_patch_publish(img);
+    return img;
+}
+
+Dn2CppInterpImage* dn2cpp_patch_prepare(const void* blobPtr, size_t len, const Dn2CppILBindings* links)
 {
     const uint8_t* blob = static_cast<const uint8_t*>(blobPtr);
     if (blob == nullptr || (reinterpret_cast<uintptr_t>(blob) & 7) != 0)
@@ -2202,6 +2308,11 @@ Dn2CppInterpImage* dn2cpp_patch_load(const void* blobPtr, size_t len)
     // One-shot bind pass — the only load-time allocation besides the image
     // itself, proportional to the import count. Types first (methods anchor to
     // them), then members.
+    if (links != nullptr && static_cast<uint32_t>(links->imports->length) != img->importCount)
+        interp_fail("RunIL: incomplete import metadata");
+    auto recipe = [&](uint32_t i) {
+        return links == nullptr ? nullptr : reinterpret_cast<Dn2CppArrayRef*>(links->imports->data[i]);
+    };
     if (img->importCount > 0)
     {
         dn2cpp_gc_store_ref(&img->bindings, static_cast<ImportBinding*>(
@@ -2215,7 +2326,10 @@ Dn2CppInterpImage* dn2cpp_patch_load(const void* blobPtr, size_t len)
             img->bindings[i].kind = DN2CPP_BPI_IMPORT_TYPE;
             // Null is fine here: an intrinsic-table method import (e.g. on
             // System.Console) anchors by name only.
-            img->bindings[i].type = find_registry_type(name, nameLen);
+            auto* key = recipe(i);
+            const auto* type = key == nullptr ? find_registry_type(name, nameLen)
+                : key->length == 0 ? links->existing : links->type(key);
+            dn2cpp_gc_store_ref(&img->bindings[i].type, type);
         }
         for (uint32_t i = 0; i < img->importCount; i++)
         {
@@ -2226,7 +2340,7 @@ Dn2CppInterpImage* dn2cpp_patch_load(const void* blobPtr, size_t len)
                     break;
                 case DN2CPP_BPI_IMPORT_METHOD:
                     img->bindings[i].kind = DN2CPP_BPI_IMPORT_METHOD;
-                    bind_method_import(img, imp, img->bindings[i]);
+                    bind_method_import(img, imp, img->bindings[i], links, recipe(i));
                     break;
                 case DN2CPP_BPI_IMPORT_FIELD:
                     img->bindings[i].kind = DN2CPP_BPI_IMPORT_FIELD;
@@ -2317,6 +2431,13 @@ Dn2CppInterpImage* dn2cpp_patch_load(const void* blobPtr, size_t len)
         }
         for (uint32_t t = 0; t < img->typeCount; t++)
         {
+            if (links != nullptr && links->existing != nullptr)
+            {
+                if (img->typeCount != 1 || img->fieldCount != 0)
+                    interp_fail("RunIL: cannot replace an existing type layout");
+                dn2cpp_gc_store_ref(&img->patchTypes[t], links->existing);
+                continue;
+            }
             const Dn2CppBpiType& bt = img->types[t];
             const Dn2CppTypeInfo* base = &dn2cpp_object_type;
             if (bt.baseRef != DN2CPP_BPI_REF_NONE)
@@ -2449,10 +2570,8 @@ Dn2CppInterpImage* dn2cpp_patch_load(const void* blobPtr, size_t len)
     }
 
     // SZArray type imports (aux0 bit0 on a Type import; aux1 = the element type's
-    // EntityRef), bound AFTER patch-type construction so a patch-class element's
-    // type-info exists. A registry hit from the first bind pass is the base
-    // image's precise per-element array type-info (exact Type identity with
-    // AOT-allocated arrays); otherwise one is constructed here in the same shape
+    // EntityRef) can already be bound by the registry or a shared AOT signature.
+    // Resolve the rest once patch-class elements exist. Build in the same shape
     // the AOT lane emits (DN2CPP_TF_ARRAY|SEALED, elementType, rank 1, base-less),
     // so the shared isinst/castclass covariance arm and the array allocators treat
     // it like an emitted handle. Constructed ones stay per-image and unregistered
@@ -2564,6 +2683,14 @@ Dn2CppInterpImage* dn2cpp_patch_load(const void* blobPtr, size_t len)
         dn2cpp_gc_store_ref(&img->frameNames, static_cast<const char* const*>(names));
     }
 
+    return img;
+}
+
+void dn2cpp_patch_publish(Dn2CppInterpImage* img)
+{
+    // File loads and in-memory loads append to the same root chain.
+    static auto& publication = dn2cpp_never_destroyed<std::mutex>();
+    std::lock_guard<std::mutex> lock(publication);
     dn2cpp_set_patch_virtual_method_resolver(&patch_virtual_method);
     dn2cpp_set_patch_interface_method_resolver(&patch_interface_method_targets);
     if (img->typeCount > 0)
@@ -2583,7 +2710,6 @@ Dn2CppInterpImage* dn2cpp_patch_load(const void* blobPtr, size_t len)
 
     dn2cpp_gc_store_ref(&img->nextLoaded, g_loadedImages);
     g_loadedImages = img;
-    return img;
 }
 
 namespace
@@ -2724,8 +2850,7 @@ const Dn2CppTypeInfo* delegate_newobj_type(const Dn2CppInterpImage* img, uint32_
     return dti;
 }
 
-DN2CPP_FORCE_INLINE Dn2CppDelegate* bind_delegate(const Dn2CppInterpImage* img,
-    const Dn2CppTypeInfo* dti, Slot targetSlot, Slot ftnSlot)
+DN2CPP_FORCE_INLINE Dn2CppDelegate* bind_delegate(const Dn2CppTypeInfo* dti, Slot targetSlot, Slot ftnSlot)
 {
     auto* c = static_cast<Dn2CppInterpDgFtn*>(ftnSlot.ref);
     if (c == nullptr || c->magic != kDgFtnMagic)
@@ -2738,7 +2863,7 @@ DN2CPP_FORCE_INLINE Dn2CppDelegate* bind_delegate(const Dn2CppInterpImage* img,
     {
         // A static patch method legitimately captures null. Invoke arity
         // distinguishes it from an instance method with a missing receiver.
-        check_patch_delegate_null_this(img, c->methodIdx, dti, target);
+        check_patch_delegate_null_this(c->img, c->methodIdx, dti, target);
         dn2cpp_gc_store_ref(&c->boundThis, target);
         const void* thunk = find_dg_thunk(dti);
         if (thunk == nullptr)
@@ -3078,6 +3203,8 @@ void interp_ensure_cctor(const Dn2CppInterpImage* img, uint32_t typeIdx, int32_t
 {
     if (typeIdx >= img->typeCount)
         interp_fail("BPI: cctor-guard type index out of bounds");
+    if (img->ensureRetained != nullptr)
+        return img->ensureRetained();
     if (img->cctorStarted[typeIdx] == kCctorStarted)
         return;
     if (img->cctorStarted[typeIdx] == kCctorFailed)
@@ -4350,7 +4477,7 @@ ExecResult interp_run(InterpFrame& f, uint32_t pc, bool filtering = false)
                             Slot ftnSlot = pop();
                             Slot targetSlot = pop();
                             Slot v{};
-                            v.ref = bind_delegate(img, dti, targetSlot, ftnSlot);
+                            v.ref = bind_delegate(dti, targetSlot, ftnSlot);
                             push(v);
                             break;
                         }
@@ -5117,7 +5244,7 @@ ExecResult interp_run_reg(InterpFrame& f, uint32_t pc, bool filtering = false)
                         {
                             Slot targetSlot = regs[r0];
                             Slot ftnSlot = regs[r0 + 1];
-                            regs[r0].ref = bind_delegate(img, dti, targetSlot, ftnSlot);
+                            regs[r0].ref = bind_delegate(dti, targetSlot, ftnSlot);
                             break;
                         }
                         const ImportBinding& b = import_at(img, insn.a, DN2CPP_BPI_IMPORT_METHOD);
@@ -5448,7 +5575,7 @@ const Dn2CppTypeInfo* patch_metadata_type(const Dn2CppInterpImage* img, uint32_t
     else if (DN2CPP_BPI_REF_TAG(reference) == DN2CPP_BPI_TAG_PATCH)
     {
         uint32_t index = DN2CPP_BPI_REF_INDEX(reference);
-        if (index < img->typeCount && img->patchTypes[index] != nullptr)
+        if (index < img->typeCount && img->patchTypes != nullptr && img->patchTypes[index] != nullptr)
             return img->patchTypes[index];
     }
     interp_fail("BPI: unresolved method metadata signature type");
@@ -5465,13 +5592,6 @@ const char* patch_metadata_name(const Dn2CppInterpImage* img, uint32_t offset)
     copy[length] = '\0';
     return copy;
 }
-
-struct PatchMethodContext
-{
-    const Dn2CppInterpImage* image;
-    uint32_t methodIdx;
-    const Dn2CppBpiMethodMetadata* metadata;
-};
 
 Dn2CppObject* invoke_patch_method(void* function, Dn2CppObject* receiver,
     Dn2CppObject** arguments, const Dn2CppTypeInfo*)
@@ -5500,7 +5620,8 @@ Dn2CppObject* invoke_patch_method(void* function, Dn2CppObject* receiver,
             marshal_from_ref(img, img->parameterMetadata[metadata.parameterStart + i].typeRef), arguments[i]);
     interp_ensure_cctor(img, img->methods[selected].declTypeIdx, 0);
     Slot result = interp_call(img, selected, frame, 0);
-    return marshal_slot_to_object(marshal_from_ref(img, metadata.returnRef), result);
+    const auto ret = marshal_from_ref(img, metadata.returnRef);
+    return ret.kind == kMarshalNone ? nullptr : marshal_slot_to_object(ret, result);
 }
 
 Dn2CppMetadataHandle<Dn2CppMethodInfo> patch_virtual_method(const Dn2CppTypeInfo* receiver, int32_t slot)
@@ -5832,7 +5953,11 @@ Dn2CppInterpImage* hotupdate_load_path(Dn2CppString* bpiPath)
 
 void dn2cpp_hotupdate_run(Dn2CppString* bpiPath)
 {
-    Dn2CppInterpImage* img = hotupdate_load_path(bpiPath);
+    dn2cpp_patch_run_entry(hotupdate_load_path(bpiPath));
+}
+
+void dn2cpp_patch_run_entry(Dn2CppInterpImage* img)
+{
     if (img->entryMethodIdx == DN2CPP_BPI_REF_NONE)
         dn2cpp_throw_not_supported_msg("hotupdate: the BPI has no entry method");
     dn2cpp_interp_exec(img, img->entryMethodIdx);
@@ -5952,4 +6077,56 @@ int32_t dn2cpp_hotupdate_load_dir(Dn2CppString* dirPath)
             dn2cpp_interp_exec(img, img->entryMethodIdx);
     }
     return static_cast<int32_t>(count);
+}
+
+// Retained definitions use private images. The registry must never see a
+// second type with the open definition's name.
+Dn2CppILProjection dn2cpp_patch_project(Dn2CppInterpImage* img, Dn2CppArrayI4* metadata)
+{
+    if (img->typeCount != 1 || img->methodMetadataCount != img->methodCount
+        || static_cast<uint32_t>(metadata->length) != img->fieldCount * 2)
+        interp_fail("RunIL: incomplete retained member metadata");
+    auto* fields = static_cast<Dn2CppFieldInfo*>(dn2cpp_alloc(sizeof(Dn2CppFieldInfo) * img->fieldCount));
+    for (uint32_t i = 0; i < img->fieldCount; ++i)
+    {
+        const auto& source = img->fields[i];
+        auto& row = fields[i];
+        row.name = patch_metadata_name(img, source.nameOff);
+        row.declaringType = img->patchTypes[0];
+        row.fieldType = patch_metadata_type(img, source.typeRef);
+        row.ilAttrs = metadata->data[2 * i + 1];
+        row.attrs = ((row.ilAttrs & 7) == 6 ? DN2CPP_FLDA_PUBLIC : 0)
+            | ((row.ilAttrs & 7) == 1 ? DN2CPP_FLDA_PRIVATE : 0)
+            | ((row.ilAttrs & 0x20) != 0 ? DN2CPP_FLDA_INITONLY : 0)
+            | (source.staticSlot != DN2CPP_BPI_REF_NONE ? DN2CPP_FLDA_STATIC : 0);
+        row.metadataToken = metadata->data[2 * i];
+        dn2cpp_gc_write_barrier(&row);
+    }
+    dn2cpp_set_patch_virtual_method_resolver(&patch_virtual_method);
+    dn2cpp_set_patch_interface_method_resolver(&patch_interface_method_targets);
+    return { img, const_cast<Dn2CppTypeInfo*>(img->patchTypes[0]), img->patchMethods, fields,
+        static_cast<int32_t>(img->methodCount), static_cast<int32_t>(img->fieldCount), &img->ensureRetained };
+}
+
+Dn2CppObject* dn2cpp_patch_get_field(Dn2CppInterpImage* img, int32_t index, Dn2CppObject* receiver)
+{
+    const auto& field = img->fields[index];
+    auto value = field.staticSlot == DN2CPP_BPI_REF_NONE
+        ? load_patch_field(img, index, receiver) : *patch_static_addr(img, index, 0, 0);
+    return marshal_slot_to_object(marshal_from_ref(img, field.typeRef), value);
+}
+
+void dn2cpp_patch_set_field(Dn2CppInterpImage* img, int32_t index, Dn2CppObject* receiver, Dn2CppObject* value)
+{
+    const auto& field = img->fields[index];
+    auto slot = marshal_object_to_slot(marshal_from_ref(img, field.typeRef), value);
+    if (field.staticSlot == DN2CPP_BPI_REF_NONE)
+        store_patch_field(img, index, receiver, slot);
+    else
+        store_patch_static(patch_static_addr(img, index, 0, 0), slot);
+}
+
+void dn2cpp_patch_initializer(Dn2CppInterpImage* img)
+{
+    interp_call(img, img->types[0].methodStart, nullptr, 0);
 }

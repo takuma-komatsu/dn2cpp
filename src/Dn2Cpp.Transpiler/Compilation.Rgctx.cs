@@ -494,7 +494,7 @@ internal sealed partial class Compilation
         NamedStructSymbols = new Dictionary<string, MethodInfo>(StringComparer.Ordinal);
         // The [HotPath(NoAlloc)] closure recorders arm together with the named-symbol
         // audit — same emission-pass boundary, same write-only "cannot change output"
-        // contract. Hotupdate defaults can register a root after earlier callees emitted,
+        // contract. A preserved default can specialize after earlier callees emitted,
         // so those images record from the first body. Other programs pay nothing when
         // no NoAlloc method exists (null dictionaries, no body scans).
         if (NoAllocMethods.Count > 0 || _hotUpdateBase)

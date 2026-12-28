@@ -1,0 +1,7 @@
+<linker>
+  <assembly fullname="HotUpdateGodotSample">
+    <type fullname="HotUpdateGodotSample.TickHook" preserve="all" />
+    <type fullname="HotUpdateGodotSample.Holder" preserve="fields" />
+    <type fullname="HotUpdateGodotSample.SpawnedNode" preserve="methods" />
+  </assembly>
+</linker>

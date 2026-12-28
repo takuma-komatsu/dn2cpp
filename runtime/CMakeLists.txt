@@ -970,6 +970,7 @@ else()
         # Hot-update BPI loader + IL interpreter. Static-archive semantics keep
         # it out of programs that never call dn2cpp_hotupdate_run.
         "${DN2CPP_ROOT}/runtime/core/dn2cpp_interp.cpp"
+        "${DN2CPP_ROOT}/runtime/core/dn2cpp_runtime_il.cpp"
         ${DN2CPP_INTRINSIC_SRCS}
         ${DN2CPP_PLATFORM_SRCS}
         # The embedded CA bundle (empty unless DN2CPP_USE_CURL — see the arm above).

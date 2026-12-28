@@ -1146,7 +1146,7 @@ internal sealed partial class Compilation
                                 || (mask & (int)(MemberTypes.Method | MemberTypes.Constructor)) != 0,
                             _ => false,
                         };
-                    if (TrimsReflection || !_hotUpdateBase && listsMethods)
+                    if (TrimsReflection || listsMethods)
                         RecordReflectionDiagnostic(app, site, ReflectionDiagnosticKind.Metadata,
                             Subject(api) + " comes from " + owner.Unknown, null,
                             api.Name >= 0 ? StringsOf(Op(api.Name)) : null, null);

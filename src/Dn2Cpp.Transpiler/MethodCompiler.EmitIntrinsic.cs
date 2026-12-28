@@ -375,6 +375,20 @@ internal sealed partial class MethodCompiler
     /// of BPIs loaded).</summary>
     private bool TryEmitHotUpdateIntrinsic(string name, MethodSignature<TypeDesc> sig)
     {
+        if (name == "RunIL" && sig.ParameterTypes is [
+            { Kind: TypeKind.SZArray, Element.Primitive: PrimitiveTypeCode.Byte }, { IsString: true },
+            { Kind: TypeKind.SZArray, Element.Kind: TypeKind.SZArray, Element.Element.Primitive: PrimitiveTypeCode.Byte },
+            { IsString: true }])
+        {
+            var abi = Pop();
+            var refs = Pop();
+            var entry = Pop();
+            var image = Pop();
+            Emit(Comp.RuntimeIL
+                ? $"dn2cpp_hotupdate_run_il({Cast(image, "Dn2CppArrayN*")}, {Cast(entry, "Dn2CppString*")}, {Cast(refs, "Dn2CppArrayRef*")}, {Cast(abi, "Dn2CppString*")});"
+                : "dn2cpp_throw_platform_not_supported(\"HotUpdate.RunIL requires --runtime-il\");");
+            return true;
+        }
         if (sig.ParameterTypes is not [{ IsString: true }])
             return false;
         if (name == "Run")

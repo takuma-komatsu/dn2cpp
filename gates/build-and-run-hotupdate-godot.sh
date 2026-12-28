@@ -71,7 +71,7 @@ echo "== 2/7 Transpiling the base (--gdextension --hotupdate-base) =="
 corelib=$(locate_corelib)
 invoke_cli "$base_app" \
     -r "$godot_sharp" -r "$corelib" \
-    -o "$OUT" --gdextension --hotupdate-base \
+    -o "$OUT" --gdextension --hotupdate-base --link-xml samples/godot/HotUpdateGodotSample/patch.xml \
     --hotupdate-refs samples/godot/HotUpdateGodotSample/hotupdate-refs.txt
 [ -f "$OUT/base-abi.json" ] || { echo "FAIL: base-abi.json sidecar missing" >&2; exit 1; }
 grep -q dn2cpp_base_image_abi_hash "$OUT/generated.cpp" \
@@ -83,7 +83,7 @@ grep -q dn2cpp_base_image_abi_hash "$OUT/generated.cpp" \
 if gate_cache_check "$OUT" \
         "hotupdate-godot|godot=$(or_none "$(first_line "$(run_godot_isolated "$HOTUPDATE_GODOT_USER_ROOT" "$GODOT" --version 2>/dev/null)")")" \
         "$base_app" "$godot_sharp" "$corelib" "$patch_app" "$badmathf_app" \
-        samples/godot/HotUpdateGodotSample/hotupdate-refs.txt \
+        samples/godot/HotUpdateGodotSample/hotupdate-refs.txt samples/godot/HotUpdateGodotSample/patch.xml \
         "$PROJECT"; then
     gate_cache_hit_msg
     exit 0

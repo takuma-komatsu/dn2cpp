@@ -121,6 +121,8 @@ internal sealed class BpiWriter
     private readonly Dictionary<string, uint> _stringOffsets = new(StringComparer.Ordinal);
     private readonly Dictionary<string, uint> _userStringOffsets = new(StringComparer.Ordinal);
 
+    internal RuntimeImports? Runtime { get; init; }
+
     public uint ImportCount { get; private set; }
     public uint TypeCount { get; private set; }
     public uint FieldCount { get; private set; }
@@ -179,6 +181,7 @@ internal sealed class BpiWriter
         _imports.U32(sigShapeOff);
         _imports.U32(aux0);
         _imports.U32(aux1);
+        Runtime?.Bindings.Add(null);
         return ImportCount++;
     }
 
