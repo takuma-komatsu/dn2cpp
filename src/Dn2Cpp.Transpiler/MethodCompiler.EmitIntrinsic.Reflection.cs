@@ -259,6 +259,11 @@ internal sealed partial class MethodCompiler
                 && sig.ReturnType.IsVoid && sig.ParameterTypes.Length == 0:
                 Pop();
                 return true;
+            // So do the constructors of the other reflection classes.
+            case (_, ".ctor") when _c.RuntimeIL && CoreIntrinsics.IsReflectionClass(declType)
+                && sig.ParameterTypes.Length == 0:
+                Pop();
+                return true;
             case ("System.Type", "GetTypeFromHandle") when sig.ParameterTypes.Length == 1:
             {
                 var arg = Pop();
@@ -2249,6 +2254,7 @@ internal sealed partial class MethodCompiler
                 return true;
             }
             case ("System.Type", "get_IsVisible"):
+            case ("System.RuntimeTypeHandle", "IsVisible"):
             {
                 var a = Pop();
                 Push(StackKind.I4, "int32_t", $"dn2cpp_type_is_visible(dn2cpp_type_require({Cast(a, "Dn2CppType*")}))");

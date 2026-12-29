@@ -6361,6 +6361,8 @@ internal sealed partial class Compilation
                 progress = true;
             if (ReachPendingRuntimeRaisedHeirs())
                 progress = true;
+            if (ReachPendingManagedReflection())
+                progress = true;
             if (ReachPendingBackendDemands())
                 progress = true;
             if (ReachForwardedPseudoAttributes())

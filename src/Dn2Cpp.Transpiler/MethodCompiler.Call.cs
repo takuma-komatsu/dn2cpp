@@ -809,6 +809,8 @@ internal sealed partial class MethodCompiler
                 // An intra-assembly call into an intrinsic-mapped type (e.g.
                 // corelib's Span<T> -> ThrowHelper) is emitted inline, not
                 // transpiled — its body is never pulled into the tree.
+                if (TryEmitManagedReflectionCall(callee, isCallvirt))
+                    return;
                 if (TryEmitMethodDefIntercept(CoreIntrinsics.MdIntrinsicType, callee))
                     return;
                 // A platform-ISA facade member reached intra-CoreLib (BitOperations ->
@@ -862,6 +864,10 @@ internal sealed partial class MethodCompiler
                 // spec's method is a MemberRef across assemblies and a MethodDef
                 // within one (e.g. corelib's Span<T> -> Unsafe.Add<T>).
                 var ms = _reader.GetMethodSpecification((MethodSpecificationHandle)handle);
+                if (_c.ManagedReflection && _c.ReflectionCallee(_module, handle, _method.Context) is { } reflectedSpec
+                    && TryEmitManagedReflectionCall(reflectedSpec, isCallvirt, () => TranslateGenericIntrinsic(
+                        reflectedSpec.DeclaringClass.FullName, reflectedSpec.Name, (MethodSpecificationHandle)handle)))
+                    return;
                 if (_c.TryResolveRangeThrowManagedSpec(_module, (MethodSpecificationHandle)handle, _method.Context) is { } rangeThrow)
                 {
                     EmitManagedCall(rangeThrow, isCallvirt);
@@ -1320,6 +1326,11 @@ internal sealed partial class MethodCompiler
                 if (mrParent == "System.IO.TextWriter" && mrName is "Write" or "WriteLine"
                     && TryMeasureErrorWrite(mrName, Sig()))
                     return;
+                // This lowering reads a native handle. A managed TypeInfo answers through its slot.
+                if (_c.ManagedReflection && CoreIntrinsics.MrTypeInfoDeclaredMembers.Matches(mrParent, mrName, Sig)
+                    && _c.ReflectionCallee(_module, handle, _method.Context) is { } declared
+                    && TryEmitManagedReflectionCall(declared, isCallvirt))
+                    return;
                 if (TryEmitMemberRefIntercept(CoreIntrinsics.MrTypeInfoDeclaredMembers,
                         mr, mrParent, mrName, Sig))
                     return;
@@ -1434,6 +1445,9 @@ internal sealed partial class MethodCompiler
                     && _c.ResolveTypeRef(_module, (TypeReferenceHandle)mr.Parent) is null)
                     throw new NotSupportedException(
                         $"System.GC.{mrName} requires CoreLib IL; use --auto-ref or -r <path/to/System.Private.CoreLib.dll>.");
+                if (_c.ManagedReflection && _c.ReflectionCallee(_module, handle, _method.Context) is { } reflected
+                    && TryEmitManagedReflectionCall(reflected, isCallvirt))
+                    return;
                 TranslateIntrinsic((MemberReferenceHandle)handle);
                 return;
             }

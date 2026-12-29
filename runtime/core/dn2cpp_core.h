@@ -4286,13 +4286,19 @@ bool dn2cpp_allocation_unsupported(const Dn2CppTypeInfo* ti);
 // carry no code on the taken-never path.
 [[noreturn]] void dn2cpp_throw_divide_by_zero();
 
+// Refuses a managed Type where the runtime reads its own: CoreCLR's ArgumentException once
+// the program dispatches managed reflection classes, else a PlatformNotSupportedException
+// with `unsupported`.
+[[noreturn]] void dn2cpp_throw_not_runtime_type(const char* unsupported);
+void dn2cpp_set_managed_reflection();
+
 // A managed Type subclass has its own fields after the object header.
 inline const Dn2CppTypeInfo* dn2cpp_type_info_or_null(const Dn2CppType* t)
 {
     if (t == nullptr)
         return nullptr;
     if (t->type != &dn2cpp_type_type)
-        dn2cpp_throw_platform_not_supported("Reflection requires a runtime Type object.");
+        dn2cpp_throw_not_runtime_type("Reflection requires a runtime Type object.");
     return t->typeInfo;
 }
 
@@ -4303,6 +4309,15 @@ inline const Dn2CppTypeInfo* dn2cpp_type_require(const Dn2CppType* t)
     if (ti == nullptr)
         dn2cpp_throw_null_reference();
     return ti;
+}
+
+// Whether an array of Type holds one the program itself implements.
+inline bool dn2cpp_any_managed_type(const Dn2CppArrayRef* types)
+{
+    for (int32_t i = 0; types != nullptr && i < types->length; i++)
+        if (types->data[i] != nullptr && types->data[i]->type->vtable != nullptr)
+            return true;
+    return false;
 }
 // Generic typed trap (throw a bare managed exception of `ti`). Shared so the
 // per-namespace intrinsic units (e.g. intrinsics/dn2cpp_system_io.cpp) can raise

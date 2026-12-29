@@ -2349,7 +2349,7 @@ internal sealed partial class CppEmitter
         || _c.PInvokeFtnTargets.Contains(m) || _c.IntrinsicFtnTargets.Contains(m)
         || _c.InterceptFtnTargets.Contains(m) || CoreIntrinsics.MdComparerCompare.Matches(m)
         || _c.IsUnorderableComparerCompareBody(m)
-        || CoreIntrinsics.IsIntrinsicType(cls.FullName) && !CoreIntrinsics.CompilesOwnIl(m);
+        || CoreIntrinsics.IsIntrinsicType(cls.FullName) && !_c.CompilesOwnIl(m);
 
     private ParallelBodyResult CompileParallelBody(
         MethodInfo m, LiteralPool literals, bool planning)
@@ -3000,7 +3000,7 @@ internal sealed partial class CppEmitter
                             // the slot is only reached because SOME type dispatches the decl,
                             // and a string may never flow there.
                             if (CoreIntrinsics.IsIntrinsicType(m.DeclaringClass.FullName)
-                                && !CoreIntrinsics.CompilesOwnIl(m))
+                                && !_c.CompilesOwnIl(m))
                             {
                                 string body;
                                 if (new MethodCompiler(_c, m, literals, _backend)
@@ -3392,6 +3392,8 @@ internal sealed partial class CppEmitter
             sb.AppendLine($"    dn2cpp_set_delegate_interface_targets({interfaceTargets.Sym}, {interfaceTargets.Count});");
         sb.AppendLine($"    dn2cpp_set_memberinfo_has_same_metadata_slot({_c.MemberMetadataDefinitionSlot()});");
         sb.AppendLine($"    dn2cpp_set_attrdata_constructor_slot({_c.CustomAttributeDataConstructorSlot()});");
+        if (_c.ManagedReflection)
+            sb.AppendLine("    dn2cpp_set_managed_reflection();");
         if (_delegateMethodCatalog is { } delegateMethods)
             sb.AppendLine($"    dn2cpp_set_delegate_method_catalog({delegateMethods.Sym}, {delegateMethods.Count});");
         if (_dateTimeTryAddTicksRow is not null || _dateTimeTryCreateRow is not null || _dateTimeLocalConstructorRow is not null)
@@ -8830,6 +8832,8 @@ internal sealed partial class CppEmitter
             string baseName;
             if (!IsOpaque(cls) && cls.BaseClass is { IntrinsicCppName: null } bc && !IsOpaque(bc))
                 baseName = bc.CppStructName;
+            else if (!IsOpaque(cls) && cls.BaseClass is { } parameter && _c.LaysOutManagedReflectionBase(parameter))
+                baseName = parameter.CppStructName;
             else if (!IsOpaque(cls) && InheritsFromAggregateException(cls))
                 baseName = "Dn2CppAggregateExceptionObject";
             else if (!IsOpaque(cls) && Compilation.InheritsFromException(cls))
@@ -8920,7 +8924,7 @@ internal sealed partial class CppEmitter
         }
         // Opaque reference types (Object/Exception, dead-branch refs): members are
         // inlined and real fields never materialized.
-        if (!IsOpaque(cls))
+        if (!IsOpaque(cls) || _c.LaysOutManagedReflectionBase(cls))
         {
             var instanceFields = cls.Fields.Where(f => !f.IsStatic).ToList();
             // An [InlineArray(N)] struct's single field provides storage for N

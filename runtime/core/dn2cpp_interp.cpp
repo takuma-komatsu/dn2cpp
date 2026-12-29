@@ -577,17 +577,13 @@ Dn2CppObject* intrinsic_object_tostring(Dn2CppObject* o)
 }
 Dn2CppObject* intrinsic_type_get_fullname(Dn2CppObject* t)
 {
-    if (t == nullptr)
-        dn2cpp_throw_null_reference();
     return reinterpret_cast<Dn2CppObject*>(
-        dn2cpp_type_fullname(reinterpret_cast<Dn2CppType*>(t)->typeInfo));
+        dn2cpp_type_fullname(dn2cpp_type_require(reinterpret_cast<Dn2CppType*>(t))));
 }
 Dn2CppObject* intrinsic_type_get_name(Dn2CppObject* t)
 {
-    if (t == nullptr)
-        dn2cpp_throw_null_reference();
     return reinterpret_cast<Dn2CppObject*>(
-        dn2cpp_type_name(reinterpret_cast<Dn2CppType*>(t)->typeInfo));
+        dn2cpp_type_name(dn2cpp_type_require(reinterpret_cast<Dn2CppType*>(t))));
 }
 Dn2CppObject* intrinsic_memberinfo_get_name(Dn2CppObject* m)
 {

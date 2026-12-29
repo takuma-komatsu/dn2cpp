@@ -251,7 +251,12 @@ internal sealed partial class Compilation
             }
             return;
         }
+        bool reflectionBody = IsManagedReflectionBody(m);
+        // Its entry names the helpers a call names, also where only a lookup selects the member.
+        if (reflectionBody)
+            NoteReflectionUse(m, slot: false);
         if (CoreIntrinsics.HasCallableBody(m, CallableBody.RealBody | CallableBody.ForwardedRealBody)
+            || reflectionBody
             || requireIntrinsicBody && (UsesRealBodyGeneric(m.DeclaringClass.FullName, m.Name, m.Context.MethodArgs)
                 || CoreIntrinsics.HasCallableBody(m, CallableBody.AddressedRealBody)))
         {
@@ -424,6 +429,7 @@ internal sealed partial class Compilation
         if (!_allocatedRefTypes.Add(c))
             return;
         _allocatedTypeOrder.Add(c);
+        NoteManagedReflectionClass(c);
         NoteTypeContracts(c);
         NoteConditionalPreservationUse(c);
         NoteAllocatedQueueScheduler(c);
@@ -899,8 +905,9 @@ internal sealed partial class Compilation
     /// the cut body would have implemented), or a loud NotSupportedException.
     /// <see cref="EffectiveFinalize"/> stops at System.Object by hand for the same
     /// reason.</summary>
-    private static MethodInfo? NonIntrinsic(MethodInfo? m) =>
-        m is not null && CoreIntrinsics.IsIntrinsicType(m.DeclaringClass.FullName) ? null : m;
+    private static MethodInfo? NonIntrinsic(ClassInfo c, MethodInfo? m) =>
+        m is not null && CoreIntrinsics.IsIntrinsicType(m.DeclaringClass.FullName)
+            && !InheritsReflectionOverride(c, m) ? null : m;
 
     /// <summary>Whether an intrinsic type declares its own parameterless
     /// <c>ToString</c> override. Unlike <see cref="EffectiveToString"/>, this does not
@@ -944,7 +951,7 @@ internal sealed partial class Compilation
     /// or the nearest base's — or null when none overrides Object.ToString (or the
     /// nearest override is an intrinsic type's, see <see cref="NonIntrinsic"/>).</summary>
     internal static MethodInfo? EffectiveToString(ClassInfo c) =>
-        NonIntrinsic(ObjectVirtualOverride(c, "ToString",
+        NonIntrinsic(c, ObjectVirtualOverride(c, "ToString",
             static m => m.Signature.ParameterTypes.Length == 0 && m.Signature.ReturnType.IsString));
 
     /// <summary>The override of a System.Object virtual that a call through Object runs on
@@ -1012,7 +1019,7 @@ internal sealed partial class Compilation
     /// nearest base's — or null when none overrides Object.GetHashCode (or the
     /// nearest override is an intrinsic type's, see <see cref="NonIntrinsic"/>).</summary>
     internal static MethodInfo? EffectiveGetHashCode(ClassInfo c) =>
-        NonIntrinsic(ObjectVirtualOverride(c, "GetHashCode",
+        NonIntrinsic(c, ObjectVirtualOverride(c, "GetHashCode",
             static m => m.Signature.ParameterTypes.Length == 0
                 && m.Signature.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Int32 }));
 
@@ -1022,7 +1029,7 @@ internal sealed partial class Compilation
     /// the nearest override is an intrinsic type's, see <see cref="NonIntrinsic"/>).
     /// The typed <c>Equals(Point)</c> a record also synthesizes is a different
     /// method; the Object-virtual is the one collections dispatch.</summary>
-    internal static MethodInfo? EffectiveEquals(ClassInfo c) => NonIntrinsic(DeclaredEquals(c));
+    internal static MethodInfo? EffectiveEquals(ClassInfo c) => NonIntrinsic(c, DeclaredEquals(c));
 
     /// <summary>The nearest Equals(object) override in <paramref name="c"/>'s base chain,
     /// INCLUDING one an intrinsic-mapped base declares — the raw walk, before
@@ -7077,6 +7084,7 @@ internal sealed partial class Compilation
                                 }
                             }
                         }
+                        NoteReflectionCall(module, handle, m.Context, insn.OpCode);
                         var t = ResolveCallTarget(module, handle, m.Context);
                         if (t is { ConstantMode: not ConstantMode.None }
                             && TryFoldConstantCall(m, t, insns, index, body, constrained is not null, ref entries, ref folds))
