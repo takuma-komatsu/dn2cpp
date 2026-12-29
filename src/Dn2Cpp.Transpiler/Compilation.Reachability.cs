@@ -6212,7 +6212,7 @@ internal sealed partial class Compilation
         // An enum's underlying integer type, read as Pass 2 reads a non-generic enum's: its
         // instance field's type, a primitive, so this one decode mints nothing.
         NoteEnumStorage(spec);
-        ApplyPreservationAfterShape(spec);
+        ApplyPreservation(spec);
     }
 
     private static void ReadShapeAttributes(ClassInfo cls, TypeDefinition td)
@@ -6300,12 +6300,46 @@ internal sealed partial class Compilation
         CompleteShape(spec);
         if (spec.MembersCompleted)
             return;
-        spec.MembersCompleted = true;
+        if (spec.BuildingMembers)
+            throw new InvalidOperationException($"Recursive member completion for {spec.FullName}");
+
+        spec.BuildingMembers = true;
+        _memberTableDepth++;
+        try
+        {
+            // Explicit MethodImpl declarations and implicit overrides both need
+            // the base's final slots. Only follow inheritance, never signatures.
+            if (spec.BaseClass is { } parent)
+                EnsureCompleted(parent);
+            BuildSpecializedMembers(spec);
+            spec.MembersCompleted = true;
+            VerifyCanonicalLink(spec);
+        }
+        finally
+        {
+            _memberTableDepth--;
+            spec.BuildingMembers = false;
+        }
+
+        if (_memberTableDepth == 0 && _deferredPreservation is { } pending)
+        {
+            _deferredPreservation = null;
+            foreach (var cls in pending)
+                ApplyPreservation(cls);
+        }
+        ApplyPreservation(spec);
+        NoteSharedClassMembers(spec);
+    }
+
+    private void BuildSpecializedMembers(ClassInfo spec)
+    {
         _membersCompletedOrder.Add(spec);
         var module = spec.Module;
         var reader = module.Reader;
         var td = reader.GetTypeDefinition(spec.Handle);
         var ctx = spec.Context;
+        var methods = spec.Methods;
+        var byTemplate = spec.MethodByTemplate;
 
         foreach (var mdh in td.GetMethods())
         {
@@ -6332,21 +6366,12 @@ internal sealed partial class Compilation
                 Context = ctx,
                 PInvoke = ReadPInvoke(module, md),
             };
-            spec.Methods.Add(mi);
-            spec.MethodByTemplate[mdh] = mi;
+            methods.Add(mi);
+            byTemplate[mdh] = mi;
         }
 
         PopulateMethodImpls(spec, td, module, ctx);
-
         BuildVtableForSpecialization(spec);
-
-        // The canonical link, if one was made, was made before this class had a vtable to
-        // compare. This is the first moment it can be checked — so check it here rather
-        // than force every specialization to decode just to be compared.
-        VerifyCanonicalLink(spec);
-        if (_preservationSeedingActive)
-            ApplyPreservation(spec);
-        NoteSharedClassMembers(spec);
     }
 
     private void BuildVtableForSpecialization(ClassInfo spec)
@@ -6363,10 +6388,6 @@ internal sealed partial class Compilation
         var impls = new List<MethodInfo?>();
         if (spec.BaseClass is not null)
         {
-            // The base's members must be decoded first (its vtable feeds ours). This is the
-            // one place a pull recurses, and it recurses along the inheritance chain, which
-            // is finite and shallow — not along the signature graph, which is neither.
-            EnsureCompleted(spec.BaseClass);
             owners.AddRange(spec.BaseClass.SlotOwners);
             impls.AddRange(spec.BaseClass.Vtable);
         }

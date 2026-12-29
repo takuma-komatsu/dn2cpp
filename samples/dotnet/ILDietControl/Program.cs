@@ -162,6 +162,11 @@ internal static class Program
         if (Environment.GetEnvironmentVariable("DN2CPP_BEFORE_TYPE_STORAGE_CONTRACTS") == "1")
             return;
         Report("type storage contracts", TypeStorageContracts.Run);
+
+        IEditable<string> original = new Document<string>();
+        Document<string> draft = original.Edit();
+        Console.WriteLine("preserved generic dispatch=" + original.Label() + "/" + draft.Label()
+            + "/" + ((IEditable<string>)draft).Label());
     }
 
     private static object? ReadSize(ITypeContract target) =>
@@ -360,6 +365,25 @@ internal sealed class Loose : Shape
 internal sealed class Box<T> : Shape
 {
     public override string Who() => "box:" + typeof(T).Name;
+}
+
+internal interface IEditable<T>
+{
+    Draft<T> Edit();
+    string Label();
+}
+
+internal class Document<T> : IEditable<T>
+{
+    // Resolving the explicit implementation names the preserved subclass in its return type.
+    Draft<T> IEditable<T>.Edit() => new();
+    public virtual string Label() => "original";
+}
+
+[Dn2Cpp.Scripting.Preserve]
+internal sealed class Draft<T> : Document<T>
+{
+    public override string Label() => "draft";
 }
 
 internal sealed class Seeded : Shape

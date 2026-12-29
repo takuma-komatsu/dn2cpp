@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Preserved reflection-created boxes retain interface dispatch after write-back.
+# A preserved generic subclass named by an explicit interface implementation
+# dispatches its override through both the base class and the interface.
 # Static-only activation keeps the selected instance constructor. An extern constructor
 # still reports its missing IL body after its method row is stripped.
 # Full mode also exercises the isolated routing, preprocessing and raw-DLL variants.
@@ -580,7 +582,8 @@ gate_extra_asserts() {
         gate_output select "$capture" "$out/type-storage-prefix.$axis.stdout" \
             --before 'type storage contracts=11/13/17/19/23/29/31/37/41' --policy crlf || return $?
         gate_output compare "$out/type-storage-prefix.$axis.stdout" "$before.stdout" || return $?
-        gate_output byte-witness "$capture" --count 1 --policy crlf 'type storage contracts=11/13/17/19/23/29/31/37/41' || return $?
+        gate_output byte-witness "$capture" --count 1 --policy crlf 'type storage contracts=11/13/17/19/23/29/31/37/41' \
+            'preserved generic dispatch=original/draft/draft' || return $?
     done
     if grep -Eq '^// .*Explicit(Getter|Setter|Field)Target::\.ctor( |$)' "$out"/generated*.cpp "$out"/generated.h; then
         echo 'FAIL: a property annotation overrode the explicit accessor or backing-field mask' >&2

@@ -1182,6 +1182,7 @@ internal sealed class ClassInfo
     /// recurses forever if members are decoded whether or not anything calls them. On demand,
     /// nothing reaches the member, so nothing decodes it.</para></summary>
     public bool ShapeCompleted;
+    internal bool BuildingMembers;
     public bool MembersCompleted;
 
     /// <summary>True when this class's shape tier — base link and interface list among
@@ -1211,11 +1212,9 @@ internal sealed class ClassInfo
     // The member tier. Reading any of these on a specialization decodes them first, so a
     // caller that forgot to pull loses memory, never correctness — the model ends up bigger
     // than it needed to be, which peak RSS shows and DN2CPP_STRICT_COMPLETION localizes.
-    // Completion itself writes through these, which is safe only because it sets
-    // MembersCompleted before it fills them and so cannot re-enter.
     public List<MethodInfo> Methods { get { PullMembers(); return _methods; } set { _methods = value; _methodsByName = null; } }
-    public List<MethodInfo?> Vtable { get { PullMembers(); return _vtable; } set { _vtable = value; } } // entries may be null for abstract methods
-    public List<MethodInfo> SlotOwners { get { PullMembers(); return _slotOwners; } set { _slotOwners = value; } } // per-slot signature owner (for override matching)
+    public List<MethodInfo?> Vtable { get { PullMembers(dispatch: true); return _vtable; } set { _vtable = value; } } // entries may be null for abstract methods
+    public List<MethodInfo> SlotOwners { get { PullMembers(dispatch: true); return _slotOwners; } set { _slotOwners = value; } } // per-slot signature owner (for override matching)
     public Dictionary<MethodDefinitionHandle, MethodInfo> MethodByTemplate { get { PullMembers(); return _methodByTemplate; } } // specs: template method -> instance
     public Dictionary<MethodInfo, MethodInfo> ExplicitInterfaceImpls { get { PullMembers(); return _explicitItfImpls; } } // explicit interface declaration -> body
 
@@ -1390,9 +1389,11 @@ internal sealed class ClassInfo
         return this;
     }
 
-    private void PullMembers([CallerMemberName] string member = "")
+    private void PullMembers(bool dispatch = false, [CallerMemberName] string member = "")
     {
-        if (GenericArity == 0 || MembersCompleted)
+        // The builder resolves MethodImpl rows against its own declarations.
+        // Inherited slots must only be read after the whole table is published.
+        if (MembersReady || BuildingMembers && !dispatch)
             return;
         if (StrictCompletion)
             throw new StrictCompletionException(
