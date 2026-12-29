@@ -63,7 +63,7 @@ gate_extra_asserts() {
         ' dn2cpp_virtual_method_targets\[\] =' ' dn2cpp_virtual_method_target_count ='
         ' dn2cpp_type_registry\[\] =' ' dn2cpp_type_registry_info ='
         '^(DN2CPP_GC_STATIC_ROOT )?\[\[maybe_unused\]\] [^=]+ sf_[^ =]+ ='
-        '^const void\* const rgctx_' '^const uint8_t blob_[0-9]+\[\] ='
+        '^const void\* const rgctx_' '^alignas\(8\) const uint8_t blob_[0-9]+\[\] ='
     )
     if grep -Fq ' dn2cpp_type_forwarders[] =' "$sweep/generated.cpp"; then
         definitions+=(' dn2cpp_type_forwarders\[\] =')
