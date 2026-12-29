@@ -1199,6 +1199,10 @@ struct Dn2CppFieldInfo
 #define DN2CPP_FLDA_INITONLY 0x8
 #define DN2CPP_FLDA_LITERAL  0x10
 #define DN2CPP_FLDA_DIRECT   0x20 // struct thunks accept a Dn2CppDirectFieldTarget
+// The valueCheck member of the row is its address accessor: it returns the address of the
+// field (of the value at `obj` for a value type's field) after the guard the getter runs.
+// Only a --runtime-il image marks rows, and no marked row is a pointer field's.
+#define DN2CPP_FLDA_ADDRESS  0x40
 
 // A reflected field handle: a managed object wrapping a Dn2CppFieldInfo* table
 // entry. Backs System.Reflection.FieldInfo (its header type is
@@ -10453,6 +10457,10 @@ struct Dn2CppN2MTrampoline
     int32_t slot;         // the base-image vtable slot the bridge serves
     const char* sigShape; // "(paramTypes):retType" (the BPI sigShape rendering)
     const void* fn;       // the trampoline function
+    // A shape spells a nested type without the type around it. Rows that agree in slot and
+    // shape but cross different types name them here, the return first and null for one that
+    // is no class, struct or enum.
+    const Dn2CppTypeInfo* const* types = nullptr;
 };
 
 // Dispatches a patched vtable slot into the interpreter: called only from the

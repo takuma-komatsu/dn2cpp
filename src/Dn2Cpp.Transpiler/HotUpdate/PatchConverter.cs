@@ -22,6 +22,7 @@ internal static partial class PatchConverter
         Ref = 4,
         I = 5, // native int: a sign-extended pointer-width integer
         Ptr = 6, // managed pointer: register form only, never a baked hint
+        Struct = 7, // a value type in a private box: register form only
     }
 
     /// <summary>Storage kinds of arguments, locals, fields and array elements,
@@ -45,6 +46,7 @@ internal static partial class PatchConverter
         Ref = 8,
         I = 9,
         Ptr = 10, // an argument, local or return only, never baked
+        Struct = 11, // a value type, held as a reference to a box the slot owns
     }
 
     /// <summary>The frame shape of one baked method: the slot types of its
@@ -67,6 +69,7 @@ internal static partial class PatchConverter
         public required bool IsConstrained;
         public required SlotType[] Args;
         public required SlotType? Return;
+        public required bool ConstructsValue;
     }
 
     /// <summary>One exception region normalized to instruction-index ranges
@@ -801,8 +804,11 @@ internal static partial class PatchConverter
         TypeKind.Primitive => ClassifyPrimitive(t.Primitive),
         TypeKind.External when t.IsString => ClassifyPrimitive(PrimitiveTypeCode.String),
         TypeKind.External when !t.IsObject && compilation.RuntimeImports is { } imports && imports.IsValueType(t)
-            => imports.EnumStorage(t) is { } code ? new(SlotReference.Import, ClassifyPrimitive(code)!.Value.Storage, t.ExternalName) : null,
+            => imports.EnumStorage(t) is { } code ? new(SlotReference.Import, ClassifyPrimitive(code)!.Value.Storage, t.ExternalName)
+                : StructSlot(compilation, imports, t),
         TypeKind.External when !t.IsObject => new(SlotReference.Import, ElemKind.Ref, t.ExternalName),
+        TypeKind.ExternalGeneric when compilation.RuntimeImports is { } imports && imports.IsValueType(t)
+            => StructSlot(compilation, imports, t),
         TypeKind.ExternalGeneric => new(SlotReference.Import, ElemKind.Ref, compilation.StackPatchCode ? null : t.ExternalName),
         TypeKind.Class when t.Class!.Module == compilation.AppModule && !t.Class.IsValueType
             => new(SlotReference.Patch, ElemKind.Ref, compilation.RuntimeImports?.Live is null
@@ -812,6 +818,11 @@ internal static partial class PatchConverter
             => new(SlotReference.Import, ElemKind.Ref, $"{element}[{new string(',', t.Rank - 1)}]"),
         _ => null,
     };
+
+    // A value slot holds a box, which a by-ref-like value cannot be.
+    private static SlotType? StructSlot(Compilation compilation, RuntimeImports imports, TypeDesc t) =>
+        compilation.StackPatchCode || imports.IsByRefLike(t) ? null
+            : new(SlotReference.Import, ElemKind.Struct, t.ExternalName);
 
     // Signature checks run before all patch indices exist. Only encoding needs
     // a baked patch index or a CLR name for the synthetic array import.
@@ -832,7 +843,8 @@ internal static partial class PatchConverter
     {
         if (t.Kind != TypeKind.ByRef)
             return SlotOf(compilation, t);
-        return !compilation.StackPatchCode && (t.Element!.Kind == TypeKind.External || SlotOf(compilation, t.Element) is not null)
+        return !compilation.StackPatchCode
+            && (t.Element!.Kind is TypeKind.External or TypeKind.ExternalGeneric || SlotOf(compilation, t.Element) is not null)
             ? new(SlotReference.Import, ElemKind.Ptr, null) : null;
     }
 
@@ -845,9 +857,10 @@ internal static partial class PatchConverter
         // Intern the referent first: the loader binds a by-ref after its element.
         uint referent;
         string name;
-        if (t.Element!.Kind == TypeKind.External)
+        if (t.Element!.Kind is TypeKind.External or TypeKind.ExternalGeneric)
         {
-            compilation.RuntimeImports?.Scope(t.Element);
+            if (t.Element.Kind == TypeKind.External)
+                compilation.RuntimeImports?.Scope(t.Element);
             name = t.Element.ExternalName!;
             referent = ImportRef(TypeImportOf(w, typeImports, name));
         }
@@ -951,6 +964,7 @@ internal static partial class PatchConverter
         ElemKind.Ref => SlotKind.Ref,
         ElemKind.I => SlotKind.I,
         ElemKind.Ptr => SlotKind.Ptr,
+        ElemKind.Struct => SlotKind.Struct,
         _ => SlotKind.I32,
     };
 
@@ -1430,7 +1444,7 @@ internal static partial class PatchConverter
         void KeepInStorage(int register)
         {
             if ((uint)register < (uint)slotCount)
-                inStorage[register] = SlotAt(register).Storage is not (ElemKind.Ref or ElemKind.I8 or ElemKind.R8);
+                inStorage[register] = SlotAt(register).Storage is not (ElemKind.Ref or ElemKind.I8 or ElemKind.R8 or ElemKind.Struct);
         }
 
         // Leader pre-scan: mark every branch/leave target and EH boundary. In
@@ -1655,14 +1669,18 @@ internal static partial class PatchConverter
         // Register form: pushes an argument or local, and moves the entry popped last into one.
         void LoadRegister(int register)
         {
-            if (inStorage[register])
+            if (SlotAt(register).Storage == ElemKind.Struct)
+                Reg(RegOp.R_CLONE, r0: RegOf(stack.Count), r1: (uint)register);
+            else if (inStorage[register])
                 Reg(RegOp.R_LDIND, r0: RegOf(stack.Count), r1: (uint)register, b: (uint)SlotAt(register).Storage | IndirectRegister);
             else
                 Reg(RegOp.R_MOV, r0: RegOf(stack.Count), r1: (uint)register);
         }
         void StoreRegister(int register)
         {
-            if (inStorage[register])
+            if (SlotAt(register).Storage == ElemKind.Struct)
+                Reg(RegOp.R_BOXCOPY, r0: (uint)register, r1: RegOf(stack.Count));
+            else if (inStorage[register])
                 Reg(RegOp.R_STIND, r0: (uint)register, r1: RegOf(stack.Count), b: (uint)SlotAt(register).Storage | IndirectRegister);
             else
                 Store(SlotAt(register), (uint)register);
@@ -1702,6 +1720,15 @@ internal static partial class PatchConverter
                 if (regCode && args[p].Kind == SlotKind.I32)
                     Store(args[p], RegOf(stack.Count));
             }
+        }
+        // A field of a value type is reached through an address: of the value on the stack,
+        // of a box, or the pointer itself.
+        void ValueReceiver(SlotKind kind, uint register, Instruction insn, string what)
+        {
+            if (kind is SlotKind.Struct or SlotKind.Ref)
+                Reg(RegOp.R_BOXADDR, r0: register, r1: register);
+            else if (kind != SlotKind.Ptr)
+                throw new NotSupportedException($"emit-patch: {site} — {what} receiver is not a value type at IL_{insn.Offset:X4}");
         }
         uint TypeOperand(TypeDesc type, string what, int offset)
         {
@@ -1779,6 +1806,10 @@ internal static partial class PatchConverter
         for (int r = 0; r < frame.Args.Length; r++)
             if (inStorage[r])
                 Reg(RegOp.R_STIND, r0: (uint)r, r1: (uint)r, b: (uint)frame.Args[r].Storage | IndirectRegister);
+        // Every struct local owns a zeroed box for the whole method, which its address names.
+        for (int r = frame.Args.Length; regCode && r < slotCount; r++)
+            if (SlotAt(r).Storage == ElemKind.Struct)
+                Reg(RegOp.R_NEWSTRUCT, r0: (uint)r, a: frame.SlotRefs[r]);
         regFoldFence = true;
 
         TypeDesc? constrained = null; // the operand of the prefix just before a callvirt
@@ -1983,7 +2014,8 @@ internal static partial class PatchConverter
                     if (stack.Count == 0)
                         throw new NotSupportedException($"emit-patch: {site} — eval-stack underflow at IL_{insn.Offset:X4} (unsupported IL shape)");
                     if (regCode)
-                        Reg(RegOp.R_MOV, r0: RegOf(stack.Count), r1: RegOf(stack.Count - 1));
+                        Reg(stack[stack.Count - 1] == SlotKind.Struct ? RegOp.R_CLONE : RegOp.R_MOV,
+                            r0: RegOf(stack.Count), r1: RegOf(stack.Count - 1));
                     else
                         w.AddInsn((uint)ILOpCode.Dup, 0, 0, 0);
                     Push(stack[stack.Count - 1], TopRange());
@@ -2597,7 +2629,7 @@ internal static partial class PatchConverter
                         Reg(RegOp.R_NEWOBJ, r0: RegOf(stack.Count), a: ImportRef(import.ImportIdx), b: 1);
                     else
                         w.AddInsn((uint)ILOpCode.Newobj, 0, ImportRef(import.ImportIdx), 0);
-                    Push(SlotKind.Ref);
+                    Push(import.ConstructsValue ? SlotKind.Struct : SlotKind.Ref);
                     break;
                 }
 
@@ -2607,6 +2639,7 @@ internal static partial class PatchConverter
                 case ILOpCode.Stsfld:
                 {
                     (SlotType Type, uint A, uint B) field;
+                    bool ownerIsValue = false;
                     var fieldHandle = SRME.EntityHandle(insn.Token);
                     if (fieldHandle.Kind == HandleKind.FieldDefinition)
                     {
@@ -2620,8 +2653,9 @@ internal static partial class PatchConverter
                     }
                     else
                     {
-                        var (importIdx, type) = ResolveFieldImport(compilation, w, typeImports, fieldImports, m, insn.Token);
+                        var (importIdx, type, valueOwner) = ResolveFieldImport(compilation, w, typeImports, fieldImports, m, insn.Token);
                         field = (type, ImportRef(importIdx), 0);
+                        ownerIsValue = valueOwner;
                     }
 
                     // Register positions use the incoming depth, but Reg folds against the updated stack.
@@ -2629,7 +2663,9 @@ internal static partial class PatchConverter
                     switch (insn.OpCode)
                     {
                         case ILOpCode.Ldfld:
-                            if (Pop(insn.Offset) != SlotKind.Ref)
+                            if (ownerIsValue)
+                                ValueReceiver(Pop(insn.Offset), RegOf(d - 1), insn, "ldfld");
+                            else if (Pop(insn.Offset) != SlotKind.Ref)
                                 throw new NotSupportedException($"emit-patch: {site} — ldfld receiver is not a reference at IL_{insn.Offset:X4}");
                             PushSlot(field.Type);
                             if (regCode)
@@ -2638,7 +2674,9 @@ internal static partial class PatchConverter
                         case ILOpCode.Stfld:
                             if (!PopInto(field.Type.Kind, insn.Offset))
                                 throw new NotSupportedException($"emit-patch: {site} — stfld operand kind mismatch at IL_{insn.Offset:X4}");
-                            if (Pop(insn.Offset) != SlotKind.Ref)
+                            if (ownerIsValue)
+                                ValueReceiver(Pop(insn.Offset), RegOf(d - 2), insn, "stfld");
+                            else if (Pop(insn.Offset) != SlotKind.Ref)
                                 throw new NotSupportedException($"emit-patch: {site} — stfld receiver is not a reference at IL_{insn.Offset:X4}");
                             if (regCode)
                                 Reg(RegOp.R_STFLD, r0: RegOf(d - 2), r1: RegOf(d - 1), a: field.A, b: field.B);
@@ -2905,7 +2943,8 @@ internal static partial class PatchConverter
                     int register = isArg ? slot : frame.Args.Length + slot;
                     if (SlotAt(register).Kind == SlotKind.Ptr)
                         throw new NotSupportedException($"emit-patch: {site} — the address of a managed pointer is not supported at IL_{insn.Offset:X4}");
-                    Reg(RegOp.R_LDLOCA, r0: RegOf(stack.Count), r1: (uint)register);
+                    Reg(SlotAt(register).Storage == ElemKind.Struct ? RegOp.R_BOXADDR : RegOp.R_LDLOCA,
+                        r0: RegOf(stack.Count), r1: (uint)register);
                     Push(SlotKind.Ptr);
                     break;
                 }
@@ -2914,8 +2953,26 @@ internal static partial class PatchConverter
                 case ILOpCode.Ldsflda when regCode:
                 {
                     bool wantStatic = insn.OpCode == ILOpCode.Ldsflda;
-                    if (SRME.EntityHandle(insn.Token) is not { Kind: HandleKind.FieldDefinition } field
-                        || w.Runtime?.ExistingType is not null)
+                    var field = SRME.EntityHandle(insn.Token);
+                    if (field.Kind == HandleKind.MemberReference && compilation.RuntimeImports is not null)
+                    {
+                        // The row's address accessor answers for a compiled field.
+                        var (importIdx, _, valueOwner) = ResolveFieldImport(compilation, w, typeImports, fieldImports, m, insn.Token);
+                        if (wantStatic)
+                            Reg(RegOp.R_LDSFLDA, r0: RegOf(stack.Count), a: ImportRef(importIdx));
+                        else
+                        {
+                            int d = stack.Count;
+                            if (valueOwner)
+                                ValueReceiver(Pop(insn.Offset), RegOf(d - 1), insn, "ldflda");
+                            else if (Pop(insn.Offset) != SlotKind.Ref)
+                                throw new NotSupportedException($"emit-patch: {site} — ldflda receiver is not a reference at IL_{insn.Offset:X4}");
+                            Reg(RegOp.R_LDFLDA, r0: RegOf(stack.Count), r1: RegOf(stack.Count), a: ImportRef(importIdx));
+                        }
+                        Push(SlotKind.Ptr);
+                        break;
+                    }
+                    if (field.Kind != HandleKind.FieldDefinition || w.Runtime?.ExistingType is not null)
                         throw new NotSupportedException($"emit-patch: {site} — opcode {insn.OpCode} is not supported yet on a base-image field at IL_{insn.Offset:X4}");
                     if (!fieldIndex.TryGetValue((FieldDefinitionHandle)field, out var pf))
                         throw new NotSupportedException($"emit-patch: {site} — field target is not a baked patch field");
@@ -2968,11 +3025,13 @@ internal static partial class PatchConverter
                 case ILOpCode.Ldind_r8 when regCode:
                 case ILOpCode.Ldind_ref when regCode:
                 {
-                    uint kind = insn.OpCode == ILOpCode.Ldobj
-                        ? (uint)ValueSlot(DecodeTypeToken(compilation, m, insn.Token, site), "ldobj", insn.Offset).Storage
+                    TypeDesc? loaded = insn.OpCode == ILOpCode.Ldobj ? DecodeTypeToken(compilation, m, insn.Token, site) : null;
+                    uint kind = loaded is not null
+                        ? (uint)ValueSlot(loaded, "ldobj", insn.Offset).Storage
                         : TypedElemKind(insn.OpCode, site, insn.Offset);
                     PopAddress(insn);
-                    Reg(RegOp.R_LDIND, r0: RegOf(stack.Count), r1: RegOf(stack.Count), b: kind);
+                    Reg(RegOp.R_LDIND, r0: RegOf(stack.Count), r1: RegOf(stack.Count),
+                        a: kind == (uint)ElemKind.Struct ? TypeOperand(loaded!, "ldobj", insn.Offset) : 0, b: kind);
                     Push(ElemSlotKind(kind), RangeOf((ElemKind)kind));
                     break;
                 }
@@ -2987,13 +3046,15 @@ internal static partial class PatchConverter
                 case ILOpCode.Stind_r8 when regCode:
                 case ILOpCode.Stind_ref when regCode:
                 {
-                    uint kind = insn.OpCode == ILOpCode.Stobj
-                        ? (uint)ValueSlot(DecodeTypeToken(compilation, m, insn.Token, site), "stobj", insn.Offset).Storage
+                    TypeDesc? stored = insn.OpCode == ILOpCode.Stobj ? DecodeTypeToken(compilation, m, insn.Token, site) : null;
+                    uint kind = stored is not null
+                        ? (uint)ValueSlot(stored, "stobj", insn.Offset).Storage
                         : TypedElemKind(insn.OpCode, site, insn.Offset);
                     if (!PopInto(ElemSlotKind(kind), insn.Offset))
                         throw new NotSupportedException($"emit-patch: {site} — {insn.OpCode} value kind mismatch at IL_{insn.Offset:X4}");
                     PopAddress(insn);
-                    Reg(RegOp.R_STIND, r0: RegOf(stack.Count), r1: RegOf(stack.Count + 1), b: kind);
+                    Reg(RegOp.R_STIND, r0: RegOf(stack.Count), r1: RegOf(stack.Count + 1),
+                        a: kind == (uint)ElemKind.Struct ? TypeOperand(stored!, "stobj", insn.Offset) : 0, b: kind);
                     break;
                 }
 
@@ -3001,19 +3062,25 @@ internal static partial class PatchConverter
                 case ILOpCode.Cpobj when regCode:
                 {
                     bool copy = insn.OpCode == ILOpCode.Cpobj;
-                    uint kind = (uint)ValueSlot(DecodeTypeToken(compilation, m, insn.Token, site),
-                        copy ? "cpobj" : "initobj", insn.Offset).Storage;
+                    var type = DecodeTypeToken(compilation, m, insn.Token, site);
+                    uint kind = (uint)ValueSlot(type, copy ? "cpobj" : "initobj", insn.Offset).Storage;
+                    uint typeRef = kind == (uint)ElemKind.Struct ? TypeOperand(type, "initobj", insn.Offset) : 0;
                     if (copy)
                         PopAddress(insn);
                     PopAddress(insn);
+                    if (!copy && kind == (uint)ElemKind.Struct)
+                    {
+                        Reg(RegOp.R_INITOBJ, r0: RegOf(stack.Count), a: typeRef);
+                        break;
+                    }
                     // The value passes through the temporary above the destination; a null slot is a zero of any kind.
                     uint value = RegOf(stack.Count + 1);
                     simMax = Math.Max(simMax, stack.Count + 2);
                     if (copy)
-                        Reg(RegOp.R_LDIND, r0: value, r1: value, b: kind);
+                        Reg(RegOp.R_LDIND, r0: value, r1: value, a: typeRef, b: kind);
                     else
                         Reg(RegOp.R_LDNULL, r0: value);
-                    Reg(RegOp.R_STIND, r0: RegOf(stack.Count), r1: value, b: kind);
+                    Reg(RegOp.R_STIND, r0: RegOf(stack.Count), r1: value, a: typeRef, b: kind);
                     break;
                 }
 
@@ -3045,8 +3112,8 @@ internal static partial class PatchConverter
             // a target following trailing zero-record IL) maps to one past the
             // last register record.
             ilToReg[insns.Count] = regBuf.Count;
-            if (slotCount > RegFormat.SlotLimit || simMax > RegFormat.TempLimit)
-                throw new NotSupportedException($"emit-patch: {site} — frame shape exceeds the register format's {RegFormat.SlotLimit}-slot/{RegFormat.TempLimit}-temp limits (args+locals {slotCount}, temp extent {simMax})");
+            if (frame.Args.Length > RegFormat.ArgumentLimit || slotCount + simMax > RegFormat.RegisterLimit)
+                throw new NotSupportedException($"emit-patch: {site} — frame shape exceeds the register format's {RegFormat.ArgumentLimit}-argument/{RegFormat.RegisterLimit}-register limits (args {frame.Args.Length}, registers {slotCount + simMax})");
             // Flush: rewrite branch/leave targets from IL instruction indices
             // to register-stream indices, then append the records and the
             // method's EHTable run with its boundaries remapped the same way
@@ -3075,7 +3142,7 @@ internal static partial class PatchConverter
 
     /// <summary>The interpreter's per-call boxed-argument buffer size; the
     /// converter rejects wider external calls up front.</summary>
-    private const int MaxImportArgs = 8;
+    private const int MaxImportArgs = 32;
 
     /// <summary>Reads a MemberReference's declaring-type name, the member name,
     /// and the generic context to decode the member's signature under. A plain
@@ -3113,8 +3180,6 @@ internal static partial class PatchConverter
         if (mr.Parent.Kind == HandleKind.TypeReference)
         {
             var owner = compilation.ExternalTypeRef(m.Module, (TypeReferenceHandle)mr.Parent);
-            if (what == "newobj" && compilation.RuntimeImports is { } imports && imports.IsValueType(owner))
-                throw new NotSupportedException($"emit-patch: {site} — constructing value type {owner} is not supported yet");
             string typeName = owner.ExternalName!;
             compilation.RuntimeImports?.Reference(owner, reader.GetString(mr.Name),
                 what == "field" ? "field" : "method", methodArgs.Length != 0);
@@ -3207,7 +3272,7 @@ internal static partial class PatchConverter
                 : throw new NotSupportedException($"emit-patch: {site} — constrained. type {type} is not supported yet at IL_{offset:X4}");
         if (compilation.RuntimeImports is not { } imports)
             throw new NotSupportedException($"emit-patch: {site} — constrained. type {type} is not supported yet at IL_{offset:X4}");
-        return type.Kind == TypeKind.External && !type.IsString && !type.IsObject && imports.IsValueType(type);
+        return !type.IsString && !type.IsObject && imports.IsValueType(type);
     }
 
     private static bool IsObjectVirtual(string name, MethodSignature<TypeDesc> sig) => name switch
@@ -3284,6 +3349,10 @@ internal static partial class PatchConverter
                 sig.ReturnType, site, $"external call {typeName}.{methodName} return");
         }
 
+        bool constructsValue = isNewobj && DeclaringValueType(compilation, m, token) is { } constructed
+            && (compilation.RuntimeImports!.IsByRefLike(constructed)
+                ? throw new NotSupportedException($"emit-patch: {site} — constructing by-ref-like type {constructed} is not supported")
+                : true);
         uint typeImport = TypeImportOf(w, typeImports, typeName);
         string shape = AbiContract.ImportShape(sig, declCtx.MethodArgs);
         uint receiver = isInstance && byAddress ? CallByAddress : 0;
@@ -3341,17 +3410,42 @@ internal static partial class PatchConverter
             IsConstrained = (receiver & CallConstrained) != 0,
             Args = args,
             Return = result,
+            ConstructsValue = constructsValue,
         };
     }
 
+    /// <summary>The value type that declares the member of a token, else null. Offline,
+    /// nothing tells an external value type from a class.</summary>
+    private static TypeDesc? DeclaringValueType(Compilation compilation, MethodInfo m, int token)
+    {
+        if (compilation.RuntimeImports is not { } imports)
+            return null;
+        var reader = m.DeclaringClass.Module.Reader;
+        var handle = SRME.EntityHandle(token);
+        if (handle.Kind == HandleKind.MethodSpecification)
+            handle = reader.GetMethodSpecification((MethodSpecificationHandle)handle).Method;
+        if (handle.Kind != HandleKind.MemberReference)
+            return null;
+        var parent = reader.GetMemberReference((MemberReferenceHandle)handle).Parent;
+        TypeDesc? owner = parent.Kind switch
+        {
+            HandleKind.TypeReference => compilation.ExternalTypeRef(m.Module, (TypeReferenceHandle)parent),
+            HandleKind.TypeSpecification => reader.GetTypeSpecification((TypeSpecificationHandle)parent)
+                .DecodeSignature(compilation.SigProvider, m.Context),
+            _ => null,
+        };
+        return owner is { Kind: TypeKind.External or TypeKind.ExternalGeneric } && !owner.IsString && !owner.IsObject
+            && imports.IsValueType(owner) ? owner : null;
+    }
+
     /// <summary>Resolves a field token to a (deduped) field import. Field
-    /// fence: a cross-assembly field of scalar/String/AOT-reference type
-    /// (fields are unique by name — no overload discrimination). aux1 carries
-    /// the field type's EntityRef so the runtime binder derives the box/unbox
-    /// marshalling; the actual storage is reached through the bound
-    /// Dn2CppFieldInfo accessors. Returns the import index and the field's
-    /// slot type for the caller's stack simulation.</summary>
-    private static (uint ImportIdx, SlotType Type) ResolveFieldImport(Compilation compilation, BpiWriter w,
+    /// fence: a cross-assembly field of scalar/String/AOT-reference type, and with
+    /// live types of any struct held by value (fields are unique by name — no overload
+    /// discrimination). aux1 carries the field type's EntityRef so the runtime binder
+    /// derives the box/unbox marshalling; the actual storage is reached through the bound
+    /// Dn2CppFieldInfo accessors. Returns the import index, the field's slot type for the
+    /// caller's stack simulation, and whether a value type declares it.</summary>
+    private static (uint ImportIdx, SlotType Type, bool ValueOwner) ResolveFieldImport(Compilation compilation, BpiWriter w,
         Dictionary<string, uint> typeImports, Dictionary<string, uint> fieldImports,
         MethodInfo m, int token)
     {
@@ -3373,7 +3467,7 @@ internal static partial class PatchConverter
                 w.Runtime.Bindings[(int)fieldImport] = live.Member(token);
             fieldImports[key] = fieldImport;
         }
-        return (fieldImport, slot);
+        return (fieldImport, slot, DeclaringValueType(compilation, m, token) is not null);
     }
 
     /// <summary>The sigShape string: SigKey without the leading name —

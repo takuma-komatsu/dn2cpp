@@ -846,23 +846,24 @@ of an interface there keeps all of its members. A type known only at run time
 needs `link.xml` or `[Preserve]`, as for `MethodInfo.Invoke`, and a member
 without compiled code throws what `Invoke` throws for it.
 
-Emitted types are non-generic classes. Defining a generic type or method, a
-value type, an enum, an interface or a delegate type throws
-`NotSupportedException`. So do struct values, literal fields, `calli`, varargs,
-P/Invoke, `localloc`, unmanaged pointers, `cpblk` and `initblk`, creating or
-indexing a multi-dimensional array, `ldtoken` without the
-`Type.GetTypeFromHandle` or `MethodBase.GetMethodFromHandle` that consumes it,
-reading the custom attributes, modifiers or parameter defaults of an emitted
-member that has some, and emitted code that calls a reflection member on a
-builder or on a reflection class of the program, that calls
-`IFormatProvider.GetFormat` on a culture or a number format, or that uses a
-generic method or a member of a generic type closed over a builder. A type can
-implement one generic interface with several type arguments, but generic code
-that some of them share (reference types, or an enum and its underlying type)
-cannot tell the implementations apart, so that call throws too. `CreateType()`
-refuses a type that inherits several default implementations of one member,
-where .NET throws at the call. The managed generator refuses a constructor as
-the operand of `ldtoken`. `Expression.Compile()` and the DLR stay cut.
+Emitted types are non-generic classes, whose code holds the structs and enums of
+the image as values. Defining a generic type or method, a value type, an enum,
+an interface or a delegate type throws `NotSupportedException`. So do literal
+fields, `calli`, varargs, P/Invoke, `localloc`, unmanaged pointers, `cpblk` and
+`initblk`, by-ref-like values, creating or indexing a multi-dimensional array,
+`ldtoken` without the `Type.GetTypeFromHandle` or
+`MethodBase.GetMethodFromHandle` that consumes it, reading the custom
+attributes, modifiers or parameter defaults of an emitted member that has some,
+and emitted code that calls a reflection member on a builder or on a reflection
+class of the program, that calls `IFormatProvider.GetFormat` on a culture or a
+number format, or that uses a generic method or a member of a generic type
+closed over a builder. A type can implement one generic interface with several
+type arguments, but generic code that some of them share (reference types, or an
+enum and its underlying type) cannot tell the implementations apart, so that
+call throws too. `CreateType()` refuses a type that inherits several default
+implementations of one member, where .NET throws at the call. The managed
+generator refuses a constructor as the operand of `ldtoken`.
+`Expression.Compile()` and the DLR stay cut.
 
 The runtime identifies an assembly by its simple name. Dynamic assemblies of one
 name are therefore one `Type.Assembly`: its `GetTypes` lists the types of all of
