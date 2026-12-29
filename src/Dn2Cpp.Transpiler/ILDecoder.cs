@@ -293,7 +293,7 @@ internal static class ILDecoder
         ILOpCode.Calli or
         ILOpCode.Ldfld or ILOpCode.Stfld or ILOpCode.Ldsfld or ILOpCode.Stsfld or
         ILOpCode.Ldflda or ILOpCode.Ldsflda or
-        ILOpCode.Ldobj or ILOpCode.Stobj or ILOpCode.Initobj or
+        ILOpCode.Ldobj or ILOpCode.Stobj or ILOpCode.Cpobj or ILOpCode.Initobj or
         ILOpCode.Newarr or ILOpCode.Castclass or ILOpCode.Isinst or
         ILOpCode.Ldelem or ILOpCode.Stelem or ILOpCode.Ldelema or
         // unbox (0x79) — unlike unbox.any, which COPIES the value out, this pushes a

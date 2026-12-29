@@ -33,7 +33,9 @@ reference PEs to check referenced metadata and an optional matching
 metadata only. All imports must still bind against the live base. There is
 no dependency search, file output, JIT or generation of WebAssembly modules.
 
-The AOT converter uses the register encoding. Temporary binding records for
+The AOT converter uses the register encoding. What a type token does not state
+is asked of the live type it names: whether it is a value type, and an enum's
+underlying type. A type this image lacks fails the conversion. Temporary binding records for
 runtime generic imports travel beside the blob and are consumed once by the
 loader. It resolves each argument in its assembly scope, follows type
 forwarders and matches the ordered type handles even for AOT types and
@@ -62,12 +64,11 @@ when the AOT helper is present. The loader reports an unresolved import.
 Calls back into the same specialization are local edges. A cycle that
 would need another unfinished specialization is refused. The same patch
 instruction and dispatch limits apply after
-substitution. In particular, assigning `default(T)` to a field can emit
-`ldflda` or `ldsflda` followed by `initobj`. Conversion rejects these field
-addresses even in a retained initializer.
+substitution. `--retain-il` itself refuses by-ref and pointer types in a
+definition's signatures and locals.
 
-Arguments can be registered non-generic reference types or
-Boolean, Char, Int32, Int64, Single and Double. Pre-generate other supported
+Arguments can be primitive types or registered non-generic reference types
+and enums. Pre-generate other supported
 AOT shapes with `--hotupdate-refs`. Nested generic arguments, arbitrary
 struct ABIs, thread statics and declarations of new virtual slots stay
 outside this path.
@@ -161,8 +162,8 @@ satisfies the `Dn2CppString.chars` termination contract.
 | 4  | 4 | `nameOff` | StringPool (CLR FullName for types — `Elem[]` for a synthetic SZArray record —, simple name for members; `.ctor` for constructors) |
 | 8  | 4 | `declTypeImport` | Import index of a member's declaring type (`0xFFFFFFFF` for Type) |
 | 12 | 4 | `sigShapeOff` | StringPool. Member overload discrimination + bridge ABI shape |
-| 16 | 4 | `aux0` | Type = bit 0 marks a synthetic **SZArray type record** (below; 0 otherwise) / Method = parameter count (excluding `this`) in the low 16 bits, bit 16 = instance (a `this` slot precedes the args) / Field = 0 |
-| 20 | 4 | `aux1` | Type(SZArray) = the element type's EntityRef / Method = LocalSigTable index of the import's `[return, params…]` EntityRef run (paramCount+1 entries; the return entry is `0xFFFFFFFF` for void) / Field = the field type's EntityRef |
+| 16 | 4 | `aux0` | Type = bit 0 marks a synthetic **SZArray type record**, bit 1 a **by-ref type record** (below; 0 otherwise) / Method = parameter count (excluding `this`) in the low 16 bits, bit 16 = instance (a `this` slot precedes the args), bits 17–18 = **call by address** (below) / Field = 0 |
+| 20 | 4 | `aux1` | Type(SZArray, by-ref) = the element type's EntityRef / Method = LocalSigTable index of the import's `[return, params…]` EntityRef run (paramCount+1 entries, one more with `aux0` bit 18; the return entry is `0xFFFFFFFF` for void) / Field = the field type's EntityRef |
 
 At load, each ImportRecord resolves into **ImportBinding[i]** (§Load). The
 `aux1` signature references drive the runtime's box/unbox marshalling across
@@ -174,12 +175,29 @@ arg/local/field/import-signature slot, a `newarr`/`isinst`/`castclass` operand)
 is encoded as a Type import with `aux0` bit 0 set, named by the CLR array name
 (`System.Int32[]`, …), with `aux1` carrying the **element type's** EntityRef (a
 Primitive code, a type Import, or a PatchEntity TypeTable index — so no new
-EntityRef tag is consumed). The loader binds it by name against the type
-registry first (a hit is the base image's precise per-element array type-info)
-or reuses the array handle of a shared AOT signature with the same element
-type. It constructs the remaining arrays **after patch-type construction**
-(§Load step 5b), so patch-class elements resolve too.
+EntityRef tag is consumed). The loader binds it to the one type-info the
+runtime has for that array, so interpreted and AOT code allocate arrays of the
+same `Type`. Arrays over patch classes bind **after patch-type construction**
+(§Load step 5b), all others before the members that name them. An element's
+record precedes its array's, which lets jagged arrays nest to any depth.
 Only single-dimension zero-based arrays over the fenced element kinds exist.
+
+**By-ref type records.** A by-ref argument, local, return or import-signature
+position is a Type import with `aux0` bit 1 set, named `Elem&`, with `aux1`
+carrying the referent's EntityRef. It follows its referent's record and binds
+with the array records, to the runtime's by-ref type-info over the referent.
+The pointer crosses every call boundary unboxed, so the referent may be a
+base-image struct, which no slot can hold. Register encoding only.
+
+**Calls by address.** The receiver of a value type's instance method is a
+managed pointer. The Method import sets `aux0` bit 17 and names the value type
+as `declTypeImport`. With bit 18, the `aux1` run ends with the EntityRef of the
+type D that declares the method: the value type's own override or
+implementation of it runs, and without one, D's method runs on a box of the
+value. The converter sets bit 18 for a `constrained.` call and, with the value
+type itself as D, for a direct call of an `Object` virtual, whose override may
+have no row. A `constrained.` call over a reference type loads the reference
+and is an ordinary `callvirt`. Register encoding only.
 
 The `sigShape` string (both here and in MethodTable) is the transpiler's
 `SigKey` with the leading name removed: `(<paramTypes, comma-joined>):<ret>`
@@ -233,13 +251,12 @@ semantics.
 
 `staticSlot` indices are assigned consecutively across the image (`0..N-1`,
 type/declaration order); at load the runtime allocates one GC-scanned 8-byte
-slot per index (§Load), so a static field value is a plain eval-stack-slot
-copy at run time. Instance fields carry **no numeric layout** — the converter
+cell per index (§Load), which holds the value in the field's storage kind
+(§Instruction encoding). Instance fields carry **no numeric layout** — the converter
 never computes byte offsets or sizes (the C++ side owns layout, the same
 ownership rule as `baseImageAbiHash`'s symbolic contract); the loader appends
 each instance field after the live base type's `instanceSize` in declaration
-order with natural alignment (4 for Int32/Boolean/Char/Single, 8 for
-Int64/Double/references) and rounds the final size up to 8.
+order, aligned to its storage kind's width, and rounds the final size up to 8.
 
 ### MethodTable (5) — `MethodRecord` (40 bytes)
 | off | size | field |
@@ -389,13 +406,15 @@ recorded; queries needing those values refuse explicitly.
   assignability, value elements exact), a PatchEntity ref to the
   loader-constructed patch type-info. Both feed the shared base-chain walk; a
   failed `castclass` raises the catchable `InvalidCastException` with the .NET
-  message. `box`/`unbox.any`/`ldtoken`: `a` = type `EntityRef`; conversion-time
-  rejections.
+  message.
 - `newarr`: `a` = the SZArray type `EntityRef` (the resolved array type-info
   stamps the allocation header), `b` = the **element storage kind** (below),
   which selects the array representation (the same three layouts the AOT lane
   allocates, so arrays cross the AOT boundary unconverted). A negative length
   raises the catchable `OverflowException`.
+- `switch`, `box`, `unbox.any`, `ldtoken`, checked arithmetic and conversions,
+  unsigned and native integer types, managed pointers: conversion-time
+  rejections here. Only the register encoding has them (§Register code format).
 - `ldelem`/`stelem`: `a` = the element storage kind — every typed/short form
   (`ldelem.i4`, `stelem.ref`, `ldelem <type>`, …) normalizes to this canonical
   pair at bake time, the kind derived from the opcode or the type-token operand.
@@ -412,18 +431,23 @@ recorded; queries needing those values refuse explicitly.
 
 | value | kind |
 |-------|------|
-| 0 | i32 (Int32/Boolean/Char eval-stack slots) |
+| 0 | i32 (every integer type of up to 32 bits) |
 | 1 | i64 |
 | 2 | f32 |
 | 3 | f64 |
 | 4 | ref (object reference) |
+| 5 | native int (register encoding only) |
 
 Signedness is **not** part of the hint — the opcode itself (the `.un` forms,
-`conv.u*`) carries it. i32 values are kept sign-extended in their 64-bit
-slot; f32 values are kept widened to double (exact — narrowing back is
-lossless), with f32-hinted operations rounding each result to float32.
+`conv.u*`) carries it. i32 and native int values are kept sign-extended in
+their 64-bit slot; f32 values are kept widened to double (exact — narrowing
+back is lossless), with f32-hinted operations rounding each result to float32.
+An argument, local, field or return value of a type narrower than 32 bits
+always holds a value of that type: a store that can exceed its range converts
+first.
 
-**Element storage kinds** (the `newarr`/`ldelem`/`stelem` operand: the
+**Element storage kinds** (the `newarr`/`ldelem`/`stelem` operand and the form
+of a patch field; an enum has its underlying type's kind: the
 element's byte width, the signedness of sub-int32 loads, and the array
 representation — i4 = the int32 array layout, ref = the reference array
 layout, everything else the packed element-sized layout):
@@ -431,14 +455,18 @@ layout, everything else the packed element-sized layout):
 | value | storage |
 |-------|---------|
 | 0 | i1 (1 byte, sign-extending load) |
-| 1 | u1 (1 byte, zero-extending — Boolean) |
+| 1 | u1 (1 byte, zero-extending — Boolean, Byte) |
 | 2 | i2 (2 bytes, sign-extending) |
-| 3 | u2 (2 bytes, zero-extending — Char) |
+| 3 | u2 (2 bytes, zero-extending — Char, UInt16) |
 | 4 | i4 (4 bytes; the int32 array layout) |
 | 5 | i8 (8 bytes) |
 | 6 | r4 (4 bytes, widened into the f64 slot) |
 | 7 | r8 (8 bytes) |
 | 8 | ref (pointer; the reference array layout) |
+| 9 | native int (pointer width) |
+
+A managed pointer has no storage kind: only an argument, a local or a return
+value holds one, never a field, an element or a box.
 
 > The opcode enum is the **raw ECMA-335 opcode value** (u16; two-byte opcodes
 > encode as `0xFExx`), so there is no separate enum to keep in sync with the
@@ -576,7 +604,9 @@ dispatch loop.
 
 The stack encoding's `pfx` field **does not exist** in this format — the stack
 encoding writes it as 0 and never reads it; any prefix semantics that ever
-matter become distinct opcodes (`tail.` remains unsupported).
+matter become distinct opcodes. `volatile.`, `unaligned.`, `readonly.` and
+`tail.` emit no record: a volatile access carries no memory fence, and a tail
+call keeps its caller's frame.
 
 ### Register model
 
@@ -599,6 +629,13 @@ nodes, ever**. Registerization is a renaming, not an optimization problem.
   frame never exceeds **128 registers** and register operands are u8
   (`0xFF` = unused). Both limits are converter-enforced (a method over either
   is a conversion-time rejection).
+- **Address-taken arguments and locals** are their registers' own storage. One
+  whose address the method takes keeps its type's storage form (§Element
+  storage kinds) in the whole method, because a pointer access reads and writes
+  that width. An argument converts to it on entry, and the direct accesses are
+  `R_LDIND`/`R_STIND` on the register. References, 64-bit integers and doubles
+  have a single form. Managed pointers live only in frames, which the collector
+  scans conservatively, interior pointers included.
 - **Method-record fields keep their meaning**; under the register format
   `maxStack` records the **eval-temp extent**, including simulated depth and
   call-window bases even for a void zero-argument call. The register verifier
@@ -628,9 +665,8 @@ load-time verifier:
 ### Opcode table (normative)
 
 Values are assigned **sequentially in table order starting at 0** —
-161 opcodes, values 0–160. The set covers exactly the stack interpreter's
-surface: IL the converter fences (`box`/`unbox.any`, `switch`, …) has no
-register opcode, the same way it has no stack-interpreter arm.
+175 opcodes, values 0–174. The last two groups have no stack-interpreter arm.
+IL the converter fences has no register opcode.
 
 **R_INVALID and data movement (0–1).** `R_MOV` is the one data-movement op:
 `ldarg`/`ldloc`/`starg`/`stloc`/`dup` all become register copies (or nothing
@@ -861,6 +897,32 @@ sub-dispatch is retained.
 | 159 | `R_EXT` | C0 | Reserved for `a`/`b` payloads extending the following instruction. The verifier rejects it |
 | 160 | `R_ENDFILTER` | C1 | `r0` supplies the `int32` filter result |
 
+**Scalars, jump tables and tokens (161–166).** General forms, each covering
+several IL opcodes through a payload.
+
+| value | name | class | operands / semantics |
+|-------|------|-------|----------------------|
+| 161 | `R_CONV` | C2 | `r0` = dst, `r1` = src; `a` = the source's operand-kind hint, `b` = target primitive code \| `0x100` checked (`OverflowException`) \| `0x200` unsigned source. Also stores an i32 into a narrower slot |
+| 162 | `R_BIN` | C3 | `r0` = dst, `r1`/`r2` = operands; `b` = IL opcode \| operand-kind hint `<< 16`. Checked integer arithmetic, and all arithmetic on native ints |
+| 163 | `R_SWITCH` | C1 | `r0` = index; `a` = length of the run of `R_BR` records that follows. An index past the run continues after it |
+| 164 | `R_BOX` | C2 | `r0` = dst, `r1` = src; `a` = the scalar or enum type's `EntityRef` |
+| 165 | `R_UNBOX_ANY` | C2 | `r0` = dst, `r1` = box; `a` as in `R_BOX`. A reference type uses `R_CASTCLASS` |
+| 166 | `R_LDTOKEN` | C1 | `r0` = dst; `b` = 0: `a` = type `EntityRef`, the result is its `Type`; `b` = 1: `a` = method `EntityRef`, the result is its `MethodBase`. Includes the `GetTypeFromHandle`/`GetMethodFromHandle` call that must follow the IL token |
+
+**Managed pointers (167–174).** An access through a null pointer raises
+`NullReferenceException`.
+
+| value | name | class | operands / semantics |
+|-------|------|-------|----------------------|
+| 167 | `R_LDLOCA` | C2 | `r0` = dst, `r1` = the argument or local whose address is taken |
+| 168 | `R_LDFLDA` | C2 | `r0` = dst, `r1` = object; `a`/`b` as in `R_LDFLD`, patch fields only |
+| 169 | `R_LDSFLDA` | C1 | `r0` = dst; `a`/`b` as in `R_LDSFLD`, patch fields only |
+| 170 | `R_LDELEMA` | C3 | `r0` = dst, `r1` = array, `r2` = index; `b` = the element type's `EntityRef`, or `0xFFFFFFFF` after `readonly.`. A reference array of another element type raises `ArrayTypeMismatchException` |
+| 171 | `R_UNBOX` | C2 | `r0` = dst, a pointer into the box `r1`; `a` = the value type's `EntityRef` |
+| 172 | `R_LDIND` | C2 | `r0` = dst, `r1` = address; `b` = storage kind \| `0x100` when `r1` is itself the storage. Every `ldind.*`, `ldobj`, and the load of `cpobj` |
+| 173 | `R_STIND` | C2 | `r0` = address, `r1` = value; `b` as in `R_LDIND`, for `r0`. Every `stind.*`, `stobj`, `initobj`, and the store of `cpobj` |
+| 174 | `R_SIZEOF` | C1 | `r0` = dst; `a` = type `EntityRef`, the result is the width of a field of that type |
+
 ### Exception handling
 
 - The converter remaps try and handler ranges, `filterStart` and `R_LEAVE`
@@ -881,6 +943,11 @@ after import binding:
   extent, §Register model);
 - every branch/leave target `< codeInsnCount`;
 - every `R_RETHROW` EH index `< ehCount`;
+- every `R_SWITCH` run ends before the last record;
+- every `R_BOX`/`R_UNBOX_ANY` operand names a scalar or an enum, every
+  `R_UNBOX` operand a value type, and every `R_LDTOKEN`, `R_LDELEMA` and
+  `R_SIZEOF` operand resolves;
+- every `R_LDIND`/`R_STIND` storage kind is one of the table's;
 - every `R_CALL`/`R_CALLVIRT`/`R_NEWOBJ` window:
   `windowBase + consumedCount <= slotCount + maxStack`, with the consumed
   count taken from the callee's method record / import binding (the same
@@ -1038,8 +1105,8 @@ the manifest's `instantiations` map:
   its field type under that owner's arguments (`Cell<int>.Item: !0` becomes
   `Int32`). Discovery reaches only loaded owners' initializers. An unloaded
   base owner's bound accessor supplies its static storage and lazy initializer
-  guard; each closed owner retains separate storage. Taking a field's address
-  (`ldflda`/`ldsflda`) remains a conversion-time rejection.
+  guard; each closed owner retains separate storage. Taking a base-image field's
+  address (`ldflda`/`ldsflda`) is a conversion-time rejection.
 - Supported surface: instantiations whose type arguments are all
   **non-generic** (a primitive, String, or a non-generic reference type) — the
   key renders identically on both sides. A nested closed-generic argument
@@ -1151,8 +1218,8 @@ ABI. A `--hotupdate-base` build pre-emits one **N2M trampoline per distinct
 and finite at base-build time (the contract's V lines), with the slot number
 safely baked in under the slot-freeze rule. Each trampoline (receiver typed as
 the base object pointer) packs its arguments into interpreter slots (i32
-sign-extended, f32 widened, references as-is; the array is a native-stack local,
-so the conservative collector sees the references) and forwards to
+sign-extended, f32 widened, references and by-refs as-is; the array is a
+native-stack local, so the conservative collector sees them) and forwards to
 `dn2cpp_interp_vcall(slot, args, argCount)`, converting the result slot back to
 the AOT return type.
 
@@ -1161,8 +1228,9 @@ The build also emits a registration table (`dn2cpp_n2m_trampolines[]` /
 looks each VtableDesc override up by `(slot, the patch method's sigShape)` and
 installs the trampoline into the copied vtable. A missing row fails the load
 loudly; slots whose signature falls outside the bridged marshalling shapes
-(by-value structs, byrefs, unsigned/native ints, …) get no trampoline, and the
-converter's method fence rejects such override shapes at bake time.
+(by-value structs) get no trampoline, and the
+converter's method fence rejects such override shapes at bake time. Only a
+`--runtime-il` base bridges UInt32, UInt64 and native integers.
 
 **Interface trampolines.** A `--hotupdate-base` build pre-emits one **N2M
 interface trampoline per (mapped interface, method slot)** with a bridgeable
@@ -1274,7 +1342,8 @@ interceptable point:
   delegate's `Invoke`**: arity, plus one position rule — a value type must be
   exact (its C++ representation is its own), two reference types go through
   `dn2cpp_typeinfo_assignable` (the rule `isinst` runs, since a method group
-  conversion is legal under variance and every reference is one pointer). The
+  conversion is legal under variance and every reference is one pointer), and a
+  by-ref position needs a by-ref to exactly the same type. The
   comparison material is live metadata — the delegate type-info's own `Invoke`
   row and the base-image method row a metadata bind resolved — never the `D`
   contract line, which is a hash input the loader never sees. An **absent**
@@ -1315,9 +1384,8 @@ i.e. `+=`/`-=`) is a conversion-time rejection.
    `ImportBinding[importCount]` and resolve each `ImportRecord`:
    - Type → the type-name registry (may stay null for a pure intrinsic anchor
      like `System.Console`; a member bind against a null type throws). An
-     SZArray record whose CLR array name hits the registry binds the base
-     image's precise per-element array type-info here. A miss defers to step 5b
-     unless a shared AOT method supplies the matching array handle.
+     SZArray or by-ref record over a patch class defers to step 5b; any other
+     binds here.
    - Method → first the runtime's **intrinsic import table** (exact declaring
      type + name + staticness + `sigShape`): the hand-curated surface for
      intrinsic types with no emitted bodies — the `Console.WriteLine`
@@ -1335,7 +1403,9 @@ i.e. `+=`/`-=`) is a conversion-time rejection.
      two rows carrying the import's `sigShape` are ambiguous. A row with no
      shape does not participate. The `aux1`
      signature run is decoded into per-value marshal descriptors (scalars
-     box/unbox across the invoker-thunk boundary; references pass through).
+     box/unbox across the invoker-thunk boundary; references and by-refs pass
+     through). A call by address (§ImportTable) searches the value type's own
+     rows, and its invoker takes the pointer as the receiver.
 
      **Receiver and argument typing.** Every bind above matches by NAME, so a
      re-labelled import would otherwise answer a call site with a different
@@ -1374,7 +1444,7 @@ i.e. `+=`/`-=`) is a conversion-time rejection.
    FieldTable run is appended after the live base type-info's `instanceSize` —
    for a patch base, the size just computed for it, floored at the runtime
    exception or aggregate prefix when applicable — in declaration order with
-   natural alignment (4/8 bytes by field kind), the final size rounds up to 8,
+   natural alignment (its storage kind's width), the final size rounds up to 8,
    and the per-field byte offsets + storage kinds live on the image. A type
    with a `VtableDesc` gets a **copy** of the base vtable (`vtableLen` entries;
    for a patch base that copy starts from the base's own patched copy) with
@@ -1388,13 +1458,14 @@ i.e. `+=`/`-=`) is a conversion-time rejection.
    **5b. Array-type binding**: each still-unbound SZArray type record
    (§ImportTable) resolves its element EntityRef — a Primitive code to the
    built-in primitive/String type-info, an Import to its bound base type, a
-   PatchEntity to the type-info step 5 just constructed — and constructs an
-   array type-info of the same shape the AOT emitter bakes (`ARRAY|SEALED`
-   flags, the element type-info, rank 1, base-less), so the shared type tests
-   and array allocators treat it exactly like an emitted per-element handle.
-   Constructed array type-infos stay per-image and are **not** registered (name
+   PatchEntity to the type-info step 5 just constructed — and takes the
+   runtime's array type-info over it (`dn2cpp_array_ti`): the base image's own,
+   or else one fabricated per element type for the life of the process, which
+   the shared type tests and array allocators treat exactly like an emitted
+   handle. Fabricated array type-infos are **not** registered (name
    lookups resolve only base-emitted array types) and carry no SZArray
-   interface-dispatch map (see the carve-outs).
+   interface-dispatch map (see the carve-outs). A by-ref record resolves its
+   referent the same way.
 6. **Registry registration**: after the whole construction loop (a load that
    fails partway publishes nothing), every patch type-info is added to the
    type-name registry's **dynamic side-chain** (`dn2cpp_type_registry_add`),
@@ -1534,9 +1605,12 @@ What the converter (`src/Dn2Cpp.Transpiler/HotUpdate/PatchConverter.cs`, the
 **Types.** Patch types are plain classes deriving from `System.Object`, from an
 AOT base-image class, or from another patch class of the same image (the
 TypeTable bakes base-before-derived so the loader constructs in one pass),
-carrying static and instance fields of scalar
-(Int32/Int64/Single/Double/Boolean/Char), String, AOT-reference, patch-class,
-or SZArray-over-those type.
+carrying static and instance fields of scalar, String, AOT-reference,
+patch-class, or SZArray-over-those type. Scalars are all primitive types;
+in-memory conversion adds base-image enums. Parameters, locals and returns can
+also be by-refs, to those types or to any non-generic base-image type. The stack
+encoding is limited to Int32, Int64, Single, Double, Boolean and Char, without
+jagged arrays and by-refs.
 
 **Methods.** Static methods, instance constructors, plain instance methods, or
 overrides of base-image virtual methods (including a patch-derived re-override
@@ -1559,11 +1633,17 @@ interpreter; a `.ctor` bakes as a normal instance method whose body chains into
 the AOT base constructor through an instance-call import (a chain to
 `System.Object::.ctor()` folds to dropping the receiver).
 
-**Bodies.** Constants, argument/local access, branches,
-arithmetic/comparison/conversion, intra-patch calls (static and instance,
+**Bodies.** Constants, argument/local access, branches, `switch`,
+arithmetic/comparison/conversion including the checked forms, `box` and
+`unbox.any` over the fenced types, `typeof` and `ldtoken` of a method (each
+with the `GetTypeFromHandle`/`GetMethodFromHandle` call that consumes the
+handle), addresses of arguments, locals, patch fields and array elements, `unbox`,
+loads and stores of the fenced types through a pointer, `sizeof`, `constrained.`
+calls, intra-patch calls (static and instance,
 `newobj` on patch types), patch field access, AOT-type access through import
-bindings — external static and instance calls (scalar/string/AOT-reference
-arguments and returns), `newobj` on AOT reference types, and
+bindings — external static and instance calls (scalar/string/AOT-reference/by-ref
+arguments and returns, and value-type receivers by address), `newobj` on AOT
+reference types, and
 `ldfld`/`stfld`/`ldsfld`/`stsfld` via field imports — and exception handling:
 try/catch/filter/finally/fault regions baked into EHTable records with
 `throw`/`rethrow`/`leave`/`endfilter`/`endfinally` (a `newobj` on an exception
@@ -1578,10 +1658,12 @@ canonical `ldelem`/`stelem` with a baked element storage kind), with an array
 type encoded as a synthetic SZArray type import carrying the element's
 EntityRef.
 
-**Outside the fence** (conversion-time `NotSupportedException`): value-type
-instance access (constrained/boxed `this`), boxing (`box`/`unbox.any`),
-`ldtoken`/typeof, address-taking (`ldflda`/`ldelema`), jagged/
-multi-dimensional arrays and generic members beyond the closed base-image
+**Outside the fence** (conversion-time `NotSupportedException`): value types
+other than the fenced scalars, also when a pointer reaches them (`ldobj`,
+`stobj`, `initobj` and field access on a struct), the address of a base-image
+field, unmanaged pointers and arithmetic on managed ones, runtime handles kept as
+values, multi-dimensional
+arrays and generic members beyond the closed base-image
 instantiations of §Generics on the patch surface — see also the carve-out
 list below.
 
@@ -1597,9 +1679,10 @@ list below.
   same BPI (a multi-BPI dependency graph is future work). Patch bases in
   particular must live in the same BPI.
 - **Type-system boundaries** (each a conversion-time rejection with a clear
-  message unless noted): boxing (`box`/`unbox.any` — and with them value-type
-  type tests), `ldtoken`/`typeof` (patch code reaches a `Type` via `GetType()`
-  or `Type.GetType(string)` instead), new virtual slots (newslot) and
+  message unless noted): structs by value, base-image enums and unboxing to or
+  a `constrained.` call on a base-image type in a file patch (its converter has
+  no live type to ask for their kind), patch-declared enums, new virtual slots
+  (newslot) and
   ToString/GetHashCode/Equals/Finalize overrides (dedicated type-info entries,
   not vtable slots), patch-declared generic virtual methods (a generic method definition has
   no patch body, so its receivers would run the base image's),
@@ -1623,17 +1706,19 @@ list below.
   runs. The interpreter raises it when the call executes, so the calling
   method's effects before the call happen, and a call on a path not taken
   raises nothing.
-- **SZArray carve-outs**: jagged (`T[][]`) and multi-dimensional (`T[,]`)
-  arrays, `ldelema` (element address-taking), and value-type elements outside
-  the six fenced scalars are conversion-time rejections. A reference-element
+- **Calls on a box of a value type** (§ImportTable, bit 18): a struct's method
+  that has no bindable row runs on a box. What it changed is copied back when it
+  returns, so a method that throws leaves the original unchanged.
+- **SZArray carve-outs**: multi-dimensional (`T[,]`)
+  arrays and value-type elements other
+  than the fenced scalars are conversion-time rejections. A reference-element
   `stelem` performs **no covariance check** — storing a mismatched element into
   a covariantly-viewed array silently succeeds instead of raising
   `ArrayTypeMismatchException`, matching the AOT lane's stelem helpers (one
   behavior across both lanes; `isinst`/`castclass` on array types do check
   element assignability). An array type the base image never emitted
-  (patch-class elements always) gets a loader-constructed type-info:
-  functionally identical for allocation/access/casts/GetType, but per-image (a
-  later load constructs its own — `Type` identity is not shared), not
+  (patch-class elements always) gets a fabricated type-info:
+  functionally identical for allocation/access/casts/GetType, but not
   resolvable via `Type.GetType(string)`, and without an SZArray
   interface-dispatch map (it cannot be viewed as `IEnumerable<T>`/`IList<T>`
   from AOT code — the missing-AOT-instantiation boundary, surfaced as the

@@ -395,7 +395,7 @@ internal sealed class BpiWriter
         head.Utf8("DN2BPI");
         head.Byte(0);
         head.Byte(0);
-        head.U32(5);                    // formatVersion (DN2CPP_BPI_VERSION)
+        head.U32(6);                    // formatVersion (DN2CPP_BPI_VERSION)
         head.U32(flags | _requiredFlags);
         head.U64(baseImageAbiHash);
         head.U32((uint)sections.Count);

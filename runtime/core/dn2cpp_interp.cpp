@@ -23,6 +23,7 @@
 
 #include "dn2cpp_core.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -153,6 +154,7 @@ enum : uint32_t
     kKindF32 = 2,
     kKindF64 = 3,
     kKindRef = 4,
+    kKindI = 5, // native int: a sign-extended pointer-width integer
 };
 
 // ECMA-335 primitive codes as baked into Primitive-tagged EntityRefs by the
@@ -162,11 +164,19 @@ enum : uint32_t
     kPrimVoid = 0x01,
     kPrimBoolean = 0x02,
     kPrimChar = 0x03,
+    kPrimSByte = 0x04,
+    kPrimByte = 0x05,
+    kPrimInt16 = 0x06,
+    kPrimUInt16 = 0x07,
     kPrimInt32 = 0x08,
+    kPrimUInt32 = 0x09,
     kPrimInt64 = 0x0A,
+    kPrimUInt64 = 0x0B,
     kPrimSingle = 0x0C,
     kPrimDouble = 0x0D,
     kPrimString = 0x0E,
+    kPrimIntPtr = 0x18,
+    kPrimUIntPtr = 0x19,
 };
 
 // The interpreter's per-call boxed-argument buffer (the converter rejects
@@ -176,11 +186,12 @@ enum : uint32_t
     kMaxImportArgs = 8,
 };
 
-// Array element storage kinds baked into newarr/ldelem/stelem by the
-// converter (docs/BPI-FORMAT.md "element storage kinds"): the element width,
-// the signedness of sub-int32 loads, and the array representation (i4 = the
-// int32 array layout, ref = the reference array layout, everything else the
-// packed element-sized layout — the same representations the AOT lane uses).
+// Storage kinds of fields, statics, array elements and boundary values; the
+// converter bakes the element kind into newarr/ldelem/stelem
+// (docs/BPI-FORMAT.md "element storage kinds"): the width, the signedness of
+// sub-int32 loads, and the array representation (i4 = the int32 array layout,
+// ref = the reference array layout, everything else the packed element-sized
+// layout — the same representations the AOT lane uses).
 enum : uint32_t
 {
     kElemI1 = 0,
@@ -192,34 +203,28 @@ enum : uint32_t
     kElemR4 = 6,
     kElemR8 = 7,
     kElemRef = 8,
+    kElemI = 9,
+    kElemPtr = 10,    // a managed pointer, which only a signature position holds
+    kElemVoid = 0xFF, // no value (returns only)
+
+    // R_LDIND/R_STIND: the address operand register is itself the storage.
+    kIndirectRegister = 0x100,
 };
 
-// How one value crosses the invoker-thunk/accessor-thunk boundary: scalars box
-// into `boxType` on the way in and unbox by payload width on the way out (the
-// emitted C++ widens every sub-int32 scalar to an int32_t payload, so the slot
-// kind alone fixes the width); references pass through as the pointer itself.
-enum : uint8_t
-{
-    kMarshalNone = 0, // void (returns only)
-    kMarshalI32,      // int32_t payload (Int32/Boolean/Char)
-    kMarshalI64,
-    kMarshalF32,
-    kMarshalF64,
-    kMarshalRef,      // object reference (string / AOT reference type)
-};
-
+// How one value crosses the invoker-thunk/accessor-thunk boundary: scalars and
+// enums box into `boxType` on the way in and unbox by payload width on the way
+// out (the emitted C++ widens every sub-int32 scalar to an int32_t payload);
+// references and managed pointers pass through as the pointer itself.
 struct MarshalDesc
 {
-    uint8_t kind;                  // kMarshal*
-    const Dn2CppTypeInfo* boxType; // scalar box type-info (null for ref/none)
+    uint8_t kind;                  // kElem*
+    const Dn2CppTypeInfo* boxType; // the scalar or enum type-info (unused for pointers)
 };
 
 // A frame slot / eval-stack slot. Which member is live is decided by the
 // converter's operand-kind hints (i32 values are kept sign-extended in `i`;
 // f32 values are kept widened in `f` — exact, since every float32 is
-// representable as a double and narrowing back is lossless). Patch
-// static-field storage is Slot-shaped too, so ldsfld/stsfld on patch fields
-// are plain slot copies preserving the invariants. The public mirror type
+// representable as a double and narrowing back is lossless). The public mirror type
 // (dn2cpp.h) is the same union, so N2M trampoline argument arrays cross
 // dn2cpp_interp_vcall without conversion.
 using Slot = Dn2CppInterpSlot;
@@ -241,6 +246,9 @@ struct ImportBinding
     bool isInterface;   // an interface-typed callvirt: dispatch resolves the fn
                         // from the receiver's interface map (type = the interface,
                         // vtableSlot = the interface method slot)
+    bool byAddress;     // the receiver is a managed pointer to `type`, a value type
+    const Dn2CppTypeInfo* boxReceiver; // the receiver is a managed pointer to this value
+                        // type, and the call runs on a box of the value
     int32_t vtableSlot; // >= 0: virtual — callvirt dispatches the receiver's vtable
     const Dn2CppInterpDelegateEntry* intrinsicDelegate; // optional entry for delegate capture, never an ordinary call
     void* gvmDispatcher; // a generic virtual row, which has no slot: the dispatcher a
@@ -264,9 +272,9 @@ struct ImportBinding
                                         // types the delegate-capture signature test
                                         // compares position by position; the MarshalDesc
                                         // args below cannot serve, a reference parameter
-                                        // marshalling as a bare kMarshalRef with no
+                                        // marshalling as a bare kElemRef with no
                                         // type-info of its own.
-    MarshalDesc ret;                    // result marshalling (kMarshalNone = void)
+    MarshalDesc ret;                    // result marshalling (kElemVoid = void)
     MarshalDesc args[kMaxImportArgs];   // per-parameter marshalling
     Dn2CppMetadataHandle<Dn2CppFieldInfo> field;       // Field import: the bound accessor entry
     MarshalDesc fieldVal;               // Field import: value marshalling
@@ -310,7 +318,8 @@ struct Dn2CppInterpImage
     const uint8_t* itfdesc; // ItfDescTable byte arena (interface-slot implementations)
     uint32_t itfdescLen;
     ImportBinding* bindings;
-    Slot* statics;         // patch static-field storage (GC-scanned; one Slot per staticSlot)
+    Slot* statics;         // patch static-field storage (GC-scanned; one cell per staticSlot,
+                           // holding the value at its storage width)
     uint32_t staticCount;
     uint8_t* cctorStarted; // per patch type: kCctorUntouched / kCctorStarted (set
                            // before its .cctor first runs, latched on success) /
@@ -322,13 +331,13 @@ struct Dn2CppInterpImage
                                 // and reached through g_loadedImages — so the
                                 // recorded exception outlives the throw.
     // Load-time patch-type construction: one real Dn2CppTypeInfo per TypeTable
-    // record, plus the loader-computed instance layout — per FieldTable index,
-    // the field's byte offset from the object start and its storage kind
-    // (kMarshal*; both 0 for statics). Numeric layout lives only here, derived
+    // record, plus the loader-computed layout — per FieldTable index, the
+    // field's storage kind (kElem*) and byte offset from the object start (0
+    // for statics). Numeric layout lives only here, derived
     // fresh per load from the live base type-infos.
     const Dn2CppTypeInfo** patchTypes;
     uint32_t* instFieldOffsets;
-    uint8_t* instFieldKinds;
+    uint8_t* fieldKinds;
     const char* const* frameNames; // per-MethodTable-index materialized "DeclType.Method()"
                                    // shadow-stack frame name; null unless the base image was
                                    // built with --shadow-stack (the image is dn2cpp_alloc'd —
@@ -337,6 +346,8 @@ struct Dn2CppInterpImage
     bool regCode; // Header.flags bit0: CodeSection records carry the register
                   // encoding (dn2cpp_interp_regops.h) — dispatched by
                   // interp_run_reg, verified up front by verify_reg_code
+    bool liveTypes; // converted in memory, where the converter asked the live types
+                    // which imports are enums; a file patch bakes them as references
     void (*ensureRetained)();
     Dn2CppInterpImage* nextLoaded;
 };
@@ -958,7 +969,7 @@ bool dg_aot_target_ok(const Dn2CppInterpDgFtn* c, const Dn2CppObject* target)
 // The comparison material is live metadata, not the contract's `D` line, which is
 // a hash input only (docs/BPI-FORMAT.md §Delegate thunks): the delegate
 // type-info's own `Invoke` row and the base-image method row a metadata bind
-// resolved.
+// resolved. A by-ref position reads Object there, so its referent is compared too.
 //
 // One position of the two signatures, `from` what the caller supplies and `to`
 // what the callee declares. Identity settles the common case and both voids. A
@@ -1007,12 +1018,17 @@ bool dg_aot_signature_ok(const Dn2CppInterpDgFtn* c, const Dn2CppTypeInfo* dti)
         return true; // the intrinsic shape; argCount 0, so there are no positions left
     if (c->aotMethod->paramCount != inv->paramCount)
         return false;
+    if (((c->aotMethod->attrs ^ inv->attrs) & DN2CPP_MTHA_RETURN_BYREF) != 0
+        || c->aotMethod->returnPassType != inv->returnPassType)
+        return false;
     for (int32_t i = 0; i < inv->paramCount; i++)
     {
         if (inv->parameters == nullptr || c->aotMethod->parameters == nullptr)
             return false;
-        if (!dg_sig_position_ok(inv->parameters[i]->paramType,
-                c->aotMethod->parameters[i]->paramType))
+        const auto from = inv->parameters[i];
+        const auto to = c->aotMethod->parameters[i];
+        if (from->passKind != to->passKind || from->passType != to->passType
+            || !dg_sig_position_ok(from->paramType, to->paramType))
             return false;
     }
     return true;
@@ -1084,54 +1100,160 @@ bool patch_receiver_ok(const Dn2CppInterpImage* img, uint32_t methodIdx,
 const char* const kPatchRecvFail
     = "interp: call receiver is not an instance of the patch method's declaring type";
 
+// The storage kind and type-info a primitive code names; a null type-info means
+// the code has no baked form.
+MarshalDesc primitive_desc(uint32_t code)
+{
+    switch (code)
+    {
+        case kPrimVoid: return { kElemVoid, &dn2cpp_void_type };
+        case kPrimBoolean: return { kElemU1, &dn2cpp_bool_type };
+        case kPrimChar: return { kElemU2, &dn2cpp_char_type };
+        case kPrimSByte: return { kElemI1, &dn2cpp_sbyte_type };
+        case kPrimByte: return { kElemU1, &dn2cpp_byte_type };
+        case kPrimInt16: return { kElemI2, &dn2cpp_int16_type };
+        case kPrimUInt16: return { kElemU2, &dn2cpp_uint16_type };
+        case kPrimInt32: return { kElemI4, &dn2cpp_int32_type };
+        case kPrimUInt32: return { kElemI4, &dn2cpp_uint32_type };
+        case kPrimInt64: return { kElemI8, &dn2cpp_int64_type };
+        case kPrimUInt64: return { kElemI8, &dn2cpp_uint64_type };
+        case kPrimSingle: return { kElemR4, &dn2cpp_single_type };
+        case kPrimDouble: return { kElemR8, &dn2cpp_double_type };
+        case kPrimString: return { kElemRef, &dn2cpp_string_type };
+        case kPrimIntPtr: return { kElemI, &dn2cpp_intptr_type };
+        case kPrimUIntPtr: return { kElemI, &dn2cpp_uintptr_type };
+        default: return { kElemVoid, nullptr };
+    }
+}
+
+uint8_t enum_storage(const Dn2CppTypeInfo* type)
+{
+    const Dn2CppTypeInfo* underlying = type->enum_underlying();
+    for (uint32_t code = kPrimBoolean; code <= kPrimUInt64; code++)
+        if (primitive_desc(code).boxType == underlying)
+            return primitive_desc(code).kind;
+    interp_fail("BPI bind: unsupported enum underlying type");
+}
+
+uint32_t storage_width(uint32_t kind)
+{
+    switch (kind)
+    {
+        case kElemI1:
+        case kElemU1: return 1;
+        case kElemI2:
+        case kElemU2: return 2;
+        case kElemI4:
+        case kElemR4: return 4;
+        case kElemI8:
+        case kElemR8: return 8;
+        case kElemI:
+        case kElemRef: return sizeof(void*);
+        default: interp_fail("interp: bad storage kind");
+    }
+}
+
+template <typename T>
+DN2CPP_FORCE_INLINE T read_storage(const void* p)
+{
+    T x;
+    std::memcpy(&x, p, sizeof(x));
+    return x;
+}
+
+template <typename T>
+DN2CPP_FORCE_INLINE void write_storage(void* p, T x)
+{
+    std::memcpy(p, &x, sizeof(x));
+}
+
+// Every typed memory access converts between storage and slots here: loads
+// widen to the slot invariants, stores truncate to the storage width.
+DN2CPP_FORCE_INLINE Slot load_typed(uint32_t kind, const void* p)
+{
+    Slot v{};
+    switch (kind)
+    {
+        case kElemI1: v.i = read_storage<int8_t>(p); break;
+        case kElemU1: v.i = read_storage<uint8_t>(p); break;
+        case kElemI2: v.i = read_storage<int16_t>(p); break;
+        case kElemU2: v.i = read_storage<uint16_t>(p); break;
+        case kElemI4: v.i = read_storage<int32_t>(p); break;
+        case kElemI8: v.i = read_storage<int64_t>(p); break;
+        case kElemI: v.i = read_storage<intptr_t>(p); break;
+        case kElemR4: v.f = read_storage<float>(p); break;
+        case kElemR8: v.f = read_storage<double>(p); break;
+        case kElemRef: v.ref = read_storage<void*>(p); break;
+        default: interp_fail("interp: bad storage kind");
+    }
+    return v;
+}
+
+DN2CPP_FORCE_INLINE void store_typed(uint32_t kind, void* p, Slot v)
+{
+    switch (kind)
+    {
+        case kElemI1:
+        case kElemU1: write_storage(p, static_cast<uint8_t>(v.i)); break;
+        case kElemI2:
+        case kElemU2: write_storage(p, static_cast<uint16_t>(v.i)); break;
+        case kElemI4: write_storage(p, static_cast<int32_t>(v.i)); break;
+        case kElemI8: write_storage(p, v.i); break;
+        case kElemI: write_storage(p, static_cast<intptr_t>(v.i)); break;
+        case kElemR4: write_storage(p, static_cast<float>(v.f)); break;
+        case kElemR8: write_storage(p, v.f); break;
+        case kElemRef:
+            dn2cpp_store_release(static_cast<void**>(p), v.ref);
+            dn2cpp_gc_write_barrier(p);
+            break;
+        default: interp_fail("interp: bad storage kind");
+    }
+}
+
 // Decode a signature EntityRef for the invoker/accessor boundary.
 // 0xFFFFFFFF (none) is a void return.
 MarshalDesc marshal_from_ref(const Dn2CppInterpImage* img, uint32_t ref)
 {
     if (ref == DN2CPP_BPI_REF_NONE)
-        return { kMarshalNone, nullptr };
+        return { kElemVoid, nullptr };
     switch (DN2CPP_BPI_REF_TAG(ref))
     {
         case DN2CPP_BPI_TAG_PRIM:
-            switch (DN2CPP_BPI_REF_INDEX(ref))
-            {
-                case kPrimVoid: return { kMarshalNone, nullptr };
-                case kPrimBoolean: return { kMarshalI32, &dn2cpp_bool_type };
-                case kPrimChar: return { kMarshalI32, &dn2cpp_char_type };
-                case kPrimInt32: return { kMarshalI32, &dn2cpp_int32_type };
-                case kPrimInt64: return { kMarshalI64, &dn2cpp_int64_type };
-                case kPrimSingle: return { kMarshalF32, &dn2cpp_single_type };
-                case kPrimDouble: return { kMarshalF64, &dn2cpp_double_type };
-                case kPrimString: return { kMarshalRef, nullptr };
-                default:
-                    interp_fail("BPI bind: unsupported primitive in an import signature");
-            }
+        {
+            const MarshalDesc d = primitive_desc(DN2CPP_BPI_REF_INDEX(ref));
+            if (d.boxType == nullptr)
+                interp_fail("BPI bind: unsupported primitive in an import signature");
+            return d;
+        }
         case DN2CPP_BPI_TAG_IMPORT:
         {
             uint32_t idx = DN2CPP_BPI_REF_INDEX(ref);
             if (idx >= img->importCount)
                 interp_fail("BPI bind: signature type import out of bounds");
-            // An SZArray type import is always a reference; its type-info is
-            // bound after patch-type construction (a patch-class element's
-            // type-info must exist first), so the marshalling never waits on it.
+            // An SZArray type import is always a reference and a by-ref one always
+            // a pointer; one over a patch class is bound after patch-type
+            // construction, so the marshalling never waits on it.
             if (img->imports[idx].kind == DN2CPP_BPI_IMPORT_TYPE
-                && (img->imports[idx].aux0 & 1u) != 0)
+                && (img->imports[idx].aux0 & (DN2CPP_BPI_TYPE_SZARRAY | DN2CPP_BPI_TYPE_BYREF)) != 0)
             {
-                return { kMarshalRef, nullptr };
+                return { static_cast<uint8_t>((img->imports[idx].aux0 & DN2CPP_BPI_TYPE_BYREF) != 0
+                    ? kElemPtr : kElemRef), nullptr };
             }
             const Dn2CppTypeInfo* ti = img->bindings[idx].type;
             if (ti == nullptr)
                 interp_fail("BPI bind: unresolved type import in a signature");
-            if ((ti->flags & DN2CPP_TF_VALUETYPE) != 0)
+            if ((ti->flags & DN2CPP_TF_VALUETYPE) == 0)
+                return { kElemRef, nullptr };
+            if (!img->liveTypes || (ti->flags & DN2CPP_TF_ENUM) == 0)
                 interp_fail("BPI bind: value types in import signatures need a later slice");
-            return { kMarshalRef, nullptr };
+            return { enum_storage(ti), ti };
         }
         case DN2CPP_BPI_TAG_PATCH:
             // A projected class can name itself in fields and method signatures.
             if (img->patchTypes == nullptr || DN2CPP_BPI_REF_INDEX(ref) >= img->typeCount
                 || img->patchTypes[DN2CPP_BPI_REF_INDEX(ref)] == nullptr)
                 interp_fail("BPI: unresolved patch type in signature");
-            return { kMarshalRef, nullptr };
+            return { kElemRef, nullptr };
         default:
             interp_fail("BPI bind: unsupported signature EntityRef tag");
     }
@@ -1245,6 +1367,7 @@ void bind_from_intrinsic_row(ImportBinding& b, const IntrinsicImport& ii)
 }
 
 const Dn2CppTypeInfo* patch_metadata_type(const Dn2CppInterpImage* img, uint32_t reference);
+const Dn2CppTypeInfo* type_ref_at(const Dn2CppInterpImage* img, uint32_t ref);
 
 [[noreturn]] void unresolved_import(const Dn2CppInterpImage* img, const Dn2CppBpiImport& imp, const char* kind)
 {
@@ -1255,7 +1378,99 @@ const Dn2CppTypeInfo* patch_metadata_type(const Dn2CppInterpImage* img, uint32_t
         + "::" + std::string(member, memberLen) + ", check link.xml or --hotupdate-refs").c_str());
 }
 
-void bind_method_import(const Dn2CppInterpImage* img, const Dn2CppBpiImport& imp, ImportBinding& b,
+// The row value type `type` implements an interface method with, null when it runs the
+// interface's own body, which takes a box.
+Dn2CppMetadataHandle<Dn2CppMethodInfo> value_type_implementation(const Dn2CppTypeInfo* type,
+    const Dn2CppTypeInfo* itf, int32_t slot)
+{
+    int32_t count;
+    const Dn2CppInterfaceEntry* entries = dn2cpp_type_interfaces(type, &count);
+    for (int32_t i = 0; i < count; i++)
+        if (entries[i].itf == itf)
+            if (const auto* targets = dn2cpp_aot_interface_method_targets(&entries[i]);
+                targets != nullptr && targets[slot].declaringType == type)
+                return targets[slot].method;
+    return nullptr;
+}
+
+// Binds a call by address to the value type's own method. False when it has none and the
+// call runs on a box of the value: `imp` then names the type that declares the method.
+bool bind_call_by_address(const Dn2CppInterpImage* img, Dn2CppBpiImport& imp, ImportBinding& b,
+    Dn2CppArrayRef* methodArgs)
+{
+    if (!img->regCode)
+        interp_fail("BPI bind: a call by address needs register code");
+    const Dn2CppTypeInfo* type = img->bindings[imp.declTypeImport].type;
+    if (type == nullptr)
+        unresolved_import(img, imp, "method");
+    if ((type->flags & DN2CPP_TF_VALUETYPE) == 0)
+        interp_fail("BPI bind: a call by address on a reference type");
+    const uint32_t paramCount = imp.aux0 & 0xFFFFu;
+    const bool constrained = (imp.aux0 & DN2CPP_BPI_CALL_CONSTRAINED) != 0;
+    if (paramCount > kMaxImportArgs)
+        interp_fail("BPI bind: import call arity needs a later slice");
+    if (static_cast<uint64_t>(imp.aux1) + paramCount + (constrained ? 2 : 1) > img->localSigCount)
+        interp_fail("BPI: import signature run out of bounds");
+    const uint32_t* run = img->localSigs + imp.aux1;
+    uint32_t nameLen, shapeLen;
+    const char* name = pool_name(img, imp.nameOff, &nameLen);
+    const char* shape = pool_name(img, imp.sigShapeOff, &shapeLen);
+
+    const Dn2CppTypeInfo* declTi = type;
+    if (constrained)
+    {
+        if (DN2CPP_BPI_REF_TAG(run[1 + paramCount]) != DN2CPP_BPI_TAG_IMPORT)
+            interp_fail("BPI: constrained call without a declaring type import");
+        declTi = type_ref_at(img, run[1 + paramCount]);
+    }
+    Dn2CppMetadataHandle<Dn2CppMethodInfo> found = nullptr;
+    auto find = [&](const Dn2CppTypeInfo* ti, bool ctor) {
+        const auto rows = ti->reflection();
+        if ((ti->flags & DN2CPP_TF_METADATA_STRIPPED) == 0
+            && resolve_overload(ctor ? rows.ctors : rows.methods, ctor ? rows.ctorCount : rows.methodCount,
+                name, nameLen, /*matchName*/ !ctor, paramCount, /*wantStatic*/ false, shape, shapeLen,
+                &found, methodArgs) == kOverloadAmbiguous)
+            interp_fail("BPI bind: ambiguous method import (same-arity overloads share a sigShape)");
+    };
+    if ((declTi->flags & DN2CPP_TF_INTERFACE) == 0)
+    {
+        find(type, name_equals(name, nameLen, ".ctor"));
+        // A method that hides the one another type declares does not implement it.
+        if (declTi != type && found != nullptr
+            && (found->ilAttrs & (DN2CPP_MA_VIRTUAL | DN2CPP_MA_NEWSLOT)) != DN2CPP_MA_VIRTUAL)
+            found = nullptr;
+    }
+    else
+    {
+        find(declTi, false);
+        if (found != nullptr)
+            found = found->vtableSlot < 0 ? nullptr
+                : value_type_implementation(type, declTi, found->vtableSlot);
+    }
+    if (found == nullptr && constrained)
+    {
+        b.boxReceiver = type;
+        imp.declTypeImport = DN2CPP_BPI_REF_INDEX(run[1 + paramCount]);
+        return false;
+    }
+    // A box would not run a body the image left out either.
+    if (found == nullptr || found->invoker == nullptr || found->fnPtr == nullptr)
+        unresolved_import(img, imp, "method");
+    b.ret = marshal_from_ref(img, run[0]);
+    for (uint32_t j = 0; j < paramCount; j++)
+        b.args[j] = marshal_from_ref(img, run[1 + j]);
+    b.callShape = kShapeInvoker;
+    b.fnPtr = found->fnPtr;
+    b.invoker = found->invoker;
+    b.initializer = found->initializer;
+    b.retType = found->returnType;
+    b.method = found;
+    b.type = type;
+    b.byAddress = true;
+    return true;
+}
+
+void bind_method_import(const Dn2CppInterpImage* img, Dn2CppBpiImport imp, ImportBinding& b,
     const Dn2CppILBindings* links, Dn2CppArrayRef* recipe)
 {
     uint32_t nameLen, shapeLen;
@@ -1263,9 +1478,6 @@ void bind_method_import(const Dn2CppInterpImage* img, const Dn2CppBpiImport& imp
     const char* shape = pool_name(img, imp.sigShapeOff, &shapeLen);
     if (imp.declTypeImport >= img->importCount)
         interp_fail("BPI: method import has no declaring type");
-    const Dn2CppBpiImport& declImp = img->imports[imp.declTypeImport];
-    uint32_t declLen;
-    const char* declName = pool_name(img, declImp.nameOff, &declLen);
 
     uint32_t paramCount = imp.aux0 & 0xFFFFu;
     bool isInstance = (imp.aux0 & 0x10000u) != 0;
@@ -1278,6 +1490,14 @@ void bind_method_import(const Dn2CppInterpImage* img, const Dn2CppBpiImport& imp
     b.recvKind = kRecvUnspecified;
     for (uint32_t j = 0; j < kMaxImportArgs; j++)
         b.argKinds[j] = kArgUnspecified;
+
+    // Resolve scoped arguments once, even if a name-matching AOT body exists.
+    auto* methodArgs = recipe == nullptr ? nullptr : links->arguments(recipe, 0);
+    if ((imp.aux0 & DN2CPP_BPI_CALL_BY_ADDRESS) != 0 && bind_call_by_address(img, imp, b, methodArgs))
+        return;
+    const Dn2CppBpiImport& declImp = img->imports[imp.declTypeImport];
+    uint32_t declLen;
+    const char* declName = pool_name(img, declImp.nameOff, &declLen);
 
     // 1. The intrinsic import table (exact type + name + staticness + sigShape
     // match).
@@ -1301,9 +1521,6 @@ void bind_method_import(const Dn2CppInterpImage* img, const Dn2CppBpiImport& imp
     const Dn2CppTypeInfo* declTi = img->bindings[imp.declTypeImport].type;
     if (declTi == nullptr)
         unresolved_import(img, imp, "method");
-
-    // Resolve scoped arguments once, even if a name-matching AOT body exists.
-    auto* methodArgs = recipe == nullptr ? nullptr : links->arguments(recipe, 0);
 
     // An interface-typed callvirt (the declaring type is a base-image
     // interface): the concrete implementation is resolved from the receiver's
@@ -1503,8 +1720,8 @@ void bind_method_import(const Dn2CppInterpImage* img, const Dn2CppBpiImport& imp
     }
     else
     {
-        if (isInstance && (declTi->flags & DN2CPP_TF_VALUETYPE) != 0)
-            interp_fail("BPI bind: value-type instance calls need a later slice");
+        if (isInstance && (declTi->flags & DN2CPP_TF_VALUETYPE) != 0 && b.boxReceiver == nullptr)
+            interp_fail("BPI bind: an instance method of a value type needs a call by address");
         for (const Dn2CppTypeInfo* ti = declTi; ti != nullptr && found == nullptr; ti = ti->base)
         {
             // A stripped declaration may hide a different inherited member.
@@ -1571,27 +1788,16 @@ void bind_method_import(const Dn2CppInterpImage* img, const Dn2CppBpiImport& imp
                 if (static_cast<uint64_t>(imp.aux1) + paramCount + 1 > img->localSigCount)
                     interp_fail("BPI: import signature run out of bounds");
                 const auto* run = img->localSigs + imp.aux1;
-                auto matches = [&](uint32_t ref, const Dn2CppTypeInfo* expected) {
+                auto matches = [&](uint32_t ref, const Dn2CppTypeInfo* expected, const Dn2CppTypeInfo* referent) {
                     if (ref == DN2CPP_BPI_REF_NONE)
                         return expected == &dn2cpp_void_type;
-                    // The shared signature already owns the canonical array.
-                    // Bind it by element identity before the patch-array pass.
-                    if (dn2cpp_is_sz_array(expected) && DN2CPP_BPI_REF_TAG(ref) == DN2CPP_BPI_TAG_IMPORT
-                        && DN2CPP_BPI_REF_INDEX(ref) < img->importCount)
-                    {
-                        const uint32_t index = DN2CPP_BPI_REF_INDEX(ref);
-                        const auto& array = img->imports[index];
-                        if (array.kind == DN2CPP_BPI_IMPORT_TYPE && (array.aux0 & 1u) != 0
-                            && img->bindings[index].type == nullptr
-                            && patch_metadata_type(img, array.aux1) == expected->elementType)
-                            dn2cpp_gc_store_ref(&img->bindings[index].type, expected);
-                    }
-                    return patch_metadata_type(img, ref) == expected;
+                    const auto* type = patch_metadata_type(img, ref);
+                    return dn2cpp_signature_kind(type) == 0 ? type == expected : type->elementType == referent;
                 };
-                if (!matches(run[0], selected->returnType))
+                if (!matches(run[0], selected->returnType, selected->returnPassType))
                     interp_fail("RunIL: closed method return type mismatch");
                 for (uint32_t i = 0; i < paramCount; ++i)
-                    if (!matches(run[1 + i], selected->parameters[i]->paramType))
+                    if (!matches(run[1 + i], selected->parameters[i]->paramType, selected->parameters[i]->passType))
                         interp_fail("RunIL: closed method parameter type mismatch");
             }
             found = selected;
@@ -1670,53 +1876,74 @@ void bind_field_import(const Dn2CppInterpImage* img, const Dn2CppBpiImport& imp,
         unresolved_import(img, imp, "field");
     b.field = found;
     b.fieldVal = marshal_from_ref(img, imp.aux1);
-    if (b.fieldVal.kind == kMarshalNone)
+    if (b.fieldVal.kind == kElemVoid || b.fieldVal.kind == kElemPtr)
         interp_fail("BPI bind: field import carries no value type reference");
 }
 
-// The storage class of one patch instance field, decided at load from its
-// baked type reference: fixes the byte width/alignment the loader lays the
-// field out with and the Slot conversion the ldfld/stfld arms apply.
+// The storage kind of one patch field, decided at load from its baked type
+// reference: fixes the width/alignment the loader lays the field out with.
 uint8_t patch_field_kind(const Dn2CppInterpImage* img, uint32_t typeRef)
 {
-    switch (DN2CPP_BPI_REF_TAG(typeRef))
+    // A field can name a patch class that is not constructed yet.
+    if (DN2CPP_BPI_REF_TAG(typeRef) == DN2CPP_BPI_TAG_PATCH)
+        return kElemRef;
+    const uint8_t kind = marshal_from_ref(img, typeRef).kind;
+    if (kind == kElemVoid || kind == kElemPtr)
+        interp_fail("BPI: patch field carries no value type reference");
+    return kind;
+}
+
+// Binds each SZArray and by-ref type import (aux1 = the element type's EntityRef) to
+// the runtime's one type-info for that type, so an array allocated here has the
+// type an AOT allocation gets. An element precedes the type over it in the table, so
+// one pass reaches every nesting depth. Member binding needs the types over
+// base-image elements; those over patch classes wait for patch-type construction.
+void bind_array_imports(Dn2CppInterpImage* img, bool patchTypesBuilt)
+{
+    for (uint32_t i = 0; i < img->importCount; i++)
     {
-        case DN2CPP_BPI_TAG_PRIM:
-            switch (DN2CPP_BPI_REF_INDEX(typeRef))
-            {
-                case kPrimBoolean:
-                case kPrimChar:
-                case kPrimInt32: return kMarshalI32;
-                case kPrimInt64: return kMarshalI64;
-                case kPrimSingle: return kMarshalF32;
-                case kPrimDouble: return kMarshalF64;
-                case kPrimString: return kMarshalRef;
-                default:
-                    interp_fail("BPI: unsupported patch-field primitive type");
-            }
-        case DN2CPP_BPI_TAG_IMPORT:
+        const Dn2CppBpiImport& imp = img->imports[i];
+        if (imp.kind != DN2CPP_BPI_IMPORT_TYPE
+            || (imp.aux0 & (DN2CPP_BPI_TYPE_SZARRAY | DN2CPP_BPI_TYPE_BYREF)) == 0)
+            continue;
+        const bool byRef = (imp.aux0 & DN2CPP_BPI_TYPE_BYREF) != 0;
+        if (img->bindings[i].type != nullptr)
         {
-            uint32_t idx = DN2CPP_BPI_REF_INDEX(typeRef);
-            if (idx >= img->importCount)
-                interp_fail("BPI: patch-field type import out of bounds");
-            // SZArray imports bind after patch-type construction (which is
-            // when this runs); the field is a reference either way.
-            if (img->imports[idx].kind == DN2CPP_BPI_IMPORT_TYPE
-                && (img->imports[idx].aux0 & 1u) != 0)
-            {
-                return kMarshalRef;
-            }
-            const Dn2CppTypeInfo* ti = img->bindings[idx].type;
-            if (ti == nullptr)
-                interp_fail("BPI bind: unresolved patch-field type import");
-            if ((ti->flags & DN2CPP_TF_VALUETYPE) != 0)
-                interp_fail("BPI bind: value-type patch fields need a later slice");
-            return kMarshalRef;
+            if (!byRef && (img->bindings[i].type->flags & DN2CPP_TF_ARRAY) == 0)
+                interp_fail("BPI bind: an array type name resolved to a non-array type");
+            continue;
         }
-        case DN2CPP_BPI_TAG_PATCH:
-            return kMarshalRef; // a patch-defined class type
-        default:
-            interp_fail("BPI: unsupported patch-field type reference");
+        const uint32_t index = DN2CPP_BPI_REF_INDEX(imp.aux1);
+        const Dn2CppTypeInfo* el = nullptr;
+        switch (DN2CPP_BPI_REF_TAG(imp.aux1))
+        {
+            case DN2CPP_BPI_TAG_PRIM:
+                el = primitive_desc(index).boxType;
+                if (el == nullptr || index == kPrimVoid)
+                    interp_fail("BPI bind: unsupported array element primitive");
+                break;
+            case DN2CPP_BPI_TAG_IMPORT:
+                if (index >= img->importCount)
+                    interp_fail("BPI: array element import out of bounds");
+                el = img->bindings[index].type;
+                if (!byRef && el != nullptr && (el->flags & DN2CPP_TF_VALUETYPE) != 0
+                    && (!img->liveTypes || (el->flags & DN2CPP_TF_ENUM) == 0))
+                    interp_fail("BPI bind: value-type array elements need a later slice");
+                break;
+            case DN2CPP_BPI_TAG_PATCH:
+                if (index >= img->typeCount)
+                    interp_fail("BPI: array element patch type out of bounds");
+                el = img->patchTypes == nullptr ? nullptr : img->patchTypes[index];
+                break;
+            default:
+                interp_fail("BPI: unsupported array element reference");
+        }
+        if (el != nullptr)
+            dn2cpp_gc_store_ref(&img->bindings[i].type,
+                byRef ? dn2cpp_compound_type(2, 0, &el, 1) : dn2cpp_array_ti(el, 1));
+        else if (patchTypesBuilt)
+            interp_fail(byRef ? "BPI bind: unresolved by-ref element type (not in the base image)"
+                              : "BPI bind: unresolved array element type (not in the base image)");
     }
 }
 
@@ -1929,6 +2156,8 @@ void build_patch_itf_map(const Dn2CppInterpImage* img, InterpTypeInfo* ti,
 }
 
 void materialize_patch_methods(Dn2CppInterpImage* img);
+const Dn2CppTypeInfo* type_ref_at(const Dn2CppInterpImage* img, uint32_t ref);
+Dn2CppMetadataHandle<Dn2CppMethodInfo> method_ref_at(const Dn2CppInterpImage* img, uint32_t ref);
 Dn2CppMetadataHandle<Dn2CppMethodInfo> patch_virtual_method(const Dn2CppTypeInfo* receiver, int32_t slot);
 
 constexpr uint16_t kEndFilter = 0xFE11;
@@ -1968,6 +2197,10 @@ void verify_filter(const Dn2CppInterpImage* img, const Dn2CppBpiMethod& m, const
                                : op == 0x2A || op == 0xDC || op == 0xFE1A;
         if (inside(pc) && (leave || invalidExit))
             interp_fail("BPI: invalid filter exit");
+        // A switch index past the jump table continues after it.
+        if (reg && op == R_SWITCH && inside(pc) != (filter.filterStart <= pc + 1ull + insn.a
+                && pc + 1ull + insn.a < filter.handlerStart))
+            interp_fail("BPI: branch crosses a filter boundary");
         if (pc + 1 == filter.filterStart && !leave && !invalidExit
             && !(reg ? op == R_THROW || op == R_BR : op == 0x7A || op == 0x38))
             interp_fail("BPI: control falls through into a filter");
@@ -2131,6 +2364,40 @@ void verify_reg_code(const Dn2CppInterpImage* img)
                     if (insn.a >= m.ehCount)
                         interp_fail("BPI: rethrow record index out of bounds");
                     break;
+                case R_SWITCH:
+                    if (pc + 1ull + insn.a >= m.codeInsnCount)
+                        interp_fail("BPI: switch table out of bounds");
+                    break;
+                case R_BOX:
+                case R_UNBOX_ANY:
+                {
+                    const uint8_t kind = marshal_from_ref(img, insn.a).kind;
+                    if (kind == kElemRef || kind == kElemPtr || kind == kElemVoid)
+                        interp_fail("BPI: boxing type reference is not a value type");
+                    break;
+                }
+                case R_LDELEMA:
+                    if (insn.b != DN2CPP_BPI_REF_NONE)
+                        type_ref_at(img, insn.b);
+                    break;
+                case R_UNBOX:
+                    if ((type_ref_at(img, insn.a)->flags & DN2CPP_TF_VALUETYPE) == 0)
+                        interp_fail("BPI: boxing type reference is not a value type");
+                    break;
+                case R_LDIND:
+                case R_STIND:
+                    if ((insn.b & ~kIndirectRegister) > kElemI)
+                        interp_fail("BPI: bad storage kind of an indirect access");
+                    break;
+                case R_SIZEOF:
+                    type_ref_at(img, insn.a);
+                    break;
+                case R_LDTOKEN:
+                    if (insn.b == 0)
+                        type_ref_at(img, insn.a);
+                    else
+                        method_ref_at(img, insn.a);
+                    break;
                 case R_CALL:
                 case R_CALLVIRT:
                 case R_NEWOBJ:
@@ -2206,6 +2473,7 @@ Dn2CppInterpImage* dn2cpp_patch_prepare(const void* blobPtr, size_t len, const D
     img->len = len;
     img->entryMethodIdx = h->entryMethodIdx;
     img->regCode = (h->flags & DN2CPP_BPI_FLAG_REGCODE) != 0;
+    img->liveTypes = links != nullptr;
 
     const Dn2CppBpiSection* sections =
         reinterpret_cast<const Dn2CppBpiSection*>(blob + h->sectionTableOff);
@@ -2327,10 +2595,14 @@ Dn2CppInterpImage* dn2cpp_patch_prepare(const void* blobPtr, size_t len, const D
             // Null is fine here: an intrinsic-table method import (e.g. on
             // System.Console) anchors by name only.
             auto* key = recipe(i);
+            if ((img->imports[i].aux0 & DN2CPP_BPI_TYPE_BYREF) != 0
+                || (links != nullptr && (img->imports[i].aux0 & DN2CPP_BPI_TYPE_SZARRAY) != 0))
+                continue; // the name does not say which assembly its element comes from
             const auto* type = key == nullptr ? find_registry_type(name, nameLen)
                 : key->length == 0 ? links->existing : links->type(key);
             dn2cpp_gc_store_ref(&img->bindings[i].type, type);
         }
+        bind_array_imports(img, false);
         for (uint32_t i = 0; i < img->importCount; i++)
         {
             const Dn2CppBpiImport& imp = img->imports[i];
@@ -2352,7 +2624,7 @@ Dn2CppInterpImage* dn2cpp_patch_prepare(const void* blobPtr, size_t len, const D
         }
     }
 
-    // Patch static state: one GC-scanned Slot per baked static field
+    // Patch static state: one GC-scanned cell per baked static field
     // (converter-assigned staticSlot indices are consecutive across the
     // image). Reference slots must be collector-visible, so the storage is
     // dn2cpp_alloc (scanned, zero-initialized) hung off the image — itself
@@ -2425,9 +2697,9 @@ Dn2CppInterpImage* dn2cpp_patch_prepare(const void* blobPtr, size_t len, const D
             dn2cpp_gc_store_ref(&img->instFieldOffsets, static_cast<uint32_t*>(
                 dn2cpp_alloc_atomic(img->fieldCount * sizeof(uint32_t))));
             std::memset(img->instFieldOffsets, 0, img->fieldCount * sizeof(uint32_t));
-            dn2cpp_gc_store_ref(&img->instFieldKinds,
+            dn2cpp_gc_store_ref(&img->fieldKinds,
                 static_cast<uint8_t*>(dn2cpp_alloc_atomic(img->fieldCount)));
-            std::memset(img->instFieldKinds, 0, img->fieldCount);
+            std::memset(img->fieldKinds, 0, img->fieldCount);
         }
         for (uint32_t t = 0; t < img->typeCount; t++)
         {
@@ -2483,13 +2755,12 @@ Dn2CppInterpImage* dn2cpp_patch_prepare(const void* blobPtr, size_t len, const D
                 interp_fail("BPI: type field run out of bounds");
             for (uint32_t i = fieldStart; i < fieldStart + fieldCount; i++)
             {
+                img->fieldKinds[i] = patch_field_kind(img, img->fields[i].typeRef);
                 if (img->fields[i].staticSlot != DN2CPP_BPI_REF_NONE)
                     continue;
-                uint8_t kind = patch_field_kind(img, img->fields[i].typeRef);
-                uint32_t width = (kind == kMarshalI32 || kind == kMarshalF32) ? 4u : 8u;
+                const uint32_t width = storage_width(img->fieldKinds[i]);
                 size = (size + width - 1) & ~(width - 1);
                 img->instFieldOffsets[i] = size;
-                img->instFieldKinds[i] = kind;
                 size += width;
             }
             size = (size + 7u) & ~7u;
@@ -2569,78 +2840,7 @@ Dn2CppInterpImage* dn2cpp_patch_prepare(const void* blobPtr, size_t len, const D
         }
     }
 
-    // SZArray type imports (aux0 bit0 on a Type import; aux1 = the element type's
-    // EntityRef) can already be bound by the registry or a shared AOT signature.
-    // Resolve the rest once patch-class elements exist. Build in the same shape
-    // the AOT lane emits (DN2CPP_TF_ARRAY|SEALED, elementType, rank 1, base-less),
-    // so the shared isinst/castclass covariance arm and the array allocators treat
-    // it like an emitted handle. Constructed ones stay per-image and unregistered
-    // and carry no SZArray interface-dispatch map.
-    for (uint32_t i = 0; i < img->importCount; i++)
-    {
-        const Dn2CppBpiImport& imp = img->imports[i];
-        if (imp.kind != DN2CPP_BPI_IMPORT_TYPE || (imp.aux0 & 1u) == 0)
-            continue;
-        if (img->bindings[i].type != nullptr)
-        {
-            if ((img->bindings[i].type->flags & DN2CPP_TF_ARRAY) == 0)
-                interp_fail("BPI bind: an array type name resolved to a non-array type");
-            continue;
-        }
-        const Dn2CppTypeInfo* el = nullptr;
-        switch (DN2CPP_BPI_REF_TAG(imp.aux1))
-        {
-            case DN2CPP_BPI_TAG_PRIM:
-                switch (DN2CPP_BPI_REF_INDEX(imp.aux1))
-                {
-                    case kPrimBoolean: el = &dn2cpp_bool_type; break;
-                    case kPrimChar: el = &dn2cpp_char_type; break;
-                    case kPrimInt32: el = &dn2cpp_int32_type; break;
-                    case kPrimInt64: el = &dn2cpp_int64_type; break;
-                    case kPrimSingle: el = &dn2cpp_single_type; break;
-                    case kPrimDouble: el = &dn2cpp_double_type; break;
-                    case kPrimString: el = &dn2cpp_string_type; break;
-                    default:
-                        interp_fail("BPI bind: unsupported array element primitive");
-                }
-                break;
-            case DN2CPP_BPI_TAG_IMPORT:
-            {
-                uint32_t ei = DN2CPP_BPI_REF_INDEX(imp.aux1);
-                if (ei >= img->importCount)
-                    interp_fail("BPI: array element import out of bounds");
-                el = img->bindings[ei].type;
-                if (el == nullptr)
-                    interp_fail("BPI bind: unresolved array element type (not in the base image)");
-                if ((el->flags & DN2CPP_TF_VALUETYPE) != 0)
-                    interp_fail("BPI bind: value-type array elements need a later slice");
-                break;
-            }
-            case DN2CPP_BPI_TAG_PATCH:
-            {
-                uint32_t ei = DN2CPP_BPI_REF_INDEX(imp.aux1);
-                if (ei >= img->typeCount || img->patchTypes == nullptr
-                    || img->patchTypes[ei] == nullptr)
-                    interp_fail("BPI: array element patch type out of bounds");
-                el = img->patchTypes[ei];
-                break;
-            }
-            default:
-                interp_fail("BPI: unsupported array element reference");
-        }
-        uint32_t nameLen;
-        const char* name = pool_name(img, imp.nameOff, &nameLen);
-        char* nameCopy = static_cast<char*>(dn2cpp_alloc_atomic(nameLen + 1));
-        std::memcpy(nameCopy, name, nameLen);
-        nameCopy[nameLen] = '\0';
-        auto* ti = new (dn2cpp_alloc(sizeof(Dn2CppTypeInfo))) Dn2CppTypeInfo{};
-        ti->name = nameCopy;
-        ti->flags = DN2CPP_TF_ARRAY | DN2CPP_TF_SEALED;
-        ti->elementType = el;
-        ti->arrayRank = 1;
-        wire_patch_type_object(ti);
-        dn2cpp_gc_store_ref(&img->bindings[i].type, static_cast<const Dn2CppTypeInfo*>(ti));
-    }
+    bind_array_imports(img, true);
 
     materialize_patch_methods(img);
 
@@ -2726,76 +2926,53 @@ enum : int32_t
     kMaxCallDepth = 1000,
 };
 
-// Boxes one eval-stack slot for the invoker/accessor-thunk boundary (the
-// thunks unbox scalar payloads at obj+1); references pass through unboxed.
+// Boxes one eval-stack slot, as `box` and for the invoker/accessor-thunk
+// boundary (the thunks unbox scalar payloads at obj+1); references and managed
+// pointers pass through unboxed. An integer narrower than int32 truncates to its
+// type and boxes as the int32 the emitted C++ widens it to: a boxed byte is 4 bytes,
+// matching dn2cpp_byte_type.instanceSize.
 Dn2CppObject* marshal_slot_to_object(const MarshalDesc& d, Slot v)
 {
+    auto box = [&d](auto payload) { return dn2cpp_box(d.boxType, &payload); };
     switch (d.kind)
     {
-        case kMarshalRef:
+        case kElemRef:
+        case kElemPtr:
             return static_cast<Dn2CppObject*>(v.ref);
-        case kMarshalI32:
-        {
-            int32_t x = static_cast<int32_t>(v.i);
-            return dn2cpp_box(d.boxType, &x, sizeof(x));
-        }
-        case kMarshalI64:
-            return dn2cpp_box(d.boxType, &v.i, sizeof(int64_t));
-        case kMarshalF32:
-        {
-            float x = static_cast<float>(v.f);
-            return dn2cpp_box(d.boxType, &x, sizeof(x));
-        }
-        case kMarshalF64:
-            return dn2cpp_box(d.boxType, &v.f, sizeof(double));
-        default:
-            interp_fail("interp: bad marshal kind");
+        case kElemI1: return box(static_cast<int32_t>(static_cast<int8_t>(v.i)));
+        case kElemU1: return box(static_cast<int32_t>(static_cast<uint8_t>(v.i)));
+        case kElemI2: return box(static_cast<int32_t>(static_cast<int16_t>(v.i)));
+        case kElemU2: return box(static_cast<int32_t>(static_cast<uint16_t>(v.i)));
+        case kElemI4: return box(static_cast<int32_t>(v.i));
+        case kElemI8: return box(v.i);
+        case kElemR4: return box(static_cast<float>(v.f));
+        case kElemR8: return box(v.f);
+        case kElemI: return box(static_cast<intptr_t>(v.i));
+        default: interp_fail("interp: bad marshal kind");
     }
 }
 
-// Unboxes an invoker/accessor result back into an eval-stack slot: scalar
-// payloads read at obj+1 at the BOX payload width, which is the int32-promoted
-// stack model (CppTypes.Of) and not the field's storage width — a boxed byte is
-// 4 bytes, matching dn2cpp_byte_type.instanceSize, even though the field it was
-// read out of is one. i32 is kept sign-extended and f32 widened per the slot
-// invariants; references are the pointer itself.
+// Reads a scalar box payload into an eval-stack slot; i32 is kept sign-extended
+// and f32 widened per the slot invariants. The low bytes of a narrow type's payload
+// are its value: a store through an unbox pointer leaves the others as they were.
+Slot load_boxed(uint32_t kind, const void* payload)
+{
+    return load_typed(kind, payload);
+}
+
+// Unboxes an invoker/accessor result back into an eval-stack slot; references
+// and managed pointers are the pointer itself.
 Slot marshal_object_to_slot(const MarshalDesc& d, Dn2CppObject* o)
 {
     Slot s{};
-    if (d.kind == kMarshalRef)
+    if (d.kind == kElemRef || d.kind == kElemPtr)
     {
         s.ref = o;
         return s;
     }
     if (o == nullptr)
         interp_fail("interp: a scalar import result came back unboxed");
-    const char* payload = reinterpret_cast<const char*>(o) + sizeof(Dn2CppObject);
-    switch (d.kind)
-    {
-        case kMarshalI32:
-        {
-            int32_t x;
-            std::memcpy(&x, payload, sizeof(x));
-            s.i = x;
-            break;
-        }
-        case kMarshalI64:
-            std::memcpy(&s.i, payload, sizeof(int64_t));
-            break;
-        case kMarshalF32:
-        {
-            float x;
-            std::memcpy(&x, payload, sizeof(x));
-            s.f = x;
-            break;
-        }
-        case kMarshalF64:
-            std::memcpy(&s.f, payload, sizeof(double));
-            break;
-        default:
-            interp_fail("interp: bad marshal kind");
-    }
-    return s;
+    return load_boxed(d.kind, o + 1);
 }
 
 // Resolves an Import-tagged instruction operand to its bound import, checked
@@ -2887,15 +3064,23 @@ DN2CPP_FORCE_INLINE Dn2CppDelegate* bind_delegate(const Dn2CppTypeInfo* dti, Slo
     return dg;
 }
 
-// Resolves a type-operand EntityRef (isinst/castclass) to a live type-info: an
-// Import-tagged reference to its bound base-image type, a PatchEntity-tagged
-// reference to the loader-constructed patch type-info. Both feed the shared
+// Resolves a type-operand EntityRef (isinst/castclass/ldtoken) to a live
+// type-info: a Primitive-tagged reference to its runtime type, an Import-tagged
+// reference to its bound base-image type, a PatchEntity-tagged reference to the
+// loader-constructed patch type-info. All feed the shared
 // dn2cpp_isinst/dn2cpp_castclass base-chain walk — a patch type-info's base
 // chain is fully wired at load, so no interpreter-specific matching exists.
 const Dn2CppTypeInfo* type_ref_at(const Dn2CppInterpImage* img, uint32_t ref)
 {
     switch (DN2CPP_BPI_REF_TAG(ref))
     {
+        case DN2CPP_BPI_TAG_PRIM:
+        {
+            const Dn2CppTypeInfo* ti = primitive_desc(DN2CPP_BPI_REF_INDEX(ref)).boxType;
+            if (ti == nullptr)
+                interp_fail("BPI: unsupported primitive type reference");
+            return ti;
+        }
         case DN2CPP_BPI_TAG_IMPORT:
         {
             uint32_t idx = DN2CPP_BPI_REF_INDEX(ref);
@@ -3153,6 +3338,156 @@ Slot interp_binary(uint16_t op, uint32_t kind, Slot a, Slot b)
     }
 }
 
+// An integer in its slot form: 32 bits and wider ride sign-extended whatever
+// their signedness, narrower ones already fit an int32.
+template <typename T>
+int64_t integer_slot(T x)
+{
+    if constexpr (sizeof(T) >= sizeof(int32_t))
+        return static_cast<std::make_signed_t<T>>(x);
+    else
+        return x;
+}
+
+template <typename T>
+Slot checked_binary(uint32_t op, int64_t a, int64_t b)
+{
+    const T x = static_cast<T>(a), y = static_cast<T>(b);
+    T r;
+    const bool overflow = op == 0xD6 || op == 0xD7 ? __builtin_add_overflow(x, y, &r)
+        : op == 0xD8 || op == 0xD9 ? __builtin_mul_overflow(x, y, &r)
+        : __builtin_sub_overflow(x, y, &r);
+    if (overflow)
+        dn2cpp_overflow();
+    Slot s{};
+    s.i = integer_slot(r);
+    return s;
+}
+
+// R_BIN: the binary operations without a width-specialized register opcode.
+Slot interp_general_binary(uint32_t op, uint32_t kind, Slot a, Slot b)
+{
+    // A native int computes at pointer width, whose slot form is the same.
+    if (kind == kKindI)
+        kind = sizeof(void*) == 8 ? kKindI64 : kKindI32;
+    const bool wide = kind == kKindI64;
+    Slot s{};
+    switch (op)
+    {
+        case 0x62: // shl
+            s.i = wide ? static_cast<int64_t>(static_cast<uint64_t>(a.i) << (b.i & 63))
+                : static_cast<int32_t>(static_cast<uint32_t>(a.i) << (b.i & 31));
+            return s;
+        case 0x63: // shr
+            s.i = wide ? a.i >> (b.i & 63) : static_cast<int32_t>(a.i) >> (b.i & 31);
+            return s;
+        case 0x64: // shr.un
+            s.i = wide ? static_cast<int64_t>(static_cast<uint64_t>(a.i) >> (b.i & 63))
+                : static_cast<int32_t>(static_cast<uint32_t>(a.i) >> (b.i & 31));
+            return s;
+        case 0xD6: // add.ovf
+        case 0xD8: // mul.ovf
+        case 0xDA: // sub.ovf
+            return wide ? checked_binary<int64_t>(op, a.i, b.i) : checked_binary<int32_t>(op, a.i, b.i);
+        case 0xD7: // add.ovf.un
+        case 0xD9: // mul.ovf.un
+        case 0xDB: // sub.ovf.un
+            return wide ? checked_binary<uint64_t>(op, a.i, b.i) : checked_binary<uint32_t>(op, a.i, b.i);
+        default:
+            return interp_binary(static_cast<uint16_t>(op), kind, a, b);
+    }
+}
+
+// R_CONV's mode bits above the target's primitive code.
+enum : uint32_t
+{
+    kConvChecked = 0x100,  // conv.ovf.*
+    kConvUnsigned = 0x200, // read an integer operand as unsigned
+};
+
+template <typename TTo, typename TFrom>
+int64_t convert_integer(TFrom v, bool checked)
+{
+    if (checked)
+        return integer_slot(dn2cpp_create_checked<TTo>(v));
+    if constexpr (std::is_floating_point_v<TFrom>)
+        return integer_slot(dn2cpp_convert_to_integer_native<TTo>(v));
+    else
+        return integer_slot(static_cast<TTo>(v));
+}
+
+template <typename TFrom>
+Slot convert_from(TFrom v, uint32_t mode)
+{
+    const bool checked = (mode & kConvChecked) != 0;
+    Slot s{};
+    switch (mode & 0xFFu)
+    {
+        case kPrimSByte: s.i = convert_integer<int8_t>(v, checked); break;
+        case kPrimByte: s.i = convert_integer<uint8_t>(v, checked); break;
+        case kPrimInt16: s.i = convert_integer<int16_t>(v, checked); break;
+        case kPrimUInt16: s.i = convert_integer<uint16_t>(v, checked); break;
+        case kPrimInt32: s.i = convert_integer<int32_t>(v, checked); break;
+        case kPrimUInt32: s.i = convert_integer<uint32_t>(v, checked); break;
+        case kPrimInt64: s.i = convert_integer<int64_t>(v, checked); break;
+        case kPrimUInt64: s.i = convert_integer<uint64_t>(v, checked); break;
+        case kPrimIntPtr: s.i = convert_integer<intptr_t>(v, checked); break;
+        case kPrimUIntPtr: s.i = convert_integer<uintptr_t>(v, checked); break;
+        case kPrimSingle: s.f = static_cast<float>(v); break;
+        case kPrimDouble: s.f = static_cast<double>(v); break;
+        default: interp_fail("interp: bad conversion target");
+    }
+    return s;
+}
+
+// R_CONV: `kind` is the operand's stack kind, `mode` the target and mode bits.
+Slot interp_convert(uint32_t kind, uint32_t mode, Slot v)
+{
+    const bool isUnsigned = (mode & kConvUnsigned) != 0;
+    switch (kind)
+    {
+        case kKindI32:
+            return isUnsigned ? convert_from(static_cast<uint32_t>(v.i), mode)
+                : convert_from(static_cast<int32_t>(v.i), mode);
+        case kKindI64:
+            return isUnsigned ? convert_from(static_cast<uint64_t>(v.i), mode) : convert_from(v.i, mode);
+        case kKindI:
+            return isUnsigned ? convert_from(static_cast<uintptr_t>(v.i), mode)
+                : convert_from(static_cast<intptr_t>(v.i), mode);
+        case kKindF32:
+        case kKindF64: return convert_from(v.f, mode);
+        default: interp_fail("interp: bad conversion operand kind");
+    }
+}
+
+// The method row an ldtoken operand names.
+Dn2CppMetadataHandle<Dn2CppMethodInfo> method_ref_at(const Dn2CppInterpImage* img, uint32_t ref)
+{
+    Dn2CppMetadataHandle<Dn2CppMethodInfo> row = nullptr;
+    if (DN2CPP_BPI_REF_TAG(ref) == DN2CPP_BPI_TAG_IMPORT)
+        row = import_at(img, ref, DN2CPP_BPI_IMPORT_METHOD).method;
+    else if (DN2CPP_BPI_REF_TAG(ref) == DN2CPP_BPI_TAG_PATCH && ref < img->methodCount
+        && img->patchMethods != nullptr && img->patchMethods[ref].declaringType != nullptr)
+        row = &img->patchMethods[ref];
+    if (row == nullptr)
+        interp_fail("BPI: ldtoken names a method without reflection metadata");
+    return row;
+}
+
+// The reflection object GetMethodFromHandle returns for a method row.
+Dn2CppObject* method_object(Dn2CppMetadataHandle<Dn2CppMethodInfo> method)
+{
+    const auto row = method.operator->();
+    const bool isCtor = row->name != nullptr
+        && (std::strcmp(row->name, ".ctor") == 0 || std::strcmp(row->name, ".cctor") == 0);
+    auto* m = static_cast<Dn2CppMethodRef*>(dn2cpp_alloc(sizeof(Dn2CppMethodRef)));
+    m->type = isCtor ? &dn2cpp_runtimeconstructorinfo_type : &dn2cpp_methodinfo_type;
+    m->method = method;
+    m->reflectedType = row->declaringType;
+    dn2cpp_gc_write_barrier(m);
+    return m;
+}
+
 // One executing patch-method frame: the pieces the dispatch loop and the EH
 // machinery share. `frame`/`stack`/`handlerExc` live on interp_call's native
 // stack (conservatively scanned, so reference slots — including a caught
@@ -3242,7 +3577,7 @@ void interp_ensure_cctor(const Dn2CppInterpImage* img, uint32_t typeIdx, int32_t
     }
 }
 
-// Resolves a PatchEntity static-field operand to its storage slot, running
+// Resolves a PatchEntity static-field operand to its storage cell, running
 // the declaring type's lazy-cctor guard first (`a` = the field reference,
 // `b` = the declaring TypeTable index, baked by the converter).
 Slot* patch_static_addr(const Dn2CppInterpImage* img, uint32_t a, uint32_t b, int32_t depth)
@@ -3257,10 +3592,15 @@ Slot* patch_static_addr(const Dn2CppInterpImage* img, uint32_t a, uint32_t b, in
     return &img->statics[slot];
 }
 
-void store_patch_static(Slot* addr, Slot value)
+Slot load_patch_static(const Dn2CppInterpImage* img, uint32_t a, uint32_t b, int32_t depth)
 {
-    dn2cpp_store_release(addr, value);
-    dn2cpp_gc_write_barrier(addr);
+    const Slot* cell = patch_static_addr(img, a, b, depth);
+    return load_typed(img->fieldKinds[DN2CPP_BPI_REF_INDEX(a)], cell);
+}
+
+void store_patch_static(const Dn2CppInterpImage* img, uint32_t a, Slot* cell, Slot value)
+{
+    store_typed(img->fieldKinds[DN2CPP_BPI_REF_INDEX(a)], cell, value);
 }
 
 // Validate the field before consuming either operand from the evaluation stack.
@@ -3290,70 +3630,13 @@ char* patch_instance_addr(const Dn2CppInterpImage* img, uint32_t idx, void* rece
 
 DN2CPP_FORCE_INLINE Slot load_patch_field(const Dn2CppInterpImage* img, uint32_t idx, void* receiver)
 {
-    const char* p = patch_instance_addr(img, idx, receiver);
-    Slot v{};
-    switch (img->instFieldKinds[idx])
-    {
-        case kMarshalI32:
-        {
-            int32_t x;
-            std::memcpy(&x, p, sizeof(x));
-            v.i = x; // sign-extended: the i32 slot invariant
-            break;
-        }
-        case kMarshalI64:
-            std::memcpy(&v.i, p, sizeof(int64_t));
-            break;
-        case kMarshalF32:
-        {
-            float x;
-            std::memcpy(&x, p, sizeof(x));
-            v.f = x; // widened: the f32 slot invariant
-            break;
-        }
-        case kMarshalF64:
-            std::memcpy(&v.f, p, sizeof(double));
-            break;
-        case kMarshalRef:
-            std::memcpy(&v.ref, p, sizeof(void*));
-            break;
-        default:
-            interp_fail("interp: bad patch field kind");
-    }
-    return v;
+    return load_typed(img->fieldKinds[idx], patch_instance_addr(img, idx, receiver));
 }
 
 DN2CPP_FORCE_INLINE void store_patch_field(const Dn2CppInterpImage* img, uint32_t idx,
     void* receiver, Slot v)
 {
-    char* p = patch_instance_addr(img, idx, receiver);
-    switch (img->instFieldKinds[idx])
-    {
-        case kMarshalI32:
-        {
-            int32_t x = static_cast<int32_t>(v.i);
-            std::memcpy(p, &x, sizeof(x));
-            break;
-        }
-        case kMarshalI64:
-            std::memcpy(p, &v.i, sizeof(int64_t));
-            break;
-        case kMarshalF32:
-        {
-            float x = static_cast<float>(v.f);
-            std::memcpy(p, &x, sizeof(x));
-            break;
-        }
-        case kMarshalF64:
-            std::memcpy(p, &v.f, sizeof(double));
-            break;
-        case kMarshalRef:
-            dn2cpp_store_release(reinterpret_cast<void**>(p), v.ref);
-            dn2cpp_gc_write_barrier(p);
-            break;
-        default:
-            interp_fail("interp: bad patch field kind");
-    }
+    store_typed(img->fieldKinds[idx], patch_instance_addr(img, idx, receiver), v);
 }
 
 // Staticness precedes operand reads. Return the owning view so a packed
@@ -3396,43 +3679,29 @@ const Dn2CppTypeInfo* newarr_type_at(const Dn2CppInterpImage* img, uint32_t oper
 // packed width, shared by allocation and the check against the live header.
 int32_t packed_element_width(uint32_t kind)
 {
-    switch (kind)
-    {
-        case kElemI1:
-        case kElemU1: return 1;
-        case kElemI2:
-        case kElemU2: return 2;
-        case kElemR4: return 4;
-        case kElemI8:
-        case kElemR8: return 8;
-        default: return 0;
-    }
+    if (kind == kElemI4 || kind == kElemRef)
+        interp_fail("interp: bad array element kind");
+    return static_cast<int32_t>(storage_width(kind));
 }
 
-DN2CPP_FORCE_INLINE Slot new_array(const Dn2CppTypeInfo* ti, int32_t len, uint32_t kind)
+DN2CPP_FORCE_INLINE Slot new_array(const Dn2CppTypeInfo* ti, int64_t length, uint32_t kind)
 {
-    if (len < 0)
+    if (length < 0 || length > INT32_MAX)
         dn2cpp_overflow();
+    const auto len = static_cast<int32_t>(length);
     Slot v{};
     if (kind == kElemI4)
         v.ref = dn2cpp_newarr_i4_t(len, ti);
     else if (kind == kElemRef)
         v.ref = dn2cpp_newarr_ref_t(len, ti);
     else
-    {
-        int32_t width = packed_element_width(kind);
-        if (width == 0)
-            interp_fail("interp: bad newarr element kind");
-        v.ref = dn2cpp_newarr_n_atomic_t(len, width, ti);
-    }
+        v.ref = dn2cpp_newarr_n_atomic_t(len, packed_element_width(kind), ti);
     return v;
 }
 
 char* packed_element_addr(Dn2CppArray* arr, int32_t idx, uint32_t kind)
 {
     int32_t width = packed_element_width(kind);
-    if (width == 0)
-        interp_fail("interp: bad array element kind");
     auto* an = static_cast<Dn2CppArrayN*>(arr);
     if (an->elemSize != width)
         interp_fail("interp: array element width mismatch");
@@ -3449,53 +3718,7 @@ DN2CPP_FORCE_INLINE Slot load_array_element(Dn2CppArray* arr, int32_t idx, uint3
     else if (kind == kElemRef)
         v.ref = static_cast<Dn2CppArrayRef*>(arr)->data[idx];
     else
-    {
-        const char* p = packed_element_addr(arr, idx, kind);
-        switch (kind)
-        {
-            case kElemI1:
-            {
-                int8_t x;
-                std::memcpy(&x, p, 1);
-                v.i = x; // sign-extended
-                break;
-            }
-            case kElemU1:
-            {
-                uint8_t x;
-                std::memcpy(&x, p, 1);
-                v.i = x; // zero-extended
-                break;
-            }
-            case kElemI2:
-            {
-                int16_t x;
-                std::memcpy(&x, p, 2);
-                v.i = x;
-                break;
-            }
-            case kElemU2:
-            {
-                uint16_t x;
-                std::memcpy(&x, p, 2);
-                v.i = x;
-                break;
-            }
-            case kElemR4:
-            {
-                float x;
-                std::memcpy(&x, p, 4);
-                v.f = x; // widened: the f32 slot invariant
-                break;
-            }
-            case kElemI8:
-                std::memcpy(&v.i, p, 8);
-                break;
-            default: // kElemR8
-                std::memcpy(&v.f, p, 8);
-                break;
-        }
-    }
+        v = load_typed(kind, packed_element_addr(arr, idx, kind));
     return v;
 }
 
@@ -3510,38 +3733,70 @@ DN2CPP_FORCE_INLINE void store_array_element(Dn2CppArray* arr, int32_t idx, uint
             static_cast<Dn2CppObject*>(val.ref));
     }
     else
+        store_typed(kind, packed_element_addr(arr, idx, kind), val);
+}
+
+// The address of an element, which the array's own type lays out: the element type
+// the IL names can differ in sign or be an enum. A writable address to a reference
+// needs exactly the type `elementRef` names, which is none for a readonly. one.
+void* array_element_addr(const Dn2CppInterpImage* img, Dn2CppArray* arr, int32_t idx, uint32_t elementRef)
+{
+    if (dn2cpp_is_ref_array(arr->type))
     {
-        char* p = packed_element_addr(arr, idx, kind);
-        switch (kind)
-        {
-            case kElemI1:
-            case kElemU1:
-            {
-                uint8_t x = static_cast<uint8_t>(val.i);
-                std::memcpy(p, &x, 1);
-                break;
-            }
-            case kElemI2:
-            case kElemU2:
-            {
-                uint16_t x = static_cast<uint16_t>(val.i);
-                std::memcpy(p, &x, 2);
-                break;
-            }
-            case kElemR4:
-            {
-                float x = static_cast<float>(val.f);
-                std::memcpy(p, &x, 4);
-                break;
-            }
-            case kElemI8:
-                std::memcpy(p, &val.i, 8);
-                break;
-            default: // kElemR8
-                std::memcpy(p, &val.f, 8);
-                break;
-        }
+        auto* refs = static_cast<Dn2CppArrayRef*>(arr);
+        if (elementRef != DN2CPP_BPI_REF_NONE)
+            dn2cpp_sz_require_address_element(refs, type_ref_at(img, elementRef));
+        return &refs->data[idx];
     }
+    if (dn2cpp_array_is_i4_elem(arr->type->elementType))
+        return &static_cast<Dn2CppArrayI4*>(arr)->data[idx];
+    auto* packed = static_cast<Dn2CppArrayN*>(arr);
+    return packed->data + static_cast<size_t>(idx) * packed->elemSize;
+}
+
+// The storage a managed pointer names: the pointer in `s`, or `s` itself.
+DN2CPP_FORCE_INLINE void* indirect_addr(Slot& s, uint32_t access)
+{
+    if ((access & kIndirectRegister) != 0)
+        return &s;
+    if (s.ref == nullptr)
+        dn2cpp_throw_null_reference();
+    return s.ref;
+}
+
+DN2CPP_FORCE_INLINE Slot load_indirect(uint32_t kind, const void* p)
+{
+    if (kind != kElemRef)
+        return load_typed(kind, p);
+    Slot v{};
+    v.ref = dn2cpp_byref_load_ref(p);
+    return v;
+}
+
+// A managed pointer may name the native stack, whose stores need no barrier.
+DN2CPP_FORCE_INLINE void store_indirect(uint32_t kind, void* p, Slot v)
+{
+    if (kind != kElemRef)
+    {
+        store_typed(kind, p, v);
+        return;
+    }
+    dn2cpp_store_release(static_cast<Dn2CppObject**>(p),
+        dn2cpp_byref_store_value(p, static_cast<Dn2CppObject*>(v.ref)));
+    dn2cpp_gc_write_barrier_if_heap(p);
+}
+
+// sizeof: the width a value of the type has in a field or an element.
+int32_t type_size(const Dn2CppTypeInfo* type)
+{
+    if ((type->flags & DN2CPP_TF_VALUETYPE) == 0)
+        return sizeof(void*);
+    const int32_t code = dn2cpp_prim_code(
+        (type->flags & DN2CPP_TF_ENUM) != 0 ? dn2cpp_enum_storage_type(type) : type);
+    if (code >= 0)
+        return dn2cpp_prim_storage_width(code);
+    dn2cpp_require_layout(type);
+    return type->instanceSize;
 }
 
 // (receiver patch type, vtable slot) -> the overriding patch MethodTable
@@ -3675,12 +3930,48 @@ DN2CPP_FORCE_INLINE uint32_t resolve_patch_call(const Dn2CppInterpImage* img, Pa
     return target;
 }
 
+// A constrained. call on a value type runs on a box of the value when the image names
+// no method of the type's own for it: the type inherits the method, or its own has no row.
+struct BoxedReceiver
+{
+    void* address = nullptr;
+    Dn2CppObject* box = nullptr;
+    Dn2CppObject* before = nullptr; // the value the call starts from; null for a scalar or an enum
+
+    // What a struct's own method wrote to its receiver belongs in the original, also when it
+    // throws. An unchanged value is not written back: another thread may have replaced the
+    // original.
+    ~BoxedReceiver()
+    {
+        if (before == nullptr)
+            return;
+        const auto size = static_cast<size_t>(box->type->instanceSize);
+        if (std::memcmp(box + 1, before + 1, size) != 0)
+            dn2cpp_gc_memmove_refs(address, box + 1, size);
+    }
+};
+
+void box_receiver(const Dn2CppTypeInfo* type, Slot* receiver, BoxedReceiver* boxed)
+{
+    boxed->address = receiver->ref;
+    boxed->box = dn2cpp_box_by_handle(type, receiver->ref);
+    receiver->ref = boxed->box;
+    if (dn2cpp_prim_code(type) < 0 && (type->flags & DN2CPP_TF_ENUM) == 0)
+        boxed->before = dn2cpp_box(type, boxed->box + 1, static_cast<size_t>(type->instanceSize));
+}
+
 DN2CPP_FORCE_INLINE void* resolve_import_call(const ImportBinding& b, Dn2CppObject* self,
     bool callvirt)
 {
     void* fn = b.fnPtr;
     if (!b.isInstance)
         return fn;
+    if (b.byAddress)
+    {
+        if (self == nullptr)
+            dn2cpp_throw_null_reference();
+        return fn;
+    }
 
     // A direct call needs the named body even on null. Only callvirt faults
     // on null before entry and dispatches through the receiver's slots.
@@ -4537,7 +4828,7 @@ ExecResult interp_run(InterpFrame& f, uint32_t pc, bool filtering = false)
                         {
                             if (isStatic)
                             {
-                                push(*patch_static_addr(img, insn.a, insn.b, depth));
+                                push(load_patch_static(img, insn.a, insn.b, depth));
                                 break;
                             }
                             uint32_t idx = patch_instance_index(img, insn.a, false);
@@ -4559,7 +4850,7 @@ ExecResult interp_run(InterpFrame& f, uint32_t pc, bool filtering = false)
                             if (isStatic)
                             {
                                 Slot* addr = patch_static_addr(img, insn.a, insn.b, depth);
-                                store_patch_static(addr, pop());
+                                store_patch_static(img, insn.a, addr, pop());
                                 break;
                             }
                             uint32_t idx = patch_instance_index(img, insn.a, true);
@@ -5060,6 +5351,9 @@ ExecResult interp_run_reg(InterpFrame& f, uint32_t pc, bool filtering = false)
                         }
                         const ImportBinding& b = import_at(img, insn.a, DN2CPP_BPI_IMPORT_METHOD);
                         Slot* window = &regs[r0];
+                        BoxedReceiver boxed;
+                        if (b.boxReceiver != nullptr)
+                            box_receiver(b.boxReceiver, window, &boxed);
                         switch (b.callShape)
                         {
                             case kShapeVoidStr:
@@ -5324,7 +5618,7 @@ ExecResult interp_run_reg(InterpFrame& f, uint32_t pc, bool filtering = false)
                     {
                         if (DN2CPP_BPI_REF_TAG(insn.a) == DN2CPP_BPI_TAG_PATCH)
                         {
-                            regs[r0] = *patch_static_addr(img, insn.a, insn.b, depth);
+                            regs[r0] = load_patch_static(img, insn.a, insn.b, depth);
                             break;
                         }
                         const ImportBinding& b = import_at(img, insn.a, DN2CPP_BPI_IMPORT_FIELD);
@@ -5338,7 +5632,7 @@ ExecResult interp_run_reg(InterpFrame& f, uint32_t pc, bool filtering = false)
                         if (DN2CPP_BPI_REF_TAG(insn.a) == DN2CPP_BPI_TAG_PATCH)
                         {
                             Slot* addr = patch_static_addr(img, insn.a, insn.b, depth);
-                            store_patch_static(addr, regs[r0]);
+                            store_patch_static(img, insn.a, addr, regs[r0]);
                             break;
                         }
                         const ImportBinding& b = import_at(img, insn.a, DN2CPP_BPI_IMPORT_FIELD);
@@ -5359,8 +5653,7 @@ ExecResult interp_run_reg(InterpFrame& f, uint32_t pc, bool filtering = false)
                                    // b = element storage kind
                     {
                         const Dn2CppTypeInfo* ti = newarr_type_at(img, insn.a);
-                        int32_t len = static_cast<int32_t>(regs[r1].i);
-                        regs[r0] = new_array(ti, len, insn.b);
+                        regs[r0] = new_array(ti, regs[r1].i, insn.b);
                         break;
                     }
                     case R_LDLEN: // r0 = dst, r1 = array
@@ -5376,10 +5669,10 @@ ExecResult interp_run_reg(InterpFrame& f, uint32_t pc, bool filtering = false)
                         auto* arr = static_cast<Dn2CppArray*>(regs[r1].ref);
                         if (arr == nullptr)
                             dn2cpp_throw_null_reference();
-                        int32_t idx = static_cast<int32_t>(regs[r2].i);
+                        const int64_t idx = regs[r2].i;
                         if (idx < 0 || idx >= arr->length)
                             dn2cpp_throw_index_out_of_range();
-                        regs[r0] = load_array_element(arr, idx, insn.b);
+                        regs[r0] = load_array_element(arr, static_cast<int32_t>(idx), insn.b);
                         break;
                     }
                     case R_STELEM: // r0 = array, r1 = index, r2 = value; b = element kind
@@ -5387,13 +5680,71 @@ ExecResult interp_run_reg(InterpFrame& f, uint32_t pc, bool filtering = false)
                         auto* arr = static_cast<Dn2CppArray*>(regs[r0].ref);
                         if (arr == nullptr)
                             dn2cpp_throw_null_reference();
-                        int32_t idx = static_cast<int32_t>(regs[r1].i);
+                        const int64_t idx = regs[r1].i;
                         if (idx < 0 || idx >= arr->length)
                             dn2cpp_throw_index_out_of_range();
                         Slot val = regs[r2];
-                        store_array_element(arr, idx, insn.b, val);
+                        store_array_element(arr, static_cast<int32_t>(idx), insn.b, val);
                         break;
                     }
+                    case R_CONV: // r0 = dst, r1 = src; a = operand kind, b = target and mode bits
+                        regs[r0] = interp_convert(insn.a, insn.b, regs[r1]);
+                        break;
+                    case R_BIN: // r0 = dst, r1/r2 = operands; b = IL opcode | operand kind << 16
+                        regs[r0] = interp_general_binary(insn.b & 0xFFFFu, insn.b >> 16, regs[r1], regs[r2]);
+                        break;
+                    case R_SWITCH: // r0 = index; a = length of the jump table that follows
+                        next += std::min(static_cast<uint32_t>(regs[r0].i), insn.a);
+                        break;
+                    case R_BOX: // r0 = dst, r1 = src; a = value type EntityRef
+                        regs[r0].ref = marshal_slot_to_object(marshal_from_ref(img, insn.a), regs[r1]);
+                        break;
+                    case R_UNBOX_ANY: // r0 = dst, r1 = box; a = value type EntityRef
+                    {
+                        const MarshalDesc d = marshal_from_ref(img, insn.a);
+                        regs[r0] = load_boxed(d.kind, dn2cpp_unbox(static_cast<Dn2CppObject*>(regs[r1].ref), d.boxType));
+                        break;
+                    }
+                    case R_LDLOCA: // r0 = dst, r1 = the register whose address to take
+                        regs[r0].ref = &regs[r1];
+                        break;
+                    case R_LDFLDA: // r0 = dst, r1 = obj; a/b = R_LDFLD's operands
+                        regs[r0].ref = patch_instance_addr(img, patch_instance_index(img, insn.a, false), regs[r1].ref);
+                        break;
+                    case R_LDSFLDA: // r0 = dst; a/b = R_LDSFLD's operands
+                        regs[r0].ref = patch_static_addr(img, insn.a, insn.b, depth);
+                        break;
+                    case R_LDELEMA: // r0 = dst, r1 = array, r2 = index; b = the element type a
+                                    // writable address to a reference needs, else none
+                    {
+                        auto* arr = static_cast<Dn2CppArray*>(regs[r1].ref);
+                        if (arr == nullptr)
+                            dn2cpp_throw_null_reference();
+                        const int64_t idx = regs[r2].i;
+                        if (idx < 0 || idx >= arr->length)
+                            dn2cpp_throw_index_out_of_range();
+                        regs[r0].ref = array_element_addr(img, arr, static_cast<int32_t>(idx), insn.b);
+                        break;
+                    }
+                    case R_UNBOX: // r0 = dst, r1 = box; a = value type EntityRef
+                        regs[r0].ref = dn2cpp_unbox(static_cast<Dn2CppObject*>(regs[r1].ref), type_ref_at(img, insn.a));
+                        break;
+                    case R_LDIND: // r0 = dst, r1 = address; b = storage kind | kIndirectRegister
+                        regs[r0] = load_indirect(insn.b & 0xFFu, indirect_addr(regs[r1], insn.b));
+                        break;
+                    case R_STIND: // r0 = address, r1 = value; b as R_LDIND's
+                    {
+                        Slot v = regs[r1];
+                        store_indirect(insn.b & 0xFFu, indirect_addr(regs[r0], insn.b), v);
+                        break;
+                    }
+                    case R_SIZEOF: // r0 = dst; a = type EntityRef
+                        regs[r0].i = type_size(type_ref_at(img, insn.a));
+                        break;
+                    case R_LDTOKEN: // r0 = dst; a = EntityRef, b = 0 for its Type, 1 for its MethodBase
+                        regs[r0].ref = insn.b != 0 ? method_object(method_ref_at(img, insn.a))
+                            : reinterpret_cast<Dn2CppObject*>(dn2cpp_get_type_from_handle(type_ref_at(img, insn.a)));
+                        break;
                     case R_RET_VOID:
                         return { ExecKind::Return, Slot{} };
                     case R_RET: // return regs[r0]
@@ -5552,18 +5903,8 @@ const Dn2CppTypeInfo* patch_metadata_type(const Dn2CppInterpImage* img, uint32_t
 {
     if (DN2CPP_BPI_REF_TAG(reference) == DN2CPP_BPI_TAG_PRIM)
     {
-        switch (DN2CPP_BPI_REF_INDEX(reference))
-        {
-            case kPrimVoid: return &dn2cpp_void_type;
-            case kPrimBoolean: return &dn2cpp_bool_type;
-            case kPrimChar: return &dn2cpp_char_type;
-            case kPrimInt32: return &dn2cpp_int32_type;
-            case kPrimInt64: return &dn2cpp_int64_type;
-            case kPrimSingle: return &dn2cpp_single_type;
-            case kPrimDouble: return &dn2cpp_double_type;
-            case kPrimString: return &dn2cpp_string_type;
-            default: break;
-        }
+        if (const Dn2CppTypeInfo* type = primitive_desc(DN2CPP_BPI_REF_INDEX(reference)).boxType)
+            return type;
     }
     else if (DN2CPP_BPI_REF_TAG(reference) == DN2CPP_BPI_TAG_IMPORT)
     {
@@ -5621,7 +5962,7 @@ Dn2CppObject* invoke_patch_method(void* function, Dn2CppObject* receiver,
     interp_ensure_cctor(img, img->methods[selected].declTypeIdx, 0);
     Slot result = interp_call(img, selected, frame, 0);
     const auto ret = marshal_from_ref(img, metadata.returnRef);
-    return ret.kind == kMarshalNone ? nullptr : marshal_slot_to_object(ret, result);
+    return ret.kind == kElemVoid ? nullptr : marshal_slot_to_object(ret, result);
 }
 
 Dn2CppMetadataHandle<Dn2CppMethodInfo> patch_virtual_method(const Dn2CppTypeInfo* receiver, int32_t slot)
@@ -5642,6 +5983,16 @@ Dn2CppMetadataHandle<Dn2CppMethodInfo> patch_virtual_method(const Dn2CppTypeInfo
     return &image->patchMethods[selected];
 }
 
+// What an emitted row records for a by-ref position, which itself reads Object.
+const Dn2CppBindingSignature* by_ref_signature(const Dn2CppTypeInfo* referent)
+{
+    auto* nodes = static_cast<Dn2CppBindingSignature*>(dn2cpp_alloc(2 * sizeof(Dn2CppBindingSignature)));
+    nodes[0] = { 2, nullptr, 0, &nodes[1], 1, nullptr };
+    nodes[1] = { 0, referent, 0, nullptr, 0, nullptr };
+    dn2cpp_gc_write_barrier(nodes);
+    return nodes;
+}
+
 void materialize_patch_methods(Dn2CppInterpImage* img)
 {
     for (uint32_t i = 0; i < img->methodMetadataCount; i++)
@@ -5657,7 +6008,15 @@ void materialize_patch_methods(Dn2CppInterpImage* img)
         for (uint32_t j = 0; j < metadata.parameterCount; j++)
         {
             const auto& baked = img->parameterMetadata[metadata.parameterStart + j];
-            parameters[j].paramType = patch_metadata_type(img, baked.typeRef);
+            const auto* type = patch_metadata_type(img, baked.typeRef);
+            parameters[j].paramType = type;
+            if (dn2cpp_signature_kind(type) != 0)
+            {
+                parameters[j].paramType = &dn2cpp_object_type;
+                parameters[j].passKind = DN2CPP_PASS_BYREF;
+                parameters[j].passType = type->elementType;
+                parameters[j].reflectionSignature = by_ref_signature(type->elementType);
+            }
             parameters[j].name = patch_metadata_name(img, baked.nameOff);
             parameters[j].ilAttrs = static_cast<int32_t>(baked.attrs);
         }
@@ -5672,6 +6031,13 @@ void materialize_patch_methods(Dn2CppInterpImage* img)
             | ((metadata.attrs & 7u) == 1u ? DN2CPP_MTHA_PRIVATE : 0)
             | ((metadata.attrs & 0x800u) != 0 ? DN2CPP_MTHA_SPECIALNAME : 0)
             | DN2CPP_MTHA_NULLSAFE;
+        if (const auto* referent = row.returnType->elementType; dn2cpp_signature_kind(row.returnType) != 0)
+        {
+            row.returnType = &dn2cpp_object_type;
+            row.attrs |= DN2CPP_MTHA_RETURN_BYREF;
+            row.returnPassType = referent;
+            row.returnReflectionSignature = by_ref_signature(referent);
+        }
         row.vtableSlot = method.vtableSlot == 0xFFFFu ? -1 : static_cast<int32_t>(method.vtableSlot);
         row.fnPtr = context;
         row.invoker = reinterpret_cast<void*>(&invoke_patch_method);
@@ -5712,10 +6078,13 @@ void materialize_patch_methods(Dn2CppInterpImage* img)
                 const auto selected = target.method.operator->();
                 if ((selected->attrs & DN2CPP_MTHA_STATIC) != 0
                     || selected->returnType != declaration->returnType
+                    || ((selected->attrs ^ declaration->attrs) & DN2CPP_MTHA_RETURN_BYREF) != 0
                     || selected->paramCount != declaration->paramCount)
                     interp_fail("BPI: interface implementation metadata signature mismatch");
                 for (int32_t p = 0; p < selected->paramCount; p++)
-                    if (selected->parameters[p]->paramType != declaration->parameters[p]->paramType)
+                    if (selected->parameters[p]->paramType != declaration->parameters[p]->paramType
+                        || ((selected->parameters[p]->passKind ^ declaration->parameters[p]->passKind)
+                            & DN2CPP_PASS_BYREF) != 0)
                         interp_fail("BPI: interface implementation metadata signature mismatch");
             }
         }
@@ -6112,7 +6481,7 @@ Dn2CppObject* dn2cpp_patch_get_field(Dn2CppInterpImage* img, int32_t index, Dn2C
 {
     const auto& field = img->fields[index];
     auto value = field.staticSlot == DN2CPP_BPI_REF_NONE
-        ? load_patch_field(img, index, receiver) : *patch_static_addr(img, index, 0, 0);
+        ? load_patch_field(img, index, receiver) : load_patch_static(img, index, 0, 0);
     return marshal_slot_to_object(marshal_from_ref(img, field.typeRef), value);
 }
 
@@ -6123,7 +6492,7 @@ void dn2cpp_patch_set_field(Dn2CppInterpImage* img, int32_t index, Dn2CppObject*
     if (field.staticSlot == DN2CPP_BPI_REF_NONE)
         store_patch_field(img, index, receiver, slot);
     else
-        store_patch_static(patch_static_addr(img, index, 0, 0), slot);
+        store_patch_static(img, index, patch_static_addr(img, index, 0, 0), slot);
 }
 
 void dn2cpp_patch_initializer(Dn2CppInterpImage* img)
