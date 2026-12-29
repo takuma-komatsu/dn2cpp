@@ -292,6 +292,7 @@ for f in \
     "GodotSharp/Dn2Cpp/ref/System.Private.CoreLib.dll" \
     "GodotSharp/Dn2Cpp/ref-posix/System.Private.CoreLib.dll" \
     "GodotSharp/Dn2Cpp/bin/Dn2Cpp.Runtime.dll" \
+    "GodotSharp/Dn2Cpp/bin/Dn2Cpp.Transpiler.dll" \
     "GodotSharp/Dn2Cpp/bin/DnZlib.dll" \
     "GodotSharp/Dn2Cpp/bin/DnBrotli.dll" \
     "GodotSharp/Dn2Cpp/bin/DnZstd.dll" \

@@ -68,7 +68,7 @@ done
 # IL reaches the swapped-out surface (compression, HttpClient). In both
 # cases this script would otherwise report a wiring accident as a downstream failure,
 # blaming the transpile or the native build for a file the packaging never copied.
-for sib in Dn2Cpp.Runtime DnZlib DnBrotli DnZstd DnHttp; do
+for sib in Dn2Cpp.Runtime Dn2Cpp.Transpiler DnZlib DnBrotli DnZstd DnHttp; do
     [ -f "$BUNDLE/bin/$sib.dll" ] || {
         echo "error: bundle bin/ is missing $sib.dll" >&2; exit 1; }
 done

@@ -294,6 +294,7 @@ for f in \
     "Contents/MacOS/GodotSharp/Dn2Cpp/runtime/CMakeLists.txt" \
     "Contents/MacOS/GodotSharp/Dn2Cpp/ref/System.Private.CoreLib.dll" \
     "Contents/MacOS/GodotSharp/Dn2Cpp/bin/Dn2Cpp.Runtime.dll" \
+    "Contents/MacOS/GodotSharp/Dn2Cpp/bin/Dn2Cpp.Transpiler.dll" \
     "Contents/MacOS/GodotSharp/Dn2Cpp/bin/DnZlib.dll" \
     "Contents/MacOS/GodotSharp/Dn2Cpp/bin/DnBrotli.dll" \
     "Contents/MacOS/GodotSharp/Dn2Cpp/bin/DnZstd.dll" \

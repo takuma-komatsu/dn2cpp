@@ -4357,15 +4357,11 @@ assert_editor_toolchain_companions() {
         echo "      Re-package the toolchain with dist/package-toolchain.sh." >&2
         exit 1; }
     local bundle_missing="" sib
-    for sib in Dn2Cpp.Runtime DnZlib DnBrotli DnZstd DnHttp; do
+    for sib in Dn2Cpp.Runtime Dn2Cpp.Transpiler DnZlib DnBrotli DnZstd DnHttp; do
         [ -f "$dest/bin/$sib.dll" ] || bundle_missing="$bundle_missing $sib"
     done
     [ -z "$bundle_missing" ] || {
         echo "FAIL: the staged toolchain $dest/bin is missing:$bundle_missing" >&2
-        echo "      The bundled native CLI auto-references these from AppContext.BaseDirectory," >&2
-        echo "      which for it is bin/. A missing one is not an error at transpile time — it" >&2
-        echo "      silently shrinks the load set, and with it the emitted C++, so this gate" >&2
-        echo "      would assert against a program no other lane builds." >&2
         echo "      Re-package from a tree that installs them (dist/package-toolchain.sh)." >&2
         exit 1; }
 }
