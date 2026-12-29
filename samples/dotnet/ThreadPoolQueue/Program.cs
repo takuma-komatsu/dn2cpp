@@ -16,6 +16,31 @@ static class Program
     const int N = 128;      // 1-arg items
     const int M = 256;      // 2-arg (state-carrying) items; sum 1..256 == 32896
 
+    [ThreadStatic] static bool t_changedPriority;
+
+    static void RunWorkerPriority()
+    {
+        using var done = new ManualResetEventSlim();
+        ThreadPriority observed = default;
+        void Probe(object? _)
+        {
+            // Only a worker that changed its own priority can prove it was reset.
+            if (!t_changedPriority)
+            {
+                Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
+                t_changedPriority = true;
+                ThreadPool.QueueUserWorkItem(Probe);
+                return;
+            }
+            observed = Thread.CurrentThread.Priority;
+            done.Set();
+        }
+
+        ThreadPool.QueueUserWorkItem(Probe);
+        done.Wait();
+        Console.WriteLine("pool reused priority=" + observed);
+    }
+
     static void Main(string[] args)
     {
         // Pin both cultures first: gate output must not depend on the host locale (see AGENTS.md).
@@ -70,5 +95,6 @@ static class Program
             return;
         ThreadPoolValidationSubset.__GateEntry();
         UserThreadTask.Program.WaitForEntryThread();
+        RunWorkerPriority();
     }
 }

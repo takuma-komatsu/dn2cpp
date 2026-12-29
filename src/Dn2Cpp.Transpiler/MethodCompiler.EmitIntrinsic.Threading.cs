@@ -311,6 +311,19 @@ internal sealed partial class MethodCompiler
                 Emit($"dn2cpp_thread_set_background({Cast(th, "Dn2CppThread*")}, {v.Expr});");
                 return true;
             }
+            case ("System.Threading.Thread", "get_Priority")
+                when sig.Header.RawValue == 0x20 && sig.GenericParameterCount == 0 && sig.ParameterTypes.Length == 0
+                    && sig.ReturnType.Class is { FullName: "System.Threading.ThreadPriority", Module.AssemblyName: "System.Private.CoreLib" }:
+                Push(StackKind.I4, "int32_t", $"dn2cpp_thread_get_priority({Cast(Pop(), "Dn2CppThread*")})");
+                return true;
+            case ("System.Threading.Thread", "set_Priority")
+                when sig.Header.RawValue == 0x20 && sig.GenericParameterCount == 0 && sig.ReturnType.IsVoid
+                    && sig.ParameterTypes is [{ Class: { FullName: "System.Threading.ThreadPriority", Module.AssemblyName: "System.Private.CoreLib" } }]:
+            {
+                var value = Pop();
+                Emit($"dn2cpp_thread_set_priority({Cast(Pop(), "Dn2CppThread*")}, {value.Expr});");
+                return true;
+            }
             case ("System.Threading.Thread", "get_Name"):
             {
                 var th = Pop();

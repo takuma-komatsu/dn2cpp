@@ -5,6 +5,7 @@
 # Member metadata-definition identity ignores generic instantiation and reflected views without conflating definitions.
 # Method attribute inheritance honors override chains and AttributeUsage without constructing IsDefined results.
 # Type.GetType(name, throwOnError, ignoreCase) keeps caller/CoreLib lookup and case-collision order.
+# Type.GetTypeFromCLSID evaluates arguments in order and honors throwOnError without COM.
 # Type and assembly lookup resolve retained Unicode names, including structural spellings.
 # Forwarded names resolve in the target assembly again after the source finds a match.
 # Nonempty string MemberwiseClone copies preserve UTF-16 contents and collection safety natively.
@@ -336,6 +337,7 @@ DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|template-signature-allocat
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|forbidden-generic-arguments-prefix-argv:before-forbidden-generic-arguments"
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|string-clone-copies-native-argv:string-clone-copies"
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|type-gettype-ignorecase|before-type-gettype-ignorecase|structural-type-names|indirect-executing-assembly|assembly-get-assembly"
+DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|type-from-clsid"
 DN2CPP_GATE_EXTRA_INPUTS="$DN2CPP_GATE_EXTRA_INPUTS samples/dotnet/TypeGetTypeIgnoreCase/TypeGetTypeIgnoreCase.csproj samples/dotnet/TypeGetTypeIgnoreCase/Program.cs samples/dotnet/TypeGetTypeIgnoreCase/ShadowCoreType.cs samples/dotnet/TypeGetTypeIgnoreCase/PaddingTypes.cs samples/dotnet/TypeGetTypeIgnoreCase/ForwardedNestedTypes.cs samples/dotnet/TypeGetTypeIgnoreCaseForwarder/TypeGetTypeIgnoreCaseForwarder.csproj samples/dotnet/TypeGetTypeIgnoreCaseForwarder/Forwarder.cs samples/dotnet/TypeGetTypeIgnoreCaseForwarded/TypeGetTypeIgnoreCaseForwarded.csproj samples/dotnet/TypeGetTypeIgnoreCaseForwarded/Program.cs"
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|template-constraint-fallbacks-prefix-argv:before-template-constraint-fallbacks|nested-metadata|open-interfaces|closed-constraints|nullable-type-query"
 
@@ -495,6 +497,18 @@ gate_extra_asserts() {
     gate_output compare "$1/$scenario-native.stdout" "$1/$scenario-clr.stdout" --policy crlf || return $?
     gate_output witness "$1/$scenario-native.stdout" --policy crlf \
         'get-assembly corelib=True' 'get-assembly app=True' 'get-assembly null=type' || return $?
+    gate_capture_ok "$1/type-from-clsid" run_bounded "$1/ReflectTypes$EXE_EXT" type-from-clsid || return $?
+    if [ "$DN2CPP_OS" = windows ]; then
+        # Windows CoreCLR supports COM. Use the non-COM CoreCLR output here.
+        local refused='PlatformNotSupportedException|COM Interop is not supported on this platform.'
+        printf '%s\n' 'one guid -> null' 'bool guid flag=False -> null' "bool guid flag=True -> $refused" \
+            'server guid server -> null' 'both guid server flag=False -> null' "both guid server flag=True -> $refused" \
+            > "$1/type-from-clsid.expected"
+        gate_output compare "$1/type-from-clsid.stdout" "$1/type-from-clsid.expected" --policy crlf || return $?
+    else
+        gate_capture_ok "$1/type-from-clsid-clr" run_bounded dotnet "$_CG_APP" type-from-clsid || return $?
+        gate_output compare "$1/type-from-clsid.stdout" "$1/type-from-clsid-clr.stdout" || return $?
+    fi
     gate_indirect_executing_assembly_asserts "$1"
     gate_string_clone_prefix_asserts "$1"
     gate_type_gettype_ignorecase_asserts "$1"

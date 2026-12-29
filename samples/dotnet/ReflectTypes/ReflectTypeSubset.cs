@@ -19,6 +19,50 @@ namespace ReflectTypeSubset
 
     static class Program
     {
+        internal static void RunClsid()
+        {
+            static Guid Id()
+            {
+                Console.Write(" guid");
+                return new Guid("076a767a-4780-4acf-a4fb-2bebb61a532c");
+            }
+
+            static string Server()
+            {
+                Console.Write(" server");
+                return "localhost";
+            }
+
+            static bool Flag(bool value)
+            {
+                Console.Write(" flag=" + value);
+                return value;
+            }
+
+            static void Check(string overload, Func<Type?> lookup)
+            {
+                Console.Write(overload);
+                try
+                {
+                    Console.WriteLine(lookup() is null ? " -> null" : " -> Type");
+                }
+                catch (PlatformNotSupportedException ex)
+                {
+                    Console.WriteLine(" -> " + ex.GetType().Name + "|" + ex.Message);
+                }
+            }
+
+#pragma warning disable CA1416 // Exercise the non-COM runtime contract.
+            bool[] flags = { false, true };
+            Check("one", () => Type.GetTypeFromCLSID(Id()));
+            foreach (bool flag in flags)
+                Check("bool", () => Type.GetTypeFromCLSID(Id(), Flag(flag)));
+            Check("server", () => Type.GetTypeFromCLSID(Id(), Server()));
+            foreach (bool flag in flags)
+                Check("both", () => Type.GetTypeFromCLSID(Id(), Server(), Flag(flag)));
+#pragma warning restore CA1416
+        }
+
         static void WriteValueBase(string name, Type t) =>
             Console.WriteLine(name + " ValueType base=" + (t.BaseType == typeof(ValueType))
                 + " subclass=" + t.IsSubclassOf(typeof(ValueType)));

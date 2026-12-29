@@ -2552,6 +2552,7 @@ inline constexpr const char* DN2CPP_SR_ARRAY_TYPE_MISMATCH = "Arg_ArrayTypeMisma
 inline constexpr const char* DN2CPP_SR_TYPE_LOAD = "Arg_TypeLoadException";
 inline constexpr const char* DN2CPP_SR_NOT_SUPPORTED = "Arg_NotSupportedException";
 inline constexpr const char* DN2CPP_SR_PLATFORM_NOT_SUPPORTED = "Arg_PlatformNotSupported";
+inline constexpr const char* DN2CPP_SR_COM_INTEROP = "PlatformNotSupported_ComInterop";
 inline constexpr const char* DN2CPP_SR_FORMAT = "Arg_FormatException";
 inline constexpr const char* DN2CPP_SR_IO = "Arg_IOException";
 inline constexpr const char* DN2CPP_SR_FILE_NOT_FOUND = "IO_FileNotFound";
@@ -2663,6 +2664,7 @@ inline constexpr const char* DN2CPP_SR_TASK_SYNC_ALREADY = "Task_RunSynchronousl
 inline constexpr const char* DN2CPP_SR_TASK_INLINE_NOT_INVOKED = "TaskScheduler_InconsistentStateAfterTryExecuteTaskInline";
 inline constexpr const char* DN2CPP_SR_THREAD_NOT_STARTED = "ThreadState_NotStarted";
 inline constexpr const char* DN2CPP_SR_THREAD_ALREADY_STARTED = "ThreadState_AlreadyStarted";
+inline constexpr const char* DN2CPP_SR_THREAD_DEAD_PRIORITY = "ThreadState_Dead_Priority";
 inline constexpr const char* DN2CPP_SR_THREAD_WRONG_THREAD_START = "InvalidOperation_ThreadWrongThreadStart";
 inline constexpr const char* DN2CPP_SR_START_INDEX_LARGER_THAN_LENGTH = "ArgumentOutOfRange_StartIndexLargerThanLength";
 inline constexpr const char* DN2CPP_SR_INDEX_LENGTH = "ArgumentOutOfRange_IndexLength";
@@ -6555,6 +6557,8 @@ int32_t dn2cpp_thread_managed_id(Dn2CppThread* t);               // ManagedThrea
 int32_t dn2cpp_thread_is_alive(Dn2CppThread* t);                 // IsAlive
 int32_t dn2cpp_thread_get_background(Dn2CppThread* t);           // IsBackground (get)
 void dn2cpp_thread_set_background(Dn2CppThread* t, int32_t v);   // IsBackground (set)
+int32_t dn2cpp_thread_get_priority(Dn2CppThread* t);
+void dn2cpp_thread_set_priority(Dn2CppThread* t, int32_t v);
 Dn2CppString* dn2cpp_thread_get_name(Dn2CppThread* t);          // Name (get)
 void dn2cpp_thread_set_name(Dn2CppThread* t, Dn2CppString* n);  // Name (set)
 

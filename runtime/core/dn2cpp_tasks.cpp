@@ -5121,7 +5121,10 @@ struct Dn2CppThreadSync
     std::mutex m;
     Dn2CppWaitCondition cv;
     bool done = false;
+    std::atomic<bool> resetPriority{false};
 };
+
+static constexpr int32_t DN2CPP_THREAD_PRIORITY_NORMAL = 2;
 
 struct Dn2CppThread : Dn2CppObject
 {
@@ -5132,6 +5135,7 @@ struct Dn2CppThread : Dn2CppObject
     Dn2CppString* name;
     int32_t managedId;
     int32_t isBackground;
+    int32_t priority;
     int32_t alive;         // advisory (IsAlive); set 1 in the trampoline, 0 on exit
     int32_t parameterized; // built over a ParameterizedThreadStart
 };
@@ -5169,6 +5173,15 @@ static void dn2cpp_thread_trampoline(Dn2CppThread* t)
     Dn2CppGCThread guard;        // register this thread with the GC for its lifetime
     g_current_thread = t;        // Thread.CurrentThread inside the body
     t_on_user_thread = true;     // this thread is its own deadlock-test exemption
+#ifdef _MSC_VER
+    {
+        // A live setter may have superseded the pre-start hint.
+        auto* s = static_cast<Dn2CppThreadSync*>(t->sync);
+        std::lock_guard<std::mutex> lock(s->m);
+        if (t->priority != DN2CPP_THREAD_PRIORITY_NORMAL)
+            SetThreadPriority(GetCurrentThread(), t->priority - DN2CPP_THREAD_PRIORITY_NORMAL);
+    }
+#endif
     t->alive = 1;
     try
     {
@@ -5205,6 +5218,7 @@ Dn2CppThread* dn2cpp_thread_new(Dn2CppObject* start, int32_t parameterized, int3
     t->name = nullptr;
     t->managedId = g_next_thread_id.fetch_add(1, std::memory_order_relaxed);
     t->isBackground = 0;
+    t->priority = DN2CPP_THREAD_PRIORITY_NORMAL;
     t->alive = 0;
     t->parameterized = parameterized;
     return t;
@@ -5400,6 +5414,7 @@ static void dn2cpp_thread_materialize_current(int32_t managedId)
     auto* t = static_cast<Dn2CppThread*>(dn2cpp_alloc(sizeof(Dn2CppThread)));
     t->type = &dn2cpp_thread_type;
     t->managedId = managedId;
+    t->priority = DN2CPP_THREAD_PRIORITY_NORMAL;
     t->alive = 1;
     // Started and never finishing: Start refuses it, and a Join on it times out.
     t->sync = new Dn2CppThreadSync();
@@ -5435,6 +5450,54 @@ int32_t dn2cpp_thread_managed_id(Dn2CppThread* t) { return t->managedId; }
 int32_t dn2cpp_thread_is_alive(Dn2CppThread* t) { return t->alive ? 1 : 0; }
 int32_t dn2cpp_thread_get_background(Dn2CppThread* t) { return t->isBackground; }
 void dn2cpp_thread_set_background(Dn2CppThread* t, int32_t v) { t->isBackground = v; }
+
+// Start publishes sync once. Before that the start lock protects priority;
+// afterwards the completion lock also protects the OS handle from Join.
+static std::unique_lock<std::mutex> dn2cpp_thread_lock_priority(Dn2CppThread* t)
+{
+    dn2cpp_null_check(t);
+    std::unique_lock<std::mutex> lock(g_thread_start_mtx);
+    auto* s = static_cast<Dn2CppThreadSync*>(t->sync);
+    if (s == nullptr)
+        return lock;
+    lock.unlock();
+    lock = std::unique_lock<std::mutex>(s->m);
+    if (s->done)
+    {
+        lock.unlock();
+        dn2cpp_throw_sr0(&dn2cpp_thread_state_exception_type, DN2CPP_SR_THREAD_DEAD_PRIORITY);
+    }
+    return lock;
+}
+
+int32_t dn2cpp_thread_get_priority(Dn2CppThread* t)
+{
+    auto lock = dn2cpp_thread_lock_priority(t);
+    return t->priority;
+}
+
+void dn2cpp_thread_set_priority(Dn2CppThread* t, int32_t v)
+{
+    auto lock = dn2cpp_thread_lock_priority(t);
+    if (v < 0 || v > 4)
+    {
+        lock.unlock();
+        dn2cpp_throw_sr0(&dn2cpp_argument_out_of_range_exception_type, DN2CPP_SR_INVALID_FLAG);
+    }
+    t->priority = v;
+    // A materialized worker has no handle. Only it can clear its own OS hint.
+    auto* s = static_cast<Dn2CppThreadSync*>(t->sync);
+    if (s != nullptr && t->handle == nullptr && (t == g_current_thread || v != DN2CPP_THREAD_PRIORITY_NORMAL))
+        s->resetPriority.store(v != DN2CPP_THREAD_PRIORITY_NORMAL, std::memory_order_relaxed);
+#ifdef _MSC_VER
+    // MSVC exposes a Win32 HANDLE. The scheduler hint is best effort.
+    auto* thread = static_cast<std::thread*>(t->handle);
+    if (thread != nullptr || t == g_current_thread)
+        SetThreadPriority(thread != nullptr ? thread->native_handle() : GetCurrentThread(),
+            v - DN2CPP_THREAD_PRIORITY_NORMAL);
+#endif
+}
+
 Dn2CppString* dn2cpp_thread_get_name(Dn2CppThread* t) { return t->name; }
 void dn2cpp_thread_set_name(Dn2CppThread* t, Dn2CppString* n)
 {
@@ -5694,9 +5757,11 @@ static void dn2cpp_pool_worker()
     auto localWake = Dn2CppTaskClock::time_point::min();
     for (;;)
     {
-        // A continuation claimed from another queue must not inherit the
-        // preceding delegate's SynchronizationContext on this worker.
+        // Clear the previous item's state before dispatching local or queued work.
         dn2cpp_sync_ctx_set(nullptr);
+        if (g_current_thread != nullptr
+            && static_cast<Dn2CppThreadSync*>(g_current_thread->sync)->resetPriority.load(std::memory_order_relaxed))
+            dn2cpp_thread_set_priority(g_current_thread, DN2CPP_THREAD_PRIORITY_NORMAL);
         Dn2CppWorkItem it;
         bool runLocal = false;
         Dn2CppScheduler* successor = nullptr;
