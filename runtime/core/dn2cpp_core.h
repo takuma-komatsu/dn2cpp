@@ -3234,6 +3234,7 @@ struct Dn2CppAssemblyRegEntry
 };
 extern const Dn2CppAssemblyRegEntry dn2cpp_assembly_registry[];
 extern const int32_t dn2cpp_assembly_registry_count;
+int32_t dn2cpp_assembly_registry_index(Dn2CppObject* assembly);
 // Assembly.GetCustomAttributes([attrType,] inherit) / GetCustomAttribute / IsDefined
 // over the registry entry named by the handle. Same filter semantics as the member
 // forms: the no-type form passes a null attrType meaning "all"; the _typed form maps
