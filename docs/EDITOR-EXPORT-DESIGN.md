@@ -111,6 +111,21 @@ Conservative and Aggressive respectively. Explicit choices pass
 presets retain their stripping level; previous reflection settings are not
 read. Use the matching CLI and ILDiet.
 
+**Runtime IL** (`dotnet/dn2cpp/runtime_il`) defaults to off on every target.
+Enabling it passes `--runtime-il` and increases the exported image size.
+An explicit `--runtime-il` in the project or preset still works with the box
+unchecked. The exporter passes the flag once. Add `--retain-il` and its
+selector as separate **Extra Transpile Args** entries for each generic
+definition that needs runtime specialization. Each selector implies Runtime IL.
+Neither setting changes **Stripping Level** or **Reflection Trim Level**.
+Preserve imported members explicitly and use `--hotupdate-refs` for AOT
+specializations. See [in-memory conversion](BPI-FORMAT.md#in-memory-conversion).
+
+To call `Dn2Cpp.Runtime.HotUpdate.RunIL` with trusted assembly bytes, add a
+[reference to the bundled runtime shim](../README.md#code-stripping--preservation)
+to the game project. The SDK does not add it. The exporter uses the bundled
+shim even if publish copied it into the game's output directory.
+
 The following independent boolean options are visible for dn2cpp exports and
 default to true, including when the preset omits the key.
 
@@ -522,6 +537,10 @@ empty because the editor loads GodotTools from a stream.
 - `bin/dn2cpp` — the self-hosted native CLI (`gates/selfhost-emit.sh`: full
   Transpiler + GodotBackend + DotnetModuleBackend, **no .NET runtime
   dependency**). This is the enabler: the bundle transpiles without .NET.
+- `bin/Dn2Cpp.Transpiler.dll` — the managed input from the same self-host
+  build as the native CLI. Only Runtime IL adds it to the game's load set.
+  For a custom toolchain, keep this file beside the CLI or supply the matching
+  assembly with `-r` in **Extra Transpile Args**.
 - `bin/Dn2Cpp.Runtime.dll` — the managed shim defining the types the transpiler
   synthesizes (notably `SZArrayEnumerable<T>`). It **must sit beside the CLI**,
   since `TranspileDriver` auto-references it from `AppContext.BaseDirectory`;
