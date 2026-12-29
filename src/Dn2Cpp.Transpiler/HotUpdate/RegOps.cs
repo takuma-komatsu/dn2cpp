@@ -191,15 +191,16 @@ internal enum RegOp : ushort
     R_BOX = 164,
     R_UNBOX_ANY = 165,
     R_LDTOKEN = 166,
+    R_LDVIRTFTN = 167,
     // managed pointers
-    R_LDLOCA = 167,
-    R_LDFLDA = 168,
-    R_LDSFLDA = 169,
-    R_LDELEMA = 170,
-    R_UNBOX = 171,
-    R_LDIND = 172,
-    R_STIND = 173,
-    R_SIZEOF = 174,
+    R_LDLOCA = 168,
+    R_LDFLDA = 169,
+    R_LDSFLDA = 170,
+    R_LDELEMA = 171,
+    R_UNBOX = 172,
+    R_LDIND = 173,
+    R_STIND = 174,
+    R_SIZEOF = 175,
 }
 
 /// <summary>Operand-role predicates over <see cref="RegOp"/>, used by the
@@ -226,7 +227,7 @@ internal static class RegOpFold
         || (op >= RegOp.R_BEQ_I32 && op <= RegOp.R_BNE_UN_REF) // compare-branches
         || op is RegOp.R_LDFLD or RegOp.R_STFLD or RegOp.R_CASTCLASS or RegOp.R_ISINST
             or RegOp.R_NEWARR or RegOp.R_LDLEN or RegOp.R_LDELEM or RegOp.R_STELEM
-            or RegOp.R_CONV or RegOp.R_BIN or RegOp.R_BOX or RegOp.R_UNBOX_ANY
+            or RegOp.R_CONV or RegOp.R_BIN or RegOp.R_BOX or RegOp.R_UNBOX_ANY or RegOp.R_LDVIRTFTN
             or RegOp.R_LDFLDA or RegOp.R_LDELEMA or RegOp.R_UNBOX or RegOp.R_LDIND or RegOp.R_STIND;
 
     /// <summary>The `a` field's low byte is the source register r2 — exactly
@@ -246,7 +247,7 @@ internal static class RegOpFold
             or RegOp.R_CASTCLASS or RegOp.R_ISINST
             or RegOp.R_NEWARR or RegOp.R_LDLEN or RegOp.R_LDELEM
             or RegOp.R_CONV or RegOp.R_BIN or RegOp.R_BOX or RegOp.R_UNBOX_ANY or RegOp.R_LDTOKEN
-            or RegOp.R_LDLOCA or RegOp.R_LDFLDA or RegOp.R_LDSFLDA or RegOp.R_LDELEMA or RegOp.R_UNBOX
+            or RegOp.R_LDVIRTFTN or RegOp.R_LDLOCA or RegOp.R_LDFLDA or RegOp.R_LDSFLDA or RegOp.R_LDELEMA or RegOp.R_UNBOX
             or RegOp.R_LDIND or RegOp.R_SIZEOF;
 }
 

@@ -1,1 +1,2 @@
 System.Collections.Generic.List[HotUpdateCoreLibBase.RuntimeBase]
+System.Func[System.Int32]

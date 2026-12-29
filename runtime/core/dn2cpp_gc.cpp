@@ -978,6 +978,13 @@ static void dn2cpp_cctor_unlink(Dn2CppCctorRun* node, Dn2CppCctorFailure* failur
 
 void dn2cpp_cctor_run_once(std::atomic<int8_t>* flag, void (*body)(), const char* typeName)
 {
+    dn2cpp_cctor_run_once(flag, body == nullptr ? nullptr : +[](void* run) {
+        reinterpret_cast<void (*)()>(run)();
+    }, reinterpret_cast<void*>(body), typeName);
+}
+
+void dn2cpp_cctor_run_once(std::atomic<int8_t>* flag, void (*body)(void*), void* argument, const char* typeName)
+{
     const std::thread::id self = std::this_thread::get_id();
     std::unique_lock<std::mutex> lk(g_cctor_mtx);
     bool failed = false;
@@ -1024,7 +1031,7 @@ void dn2cpp_cctor_run_once(std::atomic<int8_t>* flag, void (*body)(), const char
     try
     {
         if (body != nullptr)
-            body();
+            body(argument);
     }
     catch (const Dn2CppException& e)
     {

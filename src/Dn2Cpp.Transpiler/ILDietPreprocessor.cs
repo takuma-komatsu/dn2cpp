@@ -202,6 +202,8 @@ internal static class ILDietPreprocessor
         if (options.RuntimeIL)
         {
             policy.MethodRoots.Add(("Dn2Cpp.Transpiler", "Dn2Cpp.PatchConverter", "ConvertRuntime"));
+            // Its callers are the CoreLib bodies this transpile replaces, which name it nowhere.
+            policy.FullTypeRoots.Add(("Dn2Cpp.Transpiler", Compilation.RuntimeEmitGlue));
             foreach (string selector in options.RetainedIL)
             {
                 var parts = ParseDefinition(selector);
@@ -213,6 +215,15 @@ internal static class ILDietPreprocessor
         }
         foreach (string assembly in policy.RewriteAssemblies)
             Element(text, "rewriteAssembly", "name", assembly);
+        if (options.RuntimeIL)
+            foreach (string path in paths)
+            {
+                using var pe = new PEReader(File.OpenRead(path));
+                var reader = pe.GetMetadataReader();
+                if (reader.IsAssembly && reader.GetString(reader.GetAssemblyDefinition().Name) is var name
+                    && Compilation.GeneratesIL(name, reader))
+                    Element(text, "ilGenerator", "name", name);
+            }
         foreach (var root in policy.TypeRoots)
             PolicyElement(text, "typeRoot", root.Assembly, root.Type);
         foreach (var root in policy.FullTypeRoots)

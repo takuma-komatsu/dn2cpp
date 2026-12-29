@@ -1105,6 +1105,7 @@ internal sealed partial class Compilation
                     NoteReflectionDefinitionOwners(owner, members: false);
                 if (api.Kind is ReflectionOpKind.Lookup or ReflectionOpKind.Enumerate)
                     NoteListedSiteRows(app, site, owner);
+                ReachGeneratedCallees(app, site);
                 if (api.Op == ReflectionOp.AssemblyGetTypes)
                     NoteListedGenericDefinitions(owner);
                 if (api.Kind == ReflectionOpKind.AttributeData)
@@ -1162,7 +1163,10 @@ internal sealed partial class Compilation
                     MakeGeneric(app, index, definition, Op(api.Types), report: true);
                 }
                 else if (api.Op == ReflectionOp.MakeGenericMethod)
+                {
                     ApplyMakeGenericMethod(app, index, Op(api.Target), Op(api.Types));
+                    ReachGeneratedCallees(app, site);
+                }
                 return;
             }
             case ReflectionOpKind.Execute:
@@ -1192,6 +1196,21 @@ internal sealed partial class Compilation
                 ApplyAttributeRead(app, site, owner, construct: true);
                 return;
             }
+        }
+    }
+
+    /// <summary>The members a site of an IL-generating module selects, which generated code
+    /// calls (<see cref="GeneratesIL(string, MetadataReader)"/>). A constructor it selects may run
+    /// for a new object or as a derived type's base call. Other modules record no results.</summary>
+    private void ReachGeneratedCallees(ReflectionApplication app, RSite site)
+    {
+        if (site.Result.IsEmpty)
+            return;
+        foreach (var e in Resolve(app, site.Result).Items)
+        {
+            InvokeSelected(e, app, ReflectionAccessor.All);
+            if (e is { Kind: REntityKind.Method, Method: { Name: ".ctor", IsStatic: false } ctor })
+                ConstructSelected(ctor);
         }
     }
 
@@ -6490,7 +6509,7 @@ internal sealed partial class Compilation
         return new ReflectionDiagnostic
         {
             Kind = kind, Assembly = assembly, Method = method, Offset = site.Offset, Api = api,
-            Reason = reason, Fix = fix, User = IsUserModule(m.Module),
+            Reason = reason, Fix = fix, User = IsUserModule(m.Module) && m.Module != RuntimeConverter?.DeclaringClass.Module,
             BackendCovered = _backend?.CoversReflectionSite(m) == true,
             Chain = ReachChain(m),
         };

@@ -641,9 +641,9 @@ static void dn2cpp_validate_generic_arguments(const Dn2CppMethodGenericParameter
     const std::vector<const Dn2CppTypeInfo*>& methods, Dn2CppMethodRef* method = nullptr);
 
 static void dn2cpp_validate_closed_type_arguments(const Dn2CppTypeInfo* definition,
-    const std::vector<const Dn2CppTypeInfo*>& arguments);
+    const std::vector<const Dn2CppTypeInfo*>& arguments, bool fromIL);
 
-Dn2CppType* dn2cpp_type_make_generic(Dn2CppType* def, Dn2CppArrayRef* args)
+Dn2CppType* dn2cpp_type_make_generic(Dn2CppType* def, Dn2CppArrayRef* args, bool fromIL)
 {
     const Dn2CppTypeInfo* defTi = dn2cpp_type_require(def);
     if (args == nullptr)
@@ -677,7 +677,7 @@ Dn2CppType* dn2cpp_type_make_generic(Dn2CppType* def, Dn2CppArrayRef* args)
     if (open)
         return dn2cpp_get_type_from_handle(dn2cpp_open_generic_type(defTi, argv));
     if (haveArgs)
-        dn2cpp_validate_closed_type_arguments(defTi, argv);
+        dn2cpp_validate_closed_type_arguments(defTi, argv, fromIL);
     if (metadataOnly)
         dn2cpp_throw_platform_not_supported("Reflection: generic type argument has no runtime layout");
     if (const Dn2CppTypeInfo* cand = dn2cpp_find_aot_instantiation(defTi, argv.data(), argc))
@@ -1011,6 +1011,9 @@ Dn2CppArrayRef* dn2cpp_assembly_get_types(const char* asmName)
     for (int32_t k = 0; k < count; k++)
         if (owned(k))
             n++;
+    if (n == 0)
+        if (const auto* rows = dn2cpp_emitted_rows.load(std::memory_order_acquire))
+            return rows->types(asmName);
     Dn2CppArrayRef* arr = dn2cpp_newarr_ref(n);
     int32_t i = 0;
     for (int32_t k = 0; k < count; k++)
@@ -1077,7 +1080,13 @@ Dn2CppObject* dn2cpp_get_uninitialized_object(Dn2CppType* t)
     for (const Dn2CppTypeInfo* level = ti; level != nullptr; level = level->base)
     {
         const auto reflection = level->reflection();
-        if ((reflection.ilAttrs & 0x100000) == 0) // TypeAttributes.BeforeFieldInit
+        if ((reflection.ilAttrs & 0x100000) != 0) // TypeAttributes.BeforeFieldInit
+            continue;
+        const auto* rows = (level->flags & DN2CPP_TF_PATCH) == 0 ? nullptr
+            : dn2cpp_emitted_rows.load(std::memory_order_acquire);
+        if (rows != nullptr)
+            rows->initialize(level);
+        else
             dn2cpp_run_initializer(reflection.ensureInitializer);
     }
     // An exception type floors at the exception prefix, not the bare header: an
@@ -2632,6 +2641,24 @@ static Dn2CppObject* dn2cpp_invoke_box_result(const Dn2CppTypeInfo* returnType, 
 // declaring type) has null thunks -> InvalidOperationException.
 static bool dn2cpp_type_is_a(const Dn2CppTypeInfo* sub, const Dn2CppTypeInfo* super);
 
+std::atomic<const Dn2CppEmittedRows*> dn2cpp_emitted_rows{ nullptr };
+
+Dn2CppObject* dn2cpp_emitted_field_getter(Dn2CppObject*)
+{
+    dn2cpp_throw_invalid_operation();
+}
+
+void dn2cpp_emitted_field_setter(Dn2CppObject*, Dn2CppObject*)
+{
+    dn2cpp_throw_invalid_operation();
+}
+
+static Dn2CppObject* dn2cpp_field_run_getter(const Dn2CppFieldRef* f, const Dn2CppFieldInfo* row, Dn2CppObject* obj)
+{
+    return row->getter == &dn2cpp_emitted_field_getter
+        ? dn2cpp_emitted_rows.load(std::memory_order_acquire)->getField(f->field.native(), obj) : row->getter(obj);
+}
+
 Dn2CppObject* dn2cpp_fieldref_get_value(Dn2CppFieldRef* f, Dn2CppObject* obj)
 {
     const auto row = dn2cpp_fieldref_require(f).operator->();
@@ -2648,7 +2675,7 @@ Dn2CppObject* dn2cpp_fieldref_get_value(Dn2CppFieldRef* f, Dn2CppObject* obj)
     Dn2CppObject* result;
     try
     {
-        result = row->getter(obj);
+        result = dn2cpp_field_run_getter(f, row.operator->(), obj);
     }
     catch (Dn2CppException& exception)
     {
@@ -2686,7 +2713,10 @@ static void dn2cpp_field_store(Dn2CppFieldRef* f, const Dn2CppFieldInfo* row,
         dn2cpp_field_refuse_initonly(f, row);
     try
     {
-        row->setter(obj, stored);
+        if (row->setter == &dn2cpp_emitted_field_setter)
+            dn2cpp_emitted_rows.load(std::memory_order_acquire)->setField(f->field.native(), obj, stored);
+        else
+            row->setter(obj, stored);
     }
     catch (Dn2CppException& exception)
     {
@@ -2765,6 +2795,9 @@ Dn2CppType* dn2cpp_memberinfo_declaring_type(Dn2CppObject* m)
     {
         if ((ti->flags & DN2CPP_TF_GENERICPARAM) != 0)
             return dn2cpp_get_type_from_handle(dn2cpp_type_generic_parameter_declaring_type(ti));
+        if ((ti->flags & DN2CPP_TF_NESTED) != 0 && (ti->flags & DN2CPP_TF_PATCH) != 0)
+            return dn2cpp_get_type_from_handle(
+                dn2cpp_emitted_rows.load(std::memory_order_acquire)->declaringType(ti));
         if ((ti->flags & DN2CPP_TF_NESTED) != 0)
         {
             const auto* definition = ti->genericDef != nullptr ? ti->genericDef : ti;
@@ -2775,6 +2808,15 @@ Dn2CppType* dn2cpp_memberinfo_declaring_type(Dn2CppObject* m)
                 for (int32_t j = 0; j < reflection.nestedCount; j++)
                     if (reflection.nestedTypes[j] == definition)
                         return dn2cpp_get_type_from_handle(owner->genericDef != nullptr ? owner->genericDef : owner);
+            }
+            // Trimming can remove the owner's table, but the names still nest.
+            const char* nested = definition->name != nullptr ? std::strrchr(definition->name, '+') : nullptr;
+            if (nested != nullptr)
+            {
+                const char* assembly = dn2cpp_ti_assembly_name(definition);
+                if (const auto* owner = dn2cpp_type_registry_find_nested(definition->name,
+                        static_cast<size_t>(nested - definition->name), 0, assembly, assembly))
+                    return dn2cpp_get_type_from_handle(owner);
             }
         }
     }
@@ -2841,8 +2883,7 @@ int32_t dn2cpp_memberinfo_equals(Dn2CppObject* a, Dn2CppObject* b)
 
 // ---- reflection: method enumeration ----
 
-static Dn2CppMethodRef* dn2cpp_make_methodref(Dn2CppMetadataHandle<Dn2CppMethodInfo> mi,
-                                              const Dn2CppTypeInfo* reflected)
+Dn2CppMethodRef* dn2cpp_make_methodref(Dn2CppMetadataHandle<Dn2CppMethodInfo> mi, const Dn2CppTypeInfo* reflected)
 {
     if (reflected == nullptr)
         reflected = mi->declaringType;
@@ -3470,13 +3511,14 @@ struct Dn2CppMetaMember
     const Dn2CppTypeInfo* retType;
     int32_t attrs;   // DN2CPP_MTHA_* visibility/scope (METAANSWER/GENERIC are added by dn2cpp_meta_row)
     int32_t ilAttrs; // the MethodAttributes word MethodBase.Attributes reads
-    Dn2CppObject* (*answer)(const Dn2CppTypeInfo* const* args, Dn2CppObject* receiver,
-                            Dn2CppObject** argv);
+    Dn2CppMemberAnswer answer;
     const Dn2CppParamInfo* params;
     int32_t paramCount;
     bool gated;
     int32_t ilImplAttrs; // the MethodImplAttributes word MethodImplementationFlags reads
     const Dn2CppMethodGenericParameter* genericParameters = nullptr;
+    // What a non-virtual call runs, where `answer` dispatches.
+    Dn2CppMemberAnswer body = nullptr;
 };
 
 // The CLR FIELD-LAYOUT size of a type — what `sizeof(T)` is in IL and what
@@ -3604,6 +3646,31 @@ static Dn2CppObject* dn2cpp_meta_object_finalize(const Dn2CppTypeInfo* const* ar
     return nullptr;
 }
 
+// Object's own bodies, which an override enters with a base call.
+static Dn2CppObject* dn2cpp_meta_object_tostring_body(const Dn2CppTypeInfo* const*,
+                                                      Dn2CppObject* receiver, Dn2CppObject**)
+{
+    return reinterpret_cast<Dn2CppObject*>(dn2cpp_object_tostring_nonvirtual(receiver));
+}
+
+static Dn2CppObject* dn2cpp_meta_object_equals_body(const Dn2CppTypeInfo* const*,
+                                                    Dn2CppObject* receiver, Dn2CppObject** argv)
+{
+    return dn2cpp_meta_box_bool(dn2cpp_object_equals_nonvirtual(receiver, argv[0]) != 0);
+}
+
+static Dn2CppObject* dn2cpp_meta_object_gethashcode_body(const Dn2CppTypeInfo* const*,
+                                                         Dn2CppObject* receiver, Dn2CppObject**)
+{
+    int32_t hash = dn2cpp_object_hashcode(receiver);
+    return dn2cpp_box(&dn2cpp_int32_type, &hash, sizeof(int32_t));
+}
+
+static Dn2CppObject* dn2cpp_meta_object_finalize_body(const Dn2CppTypeInfo* const*, Dn2CppObject*, Dn2CppObject**)
+{
+    return nullptr;
+}
+
 static Dn2CppObject* dn2cpp_meta_object_static_equals(const Dn2CppTypeInfo* const* args,
                                                       Dn2CppObject* receiver, Dn2CppObject** argv)
 {
@@ -3684,17 +3751,17 @@ static const Dn2CppMetaMember g_meta_members[] = {
       0 /* instance, non-public */, 0x0085, dn2cpp_meta_object_memberwise_clone,
       nullptr, 0, false },
     { "System.Object", "Finalize", 0, &dn2cpp_void_type, 0 /* instance, non-public */, 0x01C4,
-      dn2cpp_meta_object_finalize, nullptr, 0, true },
+      dn2cpp_meta_object_finalize, nullptr, 0, true, 0, nullptr, dn2cpp_meta_object_finalize_body },
     { "System.Object", "ToString", 0, &dn2cpp_string_type, DN2CPP_MTHA_PUBLIC, 0x01C6,
-      dn2cpp_meta_object_tostring, nullptr, 0, true },
+      dn2cpp_meta_object_tostring, nullptr, 0, true, 0, nullptr, dn2cpp_meta_object_tostring_body },
     { "System.Object", "Equals", 0, &dn2cpp_bool_type, DN2CPP_MTHA_PUBLIC, 0x01C6,
-      dn2cpp_meta_object_equals, g_meta_params_obj, 1, true },
+      dn2cpp_meta_object_equals, g_meta_params_obj, 1, true, 0, nullptr, dn2cpp_meta_object_equals_body },
     { "System.Object", "Equals", 0, &dn2cpp_bool_type, DN2CPP_MTHA_STATIC | DN2CPP_MTHA_PUBLIC, 0x0096,
       dn2cpp_meta_object_static_equals, g_meta_params_obj_pair, 2, true },
     { "System.Object", "ReferenceEquals", 0, &dn2cpp_bool_type, DN2CPP_MTHA_STATIC | DN2CPP_MTHA_PUBLIC, 0x0096,
       dn2cpp_meta_object_reference_equals, g_meta_params_obj_pair, 2, true },
     { "System.Object", "GetHashCode", 0, &dn2cpp_int32_type, DN2CPP_MTHA_PUBLIC, 0x01C6,
-      dn2cpp_meta_object_gethashcode, nullptr, 0, true },
+      dn2cpp_meta_object_gethashcode, nullptr, 0, true, 0, nullptr, dn2cpp_meta_object_gethashcode_body },
     { "System.Exception", "ToString", 0, &dn2cpp_string_type, DN2CPP_MTHA_PUBLIC, 0x00C6,
       dn2cpp_meta_object_tostring, nullptr, 0, true },
     { "System.Exception", "GetType", 0, &dn2cpp_public_type_type, DN2CPP_MTHA_PUBLIC, 0x0086,
@@ -3797,6 +3864,14 @@ static Dn2CppMetadataHandle<Dn2CppMethodInfo> dn2cpp_meta_row(const Dn2CppMetaMe
     dn2cpp_gc_store_ref(&r->next, g_meta_rows);
     g_meta_rows = r;
     return &r->row;
+}
+
+Dn2CppAnsweredMember dn2cpp_answered_member(const Dn2CppMethodInfo* row)
+{
+    const Dn2CppMetaMember* d = dn2cpp_meta_desc_of(row);
+    if (d == nullptr || (d->genericArity != 0 && row->genericArgs == nullptr))
+        return {};
+    return { d->answer, (d->ilAttrs & DN2CPP_MA_VIRTUAL) != 0 ? d->body : d->answer };
 }
 
 static Dn2CppMetadataHandle<Dn2CppMethodInfo> dn2cpp_canonical_method_definition(
@@ -4593,7 +4668,7 @@ static void dn2cpp_validate_generic_arguments(const Dn2CppMethodGenericParameter
 }
 
 static void dn2cpp_validate_closed_type_arguments(const Dn2CppTypeInfo* definition,
-    const std::vector<const Dn2CppTypeInfo*>& arguments)
+    const std::vector<const Dn2CppTypeInfo*>& arguments, bool fromIL)
 {
     std::lock_guard<std::recursive_mutex> lock(g_formal_types_mtx);
     const auto* metadata = definition->reflection().genericMetadata;
@@ -4601,7 +4676,11 @@ static void dn2cpp_validate_closed_type_arguments(const Dn2CppTypeInfo* definiti
         return;
     // A known type formation can keep its constraints without keeping member rows.
     if (!metadata->parameterMetadataAvailable)
+    {
+        if (fromIL)
+            return;
         dn2cpp_require_metadata(definition);
+    }
     dn2cpp_validate_generic_arguments(metadata->parameters, arguments, arguments, {});
 }
 
@@ -5695,6 +5774,17 @@ void dn2cpp_throw_target_invocation(Dn2CppObject* inner)
         kDn2CppUnretainedMember, "method", name);
 }
 
+// The table of an emitted type names no initializer; the interpreter runs it.
+static bool dn2cpp_initialize_emitted(const Dn2CppTypeInfo* ti)
+{
+    const auto* rows = (ti->flags & DN2CPP_TF_PATCH) == 0 ? nullptr
+        : dn2cpp_emitted_rows.load(std::memory_order_acquire);
+    if (rows == nullptr)
+        return false;
+    rows->initialize(ti);
+    return true;
+}
+
 void dn2cpp_run_class_constructor(const Dn2CppTypeInfo* ti)
 {
     if (ti == nullptr)
@@ -5707,6 +5797,8 @@ void dn2cpp_run_class_constructor(const Dn2CppTypeInfo* ti)
         dn2cpp_run_initializer(reflection.ensureInitializer);
         return;
     }
+    if (dn2cpp_initialize_emitted(ti))
+        return;
     // Runtime-owned statics and trimmed member tables never decide this.
     if ((reflection.activation & DN2CPP_TA_UNRETAINED_CCTOR) == 0)
         return;
@@ -6303,8 +6395,7 @@ static Dn2CppObject* dn2cpp_invoke_pointer_result(int32_t attrs, const Dn2CppTyp
 
 // The generic context a static row taking it (DN2CPP_MTHA_CONTEXTARG) runs with: the
 // table of the clone of the row's level that `declaring` or the reflected type is.
-static Dn2CppObject* dn2cpp_invoke_context_arg(const Dn2CppTypeInfo* declaring,
-    const Dn2CppTypeInfo* reflected)
+Dn2CppObject* dn2cpp_invoke_context_arg(const Dn2CppTypeInfo* declaring, const Dn2CppTypeInfo* reflected)
 {
     const Dn2CppTypeInfo* clone = dn2cpp_invoke_declaring(declaring, reflected);
     if ((clone->flags & DN2CPP_TF_RUNTIME_SYNTH) == 0 || clone->rgctx == nullptr)
@@ -6558,7 +6649,7 @@ static Dn2CppObject* dn2cpp_field_literal(const Dn2CppFieldInfo* row)
     {
         try
         {
-            row->getter(nullptr);
+            dn2cpp_field_run_getter(f, row, nullptr);
         }
         catch (Dn2CppInvokerMissing& refusal)
         {
@@ -7261,6 +7352,8 @@ Dn2CppObject* dn2cpp_methodref_invoke(Dn2CppMethodRef* m, Dn2CppObject* obj, Dn2
             dn2cpp_throw_initializer_member_access(declaring);
         if (args != nullptr && args->length != 0)
             dn2cpp_throw_invoke_parameter_count();
+        if (dn2cpp_initialize_emitted(declaring))
+            return nullptr;
         auto ensure = declaring->reflection().ensureInitializer;
         if (ensure == nullptr || mi->fnPtr == nullptr)
             dn2cpp_throw_invoke_unavailable(mi, declaring);
@@ -7587,6 +7680,180 @@ static bool dn2cpp_dgbind_instance_of(const Dn2CppObject* obj, const Dn2CppTypeI
         && dn2cpp_typeinfo_assignable(from, to) != 0;
 }
 
+// Whether a delegate of type `dti` binds `row`, running on `declTi`, in `mode`: the
+// bound object or open receiver, the remaining parameters and the result.
+static bool dn2cpp_dgbind_fits(const Dn2CppTypeInfo* dti, Dn2CppMetadataHandle<Dn2CppMethodInfo> inv,
+    const Dn2CppMethodInfo& row, const Dn2CppTypeInfo* declTi, int32_t mode, const Dn2CppObject* target)
+{
+    if (mode == DN2CPP_DGBIND_CLOSED_INSTANCE && target != nullptr
+        && !dn2cpp_dgbind_instance_of(target, declTi))
+        return false;
+    if (mode == DN2CPP_DGBIND_OPEN_INSTANCE)
+    {
+        // A value-type receiver would need a byref first argument (real .NET's
+        // open-instance-over-struct shape) — not modeled.
+        if ((declTi->flags & DN2CPP_TF_VALUETYPE) != 0)
+            dn2cpp_throw_platform_not_supported(
+                "CreateDelegate: an open-instance delegate over a value-type receiver is not supported");
+        if (inv->parameters[0]->passKind != 0
+            || !dn2cpp_dgbind_widens(inv->parameters[0]->paramType, declTi))
+            return false;
+    }
+    if (mode == DN2CPP_DGBIND_CLOSED_STATIC)
+    {
+        // .NET's first-argument binding stores the bound object unconverted, so
+        // the method's first parameter must be a reference type (a value-typed
+        // first parameter is ArgumentException in real .NET too).
+        const Dn2CppTypeInfo* p0 = row.parameters[0]->paramType;
+        if (row.parameters[0]->passKind != 0 || (p0->flags & DN2CPP_TF_VALUETYPE) != 0)
+            return false;
+        if (target != nullptr && !dn2cpp_dgbind_instance_of(target, p0))
+            return false;
+    }
+    // Remaining parameters: delegate argument j feeds method parameter
+    // (j - dgFirst) + mFirst; contravariant reference widening allowed.
+    const int32_t dgArity = inv->paramCount;
+    int32_t dgFirst = (mode == DN2CPP_DGBIND_OPEN_INSTANCE) ? 1 : 0;
+    int32_t mFirst = (mode == DN2CPP_DGBIND_CLOSED_STATIC) ? 1 : 0;
+    bool unknown = false;
+    for (int32_t j = dgFirst; j < dgArity; j++)
+        if (!dn2cpp_dgbind_parameter(*inv->parameters[j],
+            *row.parameters[mFirst + (j - dgFirst)], true, unknown, dti, declTi))
+            return false;
+    // Return: covariant reference widening from the method's to the delegate's.
+    if (!dn2cpp_dgbind_return(row, *inv, true, unknown, declTi, dti))
+        return false;
+    dn2cpp_dgbind_require_signature(unknown);
+    return true;
+}
+
+// The delegate over a bound row, entered through `entry`. An `exact` binding runs the
+// row's own body on every receiver, as ldftn names it.
+static Dn2CppObject* dn2cpp_dgbind_new(const Dn2CppTypeInfo* dti, void* entry,
+    Dn2CppMetadataHandle<Dn2CppMethodInfo> mi, const Dn2CppMethodInfo& row, const Dn2CppTypeInfo* declTi,
+    const Dn2CppTypeInfo* reflectedType, int32_t mode, Dn2CppObject* target, bool exact)
+{
+    const bool mStatic = (row.attrs & DN2CPP_MTHA_STATIC) != 0;
+    // The shape binds; only now can the image refuse. A bodiless virtual row
+    // (abstract or interface) binds the receiver's slot at each call, as
+    // MethodInfo.Invoke does, and a generic virtual row its dispatcher. A boxed
+    // value has no vtable, so a class row bound to one runs its own body. A binding
+    // closed over null and a static binding run the row's own body, and a bodiless
+    // row faults when called (dn2cpp_reflbind_invoke).
+    bool nullBound = mode == DN2CPP_DGBIND_CLOSED_INSTANCE && target == nullptr;
+    bool slotBound = !exact && !mStatic && !nullBound && row.vtableSlot >= 0 && (row.ilAttrs & DN2CPP_MA_VIRTUAL) != 0
+        && ((declTi->flags & DN2CPP_TF_INTERFACE) != 0
+            || ((declTi->flags & DN2CPP_TF_VALUETYPE) == 0
+                && (target == nullptr || target->type->vtable != nullptr)));
+    if (!exact && !slotBound && !mStatic && !nullBound && row.genericParamCount != 0)
+        slotBound = dn2cpp_gvm_row_dispatch_of(row) != nullptr;
+    bool bodiless = (nullBound || mStatic) && (row.ilAttrs & DN2CPP_MA_ABSTRACT) != 0;
+    // A metadata-answered row needs no body; dn2cpp_invoke_row answers it.
+    bool answered = (row.attrs & DN2CPP_MTHA_METAANSWER) != 0;
+    if (!bodiless && !answered
+        && (row.invoker == nullptr || (row.fnPtr == nullptr && !slotBound))
+        && (dn2cpp_il_fallback == nullptr || !dn2cpp_il_fallback->body(mi)))
+        dn2cpp_throw_invoke_unavailable(mi, reflectedType);
+    auto* node = static_cast<Dn2CppReflBind*>(dn2cpp_alloc(sizeof(Dn2CppReflBind)));
+    node->type = &dn2cpp_reflbind_type;
+    node->method = mi;
+    dn2cpp_gc_store_ref(&node->target, target);
+    node->mode = mode;
+    node->virtualRow = !exact && (row.ilAttrs & DN2CPP_MA_VIRTUAL) != 0 ? 1 : 0;
+    node->slotKind = DN2CPP_DGBIND_SLOT_CLASS;
+    node->slot = -1;
+    if (node->virtualRow != 0 && mode == DN2CPP_DGBIND_CLOSED_INSTANCE && target != nullptr)
+    {
+        // An Object or ValueType row names Object's member, whose class slot every
+        // type shares (Dn2CppItfImplSlots).
+        if (answered)
+        {
+            const int32_t member = dn2cpp_meta_object_virtual_index(dn2cpp_meta_desc_of(mi));
+            if (member >= 0)
+            {
+                node->slotKind = DN2CPP_DGBIND_SLOT_OBJECT;
+                node->slot = member;
+            }
+        }
+        else if (row.vtableSlot >= 0 && row.genericParamCount == 0)
+        {
+            if ((declTi->flags & DN2CPP_TF_INTERFACE) != 0)
+            {
+                node->slotKind = DN2CPP_DGBIND_SLOT_INTERFACE;
+                node->slot = row.vtableSlot;
+            }
+            else if ((declTi->flags & DN2CPP_TF_VALUETYPE) == 0 && target->type->vtable != nullptr)
+                node->slot = row.vtableSlot;
+        }
+    }
+    node->parameters = row.parameters;
+    // What .NET faults a call with before the body runs. A binding closed over a
+    // receiver always calls with it. A null receiver runs the row's own body with a
+    // null `this`, as .NET's call does, except where .NET dereferences it first: an
+    // open binding of a virtual row dispatches on it. A binding closed over null
+    // and a static binding never dispatch, so a bodiless row there is bad IL. The own
+    // body runs only where it tolerates the null receiver as .NET's does
+    // (DN2CPP_MTHA_NULLSAFE, and the System.Object and System.ValueType rows the
+    // runtime answers) or reads only its generic context off it
+    // (DN2CPP_MTHA_NULLCONTEXT), or keeps null while reading the context separately
+    // (DN2CPP_MTHA_NULLCTX_NULL); any other faults as .NET's dereference of the
+    // receiver would.
+    node->declaring = declTi;
+    if (bodiless)
+        node->fault = DN2CPP_DGBIND_FAULT_NULL_BODILESS;
+    else if (mStatic || (mode == DN2CPP_DGBIND_CLOSED_INSTANCE && target != nullptr))
+        node->fault = DN2CPP_DGBIND_FAULT_NONE;
+    else if (!exact && mode == DN2CPP_DGBIND_OPEN_INSTANCE && (row.ilAttrs & DN2CPP_MA_VIRTUAL) != 0)
+        node->fault = DN2CPP_DGBIND_FAULT_NULL_RECEIVER;
+    else if ((row.attrs & (DN2CPP_MTHA_NULLSAFE | DN2CPP_MTHA_NULLCONTEXT | DN2CPP_MTHA_NULLCTX_NULL)) != 0
+        && dn2cpp_null_lookups_hit(row.attrs, declTi))
+        node->fault = DN2CPP_DGBIND_FAULT_NULL_RECEIVER;
+    else if ((row.attrs & DN2CPP_MTHA_NULLSAFE) != 0
+        || (answered && (declTi->flags & DN2CPP_TF_VALUETYPE) == 0))
+        node->fault = DN2CPP_DGBIND_FAULT_NONE;
+    else if ((row.attrs & DN2CPP_MTHA_NULLCONTEXT) != 0)
+        node->fault = DN2CPP_DGBIND_FAULT_NULL_CONTEXT;
+    else if ((row.attrs & DN2CPP_MTHA_NULLCTX_NULL) != 0)
+        node->fault = DN2CPP_DGBIND_FAULT_NULL_CTX_NULL;
+    else
+        node->fault = DN2CPP_DGBIND_FAULT_NULL_RECEIVER;
+    size_t sz = sizeof(Dn2CppDelegate);
+    if (dti->instanceSize > 0 && static_cast<size_t>(dti->instanceSize) > sz)
+        sz = static_cast<size_t>(dti->instanceSize);
+    auto* dg = static_cast<Dn2CppDelegate*>(dn2cpp_alloc(sz));
+    dg->type = dti;
+    dn2cpp_gc_store_ref(&dg->target, reinterpret_cast<Dn2CppObject*>(node));
+    dg->method = entry;
+    dg->prev = nullptr;
+    return reinterpret_cast<Dn2CppObject*>(dg);
+}
+
+// The delegate constructor of an interpreted image, over the method pointer it loaded.
+// As .NET's, it tells an open delegate from a closed one by the parameter counts and
+// ignores the target of an open one. Null when the method does not fit the delegate.
+Dn2CppObject* dn2cpp_delegate_bind_row(const Dn2CppTypeInfo* dti, void* entry, Dn2CppObject* target,
+                                       Dn2CppMetadataHandle<Dn2CppMethodInfo> mi, const Dn2CppTypeInfo* reflected,
+                                       bool exact)
+{
+    const auto rowView = mi.operator->();
+    const Dn2CppMethodInfo& row = *rowView.operator->();
+    const Dn2CppTypeInfo* declaring = dn2cpp_invoke_declaring(row.declaringType, reflected);
+    const Dn2CppMetadataHandle<Dn2CppMethodInfo> inv = dn2cpp_delegate_invoke_row(dti);
+    const bool isStatic = (row.attrs & DN2CPP_MTHA_STATIC) != 0;
+    const int32_t bound = inv == nullptr ? -1 : row.paramCount + (isStatic ? 0 : 1) - inv->paramCount;
+    if (bound != 0 && bound != 1)
+        return nullptr;
+    if (bound == 0)
+        target = nullptr;
+    else if (!isStatic && target == nullptr)
+        dn2cpp_throw_delegate_null_this();
+    const int32_t mode = isStatic ? (bound == 0 ? DN2CPP_DGBIND_OPEN_STATIC : DN2CPP_DGBIND_CLOSED_STATIC)
+        : (bound == 0 ? DN2CPP_DGBIND_OPEN_INSTANCE : DN2CPP_DGBIND_CLOSED_INSTANCE);
+    if (!dn2cpp_dgbind_fits(dti, inv, row, declaring, mode, target))
+        return nullptr;
+    return dn2cpp_dgbind_new(dti, entry, mi, row, declaring, declaring, mode, target, exact);
+}
+
 Dn2CppObject* dn2cpp_delegate_create(Dn2CppType* dt, Dn2CppObject* target,
                                      Dn2CppMethodRef* m, int32_t closedForm,
                                      int32_t throwOnFailure, bool fromDelegate)
@@ -7631,7 +7898,10 @@ Dn2CppObject* dn2cpp_delegate_create(Dn2CppType* dt, Dn2CppObject* target,
         dn2cpp_throw_platform_not_supported(
             "CreateDelegate: the delegate type carries no reflected Invoke row in this image");
     void* tramp = nullptr;
-    for (int32_t i = 0; i < dn2cpp_delegate_refl_registry_count; i++)
+    if ((row.declaringType->flags & DN2CPP_TF_PATCH) != 0)
+        if (const auto* rows = dn2cpp_emitted_rows.load(std::memory_order_acquire))
+            tramp = rows->delegateThunk(dti);
+    for (int32_t i = 0; tramp == nullptr && i < dn2cpp_delegate_refl_registry_count; i++)
         if (dn2cpp_delegate_refl_registry[i].ti == dti)
         {
             tramp = dn2cpp_delegate_refl_registry[i].tramp;
@@ -7674,44 +7944,8 @@ Dn2CppObject* dn2cpp_delegate_create(Dn2CppType* dt, Dn2CppObject* target,
     // A template level's row binds and runs on the clone level the MethodInfo was
     // obtained through, as Invoke's do.
     const Dn2CppTypeInfo* declTi = dn2cpp_invoke_declaring(row.declaringType, m->reflectedType);
-    if (mode == DN2CPP_DGBIND_CLOSED_INSTANCE && target != nullptr
-        && !dn2cpp_dgbind_instance_of(target, declTi))
+    if (!dn2cpp_dgbind_fits(dti, inv, row, declTi, mode, target))
         return fail();
-    if (mode == DN2CPP_DGBIND_OPEN_INSTANCE)
-    {
-        // A value-type receiver would need a byref first argument (real .NET's
-        // open-instance-over-struct shape) — not modeled.
-        if ((declTi->flags & DN2CPP_TF_VALUETYPE) != 0)
-            dn2cpp_throw_platform_not_supported(
-                "CreateDelegate: an open-instance delegate over a value-type receiver is not supported");
-        if (inv->parameters[0]->passKind != 0
-            || !dn2cpp_dgbind_widens(inv->parameters[0]->paramType, declTi))
-            return fail();
-    }
-    if (mode == DN2CPP_DGBIND_CLOSED_STATIC)
-    {
-        // .NET's first-argument binding stores the bound object unconverted, so
-        // the method's first parameter must be a reference type (a value-typed
-        // first parameter is ArgumentException in real .NET too).
-        const Dn2CppTypeInfo* p0 = row.parameters[0]->paramType;
-        if (row.parameters[0]->passKind != 0 || (p0->flags & DN2CPP_TF_VALUETYPE) != 0)
-            return fail();
-        if (target != nullptr && !dn2cpp_dgbind_instance_of(target, p0))
-            return fail();
-    }
-    // Remaining parameters: delegate argument j feeds method parameter
-    // (j - dgFirst) + mFirst; contravariant reference widening allowed.
-    int32_t dgFirst = (mode == DN2CPP_DGBIND_OPEN_INSTANCE) ? 1 : 0;
-    int32_t mFirst = (mode == DN2CPP_DGBIND_CLOSED_STATIC) ? 1 : 0;
-    bool unknown = false;
-    for (int32_t j = dgFirst; j < dgArity; j++)
-        if (!dn2cpp_dgbind_parameter(*inv->parameters[j],
-            *row.parameters[mFirst + (j - dgFirst)], true, unknown, dti, declTi))
-            return fail();
-    // Return: covariant reference widening from the method's to the delegate's.
-    if (!dn2cpp_dgbind_return(row, *inv, true, unknown, declTi, dti))
-        return fail();
-    dn2cpp_dgbind_require_signature(unknown);
     // A static virtual interface member binds its own body, which an abstract one
     // lacks. Over a first argument .NET looks the member up on that argument's type,
     // which yields the same body only where the type implements the interface.
@@ -7724,98 +7958,7 @@ Dn2CppObject* dn2cpp_delegate_create(Dn2CppType* dt, Dn2CppObject* target,
     // even a final one and under throwOnBindFailure: false.
     if (mode == DN2CPP_DGBIND_OPEN_INSTANCE && row.genericParamCount != 0 && (row.ilAttrs & DN2CPP_MA_VIRTUAL) != 0)
         dn2cpp_throw_reflection_fault(&dn2cpp_not_supported_exception_type, nullptr, 0x80131515u);
-    // The shape binds; only now can the image refuse. A bodiless virtual row
-    // (abstract or interface) binds the receiver's slot at each call, as
-    // MethodInfo.Invoke does, and a generic virtual row its dispatcher. A boxed
-    // value has no vtable, so a class row bound to one runs its own body. A binding
-    // closed over null and a static binding run the row's own body, and a bodiless
-    // row faults when called (dn2cpp_reflbind_invoke).
-    bool nullBound = mode == DN2CPP_DGBIND_CLOSED_INSTANCE && target == nullptr;
-    bool slotBound = !mStatic && !nullBound && row.vtableSlot >= 0 && (row.ilAttrs & DN2CPP_MA_VIRTUAL) != 0
-        && ((declTi->flags & DN2CPP_TF_INTERFACE) != 0
-            || ((declTi->flags & DN2CPP_TF_VALUETYPE) == 0
-                && (target == nullptr || target->type->vtable != nullptr)));
-    if (!slotBound && !mStatic && !nullBound && row.genericParamCount != 0)
-        slotBound = dn2cpp_gvm_row_dispatch_of(row) != nullptr;
-    bool bodiless = (nullBound || mStatic) && (row.ilAttrs & DN2CPP_MA_ABSTRACT) != 0;
-    // A metadata-answered row needs no body; dn2cpp_invoke_row answers it.
-    bool answered = (row.attrs & DN2CPP_MTHA_METAANSWER) != 0;
-    if (!bodiless && !answered
-        && (row.invoker == nullptr || (row.fnPtr == nullptr && !slotBound))
-        && (dn2cpp_il_fallback == nullptr || !dn2cpp_il_fallback->body(mi)))
-        dn2cpp_throw_invoke_unavailable(mi, m->reflectedType);
-    auto* node = static_cast<Dn2CppReflBind*>(dn2cpp_alloc(sizeof(Dn2CppReflBind)));
-    node->type = &dn2cpp_reflbind_type;
-    node->method = mi;
-    dn2cpp_gc_store_ref(&node->target, target);
-    node->mode = mode;
-    node->virtualRow = (row.ilAttrs & DN2CPP_MA_VIRTUAL) != 0 ? 1 : 0;
-    node->slotKind = DN2CPP_DGBIND_SLOT_CLASS;
-    node->slot = -1;
-    if (node->virtualRow != 0 && mode == DN2CPP_DGBIND_CLOSED_INSTANCE && target != nullptr)
-    {
-        // An Object or ValueType row names Object's member, whose class slot every
-        // type shares (Dn2CppItfImplSlots).
-        if (answered)
-        {
-            const int32_t member = dn2cpp_meta_object_virtual_index(dn2cpp_meta_desc_of(mi));
-            if (member >= 0)
-            {
-                node->slotKind = DN2CPP_DGBIND_SLOT_OBJECT;
-                node->slot = member;
-            }
-        }
-        else if (row.vtableSlot >= 0 && row.genericParamCount == 0)
-        {
-            if ((declTi->flags & DN2CPP_TF_INTERFACE) != 0)
-            {
-                node->slotKind = DN2CPP_DGBIND_SLOT_INTERFACE;
-                node->slot = row.vtableSlot;
-            }
-            else if ((declTi->flags & DN2CPP_TF_VALUETYPE) == 0 && target->type->vtable != nullptr)
-                node->slot = row.vtableSlot;
-        }
-    }
-    node->parameters = row.parameters;
-    // What .NET faults a call with before the body runs. A binding closed over a
-    // receiver always calls with it. A null receiver runs the row's own body with a
-    // null `this`, as .NET's call does, except where .NET dereferences it first: an
-    // open binding of a virtual row dispatches on it. A binding closed over null
-    // and a static binding never dispatch, so a bodiless row there is bad IL. The own
-    // body runs only where it tolerates the null receiver as .NET's does
-    // (DN2CPP_MTHA_NULLSAFE, and the System.Object and System.ValueType rows the
-    // runtime answers) or reads only its generic context off it
-    // (DN2CPP_MTHA_NULLCONTEXT), or keeps null while reading the context separately
-    // (DN2CPP_MTHA_NULLCTX_NULL); any other faults as .NET's dereference of the
-    // receiver would.
-    node->declaring = declTi;
-    if (bodiless)
-        node->fault = DN2CPP_DGBIND_FAULT_NULL_BODILESS;
-    else if (mStatic || (mode == DN2CPP_DGBIND_CLOSED_INSTANCE && target != nullptr))
-        node->fault = DN2CPP_DGBIND_FAULT_NONE;
-    else if (mode == DN2CPP_DGBIND_OPEN_INSTANCE && (row.ilAttrs & DN2CPP_MA_VIRTUAL) != 0)
-        node->fault = DN2CPP_DGBIND_FAULT_NULL_RECEIVER;
-    else if ((row.attrs & (DN2CPP_MTHA_NULLSAFE | DN2CPP_MTHA_NULLCONTEXT | DN2CPP_MTHA_NULLCTX_NULL)) != 0
-        && dn2cpp_null_lookups_hit(row.attrs, declTi))
-        node->fault = DN2CPP_DGBIND_FAULT_NULL_RECEIVER;
-    else if ((row.attrs & DN2CPP_MTHA_NULLSAFE) != 0
-        || (answered && (declTi->flags & DN2CPP_TF_VALUETYPE) == 0))
-        node->fault = DN2CPP_DGBIND_FAULT_NONE;
-    else if ((row.attrs & DN2CPP_MTHA_NULLCONTEXT) != 0)
-        node->fault = DN2CPP_DGBIND_FAULT_NULL_CONTEXT;
-    else if ((row.attrs & DN2CPP_MTHA_NULLCTX_NULL) != 0)
-        node->fault = DN2CPP_DGBIND_FAULT_NULL_CTX_NULL;
-    else
-        node->fault = DN2CPP_DGBIND_FAULT_NULL_RECEIVER;
-    size_t sz = sizeof(Dn2CppDelegate);
-    if (dti->instanceSize > 0 && static_cast<size_t>(dti->instanceSize) > sz)
-        sz = static_cast<size_t>(dti->instanceSize);
-    auto* dg = static_cast<Dn2CppDelegate*>(dn2cpp_alloc(sz));
-    dg->type = dti;
-    dn2cpp_gc_store_ref(&dg->target, reinterpret_cast<Dn2CppObject*>(node));
-    dg->method = tramp;
-    dg->prev = nullptr;
-    return reinterpret_cast<Dn2CppObject*>(dg);
+    return dn2cpp_dgbind_new(dti, tramp, mi, row, declTi, m->reflectedType, mode, target, false);
 }
 
 // Delegate name binding uses the host's CLR invariant uppercase mapping.
@@ -8589,6 +8732,15 @@ static bool dn2cpp_qualifier_names(const char* qualifier, size_t qualifierLength
     return args == arity;
 }
 
+static std::atomic<Dn2CppPatchVirtualMethodResolver> g_patch_virtual_method_resolver{nullptr};
+
+// The interpreted method that fills class slot `slot` of `receiver`, if one does.
+static Dn2CppMetadataHandle<Dn2CppMethodInfo> dn2cpp_patch_virtual_method(const Dn2CppTypeInfo* receiver, int32_t slot)
+{
+    const auto resolver = g_patch_virtual_method_resolver.load(std::memory_order_acquire);
+    return resolver != nullptr ? resolver(receiver, slot) : Dn2CppMetadataHandle<Dn2CppMethodInfo>{};
+}
+
 // The class override of vtable slot `slot` bound for `receiver`, searched below
 // `owner`. Slots are chain-consistent, so the first row on the slot is the
 // override. A stripped level is passed only when its vtable provably inherits the
@@ -8596,6 +8748,10 @@ static bool dn2cpp_qualifier_names(const char* qualifier, size_t qualifierLength
 static Dn2CppMetadataHandle<Dn2CppMethodInfo> dn2cpp_delegate_class_virtual_target(
     const Dn2CppTypeInfo* receiver, const Dn2CppTypeInfo* owner, int32_t slot)
 {
+    // An emitted override can have a slot of its own beside the one it overrides.
+    if ((receiver->flags & DN2CPP_TF_PATCH) != 0)
+        if (const auto own = dn2cpp_patch_virtual_method(receiver, slot))
+            return own;
     for (const Dn2CppTypeInfo* ti = receiver; ti != nullptr && ti != owner; ti = ti->base)
     {
         if ((ti->flags & DN2CPP_TF_METADATA_STRIPPED) != 0)
@@ -8697,6 +8853,24 @@ bool dn2cpp_delegate_selected_key(const Dn2CppDelegateMethodIdentity* identity,
         if (owner != nullptr && receiver != nullptr)
             owner = dn2cpp_invoke_declaring(owner, receiver);
         return owner != nullptr;
+    }
+    // No recorded case names a patch receiver: its own override answers, else the
+    // compiled level it inherits the body from.
+    if (owner != nullptr && identity->genericArgCount == 0 && (receiver->flags & DN2CPP_TF_PATCH) != 0
+        && (owner->flags & (DN2CPP_TF_INTERFACE | DN2CPP_TF_METADATA_STRIPPED)) == 0)
+    {
+        const auto declared = dn2cpp_delegate_find_method(owner, token, 0,
+            [](int32_t) -> const Dn2CppTypeInfo* { return nullptr; });
+        if (declared && declared->vtableSlot >= 0)
+        {
+            if (const auto selected = dn2cpp_patch_virtual_method(receiver, declared->vtableSlot))
+            {
+                owner = selected->declaringType;
+                token = selected->metadataToken;
+                return true;
+            }
+            receiver = dn2cpp_aot_level(receiver);
+        }
     }
     if (owner != nullptr && (owner->flags & DN2CPP_TF_INTERFACE) != 0 && identity->interfaceSlot >= 0)
     {
@@ -9066,9 +9240,9 @@ void dn2cpp_set_object_virtual_inheritance(const Dn2CppObjectVirtualInheritance*
 
 // The method a callvirt of Object or ValueType virtual `d` runs on a `receiver`: the
 // most derived row overriding it, else the ValueType or Object row. A patch receiver
-// runs its nearest AOT ancestor's, since a patch type overrides no Object virtual and
-// copies its base's dispatch fields. A row whose level dn2cpp_object_slot_settles
-// accepts is the answer, so no level above it is read. Short of that, null once a
+// without an override runs its nearest AOT ancestor's. A row whose level
+// dn2cpp_object_slot_settles accepts is the answer, so no level above it is read.
+// Short of that, null once a
 // level dn2cpp_meta_level_passes refuses lies in between, unless raw metadata proves
 // it inherits this virtual. A stripped level throws through
 // dn2cpp_require_metadata when the answer needs its rows, and is passed when its
@@ -9078,6 +9252,11 @@ static Dn2CppMetadataHandle<Dn2CppMethodInfo> dn2cpp_object_virtual_target(
 {
     const Dn2CppMetaMember* root = std::strcmp(d->typeName, "System.Object") == 0
         ? d : dn2cpp_meta_object_counterpart(d);
+    // The first class slots are Finalize, ToString, Equals and GetHashCode.
+    const int32_t index = dn2cpp_meta_object_virtual_index(root);
+    if (index >= 0 && (receiver->flags & DN2CPP_TF_PATCH) != 0)
+        if (const auto own = dn2cpp_patch_virtual_method(receiver, (index + 1) % 4))
+            return own;
     const Dn2CppTypeInfo* aot = dn2cpp_aot_level(receiver);
     if (!requireMetadata)
         if (const auto* renamed = dn2cpp_renamed_slot_body_of(dn2cpp_recorded_receiver(aot, false),
@@ -9181,8 +9360,6 @@ static const Dn2CppMetaMember* dn2cpp_object_dispatch_member(const void* fn, boo
     return nullptr;
 }
 
-static std::atomic<Dn2CppPatchVirtualMethodResolver> g_patch_virtual_method_resolver{nullptr};
-
 void dn2cpp_set_patch_virtual_method_resolver(Dn2CppPatchVirtualMethodResolver resolver)
 {
     g_patch_virtual_method_resolver.store(resolver, std::memory_order_release);
@@ -9237,6 +9414,27 @@ static Dn2CppMetadataHandle<Dn2CppMethodInfo> dn2cpp_reflbind_method(const Dn2Cp
     else if ((owner->flags & DN2CPP_TF_VALUETYPE) == 0)
         hit = dn2cpp_delegate_class_virtual_target(receiver, owner, decl.vtableSlot);
     return hit ? hit : mi;
+}
+
+static bool dn2cpp_reflbind_receiver_described(const Dn2CppTypeInfo* receiver);
+
+// Rewrites the identity of a virtual binding of `mi` over `receiver` to the method it
+// runs, unless the rows that would tell are trimmed.
+void dn2cpp_delegate_select_identity(Dn2CppMetadataHandle<Dn2CppMethodInfo> mi, Dn2CppObject* receiver,
+    Dn2CppDelegateMethodIdentity& identity)
+{
+    if (!dn2cpp_reflbind_receiver_described(receiver->type))
+        return;
+    Dn2CppReflBind bind{};
+    bind.method = mi;
+    bind.target = receiver;
+    bind.mode = DN2CPP_DGBIND_CLOSED_INSTANCE;
+    const auto selected = dn2cpp_reflbind_method(&bind);
+    if (!selected)
+        return;
+    const Dn2CppMethodInfo row = *selected;
+    identity = { dn2cpp_invoke_declaring(row.declaringType, receiver->type), row.metadataToken,
+        row.genericParamCount, row.genericArgs, false, 0, nullptr, 0, nullptr, -1 };
 }
 
 // Whether the member tables dn2cpp_reflbind_method reads for `receiver` are all
@@ -9510,6 +9708,10 @@ Dn2CppObject* dn2cpp_delegate_get_method(Dn2CppObject* d)
             dn2cpp_throw(dn2cpp_exception_new(&dn2cpp_invalid_cast_exception_type,
                 dn2cpp_string_from_utf8(message, static_cast<int32_t>(sizeof message - 1)), nullptr));
         }
+        if ((bound->declaringType->flags & DN2CPP_TF_PATCH) != 0)
+            if (const auto* rows = dn2cpp_emitted_rows.load(std::memory_order_acquire))
+                if (auto* identity = rows->delegateMethod(bound.native()))
+                    return identity;
         // Declaring-normalized: .NET's delegate.Method is the declaring-typed
         // instance even when the delegate was created from a derived-reflected row. A
         // template row's declaring type is the clone level the binding runs on.
@@ -11215,8 +11417,9 @@ Dn2CppObject* dn2cpp_type_get_member_same_metadata(Dn2CppType* t, Dn2CppObject* 
 
 // The custom-attribute table of a reflected element handle, dispatched on the managed
 // object header (a Type / FieldInfo / MethodInfo|ConstructorInfo / PropertyInfo /
-// ParameterInfo). Returns nullptr/0 for an element with no reflected attributes.
-static Dn2CppMetadataTable<Dn2CppAttrInfo> dn2cpp_member_custom_attrs(Dn2CppObject* m, int32_t* count)
+// ParameterInfo). Returns nullptr/0 for an element with no reflected attributes. An
+// interpreted element whose attributes were not recorded has a negative count.
+static Dn2CppMetadataTable<Dn2CppAttrInfo> dn2cpp_recorded_custom_attrs(Dn2CppObject* m, int32_t* count)
 {
     *count = 0;
     if (m != nullptr && m->type == &dn2cpp_runtime_module_type)
@@ -11240,8 +11443,6 @@ static Dn2CppMetadataTable<Dn2CppAttrInfo> dn2cpp_member_custom_attrs(Dn2CppObje
     if (dn2cpp_is_methodref_header(m->type))
     {
         Dn2CppMetadataHandle<Dn2CppMethodInfo> mi = reinterpret_cast<Dn2CppMethodRef*>(m)->method;
-        if ((mi->declaringType->flags & DN2CPP_TF_PATCH) != 0)
-            dn2cpp_throw_platform_not_supported("MethodInfo: patch custom attributes are not recorded in the image");
         *count = mi->customAttrCount;
         return mi->customAttrs;
     }
@@ -11259,11 +11460,7 @@ static Dn2CppMetadataTable<Dn2CppAttrInfo> dn2cpp_member_custom_attrs(Dn2CppObje
     }
     if (m->type == &dn2cpp_parameterinfo_type)
     {
-        const auto* parameter = reinterpret_cast<Dn2CppParamRef*>(m);
-        if (parameter->owner != nullptr
-            && (parameter->owner->declaringType->flags & DN2CPP_TF_PATCH) != 0)
-            dn2cpp_throw_platform_not_supported("ParameterInfo: patch custom attributes are not recorded in the image");
-        Dn2CppMetadataHandle<Dn2CppParamInfo> p = parameter->param;
+        Dn2CppMetadataHandle<Dn2CppParamInfo> p = reinterpret_cast<Dn2CppParamRef*>(m)->param;
         *count = p->customAttrCount;
         return p->customAttrs;
     }
@@ -11273,6 +11470,14 @@ static Dn2CppMetadataTable<Dn2CppAttrInfo> dn2cpp_member_custom_attrs(Dn2CppObje
         return ti->reflection().customAttrs;
     }
     return nullptr;
+}
+
+static Dn2CppMetadataTable<Dn2CppAttrInfo> dn2cpp_member_custom_attrs(Dn2CppObject* m, int32_t* count)
+{
+    const auto table = dn2cpp_recorded_custom_attrs(m, count);
+    if (*count < 0)
+        dn2cpp_throw_platform_not_supported("Reflection: the custom attributes of an interpreted member are not recorded in the image");
+    return table;
 }
 
 // The element an attribute read was asked of: `member`, or the assembly named
@@ -11949,10 +12154,36 @@ Dn2CppType* dn2cpp_assembly_get_type(const char* asmName, Dn2CppString* name,
         if (const Dn2CppTypeInfo* ti = dn2cpp_resolve_type_name(
                 key.data(), key.size(), 0, ignoreCase, asmName, asmName, asmName))
             return dn2cpp_get_type_from_handle(ti);
+        if (const auto* rows = dn2cpp_emitted_rows.load(std::memory_order_acquire))
+        {
+            const auto* types = rows->types(asmName);
+            Dn2CppType* found = nullptr;
+            for (int32_t i = 0; i < types->length; i++)
+            {
+                auto* type = reinterpret_cast<Dn2CppType*>(types->data[i]);
+                if (!dn2cpp_type_name_eq(type->typeInfo->name, key.data(), key.size(), ignoreCase != 0))
+                    continue;
+                if (found == nullptr)
+                    found = type;
+                else if (std::strcmp(found->typeInfo->name, type->typeInfo->name) == 0)
+                    dn2cpp_throw_not_supported_msg("Assembly.GetType cannot tell apart types of one name "
+                        "in dynamic assemblies of one name");
+            }
+            if (found != nullptr)
+                return found;
+        }
     }
     if (throwOnError)
         dn2cpp_throw_type_load();
     return nullptr;
+}
+
+// A handle is a name, so an emitted assembly named as a linked one answers for that one.
+int32_t dn2cpp_assembly_is_dynamic(const char* name)
+{
+    const auto* rows = dn2cpp_emitted_rows.load(std::memory_order_acquire);
+    return name != nullptr && rows != nullptr && dn2cpp_assembly_reg_find(name) == nullptr
+        && rows->types(name)->length != 0;
 }
 
 Dn2CppArrayRef* dn2cpp_assembly_get_modules(const char* name)
@@ -12403,7 +12634,8 @@ Dn2CppType* dn2cpp_type_make_array_type(Dn2CppType* t)
         return dn2cpp_get_type_from_handle(dn2cpp_array_ti(t->typeInfo, 1, false));
     if (dn2cpp_type_contains_generic_parameters(t->typeInfo))
         return dn2cpp_get_type_from_handle(dn2cpp_array_ti(t->typeInfo, 1, false));
-    if ((t->typeInfo->flags & DN2CPP_TF_ARRAY) != 0)
+    // No image could retain an array over a type made at run time.
+    if ((t->typeInfo->flags & (DN2CPP_TF_ARRAY | DN2CPP_TF_PATCH)) != 0)
         return dn2cpp_get_type_from_handle(dn2cpp_array_ti(t->typeInfo, 1));
     if (const auto* shape = dn2cpp_find_array_ti_rank(t->typeInfo, 1, false))
         return dn2cpp_get_type_from_handle(shape);

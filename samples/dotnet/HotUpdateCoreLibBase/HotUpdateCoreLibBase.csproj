@@ -13,6 +13,7 @@
     <!-- Compile-time surface for Dn2Cpp.Runtime.HotUpdate; the transpiler maps
          the call to the runtime intrinsic and auto-references its own copy. -->
     <ProjectReference Include="../../../src/Dn2Cpp.Runtime/Dn2Cpp.Runtime.csproj" />
+    <ProjectReference Include="../HotUpdateReflectionEmit/HotUpdateReflectionEmit.csproj" />
   </ItemGroup>
 
 </Project>

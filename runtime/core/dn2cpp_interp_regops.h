@@ -221,15 +221,16 @@ enum : uint32_t
     X(R_BOX, 164, C2) \
     X(R_UNBOX_ANY, 165, C2) \
     X(R_LDTOKEN, 166, C1) \
+    X(R_LDVIRTFTN, 167, C2) \
     /* managed pointers */ \
-    X(R_LDLOCA, 167, C2) \
-    X(R_LDFLDA, 168, C2) \
-    X(R_LDSFLDA, 169, C1) \
-    X(R_LDELEMA, 170, C3) \
-    X(R_UNBOX, 171, C2) \
-    X(R_LDIND, 172, C2) \
-    X(R_STIND, 173, C2) \
-    X(R_SIZEOF, 174, C1)
+    X(R_LDLOCA, 168, C2) \
+    X(R_LDFLDA, 169, C2) \
+    X(R_LDSFLDA, 170, C1) \
+    X(R_LDELEMA, 171, C3) \
+    X(R_UNBOX, 172, C2) \
+    X(R_LDIND, 173, C2) \
+    X(R_STIND, 174, C2) \
+    X(R_SIZEOF, 175, C1)
 
 enum Dn2CppRegOp : uint16_t
 {
@@ -247,7 +248,7 @@ enum : uint32_t
 };
 
 static_assert(kRegOpCount == R_SIZEOF + 1, "unexpected register opcode count");
-static_assert(R_INVALID == 0 && R_MOV == 1 && R_EXT == 159 && R_SIZEOF == 174,
+static_assert(R_INVALID == 0 && R_MOV == 1 && R_EXT == 159 && R_SIZEOF == 175,
     "the register opcode table anchors moved");
 
 // The list must stay sequential in value: positional lookups (the operand-class

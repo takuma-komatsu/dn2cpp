@@ -66,6 +66,7 @@ internal sealed class Module
     public required string Path;
     public bool IsTargetFramework;
     public bool IsILDietRewritten;
+    public bool? GeneratesIL;
     public NumberBigIntegerLayout? NumberBigInteger;
     /// <summary>The compilation this module belongs to; a <see cref="ClassInfo"/> reaches it
     /// through here to decode its own members on demand. A field rather than a static for the
@@ -818,7 +819,14 @@ internal sealed partial class Compilation
         cls.Namespace is "System.Reflection.Emit" or "System.Runtime.CompilerServices"
             or "System.Linq.Expressions"
         && !cls.IsValueType && !cls.IsEnum
-        && CoreIntrinsics.BdDynamicCodegen.Matches(GenericDefFullName(cls), name);
+        && GenericDefFullName(cls) is var definition
+        && !(RuntimeIL && CoreIntrinsics.RunsRuntimeEmit(definition, name))
+        && CoreIntrinsics.BdDynamicCodegen.Matches(definition, name);
+
+    /// <summary>The same surface for a type named without its members.</summary>
+    internal bool IsDynamicCodegenType(string defFullName) =>
+        CoreIntrinsics.IsDynamicCodegenType(defFullName)
+        && !(RuntimeIL && CoreIntrinsics.IsRuntimeEmitType(defFullName));
 
     /// <summary>Whether a method belongs to the absent socket / name-resolution platform
     /// layer (subtree cut at reachability, call/ldftn/ldvirtftn/newobj sites lowered to a
@@ -1930,6 +1938,10 @@ internal sealed partial class Compilation
 
     public TypeDesc? ResolveTypeRef(Module from, TypeReferenceHandle handle)
     {
+        // An emitted image names its own types by their definitions. Its assembly may share the
+        // name of one it refers to.
+        if (RuntimeImports?.Live is not null)
+            return null;
         var tr = from.Reader.GetTypeReference(handle);
         string ns = from.Reader.GetString(tr.Namespace);
         string name = from.Reader.GetString(tr.Name);
@@ -1994,6 +2006,8 @@ internal sealed partial class Compilation
         else if (type.ResolutionScope.Kind == HandleKind.AssemblyReference)
             assembly = module.Reader.GetString(module.Reader.GetAssemblyReference(
                 (AssemblyReferenceHandle)type.ResolutionScope).Name);
+        if (RuntimeImports?.Live is { } live)
+            full = live.KeyOf(handle, full);
         return TypeDesc.MakeExternal(full, module, handle, assembly);
     }
 
@@ -2268,6 +2282,11 @@ internal sealed partial class Compilation
         return parts.Count == 0 ? "" : string.Join(".", parts) + ".";
     }
 
+    /// <summary>The class around a nested one, or null for a top-level class and inside a
+    /// generic definition.</summary>
+    internal static ClassInfo? EnclosingClass(ClassInfo cls) => cls.Handle.IsNil ? null
+        : cls.Module.ClassMap.GetValueOrDefault(cls.Module.Reader.GetTypeDefinition(cls.Handle).GetDeclaringType());
+
     /// <summary>The CLR reflection name of a class — what real .NET reports as
     /// <c>Type.FullName</c>: for a nested type the declaring chain joined with
     /// '+' (<c>Ns.Outer+Mid+Leaf</c>), for everything else
@@ -2286,14 +2305,21 @@ internal sealed partial class Compilation
     {
         if (cls.Handle.IsNil || cls.Context.TypeArgs.Length > 0)
             return cls.FullName;
+        return EnclosingTypeName(cls) is { } enclosing ? enclosing + "+" + cls.Name : cls.FullName;
+    }
+
+    /// <summary>The CLR name of the type <paramref name="cls"/> or its generic definition is
+    /// nested in, or null for a top-level type.</summary>
+    internal static string? EnclosingTypeName(ClassInfo cls)
+    {
         try
         {
             var reader = cls.Module.Reader;
             var td = reader.GetTypeDefinition(cls.Handle);
             var declHandle = td.GetDeclaringType();
             if (declHandle.IsNil)
-                return cls.FullName;
-            var parts = new List<string> { cls.Name };
+                return null;
+            var parts = new List<string>();
             while (!declHandle.IsNil)
             {
                 var declTd = reader.GetTypeDefinition(declHandle);
@@ -2308,7 +2334,7 @@ internal sealed partial class Compilation
         {
             // Same posture as CppEmitter.IsNestedType: unreadable metadata
             // degrades to the bare name rather than failing the transpile.
-            return cls.FullName;
+            return null;
         }
     }
 
@@ -2636,8 +2662,9 @@ internal sealed partial class Compilation
                     // CLR name for a downstream consumer (the hot-update patch
                     // converter matches it against the base-image ABI manifest).
                     // The normal emit path never reads this list.
-                    cls.ExternalInterfaceNames.Add(extName);
-                else if (cls.Module == AppModule)
+                    cls.ExternalInterfaceNames.Add(RuntimeImports is null ? extName
+                        : ExternalTypeRef(module, (TypeReferenceHandle)ii.Interface).ExternalName!);
+                else if (cls.Module == AppModule && RuntimeImports?.Live is null)
                     throw new NotSupportedException($"{cls.FullName}: unsupported interface reference");
                 // Reference assemblies (a real CoreLib) carry closed/generic
                 // interface impls (IValueTaskSource<T>, ...) we don't model yet;

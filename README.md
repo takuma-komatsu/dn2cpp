@@ -275,6 +275,14 @@ iOS and consoles):
   Add ``--retain-il 'App::Example.Box`1'`` or `--retain-il App::Example.Api::Echo`
   to allow runtime specialization of those definitions. Each selector implies
   `--runtime-il`. See [the conversion boundary](docs/BPI-FORMAT.md#in-memory-conversion).
+- **Reflection.Emit (opt in).** The same `--runtime-il` base runs `DynamicMethod`
+  and the types that `AssemblyBuilder.DefineDynamicAssembly` and `TypeBuilder`
+  define. The image converts the emitted IL in the process, and the interpreter
+  executes it. The types and members that a library looks up at run time must be
+  in the image: preserve them with `--link-xml` or `[Preserve]`, and list closed
+  generics in `--hotupdate-refs`. `RuntimeFeature.IsDynamicCodeSupported` stays
+  `false`, so a library that tests it keeps its ahead-of-time path. See
+  [what emitted code can use](docs/ARCHITECTURE.md#reflectionemit).
 - **Patch imports.** Both modes use the base's normal stripping and reflection
   settings. Preserve the constructors, methods and fields that a patch imports
   with `--link-xml` or `[Preserve]`, including virtual and interface declarations
@@ -820,10 +828,11 @@ flowchart TB
 Settled boundaries shared with the IL2CPP family or imposed by AOT compilation. Each states
 *why* so it does not resurface as a ticket.
 
-- **`System.Reflection.Emit`, `dynamic`/DLR, and expression-tree `Compile()`.** No JIT
-  exists to emit into (the BPI hot-update interpreter executes baked bytecode with no
-  native codegen). Accepting an already compiled PE through `RunIL` does
-  not provide these APIs, `DynamicMethod`, or a compiler.
+- **Native code generation at run time, `dynamic`/DLR, and expression-tree `Compile()`.**
+  No JIT exists to emit into (the BPI interpreter executes converted bytecode with no
+  native codegen). `System.Reflection.Emit` is interpreted in a `--runtime-il` build and
+  throws in every other one. Neither it nor an already compiled PE through `RunIL`
+  provides the DLR or a compiler.
 - **Unrestricted `MakeGenericType`/`MakeGenericMethod` over missing AOT instantiations.** For a
   recognized `MakeGenericType` with statically known, constraint-satisfying arguments,
   dn2cpp first reuses an existing instantiation, next uses an eligible

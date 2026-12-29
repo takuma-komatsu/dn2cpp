@@ -87,7 +87,12 @@ internal sealed class SignatureProvider : ISignatureTypeProvider<TypeDesc, objec
         return TypeDesc.MakeGenericVar(index, isMethod: false);
     }
 
-    public TypeDesc GetModifiedType(TypeDesc modifier, TypeDesc unmodifiedType, bool isRequired) => unmodifiedType;
+    public TypeDesc GetModifiedType(TypeDesc modifier, TypeDesc unmodifiedType, bool isRequired)
+    {
+        if (_compilation.RuntimeImports is { } imports)
+            imports.Modifiers++;
+        return unmodifiedType;
+    }
 
     public TypeDesc GetPinnedType(TypeDesc elementType) => elementType;
 

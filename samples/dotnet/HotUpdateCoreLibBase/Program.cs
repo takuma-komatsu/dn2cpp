@@ -163,6 +163,18 @@ internal static class Program
             RuntimeILProbe.Race(typeof(string));
             return;
         }
+        // By name: only the Runtime IL image loads the library, whose DispatchProxy use
+        // no other image can compile.
+        if (args.Length > 0 && args[0] == "--reflection-emit")
+        {
+            Type.GetType("HotUpdateReflectionEmit.ReflectionEmitProbe, HotUpdateReflectionEmit")!.GetMethod("Run")!.Invoke(null, null);
+            return;
+        }
+        if (args.Length > 0 && args[0] == "--reflection-emit-refusals")
+        {
+            Type.GetType("HotUpdateReflectionEmit.ReflectionEmitProbe, HotUpdateReflectionEmit")!.GetMethod("Refusals")!.Invoke(null, null);
+            return;
+        }
         if (args.Length > 1 && args[0] == "--il-errors")
         {
             RuntimeILProbe.Errors(Convert.FromBase64String(args[1]));

@@ -191,8 +191,11 @@ internal readonly struct RSite
     public readonly RValue Receiver;
     public readonly RValue[] Operands;
     public readonly RValue TypeArgument;
+    /// <summary>What the call returns; empty unless the summarizer records results.</summary>
+    public readonly RValue Result;
 
-    public RSite(int offset, int token, ReflectionApi api, RValue receiver, RValue[] operands, RValue typeArgument)
+    public RSite(int offset, int token, ReflectionApi api, RValue receiver, RValue[] operands, RValue typeArgument,
+        RValue result = default)
     {
         Offset = offset;
         Token = token;
@@ -200,6 +203,7 @@ internal readonly struct RSite
         Receiver = receiver;
         Operands = operands;
         TypeArgument = typeArgument;
+        Result = result;
     }
 }
 
@@ -761,6 +765,8 @@ internal sealed class ReflectionSummarizer
     internal const int MaxTableRounds = 4;
 
     internal readonly MetadataReader Reader;
+    /// <summary>Whether sites record the value their call returns (<see cref="RSite.Result"/>).</summary>
+    internal bool RecordsResults;
     private readonly PEReader _pe;
     private readonly ReflectionCoreContracts? _contracts;
     private readonly Dictionary<int, CallInfo?> _calls = new();
@@ -2670,7 +2676,7 @@ internal sealed class SummaryInterpreter
         }
         var result = Apply(api, call, insn.Token, insn.Offset, receiver, args);
         if (api.Kind != ReflectionOpKind.Transfer)
-            RecordSite(i, insn, call, api, receiver, args);
+            RecordSite(i, insn, call, api, receiver, args, _s.RecordsResults ? result : RValue.None);
         // The body a site runs, or a delegate it binds runs later, receives its instance and
         // stored value, and writes by-ref and out results back into its argument array.
         if (api.Kind is ReflectionOpKind.Execute or ReflectionOpKind.Construct or ReflectionOpKind.Bind)
@@ -3086,13 +3092,26 @@ internal sealed class SummaryInterpreter
     }
 
     private void RecordSite(int i, Instruction insn, ReflectionSummarizer.CallInfo call, ReflectionApi api,
-        RValue receiver, RValue[] args)
+        RValue receiver, RValue[] args, RValue result = default)
     {
         var operands = new RValue[args.Length];
         for (int k = 0; k < args.Length; k++)
             operands[k] = Snapshot(args[k]);
         _recorded[i] = new RSite(insn.Offset, insn.Token, api, call.HasThis ? Snapshot(receiver) : RValue.None,
-            operands, TypeArgument(insn.Token));
+            operands, TypeArgument(insn.Token), Returned(result));
+    }
+
+    // What a call returns: a fresh array holds its source, whatever happens to it later.
+    private RValue Returned(RValue value)
+    {
+        var result = new RValue(null, value.Unknown);
+        for (int k = 0; k < value.Count; k++)
+        {
+            var t = Terms[value.Alternatives![k]];
+            result = Join(result, t.Kind == TermKind.Allocation && _allocations.TryGetValue((int)t.Number, out var allocation)
+                && allocation.Sourced ? allocation.Source : Snapshot(Known(value.Alternatives[k])));
+        }
+        return result;
     }
 
     private void RecordTypeArguments(int i, ReflectionSummarizer.CallInfo call, RValue[] args)

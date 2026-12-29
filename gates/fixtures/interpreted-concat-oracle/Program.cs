@@ -17,10 +17,16 @@ internal static class Program
             HotUpdateCoreLibPatch.Program.Library();
             return;
         }
+        if (args.Length > 0 && args[0] == "--reflection-emit")
+        {
+            HotUpdateReflectionEmit.ReflectionEmitProbe.Run();
+            return;
+        }
         if (args.Length > 0 && args[0] == "--object-delegate-binding")
         {
             Console.WriteLine(HotUpdatePatch.InterpretedObjectBinding.Run());
             Console.WriteLine(HotUpdatePatch.InterpretedFilterSubset.Run());
+            Console.WriteLine(HotUpdatePatch.InterpretedInterfaceSubset.Run());
             return;
         }
         if (args.Length > 0 && args[0] == "--type-getter-signature")

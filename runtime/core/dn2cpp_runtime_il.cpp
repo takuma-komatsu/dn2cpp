@@ -64,27 +64,37 @@ Dn2CppArrayRef* arguments(Dn2CppArrayRef* binding, int32_t start)
 const Dn2CppTypeInfo* bind_type(Dn2CppArrayRef* binding)
 {
     auto* owner = resolve(binding, 0);
-    return dn2cpp_type_require(binding->length == 2 ? owner : dn2cpp_type_make_generic(owner, arguments(binding, 2)));
+    return dn2cpp_type_require(binding->length == 2 ? owner : dn2cpp_type_make_generic(owner, arguments(binding, 2), true));
+}
+
+Dn2CppString* base_manifest()
+{
+    if (manifest == nullptr)
+        manifest = dn2cpp_string_from_utf8(reinterpret_cast<const char*>(abiBytes), abiSize);
+    return manifest;
+}
+
+// Image sections are interior pointers. Keep an allocation base even on
+// collectors that only trace exact pointers, and isolate caller storage.
+const void* own_bytes(const Dn2CppArrayN* image)
+{
+    auto* bytes = dn2cpp_alloc_atomic(image->length);
+    std::memcpy(bytes, image->data, image->length);
+    return bytes;
 }
 
 Dn2CppInterpImage* prepare(Dn2CppArrayN* image, Dn2CppArrayRef* refs, Dn2CppString* abi,
     Dn2CppString* entry, Dn2CppArrayRef* args, const Dn2CppTypeInfo* existing,
     Dn2CppArrayI4** fields = nullptr)
 {
-    if (manifest == nullptr)
-        manifest = dn2cpp_string_from_utf8(reinterpret_cast<const char*>(abiBytes), abiSize);
-    auto* result = convert(image, refs, abi != nullptr ? abi : manifest, entry, args,
+    auto* result = convert(image, refs, abi != nullptr ? abi : base_manifest(), entry, args,
         existing != nullptr ? managed(existing->name) : nullptr, dn2cpp_base_image_abi_hash);
     if (fields != nullptr)
         *fields = reinterpret_cast<Dn2CppArrayI4*>(result->data[2]);
     auto* bpi = reinterpret_cast<Dn2CppArrayN*>(result->data[0]);
     Dn2CppILBindings bindings{ reinterpret_cast<Dn2CppArrayRef*>(result->data[1]),
         bind_type, arguments, dn2cpp_bind_generic_method, existing };
-    // Image sections are interior pointers. Keep an allocation base even on
-    // collectors that only trace exact pointers, and isolate caller storage.
-    auto* bytes = dn2cpp_alloc_atomic(bpi->length);
-    std::memcpy(bytes, bpi->data, bpi->length);
-    return dn2cpp_patch_prepare(bytes, bpi->length, &bindings);
+    return dn2cpp_patch_prepare(own_bytes(bpi), bpi->length, &bindings);
 }
 
 // Field accessors and ensureInitializer are the only callbacks here with
@@ -374,4 +384,30 @@ void dn2cpp_hotupdate_run_il(Dn2CppArrayN* image, Dn2CppString* entry, Dn2CppArr
         dn2cpp_patch_publish(patch);
     }
     dn2cpp_patch_run_entry(patch);
+}
+
+Dn2CppString* dn2cpp_emit_manifest()
+{
+    std::lock_guard<std::recursive_mutex> lock(conversionLock);
+    return base_manifest();
+}
+
+uint64_t dn2cpp_emit_abi_hash()
+{
+    return dn2cpp_base_image_abi_hash;
+}
+
+Dn2CppObject* dn2cpp_emit_declare(Dn2CppString* name)
+{
+    return reinterpret_cast<Dn2CppObject*>(const_cast<Dn2CppType*>(dn2cpp_patch_declare(name)));
+}
+
+Dn2CppArrayRef* dn2cpp_emit_load(Dn2CppArrayN* image, Dn2CppArrayRef* operands, Dn2CppArrayI4* fields,
+    Dn2CppArrayI4* types, Dn2CppArrayRef* names, Dn2CppArrayRef* declared, Dn2CppObject* (*resolve)(Dn2CppObject*))
+{
+    const Dn2CppEmittedImage emitted{ fields, types, names, declared, resolve };
+    const Dn2CppILBindings bindings{ operands, nullptr, nullptr, nullptr, nullptr, &emitted };
+    auto* patch = dn2cpp_patch_prepare(own_bytes(image), image->length, &bindings);
+    dn2cpp_patch_publish(patch);
+    return dn2cpp_patch_types(patch);
 }

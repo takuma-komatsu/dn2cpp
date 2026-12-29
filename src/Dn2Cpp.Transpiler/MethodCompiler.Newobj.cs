@@ -1940,7 +1940,7 @@ internal sealed partial class MethodCompiler
         // placeholder pushed after the [[noreturn]] throw is unreachable and
         // only keeps the eval stack typed. Surface types are never value types,
         // so the object shape is a plain reference.
-        if (CoreIntrinsics.IsDynamicCodegenType(NewobjTypeName(handle)))
+        if (_c.IsDynamicCodegenType(NewobjTypeName(handle)))
         {
             var dcps = handle.Kind == HandleKind.MemberReference
                 ? _reader.GetMemberReference((MemberReferenceHandle)handle)

@@ -704,11 +704,13 @@ internal sealed partial class MethodCompiler
                 return true;
             }
             // Assembly.IsDynamic: true only for Reflection.Emit-built assemblies,
-            // which the dynamic-codegen cut guarantees never exist here.
+            // which exist only in an image with the runtime converter.
             case ("System.Reflection.Assembly", "get_IsDynamic"):
-                Pop();
-                Push(StackKind.I4, "int32_t", "0");
+            {
+                var asm = Pop();
+                Push(StackKind.I4, "int32_t", Comp.RuntimeIL ? $"dn2cpp_assembly_is_dynamic({AssemblyNameOf(asm)})" : "0");
                 return true;
+            }
             // Each linked assembly has one manifest module.
             case ("System.Reflection.Assembly", "GetModules") when sig.ParameterTypes.Length <= 1:
             {

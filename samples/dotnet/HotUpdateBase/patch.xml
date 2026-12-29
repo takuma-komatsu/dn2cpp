@@ -4,6 +4,8 @@
     <type fullname="HotUpdateBase.DoubleCounter" preserve="methods" />
     <type fullname="HotUpdateBase.Badge" preserve="methods" />
     <type fullname="HotUpdateBase.IDescribable" preserve="methods" />
+    <type fullname="HotUpdateBase.Stand" preserve="methods" />
+    <type fullname="HotUpdateBase.Rack" preserve="methods" />
     <type fullname="HotUpdateBase.Faults" preserve="methods" />
     <type fullname="HotUpdateBase.FilterObservation" preserve="methods" />
     <type fullname="HotUpdateBase.QuotaEx" preserve="methods" />
