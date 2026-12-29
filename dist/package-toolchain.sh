@@ -7,6 +7,8 @@
 # The bundle carries everything the exporter's transpile + native build need:
 #   bin/dn2cpp        self-hosted native CLI (gates/selfhost-emit.sh; no .NET dep)
 #   bin/ildiet/       native ILDiet, linked Cecil/BCL code and redistribution notices
+#   bin/Dn2Cpp.Transpiler.dll
+#                     the self-host's managed converter input for --runtime-il
 #   bin/Dn2Cpp.Runtime.dll
 #                     the managed support shim holding the types the transpiler
 #                     synthesizes — notably SZArrayEnumerable<T>, which backs
@@ -93,7 +95,7 @@
 #     --layout-only       assemble the layout dir; skip the .tar.gz
 #     --install-into DIR  after assembling, copy the layout tree into DIR
 #                         (mkdir -p; e.g. <editor>/GodotSharp/Dn2Cpp)
-#     --dn2cpp-bin PATH   use this prebuilt native dn2cpp instead of building it
+#     --dn2cpp-bin PATH   use this native dn2cpp and its sibling Dn2Cpp.Transpiler.dll
 #     --dn2cpp-commit SHA the dn2cpp commit this bundle must be built from: the
 #                         run refuses unless the tree IS it, so the manifest's
 #                         `dn2cpp_commit` is a verified claim rather than a
@@ -196,6 +198,12 @@ if [ -z "$DN2CPP_BIN" ]; then
 fi
 [ -x "$DN2CPP_BIN" ] || { echo "error: native dn2cpp not executable: $DN2CPP_BIN" >&2; exit 1; }
 
+# Take the exact IL used to build this CLI, even when packaging in another configuration.
+CONVERTER="$(dirname "$DN2CPP_BIN")/Dn2Cpp.Transpiler.dll"
+[ -s "$CONVERTER" ] || {
+    echo "error: missing $CONVERTER beside $DN2CPP_BIN; rebuild the pair with gates/selfhost-emit.sh" >&2
+    exit 1; }
+
 # Under a pin the named binary is checked after all, against its own stamp: the
 # tree being the pinned commit says nothing about a CLI built from another one,
 # and that CLI is the largest thing the bundle carries.
@@ -251,6 +259,7 @@ mkdir -p "$LAYOUT/bin" "$LAYOUT/runtime" "$LAYOUT/third_party" "$LAYOUT/ref"
 # validation would not find it, and CreateProcess cannot launch a PE image
 # without the suffix even though `test -x` under MSYS says it can.
 install -m 0755 "$DN2CPP_BIN" "$LAYOUT/bin/dn2cpp$EXE_EXT"
+install -m 0644 "$CONVERTER" "$LAYOUT/bin/Dn2Cpp.Transpiler.dll"
 ildiet_stage_native "$LAYOUT/bin/ildiet"
 install -m 0644 "$SHIM" "$LAYOUT/bin/Dn2Cpp.Runtime.dll"
 for be in $MANAGED_BACKENDS; do
@@ -270,13 +279,12 @@ install -m 0644 internal/DnZstd/THIRD-PARTY-NOTICES.txt "$LAYOUT/bin/DnZstd.NOTI
 # assembly nobody copied, in a log nobody reads. Deriving means forgetting this file
 # fails HERE instead.
 #
-# A ProjectReference is a sibling unless it is a LINK-time reference — those three are
-# compiled into dn2cpp.dll's dependency set and travel as ordinary managed deps of the
-# CLI, not as files the transpiler reads from AppContext.BaseDirectory. Companion
+# Only the backends are link-time-only references. The transpiler itself
+# doubles as managed input when Runtime IL is enabled. Companion
 # references carry executable payloads in their own directories and never join the
 # managed load set. The remaining references are adjacent DLL inputs. Each row's
 # assembly name is its csproj basename.
-CLI_LINK_TIME_REFS="Dn2Cpp.Transpiler Dn2Cpp.Godot Dn2Cpp.DotnetModule"
+CLI_LINK_TIME_REFS="Dn2Cpp.Godot Dn2Cpp.DotnetModule"
 CLI_COMPANION_REFS="ILDiet"
 bin_missing=""
 for sib in $(grep -h -o 'ProjectReference Include="[^"]*"' src/Dn2Cpp.Cli/Dn2Cpp.Cli.csproj src/ILDiet.Companion.targets \

@@ -81,7 +81,8 @@ BUNDLE_EMCC="$($PY -c 'import json,sys; print(json.load(open(sys.argv[1]))["emcc
 [ -n "$BUNDLE_EMCC" ] || die "the staged editor must include the Web toolchain"
 # The publishing host compares this version with its Web template metadata.
 for f in GodotSharp/Api/Release/GodotSharp.dll GodotSharp/Tools/GodotTools.dll \
-    GodotSharp/Dn2Cpp/bin/dn2cpp GodotSharp/Dn2Cpp/manifest.json; do
+    GodotSharp/Dn2Cpp/bin/dn2cpp GodotSharp/Dn2Cpp/bin/Dn2Cpp.Transpiler.dll \
+    GodotSharp/Dn2Cpp/manifest.json; do
     [ -f "$PKG/$f" ] || die "missing $f in the assembled editor"
 done
 godot_release_manifest_check "$PKG/GodotSharp/Dn2Cpp/manifest.json"
