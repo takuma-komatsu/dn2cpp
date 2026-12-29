@@ -19,6 +19,34 @@ internal sealed partial class MethodCompiler
     private static string AssemblyNameOf(StackEntry value) =>
         $"dn2cpp_asm_name({Cast(value, "Dn2CppObject*")})";
 
+    private string EmitAssemblyName(MethodInfo ctor, string displayName)
+    {
+        var cls = ctor.DeclaringClass;
+        string name = NewTemp(cls.CppStructName + "*");
+        Emit($"{name} = ({cls.CppStructName}*)dn2cpp_alloc(sizeof({cls.CppStructName}));");
+        Emit($"((Dn2CppObject*){name})->type = &{cls.CppTypeInfoName};");
+        Emit($"{DirectCall(ctor, new List<string> { name, displayName })};");
+        return name;
+    }
+
+    private bool EmitReferencedAssemblies()
+    {
+        var element = _method.Signature.ReturnType.Element!;
+        var ctor = Comp.ReachManagedMethod(element.Class!, ".ctor", static ps => ps is [{ IsString: true }], allocates: true)
+            ?? throw new NotSupportedException("Assembly.GetReferencedAssemblies requires AssemblyName(string).");
+        Comp.NeedsAssemblyReferences = true;
+        Comp.NoteArrayEnumerableElement(element);
+        Emit($"const int32_t index = dn2cpp_assembly_registry_index({Cast(Pop(), "Dn2CppObject*")});");
+        Emit("const int32_t start = dn2cpp_assembly_ref_offsets[index];");
+        EmitNewarr(element, "dn2cpp_assembly_ref_offsets[index + 1] - start");
+        Emit($"for (int32_t i = 0; i < {Top.Expr}->length; ++i)");
+        Emit("{");
+        string name = EmitAssemblyName(ctor, $"{LiteralPool.StringTableSymbol}[dn2cpp_assembly_ref_names[start + i]]");
+        Emit($"dn2cpp_gc_store_ref(&{Top.Expr}->data[i], (Dn2CppObject*){name});");
+        Emit("}");
+        return true;
+    }
+
     private void PushAssemblyReference(TypeDesc result, string name)
     {
         string kind = result is { Kind: TypeKind.Class, Class.FullName: "System.Reflection.Module" or "System.Reflection.RuntimeModule" }
@@ -605,10 +633,7 @@ internal sealed partial class MethodCompiler
                 var anCls = anCtor.DeclaringClass;
                 string dn = NewTemp("Dn2CppString*");
                 Emit($"{dn} = dn2cpp_assembly_full_name({AssemblyNameOf(asm)});");
-                string an = NewTemp(anCls.CppStructName + "*");
-                Emit($"{an} = ({anCls.CppStructName}*)dn2cpp_alloc(sizeof({anCls.CppStructName}));");
-                Emit($"((Dn2CppObject*){an})->type = &{anCls.CppTypeInfoName};");
-                Emit($"{DirectCall(anCtor, new List<string> { an, dn })};");
+                string an = EmitAssemblyName(anCtor, dn);
                 PushEntry(new StackEntry(an, StackKind.Ref, anCls.CppStructName + "*",
                     StaticType: TypeDesc.MakeClass(anCls)));
                 return true;

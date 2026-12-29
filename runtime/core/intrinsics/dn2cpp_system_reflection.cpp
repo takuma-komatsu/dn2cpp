@@ -11497,6 +11497,14 @@ static const Dn2CppAssemblyRegEntry* dn2cpp_assembly_reg_find(const char* name)
     return nullptr;
 }
 
+int32_t dn2cpp_assembly_registry_index(Dn2CppObject* assembly)
+{
+    const auto* entry = dn2cpp_assembly_reg_find(dn2cpp_asm_name(dn2cpp_null_check(assembly)));
+    if (entry == nullptr)
+        dn2cpp_throw_platform_not_supported("Assembly reference metadata is unavailable for this assembly.");
+    return static_cast<int32_t>(entry - dn2cpp_assembly_registry);
+}
+
 // Composes the .NET assembly display name "Name, Version=a.b.c.d, Culture=xx,
 // PublicKeyToken=hhhh…" into a UTF-8 buffer. Missing registry pieces print the
 // CLR defaults ("0.0.0.0" / "neutral" / "null"), matching what real .NET shows

@@ -5503,6 +5503,7 @@ internal sealed partial class Compilation
     internal bool NeedsRuntimeClassConstructor { get; set; }
     internal bool NeedsEncodingDecoder { get; set; }
     internal bool NeedsCompiledAssemblies { get; set; }
+    internal bool NeedsAssemblyReferences { get; set; }
     internal HashSet<string>? IntrinsicAssemblyOwners { get; private set; }
 
     // An inline intrinsic can supply both the body and the runtime type handle.

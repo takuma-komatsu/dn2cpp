@@ -20,6 +20,7 @@
 # layouts, array elements and reflected signatures.
 # AppDomain and the default AssemblyLoadContext enumerate distinct assemblies
 # for type discovery. Each AppDomain query returns a fresh typed snapshot.
+# GetReferencedAssemblies reports each manifest's own references in metadata order.
 source "$(dirname "$0")/_common.sh"
 case "${DN2CPP_MULTIASSEMBLY_FULL:-0}" in
     0|1) DN2CPP_MULTIASSEMBLY_FULL=${DN2CPP_MULTIASSEMBLY_FULL:-0} ;;
@@ -67,7 +68,7 @@ gate_capture_ok "$oracle_out/full" run_bounded dotnet "$app"
 gate_capture_ok "$oracle_out/before-type-scope" run_bounded dotnet "$app" before-type-scope
 gate_capture_ok "$oracle_out/before-closed-types" run_bounded dotnet "$app" before-closed-types
 gate_output witness "$oracle_out/full.stdout" 'feature-guard=True/True/True' \
-    'assembly snapshot=True/True' 'assembly discovery=True/True' --policy crlf
+    'assembly snapshot=True/True' 'assembly discovery=True/True' 'references System.Private.CoreLib 0 fresh=True' --policy crlf
 gate_output witness "$oracle_out/full.stdout" --count any --policy crlf 'assembly-type-scope-begin' \
     'bodies=application/library' 'layouts=17/29/9000000000' 'tests=True/False/False/True/True/False' \
     'signature=True/True/True/True' 'scope-overloads=18/31/20/33' 'invoke-wrong=ArgumentException' \

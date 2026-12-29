@@ -361,6 +361,7 @@ internal enum InterceptEmitArm
     RuntimeTypeCacheGenericDefinitionBody,
     CustomAttributeDataMemberBody,
     RuntimeAssemblyCollectibilityBody,
+    RuntimeAssemblyReferencesBody,
     CoreClrActivationInfoBody,
     RuntimeTypeDefaultStructCtorBody,
     /// <summary>A user-supplied C++ body (<c>MethodCompiler.CompileInlineCppBody</c>) under
@@ -1458,6 +1459,10 @@ internal static partial class CoreIntrinsics
     public static readonly MethodDefIntercept BrRuntimeAssemblyCollectibility = new(
         InterceptCutKind.BodyReplace, InterceptEmitArm.RuntimeAssemblyCollectibilityBody,
         typeGate: "System.Reflection.RuntimeAssembly", nameGate: "get_IsCollectible", extra: IsReflectionManagedBody);
+
+    public static readonly MethodDefIntercept BrRuntimeAssemblyReferences = new(
+        InterceptCutKind.BodyReplace, InterceptEmitArm.RuntimeAssemblyReferencesBody,
+        typeGate: "System.Reflection.RuntimeAssembly", nameGate: "GetReferencedAssemblies", extra: IsReflectionManagedBody);
 
     internal static bool IsRuntimeTypeCacheGenericDefinition(MethodInfo method)
     {
@@ -3847,6 +3852,12 @@ internal static partial class CoreIntrinsics
         new(CallableBody.Ordinary, reflectedSlot: new("&dn2cpp_runtime_assembly_type"),
             runtimeOverride: new("System.Reflection", "RuntimeAssembly", IsReflectionManagedBody),
             extra: IsAssemblyCollectibilitySlot),
+        new(CallableBody.Ordinary, typeGate: "System.Reflection.Assembly", nameGate: "GetReferencedAssemblies",
+            reflectedSlot: new("&dn2cpp_runtime_assembly_type"), namedRow: NamedRuntimeRow.Kept,
+            runtimeOverride: new("System.Reflection", "RuntimeAssembly", IsReflectionManagedBody),
+            extra: IsReflectionManagedBody),
+        new(CallableBody.Ordinary, typeGate: "System.Reflection.RuntimeAssembly", nameGate: "GetReferencedAssemblies",
+            namedRow: NamedRuntimeRow.Kept, extra: IsReflectionManagedBody),
         new(CallableBody.RealBody, CallableBinding.ReflectionManagedFallback, opaque: OpaqueRow.Listed,
             extra: IsReflectionManagedBody),
 
@@ -5024,6 +5035,7 @@ internal static partial class CoreIntrinsics
         || BrModuleAttributeData.Matches(m)
         || BrAttributeArguments.Matches(m)
         || BrRuntimeAssemblyCollectibility.Matches(m)
+        || BrRuntimeAssemblyReferences.Matches(m)
         || IsRuntimeTypeBodyReplacement(m)
         || BrUnsupportedAlignedDefault.Matches(m)
         || BrStringRawByteReference.Matches(m)
@@ -5274,6 +5286,8 @@ internal static partial class CoreIntrinsics
             BrAttributeArguments.TypeGate, BrAttributeArguments.NameGate);
         CheckRow(nameof(BrRuntimeAssemblyCollectibility), 0, BrRuntimeAssemblyCollectibility.EmitArm,
             BrRuntimeAssemblyCollectibility.TypeGate, BrRuntimeAssemblyCollectibility.NameGate);
+        CheckRow(nameof(BrRuntimeAssemblyReferences), 0, BrRuntimeAssemblyReferences.EmitArm,
+            BrRuntimeAssemblyReferences.TypeGate, BrRuntimeAssemblyReferences.NameGate);
         if (BrCustomAttributeDataMember.CutKind != InterceptCutKind.BodyReplace
             || BrModuleAttributeData.CutKind != InterceptCutKind.BodyReplace
             || BrAttributeArguments.CutKind != InterceptCutKind.BodyReplace)

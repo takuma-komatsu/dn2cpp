@@ -274,6 +274,17 @@ namespace MultiAssembly
             bool typed = RuntimeFeature.IsDynamicCodeSupported || snapshot.GetType() == typeof(Assembly[]);
             Console.WriteLine("assembly snapshot=" + typed + "/" + !ReferenceEquals(snapshot, AppDomain.CurrentDomain.GetAssemblies()));
             Console.WriteLine("assembly discovery=" + Discover(snapshot) + "/" + Discover(AssemblyLoadContext.Default.Assemblies));
+
+            foreach (Assembly assembly in new[] { typeof(Program).Assembly, typeof(MiniBcl.Tagged).Assembly, typeof(object).Assembly })
+            {
+                AssemblyName[] references = assembly.GetReferencedAssemblies();
+                AssemblyName[] again = assembly.GetReferencedAssemblies();
+                bool fresh = !ReferenceEquals(references, again)
+                    && (references.Length == 0 || !ReferenceEquals(references[0], again[0]));
+                Console.WriteLine("references " + assembly.GetName().Name + " " + references.Length + " fresh=" + fresh);
+                foreach (AssemblyName reference in references)
+                    Console.WriteLine("  " + reference.FullName);
+            }
             return 0;
         }
 

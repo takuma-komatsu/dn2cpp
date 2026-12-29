@@ -6875,6 +6875,15 @@ internal sealed partial class CppEmitter
         output.Data.AppendLine($"const char* const dn2cpp_compiled_assemblies[] = {{ {string.Join(", ", literals)} }};");
     }
 
+    private static string AssemblyReferenceDisplayName(MetadataReader reader, AssemblyReference reference)
+    {
+        // Keep full keys and avoid resolving cultures on the compiler host.
+        // Empty culture and token must round-trip as neutral and null, not omitted.
+        return new AssemblyNameInfo(reader.GetString(reference.Name), reference.Version,
+            reader.GetString(reference.Culture), (System.Reflection.AssemblyNameFlags)reference.Flags,
+            reader.GetBlobContent(reference.PublicKeyOrToken)).FullName;
+    }
+
     /// <summary>Assembly registry: one entry per loaded module (app + -r references),
     /// keyed by assembly simple name, with the module's reflectable assembly-level custom attributes.
     /// Backs Assembly.GetCustomAttributes/IsDefined on any Assembly handle
@@ -6887,12 +6896,25 @@ internal sealed partial class CppEmitter
         var sb = output.Data;
         sb.AppendLine("// ---- assembly registry (Assembly identity + assembly-level custom attributes) ----");
         var rows = new List<string>();
+        var references = _c.NeedsAssemblyReferences ? new List<int>() : null;
+        var offsets = _c.NeedsAssemblyReferences ? new List<int> { 0 } : null;
         var seen = new HashSet<string>(System.StringComparer.Ordinal);
         foreach (var module in _c.Modules)
         {
             string name = module.AssemblyName;
             if (name.Length == 0 || !seen.Add(name))
                 continue;
+            // Keep the manifest's ordered identities, including facades and references
+            // absent from the load set. Resolving them would substitute definition versions.
+            if (references is not null)
+            {
+                foreach (var handle in module.Reader.AssemblyReferences)
+                {
+                    var reference = module.Reader.GetAssemblyReference(handle);
+                    references.Add(_literals.GetOrAddIndex(AssemblyReferenceDisplayName(module.Reader, reference)));
+                }
+                offsets!.Add(references.Count);
+            }
             var definitions = output.BeginDataBlock();
             (string Expr, int Count) ca = ("nullptr", 0);
             var moduleAttributes = BuildAttrTable(definitions, $"module{module.Index}", module,
@@ -6945,6 +6967,14 @@ internal sealed partial class CppEmitter
         }
         sb.AppendLine($"const Dn2CppAssemblyRegEntry dn2cpp_assembly_registry[] = {{ {string.Join(", ", rows)} }};");
         sb.AppendLine($"const int32_t dn2cpp_assembly_registry_count = {rows.Count};");
+        if (references is not null)
+        {
+            if (references.Count == 0)
+                references.Add(_literals.GetOrAddIndex("")); // C++ arrays require at least one element.
+            output.Header.AppendLine("extern const int32_t dn2cpp_assembly_ref_offsets[], dn2cpp_assembly_ref_names[];");
+            sb.AppendLine($"const int32_t dn2cpp_assembly_ref_offsets[] = {{ {string.Join(", ", offsets!)} }};");
+            sb.AppendLine($"const int32_t dn2cpp_assembly_ref_names[] = {{ {string.Join(", ", references)} }};");
+        }
         sb.AppendLine();
     }
 

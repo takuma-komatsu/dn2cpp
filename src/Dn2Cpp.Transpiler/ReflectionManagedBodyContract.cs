@@ -16,8 +16,8 @@ internal static class ReflectionManagedBodyContract
             or "IsAssignableFrom"
         || owner == "System.Exception" && name is "get_HelpLink" or "set_HelpLink"
         || owner == "System.Reflection.MethodBase" && name == "GetMethodBody"
-        || owner == "System.Reflection.Assembly" && name is ".ctor" or "GetAssembly" or "get_IsCollectible"
-        || owner == "System.Reflection.RuntimeAssembly" && name == "get_IsCollectible"
+        || owner == "System.Reflection.Assembly" && name is ".ctor" or "GetAssembly" or "get_IsCollectible" or "GetReferencedAssemblies"
+        || owner == "System.Reflection.RuntimeAssembly" && name is "get_IsCollectible" or "GetReferencedAssemblies"
         || owner == "System.Type" && name is "get_IsGenericTypeParameter" or "get_IsGenericMethodParameter"
             or "get_Attributes" or "get_IsAutoLayout" or "get_IsLayoutSequential" or "get_IsExplicitLayout"
         || owner == "System.Reflection.Module" && name is ".ctor" or "GetCustomAttributesData" or "get_CustomAttributes"
@@ -27,7 +27,7 @@ internal static class ReflectionManagedBodyContract
 
     internal static bool IsRuntimeDataReaderName(string? owner, string name) =>
         owner == "System.Reflection.RuntimeCustomAttributeData" && name is "GetCustomAttributesInternal" or "get_ConstructorArguments"
-        || owner == "System.Reflection.RuntimeAssembly" && name == "get_IsCollectible";
+        || owner == "System.Reflection.RuntimeAssembly" && name is "get_IsCollectible" or "GetReferencedAssemblies";
 
     // A native reflection handle has no vtable and reaches these base bodies through
     // the no-vtable fallback; the body rejects one with this message.
@@ -109,6 +109,11 @@ internal static class ReflectionManagedBodyContract
                 && signature.RemainingBytes >= 6 && signature.ReadByte() == 0 && signature.ReadByte() == 1
                 && ReadClass(reader, ref signature, "System.Reflection", "Assembly")
                 && ReadClass(reader, ref signature, "System", "Type") && signature.RemainingBytes == 0;
+        if (name == "GetReferencedAssemblies")
+            return method.Attributes == (owner == "System.Reflection.Assembly" ? newVirtual : newVirtual & ~MethodAttributes.NewSlot)
+                && signature.RemainingBytes >= 5 && signature.ReadByte() == 0x20 && signature.ReadByte() == 0
+                && signature.ReadByte() == (byte)SignatureTypeCode.SZArray
+                && ReadClass(reader, ref signature, "System.Reflection", "AssemblyName") && signature.RemainingBytes == 0;
         if (name == "get_IsCollectible")
             return method.Attributes == ((owner == "System.Reflection.Assembly" ? newVirtual : newVirtual & ~MethodAttributes.NewSlot)
                     | MethodAttributes.SpecialName)

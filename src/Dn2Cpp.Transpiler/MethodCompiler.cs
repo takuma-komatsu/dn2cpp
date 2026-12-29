@@ -1550,6 +1550,9 @@ internal sealed partial class MethodCompiler : IEvalStack
                 Push(StackKind.I4, "int32_t", "0");
                 return true;
             }, "runtime assembly collectibility");
+        if (CoreIntrinsics.BrRuntimeAssemblyReferences.Matches(_method))
+            return SynthesizeWrapperBody(ReceiverCppType(_method.DeclaringClass),
+                EmitReferencedAssemblies, "runtime assembly references");
         if (CoreIntrinsics.BrCustomAttributeDataMember.Matches(_method) || CoreIntrinsics.BrModuleAttributeData.Matches(_method))
             return SynthesizeWrapperBody(ReceiverCppType(_method.DeclaringClass), () =>
             {
