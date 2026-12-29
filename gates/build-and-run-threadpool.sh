@@ -68,6 +68,7 @@
 # must run a later Task.Run that signals every loop to exit.
 # Keep the final run under a short watchdog so that starvation is a named gate failure.
 # Named argument faults, boxed bounds, validation order and GC-retained fields.
+# A reused worker starts its next callback with ThreadPriority.Normal.
 source "$(dirname "$0")/_common.sh"
 export DN2CPP_RUN_WATCHDOG_SECS=60
 gate_extra_asserts() {
@@ -86,7 +87,7 @@ gate_extra_asserts() {
         'pool plain param=callBack' 'pool generic param=callBack' 'pool unsafe generic param=callBack' \
         'pool item param=callBack' 'pool fields GC type=ArgumentNullException' \
         'ThreadPool callback fields end' || exit 1
-    gate_output witness "$native" 'task result from entry thread: 7' --policy crlf
+    gate_output witness "$native" 'task result from entry thread: 7' 'pool reused priority=Normal' --policy crlf
 }
 
 corelib_diff_gate ThreadPoolQueue System.Threading

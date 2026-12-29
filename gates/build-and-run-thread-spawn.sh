@@ -9,10 +9,11 @@
 # the cycle proceeds on the partial state, as .NET does, instead of deadlocking.
 # Public thread names retain managed state; the private CoreCLR notification
 # has a frozen capability boundary through direct calls, addresses and reflection.
+# Thread.Priority round-trips across Start and rejects stopped and null receivers.
 # The retained Lock waiter-aging query shares that native-only boundary coverage.
 source "$(dirname "$0")/_common.sh"
 DN2CPP_GATE_EXTRA_INPUTS="${DN2CPP_GATE_EXTRA_INPUTS:-} gates/fixtures/ldftn-local/ThreadingPrivateFixture.cs gates/fixtures/ldftn-local/Program.cs gates/fixtures/ldftn-local/LdftnLocalFixture.csproj gates/expected/threading-private-boundary.txt"
-DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|prefix:before-init-cycle,before-thread-names,before-volatile-handoff|threading-private:notification,waiter-clock,malformed-reference,no-ildiet|cli:$(_gate_cli_hash)"
+DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|prefix:before-init-cycle,before-thread-names,before-volatile-handoff,before-thread-priority|threading-private:notification,waiter-clock,malformed-reference,no-ildiet|cli:$(_gate_cli_hash)"
 gate_prepare_app() {
     local project="$1" out="$2"
     build_proj gates/fixtures/ldftn-local/LdftnLocalFixture.csproj
@@ -51,6 +52,12 @@ gate_extra_asserts() {
     gate_capture_ok "$out/before-volatile-handoff" run_bounded dotnet "$_CG_APP" before-volatile-handoff
     gate_output select "$native" "$out/volatile-prefix.stdout" --before 'volatile handoff stale=0' --policy crlf \
         --compare-exact "$out/before-volatile-handoff.stdout"
+    gate_capture_ok "$out/before-thread-priority" run_bounded dotnet "$_CG_APP" before-thread-priority
+    gate_output select "$native" "$out/priority-prefix.stdout" --before 'priority defaults=Normal/Normal' --policy crlf \
+        --compare-exact "$out/before-thread-priority.stdout"
+    gate_output byte-witness "$native" 'priority before start=BelowNormal' \
+        'priority worker=BelowNormal/AboveNormal/Highest' 'priority null get=NullReferenceException' \
+        'priority null set=NullReferenceException' --count 1 --policy crlf
 
     gate_capture_ok "$out/thread-name-clr" run_bounded dotnet "$_CG_APP" threading-private-boundary
     gate_output witness "$out/thread-name-clr.stdout" --policy crlf \

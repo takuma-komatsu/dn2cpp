@@ -66,6 +66,12 @@ namespace ReflectTypes
                 return;
             }
 
+            if (args.Length > 0 && args[0] == "type-from-clsid")
+            {
+                ReflectTypeSubset.Program.RunClsid();
+                return;
+            }
+
             ReflectTypeSubset.Program.Run();
             ReflectArrayTypeSubset.Program.Run();
             ArrayAssignabilitySubset.Program.Run();

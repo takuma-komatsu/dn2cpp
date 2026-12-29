@@ -598,6 +598,9 @@ library's documented AOT path (e.g. `AllowDynamicGenericConverters = false` for 
   (`__atomic_*`), recursive `Monitor`/`lock`/`Wait`/`Pulse`, `SemaphoreSlim`,
   events/countdown, `ReaderWriterLockSlim`, `BlockingCollection<T>`, `Timer`,
   `ThreadLocal<T>`/`[ThreadStatic]`, and `volatile`/`MemoryBarrier`.
+  `Thread.Priority` defaults to `Normal`, retains its value across `Start`, and throws
+  `ThreadStateException` after the thread stops. MSVC builds also request the
+  corresponding Windows scheduling priority when a thread handle is available.
 - **Reflection (Unity-IL2CPP parity).** Member metadata, `MethodInfo.Invoke`,
   `FieldInfo`/`PropertyInfo` access, virtual and generic-virtual dispatch, byref copy-back,
   `Delegate.DynamicInvoke`, `GetCustomAttributes`, `Type.GetType`,
@@ -852,6 +855,9 @@ Settled boundaries shared with the IL2CPP family or imposed by AOT compilation. 
   only (WASM targets `wasm32`). Blittable `ByValArray` and `FunctionPtr` callbacks
   (including from foreign threads) work; unsupported `[MarshalAs]` fails at transpile time
   naming the struct field, parameter, or return position.
+  On all targets, `Type.GetTypeFromCLSID` follows .NET without COM interop.
+  It returns `null` when `throwOnError` is false or omitted and throws
+  `PlatformNotSupportedException` when it is true.
 - **Named/historical time zones, per-culture date formatting, and localized culture/zone
   names.** Faithful data requires ICU + TZif across cultures × UI languages; culture-aware
   numeric formatting instead uses frozen per-target tables (see

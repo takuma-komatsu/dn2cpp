@@ -159,6 +159,60 @@ static class Program
         Console.WriteLine($"volatile handoff stale={stale}");
     }
 
+    static void RunThreadPriority()
+    {
+        static void Fault(Action action)
+        {
+            try { action(); }
+            catch (ArgumentOutOfRangeException ex)
+            {
+                Console.WriteLine($"priority range={ex.Message} nulls={ex.ParamName is null}/{ex.ActualValue is null}");
+            }
+            catch (ThreadStateException ex)
+            {
+                Console.WriteLine("priority stopped=" + ex.Message);
+            }
+        }
+
+        using var ready = new ManualResetEventSlim();
+        using var resume = new ManualResetEventSlim();
+        ThreadPriority initial = default, updated = default;
+        var worker = new Thread(() =>
+        {
+            initial = Thread.CurrentThread.Priority;
+            Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
+            ready.Set();
+            resume.Wait();
+            updated = Thread.CurrentThread.Priority;
+        });
+        Console.WriteLine($"priority defaults={Thread.CurrentThread.Priority}/{worker.Priority}");
+        for (int i = 0; i <= 4; i++)
+        {
+            worker.Priority = (ThreadPriority)i;
+            Console.WriteLine("priority value=" + worker.Priority);
+        }
+        worker.Priority = ThreadPriority.BelowNormal;
+        Fault(() => worker.Priority = (ThreadPriority)(-1));
+        Fault(() => worker.Priority = (ThreadPriority)5);
+        Console.WriteLine("priority before start=" + worker.Priority);
+        worker.Start();
+        ready.Wait();
+        var running = worker.Priority;
+        worker.Priority = ThreadPriority.Highest;
+        resume.Set();
+        worker.Join();
+        Console.WriteLine($"priority worker={initial}/{running}/{updated}");
+        Fault(() => _ = worker.Priority);
+        Fault(() => worker.Priority = ThreadPriority.Normal);
+        Fault(() => worker.Priority = (ThreadPriority)5);
+
+        Thread missing = null!;
+        try { _ = missing.Priority; }
+        catch (NullReferenceException) { Console.WriteLine("priority null get=NullReferenceException"); }
+        try { missing.Priority = (ThreadPriority)5; }
+        catch (NullReferenceException) { Console.WriteLine("priority null set=NullReferenceException"); }
+    }
+
     static void Main(string[] args)
     {
         // Pin both cultures first: gate output must not depend on the host locale.
@@ -247,5 +301,8 @@ static class Program
         if (args.Length != 0 && args[0] == "before-volatile-handoff")
             return;
         RunVolatileHandoff();
+        if (args.Length != 0 && args[0] == "before-thread-priority")
+            return;
+        RunThreadPriority();
     }
 }

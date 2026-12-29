@@ -313,6 +313,19 @@ internal sealed partial class MethodCompiler
                     + $" && ({a}) == *((const Dn2CppTypeInfo**)dn2cpp_unbox({o}, &ti_System_RuntimeTypeHandle)) ? 1 : 0)");
                 return true;
             }
+            // Without COM, only an explicit true throwOnError turns a miss into an exception.
+            case ("System.Type", "GetTypeFromCLSID") when sig.Header.RawValue == 0 && sig.GenericParameterCount == 0
+                && sig.ReturnType.Class is { FullName: "System.Type", Module.AssemblyName: "System.Private.CoreLib" }
+                && sig.ParameterTypes is [{ Class: { FullName: "System.Guid", Module.AssemblyName: "System.Private.CoreLib" } }, ..]
+                && sig.ParameterTypes is [_] or [_, { IsString: true }]
+                    or [_, { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean }]
+                    or [_, { IsString: true }, { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean }]:
+                if (sig.ParameterTypes[^1].Primitive == PrimitiveTypeCode.Boolean)
+                    Emit($"if ({Top.Expr}) dn2cpp_throw_sr0(&dn2cpp_platform_not_supported_exception_type, DN2CPP_SR_COM_INTEROP);");
+                for (int i = 0; i < sig.ParameterTypes.Length; i++)
+                    Pop();
+                Push(StackKind.Ref, "Dn2CppType*", "nullptr");
+                return true;
             // Type.GetType(string): resolve a CLR FullName against the embedded type
             // name registry. The 1-arg form returns null when missing; the
             // (string, bool throwOnError) form raises TypeLoadException instead.
