@@ -2672,9 +2672,7 @@ internal sealed partial class Compilation
     {
         if (user.SharedLinkVerified || user.SharedOwner is not { } owner)
             return;
-        // Set first, exactly as CompleteMembers sets MembersCompleted first: EnsureCompleted
-        // below re-enters here at the end of the decode, and the outer call is the one that
-        // finishes the job.
+        // EnsureCompleted can re-enter here at the end of the decode.
         user.SharedLinkVerified = true;
         EnsureCompleted(user);    // its vtable is half the comparison
         EnsureCompleted(owner);   // few: one per group, not one per instantiation

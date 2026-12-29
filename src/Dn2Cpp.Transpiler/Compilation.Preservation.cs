@@ -18,6 +18,8 @@ internal sealed partial class Compilation
     private readonly HashSet<ClassInfo> _explicitReflectionKeep = new();
     private readonly HashSet<ClassInfo> _activatedConditionalPolicies = new();
     private bool _preservationSeedingActive;
+    private int _memberTableDepth;
+    private List<ClassInfo>? _deferredPreservation;
     private long _conditionalPreservePasses, _conditionalPreserveVisits;
     private long _conditionalPreserveChecks, _conditionalPreserveActivations;
     private readonly HashSet<(int Module, TypeDefinitionHandle Type)> _conditionalPreserveDefinitions = new();
@@ -77,10 +79,8 @@ internal sealed partial class Compilation
         for (int i = 0; i < _preserveRestored.Count; i++)
         {
             var spec = _preserveRestored[i];
-            if (spec.MembersReady)
+            if (spec.ShapeReady)
                 ApplyPreservation(spec);
-            else if (spec.ShapeReady)
-                ApplyPreservationAfterShape(spec);
         }
         _preserveRestored.Clear();
     }
@@ -177,7 +177,7 @@ internal sealed partial class Compilation
             return false;
         foreach (var cls in Classes.ToList())
             if (cls.ShapeReady && changed.Contains((cls.Module.Index, cls.Handle)))
-                ApplyPreservationAfterShape(cls);
+                ApplyPreservation(cls);
         ReachPreservedStrippedGvmCases();
         return true;
     }
@@ -192,10 +192,8 @@ internal sealed partial class Compilation
         {
             if (_dormantEmbeddedOwners.Contains(cls.Module.Index) && IsReflectionRoot(cls))
                 NoteEmbeddedClassUse(cls);
-            if (cls.MembersReady)
+            if (cls.ShapeReady)
                 ApplyPreservation(cls);
-            else if (cls.ShapeReady)
-                ApplyPreservationAfterShape(cls);
         }
     }
 
@@ -205,11 +203,26 @@ internal sealed partial class Compilation
         // !!n spec from an empty-context overload decode) matches its definition's
         // policy — preserving it drags an open definition into the emit set. Each
         // closed instantiation gets the policy applied as it completes.
-        if (ContainsGenericVar(cls))
+        if (!_preservationSeedingActive || ContainsGenericVar(cls))
             return;
         if (!_preservePolicies.TryGetValue((cls.Module.Index, cls.Handle), out var policy)
             || _preserveMintedInstances.Contains(cls))
             return;
+        // A signature decoded for a MethodImpl or an override can name a preserved
+        // subclass. Finish shaping it now, but let its base publish the dispatch
+        // tables before the policy can pull members or allocate a receiver.
+        if (_memberTableDepth != 0)
+        {
+            var pending = _deferredPreservation ??= new();
+            if (!pending.Contains(cls))
+                pending.Add(cls);
+            return;
+        }
+        if (!cls.MembersReady && NeedsPreservedMembers(cls, policy))
+        {
+            CompleteMembers(cls);
+            return;
+        }
         if (cls.Context.TypeArgs.Length == 0)
         {
             ApplyPolicy(cls, policy);
@@ -326,26 +339,13 @@ internal sealed partial class Compilation
         NotePreservedType(type);
     }
 
-    private void ApplyPreservationAfterShape(ClassInfo cls)
+    private bool NeedsPreservedMembers(ClassInfo cls, PreservePolicy policy)
     {
-        if (!_preservationSeedingActive
-            || ContainsGenericVar(cls) // open shell — see ApplyPreservation
-            || !_preservePolicies.TryGetValue((cls.Module.Index, cls.Handle), out var policy)
-            || _preserveMintedInstances.Contains(cls))
-            return;
-        if (cls.MembersReady)
-        {
-            ApplyPreservation(cls);
-            return;
-        }
         bool conditional = PreservedTypeWasOtherwiseUsed(cls);
         PreserveKind kind = policy.Kind | (conditional ? policy.ConditionalKind : PreserveKind.None);
-        if ((kind & (PreserveKind.Methods | PreserveKind.DefaultConstructor)) != 0
+        return (kind & (PreserveKind.Methods | PreserveKind.DefaultConstructor)) != 0
             || policy.Methods.Count > 0 || conditional && policy.ConditionalMethods.Count > 0
-            || cls.IsDelegate && kind != PreserveKind.None)
-            CompleteMembers(cls);
-        else
-            ApplyPreservation(cls);
+            || cls.IsDelegate && kind != PreserveKind.None;
     }
 
     // A folded call uses the declaring type for link.xml without requiring a
@@ -396,7 +396,7 @@ internal sealed partial class Compilation
             {
                 _activatedConditionalPolicies.Add(cls);
                 _conditionalPreserveActivations++;
-                if (cls.ShapeReady) ApplyPreservationAfterShape(cls);
+                if (cls.ShapeReady) ApplyPreservation(cls);
                 activated = true;
             }
         }
