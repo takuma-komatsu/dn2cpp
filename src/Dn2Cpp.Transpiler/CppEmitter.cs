@@ -9875,13 +9875,16 @@ internal sealed partial class CppEmitter
         // Array-init blobs are referenced by method bodies in any TU (array initializers),
         // so they get external linkage: a header `extern const` declaration makes the
         // definition external (a namespace-scope const is internal-linkage by default).
+        // CreateSpan reads the bytes in place as a primitive element, and identical bytes
+        // share one array across element types, so every blob takes the widest primitive
+        // alignment.
         o.Header.AppendLine("// ---- static array-init blobs (RVA field data) ----");
         o.Data.AppendLine("// ---- static array-init blobs (RVA field data) ----");
         for (int i = 0; i < _literals.Blobs.Count; i++)
         {
-            o.Header.AppendLine($"extern const uint8_t blob_{i}[];");
+            o.Header.AppendLine($"alignas(8) extern const uint8_t blob_{i}[];");
             var sb = o.BeginDataBlock();
-            sb.Append($"const uint8_t blob_{i}[] = {{ ");
+            sb.Append($"alignas(8) const uint8_t blob_{i}[] = {{ ");
             var bytes = _literals.Blobs[i];
             for (int j = 0; j < bytes.Length; j++)
             {
