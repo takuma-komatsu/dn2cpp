@@ -69,9 +69,14 @@ definition's signatures and locals.
 
 Arguments can be primitive types or registered non-generic reference types
 and enums. Pre-generate other supported
-AOT shapes with `--hotupdate-refs`. Nested generic arguments, arbitrary
-struct ABIs, thread statics and declarations of new virtual slots stay
-outside this path.
+AOT shapes with `--hotupdate-refs`. Nested generic arguments, thread statics
+and declarations of new virtual slots stay outside this path.
+
+Structs of the base image are values in interpreted code (§Struct values),
+with the layout compiled code gives them. A struct the patch declares, a
+by-ref-like struct by value and a `--emit-patch` file stay refused.
+Member imports need a base row as for any other type; a member of a framework
+struct that compiled code lowers inline has none.
 
 A receiver and slot identify virtual and interface targets. A delegate
 closure or contextual invoker carries the image and method identity. These
@@ -466,6 +471,7 @@ layout, everything else the packed element-sized layout):
 | 7 | r8 (8 bytes) |
 | 8 | ref (pointer; the reference array layout) |
 | 9 | native int (pointer width) |
+| 11 | struct (register encoding only; an operand or the array type names it) |
 
 A managed pointer has no storage kind: only an argument, a local or a return
 value holds one, never a field, an element or a box.
@@ -631,10 +637,10 @@ and enforces identical stack shapes at merge points, so
 `reg = tempBase + depth` is a pure function of the program point: **no phi
 nodes, ever**. Registerization is a renaming, not an optimization problem.
 
-- **Limits**: `argCount + localCount` ≤ 64 and the eval-temp region ≤ 64, so a
-  frame never exceeds **128 registers** and register operands are u8
-  (`0xFF` = unused). Both limits are converter-enforced (a method over either
-  is a conversion-time rejection).
+- **Limits**: `argCount` ≤ 64 and `argCount + localCount` plus the eval-temp
+  region ≤ 254, so register operands are u8 (`0xFF` = unused). The converter
+  enforces both (a method over either is a conversion-time rejection). A
+  `call` import takes at most 32 arguments.
 - **Address-taken arguments and locals** are their registers' own storage. One
   whose address the method takes keeps its type's storage form (§Element
   storage kinds) in the whole method, because a pointer access reads and writes
@@ -651,6 +657,18 @@ nodes, ever**. Registerization is a renaming, not an optimization problem.
   `&regs[windowBase]` **zero-copy** and the return value lands in
   `regs[windowBase]`. The native↔interpreted ABI
   (`Dn2CppInterpSlot* args + argCount`) is format-agnostic and unchanged.
+
+### Struct values
+
+Only in-memory conversion emits these: a file patch has no live types. A value
+of a by-value struct type is a `ref` slot to a box that the slot alone owns,
+and the box's payload address is the managed pointer to the value. A load or
+`dup` copies the box (`R_CLONE`), a store copies the payload into the
+destination's box (`R_BOXCOPY`), and `box`, `ret` and argument passing move it.
+Each struct local gets a zeroed box on entry (`R_NEWSTRUCT`), and `initobj`
+zeroes the value at an address (`R_INITOBJ`). `Nullable<T>` keeps the
+runtime's raw layout in its box, and `box`, `unbox.any` and `isinst` apply
+the CLR's rules to it.
 
 ### Operand classes
 
@@ -671,7 +689,7 @@ load-time verifier:
 ### Opcode table (normative)
 
 Values are assigned **sequentially in table order starting at 0** —
-176 opcodes, values 0–175. The last two groups have no stack-interpreter arm.
+181 opcodes, values 0–180. The last three groups have no stack-interpreter arm.
 IL the converter fences has no register opcode.
 
 **R_INVALID and data movement (0–1).** `R_MOV` is the one data-movement op:
@@ -911,7 +929,7 @@ General forms, most covering several IL opcodes through a payload.
 | 161 | `R_CONV` | C2 | `r0` = dst, `r1` = src; `a` = the source's operand-kind hint, `b` = target primitive code \| `0x100` checked (`OverflowException`) \| `0x200` unsigned source. Also stores an i32 into a narrower slot |
 | 162 | `R_BIN` | C3 | `r0` = dst, `r1`/`r2` = operands; `b` = IL opcode \| operand-kind hint `<< 16`. Checked integer arithmetic, and all arithmetic on native ints |
 | 163 | `R_SWITCH` | C1 | `r0` = index; `a` = length of the run of `R_BR` records that follows. An index past the run continues after it |
-| 164 | `R_BOX` | C2 | `r0` = dst, `r1` = src; `a` = the scalar or enum type's `EntityRef` |
+| 164 | `R_BOX` | C2 | `r0` = dst, `r1` = src; `a` = the value type's `EntityRef`. A struct slot's box becomes the object, and an empty `Nullable<T>` is null |
 | 165 | `R_UNBOX_ANY` | C2 | `r0` = dst, `r1` = box; `a` as in `R_BOX`. A reference type uses `R_CASTCLASS` |
 | 166 | `R_LDTOKEN` | C1 | `r0` = dst; `b` = 0: `a` = type `EntityRef`, the result is its `Type`; `b` = 1: `a` = method `EntityRef`, the result is its `MethodBase`. Includes the `GetTypeFromHandle`/`GetMethodFromHandle` call that must follow the IL token |
 | 167 | `R_LDVIRTFTN` | C2 | `r0` = dst, `r1` = receiver; `a` = method `EntityRef`. In-memory images only: the reference `R_LDFTN` loads, over the body a `callvirt` runs on the receiver |
@@ -922,13 +940,23 @@ General forms, most covering several IL opcodes through a payload.
 | value | name | class | operands / semantics |
 |-------|------|-------|----------------------|
 | 168 | `R_LDLOCA` | C2 | `r0` = dst, `r1` = the argument or local whose address is taken |
-| 169 | `R_LDFLDA` | C2 | `r0` = dst, `r1` = object; `a`/`b` as in `R_LDFLD`, patch fields only |
-| 170 | `R_LDSFLDA` | C1 | `r0` = dst; `a`/`b` as in `R_LDSFLD`, patch fields only |
+| 169 | `R_LDFLDA` | C2 | `r0` = dst, `r1` = object; `a`/`b` as in `R_LDFLD`. A field of the base image needs its row's address accessor |
+| 170 | `R_LDSFLDA` | C1 | `r0` = dst; `a`/`b` as in `R_LDSFLD`, with the same rule |
 | 171 | `R_LDELEMA` | C3 | `r0` = dst, `r1` = array, `r2` = index; `b` = the element type's `EntityRef`, or `0xFFFFFFFF` after `readonly.`. A reference array of another element type raises `ArrayTypeMismatchException` |
 | 172 | `R_UNBOX` | C2 | `r0` = dst, a pointer into the box `r1`; `a` = the value type's `EntityRef` |
-| 173 | `R_LDIND` | C2 | `r0` = dst, `r1` = address; `b` = storage kind \| `0x100` when `r1` is itself the storage. Every `ldind.*`, `ldobj`, and the load of `cpobj` |
-| 174 | `R_STIND` | C2 | `r0` = address, `r1` = value; `b` as in `R_LDIND`, for `r0`. Every `stind.*`, `stobj`, `initobj`, and the store of `cpobj` |
+| 173 | `R_LDIND` | C2 | `r0` = dst, `r1` = address; `b` = storage kind \| `0x100` when `r1` is itself the storage; `a` = the struct's `EntityRef` for kind 11. Every `ldind.*`, `ldobj`, and the load of `cpobj` |
+| 174 | `R_STIND` | C2 | `r0` = address, `r1` = value; `a`/`b` as in `R_LDIND`, for `r0`. Every `stind.*`, `stobj`, `initobj` of a scalar or reference, and the store of `cpobj` |
 | 175 | `R_SIZEOF` | C1 | `r0` = dst; `a` = type `EntityRef`, the result is the width of a field of that type |
+
+**Struct values (176–180)** (§Struct values).
+
+| value | name | class | operands / semantics |
+|-------|------|-------|----------------------|
+| 176 | `R_CLONE` | C2 | `r0` = dst, `r1` = a struct slot; `r0` owns a copy of its box |
+| 177 | `R_BOXCOPY` | C2 | `r0` = a struct slot, `r1` = src; the payload of `r1`'s box is copied into `r0`'s |
+| 178 | `R_NEWSTRUCT` | C1 | `r0` = dst, a zeroed box; `a` = the struct's `EntityRef` |
+| 179 | `R_BOXADDR` | C2 | `r0` = dst, `r1` = a struct slot; the payload address of its box |
+| 180 | `R_INITOBJ` | C1 | `r0` = an address of a struct, which is zeroed; `a` = its `EntityRef` |
 
 ### Exception handling
 
@@ -951,8 +979,9 @@ after import binding:
 - every branch/leave target `< codeInsnCount`;
 - every `R_RETHROW` EH index `< ehCount`;
 - every `R_SWITCH` run ends before the last record;
-- every `R_BOX`/`R_UNBOX_ANY` operand names a scalar or an enum, every
-  `R_UNBOX` operand a value type, and every `R_LDTOKEN`, `R_LDELEMA` and
+- every `R_BOX`/`R_UNBOX_ANY` operand names a value type, every
+  `R_NEWSTRUCT`/`R_INITOBJ` operand a struct, every `R_UNBOX` operand a value
+  type, and every `R_LDTOKEN`, `R_LDELEMA` and
   `R_SIZEOF` operand resolves;
 - every `R_LDIND`/`R_STIND` storage kind is one of the table's;
 - every `R_CALL`/`R_CALLVIRT`/`R_NEWOBJ` window:
@@ -1237,9 +1266,11 @@ The build also emits a registration table (`dn2cpp_n2m_trampolines[]` /
 looks each VtableDesc override up by `(slot, the patch method's sigShape)` and
 installs the trampoline into the copied vtable. A missing row fails the load
 loudly; slots whose signature falls outside the bridged marshalling shapes
-(by-value structs) get no trampoline, and the
+get no trampoline, and the
 converter's method fence rejects such override shapes at bake time. Only a
-`--runtime-il` base bridges UInt32, UInt64 and native integers.
+`--runtime-il` base bridges UInt32, UInt64, native integers and by-value structs.
+A shape spells a nested type by its simple name, so rows that agree in slot and
+shape but cross different types name those types as well.
 
 **Interface trampolines.** A `--hotupdate-base` build pre-emits one **N2M
 interface trampoline per (mapped interface, method slot)** with a bridgeable

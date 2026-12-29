@@ -32,13 +32,12 @@ enum Dn2CppRegOpClass : uint8_t
     kRegClassC3 = 3,
 };
 
-// Register-model limits (docs/BPI-FORMAT.md "Register model"): args + locals
-// and the eval-temp region are each capped at 64, so a frame never exceeds
-// 128 registers and every register operand fits a u8.
+// Register-model limits (docs/BPI-FORMAT.md "Register model"): a register operand
+// is a byte and 0xFF names none, so args, locals and temps share 254 registers.
 enum : uint32_t
 {
-    kRegSlotLimit = 64, // argCount + localCount
-    kRegTempLimit = 64, // maxStack = the maximum temporary extent, including call bases
+    kRegArgLimit = 64, // argCount
+    kRegLimit = 254,   // argCount + localCount + maxStack
 };
 
 #define DN2CPP_REGOPS(X) \
@@ -230,7 +229,13 @@ enum : uint32_t
     X(R_UNBOX, 172, C2) \
     X(R_LDIND, 173, C2) \
     X(R_STIND, 174, C2) \
-    X(R_SIZEOF, 175, C1)
+    X(R_SIZEOF, 175, C1) \
+    /* value types held in private boxes */ \
+    X(R_CLONE, 176, C2) \
+    X(R_BOXCOPY, 177, C2) \
+    X(R_NEWSTRUCT, 178, C1) \
+    X(R_BOXADDR, 179, C2) \
+    X(R_INITOBJ, 180, C1)
 
 enum Dn2CppRegOp : uint16_t
 {
@@ -247,8 +252,8 @@ enum : uint32_t
 #undef DN2CPP_REGOP_COUNT_ENTRY
 };
 
-static_assert(kRegOpCount == R_SIZEOF + 1, "unexpected register opcode count");
-static_assert(R_INVALID == 0 && R_MOV == 1 && R_EXT == 159 && R_SIZEOF == 175,
+static_assert(kRegOpCount == R_INITOBJ + 1, "unexpected register opcode count");
+static_assert(R_INVALID == 0 && R_MOV == 1 && R_EXT == 159 && R_INITOBJ == 180,
     "the register opcode table anchors moved");
 
 // The list must stay sequential in value: positional lookups (the operand-class

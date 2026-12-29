@@ -1819,7 +1819,7 @@ gate_output compare "$il_errors" "$il_refusals" --policy crlf
 hotupdate_capture emit_expected il_rc stdout run_bounded dotnet "$concat_oracle_app" --reflection-emit
 gate_output status "$il_rc" 0
 gate_output witness "$emit_expected" '== DynamicMethod ==' '== TypeBuilder ==' '== dispatch ==' \
-    '== DispatchProxy ==' 'reflection emit end' --count 1 --policy crlf
+    '== DispatchProxy ==' '== values ==' 'reflection emit end' --count 1 --policy crlf
 hotupdate_capture emit_native il_rc stdout run_bounded "$il_base" --reflection-emit
 gate_output status "$il_rc" 0
 gate_output compare "$emit_native" "$emit_expected" --policy crlf

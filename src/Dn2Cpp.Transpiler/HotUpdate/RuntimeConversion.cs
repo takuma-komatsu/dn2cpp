@@ -201,6 +201,7 @@ internal sealed class RuntimeImports
     // What signatures state about external types, and the live types asked so far.
     private readonly Dictionary<string, bool> _isValueType = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Type?> _live = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _byRefLikeGenerics = new(StringComparer.Ordinal);
 
     private static string LiveName(TypeDesc type) =>
         string.IsNullOrEmpty(type.ExternalAssembly) ? type.ExternalName! : type.ExternalName + ", " + type.ExternalAssembly;
@@ -210,6 +211,10 @@ internal sealed class RuntimeImports
     // A type token does not state its kind, so the running image answers for it.
     internal bool IsValueType(TypeDesc type) =>
         _isValueType.TryGetValue(LiveName(type), out bool known) ? known : TypeOf(type).IsValueType;
+
+    // A generic instantiation is by-ref-like as its definition is.
+    internal bool IsByRefLike(TypeDesc type) => type.Kind == TypeKind.ExternalGeneric
+        ? _byRefLikeGenerics.Contains(LiveName(type)) : TypeOf(type).IsByRefLike;
 
     // The only place a name becomes a live type: every fact the converter needs about
     // an external type, beyond what its signature states, is asked of this Type.
@@ -248,8 +253,7 @@ internal sealed class RuntimeImports
 
     internal TypeDesc GenericType(TypeDesc definition, TypeDesc[] arguments, TypeDesc? compiled)
     {
-        if (IsValueType(definition))
-            throw new NotSupportedException($"RunIL: generic value type {definition} is not supported yet");
+        bool isValueType = IsValueType(definition);
         // The manifest supplies a registry name, not the assembly identity
         // of each argument. Bind even compiled TypeSpecs by scoped handles.
         string key = compiled?.ExternalName ?? AbiContract.InstantiationKey(definition.ExternalName!, arguments,
@@ -258,7 +262,11 @@ internal sealed class RuntimeImports
             Bind(key, Describe(definition, arguments));
         else
             Types.TryAdd(key, Live.Constructed(definition, arguments));
-        return compiled ?? TypeDesc.MakeExternalGeneric(key, arguments);
+        var instantiation = compiled ?? TypeDesc.MakeExternalGeneric(key, arguments);
+        NoteKind(instantiation, isValueType);
+        if (isValueType && TypeOf(definition).IsByRefLike)
+            _byRefLikeGenerics.Add(LiveName(instantiation));
+        return instantiation;
     }
 
     // A MethodSpec's declaring type is already bound by its type import.

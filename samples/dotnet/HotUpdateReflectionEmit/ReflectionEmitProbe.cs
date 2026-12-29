@@ -65,6 +65,14 @@ public static class Plant
     {
         public virtual string Mode() => "running";
     }
+
+    public static class Shelf<T>
+    {
+        public class Keeper<U>
+        {
+            public virtual object Keep(T value, U count) => value!;
+        }
+    }
 }
 
 public interface ILabeled
@@ -82,11 +90,18 @@ public interface IGauge<T>
 public static class Valve
 {
     public sealed class State;
+    public struct Mark { public int Depth; }
 }
 
 public static class Pump
 {
     public sealed class State;
+    public struct Mark { public long Depth, Width; }
+}
+
+public static class Hose
+{
+    public sealed class Mark;
 }
 
 public interface IPanel
@@ -148,6 +163,27 @@ public class CallLog : DispatchProxy
     }
 }
 
+public interface IShift
+{
+    int Shift(int by);
+}
+
+public struct Cell(int row, string name) : IShift
+{
+    public int Row = row;
+    public string Name = name;
+    public int Shift(int by) => (Row += by) < 0 ? throw new InvalidOperationException(Name) : Row;
+    public override string ToString() => Name + Row;
+}
+
+public delegate Cell CellMap(Cell cell, int? by);
+public delegate int CellShift(ref Cell cell, int by);
+
+public interface IGrid
+{
+    Cell Swap(Cell next, DateTime stamp);
+}
+
 // The oracle runs Run on CoreCLR. Refusals lists what the converter does not take.
 public static class ReflectionEmitProbe
 {
@@ -169,6 +205,8 @@ public static class ReflectionEmitProbe
         Dispatch();
         Console.WriteLine("== DispatchProxy ==");
         Proxies();
+        Console.WriteLine("== values ==");
+        Values();
         Console.WriteLine("reflection emit end");
     }
 
@@ -502,6 +540,108 @@ public static class ReflectionEmitProbe
         calculator.Reset();
         Console.WriteLine(calculator is CallLog);
         Console.WriteLine(1.5.ToString("N1", DispatchProxy.Create<IFormatProvider, CallLog>()));
+    }
+
+    public static Cell Lower(Cell cell, int? by) => new Cell(cell.Row - (by ?? 1), "lower");
+
+    // Struct values as field, local, argument, result and array element.
+    private static void Values()
+    {
+        Type[] parameters = { typeof(Cell), typeof(DateTime) };
+        TypeBuilder type = Module("Grids").DefineType("Emitted.Grid", TypeAttributes.Public, typeof(object), new[] { typeof(IGrid) });
+        FieldBuilder kept = type.DefineField("_kept", typeof(Cell), FieldAttributes.Private);
+        FieldBuilder stamp = type.DefineField("Stamp", typeof(DateTime), FieldAttributes.Public);
+        MethodBuilder swap = type.DefineMethod("Swap", NewVirtual, typeof(Cell), parameters);
+        ILGenerator il = swap.GetILGenerator();
+        LocalBuilder old = il.DeclareLocal(typeof(Cell));
+        Emit(il, OpCodes.Ldarg_0, OpCodes.Ldfld, kept, OpCodes.Stloc, old, OpCodes.Ldarg_0, OpCodes.Ldarg_1, OpCodes.Stfld, kept,
+            OpCodes.Ldarg_0, OpCodes.Ldarg_2, OpCodes.Ldc_I4, 90, OpCodes.Conv_R8,
+            OpCodes.Call, typeof(TimeSpan).GetMethod("FromMinutes", new[] { typeof(double) })!,
+            OpCodes.Call, typeof(DateTime).GetMethod("op_Addition", new[] { typeof(DateTime), typeof(TimeSpan) })!,
+            OpCodes.Stfld, stamp, OpCodes.Ldloc, old, OpCodes.Ret);
+        Type live = type.CreateType();
+        var grid = (IGrid)Activator.CreateInstance(live)!;
+        var day = new DateTime(2026, 1, 2);
+        Console.WriteLine("interface " + grid.Swap(new Cell(1, "first"), day) + " " + grid.Swap(new Cell(2, "second"), day)
+            + " " + ((DateTime)live.GetField("Stamp")!.GetValue(grid)!).ToString("yyyy-MM-dd HH:mm"));
+
+        // The shifted local is a copy, so the array keeps the old value.
+        var rotate = new DynamicMethod("Rotate", typeof(Cell), new[] { typeof(Cell[]) }, typeof(ReflectionEmitProbe));
+        il = rotate.GetILGenerator();
+        LocalBuilder first = il.DeclareLocal(typeof(Cell));
+        Emit(il, OpCodes.Ldarg_0, OpCodes.Ldc_I4_0, OpCodes.Ldelem, typeof(Cell), OpCodes.Stloc, first,
+            OpCodes.Ldarg_0, OpCodes.Ldc_I4_0, OpCodes.Ldarg_0, OpCodes.Ldc_I4_1, OpCodes.Ldelem, typeof(Cell), OpCodes.Stelem, typeof(Cell),
+            OpCodes.Ldarg_0, OpCodes.Ldc_I4_1, OpCodes.Ldloc, first, OpCodes.Stelem, typeof(Cell),
+            OpCodes.Ldloca, first, OpCodes.Ldc_I4, 10, OpCodes.Call, typeof(Cell).GetMethod("Shift")!, OpCodes.Pop, OpCodes.Ldloc, first, OpCodes.Ret);
+        var cells = new[] { new Cell(3, "left"), new Cell(4, "right") };
+        Console.WriteLine("array " + rotate.CreateDelegate<Func<Cell[], Cell>>()(cells) + " " + cells[0] + " " + cells[1]);
+
+        var push = Dynamic("Push", typeof(int), new[] { typeof(Cell).MakeByRefType(), typeof(int) }, typeof(ReflectionEmitProbe),
+            OpCodes.Ldarg_0, OpCodes.Ldarg_1, OpCodes.Constrained, typeof(Cell), OpCodes.Callvirt, typeof(IShift).GetMethod("Shift")!, OpCodes.Ret)
+            .CreateDelegate<CellShift>();
+        try
+        {
+            Console.WriteLine("constrained " + push(ref cells[0], 2));
+            push(ref cells[0], -9);
+        }
+        catch (InvalidOperationException error)
+        {
+            Console.WriteLine("thrown " + error.Message + " " + cells[0]);
+        }
+
+        // A compiled target, called with a nullable the IL builds.
+        var lower = Dynamic("Lower", typeof(Cell), new[] { typeof(CellMap), typeof(Cell) }, typeof(ReflectionEmitProbe),
+            OpCodes.Ldarg_0, OpCodes.Ldarg_1, OpCodes.Ldc_I4_2, OpCodes.Newobj, typeof(int?).GetConstructor(new[] { typeof(int) })!,
+            OpCodes.Callvirt, typeof(CellMap).GetMethod("Invoke")!, OpCodes.Ret).CreateDelegate<Func<CellMap, Cell, Cell>>();
+        var raise = Dynamic("Raise", typeof(Cell), new[] { typeof(Cell), typeof(int?) }, typeof(ReflectionEmitProbe),
+            OpCodes.Ldarg_0, OpCodes.Ldfld, typeof(Cell).GetField("Row")!, OpCodes.Ldarga, (short)1,
+            OpCodes.Call, typeof(int?).GetMethod("GetValueOrDefault", Type.EmptyTypes)!, OpCodes.Add, OpCodes.Ldstr, "raised",
+            OpCodes.Newobj, typeof(Cell).GetConstructor(new[] { typeof(int), typeof(string) })!, OpCodes.Ret).CreateDelegate<CellMap>();
+        Console.WriteLine("delegate " + lower(Lower, cells[0]) + " " + raise(cells[0], 5) + " " + raise(cells[0], null));
+
+        // The overrides take the same slot, and a mark whose simple name is the same.
+        ModuleBuilder keepers = Module("Keepers");
+        object valve = Keep(keepers, new Valve.Mark { Depth = 3 });
+        object pump = Keep(keepers, new Pump.Mark { Width = 6 });
+        object hose = Keep(keepers, new Hose.Mark());
+        object task = Keep(keepers, Task.FromResult(4));
+        Console.WriteLine("nested " + valve + " " + ((Valve.Mark)valve).Depth + " " + pump + " " + ((Pump.Mark)pump).Width + " " + hose
+            + " " + ((Task<int>)task).Result);
+
+        var same = Dynamic("Same", typeof(RuntimeTypeHandle), new[] { typeof(RuntimeTypeHandle) }, typeof(ReflectionEmitProbe),
+            OpCodes.Ldarg_0, OpCodes.Ret).CreateDelegate<Func<RuntimeTypeHandle, RuntimeTypeHandle>>();
+        Console.WriteLine("handle " + Type.GetTypeFromHandle(same(typeof(Cell).TypeHandle)));
+
+        var price = Dynamic("Price", typeof(decimal), new[] { typeof(decimal), typeof(decimal) }, typeof(ReflectionEmitProbe),
+            OpCodes.Ldarg_0, OpCodes.Ldarg_1, OpCodes.Call, typeof(decimal).GetMethod("op_Multiply", new[] { typeof(decimal), typeof(decimal) })!, OpCodes.Ret)
+            .CreateDelegate<Func<decimal, decimal, decimal>>();
+        Console.WriteLine("decimal " + price(1.25m, 3m));
+
+        var equal = Dynamic("Equal", typeof(bool), new[] { typeof(IEqualityComparer<int?>), typeof(int?), typeof(int?) }, typeof(ReflectionEmitProbe),
+            OpCodes.Ldarg_0, OpCodes.Ldarg_1, OpCodes.Ldarg_2, OpCodes.Callvirt, typeof(IEqualityComparer<int?>).GetMethod("Equals")!, OpCodes.Ret)
+            .CreateDelegate<Func<IEqualityComparer<int?>, int?, int?, bool>>();
+        Console.WriteLine("comparer " + equal(EqualityComparer<int?>.Default, 4, 4) + " " + equal(EqualityComparer<int?>.Default, 4, null));
+
+        var kind = Dynamic("Kind", typeof(Type), new[] { typeof(object) }, typeof(ReflectionEmitProbe),
+            OpCodes.Ldarg_0, OpCodes.Unbox, typeof(int?), OpCodes.Constrained, typeof(int?),
+            OpCodes.Callvirt, typeof(object).GetMethod("GetType")!, OpCodes.Ret).CreateDelegate<Func<object?, Type>>();
+        try
+        {
+            Console.WriteLine("nullable " + kind(7));
+            kind(null);
+        }
+        catch (NullReferenceException error)
+        {
+            Console.WriteLine("empty " + error.GetType().Name);
+        }
+    }
+
+    private static object Keep<T>(ModuleBuilder module, T value)
+    {
+        TypeBuilder type = module.DefineType("Emitted." + typeof(T).FullName!.Split('[')[0], TypeAttributes.Public, typeof(Shelf<T>.Keeper<int>));
+        type.DefineDefaultConstructor(MethodAttributes.Public);
+        Define(type, "Keep", Override, typeof(object), new[] { typeof(T), typeof(int) }, OpCodes.Ldarg_1, OpCodes.Box, typeof(T), OpCodes.Ret);
+        return ((Shelf<T>.Keeper<int>)Activator.CreateInstance(type.CreateType())!).Keep(value, 1);
     }
 
     private static void Refuse(string what, Action generate)

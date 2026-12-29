@@ -4188,6 +4188,8 @@ internal sealed partial class CppEmitter
             return rows;
         }
 
+        private const int FieldAddressAttribute = 0x40; // DN2CPP_FLDA_ADDRESS
+
         // Per-type reflection field tables: one Dn2CppFieldInfo[] per type that
         // declares fields, referenced by the type-info's fields/fieldCount below. Emitted
         // before the type-info definition so the initializer can name it. Each entry
@@ -4385,6 +4387,20 @@ internal sealed partial class CppEmitter
                             _e.QuerySignature(PointerQuerySignature(f.Type, pointerSpelling?.Binding)), query: true);
                         _sb.AppendLine($"static Dn2CppObject* {checkName}(Dn2CppObject* val) {{ {nullCheck}return dn2cpp_field_pointer_value(val, {pointerPass.Kind}, {pointerPass.Type}, {signature}); }}");
                         valueCheck = $"&{checkName}";
+                    }
+                    // The interpreter reaches a field through its address, a pointer field
+                    // excepted, whose valueCheck member the row already uses.
+                    if (_c.RuntimeIL && !isPointer && f.Type.Kind != TypeKind.Pointer)
+                    {
+                        // The receiver of a value type's field is the address of the value.
+                        string place = f.IsStatic ? f.CppStaticAccess : $"(({cls.CppStructName}*)o)->{f.CppName}";
+                        string addressName = $"fldaddr_{cls.CppName}_{f.CppName}";
+                        string addressBody = uninitialized is not null
+                            ? $"dn2cpp_throw_invoker_missing({uninitialized}, nullptr);"
+                            : $"{ensure}return (Dn2CppObject*)(void*)&({place});";
+                        _sb.AppendLine($"static Dn2CppObject* {addressName}([[maybe_unused]] Dn2CppObject* o) {{ {addressBody} }}");
+                        valueCheck = $"&{addressName}";
+                        attrs |= FieldAddressAttribute;
                     }
                     (get, set) = ($"&{getName}", $"&{setName}");
                     readable = unboxed is null && uninitialized is null;

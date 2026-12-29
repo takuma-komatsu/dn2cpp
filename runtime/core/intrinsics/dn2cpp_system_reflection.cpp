@@ -6522,7 +6522,7 @@ template<bool Direct>
 static Dn2CppObject* dn2cpp_field_check_value(const Dn2CppFieldInfo* row, Dn2CppObject* value,
     const Dn2CppTypeInfo* declaring)
 {
-    if (row->valueCheck != nullptr)
+    if (row->valueCheck != nullptr && (row->attrs & DN2CPP_FLDA_ADDRESS) == 0)
         return row->valueCheck(value);
     const auto* type = row->reflectionSignature != nullptr
         ? dn2cpp_signature_type(row->reflectionSignature, declaring) : dn2cpp_require_signature_identity(row->fieldType);

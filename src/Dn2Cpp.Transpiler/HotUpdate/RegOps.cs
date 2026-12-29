@@ -201,6 +201,12 @@ internal enum RegOp : ushort
     R_LDIND = 173,
     R_STIND = 174,
     R_SIZEOF = 175,
+    // value types held in private boxes
+    R_CLONE = 176,
+    R_BOXCOPY = 177,
+    R_NEWSTRUCT = 178,
+    R_BOXADDR = 179,
+    R_INITOBJ = 180,
 }
 
 /// <summary>Operand-role predicates over <see cref="RegOp"/>, used by the
@@ -218,6 +224,7 @@ internal static class RegOpFold
     public static bool ReadsR0(RegOp op) =>
         op is RegOp.R_STFLD or RegOp.R_STSFLD or RegOp.R_STELEM
             or RegOp.R_RET or RegOp.R_THROW or RegOp.R_ENDFILTER or RegOp.R_SWITCH or RegOp.R_STIND
+            or RegOp.R_BOXCOPY or RegOp.R_INITOBJ
         || (op >= RegOp.R_BRTRUE_I32 && op <= RegOp.R_BNE_UN_REF);
 
     /// <summary>r1 is a source register.</summary>
@@ -228,7 +235,8 @@ internal static class RegOpFold
         || op is RegOp.R_LDFLD or RegOp.R_STFLD or RegOp.R_CASTCLASS or RegOp.R_ISINST
             or RegOp.R_NEWARR or RegOp.R_LDLEN or RegOp.R_LDELEM or RegOp.R_STELEM
             or RegOp.R_CONV or RegOp.R_BIN or RegOp.R_BOX or RegOp.R_UNBOX_ANY or RegOp.R_LDVIRTFTN
-            or RegOp.R_LDFLDA or RegOp.R_LDELEMA or RegOp.R_UNBOX or RegOp.R_LDIND or RegOp.R_STIND;
+            or RegOp.R_LDFLDA or RegOp.R_LDELEMA or RegOp.R_UNBOX or RegOp.R_LDIND or RegOp.R_STIND
+            or RegOp.R_CLONE or RegOp.R_BOXCOPY or RegOp.R_BOXADDR;
 
     /// <summary>The `a` field's low byte is the source register r2 — exactly
     /// the C3 operand class (binary arithmetic, comparisons,
@@ -248,16 +256,15 @@ internal static class RegOpFold
             or RegOp.R_NEWARR or RegOp.R_LDLEN or RegOp.R_LDELEM
             or RegOp.R_CONV or RegOp.R_BIN or RegOp.R_BOX or RegOp.R_UNBOX_ANY or RegOp.R_LDTOKEN
             or RegOp.R_LDVIRTFTN or RegOp.R_LDLOCA or RegOp.R_LDFLDA or RegOp.R_LDSFLDA or RegOp.R_LDELEMA or RegOp.R_UNBOX
-            or RegOp.R_LDIND or RegOp.R_SIZEOF;
+            or RegOp.R_LDIND or RegOp.R_SIZEOF or RegOp.R_CLONE or RegOp.R_NEWSTRUCT or RegOp.R_BOXADDR;
 }
 
 /// <summary>Register-model limits (docs/BPI-FORMAT.md "Register model"),
-/// mirroring the C++ kRegSlotLimit/kRegTempLimit: args + locals and the
-/// eval-temp region are each capped at 64, so a frame never exceeds 128
-/// registers and every register operand fits a u8. Both are converter-enforced
-/// (a method over either is a conversion-time rejection).</summary>
+/// mirroring the C++ kRegArgLimit/kRegLimit: a register operand is a byte and 0xFF
+/// names none, so args + locals + the eval-temp extent stay within 254. Both are
+/// converter-enforced (a method over either is a conversion-time rejection).</summary>
 internal static class RegFormat
 {
-    public const int SlotLimit = 64; // argCount + localCount
-    public const int TempLimit = 64; // maxStack = the maximum temporary extent, including call bases
+    public const int ArgumentLimit = 64; // argCount
+    public const int RegisterLimit = 254; // argCount + localCount + maxStack
 }
