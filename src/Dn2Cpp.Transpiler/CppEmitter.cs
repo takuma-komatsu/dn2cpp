@@ -1204,9 +1204,6 @@ internal sealed partial class CppEmitter
         EmitBindingStandIns(o.Data);
         EmitRuntimeTemplates(o.Data);
         EmitTypeBinds(o.Data);
-        // The Console.Error managed-writer singleton accessor: after the type
-        // infos (ti_ handles) and method forward decls (the ctor prototype) it references.
-        EmitConsoleErrorWriterAccessor(o);
         EmitCompletedTaskAccessor(o);
         if (_c.NeedsEncodingDecoder)
             EmitEncodingDecoder(o.Header);
@@ -4723,40 +4720,6 @@ internal sealed partial class CppEmitter
         }
         sb.AppendLine("    return nullptr;");
         sb.AppendLine("}");
-    }
-
-    /// <summary>Emits the lazy, cached <c>Console.Error</c> managed-writer singleton
-    /// accessor — the "generated lazy static" the get_Error intrinsic pushes. It
-    /// allocates one <c>Dn2CppConsoleWriter</c>, stamps its type header (so a callvirt
-    /// dispatches through the real vtable), runs its ctor once, and caches it in a
-    /// function-local <c>static</c> (a GC root, so the singleton lives for the process),
-    /// giving <c>Console.Error</c> reference identity. The forward decl goes in the header
-    /// (external linkage) so a body in any TU can call it; the definition into the primary
-    /// TU. No-op unless a Console.Error use reached the writer.</summary>
-    private void EmitConsoleErrorWriterAccessor(CppOutput o)
-    {
-        if (_c.ConsoleErrorWriterInfo is not { } cew)
-            return;
-        var (cls, ctor) = cew;
-        // Reached during body compilation, so it is emitted + its ctor reachable; guard
-        // defensively so a tree-shaken edge can never dangle the accessor's references.
-        if (!_emit.Contains(cls) || !_c.Reachable.Contains(ctor))
-            return;
-        string st = cls.CppStructName;
-        o.Header.AppendLine($"{st}* dn2cpp_console_error_writer();");
-        o.Data.AppendLine("// ---- managed Console.Error writer singleton ----");
-        o.Data.AppendLine($"{st}* dn2cpp_console_error_writer()");
-        o.Data.AppendLine("{");
-        o.Data.AppendLine($"    static DN2CPP_GC_STATIC_ROOT {st}* w = nullptr;");
-        o.Data.AppendLine("    if (w == nullptr)");
-        o.Data.AppendLine("    {");
-        o.Data.AppendLine($"        w = ({st}*)dn2cpp_alloc(sizeof({st}));");
-        o.Data.AppendLine($"        ((Dn2CppObject*)w)->type = {TypeInfoRef(cls, "Console.Error managed-writer singleton")};");
-        o.Data.AppendLine($"        {ctor.Emittable.CppName}(w);");
-        o.Data.AppendLine("    }");
-        o.Data.AppendLine("    return w;");
-        o.Data.AppendLine("}");
-        o.Data.AppendLine();
     }
 
     /// <summary>The CLR FullName of an SZArray element type — what

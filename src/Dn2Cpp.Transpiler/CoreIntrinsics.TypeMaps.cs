@@ -244,11 +244,8 @@ internal static class CoreIntrinsicTypeMaps
         // shim. Its managed body is a placeholder throw; the call lowers to the
         // runtime interpreter's dn2cpp_hotupdate_run (see docs/BPI-FORMAT.md).
         "Dn2Cpp.Runtime.HotUpdate",
-        // The stderr-write surface Dn2CppConsoleWriter (the real Console.Error
-        // managed writer) funnels into. Placeholder-throw bodies; each call
-        // lowers to the matching dn2cpp_textwriter_* stderr helper. Dn2CppConsoleWriter
-        // itself is NOT intrinsic — it transpiles as an ordinary TextWriter subclass so
-        // its vtable dispatches a spilled callvirt.
+        // Only the underlying PAL operations are intrinsic. A saved console
+        // writer is an ordinary managed TextWriter with a real vtable.
         "Dn2Cpp.Runtime.ConsoleRuntime",
         "System.String",
         "System.Delegate",

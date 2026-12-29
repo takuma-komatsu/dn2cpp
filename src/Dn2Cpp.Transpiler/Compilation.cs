@@ -2737,7 +2737,10 @@ internal sealed partial class Compilation
 
         // Monomorphization: complete the generic instances reached during
         // signature decoding, then scan reachable IL for more, to a fixpoint.
+        _usesConsoleOutWriter = MayAccessConsoleOut();
         CompleteAndDiscover();
+        _usesConsoleOutWriter |= IntrinsicFtnTargets.Any(m => m.DeclaringClass.FullName == "System.Console"
+            && (m.Name is "get_Out" or "SetOut" || m.Name is "Write" or "WriteLine" && IsConsoleBufferWrite(m.Signature)));
         Timing.Mark("discover");
 
         // Canonical shared generics (opt-in): group layout-coinciding
@@ -6006,10 +6009,9 @@ internal sealed partial class Compilation
     ///
     /// <para><c>Dn2Cpp.Runtime</c> — dn2cpp's own managed support library, auto-loaded
     /// beside the executable — is the platform's half, not user code: its members
-    /// exist to be pulled by the transpiler's dedicated routes (RequireShimType),
-    /// and several are transpilable ONLY through them (Dn2CppConsoleWriter's ctor
-    /// names the intrinsic-mapped TextWriter base ctor). As a framework assembly it
-    /// contributes no module-initializer or <c>[UnmanagedCallersOnly]</c> root and no
+    /// exist to be pulled by the transpiler's dedicated routes (RequireShimType).
+    /// As a framework assembly it contributes no module-initializer or
+    /// <c>[UnmanagedCallersOnly]</c> root and no
     /// custom-attribute rows, its value types get no reflection boxes, and its
     /// reflection sites report as framework sites.</para>
     ///

@@ -142,7 +142,7 @@ internal sealed partial class MethodCompiler
         // runs its entry method in the runtime interpreter; Load is the entry-optional
         // variant, LoadDirectory the version-ordered deployment-directory driver.
         (["Dn2Cpp.Runtime.HotUpdate"], static (mc, _, n, sig) => mc.TryEmitHotUpdateIntrinsic(n, sig)),
-        // Console.Error stderr-write surface.
+        // Console text and standard byte streams.
         (["Dn2Cpp.Runtime.ConsoleRuntime"], static (mc, _, n, sig) => mc.TryEmitConsoleRuntimeIntrinsic(n, sig)),
         // The Object-virtual Equals(object) and IComparable.CompareTo(object) of the
         // intrinsic value-type family — one arm each for all six. MUST precede their
@@ -415,6 +415,20 @@ internal sealed partial class MethodCompiler
     /// <summary>Native console operations used by the managed Stream and TextWriter shims.</summary>
     private bool TryEmitConsoleRuntimeIntrinsic(string name, MethodSignature<TypeDesc> sig)
     {
+        if (name == "Flush" && sig.ParameterTypes.Length == 0)
+        {
+            Emit("dn2cpp_pal_console_flush();");
+            return true;
+        }
+        if (name is "Write" or "WriteLine"
+            && sig.ParameterTypes is [{ Primitive: PrimitiveTypeCode.Boolean }, { IsString: true }])
+        {
+            string fn = name == "Write" ? "write" : "writeline";
+            string value = Cast(Pop(), "Dn2CppString*");
+            Emit($"if ({Pop().Expr}) dn2cpp_textwriter_{fn}_str(dn2cpp_console_error(), {value});"
+                + $" else dn2cpp_console_{fn}_str({value});");
+            return true;
+        }
         if (name == "OpenStandardHandle" && sig.ParameterTypes.Length == 1)
         {
             Push(StackKind.Ptr, "intptr_t", $"dn2cpp_console_stream_open({Cast(Pop(), "int32_t")})");
@@ -440,24 +454,6 @@ internal sealed partial class MethodCompiler
                 Push(StackKind.I4, "int32_t", call);
             else
                 Emit(call + ";");
-            return true;
-        }
-        const string errStream = "dn2cpp_console_error()";
-        if (name == "ErrWriteLine" && sig.ParameterTypes.Length == 0)
-        {
-            Emit($"dn2cpp_textwriter_writeline_empty({errStream});");
-            return true;
-        }
-        if (name == "ErrWriteLine" && sig.ParameterTypes.Length == 1)
-        {
-            var arg = Pop();
-            EmitConsoleWrite(arg, sig.ParameterTypes[0], newline: true, writer: errStream);
-            return true;
-        }
-        if (name == "ErrWrite" && sig.ParameterTypes.Length == 1)
-        {
-            var arg = Pop();
-            EmitConsoleWrite(arg, sig.ParameterTypes[0], newline: false, writer: errStream);
             return true;
         }
         return false;

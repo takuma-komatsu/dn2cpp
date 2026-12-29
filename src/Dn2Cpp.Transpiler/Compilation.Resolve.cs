@@ -615,6 +615,8 @@ internal sealed partial class Compilation
                 // mints the closed generics the signature names; see AGENTS.md).
                 MethodSignature<TypeDesc>? mrSig = null;
                 MethodSignature<TypeDesc> Sig() => mrSig ??= mr.DecodeMethodSignature(SigProvider, GenericContext.Empty);
+                if (mrParent == "System.Console")
+                    ConsoleWriterCall(mrName, Sig());
                 // Resolve the TypeRef parent to recognize nested intrinsic types such as Lock.Scope.
                 // The same resolve-and-test also cuts every member of a platform-ISA facade
                 // referenced cross-assembly (an app's Sse2.Add, Lzcnt.X64.LeadingZeroCount,
@@ -773,8 +775,6 @@ internal sealed partial class Compilation
                 // constant, so the getter body is never needed.
                 if (CoreIntrinsics.MrConstFoldedGetter.Matches(mrParent, mrName, Sig))
                     return null;
-                // TextWriter.Write/WriteLine must stay reachable for virtual dispatch.
-                // Only a statically known Console.Error receiver takes the emit fast path.
                 // System.Exception::get_Message: cut as intrinsic (TryResolveMemberRefMethod
                 // returns null for the intrinsic parent), but reach the used-virtual so a
                 // base-typed `ex.Message` dispatches the derived override — the MemberRef

@@ -1,34 +1,12 @@
 using System;
 using System.Globalization;
+using System.IO;
+using System.Text;
 
-// Console.Error — the stderr TextWriter.
-//
-// System.Console is an intrinsic type, so `Console.Error` (get_Error) is lowered to the
-// runtime stderr writer (a Dn2CppTextWriter*); its Write/WriteLine are routed to the
-// dn2cpp_textwriter_* family, which mirror the stdout dn2cpp_console_* helpers byte-for-byte
-// but write to stderr. This closes the last own-code console self-host gap — dn2cpp's own
-// TranspileDriver.Run reports errors via `Console.Error.WriteLine(...)`.
-//
-// The *direct fluent* `Console.Error.X(...)` form (no TextWriter local) takes a
-// receiver-sensitive fast path straight to the dn2cpp_textwriter_* helpers. A *stored /
-// spilled* receiver (a `System.IO.TextWriter` local) instead dispatches a real
-// callvirt; because `Console.Error` is now a real managed TextWriter subtype
-// (Dn2Cpp.Runtime.Dn2CppConsoleWriter) its vtable routes that callvirt to the same stderr
-// helpers, so both forms produce identical output. The sample exercises both, plus every
-// value overload, and also writes a stdout marker so the gate can confirm the two streams
-// stay separate — then exact-diffs both STDOUT and STDERR against real .NET.
 public static class Program
 {
-    // Regression driver. Passing Console.Error as a `System.IO.TextWriter` parameter
-    // gives these calls a base-typed receiver, so `w.Write/WriteLine` dispatch a real
-    // callvirt on the writer object — the spilled/stored-receiver path, never the
-    // fluent fast path. A method parameter can't be copy-propagated to the caller's precise
-    // type, so this reproduces the bug deterministically. Before Fix B the callvirt hit the
-    // header-less runtime writer and SIGSEGV'd; now Console.Error is a real managed
-    // TextWriter subtype whose vtable routes the callvirt to the same stderr helpers, so the
-    // output is byte-identical to the fluent form. Interpolation feeds simple non-negative
-    // int + plain string locals (deterministic; no culture-dependent formatting).
-    private static void WriteErrVia(System.IO.TextWriter w, int code, string label)
+    // A base-typed parameter forces the same virtual dispatch as a spilled receiver.
+    private static void WriteErrVia(TextWriter w, int code, string label)
     {
         w.WriteLine($"E:interp line code={code} label={label}"); // callvirt WriteLine(string)
         w.Write($"E:interp write code={code}|");                 // callvirt Write(string)
@@ -63,18 +41,91 @@ public static class Program
         Console.Error.WriteLine("café-é (utf-8)");      // multibyte UTF-8
         Console.Error.WriteLine((object)123);           // object -> ToString
 
-        // Drive Console.Error through a base-typed TextWriter parameter (a real
-        // callvirt on the writer object — the path that used to SIGSEGV on the header-less
-        // runtime writer).
         int code = 7;
         string label = "spill";
         WriteErrVia(Console.Error, code, label);
-        // The fluent interpolated form still takes the fast path (its argument pre-builds);
-        // kept for coverage that interpolation + fast path agree with real .NET.
         Console.Error.WriteLine($"E:interp fluent code={code}");
-        Console.WriteLine($"STDOUT: interp contrast code={code}");  // stdout contrast (own intrinsic path)
+        Console.WriteLine($"STDOUT: interp contrast code={code}");
 
-        Console.Error.WriteLine("E:last");              // final line
+        Console.Error.WriteLine("E:last");
+        RedirectWriters();
+        Console.Out.Flush();
+        try { Console.WriteLine(new[] { 'x' }, 1, 1); }
+        catch (ArgumentException ex) { Console.WriteLine("STDOUT: slice=" + ex.GetType().Name); }
         return 0;
+    }
+
+    private sealed class LogWriter : TextWriter
+    {
+        public string Trace = "";
+        public override Encoding Encoding => Encoding.UTF8;
+        public override void Write(char value) => Trace += "char=" + value + "|";
+        public override void Write(int value) => Trace += "int=" + value + "|";
+        public override void WriteLine(string value) => Trace += "line=" + value + "|";
+        public override void WriteLine(object value) => Trace += "object=" + value + "|";
+        public override void Write(ReadOnlySpan<char> buffer) => Trace += "span=" + buffer.ToString() + "|";
+        public override void Write(string format, object arg0) => Trace += format + "=" + arg0 + "|";
+        public override void WriteLine(string format, object arg0, object arg1) => Trace += "pair=" + format + "|";
+        public override void WriteLine(string format, params object[] args) => Trace += "array=" + args.Length + "|";
+        public override void WriteLine(string format, params ReadOnlySpan<object> args) => Trace += "args=" + args.Length + "|";
+    }
+
+    private static string SwitchOut(TextWriter next)
+    {
+        Console.SetOut(next);
+        return "switch";
+    }
+
+    private static void RedirectWriters()
+    {
+        TextWriter output = Console.Out, error = Console.Error;
+        var log = new LogWriter();
+        var capture = new StringWriter { NewLine = "~" };
+        try
+        {
+            Console.SetOut(log);
+            Console.SetError(capture);
+            TextWriter current = Console.Out;
+            output.WriteLine("STDOUT: synced=" + (current != log && current == TextWriter.Synchronized(current))
+                + "," + (Console.Error != capture && Console.Error == TextWriter.Synchronized(Console.Error)));
+            try { Console.SetOut(null); }
+            catch (ArgumentNullException ex) { output.WriteLine(ex.ParamName); }
+            try { Console.SetError(null); }
+            catch (ArgumentNullException ex) { output.WriteLine(ex.ParamName); }
+            Console.Write('a');
+            Console.Write(42);
+            Console.WriteLine("text");
+            Console.WriteLine((object)"boxed");
+            Console.Write("span".AsSpan());
+            Console.Write("format", 7);
+            Console.WriteLine("null", (object[])null);
+            Console.WriteLine("array", new object[] { 8 });
+            Console.WriteLine("span", 1, 2, 3, 4);
+            Console.Error.WriteLine("error");
+            // A fluent receiver is captured before its arguments. A static write
+            // reads Out after its arguments have run.
+            Console.Out.WriteLine(SwitchOut(Console.Error));
+            Console.Write("captured");
+            Console.WriteLine();
+            Console.WriteLine(SwitchOut(current));
+            output.WriteLine("STDOUT: saved=" + (Console.Out == current));
+            Console.SetError(log);
+            Console.Error.WriteLine("second");
+            Console.SetOut(TextWriter.Null);
+            Console.WriteLine("discard");
+            output.WriteLine("STDOUT: null=" + (Console.Out == TextWriter.Null));
+            using Stream rawOut = Console.OpenStandardOutput();
+            using Stream rawError = Console.OpenStandardError();
+            rawOut.Write("raw stdout\n"u8);
+            rawError.Write("raw stderr\n"u8);
+        }
+        finally
+        {
+            Console.SetOut(output);
+            Console.SetError(error);
+        }
+        Console.WriteLine("STDOUT: restored=" + (Console.Out == output && Console.Error == error));
+        Console.WriteLine("STDOUT: log=" + log.Trace);
+        Console.Error.WriteLine("E:capture=" + capture.ToString());
     }
 }
