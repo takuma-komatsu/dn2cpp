@@ -533,15 +533,17 @@ internal sealed partial class CppEmitter
     /// definition stay or go together, so a cast or variance check through any handle the
     /// image holds still sees every implementer. Earlier closures follow every edge: the
     /// decodes and reachability they drive must not depend on that verdict.</para></summary>
-    private HashSet<ClassInfo> ComputeEmitted(bool final = false)
+    private HashSet<ClassInfo> ComputeEmitted(bool final = false, bool bodiesPlanned = false)
     {
         // The layout closure runs BEFORE the shareability verdicts (AGENTS.md): a
         // field-type decode here mints closed generics, and an instantiation nothing has
         // grouped is emitted as itself rather than through its canonical owner — so a
         // closure taken mid-Planning would make the output a function of when a field
-        // happened to be read. This assert closes the hole the Emit-path phase
+        // happened to be read. Planning retakes it only with no body left to compile,
+        // which bodiesPlanned states. This assert closes the hole the Emit-path phase
         // transitions leave: the call alone drifting behind EnterPhase(Planning).
-        if (_c.Phase is not (EmitPhase.LayoutClosure or EmitPhase.Emission))
+        if (_c.Phase is not (EmitPhase.LayoutClosure or EmitPhase.Emission)
+            && !(bodiesPlanned && _c.Phase == EmitPhase.Planning))
             throw new InvalidOperationException(
                 $"emit protocol: ComputeEmitted in phase {_c.Phase} (legal: LayoutClosure, Emission)");
         var set = new HashSet<ClassInfo>();
@@ -2686,16 +2688,17 @@ internal sealed partial class CppEmitter
             if (batch.Count == 0 && minted.Count == 0 && !rgctxFilled)
             {
                 // Layout can reveal runtime-created delegate receivers. Close their
-                // dispatch before freezing body symbols.
-                if (!planning
-                    && (diagnostics is not null || !_c.SharedGenericsEnabled || _c.HasDelegateCloneBindings
-                        || _c.NeedsRuntimeArrayLayoutClosure))
+                // dispatch before freezing body symbols. The elements it adds to a
+                // runtime-created array reach shared bodies, whose rgctx tables only
+                // planning can group.
+                if (_c.NeedsRuntimeArrayLayoutClosure || !planning
+                    && (diagnostics is not null || !_c.SharedGenericsEnabled || _c.HasDelegateCloneBindings))
                 {
                     // Measure must inventory bodies selected by late metadata too.
                     // Preserve the attempted-body set while draining those new edges.
                     try
                     {
-                        ComputeEmitted();
+                        ComputeEmitted(bodiesPlanned: planning);
                     }
                     catch (Exception ex) when (diagnostics is not null && !Compilation.IsMustEscape(ex))
                     {
