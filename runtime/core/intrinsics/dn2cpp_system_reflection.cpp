@@ -2607,6 +2607,7 @@ int32_t dn2cpp_fieldref_is_literal(Dn2CppFieldRef* f)
 
 static void dn2cpp_field_check_target(const Dn2CppFieldRef* f, const Dn2CppFieldInfo* row,
     Dn2CppObject* obj);
+template<bool Direct>
 static Dn2CppObject* dn2cpp_field_check_value(const Dn2CppFieldInfo* row, Dn2CppObject* value,
     const Dn2CppTypeInfo* declaring);
 static Dn2CppObject* dn2cpp_field_literal(const Dn2CppFieldInfo* row);
@@ -2654,24 +2655,27 @@ Dn2CppObject* dn2cpp_fieldref_get_value(Dn2CppFieldRef* f, Dn2CppObject* obj)
     return dn2cpp_invoke_box_result(row->fieldType, result);
 }
 
-void dn2cpp_fieldref_set_value(Dn2CppFieldRef* f, Dn2CppObject* obj, Dn2CppObject* value)
+template<bool Direct>
+static void dn2cpp_field_store(Dn2CppFieldRef* f, const Dn2CppFieldInfo* row,
+    Dn2CppObject* obj, Dn2CppObject* value)
 {
-    const auto row = dn2cpp_fieldref_require(f).operator->();
     if ((row->attrs & DN2CPP_FLDA_LITERAL) != 0)
         dn2cpp_field_refuse_constant();
-    if (dn2cpp_type_contains_generic_parameters(dn2cpp_invoke_declaring(row->declaringType, f->reflectedType)))
+    const auto* declaring = dn2cpp_invoke_declaring(row->declaringType, f->reflectedType);
+    if (dn2cpp_type_contains_generic_parameters(declaring))
         dn2cpp_throw_invalid_operation();
     const int32_t staticInitOnly = DN2CPP_FLDA_STATIC | DN2CPP_FLDA_INITONLY;
     bool initOnly = (row->attrs & staticInitOnly) == staticInitOnly;
     if (row->setter == nullptr && !initOnly)
         dn2cpp_throw_invalid_operation();
-    dn2cpp_field_check_target(f, row.operator->(), obj);
+    // An unboxed location already passed the exact declaring-type check.
+    if (!Direct || (row->attrs & DN2CPP_FLDA_DIRECT) == 0)
+        dn2cpp_field_check_target(f, row, obj);
     if (initOnly && f->initOnlyAccessed.load(std::memory_order_acquire))
-        dn2cpp_field_refuse_initonly(f, row.operator->());
-    Dn2CppObject* stored = dn2cpp_field_check_value(row.operator->(), value,
-        dn2cpp_invoke_declaring(row->declaringType, f->reflectedType));
+        dn2cpp_field_refuse_initonly(f, row);
+    Dn2CppObject* stored = dn2cpp_field_check_value<Direct>(row, value, declaring);
     if (initOnly)
-        dn2cpp_field_refuse_initonly(f, row.operator->());
+        dn2cpp_field_refuse_initonly(f, row);
     try
     {
         row->setter(obj, stored);
@@ -2683,6 +2687,12 @@ void dn2cpp_fieldref_set_value(Dn2CppFieldRef* f, Dn2CppObject* obj, Dn2CppObjec
             dn2cpp_throw_target_invocation(exception.obj);
         throw;
     }
+}
+
+void dn2cpp_fieldref_set_value(Dn2CppFieldRef* f, Dn2CppObject* obj, Dn2CppObject* value)
+{
+    const auto row = dn2cpp_fieldref_require(f).operator->();
+    dn2cpp_field_store<false>(f, row.operator->(), obj, value);
 }
 
 // MemberInfo.Name / DeclaringType: shared by FieldInfo and Type, so dispatch on the
@@ -5826,9 +5836,10 @@ static bool dn2cpp_invoke_headerless_param(const Dn2CppTypeInfo* p)
 // takes a boxed U for Nullable<U>, and an enum or primitive for an enum or
 // primitive parameter whose underlying type CanPrimitiveWiden reaches from the
 // argument's. Those re-box in the representation the invoker thunk reads.
+template<bool DirectField = false>
 static Dn2CppObject* dn2cpp_invoke_check_arg(Dn2CppObject* arg, const Dn2CppTypeInfo* expected)
 {
-    if (dn2cpp_invoke_headerless_param(expected))
+    if (!DirectField && dn2cpp_invoke_headerless_param(expected))
         return arg;
     if (arg->type == expected || dn2cpp_typeinfo_assignable(arg->type, expected) != 0)
         return arg;
@@ -5847,6 +5858,8 @@ static Dn2CppObject* dn2cpp_invoke_check_arg(Dn2CppObject* arg, const Dn2CppType
                 return from == to ? arg : dn2cpp_binder_adapt_arg(arg, expected);
         }
     }
+    if constexpr (DirectField)
+        dn2cpp_throw_argument_msg("Object type cannot be converted to target type.");
     dn2cpp_throw_invoke_argument(arg->type, expected);
 }
 
@@ -6405,8 +6418,8 @@ Dn2CppObject* dn2cpp_field_pointer_value(Dn2CppObject* value, int32_t passKind,
     return dn2cpp_invoke_pass_arg(param, value, false, &cell);
 }
 
-// The box a field's setter thunk stores: a value converts as a reflected argument
-// does, and null stores the default, which a value-type thunk reads from a zeroed box.
+// Only SetValueDirect on unboxed storage rejects null for a non-nullable value.
+template<bool Direct>
 static Dn2CppObject* dn2cpp_field_check_value(const Dn2CppFieldInfo* row, Dn2CppObject* value,
     const Dn2CppTypeInfo* declaring)
 {
@@ -6415,8 +6428,13 @@ static Dn2CppObject* dn2cpp_field_check_value(const Dn2CppFieldInfo* row, Dn2Cpp
     const auto* type = row->reflectionSignature != nullptr
         ? dn2cpp_signature_type(row->reflectionSignature, declaring) : dn2cpp_require_signature_identity(row->fieldType);
     if (value == nullptr)
+    {
+        if (Direct && (row->attrs & DN2CPP_FLDA_DIRECT) != 0 && (type->flags & DN2CPP_TF_VALUETYPE) != 0
+            && dn2cpp_nullable_underlying_ti(type) == nullptr)
+            dn2cpp_throw_argument_null_param("value");
         return dn2cpp_binder_adapt_arg(nullptr, type);
-    return dn2cpp_invoke_check_arg(value, type);
+    }
+    return dn2cpp_invoke_check_arg<Direct>(value, type);
 }
 
 // An invoker or field-getter thunk boxes a Nullable<T> as its raw struct; .NET
@@ -6425,6 +6443,69 @@ static Dn2CppObject* dn2cpp_invoke_box_result(const Dn2CppTypeInfo* returnType, 
 {
     return result != nullptr && result->type == returnType
         ? dn2cpp_rebox_from_nullable(result) : result;
+}
+
+static Dn2CppFieldRef* dn2cpp_direct_field(Dn2CppObject* field)
+{
+    if (field != nullptr && field->type != &dn2cpp_fieldinfo_type)
+        dn2cpp_throw_platform_not_supported("Direct field access requires a runtime FieldInfo");
+    return static_cast<Dn2CppFieldRef*>(field);
+}
+
+// A reference-type location contains a managed reference. A value-type
+// location is the payload itself and must match its declaring layout exactly.
+static Dn2CppObject* dn2cpp_field_direct_target(Dn2CppFieldRef* f, const Dn2CppFieldInfo* row,
+    Dn2CppTypedReference target, Dn2CppDirectFieldTarget& unboxed)
+{
+    if ((row->attrs & DN2CPP_FLDA_LITERAL) != 0)
+        return nullptr;
+    const auto* type = reinterpret_cast<const Dn2CppTypeInfo*>(target.f__type);
+    if (type == nullptr || target.f__value == nullptr)
+        dn2cpp_throw_argument_msg("The TypedReference must be initialized.");
+    if ((row->attrs & DN2CPP_FLDA_STATIC) != 0)
+        return nullptr;
+    const auto* declaring = dn2cpp_invoke_declaring(row->declaringType, f->reflectedType);
+    if (dn2cpp_type_contains_generic_parameters(declaring))
+        dn2cpp_throw_invalid_operation();
+    if (dn2cpp_signature_kind(type) != 0 || type == &dn2cpp_void_type || (type->flags & DN2CPP_TF_BYREFLIKE) != 0
+        || dn2cpp_type_contains_generic_parameters(type) || dn2cpp_type_metadata_only(type))
+        dn2cpp_throw_argument_msg("Type is not supported.");
+    if ((declaring->flags & DN2CPP_TF_VALUETYPE) == 0)
+    {
+        if ((type->flags & DN2CPP_TF_VALUETYPE) != 0)
+            dn2cpp_throw_argument();
+        return dn2cpp_byref_load_ref(target.f__value);
+    }
+    if (type != declaring)
+        dn2cpp_throw_argument();
+    if ((row->attrs & DN2CPP_FLDA_DIRECT) == 0)
+        dn2cpp_throw_platform_not_supported("FieldInfo: no direct access to this struct field");
+    dn2cpp_require_signature_identity(row->fieldType);
+    unboxed.address = target.f__value;
+    return &unboxed;
+}
+
+Dn2CppObject* dn2cpp_fieldref_get_value_direct(Dn2CppObject* field, Dn2CppTypedReference target)
+{
+    auto* f = dn2cpp_direct_field(field);
+    const auto row = dn2cpp_fieldref_require(f).operator->();
+    Dn2CppDirectFieldTarget unboxed{};
+    auto* obj = dn2cpp_field_direct_target(f, row.operator->(), target, unboxed);
+    if (obj != &unboxed)
+        return dn2cpp_fieldref_get_value(f, obj);
+    if (row->getter == nullptr)
+        dn2cpp_throw_invalid_operation();
+    return dn2cpp_invoke_box_result(row->fieldType, row->getter(obj));
+}
+
+void dn2cpp_fieldref_set_value_direct(Dn2CppObject* field, Dn2CppTypedReference target, Dn2CppObject* value)
+{
+    auto* f = dn2cpp_direct_field(field);
+    const auto row = dn2cpp_fieldref_require(f).operator->();
+    Dn2CppDirectFieldTarget unboxed{};
+    auto* obj = dn2cpp_field_direct_target(f, row.operator->(), target, unboxed);
+    dn2cpp_field_store<true>(f, row.operator->(), obj, value);
+    DN2CPP_WEB_GC_LIVENESS(target.f__value);
 }
 
 // A literal row without a getter: its constant's bits boxed at `type`, a primitive

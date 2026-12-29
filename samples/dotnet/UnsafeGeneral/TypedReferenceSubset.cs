@@ -16,6 +16,15 @@ internal static class Program
 
     private class Parent { public int Value; }
     private sealed class Child : Parent { }
+    private struct Data
+    {
+        public int Count;
+        public Parent Owner;
+        public Pair? Bounds;
+        public RuntimeTypeHandle Handle;
+        public static int Total = 13;
+    }
+
     private sealed class Holder { public string Value = "initial"; }
     private static int reflectionCalls;
 
@@ -230,5 +239,52 @@ internal static class Program
         }
         Console.WriteLine("typedref invoke calls=" + reflectionCalls);
         Console.WriteLine("typedref complete");
+    }
+
+    public static void RunDirectFields()
+    {
+        Console.WriteLine("== direct fields ==");
+        Data[] items = { new Data { Count = 4, Owner = new Parent(), Bounds = new Pair { Second = 12 } } };
+        TypedReference target = __makeref(items[0]);
+        FieldInfo count = typeof(Data).GetField(nameof(Data.Count));
+        FieldInfo owner = typeof(Data).GetField(nameof(Data.Owner));
+        FieldInfo bounds = typeof(Data).GetField(nameof(Data.Bounds));
+        FieldInfo total = typeof(Data).GetField(nameof(Data.Total));
+        object snapshot = count.GetValueDirect(target);
+        count.SetValueDirect(target, (short)9);
+        Console.WriteLine("direct count=" + (int)snapshot + "/" + items[0].Count);
+        object pair = bounds.GetValueDirect(target);
+        bounds.SetValueDirect(target, null);
+        Console.WriteLine("direct nullable=" + ((Pair)pair).Second + "/" + (bounds.GetValueDirect(target) == null));
+
+        Parent child = new Child { Value = 17 };
+        owner.SetValueDirect(target, child);
+        GC.Collect();
+        Console.WriteLine("direct owner=" + ReferenceEquals(items[0].Owner, child) + "/"
+            + ReferenceEquals(owner.GetValueDirect(target), child));
+        owner.SetValueDirect(target, null);
+        Console.WriteLine("direct cleared=" + (items[0].Owner == null));
+
+        FieldInfo value = typeof(Parent).GetField(nameof(Parent.Value));
+        value.SetValueDirect(__makeref(child), 21);
+        Console.WriteLine("direct class=" + (int)value.GetValueDirect(__makeref(child)) + "/" + child.Value);
+        int initial = (int)total.GetValueDirect(target);
+        total.SetValueDirect(__makeref(child), null);
+        Console.WriteLine("direct static=" + initial + "/" + (int)total.GetValueDirect(target));
+        try { count.SetValueDirect(target, null); }
+        catch (ArgumentNullException ex) { Console.WriteLine("direct null=" + ex.ParamName); }
+        try { count.SetValueDirect(target, "nine"); }
+        catch (ArgumentException ex) { Console.WriteLine("direct conversion=" + items[0].Count + "/" + ex.Message); }
+        try { _ = total.GetValueDirect(default); }
+        catch (ArgumentException) { Console.WriteLine("direct uninitialized=ArgumentException"); }
+
+        FieldInfo handle = typeof(Data).GetField(nameof(Data.Handle));
+        var empty = (RuntimeTypeHandle)handle.GetValueDirect(target);
+        handle.SetValueDirect(target, typeof(string).TypeHandle);
+        var populated = (RuntimeTypeHandle)handle.GetValueDirect(target);
+        bool stored = items[0].Handle.Equals(typeof(string).TypeHandle);
+        handle.SetValueDirect(target, empty);
+        Console.WriteLine("direct handle=" + stored + "/" + (Type.GetTypeFromHandle(populated) == typeof(string))
+            + "/" + items[0].Handle.Equals(default(RuntimeTypeHandle)));
     }
 }

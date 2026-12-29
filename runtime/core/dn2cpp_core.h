@@ -1193,6 +1193,7 @@ struct Dn2CppFieldInfo
 #define DN2CPP_FLDA_PRIVATE  0x4
 #define DN2CPP_FLDA_INITONLY 0x8
 #define DN2CPP_FLDA_LITERAL  0x10
+#define DN2CPP_FLDA_DIRECT   0x20 // struct thunks accept a Dn2CppDirectFieldTarget
 
 // A reflected field handle: a managed object wrapping a Dn2CppFieldInfo* table
 // entry. Backs System.Reflection.FieldInfo (its header type is
@@ -2801,6 +2802,31 @@ int32_t dn2cpp_methodref_is_specialname(Dn2CppMethodRef* m);
 // emitter-generated thunks; reference fields pass the object reference through.
 Dn2CppObject* dn2cpp_fieldref_get_value(Dn2CppFieldRef* f, Dn2CppObject* obj);
 void dn2cpp_fieldref_set_value(Dn2CppFieldRef* f, Dn2CppObject* obj, Dn2CppObject* value);
+Dn2CppObject* dn2cpp_fieldref_get_value_direct(Dn2CppObject* field, Dn2CppTypedReference target);
+void dn2cpp_fieldref_set_value_direct(Dn2CppObject* field, Dn2CppTypedReference target, Dn2CppObject* value);
+
+// Only generated struct field thunks receive this stack view. Its null type
+// distinguishes caller-owned storage from the payload following a managed box.
+struct Dn2CppDirectFieldTarget : Dn2CppObject
+{
+    uint8_t* address;
+};
+
+inline uint8_t* dn2cpp_field_payload(Dn2CppObject* obj)
+{
+    return obj->type == nullptr ? static_cast<Dn2CppDirectFieldTarget*>(obj)->address
+        : reinterpret_cast<uint8_t*>(obj + 1);
+}
+
+// Neither a nested struct in a packed owner nor a box guarantees T's alignment.
+template<typename T>
+inline T dn2cpp_field_load(const void* address)
+{
+    T value;
+    std::memcpy(&value, address, sizeof(value));
+    return value;
+}
+
 Dn2CppObject* dn2cpp_invoke_box_pointer(void* value, const Dn2CppTypeInfo* pointee, int32_t depth);
 Dn2CppObject* dn2cpp_field_pointer_value(Dn2CppObject* value, int32_t passKind,
     const Dn2CppTypeInfo* passType, const Dn2CppBindingSignature* signature = nullptr);
