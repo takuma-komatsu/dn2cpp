@@ -1453,6 +1453,16 @@ internal sealed partial class CppEmitter
                         foreach (var parameter in method.Signature.ParameterTypes)
                             NoteReflectedType(parameter);
                     }
+            // EmitDelegateMethodCatalog's rows of runtime-owned classes: a member that compiles
+            // its own IL can be the only one to name an array type.
+            if (_c.ReadsDelegateMethod)
+                foreach (var cls in _c.Classes.ToList())
+                    if (CoreIntrinsics.RuntimeTypeInfoSymbol(cls) is not null && !_e.SkipsCanonicalMetadata(cls)
+                        && _c.KeepsReflectionMetadata(cls))
+                        foreach (var method in cls.EnsureMembers().Methods.Where(IsDelegateCatalogRow).ToList())
+                            foreach (var type in method.EnsureSignature().Signature.ParameterTypes.Append(method.Signature.ReturnType))
+                                if (type.Kind == TypeKind.SZArray)
+                                    NoteReflectedType(type);
             // EmitReferencedIntrinsicTypeInfos' generic-argument vectors: those rows are
             // outside the emit set, so the walk above never reaches them.
             foreach (var cls in _e._referencedIntrinsicTis)
@@ -2628,6 +2638,10 @@ internal sealed partial class CppEmitter
             _sb.AppendLine($"extern \"C\" const int32_t dn2cpp_interp_delegate_adapter_count = {count};");
         }
 
+        private bool IsDelegateCatalogRow(MethodInfo method) => !method.Handle.IsNil
+            && (_c.Reachable.Contains(method) || _c.KeepsUnreachedRow(method)
+                || method.DeclaringClass.FullName == "System.SZArrayHelper" && method.Context.MethodArgs.Length != 0);
+
         private void EmitDelegateMethodCatalog()
         {
             bool ordinaryCatalog = _c.ReadsDelegateMethod || _c.NeedsReflectionDelegateBind || _c.HotUpdateGetType is not null;
@@ -2651,9 +2665,7 @@ internal sealed partial class CppEmitter
                     continue;
                 cls.EnsureMembers();
                 var methods = includeOrdinaryRows
-                    ? cls.Methods.Where(m => !m.Handle.IsNil
-                        && (_c.Reachable.Contains(m) || _c.KeepsUnreachedRow(m)
-                            || cls.FullName == "System.SZArrayHelper" && m.Context.MethodArgs.Length != 0)).ToList()
+                    ? cls.Methods.Where(IsDelegateCatalogRow).ToList()
                     : new List<MethodInfo>();
                 if (includeOrdinaryRows && !_c.ReadsDelegateMethod)
                     methods = _c.GetDelegateIdentityDeclarations().Where(m => m.DeclaringClass == cls

@@ -822,6 +822,8 @@ internal sealed partial class MethodCompiler : IEvalStack
         }
         if (CoreIntrinsics.IsBuilderHoleAppend(_method))
             EmitBuilderHoleShortcut(_method.Context.MethodArgs[0]);
+        if (!_method.IsStatic && _c.IsManagedReflectionBody(_method))
+            EmitNativeReflectionEntry();
         if (_method.IsRuntimeAsync)
             BeginRuntimeAsyncBody(insns);
         // Calls assign to CLI argument storage even when the native ABI promotes enums.
@@ -2224,6 +2226,8 @@ internal sealed partial class MethodCompiler : IEvalStack
             ("System.String", "Empty") => "dn2cpp_string_literal(u\"\", 0)",
             ("System.Boolean", "TrueString") => "dn2cpp_string_literal(u\"True\", 4)",
             ("System.Boolean", "FalseString") => "dn2cpp_string_literal(u\"False\", 5)",
+            ("System.Reflection.ConstructorInfo", "ConstructorName") => "dn2cpp_string_literal(u\".ctor\", 5)",
+            ("System.Reflection.ConstructorInfo", "TypeConstructorName") => "dn2cpp_string_literal(u\".cctor\", 6)",
             _ => null,
         };
 
@@ -4569,7 +4573,9 @@ internal sealed partial class MethodCompiler : IEvalStack
                     bindsLowering = true;
                     NoteNamedFtnTarget(m.Emittable);
                     string address = DelegateAdapterName(m, delegateClass: null) ?? m.Emittable.CppName;
-                    expr = $"((void)dn2cpp_null_check({obj.Expr}), (void*)&{address})";
+                    expr = _c.ManagedReflection && CoreIntrinsics.IsReflectionClass(m.DeclaringClass.FullName)
+                        ? ReflectionSlotAddress(m, obj, address)
+                        : $"((void)dn2cpp_null_check({obj.Expr}), (void*)&{address})";
                 }
                 else if (binding == CallableBinding.DefaultEqualityComparer
                     && _c.DefaultEqualityComparerMember(m) is { } comparerMember)

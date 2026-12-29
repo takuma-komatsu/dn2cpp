@@ -822,7 +822,7 @@ Dn2CppArrayRef* dn2cpp_type_get_interfaces(Dn2CppType* t)
     if (t == nullptr)
         dn2cpp_throw_null_reference();
     if (t->type != &dn2cpp_type_type)
-        dn2cpp_throw_platform_not_supported("RuntimeTypeHandle.GetUtf8Name: custom Type is not supported");
+        dn2cpp_throw_not_runtime_type("RuntimeTypeHandle.GetUtf8Name: custom Type is not supported");
     const Dn2CppTypeInfo* ti = dn2cpp_type_require(t);
     const int32_t kind = dn2cpp_signature_kind(ti);
     if ((ti->flags & (DN2CPP_TF_GENERICPARAM | DN2CPP_TF_ARRAY)) != 0 || kind == 1 || kind == 2 || kind == 3)
@@ -836,7 +836,7 @@ int32_t dn2cpp_runtime_type_contains_generic_variables(Dn2CppType* t)
     if (t == nullptr)
         dn2cpp_throw_null_reference();
     if (t->type != &dn2cpp_type_type)
-        dn2cpp_throw_platform_not_supported("RuntimeTypeHandle.ContainsGenericVariables: custom Type is not supported");
+        dn2cpp_throw_not_runtime_type("RuntimeTypeHandle.ContainsGenericVariables: custom Type is not supported");
     return dn2cpp_type_contains_generic_parameters(dn2cpp_type_require(t));
 }
 
@@ -847,7 +847,7 @@ int32_t dn2cpp_runtime_type_get_fields(Dn2CppType* t, int32_t* count)
     if (t == nullptr)
         dn2cpp_throw_null_reference();
     if (t->type != &dn2cpp_type_type)
-        dn2cpp_throw_platform_not_supported("RuntimeTypeHandle.GetFields: custom Type is not supported");
+        dn2cpp_throw_not_runtime_type("RuntimeTypeHandle.GetFields: custom Type is not supported");
     const Dn2CppTypeInfo* ti = dn2cpp_type_require(t);
     const int32_t kind = dn2cpp_signature_kind(ti);
     if ((ti->flags & DN2CPP_TF_GENERICPARAM) != 0 || kind == 1 || kind == 2 || kind == 3)
@@ -868,7 +868,7 @@ Dn2CppArrayRef* dn2cpp_runtime_type_get_interfaces(Dn2CppType* t,
     if (t == nullptr)
         dn2cpp_throw_null_reference();
     if (t->type != &dn2cpp_type_type)
-        dn2cpp_throw_platform_not_supported("RuntimeTypeHandle.GetInterfaces: custom Type is not supported");
+        dn2cpp_throw_not_runtime_type("RuntimeTypeHandle.GetInterfaces: custom Type is not supported");
     const Dn2CppTypeInfo* ti = dn2cpp_type_require(t);
     const int32_t kind = dn2cpp_signature_kind(ti);
     if ((ti->flags & DN2CPP_TF_GENERICPARAM) != 0 || kind == 1 || kind == 2 || kind == 3)
@@ -1605,7 +1605,7 @@ Dn2CppString* dn2cpp_enum_format_raw_integer(Dn2CppType* type, const void* rawDa
             type = dn2cpp_null_check(type);
             // Invalid private-call inputs are native safety boundaries, not CLR cache emulation.
             if (type->type != &dn2cpp_type_type)
-                dn2cpp_throw_platform_not_supported("Enum formatter requires a canonical RuntimeType");
+                dn2cpp_throw_not_runtime_type("Enum formatter requires a canonical RuntimeType");
             ti = dn2cpp_type_require(type);
             if ((ti->flags & DN2CPP_TF_ENUM) == 0)
                 dn2cpp_throw_argument_param(DN2CPP_SR_MUST_BE_ENUM, "enumType");
@@ -2481,6 +2481,13 @@ Dn2CppFieldRef* dn2cpp_type_get_field(Dn2CppType* t, Dn2CppString* name, int32_t
     return nullptr;
 }
 
+// A member the program implements carries its own fields where a handle keeps its row.
+static void dn2cpp_require_native_member(const Dn2CppObject* member, const char* message)
+{
+    if (member->type->vtable != nullptr)
+        dn2cpp_throw_of_msg(&dn2cpp_argument_exception_type, message);
+}
+
 // A null FieldInfo handle reaching any accessor below is an instance call on a
 // null reference (Type.GetField answered null and the caller didn't check —
 // Newtonsoft's EnumUtils does exactly `field!.GetValue(null)`): real .NET
@@ -2488,7 +2495,10 @@ Dn2CppFieldRef* dn2cpp_type_get_field(Dn2CppType* t, Dn2CppString* name, int32_t
 // equivalent instead of dereferencing — loud, never a SIGSEGV.
 static Dn2CppMetadataHandle<Dn2CppFieldInfo> dn2cpp_fieldref_require(Dn2CppFieldRef* f)
 {
-    if (f == nullptr || f->field == nullptr)
+    if (f == nullptr)
+        dn2cpp_throw_null_reference();
+    dn2cpp_require_native_member(f, "FieldInfo must be a runtime FieldInfo object.");
+    if (f->field == nullptr)
         dn2cpp_throw_null_reference();
     return f->field;
 }
@@ -2500,21 +2510,30 @@ static Dn2CppMetadataHandle<Dn2CppFieldInfo> dn2cpp_fieldref_require(Dn2CppField
 // cannot quietly pick a different answer.
 static Dn2CppMetadataHandle<Dn2CppMethodInfo> dn2cpp_methodref_require(Dn2CppMethodRef* m)
 {
-    if (m == nullptr || m->method == nullptr)
+    if (m == nullptr)
+        dn2cpp_throw_null_reference();
+    dn2cpp_require_native_member(m, "MethodInfo must be a runtime MethodInfo object.");
+    if (m->method == nullptr)
         dn2cpp_throw_null_reference();
     return m->method;
 }
 
 static Dn2CppMetadataHandle<Dn2CppPropInfo> dn2cpp_propref_require(Dn2CppPropRef* p)
 {
-    if (p == nullptr || p->prop == nullptr)
+    if (p == nullptr)
+        dn2cpp_throw_null_reference();
+    dn2cpp_require_native_member(p, "PropertyInfo must be a runtime PropertyInfo object.");
+    if (p->prop == nullptr)
         dn2cpp_throw_null_reference();
     return p->prop;
 }
 
 static Dn2CppMetadataHandle<Dn2CppEventInfo> dn2cpp_eventref_require(Dn2CppEventRef* event)
 {
-    if (event == nullptr || event->event == nullptr)
+    if (event == nullptr)
+        dn2cpp_throw_null_reference();
+    dn2cpp_require_native_member(event, "EventInfo must be a runtime EventInfo object.");
+    if (event->event == nullptr)
         dn2cpp_throw_null_reference();
     return event->event;
 }
@@ -2523,7 +2542,10 @@ static Dn2CppMetadataHandle<Dn2CppEventInfo> dn2cpp_eventref_require(Dn2CppEvent
 // the handle and Member reads its owner, so callers need both halves.
 static Dn2CppParamRef* dn2cpp_paramref_require(Dn2CppParamRef* p)
 {
-    if (p == nullptr || p->param == nullptr)
+    if (p == nullptr)
+        dn2cpp_throw_null_reference();
+    dn2cpp_require_native_member(p, "ParameterInfo must be a runtime ParameterInfo object.");
+    if (p->param == nullptr)
         dn2cpp_throw_null_reference();
     return p;
 }
@@ -4268,7 +4290,7 @@ Dn2CppType* dn2cpp_runtime_type_get_declaring_type(Dn2CppType* type)
     if (type == nullptr)
         dn2cpp_throw_null_reference();
     if (type->type != &dn2cpp_type_type)
-        dn2cpp_throw_platform_not_supported("RuntimeType.GetDeclaringType: custom Type is not supported");
+        dn2cpp_throw_not_runtime_type("RuntimeType.GetDeclaringType: custom Type is not supported");
     const Dn2CppTypeInfo* ti = dn2cpp_type_require(type);
     if ((ti->flags & DN2CPP_TF_GENERICPARAM) != 0)
     {
@@ -9978,7 +10000,7 @@ Dn2CppObject* dn2cpp_activator_create_instance_wrapped(Dn2CppType* t, int32_t no
     if (t == nullptr)
         dn2cpp_throw_argument_null_param("type");
     if (t->type != &dn2cpp_type_type)
-        dn2cpp_throw_platform_not_supported("Activator: custom Type construction is not supported");
+        dn2cpp_throw_not_runtime_type("Activator: custom Type construction is not supported");
     return dn2cpp_activator_create_default(t, nonPublic != 0, wrapExceptions != 0);
 }
 
@@ -9997,13 +10019,13 @@ static Dn2CppObject* dn2cpp_runtime_type_create_generic_instance(Dn2CppType* rep
     if (representative == nullptr)
         dn2cpp_throw_null_reference();
     if (representative->type != &dn2cpp_type_type)
-        dn2cpp_throw_platform_not_supported("RuntimeType: generic construction requires runtime Type objects");
+        dn2cpp_throw_not_runtime_type("RuntimeType: generic construction requires runtime Type objects");
     for (int32_t i = 0; i < count; i++)
     {
         if (arguments[i] == nullptr)
             dn2cpp_throw_null_reference();
         if (arguments[i]->type != &dn2cpp_type_type)
-            dn2cpp_throw_platform_not_supported("RuntimeType: generic construction requires runtime Type objects");
+            dn2cpp_throw_not_runtime_type("RuntimeType: generic construction requires runtime Type objects");
         (void)dn2cpp_type_require(arguments[i]);
     }
     auto* definition = dn2cpp_type_get_generic_type_definition(representative);
@@ -10033,7 +10055,7 @@ void dn2cpp_runtime_type_call_default_struct_constructor(Dn2CppType* t, uint8_t*
     if (t == nullptr)
         dn2cpp_throw_null_reference();
     if (t->type != &dn2cpp_type_type)
-        dn2cpp_throw_platform_not_supported("RuntimeType: custom Type construction is not supported");
+        dn2cpp_throw_not_runtime_type("RuntimeType: custom Type construction is not supported");
     const Dn2CppTypeInfo* ti = t->typeInfo;
     if (dn2cpp_type_contains_generic_parameters(ti))
         dn2cpp_throw_sr0(&dn2cpp_argument_exception_type, DN2CPP_SR_TYPE_NOT_SUPPORTED);
@@ -14730,7 +14752,7 @@ Dn2CppObject* dn2cpp_type_invoke_member(Dn2CppType* t, Dn2CppString* name, int32
         dn2cpp_throw_null_reference();
     // A Type subclass carries no native Type payload to read.
     if (t->type != &dn2cpp_type_type)
-        dn2cpp_throw_platform_not_supported("Type.InvokeMember: custom Type is not supported");
+        dn2cpp_throw_not_runtime_type("Type.InvokeMember: custom Type is not supported");
     const Dn2CppTypeInfo* ti = dn2cpp_type_require(t);
     if ((ti->flags & DN2CPP_TF_GENERICPARAM) != 0)
         dn2cpp_throw_sr0(&dn2cpp_invalid_operation_exception_type, DN2CPP_SR_GENERIC_PARAMETER);

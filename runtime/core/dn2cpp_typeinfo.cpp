@@ -1345,7 +1345,7 @@ Dn2CppArrayRef* dn2cpp_runtime_type_function_pointer_arguments(Dn2CppType* type,
     if (type == nullptr)
         dn2cpp_throw_null_reference();
     if (type->type != &dn2cpp_type_type)
-        dn2cpp_throw_platform_not_supported("RuntimeTypeHandle.GetArgumentTypesFromFunctionPointer: custom Type is not supported");
+        dn2cpp_throw_not_runtime_type("RuntimeTypeHandle.GetArgumentTypesFromFunctionPointer: custom Type is not supported");
     const auto* signature = dn2cpp_require_function_pointer(type);
     auto* result = dn2cpp_newarr_ref(static_cast<int32_t>(signature->children.size()));
     result->type = typeArray;
@@ -1823,7 +1823,7 @@ int32_t dn2cpp_runtime_type_is_assignable_from(Dn2CppType* receiver, Dn2CppObjec
     if (source == nullptr)
         return 0;
     if (source->type != &dn2cpp_type_type)
-        dn2cpp_throw_platform_not_supported("Assignability requires a runtime Type source.");
+        dn2cpp_throw_not_runtime_type("Assignability requires a runtime Type source.");
     return dn2cpp_type_is_assignable_from(receiver, static_cast<Dn2CppType*>(source));
 }
 

@@ -523,6 +523,20 @@ void dn2cpp_integer_overflow(int32_t bits, int32_t isSigned)
         msg != nullptr ? msg : dn2cpp_default_message(ti), nullptr));
 }
 
+static bool g_managed_reflection = false;
+
+void dn2cpp_set_managed_reflection()
+{
+    g_managed_reflection = true;
+}
+
+[[noreturn]] void dn2cpp_throw_not_runtime_type(const char* unsupported)
+{
+    if (g_managed_reflection)
+        dn2cpp_throw_sr0(&dn2cpp_argument_exception_type, DN2CPP_SR_MUST_BE_TYPE);
+    dn2cpp_throw_platform_not_supported(unsupported);
+}
+
 [[noreturn]] void dn2cpp_throw_sr2(const Dn2CppTypeInfo* ti, const char* key, Dn2CppString* a0,
     Dn2CppString* a1)
 {
