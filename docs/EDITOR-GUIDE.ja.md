@@ -165,6 +165,10 @@ Node.js の列が無いのは、`emcc` がリンクのたびに起動する **No
 
 Incremental GC に対応するターゲットでは、dn2cpp を選ぶと **`dotnet/dn2cpp/incremental_gc`** が表示されます。既定は ON です。エクスポート後も、環境変数 **`DN2CPP_GC_INCREMENTAL=0|1`**、または Godot のユーザー引数 **`-- --dn2cpp-gc-incremental=0|1`** で起動ごとに上書きできます。優先順位は「起動引数 → 環境変数 → エクスポート設定」です。同じ起動引数を複数指定した場合は最後の有効値が使われ、不正な値は警告して無視されます。Web は Incremental GC に対応しないため設定が表示されず、これらの指定にかかわらず stop-the-world GC を使います。
 
+**Runtime IL**（`dotnet/dn2cpp/runtime_il`）は既定で OFF です。信頼できるアセンブリのバイト列を `Dn2Cpp.Runtime.HotUpdate.RunIL` で実行する場合に有効にし、ゲームのプロジェクトから [同梱の Dn2Cpp.Runtime.dll を参照](../README.md#code-stripping--preservation)してください。変換処理を組み込むため、出力サイズが増えます。
+
+プロジェクトやプリセットの **Extra Transpile Args** に `--runtime-il` がある場合も有効です。実行時に特殊化するジェネリック定義は `--retain-il` と対象名を別々の要素に指定します。この指定だけでも Runtime IL が有効になります。通常のストリッピングとリフレクション設定は変わらないため、IL から呼び出すメンバーは `[Preserve]` や `link.xml` で明示的に保持してください。[対応範囲と保持方法](BPI-FORMAT.md#in-memory-conversion)
+
 エディタ設定 → **`dotnet/export/dn2cpp_toolchain_path`** で別のツールチェーンレイアウトを指定できます。同梱のものではなく自分でビルドした dn2cpp を使用したい場合は、ここで指定します。同様に **`dotnet/export/dn2cpp_cmake_path`** と **`dotnet/export/dn2cpp_ninja_path`** で、同梱の cmake / ninja を自前のものに差し替えられます。
 
 ## エクスポートテンプレート

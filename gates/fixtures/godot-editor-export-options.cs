@@ -20,11 +20,11 @@ foreach (string platform in OS.PlatformFeatureMap.Keys)
     var editor = new EditorExportPlatform(platform);
     var probe = new ExportProbe(platform, work);
     var definitions = probe._GetExportOptions(editor);
-    foreach (string name in names.Append("il_prestripping"))
+    foreach (string name in names.Append("il_prestripping").Append("runtime_il"))
     {
         string key = "dotnet/dn2cpp/" + name;
         var definition = definitions.Single(item => (string)((Godot.Collections.Dictionary)item["option"])["name"] == key);
-        Check((bool)definition["default_value"], platform + " default " + name);
+        Check((bool)definition["default_value"] == (name != "runtime_il"), platform + " default " + name);
         Check((int)((Godot.Collections.Dictionary)definition["option"])["type"] == (int)Variant.Type.Bool, "boolean option");
         foreach (int backend in new[] { 0, 1, 2 })
         {
@@ -307,6 +307,42 @@ Check(defaultWasmArguments.SequenceEqual(new[] { "-DDN2CPP_WASM_OPTIMIZATION_LEV
 wasmOptimizationRuns++;
 Console.WriteLine($"PASS: Web wasm optimization defaults, visibility, validation and configure arguments ({wasmOptimizationRuns} cases)");
 
+const string runtimeKey = "dotnet/dn2cpp/runtime_il";
+const string extraKey = "dotnet/dn2cpp/extra_transpile_args";
+var game = new ExportProbe("windows", work);
+string[] ordinary = game.Generate();
+Check(!ordinary.Contains("--runtime-il") && !ordinary.Any(arg => arg.EndsWith("Dn2Cpp.Transpiler.dll")),
+    "existing presets omit the converter");
+Check(ordinary.Count(arg => arg.EndsWith("Dn2Cpp.Runtime.dll")) == 1 && ordinary.Contains("Dn2Cpp.Runtime.dll"),
+    "the bundled shim replaces a published copy");
+game.Preset[runtimeKey] = false;
+Check(game.Generate().SequenceEqual(ordinary), "Runtime IL defaults off");
+ProjectSettings.Extra = ["--ildiet-arg", "--runtime-il"];
+Check(game.Generate().SequenceEqual([.. ordinary[..^2], "--ildiet-arg", "--runtime-il", .. ordinary[^2..]]),
+    "an ILDiet value cannot enable the converter");
+ProjectSettings.Extra = [];
+game.Preset[runtimeKey] = true;
+ExpectInvalid(() => game.Generate(), "Dn2Cpp.Transpiler.dll");
+string converter = Path.Combine(work, "Dn2Cpp.Transpiler.dll");
+File.WriteAllText(converter, "converter");
+string[] withRuntimeIL = game.Generate();
+Check(withRuntimeIL.Count(arg => arg == "--runtime-il") == 1 && withRuntimeIL.Where(arg => arg != "--runtime-il").SequenceEqual(ordinary),
+    "Runtime IL leaves stripping and reflection arguments unchanged");
+ProjectSettings.Extra = ["--runtime-il"];
+game.Preset[extraKey] = new[] { "--runtime-il", "--retain-il", "Game::Box`1" };
+Check(game.Generate().SequenceEqual([.. withRuntimeIL[..^2], "--retain-il", "Game::Box`1", .. withRuntimeIL[^2..]]),
+    "one switch and an explicit retained definition");
+game.Preset[runtimeKey] = false;
+game.Preset.Remove(extraKey);
+Check(game.Generate().Contains("--runtime-il"), "explicit project opt-in survives an unchecked preset");
+ProjectSettings.Extra = [];
+game.Preset[extraKey] = new[] { "--retain-il", "Game::Box`1" };
+File.Delete(converter);
+ExpectInvalid(() => game.Generate(), "Dn2Cpp.Transpiler.dll");
+game.Preset[extraKey] = new[] { "--retain-il", "Game::Box`1", "-r", "custom/Dn2Cpp.Transpiler.dll" };
+Check(game.Generate().Contains("Game::Box`1"), "explicit converter reference");
+Console.WriteLine("PASS: Runtime IL opt-in, explicit roots and toolchain compatibility");
+
 static void CheckStripping(string[] arguments, string level)
 {
     Check(arguments.Count(value => value == "--stripping-level") == 1, "one stripping-level argument");
@@ -332,11 +368,12 @@ sealed class ExportProbe(string platform, string work)
     public Dictionary<string, object> Preset { get; } = new();
     private Variant GetOption(string name) => new(Preset.GetValueOrDefault(name));
     private readonly string _godotPlatform = platform;
-    private readonly Toolchain _toolchain = new();
+    private readonly Toolchain _toolchain = new(work);
     private readonly string? _declangPath = null;
     private const string ExtraTranspileArgsSetting = "dotnet/dn2cpp/extra_transpile_args";
     private string[] _arguments = [];
-    private static IEnumerable<string> FindManagedDependencies(string directory, string assembly) => [];
+    private static IEnumerable<string> FindManagedDependencies(string directory, string assembly) =>
+        [Path.Combine(directory, "Dn2Cpp.Runtime.dll")];
     private static void RecreateDirectory(string path)
     {
         if (Directory.Exists(path)) Directory.Delete(path, true);
@@ -365,10 +402,11 @@ sealed class ExportProbe(string platform, string work)
     // INSERT_TRANSPILE
 }
 
-sealed class Toolchain
+sealed class Toolchain(string work)
 {
     public string CoreLibRefFor(string platform) => "CoreLib.dll";
-    public string RuntimeShim => "RuntimeShim.dll";
+    public string RuntimeShim => "Dn2Cpp.Runtime.dll";
+    public string RuntimeILConverter => Path.Combine(work, "Dn2Cpp.Transpiler.dll");
     public string Dn2CppExe => "dn2cpp";
 }
 static class Dn2CppToolchain { public const string EditorGodotSharpAssembly = "GodotSharp.dll"; }
