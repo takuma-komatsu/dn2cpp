@@ -1576,7 +1576,8 @@ struct Dn2CppParamRef : Dn2CppObject
 // entries in the declaring type's method table (null when the property has no get/set
 // accessor); GetValue/SetValue dispatch through their invoker thunks. attrs uses the
 // DN2CPP_MTHA_* bits derived from the accessors (public if either accessor is public;
-// static if the accessors are static) for BindingFlags matching.
+// static if the accessors are static) for BindingFlags matching; its upper half
+// holds the ECMA PropertyAttributes word.
 struct Dn2CppPropInfo
 {
     const char* name;
@@ -3029,6 +3030,7 @@ int32_t dn2cpp_eventref_is_multicast(Dn2CppEventRef* event);
 void dn2cpp_eventref_handler(Dn2CppEventRef* event, Dn2CppObject* target, Dn2CppObject* handler, int32_t remove);
 
 Dn2CppType* dn2cpp_propref_property_type(Dn2CppPropRef* p);
+int32_t dn2cpp_propref_attributes(Dn2CppPropRef* p);
 int32_t dn2cpp_propref_can_read(Dn2CppPropRef* p);
 int32_t dn2cpp_propref_can_write(Dn2CppPropRef* p);
 // GetGetMethod/GetSetMethod/get_GetMethod/get_SetMethod: the accessor's
@@ -3469,9 +3471,17 @@ void* dn2cpp_alloc_type_associated(Dn2CppType* t, int32_t size);
 // Built-in type metadata.
 extern const Dn2CppTypeInfo dn2cpp_object_type;
 extern const Dn2CppTypeInfo dn2cpp_lock_type;
+// EqualityComparer<T>.Default. A struct's IEquatable<T> can answer other than its
+// Equals(object), so typedEquals compares two boxes of T, or of the T in a Nullable<T>,
+// through it. Shared code cannot name that body and passes null.
+struct Dn2CppDefaultEqualityComparer : Dn2CppObject
+{
+    std::atomic<int32_t (*)(Dn2CppObject*, Dn2CppObject*)> typedEquals;
+};
 Dn2CppObject* dn2cpp_default_equality_comparer(const Dn2CppTypeInfo* comparerType,
                                                const Dn2CppTypeInfo* genericInterface,
-                                               const Dn2CppTypeInfo* nongenericInterface);
+                                               const Dn2CppTypeInfo* nongenericInterface,
+                                               int32_t (*typedEquals)(Dn2CppObject*, Dn2CppObject*) = nullptr);
 // Inline and lock-free — the per-element comparer dispatch is its caller, and a
 // separate translation unit would put a call there.
 static inline int32_t dn2cpp_is_default_equality_comparer(const Dn2CppObject* obj)
@@ -7231,6 +7241,9 @@ int32_t dn2cpp_object_equals_default_t(Dn2CppObject* a, Dn2CppObject* b,
                                        const Dn2CppTypeInfo* equatable);
 int32_t dn2cpp_default_equality_comparer_equals_nongeneric(Dn2CppObject* comparer,
                                                              Dn2CppObject* a, Dn2CppObject* b);
+// The invoker of an interface row on the default comparer, whose type has no slots.
+Dn2CppObject* dn2cpp_default_equality_comparer_invoker(void* fn, Dn2CppObject* comparer,
+    Dn2CppObject** arguments, const Dn2CppTypeInfo* returnType);
 // Three-way ordering of two boxed values by runtime type, whose sign is the order — the
 // object-element counterpart of dn2cpp_object_equals, for Comparer.Default and the non-generic
 // Array.Sort/BinarySearch(Array, …) lowerings whose element type is unknown until run time

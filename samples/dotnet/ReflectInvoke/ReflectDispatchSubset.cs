@@ -4,6 +4,8 @@
 // relationship queries, a virtual call on a reflectively-created instance, and
 // an enum parse through a runtime Type.
 using System;
+using System.Collections;
+using System.Collections.Generic;
 using System.Reflection;
 
 namespace ReflectDispatchSubset;
@@ -20,6 +22,13 @@ public static class Ops
 }
 
 public enum Mode { Off = 0, On = 1, Auto = 2 }
+
+// Its Equals(object) compares both fields.
+public readonly struct Revision(int id, int build) : IEquatable<Revision>
+{
+    public readonly int Id = id, Build = build;
+    public bool Equals(Revision other) => Id == other.Id;
+}
 
 public static class Program
 {
@@ -58,5 +67,15 @@ public static class Program
         // enum parse through a runtime Type
         object m = Enum.Parse(typeof(Mode), "Auto");
         Console.WriteLine("mode=" + m + "=" + (int)(Mode)m);
+    }
+
+    internal static void RunDefaultComparer()
+    {
+        MethodInfo equals = typeof(IEqualityComparer<int?>).GetMethod("Equals")!;
+        MethodInfo hash = typeof(IEqualityComparer).GetMethod("GetHashCode")!;
+        var bound = equals.CreateDelegate<Func<int?, int?, bool>>(EqualityComparer<int?>.Default);
+        Console.WriteLine("default comparer=" + equals.Invoke(EqualityComparer<int?>.Default, new object?[] { 4, 4 })
+            + "/" + bound(4, null) + "/" + hash.Invoke(EqualityComparer<int?>.Default, new object[] { 5 })
+            + "/" + ((IEqualityComparer)EqualityComparer<Revision>.Default).Equals(new Revision(1, 2), new Revision(1, 3)));
     }
 }

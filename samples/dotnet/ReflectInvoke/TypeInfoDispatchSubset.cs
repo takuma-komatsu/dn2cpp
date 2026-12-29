@@ -37,5 +37,19 @@ internal static class TypeInfoDispatchSubset
         Test("TypeInfo assignability override", accepts(new DeclaredMethodView()) && !accepts(null));
     }
 
+    private static class Doubling { public static int Twice(int value) => value * 2; }
+    private static class Tripling { public static int Thrice(int value) => value * 3; }
+
+    // Only the running program knows the name, so every declared method stays callable.
+    // Type.DefaultBinder is not a custom binder, which would leave the selection unknown.
+    internal static void RunKeptBodies(string name)
+    {
+        foreach (MethodInfo method in typeof(Doubling).GetTypeInfo().GetDeclaredMethods(name))
+            Console.WriteLine("TypeInfo declared " + method + " returns " + method.Invoke(null, new object[] { 21 }));
+        MethodInfo bound = typeof(Tripling).GetMethod("Thrice", BindingFlags.Public | BindingFlags.Static,
+            Type.DefaultBinder, new[] { typeof(int) }, null)!;
+        Console.WriteLine("default binder finds " + bound + " returns " + bound.Invoke(null, new object[] { 14 }));
+    }
+
     private static void Test(string label, bool value) => Console.WriteLine(label + ": " + value);
 }

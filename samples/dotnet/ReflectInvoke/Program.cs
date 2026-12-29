@@ -448,6 +448,12 @@ namespace ReflectInvoke
         RuntimeOwnedPrimitiveMethodsSubset.RunTypeCode();
         ActivatorSubset.Program.RunObjectConstruction();
         RuntimeArgumentPredicateSubset.Run();
+        ReflectGenericMethodSubset.Program.RunDefinitionVoidReturn();
+        ActivatorSubset.Program.RunObjectConstructor();
+        ReturnParameterAttributesSubset.Program.RunModifierArrays();
+        RuntimeOwnedPropertiesSubset.RunAttributes();
+        ReflectDispatchSubset.Program.RunDefaultComparer();
+        TypeInfoDispatchSubset.RunKeptBodies("Twice");
         }
     }
 }

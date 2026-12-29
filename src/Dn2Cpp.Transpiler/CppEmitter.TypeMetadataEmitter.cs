@@ -4834,7 +4834,7 @@ internal sealed partial class CppEmitter
                     if (selected is not null && (!acc.Getter.IsNil && getterExpr == "nullptr"
                         || !acc.Setter.IsNil && setterExpr == "nullptr"))
                         continue;
-                    int attrs = PropertyAccessorAttrs(reader, acc.Getter, acc.Setter);
+                    int attrs = PropertyAccessorAttrs(reader, acc.Getter, acc.Setter) | (int)pd.Attributes << 16;
                     (string Expr, int Count) pca = ("nullptr", 0);
                     if (_c.KeepsTypeAttributeMetadata(cls) && !_e.IsOpaque(cls))
                         pca = _e.BuildAttrTable(_sb, $"{cls.CppName}_prp{rows.Count}", cls.Module, pd.GetCustomAttributes());

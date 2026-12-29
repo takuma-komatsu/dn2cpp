@@ -4294,6 +4294,19 @@ internal sealed partial class MethodCompiler
         }
     }
 
+    /// <summary>The <c>IEquatable&lt;T&gt;</c> body of a struct over two boxes, for the calls of
+    /// its default comparer that carry objects, or null where <c>Equals(object)</c> answers. A
+    /// captureless lambda cannot pass the generic context a placeholder's body takes.</summary>
+    private string? BoxedTypedEquals(TypeDesc type)
+    {
+        type = Comp.NullableUnderlying(type) ?? type;
+        if (Compilation.ContainsCanonPlaceholder(type) || ClassifyEquality(type).Kind != EqualityKind.TypedEquals)
+            return null;
+        string ct = CppTypes.Of(type);
+        StackEntry Payload(string box) => new($"(*({ct}*)({box} + 1))", StackKind.Struct, ct);
+        return $"+[](Dn2CppObject* a, Dn2CppObject* b) -> int32_t {{ return {TryEqualityEqualsLValue(type, Payload("a"), Payload("b"))}; }}";
+    }
+
     /// <summary>The devirtualized EqualityComparer&lt;T&gt;.Default.Equals over two
     /// stack values: spills the struct arm's operands into addressable temps (a
     /// stack entry is an arbitrary expression — the typed Equals wants its address)

@@ -7123,6 +7123,7 @@ static Dn2CppObject* dn2cpp_invoke_row(Dn2CppMetadataHandle<Dn2CppMethodInfo> mi
     // slot (dn2cpp_reflective_slot_check); an interface map miss stays its own loud
     // abort.
     void* fn = row.fnPtr;
+    void* invoker = row.invoker;
     const Dn2CppTypeInfo* declaring = row.declaringType;
     const bool objectVirtualInvoker = row.invoker == reinterpret_cast<void*>(&dn2cpp_delegate_object_virtual_invoker)
         || row.invoker == reinterpret_cast<void*>(&dn2cpp_delegate_interface_invoker)
@@ -7131,7 +7132,9 @@ static Dn2CppObject* dn2cpp_invoke_row(Dn2CppMetadataHandle<Dn2CppMethodInfo> mi
     {
         if ((declaring->flags & DN2CPP_TF_INTERFACE) != 0)
         {
-            if (!isStatic && (row.ilAttrs & DN2CPP_MA_VIRTUAL) != 0)
+            if (dn2cpp_is_default_equality_comparer(obj))
+                fn = invoker = reinterpret_cast<void*>(&dn2cpp_default_equality_comparer_invoker);
+            else if (!isStatic && (row.ilAttrs & DN2CPP_MA_VIRTUAL) != 0)
                 fn = const_cast<void*>(dn2cpp_resolve_interface(obj->type, declaring)[row.vtableSlot]);
         }
         else if ((declaring->flags & DN2CPP_TF_VALUETYPE) == 0 && obj->type->vtable != nullptr)
@@ -7164,7 +7167,7 @@ static Dn2CppObject* dn2cpp_invoke_row(Dn2CppMetadataHandle<Dn2CppMethodInfo> mi
     Dn2CppObject* result;
     {
         Dn2CppReflectiveSlotScope entered(fn, obj != nullptr ? obj->type : nullptr, mi);
-        result = dn2cpp_invoke_target(row.invoker, fn, self, arguments.values, row.returnType, wrapExceptions,
+        result = dn2cpp_invoke_target(invoker, fn, self, arguments.values, row.returnType, wrapExceptions,
             &entered.slot, row.initializer);
     }
     if (!invoke)
@@ -9663,8 +9666,9 @@ static Dn2CppObject* dn2cpp_ctor_invoke_argv(Dn2CppMetadataHandle<Dn2CppMethodIn
         dn2cpp_throw_invoke_unallocated_box(mi, plan, ti);
     dn2cpp_require_allocation_supported(ti);
     bool isValue = (ti->flags & DN2CPP_TF_VALUETYPE) != 0;
+    // System.Object states no instance size.
     size_t sz = isValue ? sizeof(Dn2CppObject) + static_cast<size_t>(ti->instanceSize)
-                        : static_cast<size_t>(ti->instanceSize);
+                        : std::max(static_cast<size_t>(ti->instanceSize), sizeof(Dn2CppObject));
     auto* obj = static_cast<Dn2CppObject*>(dn2cpp_alloc(sz));
     obj->type = ti;
     // Mirror the emitted newobj path: a reflectively constructed instance of a
@@ -10396,6 +10400,11 @@ static Dn2CppMetadataHandle<Dn2CppMethodInfo> dn2cpp_propref_required_accessor(
         dn2cpp_throw_argument();
     }
     return method;
+}
+
+int32_t dn2cpp_propref_attributes(Dn2CppPropRef* p)
+{
+    return static_cast<int32_t>(static_cast<uint32_t>(dn2cpp_propref_require(p)->attrs) >> 16);
 }
 
 int32_t dn2cpp_propref_can_read(Dn2CppPropRef* p)

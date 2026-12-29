@@ -1101,13 +1101,13 @@ internal sealed partial class Compilation
                     if (kv.Value.IsStatic
                         && kv.Key.DeclaringClass.FullName == callee.DeclaringClass.FullName
                         && kv.Key.Name == callee.Name
-                        && kv.Key.SigKey == callee.SigKey)
+                        && SameSignature(kv.Key, callee))
                         return kv.Value;
             }
             for (var c = scc; c is not null; c = c.BaseClass)
             {
                 var m = c.Methods.FirstOrDefault(x => x.IsStatic && x.Rva != 0
-                    && x.Name == callee.Name && x.SigKey == callee.SigKey);
+                    && x.Name == callee.Name && SameSignature(x, callee));
                 if (m is not null)
                     return m;
             }
@@ -3807,7 +3807,7 @@ internal sealed partial class Compilation
             MethodInfo? undecided = null;
             foreach (var x in named)
             {
-                if (x.IsStatic || x.Rva == 0 || x.SigKey != target.SigKey)
+                if (x.IsStatic || x.Rva == 0 || !SameSignature(x, target))
                     continue;
                 if (!interfaceSlot)
                 {

@@ -1622,6 +1622,14 @@ internal sealed partial class MethodCompiler
                 Push(StackKind.Ref, "Dn2CppType*", $"dn2cpp_propref_property_type((Dn2CppPropRef*)({p.Expr}))");
                 return true;
             }
+            case ("System.Reflection.PropertyInfo", "get_Attributes" or "get_IsSpecialName"):
+            {
+                var item = Pop();
+                string attrs = $"dn2cpp_propref_attributes((Dn2CppPropRef*)({item.Expr}))";
+                string type = CppTypes.Of(sig.ReturnType);
+                Push(CppTypes.KindOf(sig.ReturnType), type, name == "get_IsSpecialName" ? $"(int32_t)(({attrs} & 0x200) != 0)" : $"({type}){attrs}");
+                return true;
+            }
             case ("System.Reflection.PropertyInfo", "get_CanRead"):
             {
                 var p = Pop();
@@ -2550,8 +2558,8 @@ internal sealed partial class MethodCompiler
             {
                 var p = Pop();
                 int required = name == "GetRequiredCustomModifiers" ? 1 : 0;
-                Push(StackKind.Ref, "Dn2CppArrayRef*",
-                    $"dn2cpp_paramref_custom_modifiers((Dn2CppParamRef*)({p.Expr}), {required})");
+                PushReflectionMemberArray(
+                    $"dn2cpp_paramref_custom_modifiers((Dn2CppParamRef*)({p.Expr}), {required})", sig.ReturnType);
                 return true;
             }
             // ParameterInfo.IsOut / HasDefaultValue: the raw ECMA
