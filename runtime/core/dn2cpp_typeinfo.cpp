@@ -49,8 +49,23 @@
 // Built-in type metadata.
 // Each static type-info bakes its interned Type companion in (lock-free typeof/GetType).
 extern const Dn2CppType dn2cpp_object_type_obj;
+// No emitted body carries Object's constructor, so the runtime owns its row.
+static Dn2CppObject* dn2cpp_object_ctor_invoker(void*, Dn2CppObject*, Dn2CppObject**, const Dn2CppTypeInfo*)
+{
+    return nullptr;
+}
+static const Dn2CppMethodInfo dn2cpp_object_ctor_rows[] = {
+    { ".ctor", &dn2cpp_object_type, &dn2cpp_void_type, nullptr, 0, DN2CPP_MTHA_PUBLIC, -1,
+      reinterpret_cast<void*>(&dn2cpp_object_ctor_invoker), reinterpret_cast<void*>(&dn2cpp_object_ctor_invoker),
+      nullptr, 0, nullptr, 0x1886 /* Public | HideBySig | SpecialName | RTSpecialName */ } };
+static constexpr Dn2CppTypeReflection dn2cpp_object_reflection_rows[] = { [] {
+    Dn2CppTypeReflection reflection{};
+    reflection.ctors = Dn2CppMetadataTable<Dn2CppMethodInfo>(dn2cpp_object_ctor_rows);
+    reflection.ctorCount = 1;
+    return reflection;
+}() };
 const Dn2CppTypeInfo dn2cpp_object_type =
-    dn2cpp_ti_with_typeobject({ "System.Object", nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, dn2cpp_default_ctor_reflection }, &dn2cpp_object_type_obj);
+    dn2cpp_ti_with_typeobject({ "System.Object", nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, Dn2CppMetadataHandle<Dn2CppTypeReflection>{ dn2cpp_object_reflection_rows } }, &dn2cpp_object_type_obj);
 const Dn2CppType dn2cpp_object_type_obj = { { &dn2cpp_type_type }, &dn2cpp_object_type };
 
 // The EqualityComparer<T>.Default objects, hashed by their closed IEqualityComparer<T>.
@@ -61,7 +76,7 @@ namespace {
 struct Dn2CppDefaultComparerNode
 {
     const Dn2CppTypeInfo* genericInterface;
-    Dn2CppObject* comparer;
+    Dn2CppDefaultEqualityComparer* comparer;
     Dn2CppDefaultComparerNode* next;
 };
 }
@@ -69,22 +84,28 @@ static std::atomic<Dn2CppDefaultComparerNode*> g_default_equality_comparers[256]
 static std::mutex& g_default_equality_comparer_lock = dn2cpp_never_destroyed<std::mutex>();
 
 static Dn2CppObject* dn2cpp_find_default_equality_comparer(const Dn2CppDefaultComparerNode* head,
-                                                           const Dn2CppTypeInfo* genericInterface)
+                                                           const Dn2CppTypeInfo* genericInterface,
+                                                           int32_t (*typedEquals)(Dn2CppObject*, Dn2CppObject*))
 {
     for (const auto* n = head; n != nullptr; n = n->next)
         if (n->genericInterface == genericInterface)
+        {
+            if (typedEquals != nullptr && n->comparer->typedEquals.load(std::memory_order_relaxed) == nullptr)
+                n->comparer->typedEquals.store(typedEquals, std::memory_order_relaxed);
             return n->comparer;
+        }
     return nullptr;
 }
 
 Dn2CppObject* dn2cpp_default_equality_comparer(const Dn2CppTypeInfo* comparerType,
                                                const Dn2CppTypeInfo* genericInterface,
-                                               const Dn2CppTypeInfo* nongenericInterface)
+                                               const Dn2CppTypeInfo* nongenericInterface,
+                                               int32_t (*typedEquals)(Dn2CppObject*, Dn2CppObject*))
 {
     auto& bucket = g_default_equality_comparers[
         (reinterpret_cast<uintptr_t>(genericInterface) >> 4) % std::size(g_default_equality_comparers)];
     if (auto* hit = dn2cpp_find_default_equality_comparer(
-            bucket.load(std::memory_order_acquire), genericInterface))
+            bucket.load(std::memory_order_acquire), genericInterface, typedEquals))
         return hit;
     if (comparerType == nullptr)
         comparerType = &dn2cpp_object_type;
@@ -92,7 +113,7 @@ Dn2CppObject* dn2cpp_default_equality_comparer(const Dn2CppTypeInfo* comparerTyp
     // Re-check under the lock: one comparer per closed interface, for the whole
     // process — callers compare the returned reference by identity.
     if (auto* hit = dn2cpp_find_default_equality_comparer(
-            bucket.load(std::memory_order_relaxed), genericInterface))
+            bucket.load(std::memory_order_relaxed), genericInterface, typedEquals))
         return hit;
     auto* interfaceEntries = new Dn2CppInterfaceEntry[2]{
         { genericInterface, nullptr }, { nongenericInterface, nullptr }
@@ -106,13 +127,13 @@ Dn2CppObject* dn2cpp_default_equality_comparer(const Dn2CppTypeInfo* comparerTyp
     std::memcpy(ownedName, concreteName.c_str(), concreteName.size() + 1);
     concreteType->name = ownedName;
     concreteType->base = comparerType;
-    concreteType->instanceSize = (int32_t)sizeof(Dn2CppObject);
+    concreteType->instanceSize = (int32_t)sizeof(Dn2CppDefaultEqualityComparer);
     concreteType->interfaces = interfaceEntries;
     concreteType->interfaceCount = 2;
     // The bit is what dn2cpp_is_default_equality_comparer reads; nothing else mints
     // a type-info carrying it, so the bit and this object's identity coincide.
     concreteType->flags = DN2CPP_TF_SEALED | DN2CPP_TF_DEFAULT_EQ_COMPARER;
-    auto* comparer = new Dn2CppObject{ concreteType };
+    auto* comparer = new Dn2CppDefaultEqualityComparer{ { concreteType }, typedEquals };
     auto* node = new Dn2CppDefaultComparerNode{
         genericInterface, comparer, bucket.load(std::memory_order_relaxed)
     };

@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -25,5 +26,14 @@ internal static class RuntimeOwnedPropertiesSubset
         Console.WriteLine($"runtime StringBuilder.Length: {length.GetValue(text)}/{length.CanWrite}/{ReferenceEquals(length.GetSetMethod(), setter)}");
         length.SetValue(text, 1);
         Console.WriteLine($"runtime StringBuilder.Length after SetValue: {text}");
+    }
+
+    [SpecialName]
+    public static int Marked => 1;
+
+    internal static void RunAttributes()
+    {
+        PropertyInfo marked = typeof(RuntimeOwnedPropertiesSubset).GetProperty(nameof(Marked))!;
+        Console.WriteLine($"property attributes: {marked.Attributes}/{marked.IsSpecialName}");
     }
 }

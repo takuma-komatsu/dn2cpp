@@ -1037,6 +1037,10 @@ namespace ReflectGenericMethodSubset
             Console.WriteLine("definition transitive relations: " + root.IsAssignableFrom(leaf) + "/" + itf.IsAssignableFrom(leaf));
         }
 
+        internal static void RunDefinitionVoidReturn()
+            => Console.WriteLine("definition void return: "
+                + typeof(GenericMemberBase<>).GetMethod("Optional")!.ReturnParameter.ParameterType);
+
         internal static void RunGenericDefinitionMembers()
         {
             Console.WriteLine("== generic definition members ==");

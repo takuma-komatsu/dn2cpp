@@ -5836,12 +5836,8 @@ internal sealed partial class Compilation
             return;
         }
         var nameValue = t.Children.Length > 2 && t.Children[2] >= 0 ? Child(app, t, 2) : null;
-        bool namesComplete = true;
-        var names = nameValue is null ? null : KnownStrings(nameValue, out namesComplete);
-        if (!namesComplete)
-            result.Unknown ??= op + " with a name that comes from " + (nameValue!.Unknown ?? "a value not known statically");
-        if (nameValue is not null && names is null)
-            return;
+        bool runtimeName = false;
+        var names = nameValue is null ? null : LookupNames(nameValue, out runtimeName);
         bool memberEnumeration = ReflectionApis.TryGetMemberKind(op, out var kind);
         var flagSet = FlagAlternatives(Child(app, t, 1),
             kind == LookupMemberKind.Constructor ? ReflectionApis.PublicInstance : ReflectionApis.DefaultLookup, out _);
@@ -5889,12 +5885,12 @@ internal sealed partial class Compilation
                         foreach (string? name in (IEnumerable<string?>?)names ?? new string?[] { null })
                             if (e.Kind == REntityKind.Definition && e.Assembly is { } definitionModule)
                                 result.AddRange(NoteListedRows(DefinitionMembers(definitionModule, e.Definition, null,
-                                    new TemplateLookup(kind, name, flags, null, -1))));
+                                    new TemplateLookup(kind, name, flags, null, -1, RuntimeName: runtimeName))));
                             else
                                 result.Add(new REntity
                                 {
                                     Kind = REntityKind.TemplateMember, Assembly = e.Assembly, Definition = e.Definition,
-                                    Tuple = e.Tuple, Lookup = new TemplateLookup(kind, name, flags, null, -1),
+                                    Tuple = e.Tuple, Lookup = new TemplateLookup(kind, name, flags, null, -1, RuntimeName: runtimeName),
                                 });
                     continue;
                 }
@@ -5952,7 +5948,7 @@ internal sealed partial class Compilation
                     foreach (int flags in flagSet)
                         foreach (string? name in (IEnumerable<string?>?)names ?? new string?[] { null })
                             result.AddRange(NoteListedRows(LookupOwnerMembers(owners, e, cls,
-                                new TemplateLookup(kind, name, flags, null, -1))));
+                                new TemplateLookup(kind, name, flags, null, -1, RuntimeName: runtimeName))));
                     break;
             }
         }

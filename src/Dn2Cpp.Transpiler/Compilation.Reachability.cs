@@ -4743,6 +4743,25 @@ internal sealed partial class Compilation
     internal static bool SameTypeArg(TypeDesc a, TypeDesc b) =>
         TypeArgsComparer.ElementEquals(a, b);
 
+    /// <summary>Whether two methods have one <see cref="MethodInfo.SigKey"/> and the same
+    /// classes in it: the key spells a nested type without the type around it.</summary>
+    private static bool SameSignature(MethodInfo a, MethodInfo b)
+    {
+        if (a.SigKey != b.SigKey || !SameClass(a.Signature.ReturnType, b.Signature.ReturnType))
+            return false;
+        for (int i = 0; i < a.Signature.ParameterTypes.Length; i++)
+            if (!SameClass(a.Signature.ParameterTypes[i], b.Signature.ParameterTypes[i]))
+                return false;
+        return true;
+
+        static bool SameClass(TypeDesc x, TypeDesc y)
+        {
+            while (x.Element is { } inner && y.Element is { } other)
+                (x, y) = (inner, other);
+            return x.Kind != TypeKind.Class || y.Kind != TypeKind.Class || SameTypeArg(x, y);
+        }
+    }
+
     /// <summary>Whether a closed type argument is a reference type, so variance may move
     /// it. A canonical-generics placeholder is deliberately NOT one: it stands for a whole
     /// layout group, and letting the probe cross between the canonical and the real world
@@ -4953,7 +4972,7 @@ internal sealed partial class Compilation
             for (var b = c; b is not null && hit is null; b = b.BaseClass)
                 if (b.MethodsNamed(itfMethod.Name) is { } named)
                     foreach (var m in named)
-                        if (!m.IsStatic && m.Rva != 0 && m.SigKey == itfMethod.SigKey)
+                        if (!m.IsStatic && m.Rva != 0 && SameSignature(m, itfMethod))
                         {
                             hit = m;
                             break;
@@ -5045,7 +5064,7 @@ internal sealed partial class Compilation
                 (matches ??= new List<KeyValuePair<MethodInfo, MethodInfo>>()).Add(kv);
         if (matches is not null)
             foreach (var kv in matches)
-                if (kv.Key.SigKey == declaration.SigKey)
+                if (SameSignature(kv.Key, declaration))
                     return kv.Value;
         return null;
     }
@@ -5076,7 +5095,7 @@ internal sealed partial class Compilation
             foreach (var m in named)
             {
                 if (m.IsStatic || !m.IsVirtual || !m.IsPublic || (m.Rva == 0 && !m.IsAbstract)
-                    || m.SigKey != itfMethod.SigKey)
+                    || !SameSignature(m, itfMethod))
                     continue;
                 bool? same = level.Context.TypeArgs.Length == 0 ? null
                     : SameDefinitionShape(shape ??= InterfaceMethodShape(level, itfMethod), DefinitionShape(level, m));

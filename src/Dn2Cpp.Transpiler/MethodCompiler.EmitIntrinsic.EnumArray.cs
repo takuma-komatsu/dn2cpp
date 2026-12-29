@@ -551,8 +551,9 @@ internal sealed partial class MethodCompiler
                 string nongenericInterfaceType = TypeInfoExpr(TypeDesc.MakeClass(nongenericInterface))
                     ?? throw new InvalidOperationException(
                         "EqualityComparer<T>.Default has no non-generic IEqualityComparer type-info");
+                string typedEquals = BoxedTypedEquals(elem) is { } thunk ? ", " + thunk : "";
                 Push(StackKind.Ref, "Dn2CppObject*",
-                    $"dn2cpp_default_equality_comparer({comparerType}, {interfaceType}, {nongenericInterfaceType})");
+                    $"dn2cpp_default_equality_comparer({comparerType}, {interfaceType}, {nongenericInterfaceType}{typedEquals})");
                 Top = Top with { NonNull = true };
                 return true;
             }

@@ -116,5 +116,17 @@ static class ReturnParameterAttributesSubset
             Console.WriteLine("late parameter call=" + Late1());
             Console.WriteLine("return parameter attributes end");
         }
+
+        internal static void RunModifierArrays()
+        {
+            MethodInfo method = typeof(NativeReturnRows).GetMethod("Argument");
+            // The store into a Type[][] checks the array's own type.
+            Type[][] modifiers =
+            {
+                method.ReturnParameter.GetRequiredCustomModifiers(),
+                method.GetParameters()[0].GetOptionalCustomModifiers(),
+            };
+            Console.WriteLine("parameter modifier arrays=" + modifiers[0].Length + "/" + modifiers[1].Length);
+        }
     }
 }

@@ -79,6 +79,13 @@ namespace ActivatorSubset
             Console.WriteLine($"new T() type={first?.GetType().FullName ?? "<null>"} same={ReferenceEquals(first, second)}");
         }
 
+        internal static void RunObjectConstructor()
+        {
+            ConstructorInfo constructor = typeof(object).GetConstructor(Type.EmptyTypes)!;
+            Console.WriteLine($"object constructor {constructor} makes {constructor.Invoke(null)}"
+                + $" of {typeof(object).GetConstructors().Length}");
+        }
+
         private static int s_initializerRuns;
 
         private class Initialized

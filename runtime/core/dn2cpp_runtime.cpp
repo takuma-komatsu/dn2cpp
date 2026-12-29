@@ -669,11 +669,33 @@ int32_t dn2cpp_default_equality_comparer_equals_nongeneric(Dn2CppObject* compare
     const Dn2CppTypeInfo* element = base != nullptr && base->genericArgCount == 1
         && base->genericArgs != nullptr ? base->genericArgs[0] : nullptr;
     if (element == nullptr || (element->flags & DN2CPP_TF_VALUETYPE) != 0)
-        return dn2cpp_object_equals(a, b);
+    {
+        const auto typedEquals = static_cast<Dn2CppDefaultEqualityComparer*>(comparer)
+            ->typedEquals.load(std::memory_order_relaxed);
+        const Dn2CppTypeInfo* underlying = dn2cpp_nullable_underlying_ti(element);
+        return typedEquals != nullptr && a->type == b->type
+                && a->type == (underlying != nullptr ? underlying : element)
+            ? typedEquals(a, b) : dn2cpp_object_equals(a, b);
+    }
     if (!dn2cpp_typeinfo_assignable(a->type, element)
         || !dn2cpp_typeinfo_assignable(b->type, element))
         dn2cpp_throw_sr0(&dn2cpp_argument_exception_type, DN2CPP_SR_INVALID_ARGUMENT_FOR_COMPARISON);
     return dn2cpp_object_equals_default_t(a, b, dn2cpp_equatable_interface_of(element));
+}
+
+Dn2CppObject* dn2cpp_default_equality_comparer_invoker(void*, Dn2CppObject* comparer,
+    Dn2CppObject** arguments, const Dn2CppTypeInfo* returnType)
+{
+    // An invoker's Nullable<T> argument has the layout of the struct.
+    auto operand = [](Dn2CppObject* value) {
+        return value != nullptr && dn2cpp_nullable_underlying_ti(value->type) != nullptr
+            ? dn2cpp_box_by_handle(value->type, value + 1) : value;
+    };
+    Dn2CppObject* first = operand(arguments[0]);
+    const int32_t result = returnType == &dn2cpp_bool_type
+        ? dn2cpp_default_equality_comparer_equals_nongeneric(comparer, first, operand(arguments[1]))
+        : first != nullptr ? dn2cpp_object_gethashcode(first) : 0;
+    return dn2cpp_box(returnType, &result, sizeof result);
 }
 
 namespace {

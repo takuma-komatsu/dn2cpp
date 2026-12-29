@@ -18,6 +18,11 @@
 # Reflected events retain visibility, accessor identity, symbolic owners and guarded subscription.
 # Property accessor arrays retain visibility, order, reflected handle identity and boxed invocation.
 # Inherited private property accessors agree across capability, method and value queries.
+# A property reports its metadata attributes, and a parameter's custom modifiers are a Type[].
+# Reflected interface calls and bound delegates run on the default equality comparer,
+# whose calls over objects use the IEquatable<T> of a struct.
+# TypeInfo.GetDeclaredMethods with a name known only at run time and a lookup with Type.DefaultBinder
+# retain the bodies they can find.
 # Property enumeration hides by name and signature while preserving indexer overloads and binding flags.
 # Named method enumerations retain only their selection; type-name case choices keep each known branch.
 # Delegate method names select strict signatures, inherited private methods and virtual slots.
@@ -2317,7 +2322,9 @@ gate_output byte-witness "$_CG_OUT/gate.native.stdout" --count 1 --policy crlf \
     'runtime IntPtr.ToInt64(): -17' 'runtime Byte.Parse by name: no unique overload' \
     'runtime Task.FromResult<int>: 73/True/True/True' \
     'new T() type=System.Object same=False' \
-    'value-type predicate of a runtime argument: int=True string=False'
+    'value-type predicate of a runtime argument: int=True string=False' \
+    'parameter modifier arrays=0/0' 'property attributes: SpecialName/True' 'default comparer=True/False/5/True' \
+    'TypeInfo declared Int32 Twice(Int32) returns 42' 'default binder finds Int32 Thrice(Int32) returns 42'
 for axis in native dotnet; do
     if [ "$axis" = native ]; then
         gate_capture_ok "$_CG_OUT/private-accessors-before.$axis" run_bounded "$_CG_OUT/ReflectInvoke$EXE_EXT" before-inherited-private-accessors

@@ -209,7 +209,8 @@ internal sealed partial class CppEmitter
             // the type and method arguments.
             string children = RenderConstraintVector(signature.Children, use, ConstraintRecipeForm.Children);
             string type = signature.Kind != 4 && signature.Primitive is { Kind: TypeKind.Primitive or TypeKind.Class } leaf
-                ? MethodCompiler.TypeInfoExprOf(_e.ReflectionIdentityType(leaf)) ?? "nullptr" : "nullptr";
+                ? leaf.IsVoid ? "&dn2cpp_void_type"
+                    : MethodCompiler.TypeInfoExprOf(_e.ReflectionIdentityType(leaf)) ?? "nullptr" : "nullptr";
             if (signature.Primitive is { } definitionType && _c.OpenGenericDefinitionKey(definitionType) is { } key)
                 type = "&gendef_" + CppNaming.GenericDefinitionStem(key);
             string name = signature.Name is { } n ? "\"" + CLiteral(n) + "\"" : "nullptr";

@@ -2693,6 +2693,9 @@ internal sealed class SummaryInterpreter
             return Known(Term(TermKind.TypeArray, 0, null, 0, Array.Empty<int>()));
         if (call.Parent == "System.Type" && call.Name == "get_Assembly" && call.HasThis && args.Length == 0)
             return Known(Term(TermKind.Assembly, 0, null, 0, new[] { Child(receiver) }));
+        // The emitted getter returns null too, so a lookup that takes it has no custom binder.
+        if (call.Parent == "System.Type" && call.Name == "get_DefaultBinder" && !call.HasThis)
+            return Known(NullTerm());
         if (call.Parent == "System.Reflection.Assembly" && !call.HasThis)
         {
             if (call.Name == "GetExecutingAssembly" && args.Length == 0)
