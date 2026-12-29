@@ -209,11 +209,12 @@ never name a type argument stay distinct. Argument identities containing functio
 signatures use the structural wire rendering below; the parameter and return ABI
 rendering remains unchanged.
 
-**Nested base-image types are outside the type-import boundary.** The registry
-keys a nested type by its CLR reflection name (`Ns.Outer+Inner`), but the
-converter renders a nested TypeRef as its bare metadata simple name (`Inner`,
-empty namespace), so a patch naming a nested base-image type — as a base class,
-a slot type, or an array element — emits an import the loader cannot bind.
+**Nested base-image types are outside a file patch's type-import boundary.** The
+registry and the manifest key a nested type by its CLR reflection name
+(`Ns.Outer+Inner`), but `--emit-patch` renders a nested TypeRef as its bare
+metadata simple name (`Inner`, empty namespace), so a patch naming a nested
+base-image type — as a base class, a slot type, or an array element — emits an
+import the loader cannot bind. In-memory conversion uses the registry's name.
 
 ### TypeTable (3) — `TypeRecord` (32 bytes)
 | off | size | field |
@@ -343,7 +344,8 @@ recorded; queries needing those values refuse explicitly.
   method (a static one needs an adapter the interpreter has none of, so it is
   rejected). The interpreter pushes a small GC closure carrying the reference
   (§Delegate thunks); the receiver is captured into it at the `newobj`.
-  `ldvirtftn` is a conversion-time rejection.
+  `ldvirtftn` is a conversion-time rejection. An in-memory image binds method
+  rows instead and has neither restriction (§Delegate thunks).
 - `newobj` on a **delegate type**: `a` = the delegate type Import (kind Type,
   not a `.ctor` Method import — that is the discriminator the interpreter
   branches on). It pops the `ldftn` closure and the target below it and builds a
@@ -381,7 +383,7 @@ recorded; queries needing those values refuse explicitly.
   the runtime sees the `DN2CPP_TF_DELEGATE` flag + the `Invoke` name and routes
   the dispatch through the delegate's pre-emitted invoke bridge (§Delegate
   thunks) instead of a reflection-metadata invoker. `+=`/`-=` (multicast
-  `Delegate.Combine`/`Remove`) is a conversion-time rejection.
+  `Delegate.Combine`/`Remove`) is a conversion-time rejection in a file patch.
 - `ret`: `a` = 1 when the method returns a value (pop and return the top slot),
   0 for void.
 - `ldfld`/`stfld`/`ldflda`: `a` = field `EntityRef`. An AOT field's storage is
@@ -555,13 +557,17 @@ loader fills it from the base's interface map).
 At load (§Load step 5) a type with an ItfDesc gets an **extended interface map**
 instead of sharing the base's: for each interface, a fresh slots array is seeded
 from the base type's implementation of that interface (`fullSlotCount` entries,
-or zero-filled when the base does not implement it) and each `SlotImpl` slot is
+which throw when the base does not implement it) and each `SlotImpl` slot is
 overwritten with the **N2M interface trampoline** registered for
 `(interface type-info, slot)` (§N2M trampolines). Interfaces the type inherits
-unchanged keep sharing the base entries. Slot → method resolution at dispatch
-walks the receiver's patch base chain (its own ItfDesc first, then each patch
-ancestor's) like the VtableDesc chain, so a patch-derived re-implementation
-wins.
+unchanged keep sharing the base entries. An entry whose AOT implementation the
+type overrides through its VtableDesc enters that slot's vtable trampoline
+instead, so a type with overrides gets a map of its own too. For every class a
+patch can derive from, abstract ones included, the base image states the vtable
+slot of each interface implementation (`Dn2CppInterfaceMethodTarget::classSlot`).
+Slot → method resolution at dispatch walks the receiver's patch base chain (its
+own ItfDesc first, then each patch ancestor's) like the VtableDesc chain, so a
+patch-derived re-implementation wins.
 
 Implementation methods that are new virtual slots occupy **no class vtable
 slot** (`MethodRecord.vtableSlot` = `0xFFFF`) — they are reached through the
@@ -665,7 +671,7 @@ load-time verifier:
 ### Opcode table (normative)
 
 Values are assigned **sequentially in table order starting at 0** —
-175 opcodes, values 0–174. The last two groups have no stack-interpreter arm.
+176 opcodes, values 0–175. The last two groups have no stack-interpreter arm.
 IL the converter fences has no register opcode.
 
 **R_INVALID and data movement (0–1).** `R_MOV` is the one data-movement op:
@@ -897,8 +903,8 @@ sub-dispatch is retained.
 | 159 | `R_EXT` | C0 | Reserved for `a`/`b` payloads extending the following instruction. The verifier rejects it |
 | 160 | `R_ENDFILTER` | C1 | `r0` supplies the `int32` filter result |
 
-**Scalars, jump tables and tokens (161–166).** General forms, each covering
-several IL opcodes through a payload.
+**Scalars, jump tables, tokens and virtual method references (161–167).**
+General forms, most covering several IL opcodes through a payload.
 
 | value | name | class | operands / semantics |
 |-------|------|-------|----------------------|
@@ -908,20 +914,21 @@ several IL opcodes through a payload.
 | 164 | `R_BOX` | C2 | `r0` = dst, `r1` = src; `a` = the scalar or enum type's `EntityRef` |
 | 165 | `R_UNBOX_ANY` | C2 | `r0` = dst, `r1` = box; `a` as in `R_BOX`. A reference type uses `R_CASTCLASS` |
 | 166 | `R_LDTOKEN` | C1 | `r0` = dst; `b` = 0: `a` = type `EntityRef`, the result is its `Type`; `b` = 1: `a` = method `EntityRef`, the result is its `MethodBase`. Includes the `GetTypeFromHandle`/`GetMethodFromHandle` call that must follow the IL token |
+| 167 | `R_LDVIRTFTN` | C2 | `r0` = dst, `r1` = receiver; `a` = method `EntityRef`. In-memory images only: the reference `R_LDFTN` loads, over the body a `callvirt` runs on the receiver |
 
-**Managed pointers (167–174).** An access through a null pointer raises
+**Managed pointers (168–175).** An access through a null pointer raises
 `NullReferenceException`.
 
 | value | name | class | operands / semantics |
 |-------|------|-------|----------------------|
-| 167 | `R_LDLOCA` | C2 | `r0` = dst, `r1` = the argument or local whose address is taken |
-| 168 | `R_LDFLDA` | C2 | `r0` = dst, `r1` = object; `a`/`b` as in `R_LDFLD`, patch fields only |
-| 169 | `R_LDSFLDA` | C1 | `r0` = dst; `a`/`b` as in `R_LDSFLD`, patch fields only |
-| 170 | `R_LDELEMA` | C3 | `r0` = dst, `r1` = array, `r2` = index; `b` = the element type's `EntityRef`, or `0xFFFFFFFF` after `readonly.`. A reference array of another element type raises `ArrayTypeMismatchException` |
-| 171 | `R_UNBOX` | C2 | `r0` = dst, a pointer into the box `r1`; `a` = the value type's `EntityRef` |
-| 172 | `R_LDIND` | C2 | `r0` = dst, `r1` = address; `b` = storage kind \| `0x100` when `r1` is itself the storage. Every `ldind.*`, `ldobj`, and the load of `cpobj` |
-| 173 | `R_STIND` | C2 | `r0` = address, `r1` = value; `b` as in `R_LDIND`, for `r0`. Every `stind.*`, `stobj`, `initobj`, and the store of `cpobj` |
-| 174 | `R_SIZEOF` | C1 | `r0` = dst; `a` = type `EntityRef`, the result is the width of a field of that type |
+| 168 | `R_LDLOCA` | C2 | `r0` = dst, `r1` = the argument or local whose address is taken |
+| 169 | `R_LDFLDA` | C2 | `r0` = dst, `r1` = object; `a`/`b` as in `R_LDFLD`, patch fields only |
+| 170 | `R_LDSFLDA` | C1 | `r0` = dst; `a`/`b` as in `R_LDSFLD`, patch fields only |
+| 171 | `R_LDELEMA` | C3 | `r0` = dst, `r1` = array, `r2` = index; `b` = the element type's `EntityRef`, or `0xFFFFFFFF` after `readonly.`. A reference array of another element type raises `ArrayTypeMismatchException` |
+| 172 | `R_UNBOX` | C2 | `r0` = dst, a pointer into the box `r1`; `a` = the value type's `EntityRef` |
+| 173 | `R_LDIND` | C2 | `r0` = dst, `r1` = address; `b` = storage kind \| `0x100` when `r1` is itself the storage. Every `ldind.*`, `ldobj`, and the load of `cpobj` |
+| 174 | `R_STIND` | C2 | `r0` = address, `r1` = value; `b` as in `R_LDIND`, for `r0`. Every `stind.*`, `stobj`, `initobj`, and the store of `cpobj` |
+| 175 | `R_SIZEOF` | C1 | `r0` = dst; `a` = type `EntityRef`, the result is the width of a field of that type |
 
 ### Exception handling
 
@@ -1023,10 +1030,10 @@ build, consumed by `--emit-patch`) is:
 ```json
 { "contractVersion": 2, "hash": "0x<16 hex digits>",
   "vtables": {
-    "<canonicalName>": ["<slot 0 SigKey>", "<slot 1 SigKey>", ...]
+    "<registry name>": ["<slot 0 SigKey>", "<slot 1 SigKey>", ...]
   },
   "interfaces": {
-    "<interface canonicalName>": ["<slot 0 SigKey>", "<slot 1 SigKey>", ...]
+    "<interface registry name>": ["<slot 0 SigKey>", "<slot 1 SigKey>", ...]
   },
   "instantiations": {
     "<InstantiationKey>": "<mangled registry name>"
@@ -1096,7 +1103,9 @@ the manifest's `instantiations` map:
   `System.Func[Int32,Int32]`. Both sides compute it from metadata alone (the
   base build from the emitted specialization, the converter from the patch
   IL's TypeSpec). The map's value is the mangled registry name the type-name
-  registry is keyed by (`List_Int32`), which the base owns.
+  registry is keyed by (`List_Int32`), which the base owns. In the manifest that
+  a `--runtime-il` image embeds, a nested argument keeps its registry name
+  (`Box[Outer+Inner]`), as in-memory conversion reads it.
 - A member reference on a generic instantiation has a **TypeSpecification**
   parent; the converter resolves it to the mangled name and decodes the member
   signature under the instantiation's type arguments, so `List<int>.Add(!0)`
@@ -1235,7 +1244,12 @@ converter's method fence rejects such override shapes at bake time. Only a
 **Interface trampolines.** A `--hotupdate-base` build pre-emits one **N2M
 interface trampoline per (mapped interface, method slot)** with a bridgeable
 signature, plus a second registration table (`dn2cpp_n2m_itf_trampolines[]` /
-`dn2cpp_n2m_itf_trampoline_count`, rows of `{ itf, slot, fnPtr }`). An interface
+`dn2cpp_n2m_itf_trampoline_count`, rows of `{ itf, slot, fnPtr }`). A slot
+outside the bridged shapes has a row with a null `fnPtr`: the loader takes the
+length of an interface map from these rows. A row for slot -1 names the
+canonical form of a closed generic interface. Shared code dispatches through
+that form, so a type that implements the interface lists the form over the same
+slots. An interface
 method's identity is `(interface, slot)` — the interface pointer disambiguates
 two interfaces sharing a slot number — so both are baked into the trampoline
 body's `dn2cpp_interp_itfcall(&itf, slot, args, argCount)` call and matched in
@@ -1361,6 +1375,19 @@ interceptable point:
   delegate-Invoke import's `fnPtr` is an M2N bridge and an exception-ctor
   import's is a constructor, neither callable through an Invoke thunk.
 
+An **in-memory image** binds the target's method row instead of a closure, by the
+node `MethodInfo.CreateDelegate` makes (`Dn2CppReflBind`,
+`dn2cpp_delegate_bind_row`), with the same thunk as the delegate's `method`. Its
+`Target`, `Method`, equality and hash code are therefore those of reflection, and
+static, closed static, open and boxed value-type targets need no adapter. `ldftn`
+binds the row's own body and `ldvirtftn` the one its receiver selects; a compiled
+instance method of a reference type keeps the natural delegate above, with the
+identity of the selected method. `dn2cpp_interp_dgcall` recognizes a node by its
+type: a patch class's method runs directly on the slots, any other through its
+boxed invoker. Delegate members compiled code lowers inline (`Combine`, `Remove`,
+`==`, `Target`, `Method`, `DynamicInvoke`, `GetInvocationList`) are intrinsic
+imports there, so multicast delegates and event accessors work.
+
 The **D contract line** (`D <Invoke SigKey>`, per emitted delegate type)
 freezes the Invoke signature into `baseImageAbiHash` — without it a base change
 to a delegate's Invoke shape would move no hashed line and a stale patch bound
@@ -1369,7 +1396,7 @@ against the old shape would be silently accepted.
 Generic delegates (`Func<>`/`Action<>`) are supported when the base image
 carries the instantiation (§Generics on the patch surface) and otherwise hit
 the missing-AOT-instantiation boundary; multicast (`Delegate.Combine`/`Remove`,
-i.e. `+=`/`-=`) is a conversion-time rejection.
+i.e. `+=`/`-=`) is a conversion-time rejection in a file patch.
 
 ## Load & bind (runtime)
 
@@ -1708,10 +1735,11 @@ list below.
   raises nothing.
 - **Calls on a box of a value type** (§ImportTable, bit 18): a struct's method
   that has no bindable row runs on a box. What it changed is copied back when it
-  returns, so a method that throws leaves the original unchanged.
-- **SZArray carve-outs**: multi-dimensional (`T[,]`)
-  arrays and value-type elements other
-  than the fenced scalars are conversion-time rejections. A reference-element
+  returns or throws, so only code that reads the original during the call can
+  tell.
+- **SZArray carve-outs**: multi-dimensional (`T[,]`) arrays, which only an
+  emitted image can hold and pass on, and in a file patch value-type elements
+  other than the fenced scalars are conversion-time rejections. A reference-element
   `stelem` performs **no covariance check** — storing a mismatched element into
   a covariantly-viewed array silently succeeds instead of raising
   `ArrayTypeMismatchException`, matching the AOT lane's stelem helpers (one
@@ -1732,10 +1760,11 @@ list below.
   interface, and an implementation method whose signature falls outside the
   bridged marshalling shapes (no interface trampoline). A patch type that
   *re-implements* an interface its AOT base already implements is supported
-  when it declares the interface itself (a fresh interface entry); overriding
-  an interface method purely by inheritance (without re-declaring the interface
-  on the patch type) leaves the inherited AOT interface slot in place and is an
-  unexercised boundary.
+  when it declares the interface itself (a fresh interface entry). A call
+  through a non-generic interface of the AOT base also reaches a class method
+  the patch type merely overrides. A generic interface keeps the inherited AOT
+  slot, except in an image that uses Reflection.Emit: only such an image
+  registers the slots of generic interfaces.
 - **Delegate carve-outs**: a patch may bind a method — a patch static method, a
   patch instance method (its receiver captured as the closure's bound `this`),
   or a base-image **instance** method — into a base-image delegate type, invoke
@@ -1745,7 +1774,7 @@ list below.
   (`Func<int,int>`, a user `Mapper<int>` — resolved to its mangled name against
   the manifest); one the base never emitted hits the missing-AOT-instantiation
   boundary unless pre-referenced in `hotupdate-refs.txt`. Conversion-time
-  rejections: a **multicast** delegate (`Delegate.Combine`/`Remove`, i.e.
+  rejections of a file patch: a **multicast** delegate (`Delegate.Combine`/`Remove`, i.e.
   `+=`/`-=` — only single-target delegates are baked), `ldvirtftn` (a delegate
   over a virtual method), and binding a base-image **static** method (it needs
   the shuffle adapter the interpreter has no symbol for — use an instance

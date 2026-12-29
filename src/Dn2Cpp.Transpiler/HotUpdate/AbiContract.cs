@@ -212,15 +212,18 @@ internal static class AbiContract
     /// <c>instantiations</c> map (this key → the mangled registry name the base
     /// owns) lets the converter bind a base-image generic type it never loaded.
     /// Function signatures use metadata-derived named leaves, independently of
-    /// compilation-local C++ names and their pointer ABI.</summary>
-    public static string InstantiationKey(string openDefFullName, IReadOnlyList<TypeDesc> args)
+    /// compilation-local C++ names and their pointer ABI. The converter inside an
+    /// image reads a class argument by its registry name, so the manifest embedded
+    /// there is written with a <paramref name="classSuffix"/>, an empty one.</summary>
+    public static string InstantiationKey(string openDefFullName, IReadOnlyList<TypeDesc> args,
+        string? classSuffix = null)
     {
         var sb = new StringBuilder(openDefFullName).Append('[');
         for (int i = 0; i < args.Count; i++)
         {
             if (i > 0)
                 sb.Append(',');
-            sb.Append(ArgumentIdentity(args[i]));
+            sb.Append(ArgumentIdentity(args[i], classSuffix));
         }
         sb.Append(']');
         return sb.ToString();
@@ -228,13 +231,21 @@ internal static class AbiContract
 
     // Wire identities cannot depend on loaded Class versus unloaded External mangles.
     // Escape the reserved prefix on ordinary names to keep the two domains disjoint.
-    private static string ArgumentIdentity(TypeDesc type)
+    private static string ArgumentIdentity(TypeDesc type, string? classSuffix = null)
     {
         if (ContainsFunctionSignature(type))
             return "@signature:" + SignatureArgumentIdentity(type);
-        string name = type.ToString();
+        string name = classSuffix is null ? type.ToString() : NamedArgument(type, classSuffix);
         return name.StartsWith("@", StringComparison.Ordinal) ? "@name:" + name : name;
     }
+
+    private static string NamedArgument(TypeDesc type, string classSuffix) => type.Kind switch
+    {
+        TypeKind.Class => Compilation.ReflectionTypeName(type.Class!) + classSuffix,
+        TypeKind.SZArray => NamedArgument(type.Element!, classSuffix) + "[]",
+        TypeKind.MDArray => NamedArgument(type.Element!, classSuffix) + "[" + new string(',', type.Rank - 1) + "]",
+        _ => type.ToString(),
+    };
 
     private static bool ContainsFunctionSignature(TypeDesc type) => type.FunctionSignature is not null
         || type.Element is { } element && ContainsFunctionSignature(element);
@@ -317,7 +328,7 @@ internal static class AbiContract
 
     /// <summary>The base-abi.json sidecar body (schema in BPI-FORMAT.md).
     /// Besides the contract hash, it carries the vtable layout of every emitted
-    /// class that has a live vtable — per canonical type name, the SigKey of
+    /// class that has a live vtable — per registry name, the SigKey of
     /// each slot in order — so the patch converter can resolve a virtual
     /// override to its frozen base-image slot without loading the base
     /// assembly. The hash already covers the same V lines, so a stale manifest
@@ -325,20 +336,24 @@ internal static class AbiContract
     public static string ManifestJson(ulong hash, IEnumerable<ClassInfo> vtableClasses,
         IEnumerable<ClassInfo> interfaces,
         IEnumerable<(string Key, string Mangled)> instantiations,
-        IEnumerable<(string Shim, Compilation.DefaultRefOutcome Outcome)> defaultRefs)
+        IEnumerable<(string Shim, Compilation.DefaultRefOutcome Outcome)> defaultRefs, bool embedded = false)
     {
+        // A patch names its base types as the registry does. Classes of two assemblies that
+        // share such a name keep their qualified one.
+        string OwnerName(ClassInfo c) => c.CppNamePrefix.StartsWith("m" + c.Module.Index + "_", StringComparison.Ordinal)
+            ? CanonicalName(c) : Compilation.ReflectionTypeName(c);
         var sb = new StringBuilder();
         sb.Append("{ \"contractVersion\": ").Append(ManifestVersion)
           .Append(", \"hash\": \"0x").Append(Hex16(hash)).Append("\",\n");
         sb.Append("  \"vtables\": {");
         bool firstType = true;
-        foreach (var c in vtableClasses.OrderBy(CanonicalName, StringComparer.Ordinal))
+        foreach (var c in vtableClasses.OrderBy(OwnerName, StringComparer.Ordinal))
         {
             if (c.SlotOwners.Count == 0)
                 continue;
             sb.Append(firstType ? "\n" : ",\n");
             firstType = false;
-            sb.Append("    \"").Append(JsonEscape(CanonicalName(c))).Append("\": [");
+            sb.Append("    \"").Append(JsonEscape(OwnerName(c))).Append("\": [");
             for (int slot = 0; slot < c.SlotOwners.Count; slot++)
             {
                 if (slot > 0)
@@ -349,19 +364,37 @@ internal static class AbiContract
         }
         sb.Append("\n  },\n");
 
+        // "abstractSlots": per class above, the slots without a body. Only the converter
+        // inside an image asks, because no compiler checked what it converts.
+        if (embedded)
+        {
+            sb.Append("  \"abstractSlots\": {");
+            firstType = true;
+            foreach (var c in vtableClasses.OrderBy(OwnerName, StringComparer.Ordinal))
+            {
+                var slots = Enumerable.Range(0, c.Vtable.Count).Where(slot => c.Vtable[slot] is null || c.Vtable[slot]!.IsAbstract).ToList();
+                if (slots.Count == 0)
+                    continue;
+                sb.Append(firstType ? "\n" : ",\n");
+                firstType = false;
+                sb.Append("    \"").Append(JsonEscape(OwnerName(c))).Append("\": [\"").Append(string.Join("\", \"", slots)).Append("\"]");
+            }
+            sb.Append("\n  },\n");
+        }
+
         // "interfaces": per retained patch interface, its method-slot SigKeys in slot
         // (declaration) order — the same I lines the hash freezes. The patch
         // converter resolves an interface-implementation override to its frozen
         // slot here without loading the base assembly.
         sb.Append("  \"interfaces\": {");
         firstType = true;
-        foreach (var c in interfaces.OrderBy(CanonicalName, StringComparer.Ordinal))
+        foreach (var c in interfaces.OrderBy(OwnerName, StringComparer.Ordinal))
         {
             if (c.Methods.Count == 0)
                 continue;
             sb.Append(firstType ? "\n" : ",\n");
             firstType = false;
-            sb.Append("    \"").Append(JsonEscape(CanonicalName(c))).Append("\": [");
+            sb.Append("    \"").Append(JsonEscape(OwnerName(c))).Append("\": [");
             for (int slot = 0; slot < c.Methods.Count; slot++)
             {
                 if (slot > 0)

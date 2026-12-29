@@ -139,6 +139,16 @@ internal sealed partial class Compilation
             }
             return; // no _toScan.Enqueue -> the replaced IL is never scanned
         }
+        // The body calls the glue, so CoreCLR's builders under the replaced IL never enter.
+        if (RuntimeEmitBodyOf(m) is { } runtimeEmit)
+        {
+            if (AddReachable(m))
+            {
+                _predTrace.TryAdd(m, _currentScan);
+                ReachRuntimeEmitEdges(m, runtimeEmit);
+            }
+            return;
+        }
         // System.Enum's instance ToString/GetTypeCode + the value trio Equals/GetHashCode/
         // CompareTo + the private GetValue: body replaced with a synthesized one
         // (CompileEnumInstanceFormatBody) that lowers to dn2cpp_object_tostring /
@@ -4941,16 +4951,10 @@ internal sealed partial class Compilation
     internal MethodInfo? ResolveItfImplOrNull(ClassInfo c, MethodInfo itfMethod) =>
         ResolveItfImplOrNull(c, itfMethod, out _);
 
-    /// <summary><see cref="ResolveItfImplOrNull(ClassInfo, MethodInfo)"/>, also
-    /// reporting through <paramref name="ambiguous"/> that a null answer comes
-    /// from sibling interface overrides with no most specific one: a call through
-    /// that slot throws AmbiguousImplementationException rather than binding a
-    /// body.</summary>
-    internal MethodInfo? ResolveItfImplOrNull(ClassInfo c, MethodInfo itfMethod, out bool ambiguous)
+    /// <summary>The class method <paramref name="c"/>'s interface map selects for a virtual
+    /// interface method, which can be abstract, or null where no class implements it.</summary>
+    internal MethodInfo? ItfClassMethodOrNull(ClassInfo c, MethodInfo itfMethod)
     {
-        ambiguous = false;
-        if (!itfMethod.IsVirtual)
-            return itfMethod.IsStatic || itfMethod.Rva == 0 ? null : itfMethod;
         var declaring = itfMethod.DeclaringClass;
         List<ClassInfo>? listing = null;
         MethodInfo? hit = null;
@@ -4984,7 +4988,20 @@ internal sealed partial class Compilation
                             hit = m;
                             break;
                         }
-        if (hit is not null)
+        return hit;
+    }
+
+    /// <summary><see cref="ResolveItfImplOrNull(ClassInfo, MethodInfo)"/>, also
+    /// reporting through <paramref name="ambiguous"/> that a null answer comes
+    /// from sibling interface overrides with no most specific one: a call through
+    /// that slot throws AmbiguousImplementationException rather than binding a
+    /// body.</summary>
+    internal MethodInfo? ResolveItfImplOrNull(ClassInfo c, MethodInfo itfMethod, out bool ambiguous)
+    {
+        ambiguous = false;
+        if (!itfMethod.IsVirtual)
+            return itfMethod.IsStatic || itfMethod.Rva == 0 ? null : itfMethod;
+        if (ItfClassMethodOrNull(c, itfMethod) is { } hit)
             return ClassSlotBodyOrNull(c, hit);
         if (itfMethod.IsStatic)
             return null;
@@ -5057,7 +5074,7 @@ internal sealed partial class Compilation
         return selected;
     }
 
-    private static MethodInfo? ExplicitInterfaceImplOrNull(ClassInfo owner, MethodInfo declaration)
+    internal static MethodInfo? ExplicitInterfaceImplOrNull(ClassInfo owner, MethodInfo declaration)
     {
         if (owner.ExplicitInterfaceImpls.TryGetValue(declaration, out var direct))
             return direct;
@@ -5120,13 +5137,19 @@ internal sealed partial class Compilation
     /// binds none.</summary>
     private static MethodInfo? ClassSlotBodyOrNull(ClassInfo c, MethodInfo body)
     {
-        var owner = body.DeclaringClass;
-        int slot = body.VtableSlot;
-        if (!owner.IsInterface && body.IsVirtual && slot >= 0
-            && slot < owner.SlotOwners.Count && owner.SlotOwners[slot] == body
-            && slot < c.Vtable.Count && c.Vtable[slot] is { } current)
+        int slot = ClassSlotOf(body);
+        if (slot >= 0 && slot < c.Vtable.Count && c.Vtable[slot] is { } current)
             return current;
         return body.IsAbstract ? null : body;
+    }
+
+    /// <summary>The class slot <paramref name="body"/> owns, or -1.</summary>
+    internal static int ClassSlotOf(MethodInfo body)
+    {
+        var owner = body.DeclaringClass;
+        int slot = body.VtableSlot;
+        return !owner.IsInterface && body.IsVirtual && slot >= 0
+            && slot < owner.SlotOwners.Count && owner.SlotOwners[slot] == body ? slot : -1;
     }
 
     // ---- third-party custom async task types ----
@@ -6711,7 +6734,8 @@ internal sealed partial class Compilation
         _reflectionCoreContracts ??= new ReflectionCoreContracts(Modules.Select(m => m.Reader));
 
     private ReflectionSummarizer GetReflectionSummarizer(Module module) =>
-        module.ReflectionSummarizer ??= new ReflectionSummarizer(module.Reader, module.PE, ReflectionContracts);
+        module.ReflectionSummarizer ??= new ReflectionSummarizer(module.Reader, module.PE, ReflectionContracts)
+            { RecordsResults = GeneratesIL(module) };
 
 
     /// <summary>Summarizes the reflection values of a scanned definition once. A summary
@@ -6898,6 +6922,8 @@ internal sealed partial class Compilation
                             lastLdtokenType = ResolveTypeTokenForScan(module, handle, m.Context);
                             NoteTypeLoad(m, lastLdtokenType);
                             RetainFrameworkTokenConstructor(module, lastLdtokenType);
+                            if (lastLdtokenType is { Kind: TypeKind.Class, Class: { IsInterface: true } named } && GeneratesIL(module))
+                                ReachAccessedMembers(named, System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.All);
                             // Framework-attribute keep-set record (consumed by
                             // DecodeCustomAttributes): a USER-module body's typeof over a
                             // FRAMEWORK-module class is the evidence that the program can

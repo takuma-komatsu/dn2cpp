@@ -100,6 +100,10 @@ internal sealed class LeBuffer
 /// All emission is append-order deterministic.</summary>
 internal sealed class BpiWriter
 {
+    // The patch classes an imported signature may name: none but in an image built in this
+    // process, whose references can lead back to its own types.
+    internal Dictionary<ClassInfo, uint> ImportedPatchTypes = new();
+
     private readonly LeBuffer _strings = new();      // StringPool (1)
     private readonly LeBuffer _imports = new();      // ImportTable (2)
     private readonly LeBuffer _types = new();        // TypeTable (3)

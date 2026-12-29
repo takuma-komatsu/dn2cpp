@@ -318,6 +318,9 @@ internal enum InterceptEmitArm
     /// re-asking the same two pure predicates the row's own <c>Extra</c> is built
     /// from — never a separate list.</summary>
     HttpShimBody,
+    /// <summary>A Reflection.Emit body that calls the runtime converter's glue
+    /// (<c>MethodCompiler.CompileRuntimeEmitBody</c>) under the member's own symbol.</summary>
+    RuntimeEmitBody,
     PrimitiveBigMulBody,
     NativeIntegerEndianBody,
     NativeIntegerParseBody,
@@ -5254,6 +5257,10 @@ internal static partial class CoreIntrinsics
             BrDelegateCallable.TypeGate, BrDelegateCallable.NameGate);
         if (BrDelegateCallable.CutKind != InterceptCutKind.BodyReplace)
             throw new InvalidOperationException("Delegate members must retain callable bodies");
+
+        CheckRow(nameof(BrRuntimeEmit), 0, BrRuntimeEmit.EmitArm, BrRuntimeEmit.TypeGate, BrRuntimeEmit.NameGate);
+        if (BrRuntimeEmit.CutKind != InterceptCutKind.BodyReplace)
+            throw new InvalidOperationException("Reflection.Emit members must retain callable bodies");
 
         CheckRow(nameof(BrInvariantCompareInfoInitializer), 0, BrInvariantCompareInfoInitializer.EmitArm,
             BrInvariantCompareInfoInitializer.TypeGate, BrInvariantCompareInfoInitializer.NameGate);

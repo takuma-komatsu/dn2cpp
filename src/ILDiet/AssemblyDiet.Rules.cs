@@ -1673,6 +1673,16 @@ internal sealed partial class AssemblyDiet
             var api = site.Api;
             if (!api.Recognized) { _summaryUnknown++; continue; }
             _reflectionRules++;
+            // Generated code calls what an IL-generating module looks up.
+            if (!site.Result.IsEmpty)
+            {
+                var callees = SummaryValueOf(caller, summary, site.Result);
+                foreach (var member in callees.Members)
+                    ApplyReflectedMember(member, executes: true, api);
+                if (ReflectionApis.TryGetMemberKind(api.Op, out var kind) || api.Op == ReflectionOp.GetDefaultMembers)
+                    foreach (var owner in callees.Types)
+                        if (IsSymbolic(owner)) QueueDemand(owner, CalleeDemand(kind));
+            }
             var target = SummaryValueOf(caller, summary, SiteOperand(site, api.Target));
             // Formation contributes bindings even when its metadata result is discarded.
             if (api.Kind == ReflectionOpKind.Instantiate)
@@ -2014,6 +2024,18 @@ internal sealed partial class AssemblyDiet
 
     private static bool MayCreateInstance(SummaryValue flags) => flags.Unknown || flags.Integers.Count == 0
         || flags.Integers.Any(value => (value & 0x200) != 0);
+
+    /// <summary>The bodies generated code may call among the members a lookup selects on a type
+    /// that only the caller's instantiation names.</summary>
+    private static Demand CalleeDemand(LookupMemberKind? kind) => kind switch
+    {
+        LookupMemberKind.Method => Demand.MethodBodies,
+        LookupMemberKind.Constructor => Demand.Ctors,
+        LookupMemberKind.Property or LookupMemberKind.Event => Demand.AccessorBodies,
+        LookupMemberKind.Field => Demand.FieldRead,
+        LookupMemberKind.NestedType => Demand.Metadata,
+        _ => Demand.MethodBodies | Demand.Ctors | Demand.AccessorBodies | Demand.FieldRead,
+    };
 
     private static Demand DemandFor(ReflectionApi api, SummaryValue? flags = null, SummaryValue? names = null)
     {

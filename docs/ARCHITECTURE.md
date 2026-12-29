@@ -813,6 +813,61 @@ or implement them. The ABI hash covers the emitted base. The native loader
 binds and validates the concrete image before publishing a patch or attaching
 private rows to a closed definition. See [the BPI contract](BPI-FORMAT.md#in-memory-conversion).
 
+### Reflection.Emit
+
+`--runtime-il` also makes `AssemblyBuilder`, `TypeBuilder` and `DynamicMethod`
+run. The managed engine behind `PersistedAssemblyBuilder` records the
+definitions and encodes their IL. `CoreIntrinsics.s_runtimeEmitBodies` routes
+the CoreLib members that would enter the CoreCLR VM to `RuntimeEmit` in the
+converter's assembly. Every other image keeps this surface cut.
+
+A type is usable as soon as `CreateType()` returns, so each top-level type, with
+its nested types, is an image of its own, and so is each `DynamicMethod`.
+Creating the enclosing type therefore completes the builders nested in it.
+`TypeBuilder.Module` is the private module of that image, and a second type
+defined on it is refused. Members are looked up on the type that `CreateType()`
+returns: a completed builder still answers with builders, and invoking one
+throws. Emitted IL binds its operands by the live `Type`, `MethodInfo`,
+`ConstructorInfo` and `FieldInfo` that the program passed to the generator, not
+by name. A type that is still a builder binds a handle that `CreateType()`
+completes in place, and a member of one resolves when an instruction first uses
+it. An image is never unloaded, so `RunAndCollect` behaves like `Run`.
+
+Builders are managed classes derived from `Type`, `MethodInfo` and the other
+reflection classes, while a compiled type or member is a runtime handle without
+a vtable. In an image that allocates such a class, a reflection member tests its
+receiver for a vtable first (`CoreIntrinsics.ManagedReflection.cs`).
+
+What generated code calls is what its generator looked up, and no analysis
+follows a member from the lookup into the IL. A module outside the framework
+that references `ILGenerator`, `DynamicMethod` or `TypeBuilder` therefore keeps
+callable every member that its recognized reflection calls select, and `typeof`
+of an interface there keeps all of its members. A type known only at run time
+needs `link.xml` or `[Preserve]`, as for `MethodInfo.Invoke`, and a member
+without compiled code throws what `Invoke` throws for it.
+
+Emitted types are non-generic classes. Defining a generic type or method, a
+value type, an enum, an interface or a delegate type throws
+`NotSupportedException`. So do struct values, literal fields, `calli`, varargs,
+P/Invoke, `localloc`, unmanaged pointers, `cpblk` and `initblk`, creating or
+indexing a multi-dimensional array, `ldtoken` without the
+`Type.GetTypeFromHandle` or `MethodBase.GetMethodFromHandle` that consumes it,
+reading the custom attributes, modifiers or parameter defaults of an emitted
+member that has some, and emitted code that calls a reflection member on a
+builder or on a reflection class of the program, that calls
+`IFormatProvider.GetFormat` on a culture or a number format, or that uses a
+generic method or a member of a generic type closed over a builder. A type can
+implement one generic interface with several type arguments, but generic code
+that some of them share (reference types, or an enum and its underlying type)
+cannot tell the implementations apart, so that call throws too. `CreateType()`
+refuses a type that inherits several default implementations of one member,
+where .NET throws at the call. The managed generator refuses a constructor as
+the operand of `ldtoken`. `Expression.Compile()` and the DLR stay cut.
+
+The runtime identifies an assembly by its simple name. Dynamic assemblies of one
+name are therefore one `Type.Assembly`: its `GetTypes` lists the types of all of
+them, and its `GetType` refuses a name that two of them define.
+
 ## 2. Modules and the core⇄target contract
 
 | C# project | Role |
@@ -2611,10 +2666,11 @@ a per-library cut does not scale — ask first whether the wall is general.
 
 Ask what the *caller* does with the result.
 
-- **Load-bearing → fail loud.** `Expression.Compile()`, `DynamicMethod`,
-  `Reflection.Emit`: the caller wants a delegate and cannot proceed without one,
-  so any value handed back is a lie it then executes. Cut at reachability; call
-  sites throw a catchable `PlatformNotSupportedException` naming the member
+- **Load-bearing → fail loud.** `Expression.Compile()`, and `DynamicMethod` and
+  `Reflection.Emit` [without Runtime IL](#reflectionemit): the caller wants a
+  delegate and cannot proceed without one, so any value handed back is a lie it
+  then executes. Cut at reachability; call sites throw a catchable
+  `PlatformNotSupportedException` naming the member
   (`Compilation.IsDynamicCodegenMember`).
 - **Diagnostic → degrade, and say so.** `System.Diagnostics.StackTrace` /
   `StackFrame`: every caller proceeds regardless of what it finds. Under

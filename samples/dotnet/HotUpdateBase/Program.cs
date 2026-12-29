@@ -75,6 +75,20 @@ public sealed class Badge : IDescribable
     }
 }
 
+// Only patch types derive from these, and they override what implements the
+// interface. Nothing derived from the abstract class is compiled.
+public class Stand : IDescribable
+{
+    public virtual string Describe() => "stand";
+    public virtual int Weight() => 1;
+}
+
+public abstract class Rack : IDescribable
+{
+    public virtual string Describe() => "rack";
+    public abstract int Weight();
+}
+
 // A stateful AOT class the hot-update interpreter touches from patch code:
 // instance + static fields, a constructor, an instance method, a virtual
 // method (overridden below), and a static helper. The patch import roots
@@ -102,6 +116,7 @@ public class Counter
     public static Describer? TypeGetterSignatureProbe;
     public static Describer? BindingIdentityProbe;
     public static Describer? FilterProbe;
+    public static Describer? InterfaceProbe;
     // A patch-constructed receiver below GlassShelf, which Main reflects over.
     public static Shelf? PatchShelf;
     // A patch-constructed receiver below Plaque, which Main reflects over.
@@ -1372,6 +1387,8 @@ internal static class Program
             Console.WriteLine(Counter.BindingIdentityProbe());
         if (Counter.FilterProbe is not null)
             Console.WriteLine(Counter.FilterProbe());
+        if (Counter.InterfaceProbe is not null)
+            Console.WriteLine(Counter.InterfaceProbe());
     }
 
     private static string Describe(MethodInfo method)

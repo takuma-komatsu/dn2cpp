@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using Dn2Cpp.Runtime;
 
@@ -238,7 +239,24 @@ public static class RuntimeILProbe
         if (pass.ReturnType != box || pass.GetParameters()[0].ParameterType != box
             || !ReferenceEquals(first, pass.Invoke(null, new object[] { first })))
             throw new Exception("closed signature");
+        // Select both members only by reflection, before the scan reaches the DynamicMethod allocation.
+        var optional = typeof(ParameterInfo).GetProperty(nameof(ParameterInfo.IsOptional))!;
+        var modifiers = typeof(FieldInfo).GetMethod(nameof(FieldInfo.GetRequiredCustomModifiers));
+        var cast = CreateCast();
+        cast.DefineParameter(1, ParameterAttributes.Optional, "value");
+        if (optional.GetValue(cast.GetParameters()[0]) is not true)
+            throw new Exception("optional parameter");
+        if (modifiers?.Invoke(typeof(RuntimeBox<double>).GetField("Saved"), null) is not Type[] { Length: 0 })
+            throw new Exception("field modifiers");
+        // No image publishes the closed type that this code names.
+        ILGenerator il = cast.GetILGenerator();
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Isinst, box);
+        il.Emit(OpCodes.Ret);
+        Console.WriteLine(ReferenceEquals(first, cast.CreateDelegate<Func<object, object>>()(first)));
         if (input != "clr")
             HotUpdate.RunIL(Convert.FromBase64String(input), "HotUpdateCoreLibPatch.Program::Library");
+
+        static DynamicMethod CreateCast() => new("Cast", typeof(object), new[] { typeof(object) });
     }
 }

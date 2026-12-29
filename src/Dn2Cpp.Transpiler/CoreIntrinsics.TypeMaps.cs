@@ -244,6 +244,8 @@ internal static class CoreIntrinsicTypeMaps
         // shim. Its managed body is a placeholder throw; the call lowers to the
         // runtime interpreter's dn2cpp_hotupdate_run (see docs/BPI-FORMAT.md).
         "Dn2Cpp.Runtime.HotUpdate",
+        // The native half of Reflection.Emit, called by the Dn2Cpp.RuntimeEmit glue.
+        "Dn2Cpp.EmitRuntime",
         // Only the underlying PAL operations are intrinsic. A saved console
         // writer is an ordinary managed TextWriter with a real vtable.
         "Dn2Cpp.Runtime.ConsoleRuntime",

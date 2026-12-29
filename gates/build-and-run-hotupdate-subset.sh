@@ -2,9 +2,13 @@
 # Default coverage runs the aggregate patch through register and stack codecs
 # using one native base. Filters search before finally and discard exceptions
 # from the condition while preserving the original exception and trace.
+# A patch override of the compiled method that implements an interface runs for
+# calls through that interface, below a concrete and below an abstract class.
 # DN2CPP_HOTUPDATE_FULL=1 selects the additional import,
 # rejection, deployment and metadata matrices described below. Its runtime
 # converter takes the same PE directly and closes retained IL on demand.
+# The same image generates code with DynamicMethod, TypeBuilder and
+# DispatchProxy as CoreCLR does, and refuses the definitions it cannot convert.
 #
 # Closed AOT generic virtual imports dispatch class and interface receivers,
 # including patch receivers below an AOT override. A delegate over such a
@@ -422,6 +426,7 @@ if gate_cache_check "$OUT" "hotupdate-subset|full:$DN2CPP_HOTUPDATE_FULL|abort-h
         "$badmc_app" "$dir1_app" "$dir2_app" "$dgrecv_app" "$dgsig_app" \
         "$recv_app" "$arg_app" "$inv_app" "$ftn_app" \
         samples/dotnet/HotUpdateCoreLibBase/bin/$CONFIG/$TFM/HotUpdateCoreLibBase.dll \
+        samples/dotnet/HotUpdateCoreLibBase/bin/$CONFIG/$TFM/HotUpdateReflectionEmit.dll \
         samples/dotnet/HotUpdateCoreLibPatch/bin/$CONFIG/$TFM/HotUpdateCoreLibPatch.dll \
         samples/dotnet/HotUpdateCoreLibBadPatch/bin/$CONFIG/$TFM/HotUpdateCoreLibBadPatch.dll \
         samples/dotnet/HotUpdatePatch/reference.xml samples/dotnet/HotUpdatePatch/layout.xml \
@@ -800,7 +805,8 @@ gate_output witness "$object_binding_oracle" 'base.ToString=True/True/System.Obj
     'false next InvalidOperationException/first same=True trace=True' \
     'divide outer InvalidOperationException/first same=True trace=True' \
     'load next InvalidOperationException/first same=True trace=True' \
-    'interpreted filters end' --count 1 --policy crlf
+    'interpreted filters end' '== interpreted interface overrides ==' 'via oak#1' 'via oak#12' \
+    'via rack#21' 'via tall#21' 'via red pine#1' 'interpreted interface overrides end' --count 1 --policy crlf
 hotupdate_fixture expected --file "$expected_before_derived_aggregate" --file "$derived_aggregate_oracle" --text "True/True" --file "$object_binding_oracle"
 # Exit status captured explicitly (`$(...)` inline would swallow it): a base
 # that aborts in teardown AFTER printing the full transcript must not pass.
@@ -1620,6 +1626,7 @@ echo "-- a hot-update base over a real-CoreLib closure --"
 # silently un-blocks or un-traps them is caught even while the compile stays
 # green.
 cl_base="samples/dotnet/HotUpdateCoreLibBase/bin/$CONFIG/$TFM/HotUpdateCoreLibBase.dll"
+cl_emit="${cl_base%/*}/HotUpdateReflectionEmit.dll"
 cl_patch="samples/dotnet/HotUpdateCoreLibPatch/bin/$CONFIG/$TFM/HotUpdateCoreLibPatch.dll"
 cl_bad="samples/dotnet/HotUpdateCoreLibBadPatch/bin/$CONFIG/$TFM/HotUpdateCoreLibBadPatch.dll"
 invoke_cli "$cl_base" -r "$corelib" --auto-ref --hotupdate-base "${corelib_imports[@]}" -o "$OUT/corelib"
@@ -1751,7 +1758,7 @@ if grep -q 'dn2cpp_install_runtime_il' "$OUT/corelib"/generated*.cpp; then
     exit 1
 fi
 il_out="$OUT/runtime-il"
-invoke_cli "$cl_base" -r "$corelib" --auto-ref --runtime-il "${corelib_imports[@]}" \
+invoke_cli "$cl_base" -r "$corelib" -r "$cl_emit" --auto-ref --runtime-il "${corelib_imports[@]}" \
     --retain-il 'HotUpdateCoreLibBase::HotUpdateCoreLibBase.RuntimeBox`1' \
     --retain-il 'HotUpdateCoreLibBase::HotUpdateCoreLibBase.ExternalBox`1' \
     --hotupdate-refs samples/dotnet/HotUpdateCoreLibBase/hotupdate-refs.txt \
@@ -1809,6 +1816,21 @@ HotUpdateCoreLibBadPatch::HotUpdateCoreLibBase.RuntimeBase
 HotUpdateCoreLibBadPatch::HotUpdateCoreLibBase.RuntimeBase
 HotUpdateCoreLibBadPatch::HotUpdateCoreLibBase.RuntimeBase'
 gate_output compare "$il_errors" "$il_refusals" --policy crlf
+hotupdate_capture emit_expected il_rc stdout run_bounded dotnet "$concat_oracle_app" --reflection-emit
+gate_output status "$il_rc" 0
+gate_output witness "$emit_expected" '== DynamicMethod ==' '== TypeBuilder ==' '== dispatch ==' \
+    '== DispatchProxy ==' 'reflection emit end' --count 1 --policy crlf
+hotupdate_capture emit_native il_rc stdout run_bounded "$il_base" --reflection-emit
+gate_output status "$il_rc" 0
+gate_output compare "$emit_native" "$emit_expected" --policy crlf
+hotupdate_capture emit_refused il_rc stdout run_bounded "$il_base" --reflection-emit-refusals
+gate_output status "$il_rc" 0
+hotupdate_fixture emit_refusals --text 'generic type: NotSupportedException: Emitted type Emitted.Generic: a generic type is not supported yet
+enum: NotSupportedException: ModuleBuilder.DefineEnum is not supported by the runtime converter
+interface: NotSupportedException: emit-patch: patch type Emitted.IThing must be a plain class (declaring an interface in a patch is not supported — implement a base-image interface instead)
+shared code: NotSupportedException: Shared generic code cannot call an emitted type through an interface it implements with several type arguments
+attributes: PlatformNotSupportedException: Reflection: the custom attributes of an interpreted member are not recorded in the image'
+gate_output compare "$emit_refused" "$emit_refusals" --policy crlf
 
 # Invoking the trapped row: HotUpdateCoreLibBadPatch callvirts get_Entry. The
 # refusal is LOUD and CATCHABLE — the loader's one-shot bind pass rejects the

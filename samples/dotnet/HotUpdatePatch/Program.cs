@@ -627,6 +627,7 @@ internal static class Program
         Counter.InitializerProbe = InterpretedInitializerSubset.Run;
         Counter.BindingIdentityProbe = SameAddBinding;
         Counter.FilterProbe = InterpretedFilterSubset.Run;
+        Counter.InterfaceProbe = InterpretedInterfaceSubset.Run;
         Counter.GenericIntImportProbe = GenericIntName;
         Counter.GenericStringImportProbe = GenericStringName;
         Counter.GenericVirtualProbe = GenericVirtualNames;

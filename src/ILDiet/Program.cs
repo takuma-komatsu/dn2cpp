@@ -106,6 +106,7 @@ internal sealed class DietRequest
     internal readonly List<(string Assembly, string Type)> Roots = new();
     internal readonly List<string> RewriteAssemblies = new();
     internal readonly List<string> SkipAssemblies = new();
+    internal readonly HashSet<string> ILGenerators = new(StringComparer.Ordinal);
     internal readonly List<(string Assembly, string Type)> TypeRoots = new();
     internal readonly List<(string Assembly, string Type, string Method)> MethodRoots = new();
     internal readonly List<(string Assembly, string BaseType)> ConditionalMembers = new();
@@ -163,6 +164,10 @@ internal sealed class DietRequest
                 case "rewriteAssembly":
                     Check(child, "rewriteAssembly", "name");
                     request.RewriteAssemblies.Add(Required(child, "name"));
+                    break;
+                case "ilGenerator":
+                    Check(child, "ilGenerator", "name");
+                    request.ILGenerators.Add(Required(child, "name"));
                     break;
                 case "typeRoot":
                 case "suppressDefaultSeeds":

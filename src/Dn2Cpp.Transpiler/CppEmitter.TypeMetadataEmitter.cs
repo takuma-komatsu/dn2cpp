@@ -3661,8 +3661,11 @@ internal sealed partial class CppEmitter
             //   SUBSET of .NET's — an interface no other reachable type mentions has no
             //   type-info to point at — monotone in the right direction (every row present
             //   is a true relation), the same unsoundness the AOT reflection model carries.
-            // - an ABSTRACT class or an INTERFACE.
-            bool relationOnly = cls.IsInterface || cls.IsAbstract || _e.IsOpaqueShell(cls)
+            // - an ABSTRACT class or an INTERFACE. The patch loader builds the map of a type
+            //   it derives from the map of the base, so an abstract class keeps its slots
+            //   where a patch can derive from it.
+            bool patchBase = _e.IsPatchBase(cls);
+            bool relationOnly = cls.IsInterface || cls.IsAbstract && !patchBase || _e.IsOpaqueShell(cls)
                 || (cls.IsValueType && !_c.IsAllocated(cls));
             var transitive = new List<ClassInfo>();
             for (var c = cls; c is not null; c = c.BaseClass)
@@ -3688,11 +3691,10 @@ internal sealed partial class CppEmitter
             // list of a type nothing instantiates.
             if (relationOnly)
             {
-                var relEntries = transitive
-                    .Select(itf => $"{{ {_e.TypeInfoRef(itf, "interface relation-only table row")}, nullptr }}")
-                    .ToList();
+                var relEntries = transitive.Select(itf => InterfaceRow(_e.TypeInfoRef(itf, "interface relation-only table row"),
+                    "nullptr", InterfaceOverrides(cls, itf))).ToList();
                 _itfRowCounts[cls] = relEntries.Count;
-                InternItfEntryTable(cls, string.Join(", ", relEntries));
+                InternItfEntryTable(cls, string.Join(", ", relEntries.Select(e => e.Row)), InterfaceTargetsInitializer(relEntries));
                 return;
             }
 
@@ -3731,12 +3733,16 @@ internal sealed partial class CppEmitter
                     // e.g. a boxed primitive's corlib ClassInfo gets a full interface table
                     // but IntPtr has no concrete IBinaryInteger.DivRem.
                     var impl = _c.ResolveItfImplOrNull(cls, im, out bool ambiguous);
-                    targets.Add(!ambiguous && impl is not null
-                        && !_e.SkipsCanonicalMetadata(impl.DeclaringClass)
-                        && _e.TypeInfoSymbolDefined(impl.DeclaringClass.CppTypeInfoName)
-                        ? $"{{ {_e.TypeInfoRef(impl.DeclaringClass, "interface selected method owner")}, {DelegateIdentityToken(impl)}, {{ }}, "
-                            + $"{CppStringLiteral(impl.Name)}, {(_c.IsPreservableTemplateRow(impl) ? 1 : 0)} }}"
-                        : "{ nullptr, 0 }");
+                    var selected = ambiguous ? null : impl;
+                    string classSlot = "";
+                    if (patchBase)
+                    {
+                        // What a patch overrides the implementation through.
+                        var mapped = im.IsVirtual ? _c.ItfClassMethodOrNull(cls, im) : null;
+                        selected ??= mapped;
+                        classSlot = $", {(mapped is null ? -1 : Compilation.ClassSlotOf(mapped))}";
+                    }
+                    targets.Add(InterfaceTarget(selected, classSlot));
                     if (recordRenamed && !ambiguous && impl is { IsStatic: false } && !impl.DeclaringClass.IsInterface
                         && im.IsVirtual && im.Signature.GenericParameterCount == 0
                         && RenamesSlot(impl.Name, im.Name) && _c.Reachable.Contains(impl))
@@ -3775,9 +3781,7 @@ internal sealed partial class CppEmitter
                         // before it can report. Struct-returning slot: bake the (class,
                         // interface, method) descriptor into a per-slot stub instead —
                         // exact even where the receiver's metadata is stripped.
-                        slots.Add(ReceiverIsFirstArg(im.Signature.ReturnType)
-                            ? $"(const void*)&{_e.SlotTrapThunk(im, vcall: false) ?? "dn2cpp_itf_slot_missing"}"
-                            : $"(const void*)&{SlotMissStub(cls, itf, im)}");
+                        slots.Add("(const void*)&" + MissingInterfaceSlot(cls, itf, im));
                         continue;
                     }
                     // A reference-type impl receives the object pointer directly.
@@ -3829,7 +3833,8 @@ internal sealed partial class CppEmitter
                     _itfPools[slotsInit] = tn;
                     slotSyms[itf] = tn;
                 }
-                if ((_c.ReflectionInvokeUsed || _c.ReadsDelegateMethod || _c.NeedsReflectionDelegateBind) && targets.Count > 0)
+                if ((patchBase || _c.ReflectionInvokeUsed || _c.ReadsDelegateMethod || _c.NeedsReflectionDelegateBind)
+                    && targets.Count > 0)
                 {
                     string targetSymbol = $"itfmethods_{cls.CppName}_{itf.CppName}";
                     _sb.AppendLine($"static const Dn2CppInterfaceMethodTarget {targetSymbol}[] = {{ {string.Join(", ", targets)} }};");
@@ -3862,6 +3867,44 @@ internal sealed partial class CppEmitter
             }
             _itfRowCounts[cls] = entries.Count;
             InternItfEntryTable(cls, string.Join(", ", entries.Select(e => e.Row)), InterfaceTargetsInitializer(entries));
+        }
+
+        private string MissingInterfaceSlot(ClassInfo cls, ClassInfo itf, MethodInfo im)
+        {
+            try
+            {
+                return ReceiverIsFirstArg(im.Signature.ReturnType)
+                    ? _e.SlotTrapThunk(im, vcall: false) ?? "dn2cpp_itf_slot_missing" : SlotMissStub(cls, itf, im);
+            }
+            // No call site can name a type outside the load set.
+            catch (NotSupportedException e) when (!Compilation.IsMustEscape(e))
+            {
+                return "dn2cpp_itf_slot_missing";
+            }
+        }
+
+        private string InterfaceTarget(MethodInfo? selected, string classSlot = "") =>
+            selected is not null
+                && !_e.SkipsCanonicalMetadata(selected.DeclaringClass)
+                && _e.TypeInfoSymbolDefined(selected.DeclaringClass.CppTypeInfoName)
+                ? $"{{ {_e.TypeInfoRef(selected.DeclaringClass, "interface selected method owner")}, {DelegateIdentityToken(selected)}, {{ }}, "
+                    + $"{CppStringLiteral(selected.Name)}, {(_c.IsPreservableTemplateRow(selected) ? 1 : 0)}{classSlot} }}"
+                : classSlot.Length > 0 ? $"{{ nullptr, 0, {{ }}, nullptr, 0{classSlot} }}" : "{ nullptr, 0 }";
+
+        // The members of an interface that another one overrides, for a type created at run
+        // time to choose from.
+        private string InterfaceOverrides(ClassInfo cls, ClassInfo itf)
+        {
+            if (!cls.IsInterface || !_e.IsPatchAncestor(cls) || cls.ExplicitInterfaceImpls.Count == 0)
+                return "nullptr";
+            var bodies = itf.Methods.ToList().ConvertAll(im =>
+                im.IsStatic ? null : Compilation.ExplicitInterfaceImplOrNull(cls, im));
+            if (bodies.All(body => body is null))
+                return "nullptr";
+            string symbol = $"itfmethods_{cls.CppName}_{itf.CppName}";
+            _sb.AppendLine($"static const Dn2CppInterfaceMethodTarget {symbol}[] = {{ "
+                + string.Join(", ", bodies.Select(body => InterfaceTarget(body))) + " };");
+            return symbol;
         }
 
         // Intern byte-identical interface-entry tables across the whole
@@ -4906,6 +4949,9 @@ internal sealed partial class CppEmitter
 
         private IEnumerable<MethodInfo> ReferencedIntrinsicHelperRows(ClassInfo owner)
         {
+            // The loader finds the members an emitted type implements by their rows.
+            if (_c.RuntimeEmitUsed && owner is { IsInterface: true, IntrinsicCppName: not null } && _c.KeepsReflectionMetadata(owner))
+                return owner.Methods;
             // Methods can complete a cold specialization; exclude unrelated owners first.
             if (!IsReferencedIntrinsicHelperOwner(owner))
                 return _c.IntrinsicCallableRows().Where(m => m.DeclaringClass == owner && IsRetainedMember(m));

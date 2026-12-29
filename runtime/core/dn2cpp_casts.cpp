@@ -1861,9 +1861,9 @@ static inline bool dn2cpp_delegate_entry_equal(const Dn2CppDelegate* a, const Dn
         const bool bBound = b->target != nullptr && b->target->type == &dn2cpp_reflbind_type;
         if (aBound != bBound)
             return aBound ? dn2cpp_delegate_plain_bind_equal(b, a) : dn2cpp_delegate_plain_bind_equal(a, b);
-        if (!dn2cpp_delegate_targets_bind(a->target, b->target)
-            || !dn2cpp_delegate_binds_equal(a->target, b->target))
-            return false;
+        // Equal nodes name one method, by whichever entry each delegate runs it.
+        return dn2cpp_delegate_targets_bind(a->target, b->target)
+            && dn2cpp_delegate_binds_equal(a->target, b->target);
     }
     return a->method == b->method && dn2cpp_delegate_identity_equal(a, b);
 }

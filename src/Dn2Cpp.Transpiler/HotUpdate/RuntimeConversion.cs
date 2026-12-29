@@ -46,7 +46,8 @@ internal sealed partial class Compilation
             if (method.Rva == 0)
                 continue;
             foreach (var op in ILDecoder.Decode(module.PE.GetMethodBody(method.Rva).GetILBytes()!.ToImmutableArrayCompat()))
-                if (op.OpCode is ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Newobj or ILOpCode.Ldftn or ILOpCode.Ldtoken
+                if (op.OpCode is ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Newobj or ILOpCode.Ldftn
+                        or ILOpCode.Ldvirtftn or ILOpCode.Ldtoken
                     && SRME.EntityHandle(op.Token) is { Kind: HandleKind.MethodDefinition } target
                     && module.MethodMap.TryGetValue((MethodDefinitionHandle)target, out var called))
                     model.Reachable.Add(called);
@@ -57,8 +58,8 @@ internal sealed partial class Compilation
 
 internal static partial class PatchConverter
 {
-    // Conversion is serialized by the native loader. Keep only the last
-    // manifest, so different closures do not reparse every vtable and slot.
+    // Conversion is serialized by s_conversion. Keep only the last manifest, so
+    // different closures do not reparse every vtable and slot.
     private sealed class Contract
     {
         internal readonly string Json;
@@ -67,6 +68,11 @@ internal static partial class PatchConverter
         internal readonly Dictionary<string, string> Defaults;
         internal readonly Dictionary<string, List<string>> Vtables;
         internal readonly Dictionary<string, List<string>> Interfaces;
+        private Dictionary<string, List<string>>? _abstractSlots;
+
+        // Only the manifest inside an image has these.
+        internal Dictionary<string, List<string>> AbstractSlots =>
+            _abstractSlots ??= ReadManifestSlotMap(Json, "\"abstractSlots\"");
 
         internal Contract(string json, ulong expected)
         {
@@ -83,6 +89,15 @@ internal static partial class PatchConverter
     }
 
     private static Contract? _lastContract;
+    private static readonly object s_conversion = new();
+
+    private static Contract ContractOf(string manifest, ulong expected)
+    {
+        var contract = _lastContract;
+        if (contract is null || !ReferenceEquals(contract.Json, manifest))
+            _lastContract = contract = new Contract(manifest, expected);
+        return contract;
+    }
 
     // The byte image is persistent. Import keys and field token/attribute
     // pairs are consumed during binding without extending the file format.
@@ -90,9 +105,15 @@ internal static partial class PatchConverter
         string? entry, string[]? arguments, string? existingType, ulong expected)
     {
         ArgumentNullException.ThrowIfNull(image);
-        var contract = _lastContract;
-        if (contract is null || !ReferenceEquals(contract.Json, manifest))
-            _lastContract = contract = new Contract(manifest, expected);
+        lock (s_conversion)
+        {
+            return ConvertLocked(image, references, ContractOf(manifest, expected), entry, arguments, existingType);
+        }
+    }
+
+    private static object[] ConvertLocked(byte[] image, byte[][]? references, Contract contract,
+        string? entry, string[]? arguments, string? existingType)
+    {
         var defaults = contract.Defaults;
         var imports = new RuntimeImports { ExistingType = existingType };
         if (references is not null)
@@ -155,13 +176,19 @@ internal static partial class PatchConverter
 internal sealed class RuntimeImports
 {
     internal string? ExistingType;
+    // Set for an image built in this process, whose references are live objects, not names.
+    internal LiveReferences? Live;
     internal readonly List<int> Fields = new();
     internal readonly Dictionary<string, HashSet<string>> References = new(StringComparer.Ordinal);
-    internal readonly List<string[]?> Bindings = new();
-    internal readonly Dictionary<string, string[]> Types = new(StringComparer.Ordinal);
+    internal readonly List<object?> Bindings = new();
+    internal readonly Dictionary<string, object> Types = new(StringComparer.Ordinal);
+    // The custom modifiers in all signatures decoded so far: the decoded types omit them.
+    internal int Modifiers;
 
     internal void Reference(TypeDesc owner, string member, string kind, bool genericMethod)
     {
+        if (Live is not null)
+            return;
         string assembly = owner.ExternalAssembly!;
         string name = owner.ExternalName!;
         if (genericMethod || !Compilation.IsFrameworkAssemblyName(assembly))
@@ -194,6 +221,8 @@ internal sealed class RuntimeImports
 
     private Type? FindLive(TypeDesc type)
     {
+        if (Live is not null)
+            return Live.Find(type);
         string name = LiveName(type);
         if (_live.TryGetValue(name, out var live))
             return live;
@@ -212,7 +241,7 @@ internal sealed class RuntimeImports
 
     private void Bind(string key, string[] binding)
     {
-        if (Types.TryGetValue(key, out var other) && !other.SequenceEqual(binding))
+        if (Types.TryGetValue(key, out var other) && !((string[])other).SequenceEqual(binding))
             throw new NotSupportedException($"RunIL: ambiguous import {key}");
         Types[key] = binding;
     }
@@ -223,8 +252,12 @@ internal sealed class RuntimeImports
             throw new NotSupportedException($"RunIL: generic value type {definition} is not supported yet");
         // The manifest supplies a registry name, not the assembly identity
         // of each argument. Bind even compiled TypeSpecs by scoped handles.
-        string key = compiled?.ExternalName ?? AbiContract.InstantiationKey(definition.ExternalName!, arguments);
-        Bind(key, Describe(definition, arguments));
+        string key = compiled?.ExternalName ?? AbiContract.InstantiationKey(definition.ExternalName!, arguments,
+            Live is null ? null : PatchConverter.EmittedSuffix);
+        if (Live is null)
+            Bind(key, Describe(definition, arguments));
+        else
+            Types.TryAdd(key, Live.Constructed(definition, arguments));
         return compiled ?? TypeDesc.MakeExternalGeneric(key, arguments);
     }
 

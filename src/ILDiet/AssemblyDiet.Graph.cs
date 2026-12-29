@@ -532,10 +532,13 @@ internal sealed partial class AssemblyDiet
         if (!_summarizers.TryGetValue(module, out var summarizer))
         {
             var assembly = _byModule[module];
-            _summarizers.Add(module, summarizer = new ReflectionSummarizer(System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(assembly.PE), assembly.PE, ReflectionContracts));
+            _summarizers.Add(module, summarizer = new ReflectionSummarizer(System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(assembly.PE), assembly.PE, ReflectionContracts)
+                { RecordsResults = GeneratesIL(module) });
         }
         return summarizer;
     }
+
+    private bool GeneratesIL(ModuleDefinition module) => _request.ILGenerators.Contains(module.Assembly.Name.Name);
 
     private void PrepareExecutableBody(MethodDefinition method, BodyDeps result)
     {
@@ -650,6 +653,8 @@ internal sealed partial class AssemblyDiet
                     if (dep.Op == Code.Ldtoken)
                     {
                         NoteNamedTypeContracts(type);
+                        if (GeneratesIL(method.Module) && Resolve(type) is { IsInterface: true })
+                            QueueDemand(type, Demand.AccessedMembers);
                         if (!PreservationReader.IsFrameworkAssemblyName(method.Module.Assembly.Name.Name))
                             QueueDemand(type, Demand.FrameworkAttributeNamed);
                     }

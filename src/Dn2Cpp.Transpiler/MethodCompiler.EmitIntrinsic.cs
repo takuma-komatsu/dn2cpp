@@ -142,6 +142,7 @@ internal sealed partial class MethodCompiler
         // runs its entry method in the runtime interpreter; Load is the entry-optional
         // variant, LoadDirectory the version-ordered deployment-directory driver.
         (["Dn2Cpp.Runtime.HotUpdate"], static (mc, _, n, sig) => mc.TryEmitHotUpdateIntrinsic(n, sig)),
+        (["Dn2Cpp.EmitRuntime"], static (mc, _, n, sig) => mc.TryEmitEmitRuntimeIntrinsic(n, sig)),
         // Console text and standard byte streams.
         (["Dn2Cpp.Runtime.ConsoleRuntime"], static (mc, _, n, sig) => mc.TryEmitConsoleRuntimeIntrinsic(n, sig)),
         // The Object-virtual Equals(object) and IComparable.CompareTo(object) of the

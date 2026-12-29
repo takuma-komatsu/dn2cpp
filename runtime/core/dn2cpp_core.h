@@ -235,9 +235,11 @@ inline int __builtin_popcountll(uint64_t x)
 }
 
 // An aligned 1/2/4/8-byte scalar or pointer load/store is atomic on x86-64;
-// seq_cst ordering comes from full fences around the access. The memorder
-// argument (always __ATOMIC_SEQ_CST from codegen) is accepted and ignored.
+// seq_cst ordering comes from full fences around the access, whatever weaker
+// order the memorder argument names.
 #ifndef __ATOMIC_SEQ_CST
+#define __ATOMIC_ACQUIRE 2
+#define __ATOMIC_RELEASE 3
 #define __ATOMIC_SEQ_CST 5
 #endif
 template <typename T> inline T __atomic_load_n(T* p, int)
@@ -302,6 +304,9 @@ struct Dn2CppInterfaceMethodTarget
     // Refusal remedies remain exact when the implementation's reflection rows are stripped.
     const char* methodName = nullptr;
     uint8_t preservable = 0; // 0: not preservable, 1: preservable; raw GVMs may be UNKNOWN
+    // The vtable slot of the implementation, or -1 outside a class. A --hotupdate-base image
+    // states it for the classes a patch can extend, whose overrides then reach the interface.
+    int32_t classSlot = -1;
 };
 
 struct Dn2CppVirtualMethodTarget
@@ -2158,7 +2163,9 @@ bool dn2cpp_type_metadata_only(const Dn2CppTypeInfo* ti);
 void dn2cpp_type_ensure_metadata_relations(const Dn2CppTypeInfo* ti);
 const Dn2CppTypeInfo* dn2cpp_type_reflection_base(const Dn2CppTypeInfo* ti);
 void dn2cpp_type_ensure_metadata_assignability(const Dn2CppTypeInfo* ti);
-Dn2CppType* dn2cpp_type_make_generic(Dn2CppType* def, Dn2CppArrayRef* args);
+// fromIL: a compiler checked the constraints, so a definition that lost them to trimming
+// is closed all the same.
+Dn2CppType* dn2cpp_type_make_generic(Dn2CppType* def, Dn2CppArrayRef* args, bool fromIL = false);
 // Optionally publish the generated image's static AOT generic lookup ranges.
 void dn2cpp_install_aot_generic_ranges(const uint32_t* ranges);
 // Complete a signature's known closed type in its image slot before managed init.
@@ -3334,6 +3341,8 @@ Dn2CppObject* dn2cpp_assembly_create_instance(const char* asmName, Dn2CppString*
 // Assembly.GetModules() — dn2cpp assemblies are single-module, so a one-element
 // Module[] containing the interned RuntimeModule for this assembly.
 Dn2CppArrayRef* dn2cpp_assembly_get_modules(const char* name);
+// Whether Reflection.Emit made the assembly.
+int32_t dn2cpp_assembly_is_dynamic(const char* name);
 // Assembly.Load(String/AssemblyName) / LoadWithPartialName(String): name-based
 // assembly resolution is a lookup over the linked-assembly registry — an AOT
 // image has every assembly it can ever "load" statically linked. The request's
@@ -4136,6 +4145,7 @@ void dn2cpp_reflective_slot_check(const void* slotFn, const Dn2CppTypeInfo* rece
 // A half-initialized type is never read as ready and the cctor is never retried.
 // `body` is null for a tree-shaken cctor (the guard then only latches the flag).
 void dn2cpp_cctor_run_once(std::atomic<int8_t>* flag, void (*body)(), const char* typeName);
+void dn2cpp_cctor_run_once(std::atomic<int8_t>* flag, void (*body)(void*), void* argument, const char* typeName);
 
 // Runs a metadata row's initializer guard (an X__ensure, or null for none) on an
 // entry no compiled call site guards: reflection, a bound delegate, the interpreter.
@@ -10376,6 +10386,15 @@ void dn2cpp_pinvoke_sb_from_buffer(Dn2CppStringBuilder* sb, void* buf, int32_t u
 void dn2cpp_hotupdate_run(Dn2CppString* bpiPath);
 void dn2cpp_hotupdate_run_il(Dn2CppArrayN* image, Dn2CppString* entry, Dn2CppArrayRef* references, Dn2CppString* abi);
 
+// The native half of Reflection.Emit, in an image that carries the runtime converter.
+// Lowered from Dn2Cpp.EmitRuntime, whose comments state the contract.
+Dn2CppString* dn2cpp_emit_manifest();
+uint64_t dn2cpp_emit_abi_hash();
+Dn2CppArrayRef* dn2cpp_emit_load(Dn2CppArrayN* image, Dn2CppArrayRef* operands, Dn2CppArrayI4* fields,
+    Dn2CppArrayI4* types, Dn2CppArrayRef* names, Dn2CppArrayRef* declared, Dn2CppObject* (*resolve)(Dn2CppObject*));
+Dn2CppObject* dn2cpp_emit_declare(Dn2CppString* name);
+void dn2cpp_emit_set_identity(Dn2CppMethodRef* live, Dn2CppObject* identity);
+
 // Hot-update deployment drivers (lowered from Dn2Cpp.Runtime.HotUpdate.Load /
 // LoadDirectory). _load loads a single BPI like _run but treats the entry
 // method as optional: it runs only if present (a registration-only BPI is a
@@ -10452,12 +10471,14 @@ Dn2CppInterpSlot dn2cpp_interp_vcall(int32_t slot, const Dn2CppInterpSlot* args,
 // (interface type-info, slot) when it builds a patch type's interface-dispatch
 // map. Unlike vtable slots, an interface method's identity is (interface, slot)
 // — the interface pointer disambiguates two interfaces sharing a slot number —
-// so both are baked into the trampoline body and matched here.
+// so both are baked into the trampoline body and matched here. A row for slot -1
+// holds the canonical form of a generic interface, through which shared code
+// dispatches; a type that implements the interface lists that form too.
 struct Dn2CppN2MItfTrampoline
 {
     const Dn2CppTypeInfo* itf; // the interface the bridge's method slot belongs to
     int32_t slot;              // the method slot within that interface
-    const void* fn;            // the trampoline function
+    const void* fn;            // the trampoline function; for slot -1 a type-info
 };
 
 // Dispatches a patch type's interface-method implementation into the
@@ -10505,9 +10526,9 @@ struct Dn2CppInterpDelegateAdapter
 };
 
 // The interpreter dispatch a delegate thunk forwards into: `closure` is the
-// loader-built closure carried as the delegate's target (image + patch method
-// index + bound `this`), `args` the marshalled invoke arguments (excluding the
-// bound this). Prepends the bound this for an instance patch method, runs the
+// delegate's target, the loader-built closure (image + patch method index + bound
+// `this`) or a reflection bind node, `args` the marshalled invoke arguments (excluding
+// the bound this). Prepends the bound this for an instance patch method, runs the
 // method, and returns its result slot (zero for void). Defined in
 // dn2cpp_interp.cpp (only hot-update-enabled programs link it).
 Dn2CppInterpSlot dn2cpp_interp_dgcall(Dn2CppObject* closure,

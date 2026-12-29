@@ -201,6 +201,7 @@ internal static partial class PatchConverter
         var fieldImports = new Dictionary<string, uint>(StringComparer.Ordinal);
         uint entryMethodIdx = 0xFFFFFFFFu;
         compilation.StackPatchCode = !regCode;
+        var live = w.Runtime?.Live;
 
         // Pass 1: fence every baked type/method and assign its
         // TypeTable/MethodTable index up front, so bodies can reference
@@ -236,7 +237,9 @@ internal static partial class PatchConverter
             MethodInfo? cctor = null;
             foreach (var m in c.Methods)
             {
-                if (m.Rva == 0)
+                if (m.Rva == 0 && live is not null && !m.IsAbstract)
+                    throw new NotSupportedException($"Emitted type {c.FullName}: method {m.Name} without an IL body is not supported yet");
+                if (m.Rva == 0 && live is null)
                     continue;
                 if (m.IsStatic && m.Name == ".cctor")
                     cctor = w.Runtime?.ExistingType is null ? m : null;
@@ -254,14 +257,15 @@ internal static partial class PatchConverter
             foreach (var f in c.Fields)
                 if (!f.IsLiteral)
                     hasFields = true;
-            if (baked.Count == 0 && cctor is null && !hasFields)
+            if (baked.Count == 0 && cctor is null && !hasFields && live is null)
                 continue;
             if (retained)
                 baked = baked.OrderBy(m => m.Name == ".ctor" ? 0 : 1).ToList();
             if (cctor is not null)
                 baked.Insert(0, cctor);
 
-            var itfImpls = ResolveTypeInterfaces(compilation, c, baseInterfaces);
+            // The loader of an emitted type builds its slots and maps from live metadata.
+            var itfImpls = live is null ? ResolveTypeInterfaces(compilation, c, baseInterfaces) : new();
             itfImplsByType[c] = itfImpls;
             var itfImplMethods = new HashSet<MethodInfo>();
             foreach (var (_, slots) in itfImpls)
@@ -282,6 +286,8 @@ internal static partial class PatchConverter
         var typeIndex = new Dictionary<ClassInfo, uint>();
         var methodIndex = new Dictionary<MethodInfo, uint>();
         var fieldIndex = new Dictionary<FieldDefinitionHandle, PatchField>();
+        if (live is not null)
+            w.ImportedPatchTypes = typeIndex;
         uint nextMethodIdx = 0;
         foreach (var (c, baked, hasCctor) in collected.OrderBy(e => PatchBaseDepth(e.Class)))
         {
@@ -310,6 +316,8 @@ internal static partial class PatchConverter
             uint instanceOrdinal = 0;
             foreach (var f in c.Fields)
             {
+                if (f.IsLiteral && live is not null)
+                    throw new NotSupportedException($"Emitted type {c.FullName}: literal field {f.Name} is not supported yet");
                 if (f.IsLiteral)
                     continue;
                 var (typeRef, slot) = EncodeSlot(compilation, w, typeImports, typeIndex, f.Type, c.FullName,
@@ -348,7 +356,10 @@ internal static partial class PatchConverter
             fieldRuns[t] = (fieldStart, w.FieldCount - fieldStart);
         }
 
-        // Methods with a metadata row, and those an ldtoken needs one for.
+        bool ImplementsInterface(MethodInfo m) =>
+            itfImplsByType.Values.Any(entries => entries.Any(entry => entry.Slots.Any(slot => slot.Impl == m)));
+
+        // Methods with a metadata row, and those an ldtoken or a delegate needs one for.
         var describedMethods = new HashSet<MethodInfo>();
         var reflectedMethods = new List<MethodInfo>();
 
@@ -364,20 +375,22 @@ internal static partial class PatchConverter
             var overrides = new List<(uint Slot, uint MethodIdx)>();
             foreach (var m in baked)
             {
-                var body = m.DeclaringClass.Module.PE.GetMethodBody(m.Rva);
+                var body = m.Rva == 0 ? null : m.DeclaringClass.Module.PE.GetMethodBody(m.Rva);
                 var frame = BuildFrame(compilation, w, typeImports, typeIndex, m, body);
                 uint localSigOff = w.LocalSigCount;
                 foreach (var slotRef in frame.SlotRefs)
                     w.AddLocalSig(slotRef);
                 uint codeOff = (uint)w.CodeByteLength;
-                var (insnCount, maxStack, ehStart, ehCount) = BakeBody(compilation, w, typeImports, methodImports, fieldImports, typeIndex, methodIndex, fieldIndex, reflectedMethods, m, body, frame, regCode);
-                uint vtableSlot = 0xFFFFu;
+                // An abstract method is a record without code.
+                var (insnCount, maxStack, ehStart, ehCount) = body is null ? default
+                    : BakeBody(compilation, w, typeImports, methodImports, fieldImports, typeIndex, methodIndex, fieldIndex, reflectedMethods, m, body, frame, regCode);
+                uint vtableSlot = live?.OverriddenSlot(c, m) ?? 0xFFFFu;
                 // A class-virtual override occupies a frozen base vtable slot;
                 // a new virtual slot that is a base-image interface
                 // implementation occupies no class vtable slot (0xFFFF) — it is
                 // reached through the interface-dispatch map (the ItfDesc run
                 // below), not the vtable.
-                if (m.IsVirtual && !m.IsNewSlot)
+                if (m.IsVirtual && !m.IsNewSlot && live is null)
                 {
                     vtableSlot = ResolveOverrideSlot(baseVtables, c, m);
                     overrides.Add((vtableSlot, methodIndex[m]));
@@ -398,7 +411,8 @@ internal static partial class PatchConverter
                     vtableSlot: vtableSlot);
                 if (compilation.EntryPoint == m)
                     entryMethodIdx = idx;
-                if (retained || itfImplsByType.Values.Any(entries => entries.Any(entry => entry.Slots.Any(slot => slot.Impl == m))))
+                // ldvirtftn finds a virtual method through its receiver, in any later image.
+                if (retained || ImplementsInterface(m) || (w.Runtime is not null && m.IsVirtual))
                 {
                     BakeMethodMetadata(compilation, w, typeImports, typeIndex, m, idx);
                     describedMethods.Add(m);
@@ -460,6 +474,7 @@ internal static partial class PatchConverter
         if (!retained && entryMethodIdx == 0xFFFFFFFFu)
             throw new NotSupportedException("emit-patch: the patch assembly has no reachable entry point (build it as an Exe with a static void Main())");
 
+        live?.Describe(compilation, w, typeImports, methodImports, typeIndex, methodIndex, patchClasses.Select(p => p.Class));
         return w.Finish(baseHash, entryMethodIdx, patchVersion, regCode ? BpiFlagRegCode : 0u);
     }
 
@@ -493,15 +508,16 @@ internal static partial class PatchConverter
             throw new NotSupportedException($"emit-patch: generic patch type {c.FullName} is not supported yet");
         if (c.IsValueType || c.IsEnum || c.IsInterface || c.IsDelegate)
             throw new NotSupportedException($"emit-patch: patch type {c.FullName} must be a plain class");
+        bool live = c.Module.Owner.RuntimeImports?.Live is not null;
         // Modeled interfaces (a closed generic interface instantiation, or a
         // patch-declared interface) stay outside the fence — only non-generic
         // base-image interfaces (surfaced as ExternalInterfaceNames, validated in
         // ResolveTypeInterfaces against the manifest) are supported.
-        if (c.Interfaces.Count > 0)
+        if (c.Interfaces.Count > 0 && !live)
             throw new NotSupportedException($"emit-patch: patch type {c.FullName} must not implement generic or patch-declared interfaces yet");
         foreach (var m in c.Methods)
         {
-            if (!m.IsVirtual)
+            if (!m.IsVirtual || live)
                 continue;
             // A new virtual slot is allowed only when it implements a base-image
             // interface method (an interface-implementation method has no class
@@ -520,6 +536,8 @@ internal static partial class PatchConverter
         foreach (var mh in reader.GetTypeDefinition(c.Handle).GetMethods())
         {
             var md = reader.GetMethodDefinition(mh);
+            if (md.GetGenericParameters().Count > 0 && live)
+                throw new NotSupportedException($"Emitted type {c.FullName}: generic method {reader.GetString(md.Name)} is not supported yet");
             if (md.GetGenericParameters().Count > 0
                 && (md.Attributes & System.Reflection.MethodAttributes.Virtual) != 0)
                 throw new NotSupportedException($"emit-patch: patch type {c.FullName} must not declare generic virtual methods yet ({reader.GetString(md.Name)} — a generic method has no patch body)");
@@ -545,12 +563,12 @@ internal static partial class PatchConverter
             return null;
         if (td.BaseType.Kind == HandleKind.TypeReference)
         {
-            var tr = reader.GetTypeReference((TypeReferenceHandle)td.BaseType);
-            string ns = reader.GetString(tr.Namespace);
-            string name = reader.GetString(tr.Name);
-            string full = string.IsNullOrEmpty(ns) ? name : ns + "." + name;
+            string full = c.Module.Owner.ExternalTypeRef(c.Module, (TypeReferenceHandle)td.BaseType).ExternalName!;
             return full == "System.Object" ? null : full;
         }
+        if (td.BaseType.Kind == HandleKind.TypeSpecification && c.Module.Owner.RuntimeImports?.Live is not null)
+            return reader.GetTypeSpecification((TypeSpecificationHandle)td.BaseType)
+                .DecodeSignature(c.Module.Owner.SigProvider, c.Context).ExternalName;
         throw new NotSupportedException($"emit-patch: patch type {c.FullName} has an unsupported base-type shape (generic bases are not supported yet)");
     }
 
@@ -559,7 +577,7 @@ internal static partial class PatchConverter
     /// reference. Null when the whole chain roots at System.Object. Every
     /// vtable slot a patch override can occupy is frozen on this ancestor
     /// (patch types declare no new slots), so it is the manifest key.</summary>
-    private static string? AotAncestorName(ClassInfo c)
+    internal static string? AotAncestorName(ClassInfo c)
     {
         var cur = c;
         while (cur.BaseClass is { } b && b.Module == cur.Module)
@@ -598,11 +616,7 @@ internal static partial class PatchConverter
             var mr = reader.GetMemberReference((MemberReferenceHandle)mi.MethodDeclaration);
             if (mr.Parent.Kind != HandleKind.TypeReference)
                 continue;
-            var tr = reader.GetTypeReference((TypeReferenceHandle)mr.Parent);
-            string ns = reader.GetString(tr.Namespace);
-            string declType = string.IsNullOrEmpty(ns)
-                ? reader.GetString(tr.Name)
-                : ns + "." + reader.GetString(tr.Name);
+            string declType = compilation.ExternalTypeRef(c.Module, (TypeReferenceHandle)mr.Parent).ExternalName!;
             var sig = mr.DecodeMethodSignature(compilation.SigProvider, null);
             string sigKey = reader.GetString(mr.Name) + SigShape(sig);
             if (compilation.AppModule.MethodMap.TryGetValue((MethodDefinitionHandle)mi.MethodBody, out var body)
@@ -692,15 +706,7 @@ internal static partial class PatchConverter
         if (baseName is null || !baseVtables.TryGetValue(baseName, out var slots))
             throw new NotSupportedException($"emit-patch: {c.FullName}.{m.Name} overrides a virtual method, but base type {baseName ?? "System.Object"} has no vtable in the base-image ABI manifest (preserve the declaration in link.xml)");
         // The most derived match, as the base image's vtable builder binds it.
-        int slot = -1;
-        for (int i = slots.Count - 1; i >= 0; i--)
-        {
-            if (slots[i] == m.SigKey)
-            {
-                slot = i;
-                break;
-            }
-        }
+        int slot = slots.LastIndexOf(m.SigKey);
         if (slot < 0)
             throw new NotSupportedException($"emit-patch: {c.FullName}.{m.Name} does not match any virtual slot of base type {baseName} ({m.SigKey})");
         if (slot >= 0xFFFF)
@@ -799,7 +805,11 @@ internal static partial class PatchConverter
         TypeKind.External when !t.IsObject => new(SlotReference.Import, ElemKind.Ref, t.ExternalName),
         TypeKind.ExternalGeneric => new(SlotReference.Import, ElemKind.Ref, compilation.StackPatchCode ? null : t.ExternalName),
         TypeKind.Class when t.Class!.Module == compilation.AppModule && !t.Class.IsValueType
-            => new(SlotReference.Patch, ElemKind.Ref, t.Class.FullName),
+            => new(SlotReference.Patch, ElemKind.Ref, compilation.RuntimeImports?.Live is null
+                ? Compilation.ReflectionTypeName(t.Class) : EmittedName(t.Class)),
+        // No name binds an array of this kind, only the live type an emitted image refers to.
+        TypeKind.MDArray when compilation.RuntimeImports?.Live is not null && SlotOf(compilation, t.Element!)?.ElementName is { } element
+            => new(SlotReference.Import, ElemKind.Ref, $"{element}[{new string(',', t.Rank - 1)}]"),
         _ => null,
     };
 
@@ -870,6 +880,9 @@ internal static partial class PatchConverter
             {
                 case SlotReference.Primitive:
                     return (PrimRef(slot.Primitive), slot);
+                case SlotReference.Import when t.Kind == TypeKind.MDArray:
+                    w.Runtime!.Types.TryAdd(slot.ElementName!, w.Runtime.Live!.Constructed(t, null));
+                    return (ImportRef(TypeImportOf(w, typeImports, slot.ElementName!)), slot);
                 case SlotReference.Import:
                     return (ImportRef(TypeImportOf(w, typeImports, t.IsObject ? "System.Object" : t.ExternalName!)), slot);
                 case SlotReference.Patch when typeIndex.TryGetValue(t.Class!, out uint patchTypeIdx):
@@ -883,7 +896,8 @@ internal static partial class PatchConverter
         Dictionary<string, uint> typeImports, Dictionary<ClassInfo, uint> typeIndex,
         TypeDesc elem, string site, string what)
     {
-        if (elem.Kind == TypeKind.MDArray || elem.Kind == TypeKind.SZArray && compilation.StackPatchCode)
+        if (elem.Kind == TypeKind.MDArray && compilation.RuntimeImports?.Live is null
+            || elem.Kind == TypeKind.SZArray && compilation.StackPatchCode)
             throw new NotSupportedException($"emit-patch: {site} — {what}: jagged or multi-dimensional array type {elem}[] is not supported yet");
         // Intern the element first, even when the array already has an import:
         // the loader binds an array after its element.
@@ -894,6 +908,8 @@ internal static partial class PatchConverter
         if (!typeImports.TryGetValue(name, out uint arrImport))
         {
             arrImport = w.AddImport(1, w.InternName(name), 0xFFFFFFFFu, w.InternName(""), 1, elemRef);
+            if (w.Runtime?.Live is { } live && elem.Kind != TypeKind.Class)
+                w.Runtime.Bindings[(int)arrImport] = live.Constructed(TypeDesc.MakeSZArray(elem), null);
             typeImports[name] = arrImport;
         }
         return (ImportRef(arrImport), slot);
@@ -984,6 +1000,9 @@ internal static partial class PatchConverter
         }
         if (w.Runtime is { } runtime && runtime.Types.TryGetValue(typeName, out var binding))
             runtime.Bindings[(int)typeImport] = binding;
+        else if (w.Runtime?.Live is not null)
+            w.Runtime.Bindings[(int)typeImport] = Compilation.WellKnownPrimitive(typeName) is not null ? Type.GetType(typeName)
+                : throw new NotSupportedException($"Emitted image: no live type stands for {typeName}");
         return typeImport;
     }
 
@@ -1030,11 +1049,11 @@ internal static partial class PatchConverter
     /// reference to the declaring type), matching IL argument numbering.</summary>
     private static FrameShape BuildFrame(Compilation compilation, BpiWriter w,
         Dictionary<string, uint> typeImports, Dictionary<ClassInfo, uint> typeIndex,
-        MethodInfo m, MethodBodyBlock body)
+        MethodInfo m, MethodBodyBlock? body)
     {
         string full = $"{m.DeclaringClass.FullName}.{m.Name}";
         TypeDesc[] locals = Array.Empty<TypeDesc>();
-        if (!body.LocalSignature.IsNil)
+        if (body is not null && !body.LocalSignature.IsNil)
         {
             var localSig = m.DeclaringClass.Module.Reader.GetStandaloneSignature(body.LocalSignature);
             locals = localSig.DecodeLocalSignature(compilation.SigProvider, m.Context).ToArray();
@@ -1267,13 +1286,17 @@ internal static partial class PatchConverter
         _ => null,
     };
 
-    // An int32 operand widens to the native int it is combined with.
-    private static SlotKind? CommonKind(SlotKind a, SlotKind b)
+    // An int32 operand widens to the native int it is combined with. IL has one floating-point
+    // type; the slot of a float32 already holds it as a float64.
+    private static SlotKind? CommonKind(SlotKind a, SlotKind b, bool regCode)
     {
         if (a == b)
             return a;
-        return a == SlotKind.I && b == SlotKind.I32 || a == SlotKind.I32 && b == SlotKind.I ? SlotKind.I : null;
+        return a == SlotKind.I && b == SlotKind.I32 || a == SlotKind.I32 && b == SlotKind.I ? SlotKind.I
+            : regCode && IsFloat(a) && IsFloat(b) ? SlotKind.F64 : null;
     }
+
+    private static bool IsFloat(SlotKind k) => k is SlotKind.F32 or SlotKind.F64;
 
     private static bool Assignable(SlotKind from, SlotKind to) => from == to || from == SlotKind.I32 && to == SlotKind.I;
 
@@ -1364,12 +1387,16 @@ internal static partial class PatchConverter
             uint catchTypeRef = 0xFFFFFFFFu;
             if (r.Kind == ExceptionRegionKind.Catch)
             {
-                // The catch type must be an AOT base-image type (patch types
-                // cannot derive from Exception under the type fence).
-                if (r.CatchType.Kind != HandleKind.TypeReference)
+                // The catch type must be an AOT base-image type, except in an image
+                // built in this process.
+                if (r.CatchType.Kind == HandleKind.TypeReference)
+                    catchTypeRef = ImportRef(TypeImportOf(w, typeImports,
+                        compilation.ExternalTypeRef(module, (TypeReferenceHandle)r.CatchType).ExternalName!));
+                else if (w.Runtime?.Live is not null)
+                    catchTypeRef = EncodeSlot(compilation, w, typeImports, typeIndex,
+                        DecodeTypeToken(compilation, m, SRME.GetToken(r.CatchType), site), site, "catch").EntityRef;
+                else
                     throw new NotSupportedException($"emit-patch: {site} — catch type must be an AOT base-image type");
-                var caught = compilation.ExternalTypeRef(module, (TypeReferenceHandle)r.CatchType);
-                catchTypeRef = ImportRef(TypeImportOf(w, typeImports, caught.ExternalName!));
             }
             ehRegions.Add(new EHRegion
             {
@@ -1412,6 +1439,7 @@ internal static partial class PatchConverter
         // -time consistency check and the fence the copy-propagation peephole
         // in Reg respects (no fold across a point an edge can land on).
         var isLeader = new bool[insns.Count + 1];
+        bool[]? isTarget = null;
         if (regCode)
         {
             foreach (var insn in insns)
@@ -1448,6 +1476,7 @@ internal static partial class PatchConverter
                         break;
                 }
             }
+            isTarget = (bool[])isLeader.Clone();
             foreach (var r in ehRegions)
             {
                 isLeader[(int)r.TryStart] = true;
@@ -1638,6 +1667,26 @@ internal static partial class PatchConverter
             else
                 Store(SlotAt(register), (uint)register);
         }
+        // Pops a value into a position of the given kind, which rounds a float64 to the float32
+        // it declares.
+        bool PopInto(SlotKind kind, int offset)
+        {
+            var from = Pop(offset);
+            if (!regCode || !IsFloat(from) || !IsFloat(kind))
+                return Assignable(from, kind);
+            if (from == SlotKind.F64 && kind == SlotKind.F32)
+                Reg(RegConvOp(ILOpCode.Conv_r4, from), r0: RegOf(stack.Count), r1: RegOf(stack.Count));
+            return true;
+        }
+        // As CoreCLR does, an unsigned branch or checked operation on a native int extends the
+        // int32 it is combined with by zeros. Every other operation extends it by the sign.
+        void ExtendUnsigned(SlotKind a, SlotKind b)
+        {
+            if (a == b || a != SlotKind.I32 && b != SlotKind.I32)
+                return;
+            uint operand = RegOf(stack.Count + (a == SlotKind.I32 ? 0 : 1));
+            Reg(RegOp.R_CONV, r0: operand, r1: operand, a: (uint)SlotKind.I32, b: (uint)PrimitiveTypeCode.UIntPtr | ConvUnsigned);
+        }
         void PopAddress(Instruction insn)
         {
             if (Pop(insn.Offset) != SlotKind.Ptr)
@@ -1648,7 +1697,7 @@ internal static partial class PatchConverter
         {
             for (int p = args.Count - 1; p >= 0; p--)
             {
-                if (!Assignable(Pop(offset), args[p].Kind))
+                if (!PopInto(args[p].Kind, offset))
                     throw new NotSupportedException($"emit-patch: {site} — {what} argument kind mismatch at IL_{offset:X4}");
                 if (regCode && args[p].Kind == SlotKind.I32)
                     Store(args[p], RegOf(stack.Count));
@@ -1668,9 +1717,13 @@ internal static partial class PatchConverter
                 case TypeKind.ExternalGeneric:
                     return ImportRef(TypeImportOf(w, typeImports, type.ExternalName!));
                 case TypeKind.SZArray:
+                case TypeKind.MDArray:
                     return EncodeSlot(compilation, w, typeImports, typeIndex, type, site, what).EntityRef;
                 case TypeKind.Class when !type.Class!.IsValueType && typeIndex.TryGetValue(type.Class, out uint patchType):
                     return patchType;
+                // A class of a -r reference is in the base image, not in the patch.
+                case TypeKind.Class when type.Class!.Module != module && type.Class.Context.TypeArgs.Length == 0:
+                    return ImportRef(TypeImportOf(w, typeImports, Compilation.ReflectionTypeName(type.Class)));
                 default:
                     throw new NotSupportedException($"emit-patch: {site} — {what} target {type} is not supported yet at IL_{offset:X4}");
             }
@@ -1685,13 +1738,20 @@ internal static partial class PatchConverter
             Reg(RegOp.R_CONV, r0: RegOf(stack.Count), r1: RegOf(stack.Count), a: (uint)from, b: (uint)to | mode);
             PushSlot(ClassifyPrimitive(to)!.Value);
         }
-        bool SameShape(IReadOnlyList<SlotKind> x, IReadOnlyList<SlotKind> y)
+        // Whether a path fits the state others entered a block with. A block that is not converted
+        // yet takes a float32 and a float64 as a float64, the form both slots have.
+        bool Meets(SlotKind[] entry, IReadOnlyList<SlotKind> state, bool converted)
         {
-            if (x.Count != y.Count)
+            if (entry.Length != state.Count)
                 return false;
-            for (int i = 0; i < x.Count; i++)
-                if (x[i] != y[i])
+            for (int i = 0; i < entry.Length; i++)
+            {
+                if (entry[i] == state[i])
+                    continue;
+                if (!regCode || !IsFloat(entry[i]) || !IsFloat(state[i]) || converted && entry[i] == SlotKind.F32)
                     return false;
+                entry[i] = SlotKind.F64;
+            }
             return true;
         }
         // Records/verifies the current stack shape as the entry state of a
@@ -1705,7 +1765,7 @@ internal static partial class PatchConverter
             var state = stack.ToArray();
             if (entryState[t] is { } existing)
             {
-                if (!SameShape(existing, state))
+                if (!Meets(existing, state, converted: t <= indexOf[atOffset]))
                     throw new NotSupportedException($"emit-patch: {site} — eval-stack shapes disagree at a control-flow merge (IL_{targetOffset:X4})");
             }
             else
@@ -1749,10 +1809,19 @@ internal static partial class PatchConverter
                         simMax = stack.Count; // e.g. a catch handler's entry depth of 1
                     reachable = true;
                 }
-                else if (!SameShape(stack, snap))
+                else if (!Meets(snap, stack, converted: false))
                 {
                     throw new NotSupportedException($"emit-patch: {site} — eval-stack shapes disagree at a control-flow merge (IL_{insn.Offset:X4})");
                 }
+                else
+                {
+                    stack.Clear();
+                    stack.AddRange(snap);
+                }
+            }
+            else if (!reachable && isTarget is not null && !isTarget[i])
+            {
+                continue; // No edge enters here, as when a generator ends every body with ret.
             }
             else if (!reachable)
             {
@@ -1861,7 +1930,7 @@ internal static partial class PatchConverter
                     int slot = (int)insn.Operand;
                     if (slot >= frame.Args.Length)
                         throw new NotSupportedException($"emit-patch: {site} — argument slot {slot} out of range");
-                    if (!Assignable(Pop(insn.Offset), frame.Args[slot].Kind))
+                    if (!PopInto(frame.Args[slot].Kind, insn.Offset))
                         throw new NotSupportedException($"emit-patch: {site} — starg operand kind mismatch at IL_{insn.Offset:X4}");
                     if (regCode)
                         StoreRegister(slot);
@@ -1900,7 +1969,7 @@ internal static partial class PatchConverter
                         : (int)insn.Operand;
                     if (slot >= frame.Locals.Length)
                         throw new NotSupportedException($"emit-patch: {site} — local slot {slot} out of range");
-                    if (!Assignable(Pop(insn.Offset), frame.Locals[slot].Kind))
+                    if (!PopInto(frame.Locals[slot].Kind, insn.Offset))
                         throw new NotSupportedException($"emit-patch: {site} — stloc operand kind mismatch at IL_{insn.Offset:X4}");
                     if (regCode)
                         StoreRegister(frame.Args.Length + slot);
@@ -2006,11 +2075,13 @@ internal static partial class PatchConverter
                 {
                     var b = Pop(insn.Offset);
                     var a = Pop(insn.Offset);
-                    if (CommonKind(a, b) is not { } kind)
+                    if (CommonKind(a, b, regCode) is not { } kind)
                         throw new NotSupportedException($"emit-patch: {site} — comparison operand kinds disagree at IL_{insn.Offset:X4}");
                     var canon = ILDecoder.CanonicalBranch(insn.OpCode);
                     if (IsPointer(a) && canon is not (ILOpCode.Beq or ILOpCode.Bne_un))
                         throw new NotSupportedException($"emit-patch: {site} — ordered comparison on references at IL_{insn.Offset:X4}");
+                    if (canon is ILOpCode.Bne_un or ILOpCode.Bge_un or ILOpCode.Bgt_un or ILOpCode.Ble_un or ILOpCode.Blt_un)
+                        ExtendUnsigned(a, b);
                     uint target = Branch((int)insn.Operand, insn.Offset);
                     if (regCode) // operands at their pre-pop depths
                         Reg(RegBrCmpOp(canon, kind), r0: RegOf(stack.Count), r1: RegOf(stack.Count + 1),
@@ -2033,19 +2104,19 @@ internal static partial class PatchConverter
                 {
                     var b = Pop(insn.Offset);
                     var a = Pop(insn.Offset);
-                    if (CommonKind(a, b) is not { } kind)
+                    if (CommonKind(a, b, regCode) is not { } kind)
                         throw new NotSupportedException($"emit-patch: {site} — arithmetic operand kinds disagree at IL_{insn.Offset:X4}");
                     if (IsPointer(a))
                         throw new NotSupportedException($"emit-patch: {site} — arithmetic on references at IL_{insn.Offset:X4}");
                     bool intOnly = insn.OpCode is ILOpCode.Div_un or ILOpCode.Rem_un
                         or ILOpCode.And or ILOpCode.Or or ILOpCode.Xor;
-                    if (intOnly && a is SlotKind.F32 or SlotKind.F64)
+                    if (intOnly && IsFloat(kind))
                         throw new NotSupportedException($"emit-patch: {site} — integer-only operation on floats at IL_{insn.Offset:X4}");
                     if (kind == SlotKind.I)
                         Reg(RegOp.R_BIN, r0: RegOf(stack.Count), r1: RegOf(stack.Count),
                             a: RegOf(stack.Count + 1), b: (uint)insn.OpCode | (uint)kind << 16);
                     else if (regCode) // dst overwrites the first operand's temp
-                        Reg(RegBinOp(insn.OpCode, a), r0: RegOf(stack.Count), r1: RegOf(stack.Count),
+                        Reg(RegBinOp(insn.OpCode, kind), r0: RegOf(stack.Count), r1: RegOf(stack.Count),
                             a: RegOf(stack.Count + 1));
                     else
                         w.AddInsn((uint)insn.OpCode, 0, (uint)a, 0);
@@ -2061,8 +2132,10 @@ internal static partial class PatchConverter
                 {
                     var b = Pop(insn.Offset);
                     var a = Pop(insn.Offset);
-                    if (CommonKind(a, b) is not { } kind || kind is SlotKind.F32 or SlotKind.F64 or SlotKind.Ref or SlotKind.Ptr)
+                    if (CommonKind(a, b, regCode) is not { } kind || IsFloat(kind) || IsPointer(kind))
                         throw new NotSupportedException($"emit-patch: {site} — overflow-checked arithmetic needs two integers of one kind at IL_{insn.Offset:X4}");
+                    if (insn.OpCode is ILOpCode.Add_ovf_un or ILOpCode.Sub_ovf_un or ILOpCode.Mul_ovf_un)
+                        ExtendUnsigned(a, b);
                     Reg(RegOp.R_BIN, r0: RegOf(stack.Count), r1: RegOf(stack.Count),
                         a: RegOf(stack.Count + 1), b: (uint)insn.OpCode | (uint)kind << 16);
                     Push(kind);
@@ -2139,7 +2212,7 @@ internal static partial class PatchConverter
                 {
                     var b = Pop(insn.Offset);
                     var a = Pop(insn.Offset);
-                    if (CommonKind(a, b) is not { } kind)
+                    if (CommonKind(a, b, regCode) is not { } kind)
                         throw new NotSupportedException($"emit-patch: {site} — comparison operand kinds disagree at IL_{insn.Offset:X4}");
                     if (a == SlotKind.Ref && insn.OpCode is not (ILOpCode.Ceq or ILOpCode.Cgt_un)
                         || a == SlotKind.Ptr && insn.OpCode != ILOpCode.Ceq)
@@ -2216,7 +2289,7 @@ internal static partial class PatchConverter
                     uint hasValue = 0;
                     if (frame.Return is { } rk)
                     {
-                        if (!Assignable(Pop(insn.Offset), rk.Kind))
+                        if (!PopInto(rk.Kind, insn.Offset))
                             throw new NotSupportedException($"emit-patch: {site} — return operand kind mismatch at IL_{insn.Offset:X4}");
                         if (regCode && rk.Kind == SlotKind.I32)
                             Store(rk, RegOf(stack.Count));
@@ -2563,7 +2636,7 @@ internal static partial class PatchConverter
                                 Reg(RegOp.R_LDFLD, r0: RegOf(d - 1), r1: RegOf(d - 1), a: field.A, b: field.B);
                             break;
                         case ILOpCode.Stfld:
-                            if (!Assignable(Pop(insn.Offset), field.Type.Kind))
+                            if (!PopInto(field.Type.Kind, insn.Offset))
                                 throw new NotSupportedException($"emit-patch: {site} — stfld operand kind mismatch at IL_{insn.Offset:X4}");
                             if (Pop(insn.Offset) != SlotKind.Ref)
                                 throw new NotSupportedException($"emit-patch: {site} — stfld receiver is not a reference at IL_{insn.Offset:X4}");
@@ -2576,7 +2649,7 @@ internal static partial class PatchConverter
                                 Reg(RegOp.R_LDSFLD, r0: RegOf(d), a: field.A, b: field.B);
                             break;
                         default: // stsfld
-                            if (!Assignable(Pop(insn.Offset), field.Type.Kind))
+                            if (!PopInto(field.Type.Kind, insn.Offset))
                                 throw new NotSupportedException($"emit-patch: {site} — stsfld operand kind mismatch at IL_{insn.Offset:X4}");
                             if (regCode)
                                 Reg(RegOp.R_STSFLD, r0: RegOf(d - 1), a: field.A, b: field.B);
@@ -2698,7 +2771,7 @@ internal static partial class PatchConverter
                     uint kind = insn.OpCode == ILOpCode.Stelem
                         ? ElemKindOf(compilation, DecodeTypeToken(compilation, m, insn.Token, site), site, insn.Offset)
                         : TypedElemKind(insn.OpCode, site, insn.Offset);
-                    if (!Assignable(Pop(insn.Offset), ElemSlotKind(kind)))
+                    if (!PopInto(ElemSlotKind(kind), insn.Offset))
                         throw new NotSupportedException($"emit-patch: {site} — stelem value kind mismatch at IL_{insn.Offset:X4}");
                     if (!Assignable(Pop(insn.Offset), SlotKind.I))
                         throw new NotSupportedException($"emit-patch: {site} — stelem index is not an int32 or native int at IL_{insn.Offset:X4}");
@@ -2713,14 +2786,23 @@ internal static partial class PatchConverter
                 }
 
                 case ILOpCode.Ldftn:
+                case ILOpCode.Ldvirtftn:
                 {
                     // A method reference for a following delegate newobj: a patch
                     // method (MethodDefinition) bakes as a PatchEntity method index
                     // (the interpreter captures the receiver at newobj and routes
                     // Invoke through the delegate's thunk); a base-image instance
                     // method bakes as a method import (its AOT pointer becomes the
-                    // delegate's f_method directly — the natural AOT delegate).
+                    // delegate's f_method directly — the natural AOT delegate). An
+                    // in-memory image binds the target's method row, which any
+                    // method has, and also bakes ldvirtftn.
+                    bool isVirtual = insn.OpCode == ILOpCode.Ldvirtftn;
+                    if (isVirtual && w.Runtime is null)
+                        throw new NotSupportedException($"emit-patch: {site} — ldvirtftn (a delegate over a virtual method) is not supported yet");
+                    if (isVirtual && Pop(insn.Offset) != SlotKind.Ref)
+                        throw new NotSupportedException($"emit-patch: {site} — ldvirtftn operand is not a reference at IL_{insn.Offset:X4}");
                     var ftnHandle = SRME.EntityHandle(insn.Token);
+                    uint ftnRef;
                     if (ftnHandle.Kind == HandleKind.MethodDefinition)
                     {
                         if (!module.MethodMap.TryGetValue((MethodDefinitionHandle)ftnHandle, out var ftnTarget)
@@ -2728,19 +2810,20 @@ internal static partial class PatchConverter
                             throw new NotSupportedException($"emit-patch: {site} — ldftn target is not a baked patch method at IL_{insn.Offset:X4}");
                         if (ftnTarget.Name == ".cctor")
                             throw new NotSupportedException($"emit-patch: {site} — ldftn of a static constructor is not supported");
-                        if (regCode)
-                            Reg(RegOp.R_LDFTN, r0: RegOf(stack.Count), a: ftnIdx); // PatchEntity tag (0) + methodIdx
-                        else
-                            w.AddInsn((uint)ILOpCode.Ldftn, 0, ftnIdx, 0); // PatchEntity tag (0) + methodIdx
+                        ftnRef = ftnIdx; // PatchEntity tag (0) + methodIdx
+                        if (w.Runtime is not null)
+                            reflectedMethods.Add(ftnTarget);
                     }
                     else
                     {
-                        var ftnImport = ResolveCallImport(compilation, w, typeImports, methodImports, m, insn.Token, isNewobj: false);
-                        if (regCode)
-                            Reg(RegOp.R_LDFTN, r0: RegOf(stack.Count), a: ImportRef(ftnImport.ImportIdx));
-                        else
-                            w.AddInsn((uint)ILOpCode.Ldftn, 0, ImportRef(ftnImport.ImportIdx), 0);
+                        ftnRef = ImportRef(ResolveCallImport(compilation, w, typeImports, methodImports, m, insn.Token, isNewobj: false).ImportIdx);
                     }
+                    if (isVirtual)
+                        Reg(RegOp.R_LDVIRTFTN, r0: RegOf(stack.Count), r1: RegOf(stack.Count), a: ftnRef);
+                    else if (regCode)
+                        Reg(RegOp.R_LDFTN, r0: RegOf(stack.Count), a: ftnRef);
+                    else
+                        w.AddInsn((uint)ILOpCode.Ldftn, 0, ftnRef, 0);
                     Push(SlotKind.Ref);
                     break;
                 }
@@ -2749,7 +2832,7 @@ internal static partial class PatchConverter
                 {
                     var type = DecodeTypeToken(compilation, m, insn.Token, site);
                     var boxed = ValueSlot(type, "boxing", insn.Offset);
-                    if (!Assignable(Pop(insn.Offset), boxed.Kind))
+                    if (!PopInto(boxed.Kind, insn.Offset))
                         throw new NotSupportedException($"emit-patch: {site} — box operand kind mismatch at IL_{insn.Offset:X4}");
                     if (boxed.Kind != SlotKind.Ref) // a reference boxes to itself
                         Reg(RegOp.R_BOX, r0: RegOf(stack.Count), r1: RegOf(stack.Count),
@@ -2907,7 +2990,7 @@ internal static partial class PatchConverter
                     uint kind = insn.OpCode == ILOpCode.Stobj
                         ? (uint)ValueSlot(DecodeTypeToken(compilation, m, insn.Token, site), "stobj", insn.Offset).Storage
                         : TypedElemKind(insn.OpCode, site, insn.Offset);
-                    if (!Assignable(Pop(insn.Offset), ElemSlotKind(kind)))
+                    if (!PopInto(ElemSlotKind(kind), insn.Offset))
                         throw new NotSupportedException($"emit-patch: {site} — {insn.OpCode} value kind mismatch at IL_{insn.Offset:X4}");
                     PopAddress(insn);
                     Reg(RegOp.R_STIND, r0: RegOf(stack.Count), r1: RegOf(stack.Count + 1), b: kind);
@@ -2945,9 +3028,6 @@ internal static partial class PatchConverter
                         throw new NotSupportedException($"emit-patch: {site} — constrained. is supported only before callvirt at IL_{insn.Offset:X4}");
                     constrained = DecodeTypeToken(compilation, m, insn.Token, site);
                     break;
-
-                case ILOpCode.Ldvirtftn:
-                    throw new NotSupportedException($"emit-patch: {site} — ldvirtftn (a delegate over a virtual method) is not supported yet");
 
                 case ILOpCode.Ldelema:
                     throw new NotSupportedException($"emit-patch: {site} — ldelema (taking an array element's address) is not supported yet");
@@ -2996,9 +3076,6 @@ internal static partial class PatchConverter
     /// <summary>The interpreter's per-call boxed-argument buffer size; the
     /// converter rejects wider external calls up front.</summary>
     private const int MaxImportArgs = 8;
-
-    // Imported signatures cannot refer to patch classes, including array elements.
-    private static readonly Dictionary<ClassInfo, uint> NoPatchTypes = new();
 
     /// <summary>Reads a MemberReference's declaring-type name, the member name,
     /// and the generic context to decode the member's signature under. A plain
@@ -3162,9 +3239,9 @@ internal static partial class PatchConverter
         var sig = mr.DecodeMethodSignature(compilation.SigProvider, declCtx);
         bool isInstance = sig.Header.IsInstance;
         // Multicast: `+=`/`-=` on a delegate lower to Delegate.Combine/Remove.
-        // Only single-target delegates are supported (the combined invocation
+        // A file patch supports only single-target delegates (the combined invocation
         // list is not baked), so reject the combinators with a clear message.
-        if (typeName is "System.Delegate" or "System.MulticastDelegate"
+        if (w.Runtime is null && typeName is "System.Delegate" or "System.MulticastDelegate"
             && methodName is "Combine" or "Remove")
             throw new NotSupportedException($"emit-patch: {site} — combining delegates (Delegate.{methodName} / multicast +=) is not supported yet (single-target delegates only)");
         // A generic-method call: DecodeMemberRef captured the closed method type
@@ -3196,14 +3273,14 @@ internal static partial class PatchConverter
         var paramRefs = new uint[sig.ParameterTypes.Length];
         for (int i = 0; i < sig.ParameterTypes.Length; i++)
         {
-            (paramRefs[i], args[i]) = EncodePosition(compilation, w, typeImports, NoPatchTypes,
+            (paramRefs[i], args[i]) = EncodePosition(compilation, w, typeImports, w.ImportedPatchTypes,
                 sig.ParameterTypes[i], site, $"external call {typeName}.{methodName} argument");
         }
         SlotType? result = null;
         uint retRef = 0xFFFFFFFFu;
         if (!sig.ReturnType.IsVoid)
         {
-            (retRef, result) = EncodePosition(compilation, w, typeImports, NoPatchTypes,
+            (retRef, result) = EncodePosition(compilation, w, typeImports, w.ImportedPatchTypes,
                 sig.ReturnType, site, $"external call {typeName}.{methodName} return");
         }
 
@@ -3226,12 +3303,19 @@ internal static partial class PatchConverter
             // The value type may keep no row of an override that its boxes still dispatch to.
             receiver |= CallConstrained;
         }
-        string[]? binding = null;
-        if (w.Runtime is { } runtime && declCtx.MethodArgs.Length != 0)
+        object? binding = null;
+        if (w.Runtime?.Live is { } live)
+        {
+            // Two live members can share every name.
+            binding = live.Member(token);
+            key += "\0" + token;
+        }
+        else if (w.Runtime is { } runtime && declCtx.MethodArgs.Length != 0)
         {
             // The wire shape names arguments without their assembly scopes.
-            binding = runtime.Describe(null, declCtx.MethodArgs);
-            key += "\0" + string.Join("\0", binding);
+            var arguments = runtime.Describe(null, declCtx.MethodArgs);
+            binding = arguments;
+            key += "\0" + string.Join("\0", arguments);
         }
         if (!methodImports.TryGetValue(key, out uint methodImport))
         {
@@ -3276,7 +3360,7 @@ internal static partial class PatchConverter
             compilation, m, SRME.EntityHandle(token), site, "field");
 
         var fieldType = mr.DecodeFieldSignature(compilation.SigProvider, declCtx);
-        var (typeRef, slot) = EncodeSlot(compilation, w, typeImports, NoPatchTypes,
+        var (typeRef, slot) = EncodeSlot(compilation, w, typeImports, w.ImportedPatchTypes,
             fieldType, site, $"field {typeName}.{fieldName}");
 
         uint typeImport = TypeImportOf(w, typeImports, typeName);
@@ -3285,6 +3369,8 @@ internal static partial class PatchConverter
         {
             fieldImport = w.AddImport(3, w.InternName(fieldName), typeImport,
                 w.InternName(fieldType.ToString()), 0, typeRef);
+            if (w.Runtime?.Live is { } live)
+                w.Runtime.Bindings[(int)fieldImport] = live.Member(token);
             fieldImports[key] = fieldImport;
         }
         return (fieldImport, slot);
@@ -3298,11 +3384,11 @@ internal static partial class PatchConverter
     /// loader matches them by string equality).</summary>
     private static string SigShape(MethodSignature<TypeDesc> sig) => AbiContract.SigShape(sig);
 
-    /// <summary>Canonical type name → each vtable slot's SigKey in slot order.</summary>
+    /// <summary>Registry name → each vtable slot's SigKey in slot order.</summary>
     private static Dictionary<string, List<string>> ReadManifestVtables(string json) =>
         ReadManifestSlotMap(json, "\"vtables\"");
 
-    /// <summary>Canonical interface name → each method slot's SigKey in declaration order.</summary>
+    /// <summary>Interface registry name → each method slot's SigKey in declaration order.</summary>
     private static Dictionary<string, List<string>> ReadManifestInterfaces(string json) =>
         ReadManifestSlotMap(json, "\"interfaces\"");
 
@@ -3314,12 +3400,13 @@ internal static partial class PatchConverter
     /// <c>System.Collections.Generic.List`1</c>); the lookup key strips it and
     /// appends the arguments' <see cref="TypeDesc.ToString"/> rendering, the same
     /// key the base build wrote (<see cref="AbiContract.InstantiationKey"/>).</summary>
-    private static TypeDesc? ResolveExternalGeneric(
-        Dictionary<string, string> instantiations, string openDefName, TypeDesc[] args)
+    private static TypeDesc? ResolveExternalGeneric(Dictionary<string, string> instantiations,
+        string openDefName, TypeDesc[] args, string? classSuffix = null)
     {
-        int tick = openDefName.IndexOf('`');
+        // A nested definition keeps the arity of the type around it.
+        int tick = openDefName.IndexOf('`', openDefName.LastIndexOfAny(['+', '/']) + 1);
         string stripped = tick >= 0 ? openDefName.Substring(0, tick) : openDefName;
-        string key = AbiContract.InstantiationKey(stripped, args);
+        string key = AbiContract.InstantiationKey(stripped, args, classSuffix);
         return instantiations.TryGetValue(key, out string? mangled)
             ? TypeDesc.MakeExternalGeneric(mangled, args)
             : null;

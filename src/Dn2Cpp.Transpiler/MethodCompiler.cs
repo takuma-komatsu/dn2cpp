@@ -1826,6 +1826,8 @@ internal sealed partial class MethodCompiler : IEvalStack
                     TranslateGenericIntrinsic(dispatch, _method.Name, default);
                     return true;
                 }
+                if (Compilation.IsManagedTypeQuery(_method) && TryEmitManagedReflectionCall(_method, isCallvirt: false))
+                    return true;
                 if (closedOwner)
                     EmitClosedIntrinsicMember(owner, name, _method.Signature);
                 else

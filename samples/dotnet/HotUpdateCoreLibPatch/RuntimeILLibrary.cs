@@ -29,5 +29,7 @@ internal static partial class Program
         Console.WriteLine(new System.Collections.Generic.List<RuntimeBase>().Count);
         var values = new Plaque[2];
         Console.WriteLine(RuntimeILProbe.Vector(values) == values);
+        Func<int> hash = box.GetHashCode;
+        Console.WriteLine(hash() == box.GetHashCode());
     }
 }

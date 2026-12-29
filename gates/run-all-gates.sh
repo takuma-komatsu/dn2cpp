@@ -476,6 +476,7 @@ ORDERED_PROJECTS=(
     "samples/dotnet/HotUpdateBadPatchMulticast/HotUpdateBadPatchMulticast.csproj"
     "samples/dotnet/HotUpdateDirPatch1/HotUpdateDirPatch1.csproj"
     "samples/dotnet/HotUpdateDirPatch2/HotUpdateDirPatch2.csproj"
+    "samples/dotnet/HotUpdateReflectionEmit/HotUpdateReflectionEmit.csproj"
     "samples/dotnet/HotUpdateCoreLibBase/HotUpdateCoreLibBase.csproj"
     "samples/dotnet/HotUpdateCoreLibPatch/HotUpdateCoreLibPatch.csproj"
     "samples/dotnet/HotUpdateCoreLibBadPatch/HotUpdateCoreLibBadPatch.csproj"

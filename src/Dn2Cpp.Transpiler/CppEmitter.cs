@@ -407,6 +407,15 @@ internal sealed partial class CppEmitter
     /// call, only in a build that can be patched.</summary>
     public bool HotUpdateBase => _hotUpdateBase;
 
+    /// <summary>Whether a patch can derive from or implement <paramref name="c"/>. A closed
+    /// generic can be called, but only a type emitted at run time can extend one.</summary>
+    private bool IsPatchAncestor(ClassInfo c) => _hotUpdateBase
+        && (c.Context.TypeArgs.Length == 0 || _c.RuntimeEmitUsed)
+        && !IsOpaque(c) && !IsCanonicalWorld(c) && _c.KeepsReflectionMetadata(c);
+
+    private bool IsPatchBase(ClassInfo c) => !c.IsValueType && !c.IsEnum && !c.IsInterface
+        && !c.IsDelegate && !c.IsSealed && !IsRuntimeTemplateLevel(c) && IsPatchAncestor(c);
+
     public CppEmitter(Compilation c, IEmitBackend backend, bool hotUpdateBase = false)
     {
         _c = c;
@@ -563,7 +572,12 @@ internal sealed partial class CppEmitter
             if (c is { IsInterface: true } && usedInterfaces is not null)
                 MarkInterfaceUsed(c);
             if (c is not null && set.Add(c))
+            {
                 queue.Enqueue(c);
+                // Emitted IL names a nested type through the type around it.
+                if (_c.RuntimeEmitUsed)
+                    Add(Compilation.EnclosingClass(c));
+            }
         }
         // Whether marking itf's definition used released deferred implementer edges.
         bool MarkInterfaceUsed(ClassInfo itf)
@@ -809,6 +823,8 @@ internal sealed partial class CppEmitter
         }
         PrepareActivationConstructorRows(activationRoots, type => AddType(type, signatureRoot: true));
         DrainLayouts();
+        if (_c.RuntimeEmitUsed)
+            NoteEnclosingDefinitions(set.Where(c => !c.IsEnum && !IsCanonicalWorld(c)).ToList());
         // The reflection binder can construct field-layout and referenced-only
         // delegates, even when no newobj or typeof names their concrete type.
         foreach (var receiver in set.Concat(_c.ReferencedTypes).ToList())
@@ -821,6 +837,24 @@ internal sealed partial class CppEmitter
             _deferredInstantiations = deferredInstantiations;
         }
         return set;
+    }
+
+    // A generic definition around an emitted class is not a class itself, and it has a handle
+    // only where an instantiation is emitted or something names it.
+    private void NoteEnclosingDefinitions(List<ClassInfo> emitted)
+    {
+        var known = new HashSet<(Module, TypeDefinitionHandle)>(emitted.Select(c => (c.Module, c.Handle)));
+        foreach (var c in emitted)
+        {
+            if (c.Handle.IsNil || c.Context.TypeArgs.Length == 0)
+                continue;
+            var reader = c.Module.Reader;
+            for (var owner = reader.GetTypeDefinition(c.Handle).GetDeclaringType(); !owner.IsNil;
+                 owner = reader.GetTypeDefinition(owner).GetDeclaringType())
+                if (known.Add((c.Module, owner)) && !c.Module.ClassMap.ContainsKey(owner))
+                    _c.NoteTypeofOpenGenericDef(_c.GenericDefinitionKey(c.Module, owner),
+                        Compilation.ResolveOpenGenericDefKind(c.Module, owner), Compilation.GenericParamNames(c.Module, owner));
+        }
     }
 
     private bool IsReflectionDelegateBindCandidate(ClassInfo cls) =>
@@ -1230,13 +1264,9 @@ internal sealed partial class CppEmitter
             // per-instantiation metadata — no type-info, no registry row — so
             // they can neither appear in the manifest nor back an N2M
             // trampoline/bridge table entry; the per-real group members do.
-            // Closed generics can be called but cannot be patch ancestors.
             // Use the same dispatch owners for both manifests and the bridges.
-            bool PatchOwner(ClassInfo c) => c.Context.TypeArgs.Length == 0 && !IsOpaque(c)
-                && !IsCanonicalWorld(c) && _c.KeepsReflectionMetadata(c);
-            var patchBases = EmittedClasses.Where(c => !c.IsValueType && !c.IsEnum && !c.IsInterface
-                && !c.IsDelegate && !c.IsSealed && !IsRuntimeTemplateLevel(c) && PatchOwner(c)).ToList();
-            var patchInterfaces = EmittedClasses.Where(c => c.IsInterface && PatchOwner(c)).ToList();
+            var patchBases = EmittedClasses.Where(IsPatchBase).ToList();
+            var patchInterfaces = EmittedClasses.Where(c => c.IsInterface && IsPatchAncestor(c)).ToList();
             var delegateClasses = _delegateInvokerClasses.Where(c => !IsOpaque(c)
                 && !IsCanonicalWorld(c)).ToList();
             // Struct names actually declared in this image: a slot signature can
@@ -1246,7 +1276,11 @@ internal sealed partial class CppEmitter
             var declaredStructs = EmittedClasses.Select(c => c.CppStructName)
                 .ToHashSet(StringComparer.Ordinal);
             EmitN2MTrampolines(o.Data, patchBases, declaredStructs);
-            EmitN2MItfTrampolines(o.Data, patchInterfaces, declaredStructs);
+            // No patch can name IFormatProvider, whose type-info the runtime owns, but a type
+            // emitted at run time can implement it.
+            EmitN2MItfTrampolines(o.Data, !_c.RuntimeEmitUsed ? patchInterfaces
+                : [.. patchInterfaces, .. _referencedIntrinsicTis.Where(c => c is { IsInterface: true, IntrinsicCppName: not null })],
+                declaredStructs);
             EmitDelegateInterpBridges(o.Data, delegateClasses, declaredStructs);
             // Closed generic reference-type instantiations (collections, generic
             // delegates, generic interfaces): the manifest maps each one's
@@ -1256,23 +1290,41 @@ internal sealed partial class CppEmitter
                 .Where(c => c.GenericArity > 0 && c.Context.TypeArgs.Length > 0
                     && !c.IsValueType && !c.IsEnum && !IsOpaque(c) && !IsCanonicalWorld(c)
                     && !IsRuntimeTemplateLevel(c));
-            (string Key, string Mangled) Instantiation(ClassInfo c) =>
-                (AbiContract.InstantiationKey(_c.GenericDefFullName(c), c.Context.TypeArgs), c.FullName);
+            (string Key, string Mangled) Instantiation(ClassInfo c, bool registryNames)
+            {
+                string definition = _c.GenericDefFullName(c);
+                if (registryNames && Compilation.EnclosingTypeName(c) is { } enclosing)
+                    definition = enclosing + "+" + definition;
+                return (AbiContract.InstantiationKey(definition, c.Context.TypeArgs,
+                    registryNames ? "" : null), c.FullName);
+            }
             // The conditional default-reference verdicts ride along as a build-input
             // record: the base injects and the converter does not, so the converter needs
             // to know which shims the base carried to tell that expected asymmetry from a
             // wrong -r set. Outside the hash — see AbiContract.ManifestJson.
-            baseAbiJson = AbiContract.ManifestJson(abiHash, patchBases, patchInterfaces,
-                genericClasses.Select(Instantiation), _c.DefaultRefRecord);
+            var namedInterfaces = patchInterfaces.Where(c => c.Context.TypeArgs.Length == 0).ToList();
+            baseAbiJson = AbiContract.ManifestJson(abiHash, patchBases.Where(c => c.Context.TypeArgs.Length == 0),
+                namedInterfaces, genericClasses.Select(c => Instantiation(c, registryNames: false)), _c.DefaultRefRecord);
             if (_c.RuntimeIL)
             {
                 o.Header.AppendLine("void dn2cpp_install_runtime_il();");
                 // SignatureProvider rejects external non-primitive value types
-                // before the runtime converter can look up an instantiation.
+                // before the runtime converter can look up an instantiation. The arguments
+                // of a listed one are listed too, because its key contains their names.
                 var imports = genericClasses.Where(c => c.Context.TypeArgs.All(t =>
-                    t.Class is not { IsValueType: true } value || Compilation.WellKnownPrimitive(value.FullName) is not null));
+                    t.Class is not { IsValueType: true } value || Compilation.WellKnownPrimitive(value.FullName) is not null)).ToHashSet();
+                var arguments = new Queue<TypeDesc>(imports.SelectMany(c => c.Context.TypeArgs));
+                while (arguments.TryDequeue(out var argument))
+                {
+                    while (argument.Element is { } element)
+                        argument = element;
+                    if (argument.Class is { Context.TypeArgs.Length: > 0 } nested && imports.Add(nested))
+                        foreach (var inner in nested.Context.TypeArgs)
+                            arguments.Enqueue(inner);
+                }
                 EmitRuntimeIL(o.BeginDataBlock(), AbiContract.ManifestJson(abiHash,
-                    patchBases, patchInterfaces, imports.Select(Instantiation), _c.DefaultRefRecord));
+                    patchBases, namedInterfaces, imports.Select(c => Instantiation(c, registryNames: true)),
+                    _c.DefaultRefRecord, embedded: true));
             }
         }
         EmitAssemblyRegistry(o);
@@ -2336,6 +2388,7 @@ internal sealed partial class CppEmitter
     private bool HasReplacedBody(ClassInfo cls, MethodInfo m) =>
         m.Rva == 0 || m.IsSynthetic
         || CoreIntrinsics.BrHttpShim.Matches(cls.FullName, m.Name)
+        || _c.RuntimeEmitBodyOf(m) is not null
         || CoreIntrinsics.BrEnumStaticFormat.Matches(m)
         || CoreIntrinsics.BrEnumInstanceFormat.Matches(m)
         || CoreIntrinsics.BrEnumElementType.Matches(m)
@@ -2828,6 +2881,16 @@ internal sealed partial class CppEmitter
                                 if (emitBody is not null || diagnostics is not null)
                                 {
                                     string body = new MethodCompiler(_c, m, literals, _backend).CompileHttpShimBody();
+                                    emitBody?.Invoke(m, body);
+                                }
+                                compiledMethods.Add(m);
+                                continue;
+                            }
+                            if (_c.RuntimeEmitBodyOf(m) is { } runtimeEmit)
+                            {
+                                if (emitBody is not null || diagnostics is not null)
+                                {
+                                    string body = new MethodCompiler(_c, m, literals, _backend).CompileRuntimeEmitBody(runtimeEmit);
                                     emitBody?.Invoke(m, body);
                                 }
                                 compiledMethods.Add(m);
@@ -9656,12 +9719,12 @@ internal sealed partial class CppEmitter
     private static string ReadInterpSlot(string cppType, string slot) =>
         $"({cppType}){slot}.{InterpSlotMember(cppType)}";
 
-    private static void EmitInterpCall(StringBuilder sb, string retC, string[] paramCs, int firstArg, string call)
+    private static void EmitInterpCall(StringBuilder sb, string retC, string[] paramCs, int firstArg, string call, string[]? values = null)
     {
         for (int i = 0; i < paramCs.Length; i++)
         {
             int index = firstArg + i;
-            EmitInterpSlotStore(sb, $"s[{index}]", paramCs[i], $"a{index}");
+            EmitInterpSlotStore(sb, $"s[{index}]", paramCs[i], values?[i] ?? $"a{index}");
         }
         if (retC == "void")
             sb.AppendLine($"    {call};");
@@ -9669,7 +9732,20 @@ internal sealed partial class CppEmitter
             sb.AppendLine($"    return {ReadInterpSlot(retC, call)};");
     }
 
-    private static void EmitN2MTrampoline(StringBuilder sb, string fn, string retC, string[] paramCs, string call)
+    // What a trampoline stores for each argument: slots hold managed objects, so a
+    // headerless culture or format crosses in its wrapper. One it returns stays wrapped:
+    // every caller of a slot unwraps.
+    private static string[] N2MArguments(MethodInfo method, string[] paramCs)
+    {
+        var values = new string[paramCs.Length];
+        for (int i = 0; i < values.Length; i++)
+            values[i] = MethodCompiler.IsNfiCppType(paramCs[i])
+                ? MethodCompiler.NfiWrapExpr($"a{i + 1}", method.Signature.ParameterTypes[i]) : $"a{i + 1}";
+        return values;
+    }
+
+    private static void EmitN2MTrampoline(StringBuilder sb, string fn, string retC, string[] paramCs,
+        string[] values, string call)
     {
         var ps = new List<string> { "Dn2CppObject* a0" };
         for (int i = 0; i < paramCs.Length; i++)
@@ -9678,7 +9754,7 @@ internal sealed partial class CppEmitter
         sb.AppendLine("{");
         sb.AppendLine($"    Dn2CppInterpSlot s[{paramCs.Length + 1}];");
         sb.AppendLine("    s[0].ref = a0;");
-        EmitInterpCall(sb, retC, paramCs, firstArg: 1, call);
+        EmitInterpCall(sb, retC, paramCs, firstArg: 1, call, values);
         sb.AppendLine("}");
     }
 
@@ -9717,13 +9793,14 @@ internal sealed partial class CppEmitter
                 if (!TryGetInterpBridgeSignature(owner, declaredStructs, out var retC, out var paramCs))
                     continue;
 
-                string fnKey = slot + "|" + retC + "|" + string.Join(",", paramCs);
+                string[] values = N2MArguments(owner, paramCs);
+                string fnKey = slot + "|" + retC + "|" + string.Join(",", paramCs) + "|" + string.Join(",", values);
                 if (!fnBySig.TryGetValue(fnKey, out var fn))
                 {
                     fn = $"dn2cpp_n2m_{fnBySig.Count}";
                     fnBySig[fnKey] = fn;
                     string call = $"dn2cpp_interp_vcall({slot}, s, {paramCs.Length + 1})";
-                    EmitN2MTrampoline(bodies, fn, retC, paramCs, call);
+                    EmitN2MTrampoline(bodies, fn, retC, paramCs, values, call);
                 }
                 rows.Add($"{{ {slot}, \"{shape.Replace("\\", "\\\\").Replace("\"", "\\\"")}\", (const void*)&{fn} }}");
             }
@@ -9762,14 +9839,24 @@ internal sealed partial class CppEmitter
             for (int slot = 0; slot < itf.Methods.Count; slot++)
             {
                 var im = itf.Methods[slot];
-                if (!TryGetInterpBridgeSignature(im, declaredStructs, out var retC, out var paramCs))
+                if (_c.RuntimeIL && im.IsStatic)
                     continue;
+                if (!TryGetInterpBridgeSignature(im, declaredStructs, out var retC, out var paramCs))
+                {
+                    // The loader counts the slots of an interface map by these rows.
+                    rows.Add($"{{ {TypeInfoRef(itf, "hot-update N2M interface trampoline row")}, {slot}, nullptr }}");
+                    continue;
+                }
 
                 string fn = $"dn2cpp_n2m_itf_{fnCount++}";
                 string call = $"dn2cpp_interp_itfcall({TypeInfoRef(itf, "hot-update N2M interface trampoline")}, {slot}, s, {paramCs.Length + 1})";
-                EmitN2MTrampoline(bodies, fn, retC, paramCs, call);
+                EmitN2MTrampoline(bodies, fn, retC, paramCs, N2MArguments(im, paramCs), call);
                 rows.Add($"{{ {TypeInfoRef(itf, "hot-update N2M interface trampoline row")}, {slot}, (const void*)&{fn} }}");
             }
+            // Shared code dispatches on the canonical form, which implementers list too.
+            if (_c.CanonicalInterfaceOf(itf) is { } shared && HasCanonicalAliasRows(shared))
+                rows.Add($"{{ {TypeInfoRef(itf, "hot-update N2M interface trampoline row")}, -1, "
+                    + $"(const void*){TypeInfoRef(shared, "canonical form of a hot-update interface")} }}");
         }
 
         sb.AppendLine("// ---- hot-update N2M interface trampolines (docs/BPI-FORMAT.md) ----");
