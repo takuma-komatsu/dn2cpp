@@ -5,6 +5,8 @@ using OS = FixtureOS;
 
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
+bool supportsRuntimeIL = typeof(Dn2CppOptimizationOptions).GetProperty("RuntimeIL") is not null;
+Check(supportsRuntimeIL || !args.Contains("--require-runtime-il"), "--require-runtime-il requires a Godot fork with Runtime IL support");
 string work = args[0];
 Directory.CreateDirectory(work);
 File.WriteAllText(Path.Combine(work, "Game.dll"), "published input");
@@ -23,7 +25,13 @@ foreach (string platform in OS.PlatformFeatureMap.Keys)
     foreach (string name in names.Append("il_prestripping").Append("runtime_il"))
     {
         string key = "dotnet/dn2cpp/" + name;
-        var definition = definitions.Single(item => (string)((Godot.Collections.Dictionary)item["option"])["name"] == key);
+        var definition = definitions.SingleOrDefault(item => (string)((Godot.Collections.Dictionary)item["option"])["name"] == key);
+        if (name == "runtime_il" && !supportsRuntimeIL)
+        {
+            Check(definition is null, platform + " exposes runtime_il without Dn2CppOptimizationOptions.RuntimeIL");
+            continue;
+        }
+        if (definition is null) throw new InvalidOperationException(platform + " missing " + key);
         Check((bool)definition["default_value"] == (name != "runtime_il"), platform + " default " + name);
         Check((int)((Godot.Collections.Dictionary)definition["option"])["type"] == (int)Variant.Type.Bool, "boolean option");
         foreach (int backend in new[] { 0, 1, 2 })
@@ -307,6 +315,14 @@ Check(defaultWasmArguments.SequenceEqual(new[] { "-DDN2CPP_WASM_OPTIMIZATION_LEV
 wasmOptimizationRuns++;
 Console.WriteLine($"PASS: Web wasm optimization defaults, visibility, validation and configure arguments ({wasmOptimizationRuns} cases)");
 
+if (!supportsRuntimeIL)
+{
+    Console.Error.WriteLine("NOTE: Legacy Godot fork without Runtime IL support. Only the original export options were checked.");
+    return;
+}
+
+string converter = Path.Combine(work, "Dn2Cpp.Transpiler.dll");
+File.Delete(converter);
 const string runtimeKey = "dotnet/dn2cpp/runtime_il";
 const string extraKey = "dotnet/dn2cpp/extra_transpile_args";
 var game = new ExportProbe("windows", work);
@@ -323,7 +339,6 @@ Check(game.Generate().SequenceEqual([.. ordinary[..^2], "--ildiet-arg", "--runti
 ProjectSettings.Extra = [];
 game.Preset[runtimeKey] = true;
 ExpectInvalid(() => game.Generate(), "Dn2Cpp.Transpiler.dll");
-string converter = Path.Combine(work, "Dn2Cpp.Transpiler.dll");
 File.WriteAllText(converter, "converter");
 string[] withRuntimeIL = game.Generate();
 Check(withRuntimeIL.Count(arg => arg == "--runtime-il") == 1 && withRuntimeIL.Where(arg => arg != "--runtime-il").SequenceEqual(ordinary),
