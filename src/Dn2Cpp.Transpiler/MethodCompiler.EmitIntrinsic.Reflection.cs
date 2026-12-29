@@ -1055,6 +1055,27 @@ internal sealed partial class MethodCompiler
                 Push(StackKind.I4, "int32_t", $"dn2cpp_fieldref_is_public((Dn2CppFieldRef*)({f.Expr}))");
                 return true;
             }
+            case ("System.Reflection.FieldInfo", "GetValueDirect") when sig.Header.IsInstance
+                && sig.ParameterTypes is [{ Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.TypedReference }]
+                && sig.ReturnType is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Object }:
+            {
+                Comp.NeedsDirectFieldAccess = true;
+                var target = Pop();
+                var f = Pop();
+                Push(StackKind.Ref, "Dn2CppObject*", $"dn2cpp_fieldref_get_value_direct({Cast(f, "Dn2CppObject*")}, {target.Expr})");
+                return true;
+            }
+            case ("System.Reflection.FieldInfo", "SetValueDirect") when sig.Header.IsInstance && sig.ReturnType.IsVoid
+                && sig.ParameterTypes is [{ Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.TypedReference },
+                    { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Object }]:
+            {
+                Comp.NeedsDirectFieldAccess = true;
+                var value = Pop();
+                var target = Pop();
+                var f = Pop();
+                Emit($"dn2cpp_fieldref_set_value_direct({Cast(f, "Dn2CppObject*")}, {target.Expr}, {Cast(value, "Dn2CppObject*")});");
+                return true;
+            }
             // FieldInfo.GetValue(obj) / SetValue(obj, value): obj is the
             // instance (null for a static field); value types box on get / unbox on set.
             case ("System.Reflection.FieldInfo", "GetValue") when sig.ParameterTypes.Length == 1:

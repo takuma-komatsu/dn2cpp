@@ -1806,6 +1806,9 @@ internal sealed partial class Compilation
     /// delegate through that row.</summary>
     public bool NeedsDelegateInvokeRows { get; set; }
 
+    // Only images calling FieldInfo's direct accessors need unboxed receiver support.
+    internal bool NeedsDirectFieldAccess { get; set; }
+
     /// <summary>Non-blittable but marshalable value structs (string/bool/blittable/
     /// nested-blittable fields) passed to a P/Invoke by value or by ref. Each needs a
     /// generated native-layout <c>tn_&lt;Name&gt;</c> plus field-by-field marshal-in/out

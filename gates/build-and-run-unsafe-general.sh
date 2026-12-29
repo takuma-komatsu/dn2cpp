@@ -16,6 +16,7 @@
 # transpiled binary against real .NET on the same machine, so they agree.
 # Typed references retain their exact declared type and writable location,
 # including shared generic arguments and invalid refanyval casts.
+# FieldInfo.GetValueDirect / SetValueDirect read and write struct, class and static fields.
 # IL sizeof emits a layout even when it is a BCL struct's only use.
 # WASM=1 runs the same checks under node with the Web collector.
 # Diffed exact vs real .NET.
@@ -34,11 +35,16 @@ gate_capture_diff_files() {
     gate_output prefix "$output" "$out/assert-before-typedref.stdout" \
         --before '== typed references ==' --policy crlf || return 1
     gate_output byte-witness "$output" 'typedref complete' --policy crlf || return 1
-    gate_output select "$output" "$tail" --from 'typedref complete' --policy crlf || return 1
+    gate_output select "$output" "$tail" --from 'typedref complete' --through 'sizeof-only FILETIME=8' --policy crlf || return 1
     gate_assert_text "$tail" $'typedref complete\nsizeof-only FILETIME=8' || return 1
     gate_capture_ok "$out/assert-before-sizeof-only" run_bounded dotnet "$_CG_APP" before-sizeof-only || return 1
     gate_output prefix "$output" "$out/assert-before-sizeof-only.stdout" \
-        --before 'sizeof-only FILETIME=8' --policy crlf
+        --before 'sizeof-only FILETIME=8' --policy crlf || return 1
+    gate_capture_ok "$out/assert-before-direct-fields" run_bounded dotnet "$_CG_APP" before-direct-fields || return 1
+    gate_output prefix "$output" "$out/assert-before-direct-fields.stdout" \
+        --before '== direct fields ==' --policy crlf || return 1
+    gate_output byte-witness "$output" 'direct uninitialized=ArgumentException' --policy crlf || return 1
+    gate_output byte-witness "$output" 'direct handle=True/True/True' --policy crlf
 }
 
 gate_extra_asserts() {

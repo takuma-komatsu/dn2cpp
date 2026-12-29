@@ -30,6 +30,9 @@ namespace UnsafeGeneral
             if (args.Length > 0 && args[0] == "before-sizeof-only")
                 return;
             UnreachedStructSubset.Program.RunSizeofOnly();
+            if (args.Length > 0 && args[0] == "before-direct-fields")
+                return;
+            TypedReferenceSubset.Program.RunDirectFields();
         }
     }
 }

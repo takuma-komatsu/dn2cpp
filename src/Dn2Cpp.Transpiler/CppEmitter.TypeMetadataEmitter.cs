@@ -4175,7 +4175,7 @@ internal sealed partial class CppEmitter
                 // fields, so their thunks would not compile — leave those null (reflected
                 // GetValue/SetValue then throws). A value-type field is boxed/unboxed via
                 // its field type-info; a reference field passes the object pointer
-                // through; a value-type receiver's payload is at o+1.
+                // through. Direct access also accepts an unboxed struct location.
                 // An [InlineArray] struct lays its single field out as a C array
                 // (f_name[N]), which is neither copyable nor assignable — skip its thunks.
                 (string get, string set) = ("nullptr", "nullptr");
@@ -4191,7 +4191,8 @@ internal sealed partial class CppEmitter
                     && cls.IntrinsicCppName is null && cls.InlineArrayLength <= 0)
                 {
                     string cppT = CppTypes.Of(f.Type);
-                    bool isRef = cppT.EndsWith("*");
+                    bool isTypeHandle = IsRuntimeTypeHandleValue(f.Type);
+                    bool isRef = cppT.EndsWith("*") && !isTypeHandle;
                     // The spelling the member is actually declared with: a
                     // shared struct layout carries the canonical owner's erased
                     // field types, so both accessors use that storage spelling
@@ -4206,6 +4207,14 @@ internal sealed partial class CppEmitter
                         : (cls.IsValueType
                             ? $"(({cls.CppStructName}*)((Dn2CppObject*)o + 1))->{f.CppName}"
                             : $"(({cls.CppStructName}*)o)->{f.CppName}");
+                    string? directSlot = null;
+                    if (_c.NeedsDirectFieldAccess && cls.IsValueType && !cls.IsByRefLike && !f.IsStatic
+                        && f.Type.Kind is not (TypeKind.Pointer or TypeKind.ByRef))
+                    {
+                        attrs |= 0x20; // DN2CPP_FLDA_DIRECT
+                        directSlot = $"dn2cpp_field_payload(o) + offsetof({cls.CppStructName}, {f.CppName})";
+                        access = $"dn2cpp_field_load<decltype({cls.CppStructName}::{f.CppName})>({directSlot})";
+                    }
                     string getName = $"fldget_{cls.CppName}_{f.CppName}";
                     string setName = $"fldset_{cls.CppName}_{f.CppName}";
                     var pointerSpelling = f.Type.Kind == TypeKind.Pointer
@@ -4266,12 +4275,29 @@ internal sealed partial class CppEmitter
                     // A null value stores the default. The dispatcher converts null
                     // through the row's field type, which reads Object for a value type
                     // the image emits no type-info for.
-                    string value = isRef
-                        ? $"({memberT})val"
-                        : $"val == nullptr ? {memberT}{{}} : *({memberT}*)((char*)val + sizeof(Dn2CppObject))";
+                    string value;
+                    if (isRef)
+                        value = $"({memberT})val";
+                    else
+                    {
+                        string empty = isTypeHandle ? "nullptr" : $"{memberT}{{}}";
+                        string payload = directSlot is not null || isTypeHandle
+                            ? $"dn2cpp_field_load<{memberT}>(val + 1)"
+                            : $"*({memberT}*)((char*)val + sizeof(Dn2CppObject))";
+                        value = $"val == nullptr ? {empty} : {payload}";
+                    }
                     bool refs = f.Type.ContainsGcReferences();
-                    string setBody = ensure + MethodCompiler.StoreValue(access, value, refs);
-                    if (refs)
+                    string setBody;
+                    if (directSlot is not null)
+                    {
+                        // The field can be narrower than its box. Convert through the
+                        // actual storage type and dirty only the destination location.
+                        string copy = refs ? "dn2cpp_gc_memmove_refs" : "std::memcpy";
+                        setBody = $"decltype({cls.CppStructName}::{f.CppName}) v = {value}; {copy}({directSlot}, &v, sizeof(v));";
+                    }
+                    else
+                        setBody = ensure + MethodCompiler.StoreValue(access, value, refs);
+                    if (refs && directSlot is null)
                     {
                         if (f.IsStatic)
                         {

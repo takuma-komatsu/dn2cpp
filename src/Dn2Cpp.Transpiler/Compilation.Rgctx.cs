@@ -780,6 +780,8 @@ internal sealed partial class Compilation
         "dn2cpp_assembly_get_manifest_resource_", // names/bytes
         "dn2cpp_fieldref_get_value(",
         "dn2cpp_fieldref_set_value(",
+        "dn2cpp_fieldref_get_value_direct(",
+        "dn2cpp_fieldref_set_value_direct(",
         "dn2cpp_fieldref_get_raw_constant_value(",
         "dn2cpp_memberinfo_name(",
         "dn2cpp_type_name(",

@@ -212,7 +212,8 @@ internal static class ReflectionApis
         or "GetParameters" or "get_ReturnParameter" or "get_ParameterType" or "get_FieldType" or "get_PropertyType" or "get_ReturnType"
         or "GetElementType" or "MakeArrayType" or "GetGenericTypeDefinition" or "GetGenericArguments"
         or "get_GenericTypeArguments" or "get_BaseType" or "MakeGenericType" or "MakeGenericMethod"
-        or "Invoke" or "GetValue" or "SetValue" or "AddEventHandler" or "RemoveEventHandler" or "InvokeMember"
+        or "Invoke" or "GetValue" or "SetValue" or "GetValueDirect" or "SetValueDirect"
+        or "AddEventHandler" or "RemoveEventHandler" or "InvokeMember"
         or "CreateInstance" or "CreateInstanceDefaultCtor" or "CreateInstanceOfT" or "CallDefaultStructConstructor" or "CreateDelegate" or "DynamicInvoke" or "get_Method"
         or "GetCustomAttributes" or "GetCustomAttribute" or "IsDefined" or "GetCustomAttributesData"
         or "get_CustomAttributes" or "RunClassConstructor" or "GetUninitializedObject"
@@ -706,12 +707,14 @@ internal static class ReflectionApis
         bool plain = hasThis && arity == 0;
         switch (name)
         {
-            case "GetValue":
+            case "GetValue" or "GetValueDirect":
                 return Shape(OnReceiver(ReflectionOp.FieldGet, ReflectionOpKind.Execute) with { Instance = 0 },
-                    plain && Sig(ps, TObject));
-            case "SetValue":
+                    plain && Sig(ps, name == "GetValue" ? TObject : "System.TypedReference"));
+            case "SetValue" or "SetValueDirect":
             {
                 var api = OnReceiver(ReflectionOp.FieldSet, ReflectionOpKind.Execute) with { Instance = 0, Value = 1 };
+                if (name == "SetValueDirect")
+                    return Shape(api, plain && Sig(ps, "System.TypedReference", TObject));
                 if (plain && Sig(ps, TObject, TObject))
                     return api;
                 if (plain && Sig(ps, TObject, TObject, TFlags, TBinder, TCulture))
@@ -974,7 +977,7 @@ internal static class ReflectionRoutes
     internal static bool BindsReflectedMethod(ReflectionOp op) =>
         op is ReflectionOp.CreateDelegate or ReflectionOp.CreateDelegateNamed;
 
-    /// <summary>FieldInfo.GetValue and Type.InvokeMember, which can box a user value type
+    /// <summary>FieldInfo reads and Type.InvokeMember, which can box a user value type
     /// and run its virtual dispatch without an IL box or a reflective invocation.</summary>
     internal static bool ReadsReflectedField(ReflectionOp op) => op is ReflectionOp.FieldGet or ReflectionOp.InvokeMember;
 
