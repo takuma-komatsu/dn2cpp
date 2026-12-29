@@ -1316,19 +1316,10 @@ internal sealed partial class MethodCompiler
                 // ever an edge.
                 if (TryEmitMemberRefIntercept(CoreIntrinsics.MrWideIntTryFormat, mr, mrParent, mrName, Sig))
                     return;
-                // Only a statically known Console.Error singleton can write straight
-                // to stderr. A TextWriter local or another writer needs its vtable.
-                if (mrParent == "System.IO.TextWriter"
-                    && mrName is "Write" or "WriteLine")
-                {
-                    var twSig = Sig();
-                    if (_c.ConsoleErrorWriterCppType is { } ewCpp
-                        && _stack[_stack.Count - 1 - twSig.ParameterTypes.Length].CppType == ewCpp)
-                    {
-                        EmitIntrinsic("System.IO.TextWriter", mrName, twSig);
-                        return;
-                    }
-                }
+                // Only --measure without CoreLib models stderr as a raw stream.
+                if (mrParent == "System.IO.TextWriter" && mrName is "Write" or "WriteLine"
+                    && TryMeasureErrorWrite(mrName, Sig()))
+                    return;
                 if (TryEmitMemberRefIntercept(CoreIntrinsics.MrTypeInfoDeclaredMembers,
                         mr, mrParent, mrName, Sig))
                     return;

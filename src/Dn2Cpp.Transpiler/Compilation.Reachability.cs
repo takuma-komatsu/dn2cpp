@@ -4098,6 +4098,83 @@ internal sealed partial class Compilation
         return factory;
     }
 
+    private bool _usesConsoleOutWriter;
+
+    // A formatting callback can be discovered as late as body lowering. Check
+    // the input references up front so the route cannot change between writes
+    // or passes. Exposing Out makes its monitor and NewLine observable. Buffer
+    // overloads also need the writer, so all stdout calls must share its lock.
+    private bool MayAccessConsoleOut()
+    {
+        foreach (var module in Modules)
+        {
+            var reader = module.Reader;
+            foreach (var handle in reader.TypeReferences)
+            {
+                var type = reader.GetTypeReference(handle);
+                if (!reader.StringComparer.Equals(type.Name, "Console")
+                    || !reader.StringComparer.Equals(type.Namespace, "System"))
+                    continue;
+                foreach (var reference in reader.MemberReferences)
+                {
+                    var member = reader.GetMemberReference(reference);
+                    if (member.Parent != handle)
+                        continue;
+                    string name = reader.GetString(member.Name);
+                    if (name is "get_Out" or "SetOut" || name is "Write" or "WriteLine"
+                        && IsConsoleBufferWrite(member.DecodeMethodSignature(SigProvider, GenericContext.Empty)))
+                        return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static bool IsConsoleBufferWrite(MethodSignature<TypeDesc> signature) =>
+        signature.ParameterTypes is [{ Kind: TypeKind.SZArray }, ..]
+        || signature.ParameterTypes is [var buffer] && CoreIntrinsics.IsCharSpan(buffer);
+
+    private MethodInfo ConsoleWriterMethod(string name, MethodSignature<TypeDesc>? signature = null)
+    {
+        var (module, handle) = RequireShimType("Dn2Cpp.Runtime", "Dn2CppConsoleWriter", "console text output")[0];
+        if (!module.ClassMap.TryGetValue(handle, out var owner) || owner.BaseClass is null)
+            throw new NotSupportedException("Console text output requires CoreLib and a matching Dn2Cpp.Runtime.dll.");
+        var method = owner.EnsureMembers().Methods.FirstOrDefault(m => m.IsStatic && m.Name == name && m.Rva != 0
+            && (signature is { } sig ? SameParameterTypes(m.Signature, sig) : m.Signature.ParameterTypes.Length == 0))
+            ?? throw new NotSupportedException($"Console.{name} requires a matching Dn2Cpp.Runtime.dll.");
+        if (!Reachable.Contains(method))
+        {
+            Reach(method);
+            DrainIfIdle();
+        }
+        return method;
+    }
+
+    // Discovery and lowering must agree on both the receiver and the virtual
+    // slot. A formatter or writer override may itself redirect either stream.
+    internal (MethodInfo? Getter, MethodInfo Target)? ConsoleWriterCall(string name, MethodSignature<TypeDesc> signature)
+    {
+        if (name is "get_Out" or "SetOut" or "SetError" || name == "get_Error" && signature.ReturnType.Class is not null)
+            return (null, ConsoleWriterMethod(name, signature));
+        if (!_usesConsoleOutWriter || name is not ("Write" or "WriteLine"))
+            return null;
+        if (signature.ParameterTypes is [{ IsString: true }, { Kind: TypeKind.SZArray }])
+            return (null, ConsoleWriterMethod(name + "Format", signature));
+
+        var getter = ConsoleWriterMethod("get_Out");
+        var writer = FindClassByFullName("System.IO.TextWriter");
+        var method = writer?.EnsureMembers().Methods.FirstOrDefault(m => m.IsVirtual && m.Name == name
+            && SameParameterTypes(m.Signature, signature))
+            ?? throw new NotSupportedException($"Console.{name} requires the matching TextWriter overload in CoreLib.");
+        if (!_usedVirtualDecls.Contains(method) || !Reachable.Contains(method))
+        {
+            Reach(method);
+            ReachUsedVirtual(method);
+            DrainIfIdle();
+        }
+        return (getter, method);
+    }
+
     internal MethodInfo StringBuilderFormatWithTempSpace(TypeDesc valueType)
     {
         var (module, handle) = RequireShimType("Dn2Cpp.Runtime", "StringBuilderFormat",
@@ -4172,60 +4249,6 @@ internal sealed partial class Compilation
         // members (e.g. Contains -> IndexOf -> EqualityComparer<T>); the emit fixpoint
         // then compiles them.
         DrainReachability();
-        return (cls, ctor);
-    }
-
-    /// <summary>The writer reached by <c>Console.Error</c>. The emitter uses its
-    /// constructor for the singleton accessor and its type for direct writes.</summary>
-    internal (ClassInfo Cls, MethodInfo Ctor)? ConsoleErrorWriterInfo { get; private set; }
-
-    // A partial --measure load set can resolve the shim but lack its TextWriter base.
-    private bool _consoleErrorWriterResolved;
-
-    /// <summary>The C++ receiver type (<c>t_…*</c>) a <c>Console.get_Error</c> result carries
-    /// once the writer has been resolved, or null before then. The TextWriter Write/WriteLine
-    /// intercept keys its fast path on this: a receiver of exactly this type is the
-    /// non-spilled singleton (direct dn2cpp_textwriter_* write); anything else (a spilled
-    /// base <c>System.IO.TextWriter*</c> local) falls through to real vtable dispatch.</summary>
-    internal string? ConsoleErrorWriterCppType =>
-        ConsoleErrorWriterInfo is { } i ? i.Cls.CppStructName + "*" : null;
-
-    /// <summary>Reaches the managed <c>Console.Error</c> singleton and its write
-    /// overrides so a receiver stored in a <c>TextWriter</c> local supports virtual
-    /// dispatch. Returns null if the supplied metadata omits the base.</summary>
-    internal (ClassInfo Cls, MethodInfo Ctor)? ConsoleErrorWriter()
-    {
-        if (_consoleErrorWriterResolved)
-            return ConsoleErrorWriterInfo;
-        const string Need = "returning a managed writer from Console.Error";
-        var cands = RequireShimType("Dn2Cpp.Runtime", "Dn2CppConsoleWriter", Need);
-        var (mod, tdh) = cands[0];
-        if (!mod.ClassMap.TryGetValue(tdh, out var cls))
-            throw new NotSupportedException(
-                "Dn2Cpp.Runtime.Dn2CppConsoleWriter could not be resolved from the loaded "
-                + "Dn2Cpp.Runtime.dll (stale or mismatched shim). It is needed for " + Need + ".");
-        // Cache only successful lookups so --measure records a stale-shim gap in
-        // every affected body.
-        if (cls.BaseClass is null)
-        {
-            _consoleErrorWriterResolved = true;
-            return null;
-        }
-        var ctor = ParameterlessCtor(cls)
-            ?? throw new NotSupportedException(
-                "Dn2Cpp.Runtime.Dn2CppConsoleWriter has no parameterless constructor: the loaded "
-                + "Dn2Cpp.Runtime.dll is stale or does not match this dn2cpp. It is needed for "
-                + Need + ".");
-        NoteReferencedType(cls);
-        ReachAllocatedType(cls);
-        Reach(ctor);
-        // Reaching happens during emit (after the initial scan); drain now so the
-        // just-reached override bodies (WriteLine(string) -> ConsoleRuntime.ErrWriteLine,
-        // …) and the base TextWriter ctor chain are pulled into the tree before the emit
-        // fixpoint compiles them.
-        DrainReachability();
-        ConsoleErrorWriterInfo = (cls, ctor);
-        _consoleErrorWriterResolved = true;
         return (cls, ctor);
     }
 

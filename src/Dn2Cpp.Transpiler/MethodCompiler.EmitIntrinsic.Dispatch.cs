@@ -113,17 +113,22 @@ internal sealed partial class MethodCompiler
             throw new NotSupportedException($"Console.{(newline ? "WriteLine" : "Write")}({p}) is not supported yet");
     }
 
-    /// <summary>Only the known <c>Console.Error</c> receiver may use the stderr
-    /// stream directly. Measuring a body without CoreLib supplies the raw stream
-    /// handle here.</summary>
-    private string PopTextWriterReceiver()
+    private bool TryMeasureErrorWrite(string name, MethodSignature<TypeDesc> sig)
     {
-        var recv = Pop();
-        string expected = Comp.ConsoleErrorWriterCppType ?? "Dn2CppTextWriter*";
-        if (recv.CppType != expected)
-            throw new NotSupportedException(
-                "System.IO.TextWriter members are only supported on Console.Error (the stderr writer)");
-        return "dn2cpp_console_error()";
+        if (Peek(sig.ParameterTypes.Length + 1).CppType != "Dn2CppTextWriter*")
+            return false;
+        if (sig.ParameterTypes.Length == 0 && name == "WriteLine")
+        {
+            Pop();
+            Emit("dn2cpp_textwriter_writeline_empty(dn2cpp_console_error());");
+            return true;
+        }
+        if (sig.ParameterTypes is not [var p] || p.Kind != TypeKind.Primitive && !IsDecimal(p))
+            return false;
+        var arg = Pop();
+        Pop();
+        EmitConsoleWrite(arg, p, newline: name == "WriteLine", writer: "dn2cpp_console_error()");
+        return true;
     }
 
     /// <summary>True for the Console composite-format overloads we map: a string

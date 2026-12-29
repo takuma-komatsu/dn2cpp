@@ -127,6 +127,25 @@ internal sealed partial class MethodCompiler
                 return true;
             }
 
+            case ("System.Console", "get_Error") when sig.ReturnType.Class is null: // --measure without CoreLib
+                Push(StackKind.Ref, "Dn2CppTextWriter*", "dn2cpp_console_error()");
+                return true;
+            case ("System.Console", _) when Comp.ConsoleWriterCall(name, sig) is { } call:
+            {
+                if (call.Getter is { } getter)
+                {
+                    // The static call's arguments have run. Fetch Out now and
+                    // forward the original arguments to the exact virtual slot.
+                    var args = new StackEntry[sig.ParameterTypes.Length];
+                    for (int i = args.Length - 1; i >= 0; i--)
+                        args[i] = Pop();
+                    EmitManagedCall(getter, isCallvirt: false);
+                    foreach (var arg in args)
+                        PushEntry(arg);
+                }
+                EmitManagedCall(call.Target, isCallvirt: call.Getter is not null);
+                return true;
+            }
             case ("System.Console", "WriteLine") when sig.ParameterTypes.Length == 0:
                 Emit("dn2cpp_console_writeline_empty();");
                 return true;
@@ -161,43 +180,6 @@ internal sealed partial class MethodCompiler
             {
                 string fmt = BuildStringFormatExprSpan(sig);
                 Emit($"dn2cpp_console_write_str({fmt});");
-                return true;
-            }
-
-            // AOT uses the managed singleton so a spilled TextWriter dispatches through
-            // its vtable. A --measure run without CoreLib can model direct stderr writes.
-            case ("System.Console", "get_Error"):
-            {
-                if (Comp.ConsoleErrorWriter() is { } ew)
-                    PushEntry(new StackEntry("dn2cpp_console_error_writer()", StackKind.Ref,
-                        ew.Cls.CppStructName + "*", StaticType: TypeDesc.MakeClass(ew.Cls)));
-                else
-                    Push(StackKind.Ref, "Dn2CppTextWriter*", "dn2cpp_console_error()");
-                return true;
-            }
-            // Write/WriteLine on that TextWriter. The receiver must be the get_Error writer
-            // (PopTextWriterReceiver throws loudly otherwise — no silent carve-out); the
-            // value is rendered with the same per-type formatting as Console.Write/WriteLine
-            // but routed to the writer's stream. Composite-format / char[] / other overloads
-            // are not reached by the console closure and fall through to a loud NotSupported.
-            case ("System.IO.TextWriter", "WriteLine") when sig.ParameterTypes.Length == 0:
-            {
-                string w = PopTextWriterReceiver();
-                Emit($"dn2cpp_textwriter_writeline_empty({w});");
-                return true;
-            }
-            case ("System.IO.TextWriter", "WriteLine") when sig.ParameterTypes.Length == 1:
-            {
-                var arg = Pop();
-                string w = PopTextWriterReceiver();
-                EmitConsoleWrite(arg, sig.ParameterTypes[0], newline: true, writer: w);
-                return true;
-            }
-            case ("System.IO.TextWriter", "Write") when sig.ParameterTypes.Length == 1:
-            {
-                var arg = Pop();
-                string w = PopTextWriterReceiver();
-                EmitConsoleWrite(arg, sig.ParameterTypes[0], newline: false, writer: w);
                 return true;
             }
 
