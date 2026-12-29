@@ -890,7 +890,7 @@ test_package_smoke() (
     done
     printf '#!/usr/bin/env bash\nexit 0\n' > "$node" && chmod +x "$node" || return 1
     for rel in bin/ildiet/{LICENSE.txt,Mono.Cecil.LICENSE.txt,runtime-LICENSE.TXT,runtime-THIRD-PARTY-NOTICES.TXT} \
-            bin/{Dn2Cpp.Runtime,DnZlib,DnBrotli,DnZstd,DnHttp}.dll \
+            bin/{Dn2Cpp.Runtime,Dn2Cpp.Transpiler,DnZlib,DnBrotli,DnZstd,DnHttp}.dll \
             prebuilt/host/runtime.lib emsdk/{.emsdk-stamp,emsdk.json,emscripten/.emscripten}; do
         printf '%s\n' "$rel" > "$bundle/$rel" || return 1
     done

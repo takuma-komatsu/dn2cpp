@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """Exercise the editor's option and argument code without launching native builds."""
+import argparse
 import os
 import pathlib
 import re
 import subprocess
-import sys
 from xml.sax.saxutils import escape
 
-fork, output = map(pathlib.Path, sys.argv[1:])
+parser = argparse.ArgumentParser(allow_abbrev=False)
+parser.add_argument('fork', type=pathlib.Path)
+parser.add_argument('output', type=pathlib.Path)
+parser.add_argument('--require-runtime-il', action='store_true', help='Fail if the fork lacks Runtime IL export support')
+args = parser.parse_args()
+fork, output = args.fork, args.output
 tfm = os.environ.get('TFM', 'net11.0')
 source_dir = fork / 'modules/mono/editor/GodotTools/GodotTools/Export'
 plugin = (source_dir / 'ExportPlugin.cs').read_text(encoding='utf-8')
@@ -51,4 +56,7 @@ helper = escape(str((source_dir / 'Dn2CppOptimizationOptions.cs').resolve()), {'
   <ItemGroup><Compile Include="{helper}" Link="Dn2CppOptimizationOptions.cs" /></ItemGroup>
 </Project>
 ''', encoding='utf-8')
-subprocess.run(['dotnet', 'run', '--project', str(output / 'ExportOptions.csproj'), '-c', os.environ.get('CONFIG', 'Release'), '--', str(output.resolve() / 'work')], check=True)
+fixture_args = [str(output.resolve() / 'work')]
+if args.require_runtime_il:
+    fixture_args.append('--require-runtime-il')
+subprocess.run(['dotnet', 'run', '--project', str(output / 'ExportOptions.csproj'), '-c', os.environ.get('CONFIG', 'Release'), '--', *fixture_args], check=True)
