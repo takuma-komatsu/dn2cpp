@@ -251,17 +251,21 @@ Instance* close(const Dn2CppRetainedIL& source, const Dn2CppTypeInfo* existing,
     {
         auto* arg = args[i];
         if (arg->name == nullptr || arg->genericArgCount != 0 || (arg->flags & (DN2CPP_TF_ARRAY | DN2CPP_TF_PATCH)) != 0
-            || ((arg->flags & DN2CPP_TF_VALUETYPE) != 0 && arg != &dn2cpp_int32_type
-                && arg != &dn2cpp_int64_type && arg != &dn2cpp_bool_type && arg != &dn2cpp_char_type
-                && arg != &dn2cpp_single_type && arg != &dn2cpp_double_type))
+            || ((arg->flags & DN2CPP_TF_VALUETYPE) != 0
+                && (arg->flags & (DN2CPP_TF_PRIMITIVE | DN2CPP_TF_ENUM)) == 0))
             refuse(source, "unsupported generic argument ABI");
-        // Named signature leaves use the base registry. Never substitute a
-        // same-named type from a different module in a closed signature.
-        if ((arg->flags & DN2CPP_TF_VALUETYPE) == 0 && arg != &dn2cpp_string_type && arg != &dn2cpp_object_type
-            && dn2cpp_type_registry_find(arg->name, static_cast<int32_t>(std::strlen(arg->name))) != arg)
-            refuse(source, "ambiguous or missing type argument metadata");
+        std::string name = arg->name;
+        if ((arg->flags & DN2CPP_TF_PRIMITIVE) == 0 && arg != &dn2cpp_string_type && arg != &dn2cpp_object_type)
+        {
+            // Named signature leaves use the base registry. Never substitute a
+            // same-named type from a different module in a closed signature.
+            if (dn2cpp_type_registry_find(arg->name, static_cast<int32_t>(std::strlen(arg->name))) != arg)
+                refuse(source, "ambiguous or missing type argument metadata");
+            if (const char* assembly = dn2cpp_ti_assembly_name(arg))
+                name = name + ", " + assembly;
+        }
         dn2cpp_gc_store_ref(&item->args[i], arg);
-        dn2cpp_gc_store_ref(&names->data[i], reinterpret_cast<Dn2CppObject*>(managed(arg->name)));
+        dn2cpp_gc_store_ref(&names->data[i], reinterpret_cast<Dn2CppObject*>(managed(name.c_str())));
     }
     auto* image = dn2cpp_newarr_n(source.size, 1);
     std::memcpy(image->data, source.bytes, source.size);

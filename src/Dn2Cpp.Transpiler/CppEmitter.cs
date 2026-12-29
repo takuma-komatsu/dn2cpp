@@ -9585,15 +9585,26 @@ internal sealed partial class CppEmitter
         return declaredStructs.Contains(bare);
     }
 
-    // Dn2CppInterpSlot sign-extends i32 in i, widens f32 in f and carries all pointers in ref.
+    // Dn2CppInterpSlot sign-extends i32 and native ints in i, widens f32 in f and carries all pointers in ref.
     private static string? InterpSlotMember(string cppType) => cppType switch
     {
         "int32_t" or "int64_t" => "i",
         "float" or "double" => "f",
+        _ when InterpSignedType(cppType) is not null => "i",
         _ => cppType.EndsWith("*", StringComparison.Ordinal) ? "ref" : null,
     };
 
-    private static bool TryGetInterpBridgeSignature(MethodInfo method, IReadOnlySet<string> declaredStructs,
+    // The signed type whose extension puts an unsigned or native integer in its slot form.
+    // Only in-memory conversion implements signatures over these.
+    private static string? InterpSignedType(string cppType) => cppType switch
+    {
+        "uint32_t" => "int32_t",
+        "uint64_t" => "int64_t",
+        "intptr_t" or "uintptr_t" => "intptr_t",
+        _ => null,
+    };
+
+    private bool TryGetInterpBridgeSignature(MethodInfo method, IReadOnlySet<string> declaredStructs,
         out string retC, out string[] paramCs)
     {
         // BuildVtables skips interfaces, so this can be the first decode.
@@ -9614,7 +9625,8 @@ internal sealed partial class CppEmitter
         }
 
         bool CanMarshal(string cppType) =>
-            InterpSlotMember(cppType) is not null && StructDeclared(cppType, declaredStructs);
+            InterpSlotMember(cppType) is not null && StructDeclared(cppType, declaredStructs)
+            && (InterpSignedType(cppType) is null || _c.RuntimeConverter is not null);
 
         if (retC != "void" && !CanMarshal(retC))
             return false;
@@ -9627,6 +9639,8 @@ internal sealed partial class CppEmitter
     private static void EmitInterpSlotStore(StringBuilder sb, string slot, string cppType, string value)
     {
         string member = InterpSlotMember(cppType)!;
+        if (InterpSignedType(cppType) is { } signed)
+            value = $"({signed}){value}";
         sb.AppendLine(member == "ref"
             ? $"    {slot}.ref = (void*){value};"
             : $"    {slot}.{member} = {value};");
@@ -9672,11 +9686,12 @@ internal sealed partial class CppEmitter
     /// arguments into interpreter slots, and forwards to dn2cpp_interp_vcall
     /// with its baked slot number; the slot bake is safe because every slot's
     /// signature is a V line of the hashed ABI contract (slot freeze). Slots
-    /// whose shape falls outside the bridged surface (by-value structs,
-    /// unsigned/native ints, …) get no bridge — the patch converter's method
-    /// fence rejects overrides of those shapes at bake time, and a mismatched
-    /// BPI fails loudly at load.</summary>
-    private static void EmitN2MTrampolines(StringBuilder sb, IReadOnlyList<ClassInfo> vtableClasses,
+    /// whose shape falls outside the bridged surface (by-value structs, …) get
+    /// no bridge — the patch converter's method fence rejects overrides of
+    /// those shapes at bake time, and a mismatched BPI fails loudly at load.
+    /// Unsigned and native ints are bridged for in-memory conversion
+    /// only.</summary>
+    private void EmitN2MTrampolines(StringBuilder sb, IReadOnlyList<ClassInfo> vtableClasses,
         IReadOnlySet<string> declaredStructs)
     {
         var bodies = new StringBuilder();

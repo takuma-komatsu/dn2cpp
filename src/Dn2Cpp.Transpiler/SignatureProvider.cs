@@ -27,9 +27,13 @@ internal sealed class SignatureProvider : ISignatureTypeProvider<TypeDesc, objec
         if (_compilation.ResolveTypeRef(_compilation.ModuleOf(reader), handle) is { } resolved)
             return resolved;
         var external = _compilation.ExternalTypeRef(_compilation.ModuleOf(reader), handle);
-        if (_compilation.RuntimeImports is not null && rawTypeKind == (byte)SignatureTypeKind.ValueType)
-            return Compilation.WellKnownPrimitive(external.ExternalName!)
-                ?? throw new NotSupportedException($"RunIL: unsupported value type ABI {external}");
+        if (_compilation.RuntimeImports is { } imports && rawTypeKind != 0)
+        {
+            bool isValueType = rawTypeKind == (byte)SignatureTypeKind.ValueType;
+            if (isValueType && Compilation.WellKnownPrimitive(external.ExternalName!) is { } primitive)
+                return primitive;
+            imports.NoteKind(external, isValueType);
+        }
         return external;
     }
 

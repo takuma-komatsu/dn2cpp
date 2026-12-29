@@ -21,7 +21,7 @@
 #define DN2CPP_BPI_MAGIC "DN2BPI\0"
 // The only format version the loader accepts: +1 on any change a BPI of another
 // version would misread, a record layout or an import identity (sigShape).
-#define DN2CPP_BPI_VERSION 5u
+#define DN2CPP_BPI_VERSION 6u
 
 // Header.flags bits (offset 12). Filters require support in both encodings.
 #define DN2CPP_BPI_FLAG_REGCODE 0x1u
@@ -101,13 +101,22 @@ struct Dn2CppBpiImport
     uint32_t sigShapeOff;    // StringPool; overload discrimination + bridge ABI shape
     uint32_t aux0;           // Method: parameter count (excluding this) in the low
                              // 16 bits, bit16 = instance (a this slot precedes the
-                             // args). Else 0.
+                             // args), DN2CPP_BPI_CALL_*. Type: bit0 = an SZArray,
+                             // bit1 = a by-ref. Else 0.
     uint32_t aux1;           // Method: LocalSigTable index of the [return, params...]
                              // EntityRef run (paramCount+1 entries; return is
                              // 0xFFFFFFFF for void). Field: the field type's
-                             // EntityRef. Else 0.
+                             // EntityRef. Array or by-ref: its element's. Else 0.
 };
 static_assert(sizeof(Dn2CppBpiImport) == 24, "BPI import record is 24 bytes");
+
+#define DN2CPP_BPI_TYPE_SZARRAY 0x1u
+#define DN2CPP_BPI_TYPE_BYREF 0x2u
+// The receiver is a managed pointer to the declaring type, a value type.
+#define DN2CPP_BPI_CALL_BY_ADDRESS 0x20000u
+// With BY_ADDRESS: one more EntityRef after the signature run names the type whose
+// method a box of the value runs when the value type has no row of its own for it.
+#define DN2CPP_BPI_CALL_CONSTRAINED 0x40000u
 
 #define DN2CPP_BPI_IMPORT_TYPE 1u
 #define DN2CPP_BPI_IMPORT_METHOD 2u

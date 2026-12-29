@@ -184,6 +184,22 @@ internal enum RegOp : ushort
     R_RETHROW = 158,
     R_EXT = 159, // reserved (verifier-rejected)
     R_ENDFILTER = 160,
+    // general forms whose sub-operation rides a payload
+    R_CONV = 161,
+    R_BIN = 162,
+    R_SWITCH = 163,
+    R_BOX = 164,
+    R_UNBOX_ANY = 165,
+    R_LDTOKEN = 166,
+    // managed pointers
+    R_LDLOCA = 167,
+    R_LDFLDA = 168,
+    R_LDSFLDA = 169,
+    R_LDELEMA = 170,
+    R_UNBOX = 171,
+    R_LDIND = 172,
+    R_STIND = 173,
+    R_SIZEOF = 174,
 }
 
 /// <summary>Operand-role predicates over <see cref="RegOp"/>, used by the
@@ -195,12 +211,12 @@ internal enum RegOp : ushort
 /// field.</summary>
 internal static class RegOpFold
 {
-    /// <summary>r0 is a source register: value stores, ret/throw/endfilter, and every
+    /// <summary>r0 is a source register: value stores, ret/throw/endfilter, switch, and every
     /// conditional branch (for compare-branches r0 is the first
     /// operand).</summary>
     public static bool ReadsR0(RegOp op) =>
         op is RegOp.R_STFLD or RegOp.R_STSFLD or RegOp.R_STELEM
-            or RegOp.R_RET or RegOp.R_THROW or RegOp.R_ENDFILTER
+            or RegOp.R_RET or RegOp.R_THROW or RegOp.R_ENDFILTER or RegOp.R_SWITCH or RegOp.R_STIND
         || (op >= RegOp.R_BRTRUE_I32 && op <= RegOp.R_BNE_UN_REF);
 
     /// <summary>r1 is a source register.</summary>
@@ -209,15 +225,17 @@ internal static class RegOpFold
         || (op >= RegOp.R_ADD_I32 && op <= RegOp.R_CGT_UN_REF) // arith/unary/conv/cmp
         || (op >= RegOp.R_BEQ_I32 && op <= RegOp.R_BNE_UN_REF) // compare-branches
         || op is RegOp.R_LDFLD or RegOp.R_STFLD or RegOp.R_CASTCLASS or RegOp.R_ISINST
-            or RegOp.R_NEWARR or RegOp.R_LDLEN or RegOp.R_LDELEM or RegOp.R_STELEM;
+            or RegOp.R_NEWARR or RegOp.R_LDLEN or RegOp.R_LDELEM or RegOp.R_STELEM
+            or RegOp.R_CONV or RegOp.R_BIN or RegOp.R_BOX or RegOp.R_UNBOX_ANY
+            or RegOp.R_LDFLDA or RegOp.R_LDELEMA or RegOp.R_UNBOX or RegOp.R_LDIND or RegOp.R_STIND;
 
     /// <summary>The `a` field's low byte is the source register r2 — exactly
     /// the C3 operand class (binary arithmetic, comparisons,
-    /// ldelem/stelem).</summary>
+    /// ldelem/stelem, the general binary form).</summary>
     public static bool ReadsR2(RegOp op) =>
         (op >= RegOp.R_ADD_I32 && op <= RegOp.R_SHR_UN_I64)
         || (op >= RegOp.R_CEQ_I32 && op <= RegOp.R_CGT_UN_REF)
-        || op is RegOp.R_LDELEM or RegOp.R_STELEM;
+        || op is RegOp.R_LDELEM or RegOp.R_STELEM or RegOp.R_BIN or RegOp.R_LDELEMA;
 
     /// <summary>r0 is a plain destination register (written after every
     /// source read and every possible throw, never read): safe to retarget
@@ -226,7 +244,10 @@ internal static class RegOpFold
         (op >= RegOp.R_MOV && op <= RegOp.R_CGT_UN_REF) // mov/constants/arith/unary/conv/cmp
         || op is RegOp.R_LDFTN or RegOp.R_LDFLD or RegOp.R_LDSFLD
             or RegOp.R_CASTCLASS or RegOp.R_ISINST
-            or RegOp.R_NEWARR or RegOp.R_LDLEN or RegOp.R_LDELEM;
+            or RegOp.R_NEWARR or RegOp.R_LDLEN or RegOp.R_LDELEM
+            or RegOp.R_CONV or RegOp.R_BIN or RegOp.R_BOX or RegOp.R_UNBOX_ANY or RegOp.R_LDTOKEN
+            or RegOp.R_LDLOCA or RegOp.R_LDFLDA or RegOp.R_LDSFLDA or RegOp.R_LDELEMA or RegOp.R_UNBOX
+            or RegOp.R_LDIND or RegOp.R_SIZEOF;
 }
 
 /// <summary>Register-model limits (docs/BPI-FORMAT.md "Register model"),

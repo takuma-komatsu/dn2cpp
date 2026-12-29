@@ -9,6 +9,9 @@ internal sealed partial class Compilation
 {
     internal RuntimeImports? RuntimeImports { get; private set; }
 
+    // The patch bakes the stack encoding, whose instruction set is closed.
+    internal bool StackPatchCode { get; set; }
+
     // Only the patch module contributes executable bodies. Reference PEs
     // describe imports, never extra modules to scan for roots or initializers.
     internal static Compilation ReadPatch(PEReader image, TranspileOptions options,
@@ -43,7 +46,7 @@ internal sealed partial class Compilation
             if (method.Rva == 0)
                 continue;
             foreach (var op in ILDecoder.Decode(module.PE.GetMethodBody(method.Rva).GetILBytes()!.ToImmutableArrayCompat()))
-                if (op.OpCode is ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Newobj or ILOpCode.Ldftn
+                if (op.OpCode is ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Newobj or ILOpCode.Ldftn or ILOpCode.Ldtoken
                     && SRME.EntityHandle(op.Token) is { Kind: HandleKind.MethodDefinition } target
                     && module.MethodMap.TryGetValue((MethodDefinitionHandle)target, out var called))
                     model.Reachable.Add(called);
@@ -121,7 +124,12 @@ internal static partial class PatchConverter
         {
             var args = new TypeDesc[arguments.Length];
             for (int i = 0; i < args.Length; i++)
-                args[i] = Compilation.WellKnownPrimitive(arguments[i]) ?? TypeDesc.MakeExternal(arguments[i]);
+            {
+                // A primitive's name, or the assembly-qualified name of a non-generic type.
+                int comma = arguments[i].IndexOf(", ", StringComparison.Ordinal);
+                args[i] = Compilation.WellKnownPrimitive(arguments[i]) ?? (comma < 0 ? TypeDesc.MakeExternal(arguments[i])
+                    : TypeDesc.MakeExternal(arguments[i].Substring(0, comma), assembly: arguments[i].Substring(comma + 2)));
+            }
             closed = entry is null ? new GenericContext(args, Array.Empty<TypeDesc>())
                 : new GenericContext(Array.Empty<TypeDesc>(), args);
         }
@@ -163,6 +171,45 @@ internal sealed class RuntimeImports
             throw new NotSupportedException($"RunIL: {assembly} is missing metadata for {name}::{member}");
     }
 
+    // What signatures state about external types, and the live types asked so far.
+    private readonly Dictionary<string, bool> _isValueType = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Type?> _live = new(StringComparer.Ordinal);
+
+    private static string LiveName(TypeDesc type) =>
+        string.IsNullOrEmpty(type.ExternalAssembly) ? type.ExternalName! : type.ExternalName + ", " + type.ExternalAssembly;
+
+    internal void NoteKind(TypeDesc type, bool isValueType) => _isValueType[LiveName(type)] = isValueType;
+
+    // A type token does not state its kind, so the running image answers for it.
+    internal bool IsValueType(TypeDesc type) =>
+        _isValueType.TryGetValue(LiveName(type), out bool known) ? known : TypeOf(type).IsValueType;
+
+    // The only place a name becomes a live type: every fact the converter needs about
+    // an external type, beyond what its signature states, is asked of this Type.
+    internal Type TypeOf(TypeDesc type) => FindLive(type) ?? throw new NotSupportedException(
+        $"RunIL: missing metadata for {type.ExternalAssembly}::{type.ExternalName}, use --retain-il or --hotupdate-refs");
+
+    // Binds a type no member import names to its own assembly.
+    internal void Scope(TypeDesc type) => FindLive(type);
+
+    private Type? FindLive(TypeDesc type)
+    {
+        string name = LiveName(type);
+        if (_live.TryGetValue(name, out var live))
+            return live;
+        string? assembly = type.ExternalAssembly;
+        bool framework = string.IsNullOrEmpty(assembly) || Compilation.IsFrameworkAssemblyName(assembly);
+        live = Type.GetType(name) ?? (framework ? Type.GetType(type.ExternalName!) : null);
+        if (live is not null && !framework)
+            Bind(type.ExternalName!, new[] { assembly!, type.ExternalName! });
+        _live[name] = live;
+        return live;
+    }
+
+    // The primitive an enum stores, null for any other value type.
+    internal PrimitiveTypeCode? EnumStorage(TypeDesc type) => TypeOf(type) is { IsEnum: true } live
+        ? Compilation.WellKnownPrimitive(live.GetEnumUnderlyingType().FullName!)!.Primitive : null;
+
     private void Bind(string key, string[] binding)
     {
         if (Types.TryGetValue(key, out var other) && !other.SequenceEqual(binding))
@@ -172,6 +219,8 @@ internal sealed class RuntimeImports
 
     internal TypeDesc GenericType(TypeDesc definition, TypeDesc[] arguments, TypeDesc? compiled)
     {
+        if (IsValueType(definition))
+            throw new NotSupportedException($"RunIL: generic value type {definition} is not supported yet");
         // The manifest supplies a registry name, not the assembly identity
         // of each argument. Bind even compiled TypeSpecs by scoped handles.
         string key = compiled?.ExternalName ?? AbiContract.InstantiationKey(definition.ExternalName!, arguments);

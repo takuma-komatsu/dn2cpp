@@ -213,7 +213,23 @@ enum : uint32_t
     /* reserved (verifier-rejected) */ \
     X(R_EXT, 159, C0) \
     /* filter decision */ \
-    X(R_ENDFILTER, 160, C1)
+    X(R_ENDFILTER, 160, C1) \
+    /* general forms whose sub-operation rides a payload */ \
+    X(R_CONV, 161, C2) \
+    X(R_BIN, 162, C3) \
+    X(R_SWITCH, 163, C1) \
+    X(R_BOX, 164, C2) \
+    X(R_UNBOX_ANY, 165, C2) \
+    X(R_LDTOKEN, 166, C1) \
+    /* managed pointers */ \
+    X(R_LDLOCA, 167, C2) \
+    X(R_LDFLDA, 168, C2) \
+    X(R_LDSFLDA, 169, C1) \
+    X(R_LDELEMA, 170, C3) \
+    X(R_UNBOX, 171, C2) \
+    X(R_LDIND, 172, C2) \
+    X(R_STIND, 173, C2) \
+    X(R_SIZEOF, 174, C1)
 
 enum Dn2CppRegOp : uint16_t
 {
@@ -230,8 +246,8 @@ enum : uint32_t
 #undef DN2CPP_REGOP_COUNT_ENTRY
 };
 
-static_assert(kRegOpCount == R_ENDFILTER + 1, "unexpected register opcode count");
-static_assert(R_INVALID == 0 && R_MOV == 1 && R_EXT == 159 && R_ENDFILTER == 160,
+static_assert(kRegOpCount == R_SIZEOF + 1, "unexpected register opcode count");
+static_assert(R_INVALID == 0 && R_MOV == 1 && R_EXT == 159 && R_SIZEOF == 174,
     "the register opcode table anchors moved");
 
 // The list must stay sequential in value: positional lookups (the operand-class
