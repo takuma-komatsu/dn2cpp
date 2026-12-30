@@ -4,6 +4,8 @@
 # from the condition while preserving the original exception and trace.
 # A patch override of the compiled method that implements an interface runs for
 # calls through that interface, below a concrete and below an abstract class.
+# Delegates over one patch method and target are equal and hash alike through every
+# interface and class slot, and a compiled base-call binding stays distinct.
 # DN2CPP_HOTUPDATE_FULL=1 selects the additional import,
 # rejection, deployment and metadata matrices described below. Its runtime
 # converter takes the same PE directly and closes retained IL on demand.
@@ -806,7 +808,11 @@ gate_output witness "$object_binding_oracle" 'base.ToString=True/True/System.Obj
     'divide outer InvalidOperationException/first same=True trace=True' \
     'load next InvalidOperationException/first same=True trace=True' \
     'interpreted filters end' '== interpreted interface overrides ==' 'via oak#1' 'via oak#12' \
-    'via rack#21' 'via tall#21' 'via red pine#1' 'interpreted interface overrides end' --count 1 --policy crlf
+    'via rack#21' 'via tall#21' 'via red pine#1' 'interpreted interface overrides end' \
+    'one method True/True/True' 'two methods False/True/False' 'class slot True/True/True base False/True/False' \
+    'override below True/True/True base False/True/False reflected True' \
+    'made here True/True/True other method False/True/False other target False/True/False target True' \
+    'delegates over interpreted methods end' --count 1 --policy crlf
 hotupdate_fixture expected --file "$expected_before_derived_aggregate" --file "$derived_aggregate_oracle" --text "True/True" --file "$object_binding_oracle"
 # Exit status captured explicitly (`$(...)` inline would swallow it): a base
 # that aborts in teardown AFTER printing the full transcript must not pass.

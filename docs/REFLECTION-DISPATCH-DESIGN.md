@@ -316,7 +316,9 @@ call-site dispatcher the base image holds for that instantiation
 patch type that declares a generic virtual method.
 
 IL delegate equality compares the selected closed method, including its method
-arguments, after matching the receiver and callable address. Emitted receiver
+arguments, after matching the receiver. The callable address decides only between
+bindings that do not dispatch or whose method is unknown: every class or interface
+slot can enter one method by an address of its own. Emitted receiver
 cases carry that key independently of reflection rows, so trimming and identical
 code folding cannot merge distinct methods. Class slots, interface table order
 and generic virtual branches choose the same declaration as ordinary dispatch;

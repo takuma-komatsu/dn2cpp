@@ -494,15 +494,14 @@ enum : uint32_t
     kDgFtnRow = 3,             // a method row (aotMethod), bound as reflection binds it
 };
 
-struct Dn2CppInterpDgFtn : Dn2CppObject
+// The base fields hold the loading image, for kDgFtnPatch the owning one and its
+// MethodTable index, and the captured receiver; when `dispatched`, the receiver ldvirtftn
+// selected on.
+struct Dn2CppInterpDgFtn : Dn2CppPatchBind
 {
     uint32_t kind;
-    uint32_t methodIdx;           // kDgFtnPatch: the patch MethodTable index
-    const Dn2CppInterpImage* img; // the loading image; kDgFtnPatch: the owning one
     void* aotFn;                  // kDgFtnAot: the closed delegate's actual entry
     const Dn2CppDelegateMethodIdentity* intrinsicIdentity;
-    Dn2CppObject* boundThis;      // kDgFtnPatch: the captured receiver (null = static);
-                                  // dispatched: the receiver ldvirtftn selected on
     bool dispatched;              // loaded by ldvirtftn
     // kDgFtnAot: what the bound import declared its receiver to be, carried from
     // `ldftn` to the delegate `newobj` because that is where the receiver first
@@ -2842,6 +2841,7 @@ const Dn2CppTypeInfo* type_ref_at(const Dn2CppInterpImage* img, uint32_t ref);
 Dn2CppMetadataHandle<Dn2CppMethodInfo> method_ref_at(const Dn2CppInterpImage* img, uint32_t ref);
 [[noreturn]] void throw_sealed_parent(const Dn2CppEmittedImage& emitted, uint32_t type);
 void attach_emitted_types(Dn2CppInterpImage* img, const Dn2CppEmittedImage& emitted);
+Dn2CppInterfaceMethodTarget patch_slot_method(const Dn2CppTypeInfo* receiver, int32_t slot);
 Dn2CppMetadataHandle<Dn2CppMethodInfo> patch_virtual_method(const Dn2CppTypeInfo* receiver, int32_t slot);
 
 constexpr uint16_t kEndFilter = 0xFE11;
@@ -3633,7 +3633,7 @@ void dn2cpp_patch_publish(Dn2CppInterpImage* img)
     // File loads and in-memory loads append to the same root chain.
     static auto& publication = dn2cpp_never_destroyed<std::mutex>();
     std::lock_guard<std::mutex> lock(publication);
-    dn2cpp_set_patch_virtual_method_resolver(&patch_virtual_method);
+    dn2cpp_set_patch_virtual_method_resolver(&patch_slot_method);
     dn2cpp_set_patch_interface_method_resolver(&patch_interface_method_targets);
     if (img->operands != nullptr)
         dn2cpp_emitted_rows.store(&emitted_rows, std::memory_order_release);
@@ -3859,6 +3859,7 @@ DN2CPP_NOINLINE Dn2CppObject* bind_delegate(const Dn2CppTypeInfo* dti, Slot targ
         // A static patch method legitimately captures null. Invoke arity
         // distinguishes it from an instance method with a missing receiver.
         check_patch_delegate_null_this(c->img, c->methodIdx, dti, target);
+        c->type = &dn2cpp_patchbind_type;
         dn2cpp_gc_store_ref(&c->boundThis, target);
         void* thunk = find_dg_thunk(dti);
         if (thunk == nullptr)
@@ -7019,14 +7020,21 @@ Dn2CppObject* invoke_patch_method(void* function, Dn2CppObject* receiver,
     return ret.kind == kElemVoid ? nullptr : marshal_slot_to_object(ret, result);
 }
 
+Dn2CppInterfaceMethodTarget patch_slot_method(const Dn2CppTypeInfo* receiver, int32_t slot)
+{
+    const PatchTarget target = slot < 0 ? PatchTarget{} : virtual_target(receiver, static_cast<uint32_t>(slot));
+    if (target.img == nullptr)
+        return {};
+    const auto& row = target.img->patchMethods[target.methodIdx];
+    if (row.declaringType != nullptr)
+        return { row.declaringType, row.metadataToken, &row };
+    // A file patch keeps no row of a plain override. Its index is no token of a row.
+    return { target.img->patchTypes[target.method().declTypeIdx], static_cast<int32_t>(target.methodIdx) };
+}
+
 Dn2CppMetadataHandle<Dn2CppMethodInfo> patch_virtual_method(const Dn2CppTypeInfo* receiver, int32_t slot)
 {
-    if (slot < 0)
-        return {};
-    const PatchTarget target = virtual_target(receiver, static_cast<uint32_t>(slot));
-    if (target.img == nullptr || target.img->patchMethods[target.methodIdx].declaringType == nullptr)
-        return {};
-    return &target.img->patchMethods[target.methodIdx];
+    return patch_slot_method(receiver, slot).method;
 }
 
 // What an emitted row records for a by-ref position, which itself reads Object.
@@ -7552,7 +7560,7 @@ Dn2CppILProjection dn2cpp_patch_project(Dn2CppInterpImage* img, Dn2CppArrayI4* m
         row.metadataToken = metadata->data[2 * i];
         dn2cpp_gc_write_barrier(&row);
     }
-    dn2cpp_set_patch_virtual_method_resolver(&patch_virtual_method);
+    dn2cpp_set_patch_virtual_method_resolver(&patch_slot_method);
     dn2cpp_set_patch_interface_method_resolver(&patch_interface_method_targets);
     return { img, const_cast<Dn2CppTypeInfo*>(img->patchTypes[0]), img->patchMethods, fields,
         static_cast<int32_t>(img->methodCount), static_cast<int32_t>(img->fieldCount), &img->ensureRetained };

@@ -7575,8 +7575,9 @@ Dn2CppObject* dn2cpp_methodref_invoke(Dn2CppMethodRef* m, Dn2CppObject* obj, Dn2
 
 // ---- reflection: CreateDelegate (the reflection -> delegate bridge) ----
 
-// The bind node's header tag (identity only — never surfaced as a managed Type).
+// The bind nodes' header tags (identity only — never surfaced as a managed Type).
 const Dn2CppTypeInfo dn2cpp_reflbind_type = { "<ReflectionDelegateBind>", nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppReflBind), 0, 0, 0, 0, 0, nullptr };
+const Dn2CppTypeInfo dn2cpp_patchbind_type = { "<PatchDelegateBind>", nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppPatchBind), 0, 0, 0, 0, 0, nullptr };
 
 static thread_local const Dn2CppTypeInfo* t_null_receiver_context_type = nullptr;
 
@@ -8701,6 +8702,8 @@ Dn2CppObject* dn2cpp_delegate_get_target(Dn2CppObject* d)
     Dn2CppObject* t = reinterpret_cast<Dn2CppDelegate*>(d)->target;
     if (t != nullptr && t->type == &dn2cpp_reflbind_type)
         return reinterpret_cast<Dn2CppReflBind*>(t)->target;
+    if (t != nullptr && t->type == &dn2cpp_patchbind_type)
+        return static_cast<Dn2CppPatchBind*>(t)->boundThis;
     return t;
 }
 
@@ -9007,10 +9010,16 @@ static bool dn2cpp_qualifier_names(const char* qualifier, size_t qualifierLength
 static std::atomic<Dn2CppPatchVirtualMethodResolver> g_patch_virtual_method_resolver{nullptr};
 
 // The interpreted method that fills class slot `slot` of `receiver`, if one does.
-static Dn2CppMetadataHandle<Dn2CppMethodInfo> dn2cpp_patch_virtual_method(const Dn2CppTypeInfo* receiver, int32_t slot)
+static Dn2CppInterfaceMethodTarget dn2cpp_patch_slot_method(const Dn2CppTypeInfo* receiver, int32_t slot)
 {
     const auto resolver = g_patch_virtual_method_resolver.load(std::memory_order_acquire);
-    return resolver != nullptr ? resolver(receiver, slot) : Dn2CppMetadataHandle<Dn2CppMethodInfo>{};
+    return resolver != nullptr ? resolver(receiver, slot) : Dn2CppInterfaceMethodTarget{};
+}
+
+// Its row, which a plain override of a file patch lacks.
+static Dn2CppMetadataHandle<Dn2CppMethodInfo> dn2cpp_patch_virtual_method(const Dn2CppTypeInfo* receiver, int32_t slot)
+{
+    return dn2cpp_patch_slot_method(receiver, slot).method;
 }
 
 // The class override of vtable slot `slot` bound for `receiver`, searched below
@@ -9126,23 +9135,34 @@ bool dn2cpp_delegate_selected_key(const Dn2CppDelegateMethodIdentity* identity,
             owner = dn2cpp_invoke_declaring(owner, receiver);
         return owner != nullptr;
     }
-    // No recorded case names a patch receiver: its own override answers, else the
-    // compiled level it inherits the body from.
-    if (owner != nullptr && identity->genericArgCount == 0 && (receiver->flags & DN2CPP_TF_PATCH) != 0
-        && (owner->flags & (DN2CPP_TF_INTERFACE | DN2CPP_TF_METADATA_STRIPPED)) == 0)
+    // No recorded case names a patch receiver: the interpreted method in the class slot the
+    // binding ends in answers, else the compiled level it inherits the body from. An override
+    // below the level that maps an interface takes the class slot and leaves the map.
+    if (owner != nullptr && identity->genericArgCount == 0 && (receiver->flags & DN2CPP_TF_PATCH) != 0)
     {
-        const auto declared = dn2cpp_delegate_find_method(owner, token, 0,
-            [](int32_t) -> const Dn2CppTypeInfo* { return nullptr; });
-        if (declared && declared->vtableSlot >= 0)
+        const bool throughInterface = (owner->flags & DN2CPP_TF_INTERFACE) != 0;
+        int32_t slot = -1;
+        if (throughInterface && identity->interfaceSlot >= 0)
         {
-            if (const auto selected = dn2cpp_patch_virtual_method(receiver, declared->vtableSlot))
-            {
-                owner = selected->declaringType;
-                token = selected->metadataToken;
-                return true;
-            }
-            receiver = dn2cpp_aot_level(receiver);
+            if (const auto* targets = dn2cpp_interface_method_targets(receiver,
+                    dn2cpp_dispatch_interface_row_of(receiver, owner)))
+                slot = targets[identity->interfaceSlot].classSlot;
         }
+        else if (!throughInterface && (owner->flags & DN2CPP_TF_METADATA_STRIPPED) == 0)
+        {
+            if (const auto declared = dn2cpp_delegate_find_method(owner, token, 0,
+                    [](int32_t) -> const Dn2CppTypeInfo* { return nullptr; }))
+                slot = declared->vtableSlot;
+        }
+        const auto selected = dn2cpp_patch_slot_method(receiver, slot);
+        if (selected.declaringType != nullptr)
+        {
+            owner = selected.declaringType;
+            token = selected.metadataToken;
+            return true;
+        }
+        if (!throughInterface && slot >= 0)
+            receiver = dn2cpp_aot_level(receiver);
     }
     if (owner != nullptr && (owner->flags & DN2CPP_TF_INTERFACE) != 0 && identity->interfaceSlot >= 0)
     {
@@ -9868,20 +9888,16 @@ bool dn2cpp_reflbind_selected_key(const Dn2CppReflBind* bind,
             return dn2cpp_reflbind_gvm_body(row, receiver, &owner, &token);
         if (row.vtableSlot >= 0)
         {
-            Dn2CppMetadataHandle<Dn2CppMethodInfo> selected;
-            if ((row.declaringType->flags & DN2CPP_TF_PATCH) != 0)
+            const auto own = dn2cpp_patch_slot_method(receiver, row.vtableSlot);
+            if (own.declaringType != nullptr)
             {
-                const auto resolver = g_patch_virtual_method_resolver.load(std::memory_order_acquire);
-                if (resolver == nullptr)
-                    return false;
-                selected = resolver(receiver, row.vtableSlot);
+                owner = own.declaringType;
+                token = own.metadataToken;
+                return true;
             }
-            else
-            {
-                if (!dn2cpp_reflbind_receiver_described(receiver))
-                    return false;
-                selected = dn2cpp_reflbind_method(bind);
-            }
+            if ((row.declaringType->flags & DN2CPP_TF_PATCH) != 0 || !dn2cpp_reflbind_receiver_described(receiver))
+                return false;
+            const auto selected = dn2cpp_reflbind_method(bind);
             if (!selected)
                 return false;
             owner = dn2cpp_invoke_declaring(selected->declaringType, receiver);
@@ -9912,27 +9928,31 @@ bool dn2cpp_reflbind_row_key(const Dn2CppReflBind* bind,
 // several instantiations, and one trap fills every stripped slot of a signature.
 // Bindings naming slots of one table bind one method exactly when they name one
 // slot, which reads no metadata, and bindings whose slots map to the receiver's
-// class slots compare those. Generic virtual rows compare the bodies their
-// dispatchers select, which the dispatchers' cases state. Other pairs compare the
-// rows they bind; where reflection trimming stripped a table that comparison reads,
-// they are distinct, since equality must answer.
+// class slots compare those; an interpreted method can fill several slots, so there
+// the methods in two different slots decide. Generic virtual rows compare the bodies
+// their dispatchers select, which the dispatchers' cases state. Other pairs compare
+// the rows they bind; where reflection trimming stripped a table that comparison
+// reads, they are distinct, since equality must answer.
 bool dn2cpp_reflbind_same_method(const Dn2CppReflBind* a, const Dn2CppReflBind* b)
 {
     if (a->mode != DN2CPP_DGBIND_CLOSED_INSTANCE || a->target == nullptr
         || a->virtualRow == 0 || b->virtualRow == 0)
         return false;
+    const bool interpreted = ((a->target->type->flags | a->method->declaringType->flags | b->method->declaringType->flags)
+        & DN2CPP_TF_PATCH) != 0;
     if (a->slot >= 0 && b->slot >= 0 && a->slotKind == b->slotKind
         && (a->slotKind != DN2CPP_DGBIND_SLOT_INTERFACE
-            || dn2cpp_reflbind_slot_table(a) == dn2cpp_reflbind_slot_table(b)))
+            || dn2cpp_reflbind_slot_table(a) == dn2cpp_reflbind_slot_table(b))
+        && (a->slot == b->slot || !interpreted))
         return a->slot == b->slot;
     const int32_t classSlotA = dn2cpp_reflbind_class_slot(a);
     const int32_t classSlotB = dn2cpp_reflbind_class_slot(b);
-    if (classSlotA >= 0 && classSlotB >= 0)
+    if (classSlotA >= 0 && classSlotB >= 0 && (classSlotA == classSlotB || !interpreted))
         return classSlotA == classSlotB;
     if (a->slot < 0 && b->slot < 0)
         if (const int32_t same = dn2cpp_reflbind_gvm_same_body(a, b); same >= 0)
             return same != 0;
-    if (((a->method->declaringType->flags | b->method->declaringType->flags) & DN2CPP_TF_PATCH) != 0)
+    if (interpreted)
     {
         const Dn2CppTypeInfo* ownerA;
         const Dn2CppTypeInfo* ownerB;

@@ -1655,8 +1655,8 @@ static bool dn2cpp_delegate_identity_equal(const Dn2CppDelegate* a, const Dn2Cpp
         return xo == yo && xt == yt;
     // Runtime-created and opaque bindings retain their prior address/declaration
     // compatibility path when no emitted selected-method key describes them.
-    return x->virtualBinding || y->virtualBinding
-        || (x->declaringType == y->declaringType && x->metadataToken == y->metadataToken);
+    return a->method == b->method && (x->virtualBinding || y->virtualBinding
+        || (x->declaringType == y->declaringType && x->metadataToken == y->metadataToken));
 }
 
 // Delegate.Combine and Delegate.Remove take two delegates of one exact type.
@@ -1786,20 +1786,26 @@ Dn2CppObject* dn2cpp_delegate_try_get_at(Dn2CppObject* d, int32_t index)
     return static_cast<size_t>(index) < cache->count ? cache->entries[index] : nullptr;
 }
 
-// Whether two targets are distinct reflection-bind nodes (CreateDelegate), which
-// compare by content: two separately created bindings of the same (method row, type
-// it runs on, target, mode) are equal delegates, matching .NET. Any other target
-// compares by reference.
+// Whether two targets are distinct bind nodes of one kind, which compare by content:
+// two separately created bindings of the same (method row, type it runs on, target,
+// mode) by CreateDelegate, or of the same (method, target) by a file patch, are equal
+// delegates, matching .NET. Any other target compares by reference.
 static bool dn2cpp_delegate_targets_bind(const Dn2CppObject* a, const Dn2CppObject* b)
 {
-    return a != b && a != nullptr && b != nullptr
-        && a->type == &dn2cpp_reflbind_type && b->type == &dn2cpp_reflbind_type;
+    return a != b && a != nullptr && b != nullptr && a->type == b->type
+        && (a->type == &dn2cpp_reflbind_type || a->type == &dn2cpp_patchbind_type);
 }
 
 // Two distinct bind nodes compared by content; out of line, so the plain-delegate
 // comparisons that inline the target test stay small.
 DN2CPP_NOINLINE static bool dn2cpp_delegate_binds_equal(const Dn2CppObject* a, const Dn2CppObject* b)
 {
+    if (a->type == &dn2cpp_patchbind_type)
+    {
+        const auto* pa = static_cast<const Dn2CppPatchBind*>(a);
+        const auto* pb = static_cast<const Dn2CppPatchBind*>(b);
+        return pa->img == pb->img && pa->methodIdx == pb->methodIdx && pa->boundThis == pb->boundThis;
+    }
     const auto* ra = reinterpret_cast<const Dn2CppReflBind*>(a);
     const auto* rb = reinterpret_cast<const Dn2CppReflBind*>(b);
     if (ra->target != rb->target || ra->mode != rb->mode)
@@ -1865,7 +1871,14 @@ static inline bool dn2cpp_delegate_entry_equal(const Dn2CppDelegate* a, const Dn
         return dn2cpp_delegate_targets_bind(a->target, b->target)
             && dn2cpp_delegate_binds_equal(a->target, b->target);
     }
-    return a->method == b->method && dn2cpp_delegate_identity_equal(a, b);
+    // A method has one entry, except where a binding dispatches: each class or interface
+    // slot can enter it by an address of its own, so the selected methods decide.
+    const auto* x = a->identity;
+    const auto* y = b->identity;
+    if (a->method != b->method
+        && (x == y || x == nullptr || y == nullptr || !(x->virtualBinding || y->virtualBinding)))
+        return false;
+    return dn2cpp_delegate_identity_equal(a, b);
 }
 
 // Pairwise chain comparison (Delegate.Equals compares invocation lists
@@ -1991,6 +2004,13 @@ int32_t dn2cpp_delegate_hash(Dn2CppObject* d)
             target = bind->target;
             if (dn2cpp_reflbind_row_key(bind, owner, token, argc, args))
                 mixMethod(owner, token, argc, args);
+        }
+        else if (target != nullptr && target->type == &dn2cpp_patchbind_type)
+        {
+            const auto* bind = static_cast<const Dn2CppPatchBind*>(target);
+            target = bind->boundThis;
+            h = (h ^ reinterpret_cast<uintptr_t>(bind->img)) * 1099511628211ull;
+            h = (h ^ bind->methodIdx) * 1099511628211ull;
         }
         else if (n->identity != nullptr
             && dn2cpp_delegate_selected_key(n->identity, target != nullptr ? target->type : nullptr,
