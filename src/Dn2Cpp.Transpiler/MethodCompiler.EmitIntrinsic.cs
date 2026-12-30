@@ -775,23 +775,25 @@ internal sealed partial class MethodCompiler
                 return true;
             }
             case "SetSynchronizationContext" when sig.ParameterTypes.Length == 1:
-            {
-                var ctx = Pop();
-                string value = Cast(ctx, "Dn2CppObject*");
-                if (Comp.SynchronizationContextPost is { } post && sig.ParameterTypes[0].Class == post.DeclaringClass)
-                {
-                    string contextType = TypeInfoExpr(sig.ParameterTypes[0])
-                        ?? throw new InvalidOperationException("SynchronizationContext has no runtime type info");
-                    string callbackType = TypeInfoExpr(post.Signature.ParameterTypes[0])
-                        ?? throw new InvalidOperationException("SendOrPostCallback has no runtime type info");
-                    Emit($"dn2cpp_sync_ctx_set({value}, {contextType}, {callbackType}, {ClassSlotOperand(post)});");
-                }
-                else
-                    Emit($"dn2cpp_sync_ctx_set({value});");
+                EmitSyncContextStore(Pop(), sig.ParameterTypes[0]);
                 return true;
-            }
             default:
                 return false;
         }
+    }
+
+    private void EmitSyncContextStore(StackEntry context, TypeDesc declared)
+    {
+        string value = Cast(context, "Dn2CppObject*");
+        if (Comp.SynchronizationContextPost is { } post && declared.Class == post.DeclaringClass)
+        {
+            string contextType = TypeInfoExpr(declared)
+                ?? throw new InvalidOperationException("SynchronizationContext has no runtime type info");
+            string callbackType = TypeInfoExpr(post.Signature.ParameterTypes[0])
+                ?? throw new InvalidOperationException("SendOrPostCallback has no runtime type info");
+            Emit($"dn2cpp_sync_ctx_set({value}, {contextType}, {callbackType}, {ClassSlotOperand(post)});");
+        }
+        else
+            Emit($"dn2cpp_sync_ctx_set({value});");
     }
 }

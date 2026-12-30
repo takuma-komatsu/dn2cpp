@@ -219,6 +219,9 @@ internal sealed partial class MethodCompiler
         sb.AppendLine("{");
         if (entryGuard is not null)
             sb.AppendLine($"    {entryGuard}();");
+        // The caller gets its own execution context back, as from a builder's Start.
+        if (_c.ExecutionContextFlows)
+            sb.AppendLine("    Dn2CppExecCtxScope __flow;");
         foreach (var (name, initializer) in body.ArgumentCells)
             sb.AppendLine($"    Dn2CppObject* {name} = {initializer};");
         if (resumable)
@@ -466,7 +469,8 @@ internal sealed partial class MethodCompiler
         string? awaitedDef = awaited is { Kind: TypeKind.Class, Class: { } awaitedClass }
             ? Comp.GenericDefFullName(awaitedClass) : null;
         string resume = _method.CppName + "__resume";
-        string register = $"dn2cpp_async_await_on_completed(__aw, &{resume}, __af";
+        var (function, argument) = FlowedResumption($"&{resume}", "__af");
+        string register = $"dn2cpp_async_await_on_completed(__aw, {function}, {argument}";
         string registration = register + ");";
         // Null: the site suspends unconditionally.
         string? pending = "__aw->status == DN2CPP_TASK_PENDING";
@@ -520,7 +524,7 @@ internal sealed partial class MethodCompiler
                 Emit("__aw = nullptr;");
                 pending = null;
                 yields = true;
-                registration = $"dn2cpp_async_yield_on_completed(&{resume}, __af, true, __af->__task);";
+                registration = $"dn2cpp_async_yield_on_completed({function}, {argument}, true, __af->__task);";
                 break;
             default:
                 throw new NotSupportedException(

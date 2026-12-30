@@ -339,7 +339,7 @@ void dn2cpp_gc_ensure_thread_registered()
                 ~ForeignThreadGuard()
                 {
                     dn2cpp_threadstatic_release();
-                    dn2cpp_sync_ctx_release();
+                    dn2cpp_thread_contexts_release();
                     dn2cpp_isb_pool_release();
                     GC_unregister_my_thread();
                 }
@@ -768,17 +768,41 @@ void dn2cpp_threadstatic_release()
     }
 }
 
-// Per-thread SynchronizationContext.Current. The installed context is a
-// managed object whose only reference may be this slot, so the slot lives in
+// Per-thread SynchronizationContext.Current and execution context. Each is a
+// managed object whose only reference may be its slot, so the slots live in
 // GC-visible pinned storage — the t_threadstatic_block rationale above: raw C++
 // thread_local is not scanned on every platform. The thread_local here only
-// caches the slot's address. Reads before any install stay allocation-free.
-static thread_local Dn2CppObject** t_sync_ctx_slot = nullptr;
+// caches their address. Reads before any install stay allocation-free.
+struct Dn2CppThreadContexts
+{
+    Dn2CppObject* sync;
+    Dn2CppObject* execution;
+};
+static thread_local Dn2CppThreadContexts* t_contexts = nullptr;
 static thread_local Dn2CppSyncContextPost t_sync_ctx_post{}; // image data and code, not GC references
+
+// Clearing a slot of a thread that never installed one has nothing to store.
+static bool dn2cpp_thread_contexts_ensure(const Dn2CppObject* ctx)
+{
+    if (t_contexts == nullptr && ctx != nullptr)
+        t_contexts = static_cast<Dn2CppThreadContexts*>(dn2cpp_alloc_pinned(sizeof(Dn2CppThreadContexts)));
+    return t_contexts != nullptr;
+}
+
+Dn2CppObject* dn2cpp_exec_ctx_get()
+{
+    return t_contexts != nullptr ? t_contexts->execution : nullptr;
+}
+
+void dn2cpp_exec_ctx_set(Dn2CppObject* ctx)
+{
+    if (dn2cpp_thread_contexts_ensure(ctx))
+        dn2cpp_gc_store_ref(&t_contexts->execution, ctx);
+}
 
 Dn2CppObject* dn2cpp_sync_ctx_get()
 {
-    return t_sync_ctx_slot != nullptr ? *t_sync_ctx_slot : nullptr;
+    return t_contexts != nullptr ? t_contexts->sync : nullptr;
 }
 
 Dn2CppSyncContextPost dn2cpp_sync_ctx_get_post()
@@ -789,27 +813,33 @@ Dn2CppSyncContextPost dn2cpp_sync_ctx_get_post()
 void dn2cpp_sync_ctx_set(Dn2CppObject* ctx, const Dn2CppTypeInfo* baseType,
     const Dn2CppTypeInfo* callbackType, int32_t postSlot)
 {
-    if (t_sync_ctx_slot == nullptr)
-    {
-        if (ctx == nullptr)
-            return; // clearing an never-installed slot: nothing to store
-        t_sync_ctx_slot = static_cast<Dn2CppObject**>(dn2cpp_alloc_pinned(sizeof(Dn2CppObject*)));
-    }
-    dn2cpp_gc_store_ref(t_sync_ctx_slot, ctx);
+    if (!dn2cpp_thread_contexts_ensure(ctx))
+        return;
+    dn2cpp_gc_store_ref(&t_contexts->sync, ctx);
     // Native hosts that own their own pump install only Current.
     t_sync_ctx_post = ctx != nullptr && baseType != nullptr && ctx->type != baseType
         ? Dn2CppSyncContextPost{ctx->type->vtable[postSlot], callbackType}
         : Dn2CppSyncContextPost{};
 }
 
-// Thread exit: drop the slot with the thread, like the thread-static block —
-// .NET's Thread._synchronizationContext dies with its thread too.
-void dn2cpp_sync_ctx_release()
+void (*dn2cpp_exec_ctx_switch)(Dn2CppObject* ctx) = nullptr;
+
+void dn2cpp_thread_contexts_reset()
 {
-    if (t_sync_ctx_slot != nullptr)
+    // The switch goes first: a change callback can install a synchronization context.
+    if (dn2cpp_exec_ctx_switch != nullptr)
+        dn2cpp_exec_ctx_switch(nullptr);
+    dn2cpp_sync_ctx_set(nullptr);
+}
+
+// Thread exit: drop the slots with the thread, like the thread-static block —
+// .NET's Thread fields die with their thread too.
+void dn2cpp_thread_contexts_release()
+{
+    if (t_contexts != nullptr)
     {
-        dn2cpp_free_pinned(t_sync_ctx_slot);
-        t_sync_ctx_slot = nullptr;
+        dn2cpp_free_pinned(t_contexts);
+        t_contexts = nullptr;
         t_sync_ctx_post = {};
     }
 }

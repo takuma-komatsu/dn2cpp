@@ -772,18 +772,14 @@ internal sealed partial class MethodCompiler
                 // askers cannot disagree.
                 if (TryEmitMethodDefIntercept(CoreIntrinsics.MdComparerCompare, callee))
                     return;
-                // ExecutionContext.Capture() reached intra-corelib (MethodDef) — the
-                // thread-pool work-item schedulers (ThreadPoolValueTaskSource.
-                // QueueToThreadPool) stash the captured context to flow it into
-                // Execute. dn2cpp models no ExecutionContext flow across a pool hop,
-                // so Capture lowers to the null "nothing to flow" encoding every
-                // consumer already handles (the null/IsDefault fast arms). Its real
-                // body reads Thread._executionContext on the intrinsic Thread model
-                // (no transpiled struct). The edge is cut in
+                // ExecutionContext.Capture and Run in an image that cannot assign an
+                // AsyncLocal: every thread holds the default context, so Capture answers the
+                // null "nothing to flow" encoding every consumer handles and Run only calls
+                // its callback. Otherwise both are ordinary calls. The edges are cut in
                 // Compilation.ResolveCallTarget.
-                if (TryEmitMethodDefIntercept(CoreIntrinsics.MdExecutionContextCapture, callee))
-                    return;
-                if (TryEmitMethodDefIntercept(CoreIntrinsics.MdExecutionContextRun, callee))
+                if (_c.CutsExecutionContextCall(callee)
+                    && (TryEmitMethodDefIntercept(CoreIntrinsics.MdExecutionContextCapture, callee)
+                        || TryEmitMethodDefIntercept(CoreIntrinsics.MdExecutionContextRun, callee)))
                     return;
                 // SynchronizationContext's thread-slot statics reached intra-corelib
                 // (MethodDef): Current reads / SetSynchronizationContext writes the
@@ -1191,9 +1187,9 @@ internal sealed partial class MethodCompiler
                 // per-thread runtime slot, same as the MethodDef intercept above.
                 if (TryEmitMemberRefIntercept(CoreIntrinsics.MrSyncContextSlot, mr, mrParent, mrName, Sig))
                     return;
-                if (TryEmitMemberRefIntercept(CoreIntrinsics.MrExecutionContextCapture, mr, mrParent, mrName, Sig))
-                    return;
-                if (TryEmitMemberRefIntercept(CoreIntrinsics.MrExecutionContextRun, mr, mrParent, mrName, Sig))
+                if (!_c.ExecutionContextFlows
+                    && (TryEmitMemberRefIntercept(CoreIntrinsics.MrExecutionContextCapture, mr, mrParent, mrName, Sig)
+                        || TryEmitMemberRefIntercept(CoreIntrinsics.MrExecutionContextRun, mr, mrParent, mrName, Sig)))
                     return;
                 // NativeMemory's C-heap wrappers / memset / memmove; the real bodies are
                 // InternalCall / P-Invoke into the unmanaged allocator.

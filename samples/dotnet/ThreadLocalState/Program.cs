@@ -157,5 +157,8 @@ static class Program
             source.Cancel();
         }
         Console.WriteLine($"culture state {ReferenceEquals(started, invariant)}/{ReferenceEquals(timed, invariant)}/{ReferenceEquals(canceled, invariant)}");
+
+        // AsyncLocal<T> across awaits, callbacks and context switches.
+        AsyncLocalSubset.Program.__GateEntry();
     }
 }

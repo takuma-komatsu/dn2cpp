@@ -157,46 +157,19 @@ internal static partial class CoreIntrinsics
         // nothing and execution would continue past a request to halt on corrupted state.
         // It is an intrinsic instead (TryEmitEnvironmentIntrinsic ->
         // dn2cpp_environment_failfast, which reports and abort()s).
-        // The ExecutionContext-flow interior of the thread-pool work-item /
-        // IValueTaskSource continuation machinery. Runtime-dead: ExecutionContext.
-        // Capture lowers to null (nothing to flow — see the intercept in
-        // MethodCompiler.TranslateCall), so the null/IsDefault fast arms always
-        // run: IThreadPoolWorkItem.Execute goes straight to ExecuteInternal
-        // (never RunForThreadPoolUnsafe), and ManualResetValueTaskSourceCore's
-        // SignalCompletion never sees a captured ExecutionContext (never
-        // InvokeContinuationWithContext). Their bodies read/write
-        // Thread._executionContext/_synchronizationContext on the intrinsic
-        // Thread model (no transpiled struct).
-        [("System.Threading.ExecutionContext", "RunForThreadPoolUnsafe")] = BoundedVerdict.Silent,
-        // The AsyncLocal read/write funnels — the same posture as Capture (cut to the null
-        // "nothing to flow" encoding) and RunForThreadPoolUnsafe above. Both bodies reach
-        // Thread._executionContext on the intrinsic Thread model (no transpiled struct — the
-        // field access would name an undeclared t_System_Threading_Thread). SetLocalValue is a
-        // no-op (nothing is ever flowed, matching Capture == null), so GetLocalValue always
-        // reads a null context and returns null — AsyncLocal<T>.Value reads default(T), the
-        // consistent degrade for the un-modeled ExecutionContext flow. Reached from
-        // SerializationInfo.ThrowIfDeserializationInProgress's AsyncLocal<bool> and any user
-        // AsyncLocal<T>.
-        [("System.Threading.ExecutionContext", "GetLocalValue")] = BoundedVerdict.Silent,
-        [("System.Threading.ExecutionContext", "SetLocalValue")] = BoundedVerdict.Silent,
-        // The FLOW-SUPPRESSION surface, closed as one set: SuppressFlow / RestoreFlow /
-        // IsFlowSuppressed plus the AsyncFlowControl handle they hand out (the other end of
-        // the `using (ExecutionContext.SuppressFlow())` idiom). Every one of these bodies
-        // touches Thread.CurrentThread._executionContext on the intrinsic Thread model, so
-        // an emitted body would name an undeclared t_System_Threading_Thread — a
-        // named-struct failure rather than a gap: --measure cannot see it, the transpile
-        // SUCCEEDS, and the C++ compile fails on the type name with no cause attached
-        // (CppEmitter.AssertNamedStructsDefined is the backstop).
-        //
-        // The defaults are the truth here, hence Silent: dn2cpp flows no execution context
-        // at all — Capture() lowers to the null "nothing to flow" encoding two rows up — so
-        // there is nothing to suppress and IsFlowSuppressed's false is a fact. The trio stays
-        // self-consistent under the bound: real .NET's RestoreFlow throws when flow is not
-        // suppressed, and the guarded idiom only calls it when the same false answer said
-        // to, so a caller never reaches a state the bound cannot honour.
-        [("System.Threading.ExecutionContext", "SuppressFlow")] = BoundedVerdict.Silent,
-        [("System.Threading.ExecutionContext", "RestoreFlow")] = BoundedVerdict.Silent,
-        [("System.Threading.ExecutionContext", "IsFlowSuppressed")] = BoundedVerdict.Silent,
+        // The execution context of an image that cannot assign an AsyncLocal: every thread
+        // holds the default one, so there is no value to read, no flow to suppress and no
+        // captured context to run a continuation under, and each default is the true answer.
+        // Once discovery reaches SetLocalValue the bodies compile from their IL instead
+        // (Compilation.ExecutionContextFlows); OnValuesChanged waits for an AsyncLocal with a
+        // change callback.
+        [(ExecutionContextType, "SetLocalValue")] = BoundedVerdict.Silent,
+        [(ExecutionContextType, "GetLocalValue")] = BoundedVerdict.Silent,
+        [(ExecutionContextType, "OnValuesChanged")] = BoundedVerdict.Silent,
+        [(ExecutionContextType, "RunForThreadPoolUnsafe")] = BoundedVerdict.Silent,
+        [(ExecutionContextType, "SuppressFlow")] = BoundedVerdict.Silent,
+        [(ExecutionContextType, "RestoreFlow")] = BoundedVerdict.Silent,
+        [(ExecutionContextType, "IsFlowSuppressed")] = BoundedVerdict.Silent,
         [("System.Threading.AsyncFlowControl", "Undo")] = BoundedVerdict.Silent,
         [("System.Threading.AsyncFlowControl", "Dispose")] = BoundedVerdict.Silent,
         [("System.Threading.Tasks.Sources.ManualResetValueTaskSourceCoreShared", "InvokeContinuationWithContext")]
@@ -1284,6 +1257,14 @@ internal static partial class CoreIntrinsics
     /// for the descriptor row that pairs this core set with its emit arm.</summary>
     public static bool IsBoundedMethod(string declType, string name) =>
         s_boundedMethods.ContainsKey((declType, name));
+
+    /// <summary>The rows of <see cref="s_boundedMethods"/> that answer for the default
+    /// execution context, which <see cref="Compilation.IsBoundedMethod"/> lifts in an image
+    /// that can assign an AsyncLocal.</summary>
+    internal static bool IsDefaultExecutionContextBound(string declType, string name) =>
+        declType is ExecutionContextType or "System.Threading.AsyncFlowControl"
+            or "System.Threading.Tasks.Sources.ManualResetValueTaskSourceCoreShared"
+        && IsBoundedMethod(declType, name);
 
     /// <summary>The core set's per-row verdict — what the two substitute mouths (the
     /// call-site neutralization and the <c>ldftn</c> stub) do when the bounded callee turns

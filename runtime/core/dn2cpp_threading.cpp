@@ -456,7 +456,7 @@ static void dn2cpp_parallel_work(Dn2CppParallelJob* job, std::unique_lock<std::m
         {
             // A context or an await that this chunk leaves behind must not reach the next
             // one. Thread statics stay, as they do on a pool thread.
-            dn2cpp_sync_ctx_release();
+            dn2cpp_thread_contexts_release();
             dn2cpp_sched_leave_thread();
         }
         lock.lock();
@@ -2849,6 +2849,7 @@ static void dn2cpp_timer_thread(Dn2CppManagedTimer* t)
         {
             dn2cpp_abort_unhandled_exception(exception.obj);
         }
+        dn2cpp_thread_contexts_reset();
         lk.lock();
         t->inCallback = false;
         if (t->disposed)

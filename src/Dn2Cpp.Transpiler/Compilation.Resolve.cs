@@ -333,16 +333,9 @@ internal sealed partial class Compilation
                 // Thread internals, so it must NOT be a reachability edge.
                 if (CoreIntrinsics.MdDeserializationGuard.Matches(mi))
                     return null;
-                // ExecutionContext.Capture() is lowered to the null "nothing to flow"
-                // encoding (see the MethodDef intercept in MethodCompiler.TranslateCall);
-                // its real body reads Thread._executionContext on the intrinsic Thread
-                // model (no transpiled struct), so it must NOT be a reachability edge.
-                // Reached from the thread-pool work-item schedulers
-                // (ThreadPoolValueTaskSource.QueueToThreadPool) on the file-backed
-                // async path.
-                if (CoreIntrinsics.MdExecutionContextCapture.Matches(mi))
-                    return null;
-                if (CoreIntrinsics.MdExecutionContextRun.Matches(mi))
+                // An image that cannot assign an AsyncLocal has no context to capture or to
+                // run under (see the MethodDef intercepts in MethodCompiler.TranslateCall).
+                if (CutsExecutionContextCall(mi))
                     return null;
                 // SynchronizationContext.get_Current / SetSynchronizationContext are
                 // the same shape — lowered to the per-thread runtime slot
@@ -637,10 +630,10 @@ internal sealed partial class Compilation
                 // per-thread runtime slot; instance members (Post/Send) transpile.
                 if (CoreIntrinsics.MrSyncContextSlot.Matches(mrParent, mrName, Sig))
                     return null;
-                // ExecutionContext capture is represented by null across all pool hops.
-                if (CoreIntrinsics.MrExecutionContextCapture.Matches(mrParent, mrName, Sig))
-                    return null;
-                if (CoreIntrinsics.MrExecutionContextRun.Matches(mrParent, mrName, Sig))
+                // The cross-assembly twins of the MethodDef arm's CutsExecutionContextCall.
+                if (!ExecutionContextFlows
+                    && (CoreIntrinsics.MrExecutionContextCapture.Matches(mrParent, mrName, Sig)
+                        || CoreIntrinsics.MrExecutionContextRun.Matches(mrParent, mrName, Sig)))
                     return null;
                 // NativeMemory's C-heap wrappers / memset / memmove — InternalCall /
                 // P-Invoke into the unmanaged allocator, never an edge.

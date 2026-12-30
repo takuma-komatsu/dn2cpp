@@ -31,8 +31,9 @@
 # consumer of the UnsafePtr project, so widening its reference set costs nothing
 # elsewhere. System.Threading is the remaining one, and its subject is neither ldftn
 # shapes nor threading: an address-taken member whose CALLS an intercept row cut
-# (ExecutionContext.Run), for which reachability transpiles no body and the emitter
-# must synthesize one by replaying that row's own lowering — taken both as a delegate
+# (ExecutionContext.Run in a program that assigns no AsyncLocal), for which
+# reachability transpiles no body and the emitter must synthesize one by replaying
+# that row's own lowering — taken both as a delegate
 # method group and as a raw delegate* address, the two arms that name the symbol.
 #
 # And the CorelibSubset section (folded in from `corelib-subset`),

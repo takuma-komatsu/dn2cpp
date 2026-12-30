@@ -13,8 +13,9 @@ namespace LdftnExternalSubset
     // delegate-adapter / raw-address path.
     //
     // A fourth shape: a member a per-member intercept row CUT (ExecutionContext.Run,
-    // whose calls lower to a direct callback invoke). Its declaring type is not
-    // intrinsic-mapped, so nothing about the type says the body is missing.
+    // whose calls lower to a direct callback invoke in a program that assigns no
+    // AsyncLocal). Its declaring type is not intrinsic-mapped, so nothing about the
+    // type says the body is missing.
 
     // The method group's own delegate type: Run's exact signature.
     internal delegate void RunDelegate(ExecutionContext ctx, ContextCallback cb, object state);
@@ -126,8 +127,8 @@ namespace LdftnExternalSubset
 
             // An intercepted CUT member, address-taken: reachability transpiles no
             // body, so the emitter must synthesize one from the row's own lowering.
-            // Both sides only ever print from INSIDE the callback — dn2cpp ignores the
-            // context argument, and real .NET throws on a null one, so it is Capture()'s.
+            // Both sides only ever print from INSIDE the callback — the lowering ignores
+            // the context argument, and real .NET throws on a null one, so it is Capture()'s.
             RunDelegate run = ExecutionContext.Run;
             run(ExecutionContext.Capture(), static s => Console.WriteLine("ec-run:" + s), "flowed");
             FnPtrRun();

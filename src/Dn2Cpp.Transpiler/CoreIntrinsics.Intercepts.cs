@@ -3499,19 +3499,26 @@ internal static partial class CoreIntrinsics
         InterceptCutKind.Cut, InterceptEmitArm.ComparerDefault,
         nameGate: "get_Default", extra: static mi => IsComparerDefaultGetter(mi));
 
-    /// <summary>ExecutionContext.Capture overloads lower to the null "nothing to flow"
-    /// encoding; their real bodies read Thread._executionContext on the intrinsic
-    /// Thread model.</summary>
+    internal const string ExecutionContextType = "System.Threading.ExecutionContext";
+
+    /// <summary>ExecutionContext.Capture answers the null "nothing to flow" encoding in an
+    /// image that cannot assign an AsyncLocal. An asker tests
+    /// <see cref="Compilation.ExecutionContextFlows"/> first: in any other image the real
+    /// body runs.</summary>
     public static readonly MethodDefIntercept MdExecutionContextCapture = new(
         InterceptCutKind.Cut, InterceptEmitArm.ExecutionContextCaptureNull,
-        typeGate: "System.Threading.ExecutionContext", nameGate: "Capture");
+        typeGate: ExecutionContextType, nameGate: "Capture");
 
-    /// <summary>ExecutionContext flow is absent, so Run invokes its callback directly.</summary>
+    /// <summary>Run under the same condition: with nothing to switch to it invokes its
+    /// callback directly.</summary>
     public static readonly MethodDefIntercept MdExecutionContextRun = new(
         InterceptCutKind.Cut, InterceptEmitArm.ExecutionContextRunDirect,
-        typeGate: "System.Threading.ExecutionContext",
+        typeGate: ExecutionContextType,
         extra: static mi => mi.Name is "Run" or "RunInternal"
             && mi.Signature.ParameterTypes.Length == 3);
+
+    internal static bool IsExecutionContextCut(MethodInfo mi) =>
+        MdExecutionContextCapture.Matches(mi) || MdExecutionContextRun.Matches(mi);
 
     /// <summary>SynchronizationContext's thread-slot statics — get_Current /
     /// SetSynchronizationContext read/write the per-thread runtime slot; the
@@ -4287,12 +4294,12 @@ internal static partial class CoreIntrinsics
     /// <summary>The cross-assembly twin of <see cref="MdExecutionContextCapture"/>.</summary>
     public static readonly MemberRefIntercept MrExecutionContextCapture = new(
         InterceptCutKind.Cut, InterceptEmitArm.ExecutionContextCaptureNull,
-        typeGate: "System.Threading.ExecutionContext", nameGate: "Capture");
+        typeGate: ExecutionContextType, nameGate: "Capture");
 
     /// <summary>The cross-assembly twin of <see cref="MdExecutionContextRun"/>.</summary>
     public static readonly MemberRefIntercept MrExecutionContextRun = new(
         InterceptCutKind.Cut, InterceptEmitArm.ExecutionContextRunDirect,
-        typeGate: "System.Threading.ExecutionContext",
+        typeGate: ExecutionContextType,
         extra: static (_, n, sig) => n is "Run" or "RunInternal"
             && sig().ParameterTypes.Length == 3);
 
