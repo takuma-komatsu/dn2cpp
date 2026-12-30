@@ -377,4 +377,29 @@ internal static class Program
             + $"refused={source.Refusals} registered={source.Registrations} version={source.Version}");
         Console.WriteLine("value task source rejected registration end");
     }
+
+    private sealed class PostingContext : SynchronizationContext
+    {
+        public int Posts;
+
+        public override void Post(SendOrPostCallback callback, object? state)
+        {
+            Posts++;
+            callback(state);
+        }
+    }
+
+    // The core posts its continuation to the context that the registration captured.
+    internal static void RunSchedulingContext()
+    {
+        var context = new PostingContext();
+        SynchronizationContext.SetSynchronizationContext(context);
+        var core = new ManualResetValueTaskSourceCore<int>();
+        string continuation = "lost";
+        core.OnCompleted(_ => continuation = "ran", null, core.Version,
+            ValueTaskSourceOnCompletedFlags.UseSchedulingContext);
+        SynchronizationContext.SetSynchronizationContext(null);
+        core.SetResult(1);
+        Console.WriteLine($"value task source scheduling context: posts={context.Posts} {continuation}");
+    }
 }

@@ -74,7 +74,8 @@
 # stored before rejecting its registration reads the source once more, as .NET's
 # orphaned AsTask continuation does, but settles nothing and ends no registration, so
 # the task a later read produced keeps its result and the next registration's waiter
-# keeps its settler.
+# keeps its settler. ManualResetValueTaskSourceCore posts a continuation to the
+# synchronization context that its registration captured.
 # RegistrationRejectionSubset.cs asserts a continuation registration that throws: an
 # explicit awaiter.OnCompleted or AsTask throws to its caller, while at a BCL builder's
 # await suspension the throw is re-raised as an unhandled ThreadPool exception, so the
@@ -188,7 +189,8 @@ gate_extra_asserts() {
     gate_output byte-witness "$native" 'enumerable try: Faulted/True/True' \
         'enumerable set: Faulted/True/True' 'invalid sequence: 2/1/WaitingForActivation' \
         'settled sequences: 8/3' 'enumerable overloads: 2/2' 'shared results: True/False/True/False' \
-        'shared result kept: True/True' --policy crlf || return 1
+        'shared result kept: True/True' \
+        'value task source scheduling context: posts=1 ran' --policy crlf || return 1
     before="$out/before-pool-scheduler.stdout"
     gate_capture_ok "${before%.stdout}" run_bounded dotnet "$_CG_APP" before-pool-scheduler
     gate_output prefix "$native" "$before" --before '== pool scheduler and constructor types ==' --policy crlf || return 1

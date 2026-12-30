@@ -163,11 +163,10 @@ internal static partial class CoreIntrinsics
         // MethodCompiler.TranslateCall), so the null/IsDefault fast arms always
         // run: IThreadPoolWorkItem.Execute goes straight to ExecuteInternal
         // (never RunForThreadPoolUnsafe), and ManualResetValueTaskSourceCore's
-        // SignalCompletion never sees a captured context (never
-        // InvokeContinuationWithContext / ScheduleCapturedContext). Their bodies
-        // read/write Thread._executionContext/_synchronizationContext on the
-        // intrinsic Thread model (no transpiled struct) and build
-        // SendOrPostCallback over Action<object>.Invoke — none of it modeled.
+        // SignalCompletion never sees a captured ExecutionContext (never
+        // InvokeContinuationWithContext). Their bodies read/write
+        // Thread._executionContext/_synchronizationContext on the intrinsic
+        // Thread model (no transpiled struct).
         [("System.Threading.ExecutionContext", "RunForThreadPoolUnsafe")] = BoundedVerdict.Silent,
         // The AsyncLocal read/write funnels — the same posture as Capture (cut to the null
         // "nothing to flow" encoding) and RunForThreadPoolUnsafe above. Both bodies reach
@@ -201,8 +200,6 @@ internal static partial class CoreIntrinsics
         [("System.Threading.AsyncFlowControl", "Undo")] = BoundedVerdict.Silent,
         [("System.Threading.AsyncFlowControl", "Dispose")] = BoundedVerdict.Silent,
         [("System.Threading.Tasks.Sources.ManualResetValueTaskSourceCoreShared", "InvokeContinuationWithContext")]
-            = BoundedVerdict.Silent,
-        [("System.Threading.Tasks.Sources.ManualResetValueTaskSourceCoreShared", "ScheduleCapturedContext")]
             = BoundedVerdict.Silent,
         // The Windows IOCP family. Runtime-dead: dn2cpp never binds a handle to a completion
         // port (only the synchronous FileStream strategy runs, so an async-opened handle
