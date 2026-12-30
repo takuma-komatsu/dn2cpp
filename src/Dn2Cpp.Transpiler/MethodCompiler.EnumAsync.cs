@@ -695,7 +695,14 @@ internal sealed partial class MethodCompiler
                 var mn = _c.StateMachineMoveNext(methodArgs[0])
                     ?? throw new NotSupportedException(
                         $"{_method.DeclaringClass.FullName}.{_method.Name}: async {name}<{methodArgs[0]}> found no MoveNext");
-                Emit($"{GuardEnteredCall(mn, $"{DirectCallSym(mn, ReceiverFact.NonNull)}({ArgsWithRgctx(StateMachinePtr(methodArgs[0].Class!, sm), mn)})")};");
+                string enter = GuardEnteredCall(mn, $"{DirectCallSym(mn, ReceiverFact.NonNull)}({ArgsWithRgctx(StateMachinePtr(methodArgs[0].Class!, sm), mn)})");
+                // A BCL builder gives the caller its own execution context back, whatever the
+                // method assigned before it returned or suspended.
+                bool adopted = AsyncBuilderField(methodArgs[0].Class!) is { } builder
+                    && _c.AdoptedAsyncKey(builder.Type.Class!) is not null;
+                Emit(_c.ExecutionContextFlows && !adopted
+                    ? $"{{ Dn2CppExecCtxScope __flow; {enter}; }}"
+                    : $"{enter};");
                 return;
             }
             // AwaitUnsafeOnCompleted<TAwaiter,TSM> (Task/ValueTask awaiters, which
@@ -731,7 +738,7 @@ internal sealed partial class MethodCompiler
                 // state machine.
                 if (SharedTrial && Compilation.IsCanonicalMethod(mn))
                     ThrowSharedTaint("async", sm.FullName);
-                var builderField = sm.Fields.FirstOrDefault(f => f.Type.Class?.IntrinsicCppName == "Dn2CppAsyncBuilder")
+                var builderField = AsyncBuilderField(sm)
                     ?? throw new NotSupportedException(
                         $"{_method.DeclaringClass.FullName}.{_method.Name}: state machine {sm.FullName} has no AsyncTaskMethodBuilder field");
                 // The resumption differs by awaiter: a Task-backed await registers
@@ -744,11 +751,15 @@ internal sealed partial class MethodCompiler
                 // initializer a value type's method triggers.
                 _c.NoteNamedBodySymbol(_method, mn.Emittable, ReceiverFact.NonNull);
                 // A BCL builder catches what the registration throws and re-raises it through
-                // Task.ThrowAsync, so the suspended method's own handlers never see it. An
-                // adopted builder keeps its library's contract, which lets the throw reach
-                // MoveNext.
+                // Task.ThrowAsync, so the suspended method's own handlers never see it, and
+                // resumes under the execution context of the suspension. An adopted builder
+                // keeps its library's contract, which lets the throw reach MoveNext and flows
+                // no context.
                 bool reraise = _c.AdoptedAsyncKey(builderField.Type.Class!) is null;
                 string subscribe = reraise ? "dn2cpp_async_await_on_completed" : "dn2cpp_task_on_completed";
+                var (function, state) = ($"&{mn.Emittable.CppName}", "__sm");
+                if (reraise)
+                    (function, state) = FlowedResumption(function, state);
                 var awaiter = methodArgs[0].Class;
                 // Task and ValueTask share native layouts, not context policy.
                 bool postToContext = awaiter is { Module.AssemblyName: "System.Private.CoreLib" }
@@ -758,12 +769,12 @@ internal sealed partial class MethodCompiler
                 {
                     "Dn2CppTaskAwaiter" =>
                         $"{subscribe}(((Dn2CppTaskAwaiter*)({awaiterRef.Expr}))->task, " +
-                        $"(void (*)(void*))&{mn.Emittable.CppName}, __sm{(postToContext ? ", true, true" : "")});",
+                        $"(void (*)(void*)){function}, {state}{(postToContext ? ", true, true" : "")});",
                     "Dn2CppConfiguredTaskAwaiter" =>
-                        $"{subscribe}({configured}->task, (void (*)(void*))&{mn.Emittable.CppName}, __sm, " +
+                        $"{subscribe}({configured}->task, (void (*)(void*)){function}, {state}, " +
                         $"{configured}->captures_context(){(postToContext ? $", true, {configured}->forces_yield()" : "")});",
                     "Dn2CppYieldAwaiter" =>
-                        $"dn2cpp_async_yield_on_completed((void (*)(void*))&{mn.Emittable.CppName}, __sm, "
+                        $"dn2cpp_async_yield_on_completed((void (*)(void*)){function}, {state}, "
                         + (reraise ? $"true, __sm->{builderField.CppName}.task);" : "false);"),
                     // A custom (non-Task/Yield) awaiter that genuinely suspends:
                     // synthesize a System.Action wrapping the boxed SM's MoveNext and
@@ -771,7 +782,7 @@ internal sealed partial class MethodCompiler
                     // ICriticalNotifyCompletion.UnsafeOnCompleted) so it fires the
                     // continuation when it completes. A *synchronous* user awaitable
                     // (IsCompleted always true) never reaches this branch.
-                    _ => CustomAwaiterResume(methodArgs[0], awaiterRef, mn,
+                    _ => CustomAwaiterResume(methodArgs[0], awaiterRef, mn, function, state,
                              preferUnsafe: name == "AwaitUnsafeOnCompleted", reraise),
                 };
                 string smCpp = sm.CppStructName;
@@ -810,9 +821,12 @@ internal sealed partial class MethodCompiler
             ? $"({sm.CppStructName}*)({smRef.Expr})"
             : $"dn2cpp_null_check(*({sm.CppStructName}**)({smRef.Expr}))";
 
+    private static FieldInfo? AsyncBuilderField(ClassInfo stateMachine) =>
+        stateMachine.Fields.FirstOrDefault(f => f.Type.Class?.IntrinsicCppName == "Dn2CppAsyncBuilder");
+
     /// <summary>The resume statement for a custom suspending awaiter: allocate
-    /// a System.Action whose target is the boxed state machine (<c>__sm</c>) and whose
-    /// method is the SM's MoveNext, then call the awaiter's continuation-registering
+    /// a System.Action over the resumption (<paramref name="function"/>, the boxed SM's
+    /// MoveNext, and its <paramref name="state"/>), then call the awaiter's continuation-registering
     /// method (UnsafeOnCompleted/OnCompleted). The awaiter later invokes that Action,
     /// re-entering MoveNext. When the awaiter exposes no OnCompleted(Action), trap at
     /// runtime with a clear message (an awaiter that suspends must implement
@@ -821,7 +835,7 @@ internal sealed partial class MethodCompiler
     /// a throw from the registration goes to <c>dn2cpp_async_await_rejected</c>, as a BCL
     /// builder's does.</summary>
     private string CustomAwaiterResume(TypeDesc awaiterType, StackEntry awaiterRef, MethodInfo moveNext,
-        bool preferUnsafe, bool reraise)
+        string function, string state, bool preferUnsafe, bool reraise)
     {
         if (_c.CustomAwaiterOnCompleted(awaiterType, preferUnsafe) is not { } onCompleted
             || onCompleted.Signature.ParameterTypes is not [{ Kind: TypeKind.Class, Class: { IsDelegate: true } action } actionParam]
@@ -837,8 +851,8 @@ internal sealed partial class MethodCompiler
         string act = action.CppStructName;
         string build = $"{act}* __act = ({act}*)dn2cpp_alloc(sizeof({act})); "
              + $"((Dn2CppObject*)__act)->type = &{action.CppTypeInfoName}; "
-             + $"__act->f_target = (Dn2CppObject*)__sm; "
-             + $"__act->f_method = (void*)&{moveNext.Emittable.CppName}; "
+             + $"__act->f_target = (Dn2CppObject*){state}; "
+             + $"__act->f_method = (void*){function}; "
              + $"__act->f_prev = nullptr; "
              + "dn2cpp_gc_write_barrier((void*)__act); ";
         // An interface-typed awaiter (a GetAwaiter whose declared return type is

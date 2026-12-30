@@ -523,7 +523,7 @@ The real `System.Private.CoreLib.dll` loads whole and tree-shakes to reachable I
 | Collections & strings | Real CoreLib `List<T>`, `Dictionary<K,V>`, `HashSet<T>`, `StringBuilder`, interpolated strings, `Comparer<T>`/`EqualityComparer<T>.Default`; plus `System.Collections` `SortedDictionary` and `SortedSet` |
 | LINQ | Real `System.Linq.dll` transpiled as-is (size-optimized default; `--fast-linq` for speed-optimized) |
 | JSON | Real `System.Text.Json` source-gen path (`[JsonSerializable]` + `JsonSerializerContext`) |
-| Iterators & async | Real state machines, cooperative scheduler, `Task.Yield`/`WhenAll`, `ConfiguredValueTaskAwaitable`, `async IAsyncEnumerable<T>` |
+| Iterators & async | Real state machines, cooperative scheduler, `Task.Yield`/`WhenAll`, `ConfiguredValueTaskAwaitable`, `async IAsyncEnumerable<T>`, `AsyncLocal<T>` with `ExecutionContext` flow |
 | `decimal` | Intrinsic 96-bit base-10 value type (arithmetic rounds half to even, parse/format, LINQ `Sum`/`Average`, boxed virtuals) |
 | Culture & formatting | Culture-aware numeric/currency/percent/exponent formatting and parsing, shortest-round-trip floats; host locale PAL + frozen numeric profiles (no ICU) |
 | Regex | Real `System.Text.RegularExpressions.dll` — backtracking interpreter and `NonBacktracking` symbolic DFA |

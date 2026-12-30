@@ -682,7 +682,7 @@ internal sealed partial class Compilation
     /// kind and the emit arm are recorded; the other two sets are per-instance and cannot
     /// be static rows, so the union stays here.</para></summary>
     internal bool IsBoundedMethod(string declType, string name) =>
-        CoreIntrinsics.BdCoreBounded.Matches(declType, name)
+        CoreIntrinsics.BdCoreBounded.Matches(declType, name) && !TranspilesExecutionContextMember(declType, name)
             || _backendBoundedMethods.Contains((declType, name))
             || _cliCutMethods.Contains((declType, name));
 

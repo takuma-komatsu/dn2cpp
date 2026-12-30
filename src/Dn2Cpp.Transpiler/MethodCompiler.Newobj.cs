@@ -1253,7 +1253,7 @@ internal sealed partial class MethodCompiler
             var bsig = DecodeCtorSignature(handle);
             string post = "nullptr";
             if (bsig.ParameterTypes.Length == 2)
-                post = $"(Dn2CppObject*)({Pop().Expr})"; // Action<Barrier> postPhaseAction
+                post = $"(Dn2CppObject*)({Flowed(Pop(), bsig.ParameterTypes[1]).Expr})"; // Action<Barrier> postPhaseAction
             var count = Pop();
             Push(StackKind.Ref, "Dn2CppObject*", $"dn2cpp_barrier_new({count.Expr}, {post})");
             return;
@@ -1301,7 +1301,7 @@ internal sealed partial class MethodCompiler
             var tmSig = DecodeCtorSignature(handle);
             if (tmSig.ParameterTypes.Length == 1)
             {
-                var cb1 = Pop(); // TimerCallback
+                var cb1 = Flowed(Pop(), tmSig.ParameterTypes[0]); // TimerCallback
                 Push(StackKind.Ref, "Dn2CppObject*",
                     $"dn2cpp_timer_new((Dn2CppObject*)({cb1.Expr}), nullptr, -1LL, -1LL)");
                 return;
@@ -1309,7 +1309,7 @@ internal sealed partial class MethodCompiler
             var period = Pop();
             var dueTime = Pop();
             var state = Pop();
-            var cb = Pop();
+            var cb = Flowed(Pop(), tmSig.ParameterTypes[0]);
             // The range checks precede dn2cpp_timer_new's callback check, as in .NET.
             var (dueMs, periodMs) = CheckedTimerMs(dueTime, period,
                 tmSig.ParameterTypes[2], tmSig.ParameterTypes[3]);
@@ -1334,7 +1334,7 @@ internal sealed partial class MethodCompiler
                     + "System.TimeProvider+SystemTimeProviderTimer..ctor expects "
                     + $"(dueTime, period, callback, state), got {SigArgs(tmSig)}");
             var state = Pop();
-            var callback = Pop();
+            var callback = Flowed(Pop(), tmSig.ParameterTypes[2]);
             var period = Pop();
             var dueTime = Pop();
             string cb = NewTemp("Dn2CppObject*");
@@ -2443,7 +2443,7 @@ internal sealed partial class MethodCompiler
         }
         EmitCanceledExcRegistration();
         var state = hasState ? Pop() : null;
-        var del = Pop();
+        var del = Flowed(Pop(), ps[0]);
         string suffix = "void", invoke = "";
         if (tres is not null)
         {

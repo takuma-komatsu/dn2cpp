@@ -288,7 +288,7 @@ internal sealed partial class MethodCompiler
                 when sig.ParameterTypes is [{ Kind: TypeKind.SZArray }]:
             {
                 var actions = Pop();
-                Emit($"dn2cpp_parallel_invoke({Cast(actions, "Dn2CppArrayRef*")}, -1);");
+                Emit($"dn2cpp_parallel_invoke({FlowedActions(actions)}, -1);");
                 return true;
             }
             case ("System.Threading.Tasks.Parallel", "Invoke")
@@ -298,7 +298,7 @@ internal sealed partial class MethodCompiler
                 var actions = Pop();
                 var options = Pop();
                 string maxDop = ParallelOptionsMaxDop(options);
-                Emit($"dn2cpp_parallel_invoke({Cast(actions, "Dn2CppArrayRef*")}, {maxDop});");
+                Emit($"dn2cpp_parallel_invoke({FlowedActions(actions)}, {maxDop});");
                 return true;
             }
             // ParallelLoopResult.IsCompleted: false once any iteration called Break() or
@@ -464,6 +464,7 @@ internal sealed partial class MethodCompiler
     private void EmitParallelFor(ClassInfo bodyDel, bool isLong, StackEntry from, StackEntry to, StackEntry body, string maxDop)
     {
         EmitArgumentRequired(body, "body");
+        body = Flowed(body, TypeDesc.MakeClass(bodyDel));
         string width = isLong ? "8" : "4";
         switch (bodyDel.Context.TypeArgs.Length)
         {

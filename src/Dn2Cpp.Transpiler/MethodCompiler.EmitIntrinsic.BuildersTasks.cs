@@ -82,19 +82,17 @@ internal sealed partial class MethodCompiler
             // TState, bool preferLocal) routes through TranslateGenericIntrinsic; the
             // IThreadPoolWorkItem form is handled just below.
             //
-            // UnsafeQueueUserWorkItem(WaitCallback, object) is the SAME lowering and shares
-            // this arm: the only thing "unsafe" names is that it does not capture and flow the
-            // caller's ExecutionContext to the worker, and no ExecutionContext flow is modeled
-            // in either form. Custom awaitables commonly use one spelling from OnCompleted and
-            // the other from UnsafeOnCompleted, so a lone safe arm leaves the await path
-            // half-mapped.
+            // UnsafeQueueUserWorkItem(WaitCallback, object) shares this arm: it only leaves the
+            // caller's execution context behind, and a worker starts every item in the default
+            // one. Custom awaitables commonly use one spelling from OnCompleted and the other
+            // from UnsafeOnCompleted, so a lone safe arm leaves the await path half-mapped.
             case ("System.Threading.ThreadPool", "QueueUserWorkItem")
                 when DelegateParamName(sig.ParameterTypes[0]) == "System.Threading.WaitCallback":
             case ("System.Threading.ThreadPool", "UnsafeQueueUserWorkItem")
                 when DelegateParamName(sig.ParameterTypes[0]) == "System.Threading.WaitCallback":
             {
                 string state = sig.ParameterTypes.Length == 2 ? Cast(Pop(), "Dn2CppObject*") : "nullptr";
-                var callback = Pop();
+                var callback = Flowed(Pop(), sig.ParameterTypes[0], name == "QueueUserWorkItem");
                 Push(StackKind.I4, "int32_t",
                     $"dn2cpp_threadpool_queue({Cast(callback, "Dn2CppObject*")}, {state})");
                 return true;
@@ -1074,7 +1072,7 @@ internal sealed partial class MethodCompiler
                 when Compilation.TaskRunUnwraps(sig):
             {
                 string source = sig.ParameterTypes.Length == 2 ? $"({Pop().Expr}).source" : "nullptr";
-                var del = Pop(); // Func<Task>
+                var del = Flowed(Pop(), sig.ParameterTypes[0]); // Func<Task>
                 EmitCanceledExcRegistration();
                 PushStampedTask($"dn2cpp_task_run_unwrap((Dn2CppObject*)({del.Expr}), {source})", sig.ReturnType);
                 return true;
@@ -1087,7 +1085,7 @@ internal sealed partial class MethodCompiler
                 when DelegateParamName(sig.ParameterTypes[0]) == "System.Action":
             {
                 string source = sig.ParameterTypes.Length == 2 ? $"({Pop().Expr}).source" : "nullptr";
-                var del = Pop(); // Action
+                var del = Flowed(Pop(), sig.ParameterTypes[0]); // Action
                 EmitCanceledExcRegistration();
                 PushStampedTask($"dn2cpp_task_run_void((Dn2CppObject*)({del.Expr}), DN2CPP_TASK_DENY_CHILD_ATTACH, {source})", sig.ReturnType);
                 return true;
@@ -1174,14 +1172,14 @@ internal sealed partial class MethodCompiler
                 if (hasState)
                 {
                     var state = Pop(); // object? state (passed to the delegate)
-                    var del = Pop();   // Action<object?>
+                    var del = Flowed(Pop(), sig.ParameterTypes[0]); // Action<object?>
                     Pop();             // factory receiver
                     Push(StackKind.Ref, "Dn2CppTask*",
                         $"dn2cpp_task_run_void_state((Dn2CppObject*)({del.Expr}), {Cast(state, "Dn2CppObject*")}, {options}, {source}, {scheduler})");
                 }
                 else
                 {
-                    var del = Pop(); // Action
+                    var del = Flowed(Pop(), sig.ParameterTypes[0]); // Action
                     Pop();           // factory receiver
                     Push(StackKind.Ref, "Dn2CppTask*", $"dn2cpp_task_run_void((Dn2CppObject*)({del.Expr}), {options}, {source}, {scheduler})");
                 }
@@ -1343,6 +1341,7 @@ internal sealed partial class MethodCompiler
                 EmitArgumentRequired(cwD, "continuationAction");
                 if (cwScheduler is { } cs)
                     EmitArgumentRequired(cs, "scheduler");
+                cwD = Flowed(cwD, sig.ParameterTypes[0]);
                 string stateExpr = cwState is null ? "nullptr" : Cast(cwState, "Dn2CppObject*");
                 string kind = cwHasState ? "DN2CPP_CONTWITH_VOID_STATE" : "DN2CPP_CONTWITH_VOID";
                 Push(StackKind.Ref, "Dn2CppTask*",

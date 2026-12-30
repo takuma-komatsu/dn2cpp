@@ -6675,8 +6675,11 @@ struct Dn2CppThread;
 // new Thread(ThreadStart|ParameterizedThreadStart [, maxStackSize]): `parameterized` names
 // the delegate kind, and maxStackSize is range-checked, otherwise ignored.
 Dn2CppThread* dn2cpp_thread_new(Dn2CppObject* start, int32_t parameterized, int32_t maxStackSize);
-void dn2cpp_thread_start(Dn2CppThread* t);                         // Thread.Start()
-void dn2cpp_thread_start_param(Dn2CppThread* t, Dn2CppObject* arg);// Thread.Start(object)
+// Thread.Start() and Start(object). `flow` binds the start delegate to the caller's execution
+// context (dn2cpp_exec_ctx.h); UnsafeStart has none.
+using Dn2CppThreadFlow = Dn2CppObject* (*)(Dn2CppObject* start, bool parameterized);
+void dn2cpp_thread_start(Dn2CppThread* t, Dn2CppThreadFlow flow = nullptr);
+void dn2cpp_thread_start_param(Dn2CppThread* t, Dn2CppObject* arg, Dn2CppThreadFlow flow = nullptr);
 void dn2cpp_thread_join(Dn2CppThread* t);                          // Thread.Join()
 int32_t dn2cpp_thread_join_timeout(Dn2CppThread* t, int32_t ms);  // Thread.Join(int/TimeSpan): 1=joined, 0=timeout
 void dn2cpp_thread_sleep(int32_t ms);                             // Thread.Sleep(int)
@@ -9250,6 +9253,12 @@ Dn2CppObject* dn2cpp_sync_ctx_get();
 Dn2CppSyncContextPost dn2cpp_sync_ctx_get_post();
 void dn2cpp_sync_ctx_set(Dn2CppObject* ctx, const Dn2CppTypeInfo* baseType = nullptr,
     const Dn2CppTypeInfo* callbackType = nullptr, int32_t postSlot = -1);
+// The calling thread's execution context, null for the default one. Only an image that can
+// assign an AsyncLocal ever sets it; that image also installs the switch, which makes a
+// context the thread's and raises the change notifications (dn2cpp_exec_ctx.h).
+Dn2CppObject* dn2cpp_exec_ctx_get();
+void dn2cpp_exec_ctx_set(Dn2CppObject* ctx);
+extern void (*dn2cpp_exec_ctx_switch)(Dn2CppObject* ctx);
 // Non-blocking frame pump for THIS thread's scheduler: complete the Task.Delay
 // timers whose due falls within the real time elapsed since the previous pump,
 // then run the continuations queued at entry (one stolen snapshot — work posted
@@ -9371,9 +9380,9 @@ Dn2CppCancelReg* dn2cpp_cts_register(Dn2CppCancelSource* src, Dn2CppObject* call
 // callback is invoked with `state` on cancel. Same LIFO / already-canceled discipline.
 Dn2CppCancelReg* dn2cpp_cts_register_state(Dn2CppCancelSource* src, Dn2CppObject* callback, Dn2CppObject* state);
 // CancellationToken.Register/UnsafeRegister(Action<object, CancellationToken>, object): the
-// node fires callback(state, <this source's token>). Both spellings land here — the only
-// difference between Register and UnsafeRegister is ExecutionContext capture, and dn2cpp
-// flows none — so the pair cannot drift apart.
+// node fires callback(state, <this source's token>). Both spellings land here — Register
+// differs only in the execution context, to which its caller has bound the callback — so
+// the pair cannot drift apart.
 Dn2CppCancelReg* dn2cpp_cts_register_state_token(Dn2CppCancelSource* src, Dn2CppObject* callback,
                                                  Dn2CppObject* state);
 // Invoke an Action<object, CancellationToken> delegate chain with (state, token).

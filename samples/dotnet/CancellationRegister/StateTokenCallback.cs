@@ -19,9 +19,8 @@ namespace StateTokenCallback
     //   * the LIFO / already-canceled / Dispose-detaches discipline is the same for
     //     these shapes as for the one-argument form (the runtime node is a sibling of
     //     it, so a divergence here would be a divergence in that discipline);
-    //   * Register and UnsafeRegister are indistinguishable, which is the claim dn2cpp
-    //     makes about them: their only difference is the ExecutionContext capture, and
-    //     nothing is ever flowed here.
+    //   * Register and UnsafeRegister are indistinguishable, since they differ only in the
+    //     execution context and this program assigns no AsyncLocal.
     //
     // Every Cancel() is on this thread, so the ordering is deterministic and diffs exact
     // against real .NET.

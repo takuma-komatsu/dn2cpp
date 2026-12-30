@@ -79,10 +79,13 @@ void dn2cpp_timer_principal_leave(int count = 1);
 void dn2cpp_timer_principal_mark_self();
 
 // (dn2cpp_gc.cpp) Thread-exit release of the thread-static block and the
-// SynchronizationContext slot — called from ~Dn2CppGCThread below on every
+// context slots — called from ~Dn2CppGCThread below on every
 // runtime-spawned thread.
 void dn2cpp_threadstatic_release();
-void dn2cpp_sync_ctx_release();
+void dn2cpp_thread_contexts_release();
+// A thread of the runtime between two callbacks: the contexts that one leaves behind must
+// not reach the next.
+void dn2cpp_thread_contexts_reset();
 // (dn2cpp_format.cpp) The same for the buffers kept for interpolated strings.
 void dn2cpp_isb_pool_release();
 
@@ -113,10 +116,10 @@ struct Dn2CppGCThread
     ~Dn2CppGCThread()
     {
         // The thread is exiting: drop its thread-static block and its
-        // SynchronizationContext slot first, while the thread is still
+        // context slots first, while the thread is still
         // registered with the collector.
         dn2cpp_threadstatic_release();
-        dn2cpp_sync_ctx_release();
+        dn2cpp_thread_contexts_release();
         dn2cpp_isb_pool_release();
         active = false;
 #if defined(DN2CPP_USE_BOEHM_GC) && defined(GC_THREADS)

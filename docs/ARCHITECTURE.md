@@ -2635,6 +2635,35 @@ deadline in its task pump, and Release itself checks for an overdue waiter
 after a long frame with no pump. This does not expose the other managed
 SemaphoreSlim fields or grant support to other cancellation overloads.
 
+#### Execution context
+
+`AsyncLocal<T>` values live in CoreLib's `ExecutionContext`, whose bodies compile
+from their IL. The runtime keeps each thread's current context in a slot that the
+collector scans, null for the default context, and CoreLib's accesses to
+`Thread._executionContext` go to that slot.
+
+Only an image that can assign an `AsyncLocal` has any of this
+(`Compilation.ExecutionContextFlows`: discovery reached
+`ExecutionContext.SetLocalValue`). Every thread of another image stays in the
+default context, so intrinsic rows answer for it and no lowering captures anything.
+
+The flow is generated code over `runtime/core/dn2cpp_exec_ctx.h`. Where .NET
+captures, `MethodCompiler.Flowed` binds the delegate that the runtime is to run,
+and an await registers its resumption bound to the context of the suspension.
+Both run in a `Dn2CppExecCtxScope`, which puts the thread's own context back also
+when the callback throws, and so does the start of an async method. The `Unsafe`
+twins, and every API while the flow is suppressed, hand the delegate over as it
+is, and a thread of the runtime returns to the default context after each
+callback. A run queue stands in for the pool: a continuation on it starts from the
+default context, and a thread that runs it while it waits gets its own back.
+`Parallel` binds every iteration, so none sees what another one assigned. An adopted
+third-party async type flows no context. The thread that completes a pending
+`IValueTaskSource` reads its result, under its own context. The current culture is
+not part of the context.
+
+An `AsyncLocal` with a change callback also brings in `OnValuesChanged`, which every
+switch between two contexts then calls.
+
 #### Runtime-async bodies
 
 A method flagged `MethodImplAttributes.Async` carries synchronous IL whose `ret`

@@ -1169,6 +1169,8 @@ internal sealed partial class CppEmitter
         o.Header.AppendLine("#include \"dn2cpp_vectors.h\"");
         if (_c.Modules.Any(m => m.NumberBigInteger is { } layout && _emit.Contains(layout.Integer)))
             o.Header.AppendLine("#include \"dn2cpp_number_biginteger.h\"");
+        if (_c.ExecutionContextFlows)
+            o.Header.AppendLine("#include \"dn2cpp_exec_ctx.h\"");
         if (_c.UsesPlatformIsa)
         {
             o.Header.AppendLine("#include \"dn2cpp_cpu_features.h\"");
@@ -1345,6 +1347,7 @@ internal sealed partial class CppEmitter
 
         EmitDelegateAdapters(o);
         EmitDelegateInvokers(o);
+        EmitExecutionContextHooks(o);
         EmitDelegateReflBinds(o);
         // After the delegate invokers (which the pool thunks call) and before the
         // method bodies (whose Marshal fn-ptr intrinsics AND delegate-typed P/Invoke
@@ -3387,6 +3390,8 @@ internal sealed partial class CppEmitter
             : "    dn2cpp_runtime_init();");
         if (_c.RuntimeIL)
             sb.AppendLine("    dn2cpp_install_runtime_il();");
+        if (_c.ExecutionContextFlows)
+            sb.AppendLine("    dn2cpp_exec_ctx_switch = &dn2cpp_flow_switch;");
         // Install the reached cancellation layout before any managed entry point.
         // A linked token or an exported callback need not run a CTS constructor.
         if (_c.CanceledExceptionTypeInfoName is { } canceledType
@@ -7359,6 +7364,21 @@ internal sealed partial class CppEmitter
             ? $"dn2cpp_resolve_interface(__target->type, {TypeInfoRef(m.DeclaringClass, "delegate adapter over an interface slot")})[{m.VtableSlot}]"
             : $"__target->type->vtable[{_c.EmittedClassVtableLayout?.BodyOperand(m) ?? m.VtableSlot.ToString()}]";
         return $"(({MethodCompiler.FnPtrType(m, MethodCompiler.ReceiverCppType(m.DeclaringClass))}){slot})";
+    }
+
+    /// <summary>The capture and the restore that <c>dn2cpp_exec_ctx.h</c> declares, over
+    /// CoreLib's bodies.</summary>
+    private void EmitExecutionContextHooks(CppOutput o)
+    {
+        if (!_c.ExecutionContextFlows)
+            return;
+        string capture = _c.ExecutionContextCapture!.Emittable.CppName;
+        var restore = _c.ExecutionContextRestore!;
+        string type = CppTypes.Of(restore.Signature.ParameterTypes[0]);
+        o.Data.AppendLine("// ---- execution context ----");
+        o.Data.AppendLine($"Dn2CppObject* dn2cpp_exec_ctx_capture() {{ return (Dn2CppObject*){capture}(); }}");
+        o.Data.AppendLine($"void dn2cpp_exec_ctx_restore(Dn2CppObject* context) {{ {restore.Emittable.CppName}(({type})context); }}");
+        o.Data.AppendLine();
     }
 
     /// <summary>Per-delegate-type invoker: inline for a delegate with one entry, with the

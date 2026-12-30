@@ -112,9 +112,9 @@ class Program
         // (a) A transpiled BCL body pointer-form-field-reads an INTRINSIC-modeled type: the
         // AsyncLocal<T>.Value getter reaches ExecutionContext.GetLocalValue, whose real body
         // reads the intrinsic Thread's private _executionContext — casting to
-        // t_System_Threading_Thread, which has no emitted struct. The ExecutionContext flow is
-        // not modeled (Capture == null), so GetLocalValue/SetLocalValue are cut to the null
-        // "nothing flowed" answer; a never-set AsyncLocal reads null in dn2cpp and .NET alike.
+        // t_System_Threading_Thread, which has no emitted struct. In a program that assigns no
+        // AsyncLocal, GetLocalValue is cut to the answer of the default context; a never-set
+        // AsyncLocal reads null in dn2cpp and .NET alike.
         var al = new System.Threading.AsyncLocal<string>();
         Console.WriteLine("asynclocal:" + (al.Value ?? "null"));
 

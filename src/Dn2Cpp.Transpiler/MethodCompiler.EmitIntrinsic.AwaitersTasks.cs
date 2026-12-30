@@ -122,7 +122,7 @@ internal sealed partial class MethodCompiler
             case ("System.Runtime.CompilerServices.TaskAwaiter", "OnCompleted"):
             case ("System.Runtime.CompilerServices.TaskAwaiter", "UnsafeOnCompleted"):
             {
-                var cont = Pop(); // Action continuation
+                var cont = Flowed(Pop(), sig.ParameterTypes[0], name == "OnCompleted"); // Action continuation
                 var a = Pop();    // this (ref Dn2CppTaskAwaiter)
                 var token = SRME.EntityHandle(_callSiteToken);
                 var owner = token.IsNil ? Method.Module : Comp.DeclaringDefinitionOf(Module, token)?.Module;
@@ -186,7 +186,7 @@ internal sealed partial class MethodCompiler
             case ("ConfiguredTaskAwaiter", "OnCompleted"):
             case ("ConfiguredTaskAwaiter", "UnsafeOnCompleted"):
             {
-                var cont = Pop(); // Action continuation
+                var cont = Flowed(Pop(), sig.ParameterTypes[0], name == "OnCompleted"); // Action continuation
                 var a = Pop();
                 string awaiter = $"((Dn2CppConfiguredTaskAwaiter*)({a.Expr}))";
                 Emit($"dn2cpp_configured_task_on_completed({awaiter}, {Cast(cont, "Dn2CppObject*")});");
@@ -225,7 +225,7 @@ internal sealed partial class MethodCompiler
             case ("ConfiguredValueTaskAwaiter", "OnCompleted"):
             case ("ConfiguredValueTaskAwaiter", "UnsafeOnCompleted"):
             {
-                var cont = Pop(); // Action continuation
+                var cont = Flowed(Pop(), sig.ParameterTypes[0], name == "OnCompleted"); // Action continuation
                 var a = Pop();
                 string awaiter = $"((Dn2CppConfiguredTaskAwaiter*)({a.Expr}))";
                 Emit($"dn2cpp_task_on_completed_action(dn2cpp_vtask({awaiter}->task), {Cast(cont, "Dn2CppObject*")}, " +
@@ -476,7 +476,7 @@ internal sealed partial class MethodCompiler
             case ("System.Runtime.CompilerServices.ValueTaskAwaiter", "OnCompleted"):
             case ("System.Runtime.CompilerServices.ValueTaskAwaiter", "UnsafeOnCompleted"):
             {
-                var cont = Pop(); // Action continuation
+                var cont = Flowed(Pop(), sig.ParameterTypes[0], name == "OnCompleted"); // Action continuation
                 var a = Pop();    // this (ref Dn2CppTaskAwaiter)
                 Emit($"dn2cpp_task_on_completed_action(dn2cpp_vtask(((Dn2CppTaskAwaiter*)({a.Expr}))->task), " +
                      $"{Cast(cont, "Dn2CppObject*")});");
@@ -665,11 +665,9 @@ internal sealed partial class MethodCompiler
             }
             // ---- The Register / UnsafeRegister family ----
             // Every arm is keyed on the DELEGATE SHAPE and answers BOTH spellings of the
-            // name: the two differ only in the ExecutionContext capture Register performs,
-            // and ExecutionContext.Capture() already lowers to the null "nothing to flow"
-            // encoding here (CoreIntrinsics.MdExecutionContextCapture). One arm per shape
-            // keeps the LIFO/already-canceled discipline in one place
-            // (the sibling-overload rule, docs/ARCHITECTURE.md §4-B).
+            // name: the two differ only in the execution context that Register binds its
+            // callback to. One arm per shape keeps the LIFO/already-canceled discipline in one
+            // place (the sibling-overload rule, docs/ARCHITECTURE.md §4-B).
             //
             // Register(Action) / Register(Action, bool): run the Action when the
             // token's source cancels (LIFO), or immediately if already canceled. The
@@ -681,7 +679,7 @@ internal sealed partial class MethodCompiler
             {
                 for (int i = 1; i < sig.ParameterTypes.Length; i++)
                     Pop(); // useSynchronizationContext (bool) — unmodeled
-                var cb = Pop();   // Action callback
+                var cb = Flowed(Pop(), sig.ParameterTypes[0]); // Action callback
                 var t = Pop();    // ref this (CancellationToken value struct)
                 Push(StackKind.Ref, "Dn2CppCancelReg*",
                     $"dn2cpp_cts_register(((Dn2CppCancelToken*)({t.Expr}))->source, (Dn2CppObject*)({cb.Expr}))");
@@ -696,7 +694,7 @@ internal sealed partial class MethodCompiler
                 for (int i = 2; i < sig.ParameterTypes.Length; i++)
                     Pop(); // useSynchronizationContext (bool) — unmodeled
                 var state = Pop(); // object state
-                var cb = Pop();    // Action<object> callback
+                var cb = Flowed(Pop(), sig.ParameterTypes[0], name == "Register"); // Action<object> callback
                 var t = Pop();     // ref this (CancellationToken value struct)
                 Push(StackKind.Ref, "Dn2CppCancelReg*",
                     $"dn2cpp_cts_register_state(((Dn2CppCancelToken*)({t.Expr}))->source, " +
@@ -712,7 +710,7 @@ internal sealed partial class MethodCompiler
                 when DelegateParamName(sig.ParameterTypes[0]) == "System.Action_Object_System_Threading_CancellationToken":
             {
                 var tkState = Pop(); // object state
-                var tkCb = Pop();    // Action<object, CancellationToken> callback
+                var tkCb = Flowed(Pop(), sig.ParameterTypes[0], name == "Register"); // Action<object, CancellationToken> callback
                 var tkTok = Pop();   // ref this (CancellationToken value struct)
                 Push(StackKind.Ref, "Dn2CppCancelReg*",
                     $"dn2cpp_cts_register_state_token(((Dn2CppCancelToken*)({tkTok.Expr}))->source, " +
@@ -818,7 +816,7 @@ internal sealed partial class MethodCompiler
             case ("YieldAwaiter", "OnCompleted"):
             case ("YieldAwaiter", "UnsafeOnCompleted"):
             {
-                var cont = Pop(); // Action continuation
+                var cont = Flowed(Pop(), sig.ParameterTypes[0], name == "OnCompleted"); // Action continuation
                 Pop();            // this (stateless)
                 Emit($"dn2cpp_sched_post_action({Cast(cont, "Dn2CppObject*")});");
                 return true;

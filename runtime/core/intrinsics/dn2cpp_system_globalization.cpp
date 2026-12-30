@@ -1844,8 +1844,8 @@ int32_t dn2cpp_culture_is_neutral(const Dn2CppNumberFormatInfo* c)
     return (c == nullptr || c->isNeutralCulture == 0) ? 0 : 1;
 }
 
-// Explicit CurrentCulture and CurrentUICulture overrides are process-wide:
-// dn2cpp does not flow ExecutionContext. Each takes precedence over its
+// Explicit CurrentCulture and CurrentUICulture overrides are process-wide, not
+// part of the execution context. Each takes precedence over its
 // nullable DefaultThreadCurrent* slot, then the lazily resolved host culture.
 //
 // The host is asked for a NAME only, and the answer runs through the same

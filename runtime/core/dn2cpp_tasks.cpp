@@ -1317,8 +1317,24 @@ static void dn2cpp_sched_invoke(void (*fn)(void*), void* state, Dn2CppResumeMode
     dn2cpp_task_invoke_as(nullptr, [&] { fn(state); });
 }
 
+static bool dn2cpp_sched_unbound(const Dn2CppCont* c);
+
+// A run queue stands in for the pool: an unbound continuation starts from the default
+// execution context, and the thread that runs it gets its own back. One that belongs to a
+// host's synchronization context shares the context of its thread instead.
 static void dn2cpp_sched_invoke_cont(Dn2CppCont* c)
 {
+    if (dn2cpp_exec_ctx_switch == nullptr || !dn2cpp_sched_unbound(c))
+    {
+        dn2cpp_sched_invoke(c->fn, c->state, c->resumeMode);
+        return;
+    }
+    struct ThreadContext
+    {
+        Dn2CppObject* own = dn2cpp_exec_ctx_get();
+        ThreadContext() { dn2cpp_exec_ctx_switch(nullptr); }
+        ~ThreadContext() { dn2cpp_exec_ctx_switch(own); }
+    } context;
     dn2cpp_sched_invoke(c->fn, c->state, c->resumeMode);
 }
 
@@ -2707,7 +2723,7 @@ static void dn2cpp_deadline_post_worker()
             dn2cpp_deadline_offer_post_locked();
             lock.unlock();
             dn2cpp_sched_invoke_cont(c);
-            dn2cpp_sync_ctx_set(nullptr);
+            dn2cpp_thread_contexts_reset();
             dn2cpp_timer_principal_leave();
             lock.lock();
             ++g_deadline_post_available;
@@ -4239,11 +4255,10 @@ void dn2cpp_tokenthread_invoke(Dn2CppObject* del, Dn2CppObject* arg, Dn2CppCance
 // CancellationToken.Register/UnsafeRegister(Action<object, CancellationToken> callback,
 // object state): the sibling of dn2cpp_cts_register_state whose node fires
 // callback(state, token) — the token being this very source's, which is what .NET hands
-// the callback. Same LIFO/already-canceled discipline as its two siblings; the ONLY
-// difference between Register and UnsafeRegister is whether the ExecutionContext is
-// captured and flowed, and dn2cpp flows none (ExecutionContext.Capture lowers to the null
-// "nothing to flow" encoding — CoreIntrinsics.MdExecutionContextCapture), so both spellings
-// land here and the pair cannot drift.
+// the callback. Same LIFO/already-canceled discipline as its two siblings. Register differs
+// from UnsafeRegister only in the execution context, to which generated code has bound its
+// callback already (dn2cpp_exec_ctx.h), so both spellings land here and the pair cannot
+// drift.
 Dn2CppCancelReg* dn2cpp_cts_register_state_token(Dn2CppCancelSource* src, Dn2CppObject* callback,
                                                  Dn2CppObject* state)
 {
@@ -5241,8 +5256,10 @@ Dn2CppThread* dn2cpp_thread_new(Dn2CppObject* start, int32_t parameterized, int3
 //
 // The handle is published under s->m, held from before the thread exists: the body's done
 // signal takes the same lock, so a joiner that saw done also sees the handle to reap.
-static void dn2cpp_thread_spawn(Dn2CppThread* t)
+static void dn2cpp_thread_spawn(Dn2CppThread* t, Dn2CppThreadFlow flow)
 {
+    if (flow != nullptr)
+        dn2cpp_gc_store_ref(&t->start, flow(t->start, t->parameterized != 0));
     g_live_user_threads.fetch_add(1, std::memory_order_acq_rel);
     auto* s = static_cast<Dn2CppThreadSync*>(t->sync);
     try
@@ -5289,16 +5306,16 @@ static void dn2cpp_thread_claim_start(Dn2CppThread* t, bool withArg, Dn2CppObjec
         dn2cpp_throw_sr0(refusedAs, refusal);
 }
 
-void dn2cpp_thread_start(Dn2CppThread* t)
+void dn2cpp_thread_start(Dn2CppThread* t, Dn2CppThreadFlow flow)
 {
     dn2cpp_thread_claim_start(t, false, nullptr);
-    dn2cpp_thread_spawn(t);
+    dn2cpp_thread_spawn(t, flow);
 }
 
-void dn2cpp_thread_start_param(Dn2CppThread* t, Dn2CppObject* arg)
+void dn2cpp_thread_start_param(Dn2CppThread* t, Dn2CppObject* arg, Dn2CppThreadFlow flow)
 {
     dn2cpp_thread_claim_start(t, true, arg);
-    dn2cpp_thread_spawn(t);
+    dn2cpp_thread_spawn(t, flow);
 }
 
 static Dn2CppThreadSync* dn2cpp_thread_started_sync(Dn2CppThread* t)
@@ -5757,7 +5774,7 @@ static void dn2cpp_pool_worker()
     for (;;)
     {
         // Clear the previous item's state before dispatching local or queued work.
-        dn2cpp_sync_ctx_set(nullptr);
+        dn2cpp_thread_contexts_reset();
         if (g_current_thread != nullptr
             && static_cast<Dn2CppThreadSync*>(g_current_thread->sync)->resetPriority.load(std::memory_order_relaxed))
             dn2cpp_thread_set_priority(g_current_thread, DN2CPP_THREAD_PRIORITY_NORMAL);
@@ -7427,8 +7444,9 @@ Dn2CppObject* dn2cpp_taskscheduler_from_sync_ctx()
 // still goes to the source.
 // The continuation is a runtime-built delegate stamped with the real Action<object>
 // type-info so both invoke paths work (the source's own compiled continuation-invoke IL
-// and the pool's fire-and-forget requeue). OnCompleted is called with flags None, so no
-// ExecutionContext or scheduling context is captured.
+// and the pool's fire-and-forget requeue). OnCompleted is called with flags None, so the
+// source captures no scheduling context and no ExecutionContext: an await registers its
+// resumption bound to its own (dn2cpp_exec_ctx.h).
 // Rooting: the task holds the bridge and the bridge holds the source and the task; once
 // registered, the source stores delegate+state in its own scanned fields. The task counts
 // in g_inflight_async_tasks from registration until the continuation runs, so an awaiting

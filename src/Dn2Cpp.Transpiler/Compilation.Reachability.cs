@@ -317,6 +317,8 @@ internal sealed partial class Compilation
         // path — vtable, alloc, ldftn — not only the call-token arms.
         if (m.DeclaringClass.PlatformIsa is not null)
             return;
+        if (m.Name == "SetLocalValue")
+            NoteExecutionContextFlow(m);
         // Bounded methods (dead-but-statically-reachable BCL paths) are cut here;
         // their call sites emit a trap instead of a call. Through the instance merge,
         // which asks the core row (CoreIntrinsics.BdCoreBounded) and unions the
@@ -333,6 +335,8 @@ internal sealed partial class Compilation
             if (CoreIntrinsics.BdStreamSyncFunnel.Matches(m.DeclaringClass.FullName, m.Name)
                 && StreamSyncSlot(m.DeclaringClass, read: m.Name == "BeginEndReadAsync") is { } slot)
                 ReachUsedVirtual(slot);
+            if (CoreIntrinsics.IsDefaultExecutionContextBound(m.DeclaringClass.FullName, m.Name))
+                _cutExecutionContextMembers.Add(m);
             return;
         }
         // The dynamic-code-generation surface (Reflection.Emit, DLR CallSite,
@@ -366,6 +370,8 @@ internal sealed partial class Compilation
             // over Reachable a pure read again — the walk that decides the emit set, which
             // must not be growing the model while it decides.
             m.EnsureSignature();
+            if (m.Name == ".ctor")
+                NoteExecutionContextNotification(m);
             // --trim-godot-classes release trigger: a REACHED method's signature
             // names the engine wrappers it can traffic in, and its declaring class
             // is a wrapper someone calls into. User code contributes its overrides
@@ -3672,6 +3678,8 @@ internal sealed partial class Compilation
     /// replay. Reach asks it for a member reached without a call token.</summary>
     private bool TryNoteCutCallable(MethodInfo method)
     {
+        if (ExecutionContextFlows && CoreIntrinsics.IsExecutionContextCut(method))
+            return false;
         string owner = GenericDefFullName(method.DeclaringClass);
         if (!CoreIntrinsics.TryFindCallableRow(method, owner, out _, out _, out var specification))
             return false;

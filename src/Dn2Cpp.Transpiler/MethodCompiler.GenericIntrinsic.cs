@@ -298,11 +298,11 @@ internal sealed partial class MethodCompiler
         if (declType == "System.Threading.ThreadPool")
         {
             if (name is "QueueUserWorkItem" or "UnsafeQueueUserWorkItem"
-                && MethodSpecSig(msh, methodArgs).ParameterTypes.Length == 3)
+                && MethodSpecSig(msh, methodArgs) is { ParameterTypes: { Length: 3 } itemTypes })
             {
                 Pop();             // bool preferLocal — scheduling hint the fixed pool ignores
                 var state = Pop(); // TState
-                var cb = Pop();    // Action<TState>
+                var cb = Flowed(Pop(), itemTypes[0], name == "QueueUserWorkItem"); // Action<TState>
                 bool refState = CppTypes.KindOf(methodArgs[0]) == StackKind.Ref;
                 Push(StackKind.I4, "int32_t",
                     refState
@@ -2010,7 +2010,7 @@ internal sealed partial class MethodCompiler
             var tres = methodArgs[0];
             var rsig = MethodSpecSig(msh, methodArgs);
             string source = rsig.ParameterTypes.Length == 2 ? $"({Pop().Expr}).source" : "nullptr";
-            var del = Pop(); // Func<TResult> or Func<Task<TResult>>
+            var del = Flowed(Pop(), rsig.ParameterTypes[0]); // Func<TResult> or Func<Task<TResult>>
             EmitCanceledExcRegistration();
             if (Compilation.TaskRunUnwraps(rsig))
             {
@@ -2079,6 +2079,7 @@ internal sealed partial class MethodCompiler
             EmitArgumentRequired(continuation, "continuationFunction");
             if (cwScheduler is { } scheduler)
                 EmitArgumentRequired(scheduler, "scheduler");
+            continuation = Flowed(continuation, cwsig.ParameterTypes[0]);
 
             var result = new TaskCallbackResult(tnew);
             string function, invoke;
@@ -2153,6 +2154,7 @@ internal sealed partial class MethodCompiler
             }
             string maxDop = feOptions is { } fo ? ParallelOptionsMaxDop(fo) : "-1";
             EmitArgumentRequired(feBodyArg, "body");
+            feBodyArg = Flowed(feBodyArg, rsig.ParameterTypes[bodyIdx]);
             // A branch spill (a cached lambda body's null test) widens an array source's
             // C++ type to the object slot, so its StaticType is what still says T[].
             string srcExpr, countArg, suffix;
@@ -2426,6 +2428,7 @@ internal sealed partial class MethodCompiler
         EmitArgumentRequired(fdel, "function");
         if (schedulerHint is { } sh)
             EmitArgumentRequired(sh, "scheduler");
+        fdel = Flowed(fdel, fsig.ParameterTypes[0]);
         string scheduler = TaskDispatchArgument(schedulerHint, fsig.ParameterTypes, fsig.ReturnType);
         EmitCanceledExcRegistration();
         if (DelegateReturnsTask(fsig.ParameterTypes[0]))
