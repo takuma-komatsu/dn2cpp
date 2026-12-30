@@ -1083,6 +1083,8 @@ internal sealed partial class Compilation
             && !CoreIntrinsics.IntrinsicImplDiffersFromDefault(scc.FullName, callee.Name))
             return null;
 
+        var named = sccIntrinsic ? scc : NamedStaticImplLevelOrNull(scc, callee.DeclaringClass);
+
         // Non-generic static-abstract member: name+params+return resolves it directly.
         if (callee.Context.MethodArgs.Length == 0)
         {
@@ -1104,7 +1106,7 @@ internal sealed partial class Compilation
                         && SameSignature(kv.Key, callee))
                         return kv.Value;
             }
-            for (var c = scc; c is not null; c = c.BaseClass)
+            for (var c = named; c is not null; c = c.BaseClass)
             {
                 var m = c.Methods.FirstOrDefault(x => x.IsStatic && x.Rva != 0
                     && x.Name == callee.Name && SameSignature(x, callee));
@@ -1128,12 +1130,15 @@ internal sealed partial class Compilation
         var openParams = callee.Module.Reader.GetMethodDefinition(callee.Handle)
             .DecodeSignature(SigProvider, GenericContext.Empty).ParameterTypes;
         string wantKey = ParameterIdentityKey(openParams);
+        bool byName = false;
         for (var c = scc; c is not null; c = c.BaseClass)
         {
+            byName |= c == named;
             var tmpl = !sccIntrinsic ? FindInterfaceGenericMethodImpl(c, callee) : null;
-            tmpl ??= FindGenericMethodTemplate(c.Module, c.Handle, callee.Name,
-                callee.Context.MethodArgs.Length, openParams.Length, wantKey,
-                sccIntrinsic ? null : callee.DeclaringClass, callee.IsStatic);
+            if (byName)
+                tmpl ??= FindGenericMethodTemplate(c.Module, c.Handle, callee.Name,
+                    callee.Context.MethodArgs.Length, openParams.Length, wantKey,
+                    sccIntrinsic ? null : callee.DeclaringClass, callee.IsStatic);
             if (tmpl is { } selected)
                 return InstantiateMethodOnClass(c, c.Module, selected, callee.Context.MethodArgs);
         }
@@ -1141,6 +1146,21 @@ internal sealed partial class Compilation
             return InstantiateMethodOnClass(inherited.Interface, inherited.Interface.Module,
                 inherited.Body, callee.Context.MethodArgs);
         return null;
+    }
+
+    /// <summary>The class from which a static interface member is looked for by name: the
+    /// first level from <paramref name="cls"/> upward that lists the interface, which
+    /// implements the member with its own method or an inherited one. The same name on a
+    /// subclass that does not list the interface, or on an interface, only hides it. A class
+    /// without a listing level is searched whole.</summary>
+    private ClassInfo? NamedStaticImplLevelOrNull(ClassInfo cls, ClassInfo itf)
+    {
+        if (cls.IsInterface)
+            return null;
+        for (var level = cls; level is not null; level = level.BaseClass)
+            if (LevelListsInterface(level, itf))
+                return level;
+        return cls;
     }
 
     internal MethodInfo? ResolveStaticVirtualAddress(TypeDesc self, MethodInfo declaration)

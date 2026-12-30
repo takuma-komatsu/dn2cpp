@@ -36,7 +36,8 @@
 # a plain one, that overloads closing to one signature keep their own bodies, and
 # that a class's own static body beats a derived-interface static default, and
 # that without a class body the most specific derived interface's explicit body
-# binds a generic or plain member, abstract or carrying a default.
+# binds a generic or plain member, abstract or carrying a default. By name, a
+# member binds only from the first class that lists the interface.
 # InterfaceStaticImpl covers an INTERFACE as the constrained type argument: the
 # interface's own explicit static impls resolve the static abstract members, and
 # an unimplemented static-virtual default still binds the default body.
@@ -89,6 +90,7 @@ gate_extra_asserts() {
         '== Native and char span parsing done ==' 'wide.done' 'bfloat16 saturating=1.515625 source=False/0 null=NullReferenceException' \
         'decimal half subnormal=0000/0001 overflow=7BFF/7C00 negative-zero=8000' \
         'decimal bfloat16 above-midpoint=3F81' 'bfloat16 int saturating=40E0 truncating=40E0' \
+        'static below a listing class default/default' 'static inherited by a listing class hides/hides' \
         'leaf-write:f32-7F800001:2:4=True:4:A500800001A5' \
         'leaf-write:f32-FF812345:2:4=True:4:A500812345A5' \
         'leaf-sign:-2147483648=-1:-1:2'

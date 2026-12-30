@@ -129,6 +129,26 @@ internal class StaticInheritsMost : IStaticInheritedMost<StaticInheritsMost>
 {
 }
 
+internal interface IStaticListed
+{
+    static virtual string Label() => "default";
+    static virtual string Name<T>() => "default";
+}
+
+internal abstract class StaticQuiet : IStaticListed
+{
+}
+
+internal class StaticHides : StaticQuiet
+{
+    public static string Label() => "hides";
+    public static string Name<T>() => "hides";
+}
+
+internal class StaticListsAgain : StaticHides, IStaticListed
+{
+}
+
 internal static class StaticAbstractGenericMethod
 {
     static string PickStatic<T>() where T : IStaticRow<T> => T.Pick<int>();
@@ -176,5 +196,15 @@ internal static class StaticAbstractGenericMethod
         Console.WriteLine($"static inherited struct {InheritedStatic<StaticInheritsValue>()}");
         Console.WriteLine($"static inherited generic {InheritedStatic<StaticInheritsGeneric<string>>()}");
         Console.WriteLine($"static inherited most {InheritedStatic<StaticInheritsMost>()}");
+    }
+
+    // By name, only a class that lists the interface implements a member, with its own
+    // method or an inherited one.
+    internal static void __GateListingLevelEntry()
+    {
+        Console.WriteLine($"static below a listing class {Listed<StaticHides>()}");
+        Console.WriteLine($"static inherited by a listing class {Listed<StaticListsAgain>()}");
+
+        static string Listed<T>() where T : IStaticListed => $"{T.Label()}/{T.Name<int>()}";
     }
 }
