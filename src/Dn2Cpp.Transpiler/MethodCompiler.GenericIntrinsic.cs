@@ -1133,12 +1133,13 @@ internal sealed partial class MethodCompiler
             string EqLValue(StackEntry x, StackEntry y)
             {
                 string dflt = TryEqualityEqualsLValue(elem, x, y)!;
-                return cmpEquals is null
-                    ? dflt
-                    : $"({cmpSlots} != nullptr"
-                      + $" ? (int32_t)((({FnPtrType(cmpEquals)})({cmpSlots}[{cmpEquals.VtableSlot}]))"
-                      + $"(({cmpEquals.DeclaringClass.CppStructName}*){cmpObj}, {x.Expr}, {y.Expr}))"
-                      + $" : (int32_t)({dflt}))";
+                if (cmpEquals is null)
+                    return dflt;
+                var args = new List<string> { $"({cmpEquals.DeclaringClass.CppStructName}*){cmpObj}", x.Expr, y.Expr };
+                NfiWrapSlotArgs(cmpEquals, args);
+                return $"({cmpSlots} != nullptr"
+                    + $" ? (int32_t)((({FnPtrType(cmpEquals)})({cmpSlots}[{cmpEquals.VtableSlot}]))({string.Join(", ", args)}))"
+                    + $" : (int32_t)({dflt}))";
             }
 
             // (span): in-place reverse via the span's buffer (by-value span, same ptr).

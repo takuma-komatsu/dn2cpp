@@ -199,20 +199,25 @@ internal readonly record struct BoundedImport(
 /// the delegate invoker converts back; the two sides derive the erasure independently and
 /// cannot disagree, since the only spellings that can differ both erase to the same thing.
 /// It is why an INSTANCE target can need an adapter at all.</para>
+/// <para><see cref="Dispatches"/> marks the adapter of a virtual slot. A slot whose
+/// definition spells a headerless type takes it raw, as a callvirt passes it
+/// (<see cref="Compilation.SlotIsRaw"/>), so the adapter enters the slot of the bound
+/// receiver at each call and converts there. <see cref="Method"/> is then the declaration
+/// the slot belongs to.</para>
 /// <para><see cref="Entered"/> is the value-type instance method a delegate binds when
 /// entering it triggers a precise-init initializer: binding boxes and takes an address,
 /// neither of which triggers, so the adapter runs that initializer at each invocation.
 /// <see cref="Method"/> may be the shared body serving several such methods, and each
 /// gets its own adapter, named after it.</para>
 internal readonly record struct DelegateAdapter(MethodInfo Method, bool Closed, bool NfiErased = false,
-    MethodInfo? Entered = null)
+    MethodInfo? Entered = null, bool Dispatches = false)
 {
     /// <summary>The adapter's C++ symbol — the single definition both mouths use (the
     /// <c>ldftn</c> site that names it and the emitter that defines it). A method's
     /// The adapter prefixes cannot collide with a plain method name because method
     /// symbols end their readable stem with <c>_m</c> plus a numeric identity.</summary>
-    public string CppName => NfiErased
-        ? $"dgadapn_{(Closed ? "closed_" : "")}{(Entered ?? Method).CppName}"
+    public string CppName => Dispatches ? $"dgadapv_{Method.CppName}"
+        : NfiErased ? $"dgadapn_{(Closed ? "closed_" : "")}{(Entered ?? Method).CppName}"
         : Closed ? $"dgadap_closed_{Method.CppName}" : $"dgadap_{Method.CppName}";
 }
 

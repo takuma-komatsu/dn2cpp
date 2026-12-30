@@ -456,8 +456,10 @@ namespace ReflectInvoke
         TypeInfoDispatchSubset.RunKeptBodies("Twice");
         RuntimeOwnedPropertiesSubset.RunNamedMembers();
         RuntimeOwnedPropertiesSubset.RunStructs();
+        DelegateInvokeTargetSubset.Program.RunCultureSlots();
         RuntimeOwnedPropertiesSubset.RunLibraryStruct();
         RuntimeOwnedPropertiesSubset.RunTypeAttributes();
+        DelegateInvokeTargetSubset.Program.RunErasedCultureSlots();
         RuntimeOwnedPropertiesSubset.RunSelectedMembers();
         RuntimeOwnedPropertiesSubset.RunUnknownReceivers();
         }

@@ -2315,10 +2315,26 @@ void dn2cpp_set_custom_formatter_dispatch(const Dn2CppTypeInfo* interfaceType, i
     dn2cpp_custom_formatter_slot = slot;
 }
 
-static Dn2CppObject* dn2cpp_isb_custom_formatter(Dn2CppObject* provider)
+// No culture or number format answers ICustomFormatter.
+static Dn2CppObject* dn2cpp_ask_custom_formatter(Dn2CppObject* provider)
 {
+    if (provider == nullptr || dn2cpp_custom_formatter_interface == nullptr || dn2cpp_nfi_box_ti(provider) != nullptr)
+        return nullptr;
     return dn2cpp_format_provider_get_format(provider, dn2cpp_get_type_from_handle(dn2cpp_custom_formatter_interface),
         dn2cpp_format_provider_interface, dn2cpp_format_provider_slot);
+}
+
+Dn2CppObject* dn2cpp_custom_formatter(Dn2CppObject* provider)
+{
+    return dn2cpp_castclass(dn2cpp_ask_custom_formatter(provider), dn2cpp_custom_formatter_interface);
+}
+
+Dn2CppString* dn2cpp_custom_format(Dn2CppObject* formatter, Dn2CppString* spec, Dn2CppObject* obj, Dn2CppObject* provider)
+{
+    const void** methods = dn2cpp_resolve_interface(formatter->type, dn2cpp_custom_formatter_interface);
+    auto format = reinterpret_cast<Dn2CppString* (*)(Dn2CppObject*, Dn2CppString*, Dn2CppObject*, Dn2CppObject*)>(
+        const_cast<void*>(methods[dn2cpp_custom_formatter_slot]));
+    return format(formatter, spec, obj, provider);
 }
 
 Dn2CppISB dn2cpp_isb_new(int32_t literalLength, int32_t formattedCount, Dn2CppObject* provider)
@@ -2327,8 +2343,7 @@ Dn2CppISB dn2cpp_isb_new(int32_t literalLength, int32_t formattedCount, Dn2CppOb
     h.provider = provider;
     // CoreLib probes for a nonnull result once. The provider may return a
     // different formatter for each hole, so only the flag survives the probe.
-    if (provider != nullptr && dn2cpp_custom_formatter_interface != nullptr && dn2cpp_nfi_box_ti(provider) == nullptr)
-        h.hasCustomFormatter = dn2cpp_isb_custom_formatter(provider) != nullptr;
+    h.hasCustomFormatter = dn2cpp_ask_custom_formatter(provider) != nullptr;
     return h;
 }
 
@@ -2336,13 +2351,8 @@ Dn2CppString* dn2cpp_isb_format_hole(const Dn2CppISB* h, Dn2CppObject* obj, Dn2C
 {
     if (!h->hasCustomFormatter)
         return dn2cpp_format_hole_value(obj, spec, h->provider);
-    auto* formatter = dn2cpp_castclass(dn2cpp_isb_custom_formatter(h->provider), dn2cpp_custom_formatter_interface);
-    if (formatter == nullptr)
-        return nullptr;
-    const void** methods = dn2cpp_resolve_interface(formatter->type, dn2cpp_custom_formatter_interface);
-    auto format = reinterpret_cast<Dn2CppString* (*)(Dn2CppObject*, Dn2CppString*, Dn2CppObject*, Dn2CppObject*)>(
-        const_cast<void*>(methods[dn2cpp_custom_formatter_slot]));
-    return format(formatter, spec, obj, h->provider);
+    auto* formatter = dn2cpp_custom_formatter(h->provider);
+    return formatter == nullptr ? nullptr : dn2cpp_custom_format(formatter, spec, obj, h->provider);
 }
 
 const Dn2CppNumberFormatInfo* dn2cpp_format_provider_nfi(Dn2CppObject* provider,

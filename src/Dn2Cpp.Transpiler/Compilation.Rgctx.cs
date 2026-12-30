@@ -901,6 +901,24 @@ internal sealed partial class Compilation
         return canonItf == itf ? null : canonItf;
     }
 
+    /// <summary>Whether the slot of virtual <paramref name="m"/> carries the CultureInfo or
+    /// NumberFormatInfo at a position (-1 is the return value) as the raw pointer rather than as
+    /// its wrapper. The definition that opened the slot decides: only a position it spells as
+    /// that type is raw. A type parameter, <c>object</c> or an interface there reads the wrapper,
+    /// whatever instantiation, variant view or covariant override a caller or a body knows the
+    /// slot by, and whether or not generic bodies are shared.</summary>
+    internal static bool SlotIsRaw(MethodInfo m, int position)
+    {
+        while (m.VtableSlot >= 0 && !m.DeclaringClass.IsInterface
+            && m.DeclaringClass.BaseClass is { } parent && m.VtableSlot < parent.SlotOwners.Count)
+            m = parent.SlotOwners[m.VtableSlot];
+        if (m.Handle.IsNil)
+            return true;
+        var definition = m.Module.Reader.GetMethodDefinition(m.Handle).DecodeSignature(RawSignatureProvider.Instance, null);
+        return (position < 0 ? definition.ReturnType : definition.ParameterTypes[position])
+            is "System.Globalization.CultureInfo" or "System.Globalization.NumberFormatInfo";
+    }
+
     /// <summary>Whether a real (placeholder-free) specialization's argument
     /// vector canonicalizes to something else — i.e. the class belongs to a
     /// sharing group whether or not the link survived the shape check. Used by
@@ -1272,8 +1290,10 @@ internal sealed partial class Compilation
         // still resolved to their own symbols. The shape half of the key rides
         // through untouched: it is group-invariant (see IsClosedStaticDelegate), so
         // two group members mapping onto one canonical impl agree on it, and the
-        // Distinct collapses them to one adapter.
+        // Distinct collapses them to one adapter. A dispatching adapter is left to the
+        // emission pass, whose bodies keep the slot it enters.
         var adapters = DelegateAdapters
+            .Where(a => !a.Dispatches)
             .Select(a => a with { Method = a.Method.Emittable })
             .Distinct()
             .ToList();

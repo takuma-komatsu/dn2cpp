@@ -3738,7 +3738,7 @@ internal sealed partial class CppEmitter
                 var m = vtable[i];
                 if (m is not null && _c.Reachable.Contains(m) && !_c.ReplaysCallvirt(m))
                 {
-                    entries.Add($"(const void*)&{m.Emittable.CppName}");
+                    entries.Add($"(const void*)&{SlotEntry(m, m)}");
                     continue;
                 }
                 if (_c.ReflectionInvokeUsed && m is not null
@@ -3784,6 +3784,57 @@ internal sealed partial class CppEmitter
                 _sb.AppendLine("};");
             }
             return cls.CppVtableName;
+        }
+
+        private readonly HashSet<string> _slotEntries = new(StringComparer.Ordinal);
+
+        // What `slot` holds for the reference-type method `impl`: its body, or an entry that
+        // converts a CultureInfo or NumberFormatInfo the two pass in different forms
+        // (Compilation.SlotIsRaw). A body that returns the wrapper needs none, since every
+        // caller of a raw slot accepts it. One entry per method serves every slot it fills and
+        // keeps an inherited class slot equal to its base's.
+        private string SlotEntry(MethodInfo slot, MethodInfo impl)
+        {
+            var body = impl.Emittable;
+            static bool Headerless(TypeDesc type) => !type.IsVoid && MethodCompiler.IsNfiCppType(CppTypes.Of(type));
+            var ps = impl.Signature.ParameterTypes;
+            var bodyPs = body.Signature.ParameterTypes;
+            bool Converts(int i) => Headerless(ps[i]) && Compilation.SlotIsRaw(slot, i) != Headerless(bodyPs[i]);
+            if (impl.IsStatic || !Enumerable.Range(0, ps.Length).Any(Converts)
+                && !(Headerless(body.Signature.ReturnType) && !Compilation.SlotIsRaw(slot, -1)))
+                return body.CppName;
+            string name = "slotentry_" + impl.CppName;
+            if (!_slotEntries.Add(name))
+                return name;
+            var parameters = new List<string> { MethodCompiler.ReceiverCppType(body.DeclaringClass) + " o" };
+            var args = new List<string> { "o" };
+            for (int i = 0; i < ps.Length; i++)
+            {
+                parameters.Add($"{CppTypes.Of(ps[i])} a{i}");
+                args.Add(SlotArg(ps[i], bodyPs[i], $"a{i}"));
+            }
+            var returned = body.Signature.ReturnType;
+            string ret = returned.IsVoid ? "void" : Headerless(returned) ? "Dn2CppObject*" : CppTypes.Of(returned);
+            string head = $"{ret} {name}({string.Join(", ", parameters)})";
+            _o.Header.AppendLine($"{head};");
+            // Out of line, so a stack trace names the body.
+            _sb.AppendLine($"{head} {{ DN2CPP_NOINLINE_CALL return {SlotResult(returned, $"{body.CppName}({string.Join(", ", args)})")}; }}");
+            return name;
+        }
+
+        // The invoker of a method's row. It passes what the receiver's slot takes, so a row run
+        // on its own body, as an interpreted base call does, enters that slot's entry instead.
+        private string RowThunk(MethodInfo m, bool contextArg)
+        {
+            string thunk = _e.EmitInvokerThunk(_sb, m, _unit.InvokerThunks, contextArg);
+            var ps = m.Emittable.Signature.ParameterTypes;
+            if (!Enumerable.Range(0, ps.Length).Any(i => MethodCompiler.IsNfiCppType(CppTypes.Of(ps[i])) && RowTakesWrapper(m, i)))
+                return thunk;
+            string name = "slotinv_" + m.CppName;
+            if (_unit.InvokerThunks.Add(name))
+                _sb.AppendLine($"static Dn2CppObject* {name}(void* fn, Dn2CppObject* self, Dn2CppObject** args, const Dn2CppTypeInfo* retType) "
+                    + $"{{ return {thunk}(fn == (void*)&{m.Emittable.CppName} ? (void*)&{SlotEntry(m, m)} : fn, self, args, retType); }}");
+            return name;
         }
 
         // The selected filler remains identifiable without its body or reflection rows.
@@ -3967,14 +4018,7 @@ internal sealed partial class CppEmitter
                     // the receiver representation for the selected body.
                     if (!cls.IsValueType)
                     {
-                        // Usually the implementation symbol goes straight into the
-                        // slot; a concrete implementer of an interface whose CANONICAL
-                        // form erases a headerless intrinsic parameter needs an
-                        // unwrapping thunk instead (NfiErasedSlotThunk explains why the
-                        // caller's wrap is right for the shared body and wrong here).
-                        slots.Add("(const void*)&"
-                            + (_e.NfiErasedSlotThunk(_sb, cls, itf, im, impl, i)
-                               ?? impl.Emittable.CppName));
+                        slots.Add("(const void*)&" + SlotEntry(im, impl));
                         continue;
                     }
                     string thunk = $"ubthunk_{cls.CppName}_{itf.CppName}_{i}";
@@ -4831,7 +4875,7 @@ internal sealed partial class CppEmitter
                     // are declared (see InvokerThunkBlocker) — but the invariant "an
                     // invoker thunk is emitted only when its C++ compiles; otherwise
                     // the row's invoker traps" is asked at every mouth, not assumed.
-                    invoker = "(void*)&" + RowInvoker(cls, m, () => _e.EmitInvokerThunk(_sb, m, _unit.InvokerThunks, contextArg));
+                    invoker = "(void*)&" + RowInvoker(cls, m, () => RowThunk(m, contextArg));
                 }
                 // A bodyless interface or abstract class row needs a signature-only
                 // invoker only when a late-bound consumer resolves the receiver's slot

@@ -958,6 +958,12 @@ internal sealed partial class MethodCompiler
                 or ("System.Globalization.DateTimeFormatInfo", "GetFormat")
                 or ("System.IFormatProvider", "GetFormat"):
             {
+                // A struct behind a constrained call has no object header to dispatch on.
+                if (_constrained is { } provided && _callIsVirtual)
+                {
+                    EmitConstrainedCall(Comp.ReachFormatProviderGetFormat(), provided);
+                    return true;
+                }
                 string requested = Cast(Pop(), "Dn2CppType*");
                 var receiver = Pop();
                 string provider = Cast(receiver, "Dn2CppObject*");

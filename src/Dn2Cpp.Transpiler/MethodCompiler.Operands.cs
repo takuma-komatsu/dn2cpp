@@ -454,9 +454,11 @@ internal sealed partial class MethodCompiler
     {
         NoteDispatchSignatureTypes(mth);
         NoteCanonicalItfDispatch(mth.DeclaringClass);
-        return $"(({FnPtrType(mth)})(dn2cpp_resolve_interface(((Dn2CppObject*){recvExpr})->type, "
+        string call = $"(({FnPtrType(mth)})(dn2cpp_resolve_interface(((Dn2CppObject*){recvExpr})->type, "
             + $"&{ItfDispatchTi(mth.DeclaringClass).CppTypeInfoName})[{mth.VtableSlot}]))"
             + $"(({mth.DeclaringClass.CppStructName}*){recvExpr})";
+        string ret = mth.Signature.ReturnType.IsVoid ? "void" : CppTypes.Of(mth.Signature.ReturnType);
+        return IsNfiCppType(ret) ? NfiUnwrapExpr(call, ret) : call;
     }
 
     /// <summary>Whether an array of <paramref name="t"/> supports Join and Concat.</summary>
@@ -784,7 +786,8 @@ internal sealed partial class MethodCompiler
     private static string? ScalarFormat(TypeDesc elem, string cur)
     {
         if (CppTypes.KindOf(elem) == StackKind.Ref)
-            return $"dn2cpp_object_tostring((Dn2CppObject*)({cur}))";
+            return IsNfiCppType(CppTypes.Of(elem)) ? $"dn2cpp_object_tostring({NfiWrapExpr(cur, elem)})"
+                : $"dn2cpp_object_tostring((Dn2CppObject*)({cur}))";
         if (elem.Kind != TypeKind.Primitive)
             return null;
         return elem.Primitive switch

@@ -619,7 +619,7 @@ internal sealed partial class MethodCompiler
         return (false, false);
     }
 
-    private static string FnPtrType(MethodInfo callee, string? receiverType = null)
+    internal static string FnPtrType(MethodInfo callee, string? receiverType = null)
     {
         string retC = callee.Signature.ReturnType.IsVoid ? "void" : CppTypes.Of(callee.Signature.ReturnType);
         var paramCs = new List<string> { receiverType ?? callee.DeclaringClass.CppStructName + "*" };
@@ -779,7 +779,7 @@ internal sealed partial class MethodCompiler
     private string BlockingCollBoxElement(TypeDesc elemT, StackEntry val)
     {
         if (CppTypes.KindOf(elemT) == StackKind.Ref)
-            return $"(Dn2CppObject*)({val.Expr})";
+            return Cast(val, "Dn2CppObject*");
         string ct = CppTypes.Of(elemT);
         string ti = TypeInfoExpr(elemT)
             ?? throw new NotSupportedException(
@@ -796,7 +796,7 @@ internal sealed partial class MethodCompiler
     {
         string ct = CppTypes.Of(elemT);
         if (CppTypes.KindOf(elemT) == StackKind.Ref)
-            return (StackKind.Ref, ct, $"({ct})({boxedExpr})");
+            return (StackKind.Ref, ct, Cast(new StackEntry(boxedExpr, StackKind.Ref, "Dn2CppObject*"), ct));
         string ti = TypeInfoExpr(elemT)
             ?? throw new NotSupportedException(
                 $"{_method.DeclaringClass.FullName}.{_method.Name}: BlockingCollection<{elemT}> element has no boxable type-info");
@@ -1314,7 +1314,7 @@ internal sealed partial class MethodCompiler
             var (dueMs, periodMs) = CheckedTimerMs(dueTime, period,
                 tmSig.ParameterTypes[2], tmSig.ParameterTypes[3]);
             Push(StackKind.Ref, "Dn2CppObject*",
-                $"dn2cpp_timer_new((Dn2CppObject*)({cb.Expr}), (Dn2CppObject*)({state.Expr}), {dueMs}, {periodMs})");
+                $"dn2cpp_timer_new((Dn2CppObject*)({cb.Expr}), {Cast(state, "Dn2CppObject*")}, {dueMs}, {periodMs})");
             return;
         }
         // TimeProvider.System.CreateTimer constructs CoreLib's private adapter with
@@ -1343,7 +1343,7 @@ internal sealed partial class MethodCompiler
             var (dueMs, periodMs) = CheckedTimerMs(dueTime, period,
                 tmSig.ParameterTypes[0], tmSig.ParameterTypes[1]);
             Push(StackKind.Ref, "Dn2CppObject*",
-                $"dn2cpp_timeprovider_timer_new({cb}, (Dn2CppObject*)({state.Expr}), " +
+                $"dn2cpp_timeprovider_timer_new({cb}, {Cast(state, "Dn2CppObject*")}, " +
                 $"{dueMs}, {periodMs})");
             return;
         }
@@ -1662,7 +1662,7 @@ internal sealed partial class MethodCompiler
             var dependent = Pop();
             var target = Pop();
             Push(StackKind.Struct, "Dn2CppDependentHandle",
-                $"dn2cpp_dependenthandle_alloc((Dn2CppObject*)({target.Expr}), (Dn2CppObject*)({dependent.Expr}))");
+                $"dn2cpp_dependenthandle_alloc({Cast(target, "Dn2CppObject*")}, {Cast(dependent, "Dn2CppObject*")})");
             return;
         }
         // In a try block Roslyn may construct the handler via newobj instead

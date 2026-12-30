@@ -346,7 +346,8 @@ internal sealed partial class MethodCompiler
     /// parses the identical <c>{index[,align][:spec]}</c> grammar. What is given up is the
     /// caching — a cost, not a wrong answer.</para>
     ///
-    /// <para>DECLARED DIVERGENCE, two edges. A NULL CompositeFormat raises
+    /// <para>DECLARED DIVERGENCE, three edges. A custom formatter that answers null leaves the
+    /// hole to its value, as for a format string, where .NET leaves it empty. A NULL CompositeFormat raises
     /// NullReferenceException where real .NET raises ArgumentNullException
     /// (<c>FieldAccess</c>'s null guard is the receiver check, not an argument check). And
     /// too FEW arguments raise FormatException from the engine's out-of-range hole test
@@ -445,6 +446,8 @@ internal sealed partial class MethodCompiler
     {
         var provider = Pop();
         _ = FormatProviderDispatchArgs(provider);
+        if (MayFormatCustom(provider))
+            Comp.ReachCustomFormatterDispatch();
         return Cast(provider, "Dn2CppObject*");
     }
 

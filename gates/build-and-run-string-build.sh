@@ -15,7 +15,8 @@
 # StringBuilder range Append preserves value faults and zero-count shortcuts.
 # Former gates: string-format, stringbuilder, stringbuilder-edit.
 # String.Format preserves argument precedence and reports argument-list index faults.
-# Composite formatting consumes managed number providers only for numeric specifiers.
+# Composite formatting consumes managed number providers only for numeric specifiers,
+# asks a struct provider as it asks a class, and passes each hole to an ICustomFormatter.
 # Enum specifiers and explicit IFormattable implementations retain the supplied format and provider.
 # StringBuilder covers buffer transfers, rune edits, and provider-aware interpolation and composite formatting.
 source "$(dirname "$0")/_common.sh"
@@ -214,7 +215,8 @@ gate_extra_asserts() {
         'full remove after insert: length=0 capacity=16 allocated=0' --count 1 --policy crlf
     gate_output witness "$native" 'flags format=5 00000005' 'flags builder=5' \
         'invalid enum format type=FormatException' 'label hole=null/hole' \
-        'label format=same/format' 'label builder=same/composite|same/append' --count 1 --policy crlf
+        'label format=same/format' 'label builder=same/composite|same/append' \
+        'struct provider=1~5/2~5/True' 'custom format=<x4:5>,   <:null>, c/<:1><:2>d<:e>' --count 1 --policy crlf
 }
 
 corelib_diff_gate StringBuild

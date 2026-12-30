@@ -1502,7 +1502,7 @@ internal sealed partial class MethodCompiler
                 && callee.DeclaringClass.IntrinsicCppName is null)
                 NoteReferencedType(callee.DeclaringClass);
             NoteDispatchSignatureTypes(callee);
-            NfiWrapErasedCallArgs(callee, args);
+            NfiWrapSlotArgs(callee, args);
             fallbackCall = $"(({FnPtrType(callee)})({receiver}->type->vtable[{ClassSlotOperand(callee)}]))"
                 + $"({string.Join(", ", args)})";
         }
@@ -2660,7 +2660,9 @@ internal sealed partial class MethodCompiler
     private string SlotDispatchCall(MethodInfo slot, List<string> args)
     {
         NoteDispatchSignatureTypes(slot);
-        NfiWrapErasedCallArgs(slot, args);
+        // A direct arm enters the body, which takes a culture raw where the slot carries its wrapper.
+        var bodyArgs = new List<string>(args);
+        NfiWrapSlotArgs(slot, args);
         var owner = slot.DeclaringClass;
         bool dequeue = CoreIntrinsics.IsTaskSchedulerDequeue(slot);
         string prefix = "";
@@ -2678,7 +2680,7 @@ internal sealed partial class MethodCompiler
                 string type = "&" + receivers[i].CppTypeInfoName;
                 _c.NoteNamedTypeInfoSymbol(_method, type);
                 var target = targets[i];
-                var direct = new List<string>(args);
+                var direct = new List<string>(bodyArgs);
                 direct[0] = $"(({ReceiverCppType(target.DeclaringClass)}){temp})";
                 prefix += $"((Dn2CppObject*){temp})->type == {type} ? {DirectCall(target, direct, ReceiverFact.NonNull)} : ";
             }
@@ -3823,6 +3825,7 @@ internal sealed partial class MethodCompiler
             return;
         }
         NoteDispatchSignatureTypes(callee);
+        NfiWrapSlotArgs(callee, args2);
         string fnPtrType = FnPtrType(callee);
         if (callee.DeclaringClass.IsInterface)
         {
@@ -4610,16 +4613,19 @@ internal sealed partial class MethodCompiler
             + $"? dn2cpp_try_resolve_interface({cmp}->type, {itf}) : nullptr;");
         string res = NewTemp("int32_t");
         var aEntry = new StackEntry(at, CppTypes.KindOf(keyType), keyCpp);
+        var args = new List<string> { $"({callee.DeclaringClass.CppStructName}*){cmp}", at };
+        if (b is not null)
+            args.Add(bt);
+        NfiWrapSlotArgs(callee, args);
+        Emit($"if ({slots} != nullptr) {res} = (({fnPtr})({slots}[{callee.VtableSlot}]))({string.Join(", ", args)});");
         if (b is null)
         {
-            Emit($"if ({slots} != nullptr) {res} = (({fnPtr})({slots}[{callee.VtableSlot}]))(({callee.DeclaringClass.CppStructName}*){cmp}, {at});");
             Emit("else {");
             Emit($"{res} = {EqualityHashExpr(keyType, aEntry)};");
             Emit("}");
         }
         else
         {
-            Emit($"if ({slots} != nullptr) {res} = (({fnPtr})({slots}[{callee.VtableSlot}]))(({callee.DeclaringClass.CppStructName}*){cmp}, {at}, {bt});");
             Emit("else {");
             Emit($"{res} = {EqualityEqualsExpr(keyType, aEntry, new StackEntry(bt, CppTypes.KindOf(keyType), keyCpp))};");
             Emit("}");
@@ -5456,49 +5462,17 @@ internal sealed partial class MethodCompiler
         return true;
     }
 
-    /// <summary>Wraps headerless CultureInfo and NumberFormatInfo arguments of a virtual/interface
-    /// dispatch whose bound implementation reads the position ERASED
-    /// (Dn2CppObject*): the vtable/interface slots of a grouped instantiation
-    /// hold the shared canonical body, which treats such an argument as a real
-    /// managed object (equality, stores into erased slots), so a raw pointer
-    /// must not pun into it — it gets the interned wrapper, like every other
-    /// NFI→object boundary. The erased spelling is read off the shared donor
-    /// (vtable) / the canonical interface's same-slot method (interface); a
-    /// concrete NFI position (a literal NumberFormatInfo parameter, not a
-    /// substituted T) spells NFI on the donor too and stays raw. An array
-    /// receiver's dispatch map thunk declares the concrete element type and
-    /// re-wraps tolerantly, so a wrapped argument passes through it unchanged.</summary>
-    private void NfiWrapErasedCallArgs(MethodInfo callee, IList<string> args)
+    /// <summary>Wraps the headerless CultureInfo and NumberFormatInfo arguments of a call through
+    /// <paramref name="slot"/> where the slot carries the wrapper
+    /// (<see cref="Compilation.SlotIsRaw"/>). <paramref name="args"/> ends with the call's
+    /// arguments, and each keeps the spelling <see cref="FnPtrType"/> gives its position.</summary>
+    private static void NfiWrapSlotArgs(MethodInfo slot, IList<string> args)
     {
-        MethodInfo? erased = null;
-        if (callee.DeclaringClass.IsInterface)
-        {
-            var citf = _c.CanonicalInterfaceOf(callee.DeclaringClass);
-            if (citf is not null && !ReferenceEquals(citf, callee.DeclaringClass))
-                erased = citf.Methods.FirstOrDefault(m =>
-                    m.Name == callee.Name && m.VtableSlot == callee.VtableSlot);
-        }
-        else
-        {
-            var donor = _c.SharedDonor(callee).Emittable;
-            if (!ReferenceEquals(donor, callee))
-                erased = donor;
-        }
-        if (erased is null)
-            return;
-        var real = callee.Signature.ParameterTypes;
-        var er = erased.Signature.ParameterTypes;
-        int off = args.Count - real.Length;
-        for (int i = 0; i < real.Length && i < er.Length; i++)
-            if (IsNfiCppType(CppTypes.Of(real[i])) && CppTypes.Of(er[i]) == "Dn2CppObject*")
-                // The trailing cast re-spells the wrapper at the concrete headerless
-                // parameter type (the NFI types): the
-                // dispatch expression's function-pointer cast (FnPtrType) is built
-                // from the CONCRETE signature, while the bound body reads the slot
-                // as Dn2CppObject* — pointer-identical, so only the C++ spelling
-                // needs to agree.
-                args[off + i] = $"(({CppTypes.Of(real[i])})(void*)"
-                    + $"{NfiWrapExpr(args[off + i], real[i])})";
+        var ps = slot.Signature.ParameterTypes;
+        int off = args.Count - ps.Length;
+        for (int i = 0; i < ps.Length; i++)
+            if (IsNfiCppType(CppTypes.Of(ps[i])) && !Compilation.SlotIsRaw(slot, i))
+                args[off + i] = $"(({CppTypes.Of(ps[i])})(void*){NfiWrapExpr(args[off + i], ps[i])})";
     }
 
     private void EmitCallResult(MethodInfo callee, string call)

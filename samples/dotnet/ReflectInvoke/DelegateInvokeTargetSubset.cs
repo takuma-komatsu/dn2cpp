@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
+using System.Threading.Tasks.Sources;
 
 namespace DelegateInvokeTargetSubset;
 
@@ -127,5 +129,168 @@ internal static class Program
             Console.WriteLine("virtual load null=" + ex.GetType().Name);
         }
         Console.WriteLine("delegate invoke targets end");
+    }
+
+    private interface IStamp<T>
+    {
+        string Stamp(CultureInfo culture);
+        string Pair(T value, NumberFormatInfo format);
+    }
+
+    private class Stamper<T> : IStamp<T>
+    {
+        public virtual string Stamp(CultureInfo culture) => "stamp " + culture.Name;
+        public virtual string Pair(T value, NumberFormatInfo format) => value + format.NegativeSign;
+        public virtual CultureInfo Make(string name) => new CultureInfo(name);
+    }
+
+    private abstract class Seal<T>
+    {
+        public abstract string Press(T value);
+    }
+
+    private sealed class WaxSeal<T> : Seal<T>
+    {
+        public override string Press(T value) => "seal " + value;
+    }
+
+    private sealed class LoudStamper : Stamper<CultureInfo>
+    {
+        public override string Stamp(CultureInfo culture) => "STAMP " + culture.Name;
+        public override CultureInfo Make(string name) => new CultureInfo(name + "-CA");
+    }
+
+    // A class or interface slot passes a literal culture type raw and a type parameter's
+    // boxed, while a delegate boxes both. The binding keeps the slot's method.
+    internal static void RunCultureSlots()
+    {
+        Console.WriteLine("== delegates over culture slots ==");
+        var french = new CultureInfo("fr-FR");
+        foreach (Stamper<CultureInfo> stamper in new[] { new Stamper<CultureInfo>(), new LoudStamper() })
+        {
+            IStamp<CultureInfo> contract = stamper;
+            Func<CultureInfo, string> stamp = stamper.Stamp;
+            Func<CultureInfo, string> contractStamp = contract.Stamp;
+            Console.WriteLine("parameter=" + stamp(french) + "/" + contractStamp(french)
+                + " method=" + stamp.Method.DeclaringType.Name + "/" + contractStamp.Method.DeclaringType.Name
+                + " same=" + stamp.Equals(contractStamp) + "/" + (stamp.GetHashCode() == contractStamp.GetHashCode())
+                + "/" + (Delegate.Remove(stamp, contractStamp) is null));
+            Func<CultureInfo, NumberFormatInfo, string> pair = stamper.Pair;
+            Func<CultureInfo, NumberFormatInfo, string> contractPair = contract.Pair;
+            Console.WriteLine("type parameter=" + pair(french, french.NumberFormat)
+                + "/" + contractPair(french, french.NumberFormat));
+            Func<string, CultureInfo> make = stamper.Make;
+            Func<string, object> makeObject = make;
+            Console.WriteLine("return=" + make("fr").Name + "/" + makeObject("fr"));
+        }
+        Seal<CultureInfo> seal = new WaxSeal<CultureInfo>();
+        Func<CultureInfo, string> press = seal.Press;
+        Console.WriteLine("abstract slot=" + press(french) + "/" + seal.Press(french));
+        Console.WriteLine("delegates over culture slots end");
+    }
+
+    private interface ICheck
+    {
+        bool Same(CultureInfo first, object second);
+    }
+
+    private interface ISource<out T>
+    {
+        T Take();
+        T TakeFor<TKey>();
+    }
+
+    private class Cell<T>
+    {
+        public virtual string Name(T value) => "cell";
+        public virtual bool Same(T first, object second) => ReferenceEquals(first, second);
+        public bool Holds(T first, object second) => ReferenceEquals(first, second);
+    }
+
+    private sealed class CheckedCell : Cell<CultureInfo>, ICheck
+    {
+    }
+
+    private sealed class NamedCell : Cell<CultureInfo>
+    {
+        public override string Name(CultureInfo value) => value.Name;
+    }
+
+    private class Giver
+    {
+        public virtual object Give() => null;
+    }
+
+    private sealed class CultureGiver : Giver, ISource<CultureInfo>
+    {
+        public override CultureInfo Give() => new CultureInfo("de-DE");
+        public CultureInfo Take() => new CultureInfo("it-IT");
+        public CultureInfo TakeFor<TKey>() => new CultureInfo("es-ES");
+    }
+
+    private struct CultureCoin : ISource<CultureInfo>
+    {
+        public CultureInfo Take() => new CultureInfo("nl-NL");
+        public CultureInfo TakeFor<TKey>() => Take();
+    }
+
+    private sealed class NameOrder : IComparer<object>
+    {
+        public int Compare(object first, object second) =>
+            string.CompareOrdinal(((CultureInfo)first).Name, ((CultureInfo)second).Name);
+    }
+
+    private sealed class Ready<T>(T result) : IValueTaskSource<T>
+    {
+        public T GetResult(short token) => result;
+        public ValueTaskSourceStatus GetStatus(short token) => ValueTaskSourceStatus.Succeeded;
+        public void OnCompleted(Action<object> continuation, object state, short token, ValueTaskSourceOnCompletedFlags flags) =>
+            continuation(state);
+    }
+
+    private static IEnumerable<CultureInfo> Cultures()
+    {
+        yield return new CultureInfo("fr-FR");
+        yield return new CultureInfo("de-DE");
+    }
+
+    private static async Task<string> Read<T>(Task<T> task) => (await task).ToString();
+
+    // The declaration that opened a slot may spell CultureInfo where the body reads a type
+    // parameter, or a type parameter or object where the body spells CultureInfo.
+    internal static void RunErasedCultureSlots()
+    {
+        Console.WriteLine("== culture slots read as objects ==");
+        var french = new CultureInfo("fr-FR");
+        ICheck check = new CheckedCell();
+        Func<CultureInfo, object, bool> same = check.Same;
+        Console.WriteLine("shared body under a culture slot=" + check.Same(french, french) + "/" + same(french, french));
+        Cell<CultureInfo> cell = new NamedCell();
+        Func<CultureInfo, string> name = cell.Name;
+        Console.WriteLine("culture body under a shared slot=" + name(french) + " invoked shared body="
+            + typeof(Cell<CultureInfo>).GetMethod("Holds").Invoke(cell, new object[] { french, french }));
+        Giver giver = new CultureGiver();
+        Func<object> give = giver.Give;
+        Console.WriteLine("covariant=" + giver.Give() + "/" + give());
+        foreach (ISource<object> source in new ISource<object>[] { new CultureGiver(), new CultureCoin() })
+        {
+            Func<object> take = source.Take;
+            Console.WriteLine("variant=" + source.Take() + "/" + take() + "/" + source.TakeFor<int>());
+        }
+        foreach (object culture in (IEnumerable<object>)Cultures())
+            Console.WriteLine("iterator=" + culture);
+        var ordered = new List<CultureInfo> { new CultureInfo("de-DE"), french };
+        Console.WriteLine("joined=" + string.Join(",", Cultures())
+            + " found=" + ordered.BinarySearch(french, new NameOrder()));
+        Console.WriteLine("value task=" + new ValueTask<CultureInfo>(new Ready<CultureInfo>(french), 0).GetAwaiter().GetResult().Name);
+        ISource<CultureInfo> giving = new CultureGiver();
+        object[] results = Task.WhenAll(new ValueTask<CultureInfo>(new Ready<CultureInfo>(french), 0).AsTask(),
+            Task.Run<CultureInfo>(giving.Take)).Result;
+        Console.WriteLine("tasks=" + ReferenceEquals(results[0], french) + "/" + results[1] + "/" + Read(Task.FromResult(french)).Result
+            + "/" + Task.Run<CultureInfo>(giving.Take).Result.Name);
+        CultureInfo[] sorted = { french, new CultureInfo("de-DE") };
+        sorted.AsSpan().Sort(new NameOrder());
+        Console.WriteLine("sorted=" + sorted[0]);
+        Console.WriteLine("culture slots read as objects end");
     }
 }

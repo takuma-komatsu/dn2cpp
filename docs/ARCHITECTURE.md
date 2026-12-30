@@ -1851,6 +1851,16 @@ Opaque reflection conservatively considers available getter rows when invocation
 or delegate binding is used; it does not infer which runtime method is selected.
 No general CultureInfo subclass ABI or virtual-dispatch framework is introduced.
 
+A body that spells CultureInfo or NumberFormatInfo passes the headerless
+pointer. Shared generic bodies, object positions, delegates and task results
+hold its interned managed wrapper instead. The definition that opened a virtual
+or interface slot decides which form the slot carries (`Compilation.SlotIsRaw`):
+the pointer only where it spells the type itself, the wrapper where it spells a
+type parameter, `object` or an interface. Callers pass what the slot carries,
+and a body that differs is entered through a converting table entry. A call
+whose own signature spells the type unwraps the result, so an entry may always
+return the wrapper.
+
 DateTimeFormatInfo name lookup, public array cloning and pattern composition
 retain their CoreLib IL above frozen invariant-data leaves. Shared precise
 String[] backing arrays use mutex-protected scanned pinned roots; public name
