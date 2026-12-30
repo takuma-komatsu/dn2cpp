@@ -2821,6 +2821,12 @@ internal sealed partial class CppEmitter
             string rows = count == 0 ? "{ nullptr, nullptr }" : string.Join(", ", _hotUpdateDelegateAdapters);
             _sb.AppendLine($"extern \"C\" const Dn2CppInterpDelegateAdapter dn2cpp_interp_delegate_adapters[] = {{ {rows} }};");
             _sb.AppendLine($"extern \"C\" const int32_t dn2cpp_interp_delegate_adapter_count = {count};");
+            foreach (var (suffix, parameters) in Compilation.InterpretedConsoleRows)
+            {
+                string body = _c.InterpretedConsoleWrite(parameters)?.Emittable.CppName ?? "dn2cpp_console_writeline_" + suffix;
+                string parameter = parameters.Length == 0 ? "" : CppTypes.Of(parameters[0]) + " value";
+                _sb.AppendLine($"void dn2cpp_interp_console_writeline_{suffix}({parameter}) {{ {body}({(parameters.Length == 0 ? "" : "value")}); }}");
+            }
         }
 
         private bool IsDelegateCatalogRow(MethodInfo method) => !method.Handle.IsNil

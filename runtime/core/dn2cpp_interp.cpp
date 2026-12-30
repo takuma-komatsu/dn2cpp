@@ -609,12 +609,6 @@ struct IntrinsicImport
     bool inMemory = false;
 };
 
-void intrinsic_console_writeline_str(Dn2CppString* s) { dn2cpp_console_writeline_str(s); }
-void intrinsic_console_writeline_empty() { dn2cpp_console_writeline_empty(); }
-void intrinsic_console_writeline_i4(int32_t v) { dn2cpp_console_writeline_i4(v); }
-void intrinsic_console_writeline_i8(int64_t v) { dn2cpp_console_writeline_i8(v); }
-void intrinsic_console_writeline_r8(double v) { dn2cpp_console_writeline_r8(v); }
-void intrinsic_console_writeline_bool(int32_t v) { dn2cpp_console_writeline_bool(v); }
 // The kShapeRefRetObj/kShapeRefRetStr intrinsics share one exact C++ signature
 // (references in, reference out), so the call arm's function-pointer cast is
 // always to the type the wrapper was defined with.
@@ -801,18 +795,18 @@ Dn2CppObject* intrinsic_compare_exchange(Dn2CppObject* const* a)
 
 const IntrinsicImport g_intrinsicImports[] = {
     { "System.Console", "WriteLine", "(String):Void",
-      reinterpret_cast<void*>(&intrinsic_console_writeline_str), kShapeVoidStr, 1, false,
+      reinterpret_cast<void*>(&dn2cpp_interp_console_writeline_str), kShapeVoidStr, 1, false,
       kRecvUnspecified, { kArgString } },
     { "System.Console", "WriteLine", "():Void",
-      reinterpret_cast<void*>(&intrinsic_console_writeline_empty), kShapeVoidEmpty, 0, false },
+      reinterpret_cast<void*>(&dn2cpp_interp_console_writeline_empty), kShapeVoidEmpty, 0, false },
     { "System.Console", "WriteLine", "(Int32):Void",
-      reinterpret_cast<void*>(&intrinsic_console_writeline_i4), kShapeVoidI4, 1, false },
+      reinterpret_cast<void*>(&dn2cpp_interp_console_writeline_i4), kShapeVoidI4, 1, false },
     { "System.Console", "WriteLine", "(Int64):Void",
-      reinterpret_cast<void*>(&intrinsic_console_writeline_i8), kShapeVoidI8, 1, false },
+      reinterpret_cast<void*>(&dn2cpp_interp_console_writeline_i8), kShapeVoidI8, 1, false },
     { "System.Console", "WriteLine", "(Double):Void",
-      reinterpret_cast<void*>(&intrinsic_console_writeline_r8), kShapeVoidR8, 1, false },
+      reinterpret_cast<void*>(&dn2cpp_interp_console_writeline_r8), kShapeVoidR8, 1, false },
     { "System.Console", "WriteLine", "(Boolean):Void",
-      reinterpret_cast<void*>(&intrinsic_console_writeline_bool), kShapeVoidBool, 1, false },
+      reinterpret_cast<void*>(&dn2cpp_interp_console_writeline_bool), kShapeVoidBool, 1, false },
     { "System.Exception", "get_Message", "():String",
       reinterpret_cast<void*>(&intrinsic_exception_get_message), kShapeRefRetObj, 0, true,
       kRecvException, {}, &dn2cpp_string_type },

@@ -244,5 +244,7 @@ internal static class Program
             Console.WriteLine(AggregateCollectionProbe.PatchOrdinaryMessageRead());
         if (CultureMenu.PatchBindingProbe is not null)
             Console.WriteLine(CultureMenu.PatchBindingProbe());
+        if (ConsoleCaptureProbe.PatchWrites is not null)
+            ConsoleCaptureProbe.Run(ConsoleCaptureProbe.PatchWrites);
     }
 }

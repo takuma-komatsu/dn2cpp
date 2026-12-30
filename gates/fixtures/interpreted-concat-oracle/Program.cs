@@ -71,6 +71,9 @@ internal static class Program
                 return;
             Console.WriteLine(HotUpdateCoreLibPatch.InterpretedAggregateCollectionSubset.RunOrdinaryMessageDispatch());
             Console.WriteLine(HotUpdateCoreLibPatch.InterpretedDelegateBindings.Run());
+            if (args.Length > 1 && args[1] == "before-console-writer")
+                return;
+            HotUpdateCoreLibBase.ConsoleCaptureProbe.Run(HotUpdateCoreLibPatch.InterpretedConsoleWrites.Run);
             return;
         }
         Console.WriteLine(HotUpdatePatch.InterpretedConcatSubset.Run());

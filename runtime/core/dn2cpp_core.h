@@ -10591,6 +10591,16 @@ struct Dn2CppInterpDelegateAdapter
     void* fn;
 };
 
+// The System.Console.WriteLine overloads the interpreter binds. A --hotupdate-base build
+// defines them, because it knows the route of its compiled calls: straight to standard
+// output, or through the current writer where the image can observe Console.Out.
+void dn2cpp_interp_console_writeline_str(Dn2CppString* v);
+void dn2cpp_interp_console_writeline_empty();
+void dn2cpp_interp_console_writeline_i4(int32_t v);
+void dn2cpp_interp_console_writeline_i8(int64_t v);
+void dn2cpp_interp_console_writeline_r8(double v);
+void dn2cpp_interp_console_writeline_bool(int32_t v);
+
 // The interpreter dispatch a delegate thunk forwards into: `closure` is the
 // delegate's target, the loader-built closure (image + patch method index + bound
 // `this`) or a reflection bind node, `args` the marshalled invoke arguments (excluding

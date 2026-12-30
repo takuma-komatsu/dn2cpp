@@ -184,6 +184,8 @@
 # widens the call lands on the invmiss_ stub and raises the same exception.
 # A patch binding of base.ToString, Object.GetType or a headerless-argument
 # handler must invoke, compare and report Method like a compiled binding.
+# Interpreted Console.WriteLine calls, of a file patch, an in-memory image or a
+# DynamicMethod, reach the writer Console.SetOut installed, as compiled calls do.
 source "$(dirname "$0")/_common.sh"
 
 case "${DN2CPP_HOTUPDATE_FULL:-0}" in
@@ -411,6 +413,9 @@ if ! registry=$(grep -hF 'const Dn2CppAssemblyRegEntry dn2cpp_assembly_registry[
 fi
 grep -Eq '^const Dn2CppTypeInfo ti_HotUpdateBase_UnloadedComponentProbe = \{[^,]+, nullptr,' "$OUT"/generated*.cpp \
     || { echo "FAIL: the external-parent probe is missing or acquired a base type-info chain" >&2; exit 1; }
+# This base cannot observe Console.Out, so an interpreted write needs no writer either.
+grep -qF 'dn2cpp_interp_console_writeline_str(Dn2CppString* value) { dn2cpp_console_writeline_str(value); }' \
+    "$OUT"/generated*.cpp || { echo "FAIL: interpreted console writes lost the direct path" >&2; exit 1; }
 [ -f "$OUT/base-abi.json" ] || { echo "FAIL: base-abi.json sidecar missing" >&2; exit 1; }
 grep -q dn2cpp_base_image_abi_hash "$OUT/generated.cpp" \
     || { echo "FAIL: dn2cpp_base_image_abi_hash constant missing from generated.cpp" >&2; exit 1; }
@@ -421,7 +426,7 @@ grep -q dn2cpp_base_image_abi_hash "$OUT/generated.cpp" \
 # the later base transpiles. None of those outputs is in the key's surface, so
 # _gate_cli_hash stands in for the transpiler (see that helper's doc).
 # Every base uses the same CoreLib. Its contents and path are cache inputs.
-if gate_cache_check "$OUT" "hotupdate-subset|full:$DN2CPP_HOTUPDATE_FULL|abort-host:$DN2CPP_OS|cli:$(_gate_cli_hash)|field-metadata:$field_packed/$field_native|corelib:$corelib|delegate-bindings:object/gettype/headerless-remove|before-derived-aggregate|before-aggregate-collection|before-aggregate-message|before-ordinary-exception-message|oracle:--derived-aggregate/--aggregate-collection|unavailable-aggregate-ctor|type-getter-signature:--type-getter-signature/before-type-getter-signature/register/stack/HotUpdateBase.TypeGetterSignatureFixture::EmitSurface|patch-method-identities:private-rows/roundtrip/virtual-override/invoke/refusal-variant/compact-metadata|renamed-slots:--renamed-slot-prefix/before-renamed-slots/register/stack/corelib/framework-closure|renamed-object:--object/--finalize/--renamed-object-oracle/--renamed-finalize-oracle/--measure/corelib-loaded|instance-body-calls:call/callvirt/default/dictionary/folded-predicates/same-owner/predicate-nops/null-bound/try/method-context/register/stack/corelib/framework-closure/--no-shared-generics/--cut-HotUpdateBase.IOverriddenBin::Cold|late-default-layout:object-method-group/noalloc-constant/transitive-helper/normal/--hotupdate-base/--no-shared-generics|signature-generic-imports:packed/native/register/stack/fields/field-address-refusal|carried-attribute-type-infos" \
+if gate_cache_check "$OUT" "hotupdate-subset|full:$DN2CPP_HOTUPDATE_FULL|abort-host:$DN2CPP_OS|cli:$(_gate_cli_hash)|field-metadata:$field_packed/$field_native|corelib:$corelib|delegate-bindings:object/gettype/headerless-remove|before-derived-aggregate|before-aggregate-collection|before-aggregate-message|before-ordinary-exception-message|before-console-writer|oracle:--derived-aggregate/--aggregate-collection|unavailable-aggregate-ctor|type-getter-signature:--type-getter-signature/before-type-getter-signature/register/stack/HotUpdateBase.TypeGetterSignatureFixture::EmitSurface|patch-method-identities:private-rows/roundtrip/virtual-override/invoke/refusal-variant/compact-metadata|renamed-slots:--renamed-slot-prefix/before-renamed-slots/register/stack/corelib/framework-closure|renamed-object:--object/--finalize/--renamed-object-oracle/--renamed-finalize-oracle/--measure/corelib-loaded|instance-body-calls:call/callvirt/default/dictionary/folded-predicates/same-owner/predicate-nops/null-bound/try/method-context/register/stack/corelib/framework-closure/--no-shared-generics/--cut-HotUpdateBase.IOverriddenBin::Cold|late-default-layout:object-method-group/noalloc-constant/transitive-helper/normal/--hotupdate-base/--no-shared-generics|signature-generic-imports:packed/native/register/stack/fields/field-address-refusal|carried-attribute-type-infos" \
         "$corelib" "$base_app" "$patch_app" "$bad_app" "$badgvm_app" "$baditf_app" "$baddg_app" \
         "$concat_oracle_app" \
         "$signature_arguments_fixture/Base/patch.xml" "$signature_arguments_base" "$signature_arguments_patch" "$signature_arguments_address" gates/_hotupdate-signature-arguments.sh \
@@ -1696,13 +1701,17 @@ gate_output witness "$aggregate_collection_oracle" --count any --policy crlf \
     'ordinary Message virtual reads=1/reads' 'ordinary Message base again=ordinary base' \
     'ordinary Message final reads=1/reads' 'interpreted ordinary exception Message dispatch end' \
     'object.GetType=True/True/System.Object.GetType/True' \
-    'culture handler=True/True/ApplyCulture/removed=True/applied=True/returned=True' || exit 1
+    'culture handler=True/True/ApplyCulture/removed=True/applied=True/returned=True' \
+    '== console writer ==' 'captured compiled|interpreted||1|2|0.5|True|compiled|' 'console writer end' || exit 1
 hotupdate_capture aggregate_collection_prefix_oracle _hotupdate_status stdout run_bounded dotnet "$concat_oracle_app" --aggregate-collection before-aggregate-message
 gate_output status "$_hotupdate_status" 0
 gate_output compare "$(hotupdate_before "$aggregate_collection_oracle" '== interpreted aggregate Message dispatch ==')" "$aggregate_collection_prefix_oracle"
 hotupdate_capture ordinary_message_prefix_oracle _hotupdate_status stdout run_bounded dotnet "$concat_oracle_app" --aggregate-collection before-ordinary-exception-message
 gate_output status "$_hotupdate_status" 0
 gate_output compare "$(hotupdate_before "$aggregate_collection_oracle" '== interpreted ordinary exception Message dispatch ==')" "$ordinary_message_prefix_oracle"
+hotupdate_capture console_writer_prefix_oracle _hotupdate_status stdout run_bounded dotnet "$concat_oracle_app" --aggregate-collection before-console-writer
+gate_output status "$_hotupdate_status" 0
+gate_output compare "$(hotupdate_before "$aggregate_collection_oracle" '== console writer ==')" "$console_writer_prefix_oracle"
 hotupdate_fixture cl_expected --file "$cl_expected_before_aggregate" --file "$aggregate_collection_oracle"
 set +e
 hotupdate_capture cl_out cl_rc stdout run_bounded "./$OUT/corelib/HotUpdateCoreLibBase" "$OUT/corelib/HotUpdateCoreLibPatch.bpi"
@@ -1748,6 +1757,10 @@ for aggregate_message_output in "$cl_normalized" "$cl_stack_normalized"; do
     gate_output compare "$(hotupdate_before "$aggregate_message_output" '== interpreted ordinary exception Message dispatch ==')" "$aggregate_prefix_expected" --policy crlf
     gate_output witness "$aggregate_message_output" 'interpreted ordinary exception Message dispatch end' --count any --policy crlf \
         || { echo 'FAIL: interpreted ordinary Message block did not complete' >&2; exit 1; }
+    hotupdate_fixture aggregate_prefix_expected --file "$cl_expected_before_aggregate" --file "$console_writer_prefix_oracle"
+    gate_output compare "$(hotupdate_before "$aggregate_message_output" '== console writer ==')" "$aggregate_prefix_expected" --policy crlf
+    gate_output witness "$aggregate_message_output" 'console writer end' --count any --policy crlf \
+        || { echo 'FAIL: interpreted console writer block did not complete' >&2; exit 1; }
 done
 gate_output witness "$cl_stack_normalized" 'interpreted aggregate collections end' --count any --policy crlf \
     || { echo 'FAIL: stack-format aggregate collection block did not complete' >&2; exit 1; }
@@ -1826,7 +1839,7 @@ hotupdate_capture emit_expected il_rc stdout run_bounded dotnet "$concat_oracle_
 gate_output status "$il_rc" 0
 gate_output witness "$emit_expected" '== DynamicMethod ==' '== TypeBuilder ==' '== dispatch ==' \
     '== DispatchProxy ==' '== values ==' 'enum Large HotUpdateReflectionEmit.Crate`1+Size[System.String]' \
-    'reflection emit end' 'runtime-owned xxx outer inner 8' --count 1 --policy crlf
+    'reflection emit end' 'runtime-owned xxx outer inner 8' '== console writer ==' 'captured generated|compiled|' 'console writer end' --count 1 --policy crlf
 hotupdate_capture emit_native il_rc stdout run_bounded "$il_base" --reflection-emit
 gate_output status "$il_rc" 0
 gate_output compare "$emit_native" "$emit_expected" --policy crlf

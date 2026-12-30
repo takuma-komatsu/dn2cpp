@@ -1449,7 +1449,9 @@ i.e. `+=`/`-=`) is a conversion-time rejection in a file patch.
    - Method → first the runtime's **intrinsic import table** (exact declaring
      type + name + staticness + `sigShape`): the hand-curated surface for
      intrinsic types with no emitted bodies — the `Console.WriteLine`
-     overloads, the `Object`/`Type`/`Exception` reflection-lite accessors, and
+     overloads (which the base image defines, so that they go through the
+     current writer when its compiled calls do), the `Object`/`Type`/`Exception`
+     reflection-lite accessors, and
      the string-only `String.Concat` overloads Roslyn emits for `+` chains and
      string-holed interpolation (2/3/4 operands plus the params `string[]`
      fallback; `Concat(object, …)` shapes stay outside, and value-typed
