@@ -16,8 +16,8 @@ namespace ExceptionMessageSubset
     //
     // get_Source is exercised only on FRESH (un-thrown) exceptions, where both sides
     // answer null. A THROWN exception's Source diverges — real .NET fills the
-    // throwing assembly's name, dn2cpp keeps null, symmetric with the set_Source
-    // no-op — so it is deliberately not printed, to keep the gate an exact diff.
+    // throwing assembly's name, dn2cpp keeps null unless the program set one — so it
+    // is deliberately not printed, to keep the gate an exact diff.
 
     // A derived exception whose ctor sets an instance field after base(message). The
     // (TCode, string) shape's message arg is recovered by
@@ -322,6 +322,39 @@ namespace ExceptionMessageSubset
             RunHelpLink();
             FilterSubset.Program.RunThrowingFilters();
             RunThrowHelperMessages();
+            RunVirtualMembers();
+        }
+
+        private sealed class RemoteException : Exception
+        {
+            public override string StackTrace => "remote trace";
+            public override string Source => "remote source";
+            public override Exception GetBaseException() => new Exception("remote base");
+        }
+
+        private static void RunVirtualMembers()
+        {
+            Console.WriteLine("== exception virtual members ==");
+            Exception remote = new RemoteException();
+            Func<Exception> bound = remote.GetBaseException;
+            Console.WriteLine("member overrides=" + remote.StackTrace + "/" + remote.Source + "/"
+                + remote.GetBaseException().Message + "/" + bound().Message);
+            Console.WriteLine("member override in text=" + remote.ToString().EndsWith("remote trace"));
+            var child = new Exception("child", new Exception("grandchild")) { Source = "assigned" };
+            Console.WriteLine("member aggregate base=" + new AggregateException(child).GetBaseException().Message);
+            child.Data["key"] = 5;
+            Console.WriteLine("member storage=" + child.Source + "/" + child.Data["key"] + "/"
+                + ((System.Collections.IDictionary)typeof(Exception).GetProperty("Data").GetValue(child)).Count);
+            try
+            {
+                Exception missing = null;
+                _ = missing.Data;
+            }
+            catch (NullReferenceException runtimeFault)
+            {
+                runtimeFault.Data["fault"] = runtimeFault;
+                Console.WriteLine("member runtime storage=" + ReferenceEquals(runtimeFault.Data["fault"], runtimeFault));
+            }
         }
 
         private enum Access { Read }

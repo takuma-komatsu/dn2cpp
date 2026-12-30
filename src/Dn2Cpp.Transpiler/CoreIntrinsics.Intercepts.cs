@@ -365,6 +365,7 @@ internal enum InterceptEmitArm
     CustomAttributeDataMemberBody,
     RuntimeAssemblyCollectibilityBody,
     RuntimeAssemblyReferencesBody,
+    ExceptionBaseBody,
     CoreClrActivationInfoBody,
     RuntimeTypeDefaultStructCtorBody,
     /// <summary>A user-supplied C++ body (<c>MethodCompiler.CompileInlineCppBody</c>) under
@@ -1466,6 +1467,12 @@ internal static partial class CoreIntrinsics
     public static readonly MethodDefIntercept BrRuntimeAssemblyReferences = new(
         InterceptCutKind.BodyReplace, InterceptEmitArm.RuntimeAssemblyReferencesBody,
         typeGate: "System.Reflection.RuntimeAssembly", nameGate: "GetReferencedAssemblies", extra: IsReflectionManagedBody);
+
+    // An aggregate that the runtime creates has no vtable, so both bodies are the one that
+    // reads which chain the receiver has.
+    public static readonly MethodDefIntercept BrExceptionBase = new(
+        InterceptCutKind.BodyReplace, InterceptEmitArm.ExceptionBaseBody,
+        nameGate: "GetBaseException", extra: IsReflectionManagedBody);
 
     internal static bool IsRuntimeTypeCacheGenericDefinition(MethodInfo method)
     {
@@ -5039,6 +5046,7 @@ internal static partial class CoreIntrinsics
         || BrAttributeArguments.Matches(m)
         || BrRuntimeAssemblyCollectibility.Matches(m)
         || BrRuntimeAssemblyReferences.Matches(m)
+        || BrExceptionBase.Matches(m)
         || IsRuntimeTypeBodyReplacement(m)
         || BrUnsupportedAlignedDefault.Matches(m)
         || BrStringRawByteReference.Matches(m)
@@ -5295,6 +5303,7 @@ internal static partial class CoreIntrinsics
             BrRuntimeAssemblyCollectibility.TypeGate, BrRuntimeAssemblyCollectibility.NameGate);
         CheckRow(nameof(BrRuntimeAssemblyReferences), 0, BrRuntimeAssemblyReferences.EmitArm,
             BrRuntimeAssemblyReferences.TypeGate, BrRuntimeAssemblyReferences.NameGate);
+        CheckRow(nameof(BrExceptionBase), 0, BrExceptionBase.EmitArm, BrExceptionBase.TypeGate, BrExceptionBase.NameGate);
         if (BrCustomAttributeDataMember.CutKind != InterceptCutKind.BodyReplace
             || BrModuleAttributeData.CutKind != InterceptCutKind.BodyReplace
             || BrAttributeArguments.CutKind != InterceptCutKind.BodyReplace)

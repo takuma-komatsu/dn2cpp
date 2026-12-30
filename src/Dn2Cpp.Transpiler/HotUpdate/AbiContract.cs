@@ -55,8 +55,9 @@ internal static class AbiContract
     /// 15 = culture and number-format fields store managed references and
     /// their native payloads carry wrapper identity.
     /// 16 = interpolated string handlers carry provider and custom formatter state.
+    /// 17 = the exception prefix carries the Source text and the Data dictionary.
     /// Bump on any future layout-mapping change.</summary>
-    public const int LayoutPolicyVersion = 16;
+    public const int LayoutPolicyVersion = 17;
 
     /// <summary>Serializes canonical contract v1 over the emitted classes. The
     /// serialization is symbolic — type names and base chains, layout

@@ -1559,6 +1559,13 @@ internal sealed partial class MethodCompiler : IEvalStack
         if (CoreIntrinsics.BrRuntimeAssemblyReferences.Matches(_method))
             return SynthesizeWrapperBody(ReceiverCppType(_method.DeclaringClass),
                 EmitReferencedAssemblies, "runtime assembly references");
+        if (CoreIntrinsics.BrExceptionBase.Matches(_method))
+            return SynthesizeWrapperBody(ReceiverCppType(_method.DeclaringClass), () =>
+            {
+                string result = CppTypes.Of(_method.Signature.ReturnType);
+                Push(StackKind.Ref, result, $"({result})dn2cpp_exception_get_base({Cast(Pop(), "Dn2CppObject*")})");
+                return true;
+            }, "base exception");
         if (CoreIntrinsics.BrCustomAttributeDataMember.Matches(_method) || CoreIntrinsics.BrModuleAttributeData.Matches(_method))
             return SynthesizeWrapperBody(ReceiverCppType(_method.DeclaringClass), () =>
             {

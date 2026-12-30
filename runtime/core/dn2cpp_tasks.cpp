@@ -2172,7 +2172,7 @@ void dn2cpp_task_on_completed_action(Dn2CppTask* t, Dn2CppObject* action, bool c
 {
     if (postToContext && action == nullptr)
         dn2cpp_throw_argument_null_param("continuation");
-    dn2cpp_task_on_completed(t, &dn2cpp_action_continuation, action, captureContext, postToContext);
+    dn2cpp_task_on_completed(dn2cpp_null_check(t), &dn2cpp_action_continuation, action, captureContext, postToContext);
 }
 
 void dn2cpp_sched_post_action(Dn2CppObject* action)
@@ -4720,7 +4720,7 @@ static void dn2cpp_task_wait_for_completion(Dn2CppTask* t)
 
 Dn2CppTask* dn2cpp_task_block_slow(Dn2CppTask* t)
 {
-    dn2cpp_task_wait_for_completion(t);
+    dn2cpp_task_wait_for_completion(dn2cpp_null_check(t));
     dn2cpp_task_throw_if_faulted(t);
     return t;
 }

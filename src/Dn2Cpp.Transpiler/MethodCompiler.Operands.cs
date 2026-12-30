@@ -118,13 +118,13 @@ internal sealed partial class MethodCompiler
 
     /// <summary>True when a field's declaring class is System.Exception itself — an
     /// intrinsic type with no emitted struct, so its instance fields cannot be accessed
-    /// through the ordinary layout. Message, inner exception and HelpLink map onto the
-    /// Dn2CppExceptionObject prefix. The field accessors reject other fields.</summary>
+    /// through the ordinary layout. The fields that <see cref="ExceptionFieldLValue"/> names
+    /// map onto the Dn2CppExceptionObject prefix, and it rejects the others.</summary>
     private static bool IsExceptionBaseField(ClassInfo cls) => cls.FullName == "System.Exception";
 
     /// <summary>The C++ prefix-slot type of a mapped System.Exception field.</summary>
     private static string ExceptionFieldCppType(FieldInfo fld) =>
-        fld.Name is "_message" or "_helpURL" ? "Dn2CppString*" : "Dn2CppObject*";
+        fld.Name is "_message" or "_helpURL" or "_source" ? "Dn2CppString*" : "Dn2CppObject*";
 
     /// <summary>The lvalue for a System.Exception-declared instance field, reinterpreted
     /// onto the Dn2CppExceptionObject prefix. Fields without a native slot fail at
@@ -138,6 +138,11 @@ internal sealed partial class MethodCompiler
             "_innerException" => $"{recv}->inner",
             "_helpURL" when fld.DeclaringClass.Module.AssemblyName == "System.Private.CoreLib"
                 && fld.Type.IsString => $"dn2cpp_null_check({recv})->helpLink",
+            "_source" when fld.DeclaringClass.Module.AssemblyName == "System.Private.CoreLib"
+                && fld.Type.IsString => $"dn2cpp_null_check({recv})->source",
+            "_data" when fld.DeclaringClass.Module.AssemblyName == "System.Private.CoreLib"
+                && fld.Type is { Kind: TypeKind.Class, Class.FullName: "System.Collections.IDictionary" }
+                => $"dn2cpp_null_check({recv})->data",
             _ => throw new NotSupportedException(
                 $"{_method.DeclaringClass.FullName}.{_method.Name}: System.Exception field "
                 + $"'{fld.Name}' is not modeled by dn2cpp's exception layout "

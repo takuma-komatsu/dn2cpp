@@ -448,8 +448,12 @@ internal sealed partial class Compilation
         // The runtime reads an exception's Message through the get_Message slot with no IL
         // call (the unhandled-exception report, Exception.ToString, an aggregate's composed
         // message), so an allocated exception dispatches that slot.
-        if (!_runtimeExceptionMessageReached && InheritsFromException(c))
-            ReachRuntimeExceptionMessage(c);
+        if (InheritsFromException(c))
+        {
+            if (!_runtimeExceptionMessageReached)
+                ReachRuntimeExceptionMessage(c);
+            ReachExceptionGetterOverrides(c);
+        }
         // Reaching an inherited wrapper can introduce the protected slot it dispatches.
         foreach (var decl in ReceiverVirtualDemands(c))
             ReachVirtualImpl(c, decl);
@@ -572,6 +576,43 @@ internal sealed partial class Compilation
                 }
             return;
         }
+    }
+
+    /// <summary>The getters of System.Exception that the runtime dispatches, besides
+    /// get_Message, only where an allocated exception overrides them: Exception.ToString
+    /// reads StackTrace, and a call of either getter lowers to the runtime.</summary>
+    internal (MethodInfo StackTrace, MethodInfo Source)? RuntimeExceptionGetters()
+    {
+        if (FindClassByFullName("System.Exception") is not { } owner)
+            return null;
+        EnsureCompleted(owner);
+        return owner.Methods.FirstOrDefault(m => m.Name == "get_StackTrace") is { VtableSlot: >= 0 } trace
+            && owner.Methods.FirstOrDefault(m => m.Name == "get_Source") is { VtableSlot: >= 0 } source
+            ? (trace, source) : null;
+    }
+
+    internal bool OverridesExceptionGetter { get; private set; }
+
+    private void ReachExceptionGetterOverrides(ClassInfo exception)
+    {
+        if (exception.FullName == "System.Exception" || RuntimeExceptionGetters() is not var (trace, source))
+            return;
+        foreach (var getter in new[] { trace, source })
+            if (getter.VtableSlot < exception.Vtable.Count && exception.Vtable[getter.VtableSlot] != getter)
+            {
+                OverridesExceptionGetter = true;
+                if (getter == trace)
+                    ReachUsedVirtual(getter);
+            }
+    }
+
+    /// <summary>Reaches the overrides of Exception.Source, which only a call reads.</summary>
+    internal void ReachExceptionSource()
+    {
+        if (RuntimeExceptionGetters() is not var (_, source))
+            return;
+        ReachUsedVirtual(source);
+        DrainIfIdle();
     }
 
     /// <summary>Reaches the initializer an entry with no IL call site triggers (the entry

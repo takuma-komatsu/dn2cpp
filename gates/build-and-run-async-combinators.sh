@@ -64,7 +64,8 @@
 # handler's async fault stays unobserved in its own task, while its synchronous throw
 # stops the chain and faults the outer, one handler may return a task settled only by a
 # later handler without deadlocking, and a null task unwraps into a cancellation.
-# Task duration, receiver, continuation and exception-argument validation.
+# Task duration, receiver, continuation and exception-argument validation, and the
+# NullReferenceException of an awaiter without a task.
 # ValueTaskSourceHandoffSubset.cs asserts the IValueTaskSource consumption protocol over
 # a pooled source whose producer reads its continuation slot only after reporting
 # completion: an await that finds the operation complete reads it once and registers
@@ -272,7 +273,8 @@ gate_extra_asserts() {
         'scheduler dequeue: False/True/False closed-null=False' \
         'custom Start: handoff=True canceled=True faulted=True calls=0' \
         'custom Start: rejected after cancellation=True' \
-        'runtime async ref argument: ./,' || return 1
+        'runtime async ref argument: ./,' \
+        'no task OnCompleted -> NullReferenceException: Object reference not set to an instance of an object.' || return 1
     # The block's methods are lowered as resumable bodies, not as state machines.
     if ! grep -qE 'struct Program_AwaitTasks_m[0-9]+__AsyncFrame' "$out"/generated*.cpp; then
         echo 'FAIL: RuntimeAsyncSubset.Program.AwaitTasks is not a runtime-async body' >&2

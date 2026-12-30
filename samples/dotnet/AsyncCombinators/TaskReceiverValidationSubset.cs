@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -142,6 +143,14 @@ internal static class Program
                 disposals++;
             }
         }
+    }
+
+    internal static void RunAwaitersWithoutTask()
+    {
+        Fault("no task GetResult<int>", () => default(TaskAwaiter<int>).GetResult());
+        Run("no task GetResult", () => default(TaskAwaiter).GetResult());
+        Fault("no task IsCompleted", () => default(TaskAwaiter<string>).IsCompleted);
+        Run("no task OnCompleted", () => default(TaskAwaiter).OnCompleted(() => { }));
     }
 
     private static void ShowFaults(string label, Task task, Exception first, Exception second)
