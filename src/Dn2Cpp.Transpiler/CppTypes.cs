@@ -843,7 +843,9 @@ internal static class CppTypes
     /// <see cref="HotUpdate.AbiContract.LayoutPolicyVersion"/> carries it. The box payload
     /// is deliberately still <see cref="Of"/>-width — a boxed <c>byte</c> is 4 bytes,
     /// matching <c>dn2cpp_byte_type.instanceSize</c> — so the reflection field thunks read
-    /// and write at <see cref="Of"/> and let C++ widen/truncate at the member.</para></summary>
+    /// and write at <see cref="Of"/> and let C++ widen/truncate at the member. The value in
+    /// that payload is still its first <see cref="StorageOf"/> bytes, all that a store
+    /// through an unbox pointer writes, and whoever reads it takes only those.</para></summary>
     // A reference field can be aliased by ref T inside a shared body. Its cell
     // must hold a managed reference even when the typed stack value is headerless.
     public static string FieldOf(FieldInfo f) => MethodCompiler.NfiErasedAbi(StorageOf(f.Type));

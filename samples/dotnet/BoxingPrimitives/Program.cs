@@ -49,6 +49,8 @@ namespace BoxingPrimitives
     //     serialization — through the type test and IsAssignableFrom, String's through
     //     reflection alone, and calls IUtf8SpanFormattable.TryFormat through the
     //     interface.
+    //   * UnboxPointerStoreSubset writes a narrow value into its box through
+    //     Unsafe.Unbox and asks every reader of the payload for it.
     internal static class Program
     {
         private static void Main(string[] args)
@@ -104,6 +106,9 @@ namespace BoxingPrimitives
             NullReceiverVirtualSubset.Program.RunStringText();
             NonescapingBoxSubset.Program.Run();
             NullableBoxDispatchSubset.Program.RunConstrainedNullable();
+            if (args.Length > 0 && args[0] == "before-unbox-pointer-stores")
+                return;
+            UnboxPointerStoreSubset.Program.Run();
         }
     }
 }

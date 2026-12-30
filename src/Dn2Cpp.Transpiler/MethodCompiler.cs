@@ -1430,8 +1430,10 @@ internal sealed partial class MethodCompiler : IEvalStack
         }
         foreach (var p in _method.Signature.ParameterTypes)
         {
-            _stack.Add(new StackEntry($"a{i}", CppTypes.KindOf(p), CppTypes.Of(p), StaticType: p));
-            i++;
+            // As ldarg does, read the declared width: an invoker passes the whole payload of a box.
+            var argument = new StackEntry($"a{i++}", CppTypes.KindOf(p), CppTypes.Of(p), StaticType: p);
+            _stack.Add(argument.Kind == StackKind.I4
+                ? argument with { Expr = CoerceToSlot(argument, p, argument.CppType) } : argument);
         }
         try
         {
@@ -4362,11 +4364,13 @@ internal sealed partial class MethodCompiler : IEvalStack
                 string ti = TypeInfoExpr(target, insn.Token)
                     ?? throw new NotSupportedException($"unbox.any of {target} is not supported yet");
                 string ct = CppTypes.Of(target);
+                string st = CppTypes.StorageOf(target);
                 // Box payloads follow the object header, which need not satisfy a
-                // vector-containing value's alignment. unbox.any copies, not aliases.
-                string unboxed = NewTemp(ct);
+                // vector-containing value's alignment. unbox.any copies, not aliases,
+                // and reads the storage width of the type, as ldobj does.
+                string unboxed = NewTemp(st);
                 Emit($"std::memcpy(&{unboxed}, dn2cpp_unbox((Dn2CppObject*){obj.Expr}, {ti}), sizeof({unboxed}));");
-                Push(CppTypes.KindOf(target), ct, unboxed);
+                Push(CppTypes.KindOf(target), ct, st == ct ? unboxed : $"({ct})({unboxed})");
                 break;
             }
 

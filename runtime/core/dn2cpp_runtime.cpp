@@ -159,7 +159,7 @@ Dn2CppString* dn2cpp_object_tostring(Dn2CppObject* obj)
     }
     if (t == &dn2cpp_byte_type || t == &dn2cpp_sbyte_type
         || t == &dn2cpp_int16_type || t == &dn2cpp_uint16_type) // all widen to int32
-        return dn2cpp_format_int(*reinterpret_cast<const int32_t*>(payload), 4, nullptr);
+        return dn2cpp_format_int(dn2cpp_boxed_i4(obj, t), 4, nullptr);
     if (t == &dn2cpp_uint32_type) // unsigned; format via int64 so >int.MaxValue stays positive
         return dn2cpp_long_to_string(static_cast<int64_t>(*reinterpret_cast<const uint32_t*>(payload)));
     if (t == &dn2cpp_uint64_type) // unsigned; format via the uint64 formatter
@@ -184,7 +184,7 @@ Dn2CppString* dn2cpp_object_tostring(Dn2CppObject* obj)
         const auto* underlying = t->enum_underlying();
         bool wide = underlying == &dn2cpp_int64_type || underlying == &dn2cpp_uint64_type;
         int64_t ev = wide ? *reinterpret_cast<const int64_t*>(payload)
-                          : *reinterpret_cast<const int32_t*>(payload);
+                          : dn2cpp_boxed_i4(obj, underlying);
         for (int32_t i = 0; i < t->reflection().enumMemberCount; i++)
         {
             int64_t mv = t->reflection().enumMembers[i]->value;
@@ -431,11 +431,11 @@ int32_t dn2cpp_object_gethashcode(Dn2CppObject* obj)
     // Decimal and the date/time value types hash through the gethashcode slot
     // handled above.
     // A boxed enum hashes exactly like Enum.GetHashCode: the underlying primitive's own
-    // GetHashCode over the raw value. A 1/2/4-byte underlying rides the box widened to int32
-    // (CppTypes.Of), so the int32 read IS that value's hash for byte/sbyte/short/ushort/int;
-    // a char folds v|(v<<16); a 64-bit underlying reads 8 bytes and folds low^high
-    // (Int64/UInt64.GetHashCode). A fixed int32 read would drop the high half of a long/ulong
-    // enum, so two 64-bit enums differing only above bit 31 would collide.
+    // GetHashCode over the raw value. A 1/2/4-byte underlying widened to int32 IS that
+    // value's hash for byte/sbyte/short/ushort/int; a char folds v|(v<<16); a 64-bit
+    // underlying reads 8 bytes and folds low^high (Int64/UInt64.GetHashCode). A fixed int32
+    // read would drop the high half of a long/ulong enum, so two 64-bit enums differing only
+    // above bit 31 would collide.
     if ((t->flags & DN2CPP_TF_ENUM) != 0)
     {
         const Dn2CppTypeInfo* u = t->enum_underlying();
@@ -444,7 +444,7 @@ int32_t dn2cpp_object_gethashcode(Dn2CppObject* obj)
             uint64_t bits = *reinterpret_cast<const uint64_t*>(obj + 1);
             return static_cast<int32_t>(bits) ^ static_cast<int32_t>(bits >> 32);
         }
-        int32_t v = *reinterpret_cast<const int32_t*>(obj + 1);
+        int32_t v = dn2cpp_boxed_i4(obj, u);
         return u == &dn2cpp_char_type ? dn2cpp_char_hash(static_cast<char16_t>(v)) : v;
     }
     // Boxed numeric/char/bool primitives hash by value (matching Int32.GetHashCode
@@ -454,11 +454,12 @@ int32_t dn2cpp_object_gethashcode(Dn2CppObject* obj)
     // two boxes of the same value must land in the same bucket).
     if (t == &dn2cpp_char_type)
         return dn2cpp_char_hash(static_cast<char16_t>(*reinterpret_cast<const int32_t*>(obj + 1)));
-    if (t == &dn2cpp_int32_type || t == &dn2cpp_uint32_type
-        || t == &dn2cpp_bool_type || t == &dn2cpp_byte_type
+    if (t == &dn2cpp_int32_type || t == &dn2cpp_uint32_type)
+        return *reinterpret_cast<const int32_t*>(obj + 1);
+    if (t == &dn2cpp_bool_type || t == &dn2cpp_byte_type
         || t == &dn2cpp_sbyte_type || t == &dn2cpp_int16_type
         || t == &dn2cpp_uint16_type)
-        return *reinterpret_cast<const int32_t*>(obj + 1);
+        return dn2cpp_boxed_i4(obj, t);
     if (t == &dn2cpp_int64_type || t == &dn2cpp_uint64_type) // low ^ high, like Int64.GetHashCode
     {
         uint64_t bits = *reinterpret_cast<const uint64_t*>(obj + 1);
@@ -539,17 +540,18 @@ int32_t dn2cpp_object_equals(Dn2CppObject* a, Dn2CppObject* b)
         const Dn2CppTypeInfo* u = t->enum_underlying();
         if (u == &dn2cpp_int64_type || u == &dn2cpp_uint64_type)
             return *reinterpret_cast<const uint64_t*>(a + 1) == *reinterpret_cast<const uint64_t*>(b + 1) ? 1 : 0;
-        return *reinterpret_cast<const int32_t*>(a + 1) == *reinterpret_cast<const int32_t*>(b + 1) ? 1 : 0;
+        return dn2cpp_boxed_i4(a, u) == dn2cpp_boxed_i4(b, u) ? 1 : 0;
     }
     // Boxed numeric/char/bool primitives compare by value iff same type (a boxed
     // int never equals a boxed uint even at the same value, matching .NET) — the
     // symmetric counterpart of the boxed-primitive value hashes above.
-    if (t == &dn2cpp_int32_type || t == &dn2cpp_uint32_type
-        || t == &dn2cpp_bool_type || t == &dn2cpp_char_type
-        || t == &dn2cpp_byte_type || t == &dn2cpp_sbyte_type
-        || t == &dn2cpp_int16_type || t == &dn2cpp_uint16_type)
+    if (t == &dn2cpp_int32_type || t == &dn2cpp_uint32_type)
         return (b->type == t
                 && *reinterpret_cast<const int32_t*>(a + 1) == *reinterpret_cast<const int32_t*>(b + 1)) ? 1 : 0;
+    if (t == &dn2cpp_bool_type || t == &dn2cpp_char_type
+        || t == &dn2cpp_byte_type || t == &dn2cpp_sbyte_type
+        || t == &dn2cpp_int16_type || t == &dn2cpp_uint16_type)
+        return (b->type == t && dn2cpp_boxed_i4(a, t) == dn2cpp_boxed_i4(b, t)) ? 1 : 0;
     if (t == &dn2cpp_int64_type || t == &dn2cpp_uint64_type)
         return (b->type == t
                 && *reinterpret_cast<const uint64_t*>(a + 1) == *reinterpret_cast<const uint64_t*>(b + 1)) ? 1 : 0;
@@ -870,8 +872,8 @@ int32_t dn2cpp_enum_has_flag(Dn2CppObject* self, Dn2CppObject* flag)
         const uint64_t bits = *reinterpret_cast<const uint64_t*>(flag + 1);
         return (*reinterpret_cast<const uint64_t*>(self + 1) & bits) == bits ? 1 : 0;
     }
-    const int32_t bits = *reinterpret_cast<const int32_t*>(flag + 1);
-    return (*reinterpret_cast<const int32_t*>(self + 1) & bits) == bits ? 1 : 0;
+    const int32_t bits = dn2cpp_boxed_i4(flag, u);
+    return (dn2cpp_boxed_i4(self, u) & bits) == bits ? 1 : 0;
 }
 
 // ---- HashHelpers (Dictionary<K,V> bucket sizing) ----

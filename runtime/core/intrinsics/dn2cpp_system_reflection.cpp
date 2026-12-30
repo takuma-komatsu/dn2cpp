@@ -1566,11 +1566,8 @@ Dn2CppString* dn2cpp_enum_format(Dn2CppType* t, Dn2CppObject* value, Dn2CppStrin
     bool isUnsigned;
     enum_underlying_shape(ti, &byteWidth, &isUnsigned);
     uint64_t mask = byteWidth >= 8 ? ~0ULL : ((1ULL << (8 * byteWidth)) - 1);
-    // The box payload sits right after the header; a 64-bit underlying carries an
-    // 8-byte payload, every narrower one the int32 model width (see dn2cpp_object_tostring).
-    const void* payload = value + 1;
-    int64_t ev = byteWidth == 8 ? *reinterpret_cast<const int64_t*>(payload)
-                                : *reinterpret_cast<const int32_t*>(payload);
+    int64_t ev = byteWidth == 8 ? *dn2cpp_boxed<int64_t>(value)
+                                : dn2cpp_boxed_i4(value, dn2cpp_enum_storage_type(ti));
     uint64_t uv = static_cast<uint64_t>(ev) & mask;
 
     return enum_format_value(ti, ev, uv, byteWidth, isUnsigned, mask, fc);
@@ -13785,12 +13782,12 @@ static bool dn2cpp_prim_widens(int32_t src, int32_t dst)
     }
 }
 
-// A boxed numeric source: its primitive code + the payload read at the box
-// convention widths (small ints/char/bool carry a 4-byte payload, 64-bit and
-// floating types their natural width; a boxed enum reads as its underlying —
-// 4-byte payload, or 8 for a 64-bit underlying). Returns false for a
-// non-numeric source (string, struct, Nullable-erased boxes are their
-// underlying already).
+static void dn2cpp_read_prim_storage(const void* p, int32_t code, int64_t* i, double* r);
+
+// A boxed numeric source: its primitive code and its value, which is the bytes of
+// that type at the start of the payload (see dn2cpp_boxed_i4); a boxed enum reads
+// as its underlying. Returns false for a non-numeric source (string, struct,
+// Nullable-erased boxes are their underlying already).
 static bool dn2cpp_read_boxed_num(Dn2CppObject* v, int32_t* code, int64_t* i, double* r)
 {
     const Dn2CppTypeInfo* ti = v->type;
@@ -13801,41 +13798,8 @@ static bool dn2cpp_read_boxed_num(Dn2CppObject* v, int32_t* code, int64_t* i, do
     int32_t c = dn2cpp_prim_code(eff);
     if (c < 0)
         return false;
-    const char* p = reinterpret_cast<const char*>(v + 1);
     *code = c;
-    *i = 0;
-    *r = 0.0;
-    switch (c)
-    {
-        case DN2CPP_PC_I1: case DN2CPP_PC_I2: case DN2CPP_PC_I4:
-        {
-            int32_t x;
-            std::memcpy(&x, p, 4);
-            *i = x;
-            break;
-        }
-        case DN2CPP_PC_BOOL: case DN2CPP_PC_CHAR: case DN2CPP_PC_U1:
-        case DN2CPP_PC_U2: case DN2CPP_PC_U4:
-        {
-            uint32_t x;
-            std::memcpy(&x, p, 4);
-            *i = static_cast<int64_t>(x);
-            break;
-        }
-        case DN2CPP_PC_I8: case DN2CPP_PC_U8:
-            std::memcpy(i, p, 8);
-            break;
-        case DN2CPP_PC_R4:
-        {
-            float f;
-            std::memcpy(&f, p, 4);
-            *r = f;
-            break;
-        }
-        default:
-            std::memcpy(r, p, 8);
-            break;
-    }
+    dn2cpp_read_prim_storage(v + 1, c, i, r);
     return true;
 }
 
