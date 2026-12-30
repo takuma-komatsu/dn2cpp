@@ -3576,6 +3576,18 @@ internal sealed partial class Compilation
             NoteReferencedType(ec);
     }
 
+    // The element of an MD array that only an allocation names.
+    private readonly List<ClassInfo> _mdArrayElements = new();
+
+    internal void NoteMdArrayElement(TypeDesc element)
+    {
+        if ((NullableUnderlying(element) ?? element) is not { Kind: TypeKind.Class, Class: { } cls }
+            || _mdArrayElements.Contains(cls))
+            return;
+        _mdArrayElements.Add(cls);
+        NoteReferencedType(cls);
+    }
+
     /// <summary>One SZArray interface the array's runtime dispatch map carries —
     /// the closed interface type-info <paramref name="Itf"/> (e.g. <c>IList&lt;E&gt;</c>,
     /// <c>IReadOnlyList&lt;E&gt;</c>, or the non-generic <c>System.Collections.IList</c>) and,
@@ -4575,9 +4587,9 @@ internal sealed partial class Compilation
 
     /// <summary>Whether a replayed body that cannot be synthesized may trap instead:
     /// only a reflection or retention binding names it and no slot dispatches to it, or
-    /// only a listed intrinsic row names it, which then goes unlisted
-    /// (<see cref="TrapsCallableBody"/>). An address or a direct call needs the lowering
-    /// itself.</summary>
+    /// only a listed intrinsic row names it, which then goes unlisted unless a lookup by
+    /// name selects it (<see cref="TrapsCallableBody"/>). An address or a direct call needs
+    /// the lowering itself.</summary>
     internal bool MayTrapCallableBody(MethodInfo method) =>
         !_addressedCallables.Contains(method)
         && (_rowCallables.Contains(method) || _boundCallables.Contains(method) && !method.IsVirtual);
@@ -5928,9 +5940,8 @@ internal sealed partial class Compilation
     /// reflection — a returned value, a by-ref argument written back or a field's —
     /// with no box site to do it, so the box can dispatch through the type's interface
     /// map and slots. A by-ref type boxes as its referent, a Nullable&lt;T&gt; as a T.
-    /// An unmanaged pointer keeps its runtime-allocated Pointer box. Value types are
-    /// bounded to user structs and the modeled Decimal, DateTime and DateTimeOffset
-    /// payloads; other framework structs' overrides need not transpile.</summary>
+    /// An unmanaged pointer keeps its runtime-allocated Pointer box. A framework struct
+    /// that the runtime represents itself needs none of this.</summary>
     private void NoteReflectionBoxed(TypeDesc t)
     {
         if (t.Kind == TypeKind.ByRef)
@@ -5944,15 +5955,17 @@ internal sealed partial class Compilation
             NoteReflectionBoxed(c);
     }
 
-    /// <summary>Neither RuntimeHelpers.Box nor a structural array walk's GetValue
-    /// has an IL box edge. Revisit them as array elements and layouts surface.</summary>
+    /// <summary>Neither RuntimeHelpers.Box nor Array.GetValue, which a structural array
+    /// walk calls too, has an IL box edge. Revisit them as array elements and layouts
+    /// surface.</summary>
     internal bool ReachImplicitRuntimeBoxes()
     {
         int reached = Reachable.Count;
         int allocated = _allocatedRefTypes.Count;
-        if (_structuralArrayDispatchUsed)
+        if (_arrayGetValueUsed)
         {
-            foreach (var element in ArrayElementTypes.Values.ToList())
+            foreach (var element in ArrayElementTypes.Values.Concat(MdArrayTypes.Values.Select(a => a.Element!))
+                .Concat(_mdArrayElements.Concat(_arrayFactoryElements).Select(TypeDesc.MakeClass)).ToList())
             {
                 var payload = NullableUnderlying(element) ?? element;
                 if (payload is { Kind: TypeKind.Class, Class: { } c } && IsBoxableArrayElement(c))
@@ -5972,9 +5985,7 @@ internal sealed partial class Compilation
             // A comparer can call Object.ToString on a GetValue box. Register
             // the selected factory payloads for the same dispatch as static arrays.
             else if (structural && (NullableUnderlying(type) ?? type) is { Kind: TypeKind.Class, Class: { } c }
-                && !IsUserModule(c.Module) && !CoreIntrinsics.IsIntrinsicType(c.FullName)
-                && c.IntrinsicCppName is null && !CoreIntrinsics.RuntimeOwnsTypeInfo(c)
-                && !CoreIntrinsics.IsDelegateStorage(c) && !HoldsUncomparableIntrinsic(c))
+                && !IsUserModule(c.Module) && KeepsManagedBox(c))
                 ReachValueBox(c);
             else
                 NoteReflectionBoxed(type);
@@ -6021,16 +6032,24 @@ internal sealed partial class Compilation
     /// NotSupportedException.</summary>
     private void NoteReflectionBoxed(ClassInfo c)
     {
-        if ((IsUserModule(c.Module) || c.FullName is "System.Decimal" or "System.DateTime" or "System.DateTimeOffset")
-            && !ContainsCanonPlaceholder(c) && !ContainsGenericVar(c)
-            && EnsureShape(c) is { IsValueType: true, IsByRefLike: false })
+        if (ContainsCanonPlaceholder(c) || ContainsGenericVar(c)
+            || EnsureShape(c) is not { IsValueType: true, IsByRefLike: false })
+            return;
+        if (IsUserModule(c.Module) || c.FullName is "System.Decimal" or "System.DateTime" or "System.DateTimeOffset")
         {
             ReachAllocatedType(c);
             // The reflection box has the same ToString slot as an IL box.
             if (EffectiveToString(c) is { } toString)
                 Reach(toString);
         }
+        else if (KeepsManagedBox(c))
+            ReachValueBox(c);
     }
+
+    private bool KeepsManagedBox(ClassInfo c) =>
+        !CoreIntrinsics.IsIntrinsicType(c.FullName) && c.IntrinsicCppName is null
+        && !CoreIntrinsics.RuntimeOwnsTypeInfo(c) && !CoreIntrinsics.IsDelegateStorage(c)
+        && !HoldsUncomparableIntrinsic(c);
 
     /// <summary>Whether an assembly simple name identifies a .NET framework/BCL
     /// assembly (used to bound the [UnmanagedCallersOnly] rooting to user/library
@@ -6042,8 +6061,7 @@ internal sealed partial class Compilation
     /// exist to be pulled by the transpiler's dedicated routes (RequireShimType).
     /// As a framework assembly it contributes no module-initializer or
     /// <c>[UnmanagedCallersOnly]</c> root and no
-    /// custom-attribute rows, its value types get no reflection boxes, and its
-    /// reflection sites report as framework sites.</para>
+    /// custom-attribute rows, and its reflection sites report as framework sites.</para>
     ///
     /// <para><b>This list is for platform assemblies, whose roots, attribute rows and
     /// boxes belong to the runtime rather than to the application — a name does not

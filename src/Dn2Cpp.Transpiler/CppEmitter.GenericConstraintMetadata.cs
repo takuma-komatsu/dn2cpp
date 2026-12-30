@@ -160,7 +160,7 @@ internal sealed partial class CppEmitter
                 {
                     // RenderMemberTables still emits selected intrinsic rows without
                     // an ordinary member table. Their formal constraints need handles too.
-                    foreach (var method in cls.Methods.Where(IsRetainedOpaqueMemberRow).ToList())
+                    foreach (var method in OpaqueMemberRows(cls))
                         NoteMemberMethodConstraints(method);
                     continue;
                 }
@@ -177,6 +177,8 @@ internal sealed partial class CppEmitter
                 if (_e.GenericDefInfo(cls) is { } generic)
                     NoteConstraintDefinition(generic.DefName, TypeDesc.MakeClass(cls));
             }
+            foreach (var method in RuntimeOwnedRows().Concat(_e._referencedIntrinsicTis.SelectMany(ReferencedIntrinsicHelperRows)).ToList())
+                NoteMemberMethodConstraints(method);
             foreach (string name in _c.TypeofOpenGenericDefs.Keys.ToList())
                 NoteConstraintDefinition(name);
             NoteGenericDefinitionMemberTypes();

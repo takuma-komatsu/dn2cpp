@@ -454,6 +454,15 @@ name also carries the CoreLib `AllMethods` parameter contract, including
 private base methods. Attribute reads use the selected member identity. A delegate
 bound to a `MethodInfo` reports that row, normalized to its declaring type,
 whatever override its receiver runs.
+`MethodBase.GetMethodFromHandle` and `FieldInfo.GetFieldFromHandle` read the
+member that the `ldtoken` before the call names, as C# writes for each member of
+an expression tree, and return the handle a lookup by name returns. The token is
+exact, and the tree can carry the member to code that no analysis follows, so the
+site keeps that one member callable whatever its body does with the result; an
+accessor also keeps the property that owns it. A body whose token depends on a
+type parameter is not shared. Any other member handle is null and refuses, and so
+does a member whose row the image cannot carry, both with
+`PlatformNotSupportedException`.
 Invocation, field and property access, event subscription, delegate binding,
 construction and attribute instantiation reach the selected bodies, boxes and
 type initializers; a constant field's access reaches no initializer, and a
@@ -1301,16 +1310,50 @@ once, because the emit fixpoint compiles reachable bodies without scanning them.
 lowering that cannot be replayed fails an address at transpile time; a member only
 a binding names throws `PlatformNotSupportedException` when invoked. A binding that
 keeps every member of an owner replays each one, so a lowering declines an overload
-it does not model instead of emitting for it. A recognized
-lookup or a binding by name that selects a member of an intrinsic-mapped type lists
-a reflection row whose invoker runs the same replay. A runtime-owned type-info
-carries no member table, so it lists such a row through the runtime's named-lookup
-hook, which only a lookup or a binding by name reads. The hook lists each type's
-rows in declaration order, which a binding by name checks in reverse, as it checks
-a type's own table. An explicit preservation root binds the replay as an invoke
-does, so a row an untraced invoke reaches runs it. A selected member whose
-parameter type has no type-info in the image lists no row: the System.Object
-handle it would name would answer a lookup for the overload that takes Object.
+it does not model instead of emitting for it. A recognized lookup or a binding
+by name that selects a member of an intrinsic-mapped type lists a reflection
+row whose invoker runs the same replay. A runtime-owned type-info, or an opaque
+exception's, takes no emitted member table, so it lists such a row through the
+runtime's named-lookup hook, which only a lookup or a binding by name reads
+(`CoreIntrinsics.ListsMembersByName`). The hook lists each type's rows in
+declaration order, which a binding by name checks in reverse, as it checks a
+type's own table. Its constructor rows answer `GetConstructor` and `GetMember`.
+The runtime allocates the reference types there, as it does a closed `Task<T>`,
+`TaskCompletionSource<T>`, `ThreadLocal<T>` or `BlockingCollection<T>`, so such
+a constructor's body replays the `newobj` and stores the object through its
+receiver argument; the row's `DN2CPP_MTHB_OWN_OBJECT` bit tells the invoke to
+allocate nothing. A non-public constructor there traps, because no user
+`newobj` states its lowering. The same bit on a virtual member's row says that
+its body replays a callvirt, which picks the receiver's implementation: the
+invoke reads no slot, and no slot holds that body. Emitted IL enters such a
+body through `newobj` and `callvirt` alone. A `call` that names it on an
+existing object is refused, as is the base constructor call of an emitted class
+directly over such an exception. A member selected by name stays listed when
+its lowering cannot be replayed, because null would deny the member; using it
+throws. An explicit preservation root binds the replay as an invoke does, so a
+row an untraced invoke reaches runs it. A selected generic method lists its
+definition, or the closed instantiations a site names in its place. A row
+brings the types of its signature into the image; one whose parameter type
+still has no type-info is not listed, because the System.Object handle it would
+name would answer a lookup for the overload that takes Object. A constant name
+also selects properties, fields and events of such a type. Where no row lists
+the selected member, such as a field of the runtime's own layout, the lookup
+throws a `PlatformNotSupportedException` that names it, so null from a lookup
+whose type and name the conversion knows means that .NET has no such member
+(`Compilation.NamedIntrinsicMembers`). Only the fields of a closed generic type of
+the runtime, none of them public, are not in the model, and their lookup answers
+null.
+
+A constant name also selects where the conversion does not know the receiver: on each
+public runtime-owned type in the image that the static type of the receiver admits, and
+on System.Enum, whose members every enum inherits (`Compilation.ImpliedReceivers`). The
+constant parameter types of a constructor select in the same way. An internal class
+answers through its public bases, because its IL reads fields that the runtime's object
+lacks. An array finds the members of System.Array. A type-info that lists only selected
+members cannot say whether the type overrides an Object or ValueType member, so the
+emitter names the ones a lookup finds inherited (`Compilation.InheritedObjectMembers`).
+A name only the running program knows selects nothing. A listing without a name reads no
+row of the hook, so it can lack the members that a name finds.
 
 A member whose callable differs from that replay — its own IL inside an
 intrinsic-mapped type, a lowering wrapper that reachability registers without

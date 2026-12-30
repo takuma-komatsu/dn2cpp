@@ -1449,11 +1449,35 @@ named closed: BlockingCollection`1 1
 identity: True True True True
 thread local identity: True True True True
 == ldtoken member handles ==
-memberref-method=PlatformNotSupportedException
-methoddef=PlatformNotSupportedException
-methodspec=PlatformNotSupportedException
-fielddef=PlatformNotSupportedException
-memberref-field=PlatformNotSupportedException
+Call
+memberref-method=built
+Call
+methoddef=built
+Call
+methodspec=built
+MemberAccess
+fielddef=built
+MemberAccess
+memberref-field=built
+[ padded]
+callable-method=built
+made
+callable-constructor=built
+state
+runtime-constructor=built
+read
+accessor-property=built
+tag
+readable-field=built
+String a, Object b
+Object c, String d
+Int32 1, String e
+generic-context=built
+y
+task-factory=built
+True
+True
+same-as-by-name=built
 == task runtime identity ==
 from-result runtime=True expected=True wrong=False
 from-result-exact=True
@@ -1606,3 +1630,4 @@ struct ValueType base=True subclass=True
 primitive ValueType base=True subclass=True
 closed struct ValueType base=True subclass=True
 struct argument ValueType base=True subclass=True
+runtime field handle=True/True

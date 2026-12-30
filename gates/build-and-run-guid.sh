@@ -5,7 +5,9 @@
 # despite real entropy), Parse/TryParse/ParseExact across D/N/B/P/X, ToString/
 # interpolation/TryFormat, byte[]/span/bigEndian ctors + ToByteArray/
 # TryWriteBytes (doubling as a 16-byte layout check), comparison/hashing/
-# collection keys. NewGuid bottoms out in the P/Invoke
+# collection keys, and structs around a Guid that only the runtime formats, one of
+# them an array element that it boxes itself: no section may call Object.ToString.
+# NewGuid bottoms out in the P/Invoke
 # SystemNative_GetCryptographicallySecureRandomBytes, implemented in
 # runtime/core/platform/posix/dn2cpp_system_native.cpp (native-only; that PAL
 # file is not part of the wasm build).

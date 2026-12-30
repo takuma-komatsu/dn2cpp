@@ -78,5 +78,11 @@ static class Program
         Console.WriteLine(ActionSideEffect().Result); // 10
         Console.WriteLine(RefResult().Result);        // hello/done
         Console.WriteLine(StructResults().Result);    // struct/tuple results via the pool
+
+        // One definition for the closed methods of a type that the runtime owns. An image
+        // that reads Delegate.Method carries rows that answer it another way; this one does not.
+        var fromResult = typeof(Task).GetMethod("FromResult");
+        Console.WriteLine(ReferenceEquals(fromResult.MakeGenericMethod(typeof(int)).GetGenericMethodDefinition(),
+            fromResult.MakeGenericMethod(typeof(string)).GetGenericMethodDefinition()));
     }
 }

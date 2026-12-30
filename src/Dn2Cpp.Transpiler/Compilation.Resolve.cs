@@ -3170,22 +3170,33 @@ internal sealed partial class Compilation
 
     private static bool IsRuntimeFormattedPrimitive(ClassInfo c) => s_runtimeFormattedPrimitives.Contains(c.FullName);
 
-    /// <summary>Whether a call target is an Object-receiver formatting method
-    /// (Console.Write/WriteLine, String.Concat/Format) — the sites that format a
-    /// boxed struct via its ToString.</summary>
-    private bool IsObjectFormattingCall(Module module, EntityHandle handle)
+    /// <summary>Whether the runtime formats an argument of a call through Object: the
+    /// argument can be any box, wherever it was made.</summary>
+    private bool FormatsObjectArgument(Module module, EntityHandle handle, GenericContext ctx)
     {
+        if (handle.Kind == HandleKind.MethodSpecification)
+        {
+            var spec = module.Reader.GetMethodSpecification((MethodSpecificationHandle)handle);
+            return (MethodSpecParentTypeName(module, spec), MethodSpecMethodName(module, spec))
+                    is ("System.String", "Concat" or "Format" or "Join")
+                    or ("System.Runtime.CompilerServices.DefaultInterpolatedStringHandler", "AppendFormatted")
+                && spec.DecodeSignature(SigProvider, ctx).Any(static a => !a.IsString && CppTypes.KindOf(a) == StackKind.Ref);
+        }
         if (handle.Kind != HandleKind.MemberReference)
             return false;
-        var mr = module.Reader.GetMemberReference((MemberReferenceHandle)handle);
-        string name = module.Reader.GetString(mr.Name);
-        return MemberRefParentTypeName(module, (MemberReferenceHandle)handle) switch
-        {
-            "System.Console" => name is "Write" or "WriteLine",
-            "System.String" => name is "Concat" or "Format",
-            _ => false,
-        };
+        var member = module.Reader.GetMemberReference((MemberReferenceHandle)handle);
+        return IsObjectFormatter(MemberRefParentTypeName(module, (MemberReferenceHandle)handle), module.Reader.GetString(member.Name))
+            && TakesObject(member.DecodeMethodSignature(SigProvider, ctx).ParameterTypes);
     }
+
+    private static bool IsObjectFormatter(string? owner, string name) =>
+        (owner, name) is ("System.Console", "Write" or "WriteLine")
+            or ("System.String", "Concat" or "Format" or "Join")
+            or ("System.Runtime.CompilerServices.DefaultInterpolatedStringHandler", "AppendFormatted");
+
+    private static bool TakesObject(System.Collections.Immutable.ImmutableArray<TypeDesc> parameters) =>
+        parameters.Any(static p => p.IsObject || p.Element is { IsObject: true }
+            || p.Class is { Context.TypeArgs: [{ IsObject: true }] });
 
     /// <summary>Full name of the type that declares a MethodDef (the
     /// within-assembly case, e.g. a corelib method calling another corelib

@@ -37,13 +37,15 @@ namespace Dn2Cpp;
 // or call. Unlike <c>NonNull</c> it folds no branch, only the null check: whether a body can
 // be entered with null is known only after the planning pass, and both passes must translate
 // the same instructions.
+// <c>MemberToken</c> is the method or field token an <c>ldtoken</c> pushed, for the
+// Get*FromHandle call that consumes it; 0 for every other value.
 /// <summary>One evaluation-stack slot. <c>Expr</c> is the C++ text that reads it —
 /// almost always a single-assignment temp, since <see cref="MethodCompiler.Push"/>
 /// materializes one for every push, so the ORIGIN of a value is not recoverable
 /// from its text and any consumer that needs the origin must carry it here.
 /// <c>ArgSlot</c> is that for <c>ldarga</c>: the IL argument number whose address
 /// this entry holds.</summary>
-internal sealed record StackEntry(string Expr, StackKind Kind, string CppType, TypeDesc? TypeToken = null, TypeDesc? StaticType = null, int? BlobLen = null, string? StrLiteral = null, bool NonNull = false, bool SlotAddr = false, bool KnownNull = false, int? ArgSlot = null, MethodInfo? DelegateMethod = null, bool DelegateVirtual = false, string? DelegateTag = null, bool DelegateAddressReady = false, bool SpilledSingle = false, int? AwaitOptions = null, bool DefaultComparer = false, ReceiverFact Receiver = ReceiverFact.MayBeNull)
+internal sealed record StackEntry(string Expr, StackKind Kind, string CppType, TypeDesc? TypeToken = null, TypeDesc? StaticType = null, int? BlobLen = null, string? StrLiteral = null, bool NonNull = false, bool SlotAddr = false, bool KnownNull = false, int? ArgSlot = null, MethodInfo? DelegateMethod = null, bool DelegateVirtual = false, string? DelegateTag = null, bool DelegateAddressReady = false, bool SpilledSingle = false, int? AwaitOptions = null, bool DefaultComparer = false, ReceiverFact Receiver = ReceiverFact.MayBeNull, int MemberToken = 0)
 {
     // A directly addressed slot can be accessed at its actual storage type.
     // A byref's declared type alone is no proof: it can be a reinterpreted
@@ -1785,11 +1787,18 @@ internal sealed partial class MethodCompiler : IEvalStack
                 return true;
             }, "CoreCLR type materialization boundary");
         // A closed generic instantiation's direct calls carry a MethodSpec token, which
-        // never asks the MethodDefinition rows.
-        if (_method.Context.MethodArgs.Length == 0 && CoreIntrinsics.TryFindCutRow(_method, out var cut)
+        // never asks the MethodDefinition rows. A constructor's cut row lowers a subclass's
+        // base call, not the newobj a factory body replays.
+        bool factory = _c.IsFactoryConstructor(_method);
+        if (!factory && _method.Context.MethodArgs.Length == 0 && CoreIntrinsics.TryFindCutRow(_method, out var cut)
             && cut.EmitArm != InterceptEmitArm.IntrinsicDispatch)
             return CompileInterceptWrapper();
         var owner = _method.DeclaringClass;
+        // User IL never constructs through a non-public constructor of these types, so
+        // their lowering would take one for a public overload.
+        if (_method.Name == ".ctor" && !_method.IsPublic && CoreIntrinsics.ListsMembersByName(owner)
+            && _c.MayTrapCallableBody(_method))
+            return null;
         string? ownerKey = null;
         string dispatch = _c.RuntimeInterfaceLowerings.TryGetValue(_method, out var runtimeDispatch)
             ? runtimeDispatch
@@ -1797,13 +1806,14 @@ internal sealed partial class MethodCompiler : IEvalStack
                 ?? (CoreIntrinsics.IsIntrinsicType(owner.FullName)
                     ? owner.FullName
                     : (ownerKey = _c.IntrinsicOwnerKey(owner)) ?? owner.FullName);
+        _callIsVirtual = _c.ReplaysCallvirt(_method);
         // A closed intrinsic generic's member lowers as its direct calls' closed arm does.
         bool closedOwner = ownerKey is not null && owner.GenericArity > 0;
         string name = _method.Name;
         if (runtimeDispatch is not null && name.LastIndexOf('.') is var lastDot && lastDot >= 0)
             name = name[(lastDot + 1)..];
         string? body = SynthesizeWrapperBody(
-            ReceiverCppType(_method.DeclaringClass),
+            factory ? "void*" : ReceiverCppType(_method.DeclaringClass),
             () =>
             {
                 if (_method.Context.MethodArgs is { Length: > 0 } targs)
@@ -1828,7 +1838,21 @@ internal sealed partial class MethodCompiler : IEvalStack
                 }
                 if (Compilation.IsManagedTypeQuery(_method) && TryEmitManagedReflectionCall(_method, isCallvirt: false))
                     return true;
-                if (closedOwner)
+                if (factory)
+                {
+                    var made = _stack[0];
+                    _stack.RemoveAt(0);
+                    int token = System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(_method.Handle);
+                    if (!closedOwner)
+                        TranslateNewobj(new Instruction
+                        {
+                            Offset = 0, NextOffset = 0, OpCode = ILOpCode.Newobj, Token = token,
+                        });
+                    else if (!TryConstructClosedIntrinsic(owner, _method.Signature.ParameterTypes, token))
+                        return false;
+                    Emit($"*(Dn2CppObject**)(void*){made.Expr} = {Cast(Pop(), "Dn2CppObject*")};");
+                }
+                else if (closedOwner)
                     EmitClosedIntrinsicMember(owner, name, _method.Signature);
                 else
                     EmitIntrinsic(dispatch, name, _method.Signature, AdoptedFrom(owner));
@@ -4010,29 +4034,15 @@ internal sealed partial class MethodCompiler : IEvalStack
                     _stack[^1] = _stack[^1] with { BlobLen = blob.Length };
                     break;
                 }
-                // InlineTok can legally name a method or a cross-module field as well as
-                // a type. Their RuntimeMethodHandle/RuntimeFieldHandle payload is opaque in
-                // an AOT image; carry a dummy raw handle to the Get*FromHandle intrinsic,
-                // which raises the same catchable unsupported boundary as MethodHandle.
-                if (tokenHandle.Kind is HandleKind.MethodDefinition or HandleKind.MethodSpecification)
+                // InlineTok can legally name a method or a field as well as a type. Its
+                // RuntimeMethodHandle/RuntimeFieldHandle payload is opaque in an AOT image:
+                // the entry carries the token to a directly following Get*FromHandle, and
+                // the null handle any other reader sees refuses there.
+                if (tokenHandle.Kind is HandleKind.MethodDefinition or HandleKind.MethodSpecification
+                    or HandleKind.FieldDefinition or HandleKind.MemberReference)
                 {
                     Push(StackKind.Ptr, "void*", "nullptr");
-                    break;
-                }
-                if (tokenHandle.Kind is HandleKind.FieldDefinition)
-                {
-                    Push(StackKind.Ptr, "void*", "nullptr");
-                    break;
-                }
-                if (tokenHandle.Kind == HandleKind.MemberReference)
-                {
-                    var memberKind = _reader.GetBlobReader(_reader.GetMemberReference(
-                            (MemberReferenceHandle)tokenHandle).Signature)
-                        .ReadSignatureHeader().Kind;
-                    if (memberKind is not (SignatureKind.Method or SignatureKind.Field))
-                        throw new NotSupportedException(
-                            $"ldtoken MemberReference signature kind {memberKind} is not supported");
-                    Push(StackKind.Ptr, "void*", "nullptr");
+                    Top = Top with { MemberToken = insn.Token };
                     break;
                 }
                 // ResolveCastTarget, not ResolveTypeToken: a cross-assembly

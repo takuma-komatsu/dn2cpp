@@ -1273,6 +1273,7 @@ struct Dn2CppParamInfo
 
 // The real CoreLib singleton, shared by Type.Missing and Missing.Value.
 void dn2cpp_set_missing_value_factory(const Dn2CppTypeInfo* type, Dn2CppObject* (*factory)());
+Dn2CppObject* dn2cpp_missing_value();
 
 // Dn2CppParamInfo::passKind bits. The invoker thunk takes a by-ref or pointer
 // argument as the raw pointer in its argument list and returns a by-ref result as
@@ -1467,7 +1468,10 @@ inline bool dn2cpp_row_args_equal(const Dn2CppMethodInfo& row, int32_t argc, Arg
 
 inline constexpr int32_t DN2CPP_CTOR_PARAM_ARRAY = 1;
 inline constexpr int32_t DN2CPP_CTOR_VARARGS = 2;
-inline constexpr int32_t DN2CPP_MTHB_NAMED_TYPED_ONLY = 4;
+// The row's body replays a call lowering that settles its own object. A constructor makes
+// the object and stores it through its receiver argument, so the caller allocates none; a
+// virtual member picks the receiver's implementation, so the caller reads no slot.
+inline constexpr int32_t DN2CPP_MTHB_OWN_OBJECT = 8;
 
 // A synthesized constructor differs only in its allocation's declaring type.
 struct Dn2CppMethodDelta
@@ -1692,6 +1696,27 @@ struct Dn2CppRuntimePropertyTable
     int32_t count;
 };
 void dn2cpp_set_runtime_property_tables(const Dn2CppRuntimePropertyTable* tables, int32_t count);
+// The selected fields of System.Type, whose own handle lists none.
+void dn2cpp_set_named_type_fields(const Dn2CppFieldInfo* rows, int32_t count);
+// A member that a lookup by name selects and no row lists. `attrs` are the row's bits,
+// `kind` its System.Reflection.MemberTypes bit.
+struct Dn2CppUnlistedMember
+{
+    const Dn2CppTypeInfo* declaringType;
+    const char* name;
+    int32_t attrs;
+    int32_t kind;
+};
+void dn2cpp_set_unlisted_members(const Dn2CppUnlistedMember* members, int32_t count);
+// A System.Object or System.ValueType member that no type from `heir` up overrides, where
+// the type-info of `heir` cannot carry DN2CPP_TF_OBJECT_MEMBER_ROWS.
+struct Dn2CppInheritedObjectMember
+{
+    const Dn2CppTypeInfo* heir;
+    const char* name;
+    int32_t paramCount;
+};
+void dn2cpp_set_inherited_object_members(const Dn2CppInheritedObjectMember* members, int32_t count);
 // Exact retained CultureInfo getter; no general intrinsic-type metadata mutation.
 void dn2cpp_set_culture_compare_info_row(Dn2CppMetadataHandle<Dn2CppMethodInfo> method);
 void dn2cpp_set_task_private_row(int32_t slot, Dn2CppMetadataHandle<Dn2CppMethodInfo> method);
@@ -1976,6 +2001,10 @@ void dn2cpp_set_object_virtual_inheritance(const Dn2CppObjectVirtualInheritance*
 // unwrapping a reflection-bind node or resolving an IL delegate's metadata identity.
 Dn2CppObject* dn2cpp_delegate_get_target(Dn2CppObject* d);
 Dn2CppObject* dn2cpp_delegate_get_method(Dn2CppObject* d);
+// The member an ldtoken names, as the handle a lookup by name returns. The name selects a
+// runtime descriptor and spells the refusal of a member without a row.
+Dn2CppObject* dn2cpp_method_from_token(const Dn2CppDelegateMethodIdentity* member, const char* name, int32_t paramCount);
+Dn2CppObject* dn2cpp_field_from_token(const Dn2CppTypeInfo* owner, int32_t token, const char* name);
 Dn2CppObject* dn2cpp_delegate_combine(Dn2CppObject* a, Dn2CppObject* b);
 Dn2CppObject* dn2cpp_delegate_combine_n(Dn2CppObject* const* items, int32_t count);
 Dn2CppObject* dn2cpp_delegate_combine_array(Dn2CppArrayRef* items);

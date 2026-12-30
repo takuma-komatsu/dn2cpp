@@ -208,6 +208,7 @@ public static class ReflectionEmitProbe
         Console.WriteLine("== values ==");
         Values();
         Console.WriteLine("reflection emit end");
+        RuntimeOwned();
     }
 
     // One element per opcode, followed by its operand where it has one.
@@ -634,6 +635,19 @@ public static class ReflectionEmitProbe
         {
             Console.WriteLine("empty " + error.GetType().Name);
         }
+    }
+
+    // The runtime makes these objects itself, so newobj must not hand their constructors one.
+    private static void RuntimeOwned()
+    {
+        var repeat = Dynamic("Repeat", typeof(string), new[] { typeof(char), typeof(int) }, typeof(ReflectionEmitProbe), OpCodes.Ldarg_0, OpCodes.Ldarg_1,
+            OpCodes.Newobj, typeof(string).GetConstructor(new[] { typeof(char), typeof(int) })!, OpCodes.Ret).CreateDelegate<Func<char, int, string>>();
+        var wrap = Dynamic("Wrap", typeof(Exception), new[] { typeof(string), typeof(Exception) }, typeof(ReflectionEmitProbe), OpCodes.Ldarg_0, OpCodes.Ldarg_1,
+            OpCodes.Newobj, typeof(Exception).GetConstructor(new[] { typeof(string), typeof(Exception) })!, OpCodes.Ret).CreateDelegate<Func<string, Exception, Exception>>();
+        var copy = Dynamic("Copy", typeof(object), new[] { typeof(Array) }, typeof(ReflectionEmitProbe), OpCodes.Ldarg_0,
+            OpCodes.Callvirt, typeof(Array).GetMethod("Clone")!, OpCodes.Ret).CreateDelegate<Func<Array, object>>();
+        Exception outer = wrap("outer", new InvalidOperationException("inner"));
+        Console.WriteLine("runtime-owned " + repeat('x', 3) + " " + outer.Message + " " + outer.InnerException!.Message + " " + ((int[])copy(new[] { 8 }))[0]);
     }
 
     private static object Keep<T>(ModuleBuilder module, T value)

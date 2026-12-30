@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 
 // Guid formatting through the real CoreLib IL over a fixed literal: ToString
 // with every specifier (D/N/B/P/X + "" + null), string interpolation
@@ -43,5 +44,18 @@ static class Program
         Console.WriteLine("-- invalid specifier (exception type name) --");
         try { g.ToString("Z"); }
         catch (Exception e) { Console.WriteLine(e.GetType().Name); }
+    }
+
+    // The runtime formats every box and makes the array elements' itself. A virtual
+    // Object.ToString call anywhere in this program would keep the pairs' overrides by itself.
+    internal static void BoxedEntry()
+    {
+        Guid g = new Guid("0f8fad5b-d9cb-469f-a165-70867728950e");
+
+        Console.WriteLine("-- boxed arguments --");
+        Console.WriteLine("{0} {1}", new KeyValuePair<int, Guid>(1, g), g);
+        Array grid = new KeyValuePair<long, Guid>[,] { { new(2, g) } };
+        Console.WriteLine(grid.GetValue(0, 0));
+        Console.WriteLine(Array.CreateInstance(typeof(KeyValuePair<short, Guid>), 1).GetValue(0));
     }
 }

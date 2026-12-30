@@ -147,6 +147,7 @@ namespace ReflectTypes
             ReflectNullableSubset.Program.RunTypeQuery();
             BoundAttributeReadsSubset.Run();
             ReflectTypeSubset.Program.RunValueTypeBases();
+            MemberHandleSubset.Program.RunRuntimeField();
         }
     }
 }

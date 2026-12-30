@@ -162,6 +162,42 @@ internal sealed partial class MethodCompiler
             + $"(({result} (*)(Dn2CppObject*)){receiver}->type->vtable[{ClassSlotOperand(method)}])({receiver}))");
     }
 
+    /// <summary>Reads the row of the member the <c>ldtoken</c> before the call names, the one a
+    /// lookup by name returns. The declaring type handle must name the member's own type, as
+    /// .NET requires one for a member of a generic type. Any other handle refuses at run time:
+    /// the image has no form of it to read a member from.</summary>
+    private void EmitMemberFromHandle(string api, bool typed)
+    {
+        var declaringToken = typed ? Pop().TypeToken : null;
+        var handle = Pop();
+        var (method, field) = handle.MemberToken != 0 ? Comp.TokenMember(_method, handle.MemberToken) : default;
+        if ((method?.DeclaringClass ?? field?.DeclaringClass) is not { } owner || Compilation.ContainsGenericVar(owner)
+            || method is not null && method.Context.MethodArgs.Any(Compilation.ContainsGenericVar)
+            || (typed ? declaringToken?.Class != owner : owner.Context.TypeArgs.Length != 0))
+        {
+            Emit($"dn2cpp_throw_platform_not_supported(\"{api} needs the handle of a closed member loaded directly before the call\");");
+            Push(StackKind.Ref, "Dn2CppObject*", "nullptr"); // unreachable; stack typing only
+            return;
+        }
+        // A shared body has no one member to name, so each instantiation gets its own.
+        TaintIfCanonical(owner, "member-token");
+        string ownerInfo = TypeInfoExpr(TypeDesc.MakeClass(owner)) ?? "nullptr";
+        string name = CppEmitter.CppUtf8Literal(method?.Name ?? field!.Name);
+        if (field is not null)
+        {
+            Push(StackKind.Ref, "Dn2CppObject*",
+                $"dn2cpp_field_from_token({ownerInfo}, {SRME.GetToken(field.Handle)}, {name})");
+            return;
+        }
+        foreach (var arg in method!.Context.MethodArgs)
+        {
+            TaintIfCanonical(arg, "member-token");
+            _c.NoteTypeIdentityClosure(arg, keepSeed: false);
+        }
+        Push(StackKind.Ref, "Dn2CppObject*", $"dn2cpp_method_from_token(&{_c.NoteDelegateIdentity(method, false)}, "
+            + $"{name}, {method.Signature.ParameterTypes.Length})");
+    }
+
     private bool TryEmitReflectionIntrinsic(string declType, string name, MethodSignature<TypeDesc> sig)
     {
         // Shared-body candidate: a typeof over a placeholder-bearing type rides the
@@ -238,21 +274,11 @@ internal sealed partial class MethodCompiler
                 return true;
             }
             case ("System.Reflection.MethodBase", "GetMethodFromHandle"):
-            {
-                for (int i = 0; i < sig.ParameterTypes.Length; i++)
-                    Pop();
-                Emit("dn2cpp_throw_platform_not_supported(\"MethodBase.GetMethodFromHandle is not available in AOT-compiled code\");");
-                Push(StackKind.Ref, "Dn2CppObject*", "nullptr"); // unreachable; stack typing only
+                EmitMemberFromHandle("MethodBase.GetMethodFromHandle", sig.ParameterTypes.Length > 1);
                 return true;
-            }
             case ("System.Reflection.FieldInfo", "GetFieldFromHandle"):
-            {
-                for (int i = 0; i < sig.ParameterTypes.Length; i++)
-                    Pop();
-                Emit("dn2cpp_throw_platform_not_supported(\"FieldInfo.GetFieldFromHandle is not available in AOT-compiled code\");");
-                Push(StackKind.Ref, "Dn2CppObject*", "nullptr"); // unreachable; stack typing only
+                EmitMemberFromHandle("FieldInfo.GetFieldFromHandle", sig.ParameterTypes.Length > 1);
                 return true;
-            }
             // The protected Type constructor only chains through MemberInfo to Object.
             // Managed Type subclasses own their fields and never allocate a native Type payload.
             case ("System.Type", ".ctor") when sig.Header.RawValue == 0x20 && sig.GenericParameterCount == 0

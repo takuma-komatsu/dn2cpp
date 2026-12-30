@@ -18,6 +18,7 @@ internal sealed partial class Compilation
     private readonly HashSet<ClassInfo> _arrayFactoryElements = new();
     private bool _runtimeHandleBoxUsed;
     private bool _structuralArrayDispatchUsed;
+    private bool _arrayGetValueUsed;
     private bool _unknownArraySearchReceiver;
     private readonly HashSet<TypeDesc> _finiteArraySearchElements = new();
     private bool BoxesRuntimeLayouts =>

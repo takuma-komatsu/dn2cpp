@@ -1013,8 +1013,8 @@ internal sealed partial class MethodCompiler
                 is { Kind: TypeKind.Class, Class: { } ctcls }
             && _c.GenericDefFullName(ctcls) == "System.Threading.Tasks.Task")
         {
-            var ctsig = ctmr.DecodeMethodSignature(_c.SigProvider, ctcls.Context);
-            EmitColdTaskCtor(ctcls.Context.TypeArgs[0], ctsig.ParameterTypes, TypeDesc.MakeClass(ctcls));
+            TryConstructClosedIntrinsic(ctcls, ctmr.DecodeMethodSignature(_c.SigProvider, ctcls.Context).ParameterTypes,
+                SRME.GetToken(ctmr.Parent));
             return;
         }
         // The same cold-task ctor on the NON-generic Task: a plain TypeRef MemberRef
@@ -1045,14 +1045,8 @@ internal sealed partial class MethodCompiler
                 is { Kind: TypeKind.Class, Class: { } tccls }
             && _c.GenericDefFullName(tccls) == "System.Threading.Tasks.TaskCompletionSource")
         {
-            var tcsig = tcmr.DecodeMethodSignature(_c.SigProvider, tccls.Context);
-            string state = PopTaskSourceState(tcsig.ParameterTypes, out string options);
-            string tcsType = TypeInfoExpr(TypeDesc.MakeClass(tccls), SRME.GetToken(tcmr.Parent))
-                ?? throw new InvalidOperationException($"{tccls.FullName} has no runtime identity");
-            TypeDesc taskType = TaskTypeForResult(tccls.Context.TypeArgs[0]);
-            string taskTypeInfo = TaskTypeInfo(taskType);
-            Push(StackKind.Ref, "Dn2CppTaskCompletionSource*",
-                $"dn2cpp_tcs_alloc({tcsType}, {taskTypeInfo}, {state}, {options})");
+            TryConstructClosedIntrinsic(tccls, tcmr.DecodeMethodSignature(_c.SigProvider, tccls.Context).ParameterTypes,
+                SRME.GetToken(tcmr.Parent));
             return;
         }
         if (NewobjTypeName(handle) == "System.Threading.Tasks.TaskCompletionSource"
@@ -1369,18 +1363,8 @@ internal sealed partial class MethodCompiler
                 is { Kind: TypeKind.Class, Class: { } tlCls }
             && _c.GenericDefFullName(tlCls) == "System.Threading.ThreadLocal")
         {
-            _c.NoteIntrinsicInterfaces("System.Threading.ThreadLocal`1"); // IDisposable row
-            var tlSig = tlMr.DecodeMethodSignature(_c.SigProvider, tlCls.Context);
-            var elemT = tlCls.Context.TypeArgs[0];
-            if (tlSig.ParameterTypes.Length == 2)
-                Pop(); // trackAllValues (dropped — the all-thread Values snapshot is not modeled)
-            string factory = tlSig.ParameterTypes.Length >= 1
-                ? $"(Dn2CppObject*)({Pop().Expr})" // Func<T> valueFactory
-                : "nullptr";                         // parameterless ctor => default(T)
-            var (tlKind, tlTi, tlSize, tlBoxFn) = ThreadLocalKindTiSize(elemT);
-            string tlTypeInfo = TypeInfoExpr(TypeDesc.MakeClass(tlCls), SRME.GetToken(tlMr.Parent))!;
-            Push(StackKind.Ref, "Dn2CppThreadLocal*",
-                $"(Dn2CppThreadLocal*)dn2cpp_threadlocal_new({factory}, {tlTi}, {tlSize}, {tlKind}, {tlBoxFn}, {tlTypeInfo})");
+            TryConstructClosedIntrinsic(tlCls, tlMr.DecodeMethodSignature(_c.SigProvider, tlCls.Context).ParameterTypes,
+                SRME.GetToken(tlMr.Parent));
             return;
         }
         // new BlockingCollection<T>() / BlockingCollection<T>(int boundedCapacity) — a
@@ -1399,35 +1383,8 @@ internal sealed partial class MethodCompiler
                 is { Kind: TypeKind.Class, Class: { } bcCls }
             && _c.GenericDefFullName(bcCls) == "System.Collections.Concurrent.BlockingCollection")
         {
-            // IDisposable row
-            _c.NoteIntrinsicInterfaces("System.Collections.Concurrent.BlockingCollection`1");
-            var bcSig = bcMr.DecodeMethodSignature(_c.SigProvider, bcCls.Context);
-            string capacity;
-            if (bcSig.ParameterTypes.Length == 0)
-                capacity = "0"; // unbounded
-            else if (bcSig.ParameterTypes.Length == 1
-                && bcSig.ParameterTypes[0] is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Int32 })
-            {
-                // The runtime reads 0 as unbounded, so the refusal of 0 and below is here.
-                capacity = NewTemp("int32_t");
-                Emit($"{capacity} = (int32_t)({Pop().Expr});");
-                Emit($"if ({capacity} <= 0) dn2cpp_throw_argument_out_of_range_value("
-                    + $"DN2CPP_SR_MUST_BE_NON_NEGATIVE_NON_ZERO, \"boundedCapacity\", {capacity});");
-            }
-            else
-                throw new NotSupportedException(
-                    $"{_method.DeclaringClass.FullName}.{_method.Name}: only new BlockingCollection<T>() " +
-                    "and new BlockingCollection<T>(int boundedCapacity) are supported (the " +
-                    "IProducerConsumerCollection<T> ctors are a carve-out)");
-            string elemInfo = CastTargetTypeInfoExpr(bcCls.Context.TypeArgs[0]) ?? "nullptr";
-            string prefix = _literals.GetOrAdd("System.Collections.Concurrent.BlockingCollection`1[[");
-            string suffix = _literals.GetOrAdd("]]");
-            string objectName = elemInfo == "nullptr" ? "nullptr" :
-                $"dn2cpp_string_concat3({prefix}, " +
-                $"dn2cpp_type_assembly_qualified_name(dn2cpp_get_type_from_handle({elemInfo})), {suffix})";
-            string bcTypeInfo = TypeInfoExpr(TypeDesc.MakeClass(bcCls), SRME.GetToken(bcMr.Parent))!;
-            Push(StackKind.Ref, "Dn2CppBlockingCollection*",
-                $"(Dn2CppBlockingCollection*)dn2cpp_blockingcoll_new({capacity}, {objectName}, {bcTypeInfo})");
+            TryConstructClosedIntrinsic(bcCls, bcMr.DecodeMethodSignature(_c.SigProvider, bcCls.Context).ParameterTypes,
+                SRME.GetToken(bcMr.Parent));
             return;
         }
 
@@ -2363,6 +2320,80 @@ internal sealed partial class MethodCompiler
         _c.AddConservativeArraySearchType(TypeDesc.MakeClass(cls));
         _stack.Add(new StackEntry(obj, StackKind.Ref, cls.CppStructName + "*", StaticType: TypeDesc.MakeClass(cls),
             Receiver: ReceiverFact.NonNull));
+    }
+
+    /// <summary>Constructs a closed generic type whose objects the runtime makes, and whose type
+    /// token is <paramref name="token"/>; false for any other type.</summary>
+    private bool TryConstructClosedIntrinsic(ClassInfo owner,
+        System.Collections.Immutable.ImmutableArray<TypeDesc> parameters, int token)
+    {
+        var argument = owner.Context.TypeArgs[0];
+        switch (_c.GenericDefFullName(owner))
+        {
+            case "System.Threading.Tasks.Task":
+                EmitColdTaskCtor(argument, parameters, TypeDesc.MakeClass(owner));
+                return true;
+            case "System.Threading.Tasks.TaskCompletionSource":
+            {
+                string state = PopTaskSourceState(parameters, out string options);
+                string source = TypeInfoExpr(TypeDesc.MakeClass(owner), token)
+                    ?? throw new InvalidOperationException($"{owner.FullName} has no runtime identity");
+                string task = TaskTypeInfo(TaskTypeForResult(argument));
+                Push(StackKind.Ref, "Dn2CppTaskCompletionSource*",
+                    $"dn2cpp_tcs_alloc({source}, {task}, {state}, {options})");
+                return true;
+            }
+            case "System.Threading.ThreadLocal":
+            {
+                _c.NoteIntrinsicInterfaces("System.Threading.ThreadLocal`1"); // IDisposable row
+                string factory = "nullptr"; // without a factory the value is default(T)
+                for (int i = parameters.Length - 1; i >= 0; i--)
+                {
+                    var value = Pop();
+                    // trackAllValues is dropped: the all-thread Values snapshot is not modeled.
+                    if (parameters[i].Kind != TypeKind.Primitive)
+                        factory = Cast(value, "Dn2CppObject*");
+                }
+                var (kind, elementInfo, size, box) = ThreadLocalKindTiSize(argument);
+                string typeInfo = TypeInfoExpr(TypeDesc.MakeClass(owner), token)!;
+                Push(StackKind.Ref, "Dn2CppThreadLocal*",
+                    $"(Dn2CppThreadLocal*)dn2cpp_threadlocal_new({factory}, {elementInfo}, {size}, {kind}, {box}, {typeInfo})");
+                return true;
+            }
+            case "System.Collections.Concurrent.BlockingCollection":
+            {
+                // IDisposable row
+                _c.NoteIntrinsicInterfaces("System.Collections.Concurrent.BlockingCollection`1");
+                string capacity;
+                if (parameters.Length == 0)
+                    capacity = "0"; // unbounded
+                else if (parameters is [{ Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Int32 }])
+                {
+                    // The runtime reads 0 as unbounded, so the refusal of 0 and below is here.
+                    capacity = NewTemp("int32_t");
+                    Emit($"{capacity} = (int32_t)({Pop().Expr});");
+                    Emit($"if ({capacity} <= 0) dn2cpp_throw_argument_out_of_range_value("
+                        + $"DN2CPP_SR_MUST_BE_NON_NEGATIVE_NON_ZERO, \"boundedCapacity\", {capacity});");
+                }
+                else
+                    throw new NotSupportedException(
+                        $"{_method.DeclaringClass.FullName}.{_method.Name}: only new BlockingCollection<T>() " +
+                        "and new BlockingCollection<T>(int boundedCapacity) are supported (the " +
+                        "IProducerConsumerCollection<T> ctors are a carve-out)");
+                string elemInfo = CastTargetTypeInfoExpr(argument) ?? "nullptr";
+                string prefix = _literals.GetOrAdd("System.Collections.Concurrent.BlockingCollection`1[[");
+                string suffix = _literals.GetOrAdd("]]");
+                string objectName = elemInfo == "nullptr" ? "nullptr" :
+                    $"dn2cpp_string_concat3({prefix}, " +
+                    $"dn2cpp_type_assembly_qualified_name(dn2cpp_get_type_from_handle({elemInfo})), {suffix})";
+                string typeInfo = TypeInfoExpr(TypeDesc.MakeClass(owner), token)!;
+                Push(StackKind.Ref, "Dn2CppBlockingCollection*",
+                    $"(Dn2CppBlockingCollection*)dn2cpp_blockingcoll_new({capacity}, {objectName}, {typeInfo})");
+                return true;
+            }
+            default:
+                return false;
+        }
     }
 
     private string PopTaskSourceState(System.Collections.Immutable.ImmutableArray<TypeDesc> parameters, out string options)
