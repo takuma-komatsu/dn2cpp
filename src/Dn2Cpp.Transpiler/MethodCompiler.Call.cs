@@ -1669,7 +1669,7 @@ internal sealed partial class MethodCompiler
     /// generic specialization (which point at the open template method).</summary>
     private MethodInfo ResolveMethodDef(MethodDefinitionHandle handle)
     {
-        if (_method.DeclaringClass.GenericArity > 0
+        if (_method.DeclaringClass.GenericArity > 0 && _module == _method.Module
             && _method.DeclaringClass.MethodByTemplate.TryGetValue(handle, out var inst))
             return inst;
         return _c.GetMethod(_module, handle);

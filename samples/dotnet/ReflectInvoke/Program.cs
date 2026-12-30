@@ -462,6 +462,7 @@ namespace ReflectInvoke
         DelegateInvokeTargetSubset.Program.RunErasedCultureSlots();
         RuntimeOwnedPropertiesSubset.RunSelectedMembers();
         RuntimeOwnedPropertiesSubset.RunUnknownReceivers();
+        ActivatorSubset.Program.RunRuntimeOwnedConstruction();
         }
     }
 }

@@ -1,6 +1,9 @@
 using System;
+using System.Globalization;
 using System.Reflection;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 
 // SUBJECT: Activator.CreateInstance<T>(). The generic factory's real body
 // reflects, so it is lowered inline to `new T()`: a reference type allocates and
@@ -77,6 +80,21 @@ namespace ActivatorSubset
             object first = Make<object>();
             object second = Make<object>();
             Console.WriteLine($"new T() type={first?.GetType().FullName ?? "<null>"} same={ReferenceEquals(first, second)}");
+        }
+
+        // The runtime makes the objects of these classes, so their constructors have no body.
+        internal static void RunRuntimeOwnedConstruction()
+        {
+            Exception made = Make<Exception>();
+            Console.WriteLine($"new T() exception={made.GetType().Name}/{made.Message}/{made.InnerException is null}");
+            AggregateException aggregate = Activator.CreateInstance<AggregateException>();
+            Console.WriteLine($"new T() aggregate={aggregate.InnerExceptions.Count}/{aggregate.Message}");
+            CancellationTokenSource source = Make<CancellationTokenSource>();
+            source.Cancel();
+            Console.WriteLine($"new T() source={source.IsCancellationRequested}/{Make<Lock>().TryEnter()}"
+                + $"/{Make<NumberFormatInfo>().NumberDecimalSeparator}");
+            Console.WriteLine($"new T() pooled={new Policy<Exception>().Create().GetType().Name}"
+                + $"/{new Policy<TaskCompletionSource>().Create().Task.Status}");
         }
 
         internal static void RunObjectConstructor()

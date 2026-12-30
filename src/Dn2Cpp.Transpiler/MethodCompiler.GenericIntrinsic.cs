@@ -725,23 +725,16 @@ internal sealed partial class MethodCompiler
                     Push(StackKind.Ref, ct, CppTypes.ZeroInitExpr(ct));
                     return;
                 }
-                // An intrinsic-mapped reference type (StringBuilder, ...) is emitted
+                // An intrinsic type (StringBuilder, Exception, ...) is emitted
                 // inline and NEVER transpiles its ctor — Reach cuts the ctor body on its
                 // intrinsic-type early return. So the DirectCallSym(ctor) path below would
                 // name a ctor symbol nothing defines and the C++ link would fail on a
-                // mangled name (cut ⟹ route). Route to the intrinsic parameterless
-                // construction, exactly as a direct `new T()` newobj does
-                // (MethodCompiler.Newobj's StringBuilder arm) — the shape a
-                // DefaultObjectPool<StringBuilder> reaches via `new T()` where T:new().
+                // mangled name (cut ⟹ route). Route to the class's own newobj lowering, as a
+                // DefaultObjectPool<StringBuilder> reaches it via `new T()` where T:new().
                 // Only intrinsic types WITH a public parameterless ctor reach here — the
                 // gate above already routed the rest to the run-time throw.
-                if (cls.IntrinsicCppName is not null)
+                if (cls.IntrinsicCppName is not null || CoreIntrinsics.IsIntrinsicType(cls.FullName))
                 {
-                    if (cls.FullName == "System.Text.StringBuilder")
-                    {
-                        Push(StackKind.Ref, "Dn2CppStringBuilder*", "dn2cpp_sb_new()");
-                        return;
-                    }
                     if (cls.FullName == "Microsoft.Win32.SafeHandles.SafeWaitHandle")
                     {
                         _c.NoteIntrinsicInterfaces("Microsoft.Win32.SafeHandles.SafeWaitHandle");
@@ -749,11 +742,15 @@ internal sealed partial class MethodCompiler
                             "dn2cpp_safewaithandle_new((intptr_t)0, 0)");
                         return;
                     }
-                    if (cls.GenericArity > 0 && TryConstructClosedIntrinsic(cls, ctor.Signature.ParameterTypes, _callSiteToken))
+                    if (cls.GenericArity == 0)
+                    {
+                        ConstructIntrinsic(ctor);
                         return;
-                    // No modeled parameterless construction for any other intrinsic
-                    // reference type; throw at transpile rather than fall through and name
-                    // the cut ctor. Extend here if another appears.
+                    }
+                    if (TryConstructClosedIntrinsic(cls, ctor.Signature.ParameterTypes, _callSiteToken))
+                        return;
+                    // The newobj of any other generic class reads the type arguments off its own
+                    // token, so throw at transpile rather than fall through and name the cut ctor.
                     throw new NotSupportedException(
                         $"{Method.DeclaringClass.FullName}.{Method.Name}: "
                         + $"Activator.CreateInstance<{cls.FullName}> over an intrinsic-mapped "

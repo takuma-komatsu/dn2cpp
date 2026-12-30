@@ -56,6 +56,7 @@
 # DefaultBinder primitive widening and specificity differ from Invoke's ushort-to-char policy.
 # A lookup by argument types that no parameter list names returns what DefaultBinder selects.
 # Parameterless Activator binding respects constructor visibility and declared type initializers.
+# new T() makes the runtime-owned classes whose constructors have no body.
 # A lookup by name selects invocable rows for intrinsic types' members, bound to their call lowering.
 # A lookup by name on a runtime-owned type finds a constructor, field, interface method or
 # exception property that the type's own tables lack, and the found member runs.
@@ -2329,6 +2330,7 @@ gate_output byte-witness "$_CG_OUT/gate.native.stdout" --count 1 --policy crlf \
     'runtime IntPtr.ToInt64(): -17' 'runtime Byte.Parse by name: no unique overload' \
     'runtime Task.FromResult<int>: 73/True/True/True' \
     'new T() type=System.Object same=False' \
+    'new T() pooled=Exception/WaitingForActivation' \
     'value-type predicate of a runtime argument: int=True string=False' \
     'parameter modifier arrays=0/0' 'property attributes: SpecialName/True' 'default comparer=True/False/5/True' \
     'TypeInfo declared Int32 Twice(Int32) returns 42' 'default binder finds Int32 Thrice(Int32) returns 42' \
