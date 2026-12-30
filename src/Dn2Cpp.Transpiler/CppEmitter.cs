@@ -3396,6 +3396,10 @@ internal sealed partial class CppEmitter
         if (_c.TaskCanceledExceptionTaskField is { } canceledTask)
             sb.AppendLine($"    dn2cpp_set_task_canceled_exception_type(&{canceledTask.DeclaringClass.CppTypeInfoName}, "
                 + $"offsetof({canceledTask.DeclaringClass.CppStructName}, {canceledTask.CppName}));");
+        // Code loaded at run time can override a getter that no type of this image overrides.
+        if ((_c.OverridesExceptionGetter || _hotUpdateBase || _c.RuntimeIL)
+            && _c.RuntimeExceptionGetters() is var (trace, source))
+            sb.AppendLine($"    dn2cpp_set_exception_getter_slots({trace.VtableSlot}, {source.VtableSlot});");
         sb.AppendLine("    dn2cpp_set_culture_exception_store(&dn2cpp_image_culture_exception_store);");
         sb.AppendLine("    dn2cpp_set_type_initialization_exception_store(&dn2cpp_image_type_initialization_exception_store);");
         if (BoundInstanceField("System.TypeLoadException", "_className") is var (loadException, className))

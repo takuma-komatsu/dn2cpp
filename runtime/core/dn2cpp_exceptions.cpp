@@ -629,15 +629,22 @@ static Dn2CppObject* dn2cpp_bad_comparer_new(Dn2CppObject* comparer, const char*
     dn2cpp_throw_argument();
 }
 
-// Whether `ti`'s get_Message slot holds a real override, which dn2cpp_exception_message
-// calls in place of reading the stored message.
+using Dn2CppExceptionGetter = Dn2CppString* (*)(Dn2CppObject*);
+
+// The override of a System.Exception getter in `ti`'s slot, or null where the slot holds
+// a trap, so that the caller reads what the exception stores.
+static Dn2CppExceptionGetter dn2cpp_exception_override(const Dn2CppTypeInfo* ti, int32_t slot)
+{
+    if (slot < 0 || ti == nullptr || ti->vtable == nullptr)
+        return nullptr;
+    const void* fn = ti->vtable[slot];
+    return fn != nullptr && !dn2cpp_is_vcall_trap(fn)
+        ? reinterpret_cast<Dn2CppExceptionGetter>(const_cast<void*>(fn)) : nullptr;
+}
+
 static bool dn2cpp_exception_overrides_message(const Dn2CppTypeInfo* ti)
 {
-    int32_t slot = dn2cpp_exception_get_message_slot;
-    if (slot < 0 || ti == nullptr || ti->vtable == nullptr)
-        return false;
-    const void* fn = ti->vtable[slot];
-    return fn != nullptr && !dn2cpp_is_vcall_trap(fn);
+    return dn2cpp_exception_override(ti, dn2cpp_exception_get_message_slot) != nullptr;
 }
 
 // These resources take one literal operand. Keep it in UTF-16 so names containing
@@ -1257,22 +1264,6 @@ int32_t dn2cpp_exception_hresult(Dn2CppObject* ex)
     return reinterpret_cast<Dn2CppExceptionObject*>(ex)->hresult;
 }
 
-// System.Exception.GetBaseException(): walk the inner-exception chain to its
-// deepest element and return it; with no inner, return the exception ITSELF
-// (real .NET's identity case). INTENTIONAL DIVERGENCE: real
-// AggregateException.GetBaseException OVERRIDES this to collapse single-child
-// chains; this helper retains the plain inner walk.
-Dn2CppObject* dn2cpp_exception_get_base(Dn2CppObject* ex)
-{
-    if (ex == nullptr)
-        dn2cpp_throw_null_reference();
-    Dn2CppObject* back = ex;
-    for (Dn2CppObject* cur = reinterpret_cast<Dn2CppExceptionObject*>(ex)->inner;
-         cur != nullptr; cur = reinterpret_cast<Dn2CppExceptionObject*>(cur)->inner)
-        back = cur;
-    return back;
-}
-
 // The STORED message: the Dn2CppString* the ctor chain seeded on the prefix, or the
 // base Exception.Message fallback text when it is null. This is System.Exception's own
 // (non-overridden) get_Message body — what a non-virtual `base.Message` inside a derived
@@ -1308,9 +1299,8 @@ Dn2CppString* dn2cpp_exception_message(Dn2CppObject* ex)
 {
     if (ex == nullptr)
         dn2cpp_throw_null_reference();
-    if (dn2cpp_exception_overrides_message(ex->type))
-        return reinterpret_cast<Dn2CppString* (*)(Dn2CppObject*)>(
-            const_cast<void*>(ex->type->vtable[dn2cpp_exception_get_message_slot]))(ex);
+    if (auto getter = dn2cpp_exception_override(ex->type, dn2cpp_exception_get_message_slot))
+        return getter(ex);
     if (dn2cpp_is_aggregate_exception_type(ex->type))
         return dn2cpp_aggregate_exception_message(ex);
     return dn2cpp_exception_message_stored(ex);
@@ -1563,11 +1553,43 @@ static bool dn2cpp_exc_trace_render(Dn2CppObject* ex, std::string& out)
     return any;
 }
 
+static int32_t g_exception_get_stacktrace_slot = -1;
+static int32_t g_exception_get_source_slot = -1;
+
+void dn2cpp_set_exception_getter_slots(int32_t stackTrace, int32_t source)
+{
+    g_exception_get_stacktrace_slot = stackTrace;
+    g_exception_get_source_slot = source;
+}
+
+Dn2CppString* dn2cpp_exception_stacktrace(Dn2CppObject* ex)
+{
+    if (ex == nullptr)
+        dn2cpp_throw_null_reference();
+    if (auto getter = dn2cpp_exception_override(ex->type, g_exception_get_stacktrace_slot))
+        return getter(ex);
+    return dn2cpp_exception_stacktrace_stored(ex);
+}
+
+Dn2CppString* dn2cpp_exception_source(Dn2CppObject* ex)
+{
+    if (ex == nullptr)
+        dn2cpp_throw_null_reference();
+    if (auto getter = dn2cpp_exception_override(ex->type, g_exception_get_source_slot))
+        return getter(ex);
+    return dn2cpp_exception_source_stored(ex);
+}
+
+Dn2CppString* dn2cpp_exception_source_stored(Dn2CppObject* ex)
+{
+    return dn2cpp_null_check(reinterpret_cast<Dn2CppExceptionObject*>(ex))->source;
+}
+
 // Exception.get_StackTrace: the trace captured when this exception was thrown,
 // resolved against the reflection method table — or null for an exception that
 // was never thrown (exact: real .NET is null there too), on a target with no
 // stack walk (WASM), or when nothing resolves.
-Dn2CppString* dn2cpp_exception_stacktrace(Dn2CppObject* ex)
+Dn2CppString* dn2cpp_exception_stacktrace_stored(Dn2CppObject* ex)
 {
     if (ex == nullptr)
         dn2cpp_throw_null_reference();
@@ -2190,6 +2212,27 @@ Dn2CppString* dn2cpp_aggregate_exception_message(Dn2CppObject* ex)
         result += u')';
     }
     return dn2cpp_string_from_chars(result.data(), dn2cpp_string_checked_length(static_cast<int64_t>(result.size())));
+}
+
+// The end of the inner-exception chain, or for an aggregate the first exception on it
+// that is no aggregate of a single exception.
+Dn2CppObject* dn2cpp_exception_get_base(Dn2CppObject* ex)
+{
+    dn2cpp_null_check(ex);
+    if (!dn2cpp_is_aggregate_exception_type(ex->type))
+    {
+        while (auto* inner = reinterpret_cast<Dn2CppExceptionObject*>(ex)->inner)
+            ex = inner;
+        return ex;
+    }
+    while (dn2cpp_is_aggregate_exception_type(ex->type))
+    {
+        auto* inner = reinterpret_cast<Dn2CppAggregateExceptionObject*>(ex)->innerExceptions;
+        if (inner == nullptr || inner->length != 1)
+            break;
+        ex = inner->data[0];
+    }
+    return ex;
 }
 
 static Dn2CppAggregateExceptionObject* dn2cpp_require_aggregate(Dn2CppObject* ex)

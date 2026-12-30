@@ -964,6 +964,8 @@ struct Dn2CppExceptionObject : Dn2CppObject
     int32_t hresult;
     const Dn2CppExcTrace* trace;
     Dn2CppString* helpLink;
+    Dn2CppString* source;
+    Dn2CppObject* data; // created by the first read of Exception.Data
 };
 
 struct Dn2CppArrayRef;
@@ -4992,11 +4994,21 @@ Dn2CppObject* dn2cpp_type_initialization_exception(const char* typeName, Dn2CppO
 // (dn2cpp_exception_get_message_slot) when one is present, else the aggregate getter
 // or stored message. Base-typed `ex.Message` lowers here.
 Dn2CppString* dn2cpp_exception_message(Dn2CppObject* ex);
-// Exception.get_StackTrace: the trace captured at throw, or null for a
-// never-thrown exception (exact), on
+// Exception.get_StackTrace with virtual dispatch: a derived override's text, else the
+// trace captured at throw, or null for a never-thrown exception (exact), on
 // a target with no stack walk (WASM), or when nothing resolves. Frame format
 // declared at the definition; the get_StackTrace intrinsic lowers here.
 Dn2CppString* dn2cpp_exception_stacktrace(Dn2CppObject* ex);
+// The captured trace WITHOUT dispatch, which `base.StackTrace` reads.
+Dn2CppString* dn2cpp_exception_stacktrace_stored(Dn2CppObject* ex);
+// Exception.get_Source with virtual dispatch, and the text set_Source stored without it.
+Dn2CppString* dn2cpp_exception_source(Dn2CppObject* ex);
+Dn2CppString* dn2cpp_exception_source_stored(Dn2CppObject* ex);
+// Tells the two dispatching getters above their vtable slots. An image without an
+// override installs none.
+void dn2cpp_set_exception_getter_slots(int32_t stackTrace, int32_t source);
+// The body of Exception.GetBaseException and of AggregateException's override.
+Dn2CppObject* dn2cpp_exception_get_base(Dn2CppObject* ex);
 
 // Diagnostic-only names for emitted methods without reflection member rows.
 struct Dn2CppStackName
@@ -5032,9 +5044,6 @@ Dn2CppObject* dn2cpp_exception_inner(Dn2CppObject* ex);
 // System.Exception.get_HResult: the stored type default, managed constructor code,
 // or explicit error code supplied by a runtime API.
 int32_t dn2cpp_exception_hresult(Dn2CppObject* ex);
-// System.Exception.GetBaseException(): the innermost exception of the inner-chain,
-// or the exception itself when it has no inner (exactly real .NET's identity case).
-Dn2CppObject* dn2cpp_exception_get_base(Dn2CppObject* ex);
 // The nonvirtual Exception.ToString body still dispatches ToString on its inner exception.
 Dn2CppString* dn2cpp_exception_base_tostring(Dn2CppObject* ex);
 // Built-in exception formatting, including the other branches of an AggregateException.
@@ -9258,10 +9267,11 @@ void dn2cpp_sched_pump();
 // real .NET, which hangs; the invariant is written out at the throw site in
 // dn2cpp_tasks.cpp, and the stderr line is there because a caught exception would
 // otherwise leave the defeat with no trace at all.
+// A null task throws, because an awaiter that never came from GetAwaiter holds none.
 Dn2CppTask* dn2cpp_task_block_slow(Dn2CppTask* t);
 inline Dn2CppTask* dn2cpp_task_block(Dn2CppTask* t)
 {
-    return dn2cpp_task_is_plain_success(t) ? t : dn2cpp_task_block_slow(t);
+    return t != nullptr && dn2cpp_task_is_plain_success(t) ? t : dn2cpp_task_block_slow(t);
 }
 // The ValueTask sync-read funnel. Blocking is right for a Task- or builder-backed
 // ValueTask, which is all dn2cpp_task_block sees; an unarmed SOURCE-backed one is not a

@@ -100,7 +100,7 @@ internal sealed partial class MethodCompiler
                 // or fault); a pending task drives MoveNext down the suspend path.
                 var a = Pop();
                 Push(StackKind.I4, "int32_t",
-                    $"(((Dn2CppTaskAwaiter*)({a.Expr}))->task->status != DN2CPP_TASK_PENDING ? 1 : 0)");
+                    $"(dn2cpp_null_check(((Dn2CppTaskAwaiter*)({a.Expr}))->task)->status != DN2CPP_TASK_PENDING ? 1 : 0)");
                 return true;
             }
             case ("System.Runtime.CompilerServices.TaskAwaiter", "GetResult"):

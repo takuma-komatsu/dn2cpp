@@ -181,11 +181,6 @@ internal sealed partial class MethodCompiler
                 Emit($"{r}->hresult = (int32_t)({v.Expr});");
                 return true;
             }
-            // Source has no modeled storage.
-            case ("System.Exception", "set_Source"):
-                Pop(); // value
-                Pop(); // this
-                return true;
             // System.Exception.get_HResult: read the stored hresult (set_HResult above,
             // or the COR_E_EXCEPTION base default seeded at allocation). A real value
             // matters because SetMessageField probes it
@@ -198,17 +193,12 @@ internal sealed partial class MethodCompiler
                     $"dn2cpp_exception_hresult((Dn2CppObject*)({o.Expr}))");
                 return true;
             }
-            // System.Exception.GetBaseException(): the innermost exception of the
-            // inner-chain, or the exception itself when there is none (real .NET's
-            // identity case).
-            // AggregateException's single-child collapse is not modeled here.
-            case ("System.Exception", "GetBaseException"):
-            {
-                var o = Pop();
-                Push(StackKind.Ref, "Dn2CppObject*",
-                    $"dn2cpp_exception_get_base((Dn2CppObject*)({o.Expr}))");
+            // The VM's preallocated exceptions, which refuse Data entries, have no
+            // counterpart here.
+            case ("System.Exception", "IsImmutableAgileException"):
+                Pop();
+                PushI4Const(0);
                 return true;
-            }
             // System.Exception.get_Message: the message the exception carries. A callvirt
             // `ex.Message` (own-code reading a caught exception, or a base-typed receiver
             // whose callee resolves to the intrinsic base getter) DISPATCHES a derived
@@ -366,7 +356,8 @@ internal sealed partial class MethodCompiler
                 return true;
             }
             // System.Exception.get_StackTrace: the trace dn2cpp_throw captured
-            // into the exception's trace slot, resolved to text by the runtime.
+            // into the exception's trace slot, resolved to text by the runtime. As with
+            // get_Message, only a callvirt dispatches a derived override.
             // Null for an un-thrown exception — EXACT, real .NET also returns null
             // until the exception is thrown — and a best-effort real trace for a
             // thrown one, where the divergence is the frame format and any
@@ -375,20 +366,23 @@ internal sealed partial class MethodCompiler
             case ("System.Exception", "get_StackTrace") when sig.ParameterTypes.Length == 0:
             {
                 var o = Pop();
+                string fn = CallIsVirtual ? "dn2cpp_exception_stacktrace" : "dn2cpp_exception_stacktrace_stored";
                 Push(StackKind.Ref, "Dn2CppString*",
-                    $"dn2cpp_exception_stacktrace((Dn2CppObject*)({o.Expr}))");
+                    $"{fn}((Dn2CppObject*)({o.Expr}))");
                 return true;
             }
-            // System.Exception.get_Source: null carve-out, symmetric with the
-            // set_Source no-op above (dn2cpp does not retain the Source /
-            // TargetSite assembly identity). EXACT for an un-thrown exception
-            // (real .NET also returns null until the exception propagates) and an
-            // INTENTIONAL DIVERGENCE for a thrown one (real .NET fills in the
-            // throwing assembly's name).
+            // System.Exception.get_Source: a derived override on a callvirt, else the text
+            // set_Source stored. Without one the answer is null: EXACT for an un-thrown
+            // exception and an INTENTIONAL DIVERGENCE for a thrown one, where real .NET
+            // fills in the name of the throwing assembly.
             case ("System.Exception", "get_Source"):
             {
-                Pop(); // this
-                Push(StackKind.Ref, "Dn2CppString*", "nullptr");
+                var o = Pop();
+                string fn = CallIsVirtual ? "dn2cpp_exception_source" : "dn2cpp_exception_source_stored";
+                if (CallIsVirtual)
+                    _c.ReachExceptionSource();
+                Push(StackKind.Ref, "Dn2CppString*",
+                    $"{fn}((Dn2CppObject*)({o.Expr}))");
                 return true;
             }
             // System.Exception.GetType (and any derived exception's GetType, which

@@ -60,6 +60,8 @@
 # user fields and virtual or non-virtual Message reads preserve the aggregate prefix.
 # Reflective constructor reachability retains unused legacy aggregate serialization bodies.
 # MemberAccessException constructors retain messages, inner identity and the SystemException chain.
+# StackTrace, Source and GetBaseException reach their overrides from calls, a delegate and
+# ToString; assigned Source and Data stay with the exception, including a runtime-raised one.
 source "$(dirname "$0")/_common.sh"
 case "${DN2CPP_EXCEPTION_MESSAGE_FULL:-0}" in
     0|1) DN2CPP_EXCEPTION_MESSAGE_FULL=${DN2CPP_EXCEPTION_MESSAGE_FULL:-0} ;;
@@ -116,6 +118,9 @@ gate_extra_asserts() {
     gate_output witness "$native" --count 1 --policy crlf 'help link default=True/True' \
         'help link values=link/first/second' 'help link empty=True' 'help link reset=True/second' \
         'help link virtual=3/1' 'help link runtime default=True' 'help link runtime=runtime' || return $?
+    gate_output witness "$native" --count 1 --policy crlf \
+        'member overrides=remote trace/remote source/remote base/remote base' 'member override in text=True' \
+        'member aggregate base=child' 'member storage=assigned/5/1' 'member runtime storage=True' || return $?
 
     gate_capture_ok "$out/before-terminal-catch" run_bounded dotnet "$_CG_APP" before-terminal-catch
     gate_output prefix "$native" "$out/before-terminal-catch.stdout" --before 'terminal catch entered' --policy crlf || return $?

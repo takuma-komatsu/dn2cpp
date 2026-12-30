@@ -14,7 +14,9 @@ internal static class ReflectionManagedBodyContract
             or "get_DeclaredProperties" or "get_DeclaredMembers" or "get_DeclaredEvents"
             or "get_DeclaredNestedTypes" or "get_ImplementedInterfaces" or "get_GenericTypeParameters"
             or "IsAssignableFrom"
-        || owner == "System.Exception" && name is "get_HelpLink" or "set_HelpLink"
+        || owner == "System.Exception" && name is "get_HelpLink" or "set_HelpLink" or "set_Source"
+            or "get_Data" or "CreateDataContainer" or "GetBaseException"
+        || owner == "System.AggregateException" && name == "GetBaseException"
         || owner == "System.Reflection.MethodBase" && name == "GetMethodBody"
         || owner == "System.Reflection.Assembly" && name is ".ctor" or "GetAssembly" or "get_IsCollectible" or "GetReferencedAssemblies"
         || owner == "System.Reflection.RuntimeAssembly" && name is "get_IsCollectible" or "GetReferencedAssemblies"
@@ -58,6 +60,7 @@ internal static class ReflectionManagedBodyContract
         {
             "System.Type" => "Type",
             "System.Exception" => "Exception",
+            "System.AggregateException" => "AggregateException",
             "System.RuntimeType" => "RuntimeType",
             "System.Reflection.TypeInfo" => "TypeInfo",
             "System.Reflection.MemberInfo" => "MemberInfo",
@@ -70,7 +73,8 @@ internal static class ReflectionManagedBodyContract
             _ => "RuntimeCustomAttributeData",
         };
         if (!type.GetDeclaringType().IsNil || type.GetGenericParameters().Count != 0
-            || !reader.StringComparer.Equals(type.Namespace, owner is "System.Type" or "System.RuntimeType" or "System.Exception" ? "System" : "System.Reflection")
+            || !reader.StringComparer.Equals(type.Namespace, owner is "System.Type" or "System.RuntimeType" or "System.Exception"
+                or "System.AggregateException" ? "System" : "System.Reflection")
             || !reader.StringComparer.Equals(type.Name, typeName) || !reader.StringComparer.Equals(method.Name, name)
             || method.GetGenericParameters().Count != 0 || method.RelativeVirtualAddress == 0
             || method.ImplAttributes != MethodImplAttributes.IL)
@@ -78,9 +82,18 @@ internal static class ReflectionManagedBodyContract
         var signature = reader.GetBlobReader(method.Signature);
         const MethodAttributes newVirtual = MethodAttributes.Public | MethodAttributes.Virtual
             | MethodAttributes.NewSlot | MethodAttributes.HideBySig;
+        if (name == "GetBaseException")
+            return method.Attributes == (owner == "System.Exception" ? newVirtual : newVirtual & ~MethodAttributes.NewSlot)
+                && signature.RemainingBytes >= 4 && signature.ReadByte() == 0x20 && signature.ReadByte() == 0
+                && ReadClass(reader, ref signature, "System", "Exception") && signature.RemainingBytes == 0;
+        if (name is "get_Data" or "CreateDataContainer")
+            return method.Attributes == (name == "get_Data" ? newVirtual | MethodAttributes.SpecialName
+                    : MethodAttributes.Private | MethodAttributes.HideBySig)
+                && signature.RemainingBytes >= 4 && signature.ReadByte() == 0x20 && signature.ReadByte() == 0
+                && ReadClass(reader, ref signature, "System.Collections", "IDictionary") && signature.RemainingBytes == 0;
         if (owner == "System.Exception")
         {
-            bool setter = name == "set_HelpLink";
+            bool setter = name != "get_HelpLink";
             return method.Attributes == (newVirtual | MethodAttributes.SpecialName)
                 && signature.RemainingBytes == (setter ? 4 : 3)
                 && signature.ReadByte() == 0x20 && signature.ReadByte() == (setter ? 1 : 0)
