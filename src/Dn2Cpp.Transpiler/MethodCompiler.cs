@@ -71,8 +71,9 @@ internal sealed partial class MethodCompiler : IEvalStack
 {
     private readonly Compilation _c;
     private readonly MethodInfo _method;
-    private readonly Module _module;
-    private readonly System.Reflection.Metadata.MetadataReader _reader;
+    // The method's own module, except while ConstructIntrinsic lowers a constructor's token.
+    private Module _module;
+    private System.Reflection.Metadata.MetadataReader _reader;
     private readonly LiteralPool _literals;
     private readonly ICallIntrinsics? _intrinsics;
 

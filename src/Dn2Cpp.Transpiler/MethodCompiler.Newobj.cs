@@ -814,6 +814,26 @@ internal sealed partial class MethodCompiler
         PushEntry(new StackEntry(obj, StackKind.Ref, "Dn2CppObject*"));
     }
 
+    /// <summary>Constructs the non-generic class of <paramref name="ctor"/>, whose constructors
+    /// have no body in the image, as a newobj in the class's own module does.</summary>
+    private void ConstructIntrinsic(MethodInfo ctor)
+    {
+        var (module, reader, callSiteToken) = (_module, _reader, _callSiteToken);
+        (_module, _reader) = (ctor.Module, ctor.Module.Reader);
+        try
+        {
+            TranslateNewobj(new Instruction
+            {
+                Offset = 0, NextOffset = 0, OpCode = ILOpCode.Newobj,
+                Token = System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(ctor.Handle),
+            });
+        }
+        finally
+        {
+            (_module, _reader, _callSiteToken) = (module, reader, callSiteToken);
+        }
+    }
+
     private void TranslateNewobj(Instruction insn)
     {
         // The raw ctor token, for rgctx slot keying (verified before use).
@@ -2239,6 +2259,12 @@ internal sealed partial class MethodCompiler
             _stack.Add(new StackEntry(dg, StackKind.Ref, cls.CppStructName + "*"));
             return;
         }
+
+        // The constructors of an intrinsic type are cut, so without an arm above there is
+        // nothing to call.
+        if (CoreIntrinsics.IsIntrinsicType(cls.FullName) && !_c.CompilesOwnIl(ctor))
+            throw new NotSupportedException(
+                $"{_method.DeclaringClass.FullName}.{_method.Name}: newobj of {cls.FullName} is not supported yet");
 
         // A class the reachability cut deletes WHOLESALE (the compiled-Regex
         // classes) has no .ctor body either, so a newobj of it would call a symbol nothing
