@@ -61,24 +61,18 @@ void dn2cpp_array_set_ref_fallback_interfaces(const Dn2CppInterfaceEntry* entrie
     g_array_ref_fallback_itf_count = count;
 }
 
-// Non-SZ array dispatch table, installed by the same init
-// prologue. MD type-infos are always runtime-interned with interfaces == nullptr,
-// so there is no per-element type-info to attach rows to: one table serves every
-// element type and rank. That is sound because every row is one of the six
-// non-generic interfaces a CLR MD array implements and every thunk goes through
-// the element-agnostic System.Array reflection surface.
+// Dispatch table of the arrays without a map of their own, installed by the same init
+// prologue: a type-info that the runtime interns, as every MD array's, has
+// interfaces == nullptr. One table serves every element type and rank. That is sound
+// because every row is one of the six non-generic interfaces a CLR array implements
+// and every thunk goes through the element-agnostic System.Array reflection surface.
 static const Dn2CppInterfaceEntry* g_array_md_fallback_itfs = nullptr;
 static int32_t g_array_md_fallback_itf_count = 0;
-static int32_t g_array_sz_prefix_count = 0;
-static bool g_array_enum_sz_fallback = false;
 
-void dn2cpp_array_set_md_fallback_interfaces(const Dn2CppInterfaceEntry* entries, int32_t count,
-    int32_t szPrefixCount, bool enumSzArrays)
+void dn2cpp_array_set_md_fallback_interfaces(const Dn2CppInterfaceEntry* entries, int32_t count)
 {
     g_array_md_fallback_itfs = entries;
     g_array_md_fallback_itf_count = count;
-    g_array_sz_prefix_count = szPrefixCount;
-    g_array_enum_sz_fallback = enumSzArrays;
 }
 
 // Relation-only rows for the six non-generic array interfaces — the ENUMERATION
@@ -761,19 +755,12 @@ const Dn2CppInterfaceEntry* dn2cpp_dispatch_interface_row_of(const Dn2CppTypeInf
                         return &g_array_ref_fallback_itfs[i];
         }
     }
-    // Ordinary SZ arrays share only Clone and structural dispatch. Non-SZ arrays,
-    // runtime-composed signatures and GetEnumValues arrays can also need the
-    // collection rows when there is no statically emitted map.
+    // No emitted map answers for a non-SZ array, for an SZ array whose type only the
+    // running program composes, or for Clone and structural dispatch.
     if (g_array_md_fallback_itfs != nullptr && t != nullptr && (t->flags & DN2CPP_TF_ARRAY) != 0)
-    {
-        bool full = dn2cpp_is_md_array(t) || dn2cpp_has_signature_array_element(t)
-            || (g_array_enum_sz_fallback && t->elementType != nullptr
-                && (t->elementType->flags & DN2CPP_TF_ENUM) != 0);
-        int32_t count = full ? g_array_md_fallback_itf_count : g_array_sz_prefix_count;
-        for (int32_t i = 0; i < count; i++)
+        for (int32_t i = 0; i < g_array_md_fallback_itf_count; i++)
             if (g_array_md_fallback_itfs[i].itf == itf)
                 return &g_array_md_fallback_itfs[i];
-    }
     // Ref-erased wrapper rows: the SZArrayEnumerable<object> wrapper the fallback
     // table hands back is dispatched at the CALLER's element typing, which variance
     // cannot serve (covariance runs object -> Attribute, the wrong way). A type-info

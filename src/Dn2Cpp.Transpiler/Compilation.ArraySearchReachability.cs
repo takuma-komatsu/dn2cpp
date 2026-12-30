@@ -20,16 +20,27 @@ internal sealed partial class Compilation
     private bool _structuralArrayDispatchUsed;
     private bool _arrayGetValueUsed;
     private bool _unknownArraySearchReceiver;
+    private bool _sharedArraySearchUsed;
     private readonly HashSet<TypeDesc> _finiteArraySearchElements = new();
     private bool BoxesRuntimeLayouts =>
         _runtimeHandleBoxUsed || _structuralArrayDispatchUsed && _arraySearchRuntimeFactoryUsed;
+    private bool SearchesUnknownElements =>
+        _unknownArraySearchReceiver || _sharedArraySearchUsed && _unknownArrayFactoryElement;
     internal bool NeedsRuntimeArrayLayoutClosure =>
-        _unknownArraySearchReceiver || BoxesRuntimeLayouts || (_runtimeArrayInitialize && _arraySearchRuntimeFactoryUsed);
+        SearchesUnknownElements || BoxesRuntimeLayouts || (_runtimeArrayInitialize && _arraySearchRuntimeFactoryUsed);
 
     // A search without a call site (a replayed body) has no receiver to constrain.
     private void NoteNonGenericArraySearch(MethodInfo? method, int offset)
     {
         _nonGenericArrayEqualityDispatched = true;
+        // The shared array wrapper compares GetValue boxes, whose types the program
+        // names unless a factory over an unknown type made the array.
+        if (method is not null && method.DeclaringClass == MdArrayInterfaces?.Wrapper)
+        {
+            _sharedArraySearchUsed = _arrayGetValueUsed = true;
+            NoteObjectEqualityDispatch();
+            return;
+        }
         if (_unknownArraySearchReceiver)
             return;
         if (method is not null && method.Module.ReflectionSummaries.TryGetValue(method.Handle, out var summary))
@@ -77,7 +88,7 @@ internal sealed partial class Compilation
 
     private IReadOnlyList<TypeDesc> ArraySearchEqualityElements()
     {
-        if (_unknownArraySearchReceiver)
+        if (SearchesUnknownElements)
             return SelectedArraySearchElements();
         var elements = _finiteArraySearchElements.ToList();
         elements.Sort((left, right) => ClassInfo.CompareByOrder(left.Class!, right.Class!));

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Consolidated list/comparer gate: List<T> (core/enumeration), List.Sort
+# Consolidated list/comparer gate: List<T> (core/enumeration), an array of a type
+# the image does not contain as an IEnumerable and an IList, List.Sort
 # (default/IComparer/Comparison/string), Array.Sort by a combined Comparison,
 # Comparer<T>.Default (its order and its one object per T) and custom comparers.
 # Diffed exactly vs real .NET.

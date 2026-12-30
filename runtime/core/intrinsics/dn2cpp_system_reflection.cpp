@@ -13018,50 +13018,13 @@ const Dn2CppTypeInfo* dn2cpp_find_array_ti(const Dn2CppTypeInfo* elem)
     return dn2cpp_find_array_ti_rank(elem, 1);
 }
 
-// Type.GetEnumValuesAsUnderlyingType(): the declared constants as an array of
-// the underlying primitive, at its real width. int/uint use the packed int32
-// array representation; the other widths use the element-sized representation
-// — both retagged with the precise T[] identity when the image carries it.
+// Type.GetEnumValuesAsUnderlyingType(): Enum.GetValuesAsUnderlyingType's array, behind this
+// entry's own argument check.
 Dn2CppObject* dn2cpp_type_get_enum_values_as_underlying(Dn2CppType* t)
 {
     if ((dn2cpp_type_require(t)->flags & DN2CPP_TF_ENUM) == 0)
         dn2cpp_throw_argument_param(DN2CPP_SR_MUST_BE_ENUM, "enumType");
-    const Dn2CppTypeInfo* ti = t->typeInfo;
-    const Dn2CppTypeInfo* u = dn2cpp_enum_storage_type(ti);
-    const auto reflection = ti->reflection();
-    int32_t n = reflection.enumMemberCount;
-    const Dn2CppTypeInfo* arrTi = dn2cpp_find_array_ti(u);
-    if (u == &dn2cpp_int32_type || u == &dn2cpp_uint32_type)
-    {
-        Dn2CppArrayI4* a = arrTi != nullptr ? dn2cpp_newarr_i4_t(n, arrTi) : dn2cpp_newarr_i4(n);
-        for (int32_t i = 0; i < n; i++)
-            a->data[i] = static_cast<int32_t>(reflection.enumMembers[i]->value);
-        return reinterpret_cast<Dn2CppObject*>(a);
-    }
-    int32_t sz = (u == &dn2cpp_byte_type || u == &dn2cpp_sbyte_type) ? 1
-        : (u == &dn2cpp_int16_type || u == &dn2cpp_uint16_type) ? 2
-        : 8;
-    Dn2CppArrayN* a = dn2cpp_newarr_n_atomic_t(n, sz, arrTi);
-    for (int32_t i = 0; i < n; i++)
-    {
-        int64_t v = reflection.enumMembers[i]->value;
-        char* at = a->data + static_cast<size_t>(i) * static_cast<size_t>(sz);
-        if (sz == 1)
-        {
-            int8_t b = static_cast<int8_t>(v);
-            std::memcpy(at, &b, 1);
-        }
-        else if (sz == 2)
-        {
-            int16_t s = static_cast<int16_t>(v);
-            std::memcpy(at, &s, 2);
-        }
-        else
-        {
-            std::memcpy(at, &v, 8);
-        }
-    }
-    return reinterpret_cast<Dn2CppObject*>(a);
+    return dn2cpp_enum_get_values_underlying(t);
 }
 
 // Type.FindInterfaces(TypeFilter filter, object criteria): the interface table

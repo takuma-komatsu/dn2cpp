@@ -7,7 +7,8 @@
 # real .NET. Covers array covariance + covariant virtual dispatch, SZArray
 # interface dispatch (IList<T>/IEnumerable<T> on T[]), SZ structural equality,
 # ordering and hashing through the interfaces and StructuralComparisons,
-# arrays from Array.CreateInstance, runtime collection dispatch over arrays,
+# arrays from Array.CreateInstance, one of an element type nothing else makes an array
+# of included, runtime collection dispatch over arrays,
 # multidimensional array literals, and general multidim arrays.
 # Former gates: array-covariance, array-covariant-dispatch, array-interface-dispatch,
 # array-runtime-collection-dispatch, md-array-literal, multidim-array.
@@ -89,7 +90,8 @@ array argument value/rank mismatch: False/False'
     printf '%s\n' "$closure_tail" "$string_variance_tail" \
         'sz structural=True/-1/True/-1' 'sz hash=True/23456789' \
         'sz factory=True/True/0' 'sz factory text=True' \
-        'sz/non-sz empty=True/True' > "$out/dispatch-tail.expected"
+        'sz/non-sz empty=True/True' \
+        'factory list=0/7/2/7/False' > "$out/dispatch-tail.expected"
     gate_output suffix "$out/native.stdout" "$out/dispatch-tail.expected" --policy crlf
 
     echo "-- negative: transpiling without the support shim must be rejected --"

@@ -3539,9 +3539,9 @@ internal sealed partial class CppEmitter
         // reached through `object` (or on a runtime-built attribute array).
         if (_arrayRefFallbackItfMap is { } afm)
             sb.AppendLine($"    dn2cpp_array_set_ref_fallback_interfaces({afm.Sym}, {afm.Count});");
-        // A cctor can already use the shared non-SZ map or its SZ prefix.
+        // A cctor can already use the shared map.
         if (_mdArrayItfMap is { } mdm)
-            sb.AppendLine($"    dn2cpp_array_set_md_fallback_interfaces({mdm.Sym}, {mdm.Count}, {mdm.SzPrefixCount}, {(_c.EnumValuesArraysUsed ? "true" : "false")});");
+            sb.AppendLine($"    dn2cpp_array_set_md_fallback_interfaces({mdm.Sym}, {mdm.Count});");
         // The relation-only rows the two tables above cannot carry — the enumeration half.
         // Installed here rather than lazily for the same reason: a cctor can already call
         // Type.GetInterfaces() on an array type.
@@ -3827,9 +3827,9 @@ internal sealed partial class CppEmitter
     /// map's.</summary>
     private (string Sym, int Count)? _arrayRefFallbackItfMap;
 
-    /// <summary>Shared array dispatch map and the prefix usable on ordinary SZ arrays.
-    /// Null until a non-SZ array, Clone or structural dispatch needs the map.</summary>
-    private (string Sym, int Count, int SzPrefixCount)? _mdArrayItfMap;
+    /// <summary>The dispatch map of the arrays without one of their own. Null until a non-SZ
+    /// array, a run-time array type, Clone or structural dispatch needs it.</summary>
+    private (string Sym, int Count)? _mdArrayItfMap;
 
     /// <summary>The emitted relation-only row set for the six non-generic array
     /// interfaces + its row count, or null when the load set does not carry all six
@@ -3900,7 +3900,6 @@ internal sealed partial class CppEmitter
         // the class itables); pooled per emission, all rows live in this one TU.
         var stubs = new Dictionary<string, string>(System.StringComparer.Ordinal);
         var entries = new List<(string Row, string Targets)>();
-        int szPrefixCount = 0;
         int i = 0;
         foreach (var disp in mai.Dispatches)
         {
@@ -3920,7 +3919,7 @@ internal sealed partial class CppEmitter
                 {
                     slots[decl.VtableSlot] = ReceiverIsFirstArg(decl.Signature.ReturnType)
                         ? $"(const void*)&{SlotTrapThunk(decl, vcall: false) ?? "dn2cpp_itf_slot_missing"}"
-                        : $"(const void*)&{ArraySlotMissStub(sb, stubs, "mdarrslotmiss_", (SlotDiagnosticName("(rank>=2 array)"), false), disp.Itf, decl)}";
+                        : $"(const void*)&{ArraySlotMissStub(sb, stubs, "mdarrslotmiss_", (SlotDiagnosticName("(array)"), false), disp.Itf, decl)}";
                     continue;
                 }
                 string retCpp = CppTypes.Of(decl.Signature.ReturnType);
@@ -3951,16 +3950,10 @@ internal sealed partial class CppEmitter
             }
             sb.AppendLine($"static const void* mdarr_itf_{i}[] = {{ {string.Join(", ", slots)} }};");
             string methods = EmitInterfaceMethodTargets(sb, $"mdarr_itf_methods_{i}", slotCount, disp.Methods, array: true);
-            // Keep slots and delegate identities together. Ordinary SZ arrays
-            // use only the prefix and retain their existing collection maps.
-            var row = InterfaceRow(TypeInfoRef(disp.Itf, "MDArray interface-dispatch map"), $"mdarr_itf_{i}", methods);
-            if (Compilation.IsSharedArrayInterface(disp.Itf))
-                entries.Insert(szPrefixCount++, row);
-            else
-                entries.Add(row);
+            entries.Add(InterfaceRow(TypeInfoRef(disp.Itf, "MDArray interface-dispatch map"), $"mdarr_itf_{i}", methods));
             i++;
         }
-        _mdArrayItfMap = (EmitInterfaceTable(sb, "mdarr_itfs", entries), entries.Count, szPrefixCount);
+        _mdArrayItfMap = (EmitInterfaceTable(sb, "mdarr_itfs", entries), entries.Count);
     }
 
     private readonly Dictionary<MethodInfo, string> _delegateMetadataMethods = new();

@@ -5258,31 +5258,22 @@ internal sealed partial class Compilation
     /// EmitInitCalls): MD type-infos are always runtime-interned with no interface
     /// rows of their own, so — unlike the per-element SZ maps — there is no type-info
     /// to attach rows to, and <c>dn2cpp_resolve_interface_walk</c> serves every
-    /// rank&gt;=2 array from this table. Element-agnostic soundness: the wrapper
+    /// rank&gt;=2 array from this table, as well as an SZ array whose type the image does
+    /// not contain. Element-agnostic soundness: the wrapper
     /// reads/writes through the System.Array reflection surface, whose runtime helpers
     /// dispatch on the receiver's own type-info.</summary>
     internal sealed record MdArrayItfInfo(ClassInfo Wrapper, MethodInfo Ctor, IReadOnlyList<ArrayItfDispatch> Dispatches);
 
     internal MdArrayItfInfo? MdArrayInterfaces { get; private set; }
 
-    private volatile bool _enumValuesArraysUsed;
-    internal bool EnumValuesArraysUsed => _enumValuesArraysUsed;
-
-    internal void NoteEnumValuesArrays()
-    {
-        _enumValuesArraysUsed = true;
-        // Runtime enum arrays can lack a static E[] token. Their non-generic
-        // interfaces use the existing element-agnostic Array reflection wrapper.
-        NoteMdArrayUse();
-    }
-
     private bool _mdArrayUsed;
     private bool _sharedArrayDispatchUsed;
     private bool _mdArrayEnumerationReached;
 
-    /// <summary>Notes that the program can materialize or see a non-SZ array:
-    /// an MD allocation/accessor/type token, or a runtime-rank or explicit-bound
-    /// <c>Array.CreateInstance</c>.
+    /// <summary>Notes that the program can materialize or see an array without a dispatch
+    /// map of its own: a non-SZ array (an MD allocation/accessor/type token), or one whose
+    /// type is composed at run time (<c>Array.CreateInstance</c>, <c>Type.GetEnumValues</c>,
+    /// <c>Enum.GetValuesAsUnderlyingType</c>).
     /// Requests the shared dispatch map and enumeration slots through the emit
     /// fixpoint; SZ Clone and structural dispatch request only the map.</summary>
     public void NoteMdArrayUse()
@@ -5308,7 +5299,7 @@ internal sealed partial class Compilation
     private static bool IsArrayStructuralInterface(ClassInfo itf) =>
         itf.FullName is "System.Collections.IStructuralComparable" or "System.Collections.IStructuralEquatable";
 
-    internal static bool IsSharedArrayInterface(ClassInfo itf) =>
+    private static bool IsSharedArrayInterface(ClassInfo itf) =>
         itf.FullName == "System.ICloneable" || IsArrayStructuralInterface(itf);
 
     /// <summary>The six non-generic interfaces a CLR multi-dimensional array

@@ -36,6 +36,7 @@ namespace ArrayDispatch
             GenericVarianceDispatchSubset.Program.RunArrayArgumentVariance();
 #if !STRING_VARIANCE_ONLY
             ArrayInterfaceDispatchSubset.Program.RunStructural();
+            ArrayRuntimeCollectionDispatchSubset.Program.RunFactory();
 #else
             ArrayInterfaceDispatchSubset.Program.RunStructuralElement();
 #endif

@@ -26,6 +26,7 @@ namespace ListCollections
             ListSortComparerSubset.Program.ArrayElementEntry();
             ComparerDefaultSubset.Program.ObjectEntry();
             ListSortComparisonSubset.Program.CombinedEntry();
+            ListEnumSubset.Program.RunRuntimeArrays();
         }
     }
 }

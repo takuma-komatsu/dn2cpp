@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections;
 using System.Collections.Generic;
 
 namespace ListEnumSubset
@@ -47,6 +48,26 @@ namespace ListEnumSubset
             Console.WriteLine(SumVia<string>(ws, s => s.Length)); // 6*100+3 = 603
 
             return 0;
+        }
+
+        private enum Level : ushort { Low = 3, High = 9 }
+        private struct Unboxed { public int Value; }
+
+        // Nothing in this program names an array of the enum's underlying type or of the struct.
+        internal static void RunRuntimeArrays()
+        {
+            string seen = "";
+            foreach (object value in Enum.GetValuesAsUnderlyingType(typeof(Level)))
+                seen += value + "/";
+            IList values = typeof(Level).GetEnumValuesAsUnderlyingType();
+            Console.WriteLine("underlying values=" + seen + values.Count + "/" + values[1] + "/" + values.GetType().Name);
+            Console.WriteLine("factory search=" + SearchNew(typeof(Unboxed)));
+        }
+
+        private static int SearchNew(Type element)
+        {
+            IList made = Array.CreateInstance(element, 1);
+            return made.IndexOf(made[0]);
         }
     }
 }
