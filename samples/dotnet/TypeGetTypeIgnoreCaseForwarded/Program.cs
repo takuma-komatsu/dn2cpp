@@ -34,5 +34,17 @@ internal static class Program
         Console.WriteLine("nested folded local=" + (foldedLeaf == sourceLeaf));
         Console.WriteLine("nested folded forwarded=" + (foldedLeaf == targetLeaf));
         Console.WriteLine("Type.GetType staged forwarding end");
+
+        var source = typeof(TypeGetTypeIgnoreCaseForwarder.SourceTypes).Assembly;
+        Console.WriteLine("assembly forwarded=" + (source.GetType("TypeCaseCollision.Growth")
+            == typeof(TypeCaseCollision.Growth)));
+        Console.WriteLine("assembly local=" + (source.GetType("TypeCaseCollision.gROWTH") == sourceCollision));
+        Console.WriteLine("assembly folded=" + (source.GetType("typecasecollision.growth", false, true) == targetCollision));
+        Console.WriteLine("assembly nested=" + (source.GetType(targetLeaf.FullName) == targetLeaf));
+        // Only the lookup roots this array. The rank comma stays inside the type name.
+        Console.WriteLine("assembly array=" + (source.GetType("TypeCaseCollision.Growth[,]")?.GetElementType()
+            == typeof(TypeCaseCollision.Growth)));
+        Console.WriteLine("assembly unrelated=" + (source.GetType("System.String") is null));
+        Console.WriteLine("assembly qualified=" + (source.GetType("System.String, System.Private.CoreLib") is null));
     }
 }

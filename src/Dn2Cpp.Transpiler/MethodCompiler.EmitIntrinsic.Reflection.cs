@@ -660,9 +660,7 @@ internal sealed partial class MethodCompiler
                 Push(StackKind.Ref, "Dn2CppString*", $"dn2cpp_assembly_full_name({AssemblyNameOf(asm)})");
                 return true;
             }
-            // Assembly.GetType(name[, throwOnError[, ignoreCase]]): the type-name
-            // registry restricted to the receiver assembly's rows (the global
-            // Type.GetType(string) resolves across every loaded assembly).
+            // Assembly.GetType starts at the receiver's definitions and forwarders.
             case ("System.Reflection.Assembly", "GetType")
                 when sig.ParameterTypes.Length is >= 1 and <= 3 && sig.ParameterTypes[0].IsString:
             {
