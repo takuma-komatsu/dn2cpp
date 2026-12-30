@@ -27,6 +27,7 @@ internal static class Program
             Console.WriteLine(HotUpdatePatch.InterpretedObjectBinding.Run());
             Console.WriteLine(HotUpdatePatch.InterpretedFilterSubset.Run());
             Console.WriteLine(HotUpdatePatch.InterpretedInterfaceSubset.Run());
+            Console.WriteLine(HotUpdatePatch.InterpretedInterfaceSubset.RunBindings());
             return;
         }
         if (args.Length > 0 && args[0] == "--type-getter-signature")

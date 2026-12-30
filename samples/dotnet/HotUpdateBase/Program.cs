@@ -89,6 +89,18 @@ public abstract class Rack : IDescribable
     public abstract int Weight();
 }
 
+// Shares a member with IDescribable, so one method can implement both.
+public interface ILabeled
+{
+    string Describe();
+}
+
+// Only patch types derive from it. A base call binds the compiled body.
+public class LabeledStand : Stand, ILabeled
+{
+    public Describer BindBase() => base.Describe;
+}
+
 // A stateful AOT class the hot-update interpreter touches from patch code:
 // instance + static fields, a constructor, an instance method, a virtual
 // method (overridden below), and a static helper. The patch import roots
@@ -117,6 +129,7 @@ public class Counter
     public static Describer? BindingIdentityProbe;
     public static Describer? FilterProbe;
     public static Describer? InterfaceProbe;
+    public static Describer? InterfaceBindingProbe;
     // A patch-constructed receiver below GlassShelf, which Main reflects over.
     public static Shelf? PatchShelf;
     // A patch-constructed receiver below Plaque, which Main reflects over.
@@ -216,6 +229,30 @@ public class Counter
     public static string RenderVia(IDescribable d)
     {
         return "via " + d.Describe() + "#" + d.Weight();
+    }
+
+    // Compiled bindings over a patch receiver, one through each slot that enters its method.
+    public static string CompareInterfaceBindings(IDescribable d)
+    {
+        return CompareBindings(d.Describe, ((ILabeled)d).Describe);
+    }
+
+    public static string CompareClassBindings(LabeledStand s)
+    {
+        return CompareBindings(((ILabeled)s).Describe, s.Describe) + " base " + CompareBindings(s.BindBase(), s.Describe);
+    }
+
+    // Reflection binds through the abstract declaration and through the interface it implements.
+    public static string CompareReflectedBindings(Rack rack) =>
+        Delegate.CreateDelegate(typeof(ObjectHasher), rack, typeof(Rack).GetMethod("Weight")!)
+            .Equals(Delegate.CreateDelegate(typeof(ObjectHasher), rack, typeof(IDescribable).GetMethod("Weight")!)).ToString();
+
+    public static string BindsTarget(Describer d, IDescribable target) => ReferenceEquals(d.Target, target).ToString();
+
+    public static string CompareBindings(Describer a, Describer b)
+    {
+        bool same = a.Equals(b);
+        return same + "/" + (!same || a.GetHashCode() == b.GetHashCode()) + "/" + (Delegate.Remove(a, b) is null);
     }
 
     // Delegate-typed parameter surfaces: patch code hands its own delegates
@@ -1389,6 +1426,8 @@ internal static class Program
             Console.WriteLine(Counter.FilterProbe());
         if (Counter.InterfaceProbe is not null)
             Console.WriteLine(Counter.InterfaceProbe());
+        if (Counter.InterfaceBindingProbe is not null)
+            Console.WriteLine(Counter.InterfaceBindingProbe());
     }
 
     private static string Describe(MethodInfo method)

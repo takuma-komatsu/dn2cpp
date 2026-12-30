@@ -1354,7 +1354,9 @@ delegate `newobj` captures the target into it and installs the delegate's
 thunk as `method` with the closure as `target`. `dn2cpp_interp_dgcall`
 recovers `(image, methodIdx, boundThis)` from the closure, prepends the bound
 `this` for an instance patch method (otherwise the frame is the invoke
-arguments alone), and runs the method as an ordinary interpreted frame. An
+arguments alone), and runs the method as an ordinary interpreted frame. Each
+binding builds its own closure, so delegate equality and hashing read its image,
+method index and receiver, and `Delegate.Target` reports the receiver. An
 `ldftn` on a base-image instance method instead builds an "AOT" closure whose
 delegate entry becomes the delegate's `method` directly (the natural AOT
 delegate, no interpreter hop). Capture consults the base image, not the BPI:

@@ -520,7 +520,9 @@ public static class ReflectionEmitProbe
         Console.WriteLine("interface " + Measure<string>(whole) + " " + Measure<int>(whole) + " " + Measure<string>(nested) + " "
             + Measure(new Counter()) + " " + read.Method.DeclaringType + " " + live.GetInterfaces().Length + " " + say.Method.DeclaringType);
         Console.WriteLine("mapped " + Measure<long>(whole) + " " + Measure<long>(nested) + " " + Measure<short>((IScale)nested) + " "
-            + Measure<byte>((IScale)whole) + " " + ((IPanel)whole).Unit() + " " + speak.Method.Name + " " + (read == speak));
+            + Measure<byte>((IScale)whole) + " " + ((IPanel)whole).Unit() + " " + speak.Method.Name + " " + (read == speak)
+            + " " + (Reflected(typeof(Dial), "Read") == Reflected(nested.GetType(), "Speak")));
+        Delegate Reflected(Type type, string name) => Delegate.CreateDelegate(typeof(Func<string>), nested, type.GetMethod(name, Type.EmptyTypes)!);
         Console.WriteLine("panel " + ((IPanel)whole).Show(new Valve.State()) + "," + ((IPanel)whole).Show(new Pump.State()));
         Console.WriteLine("parts " + live.GetMethod("Parts")!.Invoke(null, null) + " " + live.GetMethod("Spares")!.Invoke(null, null));
 

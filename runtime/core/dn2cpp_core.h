@@ -1790,9 +1790,9 @@ bool dn2cpp_delegate_selected_key(const Dn2CppDelegateMethodIdentity* identity,
     const Dn2CppTypeInfo* receiver, const Dn2CppTypeInfo*& owner, int32_t& token,
     int32_t* selectedArgCount = nullptr, const Dn2CppTypeInfo* const** selectedArgs = nullptr);
 
-// The interpreter registers exact selected rows without linking its object into
-// programs which never load a patch.
-using Dn2CppPatchVirtualMethodResolver = Dn2CppMetadataHandle<Dn2CppMethodInfo> (*)(const Dn2CppTypeInfo*, int32_t);
+// The interpreter registers the interpreted method that fills a class slot, or {} where a
+// compiled one does, without linking its object into programs which never load a patch.
+using Dn2CppPatchVirtualMethodResolver = Dn2CppInterfaceMethodTarget (*)(const Dn2CppTypeInfo*, int32_t);
 void dn2cpp_set_patch_virtual_method_resolver(Dn2CppPatchVirtualMethodResolver resolver);
 
 // A generic virtual method row has no slot: a reflective call and the BPI import
@@ -1907,6 +1907,17 @@ struct Dn2CppReflBind : Dn2CppObject
 static_assert(sizeof(Dn2CppReflBind) == 5 * sizeof(void*) + 8);
 // The node's header type-info (identity tag only; never a managed Type).
 extern const Dn2CppTypeInfo dn2cpp_reflbind_type;
+
+// The target of a delegate that a file patch makes over a method of its own: the method
+// and the receiver it captured, null for a static one. The type-info is an identity tag.
+struct Dn2CppInterpImage;
+struct Dn2CppPatchBind : Dn2CppObject
+{
+    const Dn2CppInterpImage* img;
+    Dn2CppObject* boundThis;
+    uint32_t methodIdx;
+};
+extern const Dn2CppTypeInfo dn2cpp_patchbind_type;
 
 // One row per emitted delegate class: its type-info + the reflection-bind
 // trampoline for its Invoke signature. Emitted by CppEmitter — real rows only
