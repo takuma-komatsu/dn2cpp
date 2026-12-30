@@ -5130,10 +5130,10 @@ internal sealed partial class Compilation
             ResolveNamedTypeScope(parsed, null, ignoreCase, app, result, noteNamed, site);
         else
             foreach (var assembly in assemblies)
-                ResolveNamedTypeScope(parsed, new List<Module> { assembly }, ignoreCase, app, result, noteNamed, site);
+                ResolveNamedTypeScope(parsed, assembly, ignoreCase, app, result, noteNamed, site);
     }
 
-    private void ResolveNamedTypeScope(global::Dn2Cpp.ReflectionTypeName parsed, List<Module>? scope, bool ignoreCase,
+    private void ResolveNamedTypeScope(global::Dn2Cpp.ReflectionTypeName parsed, Module? scope, bool ignoreCase,
         ReflectionApplication app, RResolved result, bool noteNamed, int site)
     {
         var formed = new RResolved();
@@ -5178,9 +5178,9 @@ internal sealed partial class Compilation
         return type;
     }
 
-    /// <summary>Resolves a parsed name the way Type.GetType searches: the named assembly
-    /// when qualified, after the type forwarders it declares (a framework facade the load
-    /// set omits forwards to CoreLib), otherwise the calling assembly and then CoreLib. A
+    /// <summary>An Assembly receiver or a Type.GetType qualifier starts the search
+    /// in that assembly and follows its forwarders. Unqualified Type.GetType
+    /// searches the calling assembly and then CoreLib. A
     /// miss is a legitimate null result. <paramref name="ignoreCase"/> matches as the
     /// runtime's assembly-scoped lookup does, folding ASCII case. With
     /// <paramref name="app"/>, a closed generic name the program never instantiates forms
@@ -5188,11 +5188,13 @@ internal sealed partial class Compilation
     /// reporting at <paramref name="site"/> when that is a site index; what it yields
     /// without the closed class itself lands in <paramref name="formed"/>.
     /// <paramref name="unknown"/> says why a name has no answer the model can name.</summary>
-    private TypeDesc? ResolveParsedTypeName(global::Dn2Cpp.ReflectionTypeName name, Module caller, List<Module>? searched,
+    private TypeDesc? ResolveParsedTypeName(global::Dn2Cpp.ReflectionTypeName name, Module caller, Module? searched,
         bool ignoreCase, out string? unknown, ReflectionApplication? app = null, RResolved? formed = null, int site = -1,
         bool metadataType = false)
     {
         unknown = null;
+        if (searched is not null && name.AssemblyName is not null)
+            return null;
         string top = name.TopLevelName;
         if (ignoreCase && (searched is null || name.GenericArguments.Length > 0 || !IsAscii(top)
                 || name.NestedNames.Any(n => !IsAscii(n))))
@@ -5202,14 +5204,14 @@ internal sealed partial class Compilation
         }
         int dot = top.LastIndexOf('.');
         var key = dot < 0 ? ("", top) : (top.Substring(0, dot), top.Substring(dot + 1));
-        var scope = new List<Module>();
-        if (searched is not null)
-            scope.AddRange(searched);
-        else if (name.AssemblySimpleName is { } simple)
-            scope.AddRange(QualifiedScope(simple, key.Item1, key.Item2));
+        List<Module> scope;
+        if (searched is not null && searched.Reader.ExportedTypes.Count == 0)
+            scope = [searched];
+        else if ((searched?.AssemblyName ?? name.AssemblySimpleName) is { } simple)
+            scope = QualifiedScope(simple, key.Item1, key.Item2, ignoreCase);
         else
         {
-            scope.Add(caller);
+            scope = [caller];
             foreach (var module in Modules)
                 if (module.AssemblyName is "System.Private.CoreLib" or "mscorlib" && module != caller)
                     scope.Add(module);
@@ -5237,14 +5239,15 @@ internal sealed partial class Compilation
             foreach (var candidate in candidates)
                 if (candidate.Item1 == module && module.Reader.GetTypeDefinition(candidate.Item2).GetDeclaringType().IsNil)
                 {
-                    if (found is not null && found.Value.Handle != candidate.Item2)
+                    if (found is not null && (found.Value.Module != module || found.Value.Handle != candidate.Item2))
                     {
                         unknown = "the type name \"" + top + "\", which names more than one type";
                         return null;
                     }
                     found = (candidate.Item1, candidate.Item2);
                 }
-            if (found is not null)
+            // A folded local name can compete with a forwarder. Only the runtime ranks them.
+            if (found is not null && !ignoreCase)
                 break;
         }
         if (found is not { } definition)
@@ -5316,7 +5319,7 @@ internal sealed partial class Compilation
     /// <summary>The modules a type name qualified by assembly <paramref name="simple"/> is
     /// searched in: that assembly and where its forwarder row for the name leads. A
     /// framework facade the load set omits forwards to CoreLib.</summary>
-    private List<Module> QualifiedScope(string simple, string ns, string name)
+    private List<Module> QualifiedScope(string simple, string ns, string name, bool ignoreCase)
     {
         var scope = new List<Module>();
         for (int hops = 0; hops <= Modules.Count; hops++)
@@ -5333,8 +5336,8 @@ internal sealed partial class Compilation
                     {
                         var exported = reader.GetExportedType(h);
                         if (exported.Implementation.Kind == HandleKind.AssemblyReference
-                            && reader.StringComparer.Equals(exported.Name, name)
-                            && reader.StringComparer.Equals(exported.Namespace, ns))
+                            && reader.StringComparer.Equals(exported.Name, name, ignoreCase)
+                            && reader.StringComparer.Equals(exported.Namespace, ns, ignoreCase))
                             next = reader.GetString(reader.GetAssemblyReference((AssemblyReferenceHandle)exported.Implementation).Name);
                     }
                 }

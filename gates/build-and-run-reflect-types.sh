@@ -7,7 +7,7 @@
 # Type.GetType(name, throwOnError, ignoreCase) keeps caller/CoreLib lookup and case-collision order.
 # Type.GetTypeFromCLSID evaluates arguments in order and honors throwOnError without COM.
 # Type and assembly lookup resolve retained Unicode names, including structural spellings.
-# Forwarded names resolve in the target assembly again after the source finds a match.
+# Type.GetType and Assembly.GetType resolve forwarded names again in the target assembly.
 # Nonempty string MemberwiseClone copies preserve UTF-16 contents and collection safety natively.
 # Runtime generic template invocation, member rows, hidden contexts and boxed-value copies.
 # Assembly.Load distinguishes null AssemblyName objects and missing/empty simple names.
@@ -578,6 +578,9 @@ gate_extra_asserts() {
         '!Q.Alpha`1' '!Q.Alpha`1+Mid`1' '!Q.aLpha`1' '!Q.aLpha`1+Mid`1' || return $?
     gate_output witness "$native" 'Type.GetType staged forwarding end' --count any --policy crlf \
         || { echo 'FAIL: staged forwarder section did not finish' >&2; return 1; }
+    gate_output witness "$native" --count 1 --policy crlf 'assembly forwarded=True' 'assembly local=True' \
+        'assembly folded=True' 'assembly nested=True' 'assembly array=True' \
+        'assembly unrelated=True' 'assembly qualified=True' || return $?
 }
 corelib_diff_gate TypeGetTypeIgnoreCaseForwarded \
     -r "samples/dotnet/TypeGetTypeIgnoreCase/bin/$CONFIG/$TFM/TypeGetTypeIgnoreCase.dll" \
