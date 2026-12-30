@@ -1039,6 +1039,7 @@ internal static partial class CoreIntrinsics
     private static readonly Dictionary<string, string> s_runtimeOwnedNestedTypeInfo = new()
     {
         ["System.TimeProvider+SystemTimeProviderTimer"] = "&dn2cpp_timeprovider_timer_type",
+        ["System.Runtime.CompilerServices.YieldAwaitable+YieldAwaiter"] = "&dn2cpp_yield_awaiter_type",
     };
 
     // Leaf simple names of the rows above: the O(1) guard that keeps the reflection-name
@@ -1065,7 +1066,6 @@ internal static partial class CoreIntrinsics
     /// namespace could match.</para></summary>
     private static readonly Dictionary<string, string> s_runtimeTypeInfoNotRowed = new()
     {
-        ["dn2cpp_yield_awaiter_type"] = "erasure: YieldAwaitable+YieldAwaiter is nested, and its FullName is the bare \"YieldAwaiter\"",
         ["dn2cpp_threadlocal_type"] = "shared layout prototype; closed ThreadLocal<T> instances use emitted handles",
         ["dn2cpp_blockingcollection_type"] = "shared layout prototype; closed BlockingCollection<T> instances use emitted handles",
         ["dn2cpp_array_i4_type"] = "erasure: the conservative shared int32[] handle a runtime-allocated array carries; the precise identity is ti_arr_Int32",

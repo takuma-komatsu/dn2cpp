@@ -201,7 +201,7 @@ internal sealed class RuntimeImports
     // What signatures state about external types, and the live types asked so far.
     private readonly Dictionary<string, bool> _isValueType = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Type?> _live = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _byRefLikeGenerics = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Type> _genericValueTypes = new(StringComparer.Ordinal);
 
     private static string LiveName(TypeDesc type) =>
         string.IsNullOrEmpty(type.ExternalAssembly) ? type.ExternalName! : type.ExternalName + ", " + type.ExternalAssembly;
@@ -212,9 +212,11 @@ internal sealed class RuntimeImports
     internal bool IsValueType(TypeDesc type) =>
         _isValueType.TryGetValue(LiveName(type), out bool known) ? known : TypeOf(type).IsValueType;
 
-    // A generic instantiation is by-ref-like as its definition is.
-    internal bool IsByRefLike(TypeDesc type) => type.Kind == TypeKind.ExternalGeneric
-        ? _byRefLikeGenerics.Contains(LiveName(type)) : TypeOf(type).IsByRefLike;
+    // A generic instantiation is by-ref-like, or an enum, as its definition is.
+    private Type? KindOf(TypeDesc type) => type.Kind == TypeKind.ExternalGeneric
+        ? _genericValueTypes.GetValueOrDefault(LiveName(type)) : TypeOf(type);
+
+    internal bool IsByRefLike(TypeDesc type) => KindOf(type) is { IsByRefLike: true };
 
     // The only place a name becomes a live type: every fact the converter needs about
     // an external type, beyond what its signature states, is asked of this Type.
@@ -241,7 +243,7 @@ internal sealed class RuntimeImports
     }
 
     // The primitive an enum stores, null for any other value type.
-    internal PrimitiveTypeCode? EnumStorage(TypeDesc type) => TypeOf(type) is { IsEnum: true } live
+    internal PrimitiveTypeCode? EnumStorage(TypeDesc type) => KindOf(type) is { IsEnum: true } live
         ? Compilation.WellKnownPrimitive(live.GetEnumUnderlyingType().FullName!)!.Primitive : null;
 
     private void Bind(string key, string[] binding)
@@ -264,8 +266,8 @@ internal sealed class RuntimeImports
             Types.TryAdd(key, Live.Constructed(definition, arguments));
         var instantiation = compiled ?? TypeDesc.MakeExternalGeneric(key, arguments);
         NoteKind(instantiation, isValueType);
-        if (isValueType && TypeOf(definition).IsByRefLike)
-            _byRefLikeGenerics.Add(LiveName(instantiation));
+        if (isValueType)
+            _genericValueTypes[LiveName(instantiation)] = TypeOf(definition);
         return instantiation;
     }
 

@@ -74,7 +74,11 @@ internal sealed partial class CppEmitter
 
         private readonly Dictionary<string, ConstraintDefinition> _constraintDefinitions = new(StringComparer.Ordinal);
         private readonly HashSet<string> _genericDefinitionRoots = new(StringComparer.Ordinal);
+        // Fixed once every definition with member rows is noted; one that joins later has none.
+        private HashSet<string>? _memberDefinitions;
         private int _constraintSequence;
+
+        private bool IsIdentityOnlyDefinition(string key) => _memberDefinitions is { } described && !described.Contains(key);
 
         private ConstraintSignature[] ConstraintTypes(Module module, GenericParameterHandle handle)
         {
@@ -179,6 +183,11 @@ internal sealed partial class CppEmitter
             }
             foreach (var method in RuntimeOwnedRows().Concat(_e._referencedIntrinsicTis.SelectMany(ReferencedIntrinsicHelperRows)).ToList())
                 NoteMemberMethodConstraints(method);
+            // An enum of a referenced assembly has a handle without a layout.
+            foreach (var cls in _c.ReferencedTypes.Where(c => c.IsEnum && !_e.IsCanonicalWorld(c))
+                         .OrderBy(c => c.CppName, StringComparer.Ordinal).ToList())
+                if (_e.GenericDefInfo(cls) is { } generic)
+                    NoteConstraintDefinition(generic.DefName, TypeDesc.MakeClass(cls));
             foreach (string name in _c.TypeofOpenGenericDefs.Keys.ToList())
                 NoteConstraintDefinition(name);
             NoteGenericDefinitionMemberTypes();
@@ -305,9 +314,10 @@ internal sealed partial class CppEmitter
                 string baseType = definition.Base is { } b ? RenderConstraintSignature(b, ConstraintRecipeUse.Ancestry) : "nullptr";
                 string interfaces = RenderConstraintVector(definition.Interfaces, ConstraintRecipeUse.Ancestry);
                 string symbol = "constraint_type_" + _constraintSequence++;
-                bool available = !_c.TrimsReflection || definition.Module == _c.AppModule
-                    || _genericDefinitionRoots.Contains(definition.Name) || _c.KeepsRequestedDefinitionMembers(definition.Name)
-                    || _c.Classes.Any(c => c.Module == definition.Module && c.Handle == definition.Handle && _c.KeepsReflectionMetadata(c));
+                bool available = !IsIdentityOnlyDefinition(pair.Key)
+                    && (!_c.TrimsReflection || definition.Module == _c.AppModule
+                        || _genericDefinitionRoots.Contains(definition.Name) || _c.KeepsRequestedDefinitionMembers(definition.Name)
+                        || _c.Classes.Any(c => c.Module == definition.Module && c.Handle == definition.Handle && _c.KeepsReflectionMetadata(c)));
                 bool constraintsAvailable = available || _c.KeepsRequestedDefinitionConstraints(definition.Name);
                 if (!available)
                     _e._strippedGenericMetadata.Add(definition.Name);

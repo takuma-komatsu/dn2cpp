@@ -526,6 +526,10 @@ reflection through `GetType()` can use the selected members on the runtime type.
 A constant-name `GetNestedType` on a known owner applies the selected nested
 type's mask. For a closed nested type identified by a constant type name or a
 `typeof` token, `DeclaringType` exposes the members its declaring type requests.
+An image that reads `DeclaringType` or `ReflectedType` has a handle for the type
+around each of its nested types. Where nothing else uses that type, the handle
+carries its identity, formal parameters and ancestry, and a query for its members
+refuses. A nested type whose enclosing type is unknown refuses `DeclaringType`.
 A `DynamicDependency` on an application or library constructor, method or
 field is followed only when its source is reached. Both the transpiler and
 ILDiet decode the attribute by namespace and name, including library-local
@@ -1598,11 +1602,12 @@ The field-free `IsGenericTypeParameter`, `IsGenericMethodParameter`,
 retain their CoreLib IL. `Type.Attributes` and the layout predicates dispatch
 through `Type.GetAttributeFlagsImpl`, reading native `ilAttrs` on runtime
 handles and generated subclass vtable slots on managed `Type` subclasses;
-runtime-owned sequential value-type handles stamp their ECMA `TypeAttributes`
-word rather than relying on AutoLayout synthesis. `MemberInfo`'s protected
-constructor likewise retains its managed body for user subclasses; its abstract
-identity getters dispatch through those subclasses' ordinary virtual slots as
-well as native member handles.
+runtime-owned handles stamp their ECMA `TypeAttributes` word where the handle's
+flags do not give it, as for sequential value types. `BaseType` of `Timer` and
+`WaitHandle` is `Object` in an image that does not define `MarshalByRefObject`.
+`MemberInfo`'s protected constructor likewise retains its managed body for user
+subclasses; its abstract identity getters dispatch through those subclasses'
+ordinary virtual slots as well as native member handles.
 
 The exact managed `RuntimeHelpers.IsPrimitiveType(CorElementType)` and
 `CanPrimitiveWiden(CorElementType, CorElementType)` helpers retain their real IL.

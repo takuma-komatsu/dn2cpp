@@ -59,6 +59,11 @@ namespace XAsmGenericMethod
             Console.WriteLine(Generated());
             Console.WriteLine(XGenericMethodLib.CollisionProbe.Run());
             Console.WriteLine(XAsmGenericMethod.CollisionProbe.Run());
+
+            // An enum nested in the library's generic type has its definition there.
+            Type state = typeof(Feed<int>.State).GetGenericTypeDefinition();
+            if (state.GetGenericArguments().Length != 1 || !Enum.IsDefined(state, "Active"))
+                throw new InvalidOperationException("incomplete definition: " + state);
         }
     }
 }

@@ -1198,6 +1198,16 @@ internal sealed partial class Compilation
     /// <summary>Whether a shipped body reads <c>Delegate.Method</c>.</summary>
     internal bool ReadsDelegateMethod => _delegateMethodRead;
 
+    /// <summary>Whether a shipped body reads <c>DeclaringType</c> or <c>ReflectedType</c>: only
+    /// then does a nested type need a handle for the type around it.</summary>
+    internal bool ReadsDeclaringType { get; private set; }
+
+    internal void NoteDeclaringTypeRead()
+    {
+        if (Phase == EmitPhase.Emission)
+            ReadsDeclaringType = true;
+    }
+
     /// <summary>Whether <paramref name="m"/>'s method row must survive the unreached-row
     /// trim: <c>Delegate.Method</c> answers a delegate's declaration from it even when
     /// every receiver overrides the body.</summary>
@@ -5602,8 +5612,13 @@ internal sealed partial class Compilation
     // attribute table, and System.Attribute gets the array handle a filter names.
     private bool _reflectionAttrUsed;
 
+    /// <summary>Whether an emitted enum carries its attribute rows. Interpreted code can read
+    /// them in an image whose own program does not.</summary>
+    internal bool ReadsEnumAttributes => _reflectionAttrUsed || _hotUpdateBase || RuntimeIL;
+
     // The full names of FRAMEWORK-module classes a reachable USER-module body names
-    // with a type token (`ldtoken <type>` — typeof). Recorded by ScanBodyForGenerics
+    // with a type token (`ldtoken <type>` — typeof), or as the filter of an attribute
+    // read (ApplyAttributeRead). Recorded by ScanBodyForGenerics
     // off the already-resolved token (no extra decode; recording every named class
     // rather than testing attribute-hood keeps the record decode-free — a base-chain
     // walk would read shapes the scan otherwise never asks for). Consumed by
@@ -5619,7 +5634,7 @@ internal sealed partial class Compilation
     private readonly HashSet<string> _userTypeofNamedFrameworkTypes = new();
 
     /// <summary>Whether a framework-declared attribute class is reflectable because a
-    /// reachable user-module body named it with typeof — the bounded widening of
+    /// reachable user-module body named it with typeof or read it — the bounded widening of
     /// <see cref="DecodeCustomAttributes"/>'s non-framework keep rule.</summary>
     internal bool IsUserTypeofNamedFrameworkType(string fullName) =>
         _userTypeofNamedFrameworkTypes.Contains(fullName);

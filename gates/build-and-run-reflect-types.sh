@@ -14,6 +14,8 @@
 # Single-attribute queries construct every match before ambiguity or a later constructor fault.
 # Runtime exception Object-family lookups retain declaring types and callable handles.
 # Nested generic type names agree through typeof, GetType and delegate declaring types.
+# An enum nested in a generic type has its definition, arguments and CLR name.
+# DeclaringType of a nested type answers where nothing else uses the type around it.
 # Array Object.GetType keeps its allocation element type across contents and escapes.
 # A template body that calls through a function pointer over its type parameter never
 # returns a wrong result: its .NET-diffed lines print alike for a refusal and a correct
@@ -185,7 +187,9 @@
 # .NET; its one frozen divergence is the boundary's negative, [Browsable]
 # applied but typeof-named nowhere, whose row stays dropped so the untyped
 # enumeration reports 1 attribute where real .NET reports 2 (the IL2CPP-
-# managed-stripping bound).
+# managed-stripping bound). Its tail reads the attributes of an enum type itself,
+# the application's and the framework's, and a framework attribute that only the
+# type argument of GetCustomAttribute<T> names.
 #
 # The interface-table residue section (ReflectGenericSubset.RunItfResidue) is NOT
 # about generic reflection, whatever the namespace it sits in says. Its subject is
@@ -456,11 +460,12 @@ gate_type_gettype_ignorecase_asserts() {
         'null name 2=ArgumentNullException:typeName' 'null name 3=ArgumentNullException:typeName' \
         'null name 4=ArgumentNullException:typeName' || return $?
 
-    # An open leaf resolves without registering its enclosing types. Constructed
-    # types, including a nested struct with repeated arguments, still own registry rows.
+    # The program reads DeclaringType, so the types around an open leaf own registry
+    # rows as well. Constructed types, including a nested struct with repeated
+    # arguments, own them too.
     gate_type_registry_names "$out" 'DelegateBaseTypeSubset.GenericOwner`1+Handler`1' \
-        '!DelegateBaseTypeSubset.GenericOwner`1' 'Q.Alpha`1+Mid`1+Leaf`1' 'Q.aLpha`1+Mid`1+Leaf`1' \
-        '!Q.Alpha`1' '!Q.Alpha`1+Mid`1' '!Q.aLpha`1' '!Q.aLpha`1+Mid`1' \
+        'DelegateBaseTypeSubset.GenericOwner`1' 'Q.Alpha`1+Mid`1+Leaf`1' 'Q.aLpha`1+Mid`1+Leaf`1' \
+        'Q.Alpha`1' 'Q.Alpha`1+Mid`1' 'Q.aLpha`1' 'Q.aLpha`1+Mid`1' \
         '!System.IEquatable_Int32' '@^ti_System_IEquatable_Int32$' '@RegistryOuter.*Entry' '@^ti_md_.*RegistryOuter.*Entry' || return $?
     local scenario=structural-type-names
     gate_capture_ok "$out/$scenario-native" run_bounded "$out/ReflectTypes$EXE_EXT" "$scenario" || return $?
@@ -538,7 +543,7 @@ gate_extra_asserts() {
     gate_capture_ok "$1/nested-metadata-oracle" run_bounded dotnet "$_CG_APP" nested-metadata
     gate_capture_ok "$1/nested-metadata-native" run_bounded "$1/ReflectTypes$EXE_EXT" nested-metadata
     gate_output compare "$1/nested-metadata-native.stdout" "$1/nested-metadata-oracle.stdout" --policy crlf
-    gate_output witness "$1/nested-metadata-native.stdout" 'nested metadata end' --count 1 --policy crlf
+    gate_output witness "$1/nested-metadata-native.stdout" 'nested metadata end' 'nested generic enum end' 'enclosing types end' --count 1 --policy crlf
     if grep -E '^// ReflectNestedSubset[.]MetadataOwner.*::(Uncalled|[.]ctor)' "$1"/generated*.cpp; then
         echo 'FAIL: nested metadata retained executable bodies' >&2
         return 1
@@ -575,6 +580,8 @@ gate_extra_asserts() {
     gate_output witness "$native" 'nested folded forwarded=False' --count any --policy crlf \
         || { echo 'FAIL: losing nested forwarder was selected' >&2; return 1; }
 
+    # An open leaf resolves without registering its enclosing types, which only a
+    # program that reads DeclaringType keeps.
     gate_type_registry_names "$1" 'Q.Alpha`1+Mid`1+Leaf`1' 'Q.aLpha`1+Mid`1+Leaf`1' \
         '!Q.Alpha`1' '!Q.Alpha`1+Mid`1' '!Q.aLpha`1' '!Q.aLpha`1+Mid`1' || return $?
     gate_output witness "$native" 'Type.GetType staged forwarding end' --count any --policy crlf \
@@ -1116,9 +1123,9 @@ gate_extra_asserts() {
 }
 DN2CPP_GATE_EXTRA_INPUTS="${DN2CPP_GATE_EXTRA_INPUTS:-} gates/fixtures/check-packed-reflection-rows.py" \
 DN2CPP_STRICT_COMPLETION=1 ordinary_fixture_diff_gate ReflectTypes UnreadAttributeRowsOnly --no-ildiet
-unset -f gate_run_oracle
 unset -f gate_extra_asserts
 DN2CPP_STRICT_COMPLETION=1 ordinary_fixture_diff_gate ReflectTypes DataOnlyAttributeRowsOnly --no-ildiet
+unset -f gate_run_oracle
 signature_abstract_refusal() {
     local file="$1" name="$2"
     gate_output match-record "$file" "^sigabstract $name Mixed .*: this closed generic instantiation has no compiled code; fix: name the closed generic instantiation statically\$" --count any --policy crlf
@@ -1443,7 +1450,8 @@ unset -f gate_extra_asserts
 
 # Unknown generic arguments retain no executable target. Independent static calls,
 # finite constraint proofs and bodyless runtime-template identity remain usable.
-# Freeze missing-code refusals and site diagnostics in both sharing modes.
+# Freeze missing-code refusals and site diagnostics in both sharing modes, with the
+# member rows kept: a trimmed type refuses the lookup before a missing body can answer.
 # Invalid arguments must be rejected before looking for AOT code.
 closed_generic_asserts() {
     local out="$1" project="$2" report="$1-report" native oracle line kind assembly method offset api reason fix type prefix before
@@ -1509,7 +1517,7 @@ closed_generic_asserts() {
 gate_extra_asserts() {
     closed_generic_asserts "$1" ClosedGenericDiagnosticsOnly
 }
-closed_generic_flags=(--no-ildiet)
+closed_generic_flags=(--no-ildiet --reflection-trim-level none)
 closed_generic_rows=(
     $'ClosedGeneric\tClosedGenericDiagnosticsOnly\tClosedGenericDiagnostics.Program::InvalidArray()\tIL_001d\tSystem.Type.MakeGenericType(Type[])\tthe constraints of ClosedGenericDiagnostics.NeedsDispose`1 over these type arguments cannot be decided ahead of time, and it has no runtime-instantiation template; only instantiations the program names resolve\tname the closed generic instantiation statically'
     $'ClosedGeneric\tClosedGenericDiagnosticsOnly\tClosedGenericDiagnostics.Program::InvalidInvariant()\tIL_001d\tSystem.Type.MakeGenericType(Type[])\tthe constraints of ClosedGenericDiagnostics.NeedsTag`1 over these type arguments cannot be decided ahead of time, and it has no runtime-instantiation template; only instantiations the program names resolve\tname the closed generic instantiation statically'
@@ -1550,7 +1558,7 @@ DN2CPP_SAMPLE_PROJECT_DIR=samples/dotnet/ReflectTypes DN2CPP_STRICT_COMPLETION=1
 gate_extra_asserts() {
     closed_generic_asserts "$1" ClosedGenericDiagnosticsUnshared
 }
-closed_generic_flags=(--no-ildiet --no-shared-generics)
+closed_generic_flags=(--no-ildiet --no-shared-generics --reflection-trim-level none)
 closed_generic_rows=(
     $'ClosedGeneric\tClosedGenericDiagnosticsUnshared\tClosedGenericDiagnostics.Program::InvalidArray()\tIL_001d\tSystem.Type.MakeGenericType(Type[])\tthe constraints of ClosedGenericDiagnostics.NeedsDispose`1 over these type arguments cannot be decided ahead of time, and it has no runtime-instantiation template; only instantiations the program names resolve\tname the closed generic instantiation statically'
     $'ClosedGeneric\tClosedGenericDiagnosticsUnshared\tClosedGenericDiagnostics.Program::InvalidInvariant()\tIL_001d\tSystem.Type.MakeGenericType(Type[])\tthe constraints of ClosedGenericDiagnostics.NeedsTag`1 over these type arguments cannot be decided ahead of time, and it has no runtime-instantiation template; only instantiations the program names resolve\tname the closed generic instantiation statically'

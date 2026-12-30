@@ -14,8 +14,12 @@
 
 // Each static type-info bakes its interned Type companion in (lock-free typeof/GetType).
 extern const Dn2CppType dn2cpp_stringbuilder_type_obj;
+static constexpr Dn2CppTypeReflection dn2cpp_stringbuilder_type_reflection_rows[] = {
+    dn2cpp_native_type_identity(nullptr, DN2CPP_TA_OMITTED_PUBLIC_DEFAULT_CTOR, DN2CPP_TA_SEALED_SERIALIZABLE) };
+static constexpr Dn2CppMetadataHandle<Dn2CppTypeReflection> dn2cpp_stringbuilder_type_reflection{
+    dn2cpp_stringbuilder_type_reflection_rows };
 const Dn2CppTypeInfo dn2cpp_stringbuilder_type =
-    dn2cpp_ti_with_typeobject({ "System.Text.StringBuilder", nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppStringBuilder), 0, 0, 0, 0, 0, dn2cpp_default_ctor_reflection }, &dn2cpp_stringbuilder_type_obj);
+    dn2cpp_ti_with_typeobject({ "System.Text.StringBuilder", nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppStringBuilder), 0, DN2CPP_TF_SEALED, 0, 0, 0, dn2cpp_stringbuilder_type_reflection }, &dn2cpp_stringbuilder_type_obj);
 const Dn2CppType dn2cpp_stringbuilder_type_obj = { { &dn2cpp_type_type }, &dn2cpp_stringbuilder_type };
 
 // Earlier chunks need only their logical ends and capacities. The UTF-16 data

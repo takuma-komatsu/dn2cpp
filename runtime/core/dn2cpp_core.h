@@ -2880,8 +2880,7 @@ Dn2CppObject* dn2cpp_fieldref_get_raw_constant_value(Dn2CppFieldRef* f);
 Dn2CppString* dn2cpp_memberinfo_name(Dn2CppObject* m);
 Dn2CppType* dn2cpp_memberinfo_declaring_type(Dn2CppObject* m);
 // MemberInfo.ReflectedType: the mint-time-stamped type the member was obtained
-// through (see the Dn2CppFieldRef note); null for a Type receiver, mirroring
-// what DeclaringType answers there (nested-type enclosure is not modeled).
+// through (see the Dn2CppFieldRef note); a Type receiver answers its DeclaringType.
 Dn2CppType* dn2cpp_memberinfo_reflected_type(Dn2CppObject* m);
 // MemberInfo/MethodBase/MethodInfo/ConstructorInfo op_Equality: two reflected
 // handles are equal when they wrap the same underlying metadata entry AND were
@@ -3425,10 +3424,8 @@ Dn2CppString* dn2cpp_reflection_handle_tostring(Dn2CppObject* member);
 
 // ---- reflection long-tail (flags/properties over the raw ECMA words) ----
 
-// Type.Attributes: the raw ECMA TypeAttributes word. Emitted user types/enums
-// carry the real word (ilAttrs); hand-written/synthetic type-infos synthesize a
-// best-effort word from the flags bits (visibility Public — every hand-written
-// handle is a public BCL type — plus Sealed/Interface/Abstract).
+// Type.Attributes: the raw ECMA TypeAttributes word. Emitted types carry it
+// (ilAttrs), and so does a runtime-owned handle whose flags do not give it.
 int32_t dn2cpp_type_il_attrs(const Dn2CppTypeInfo* ti);
 int32_t dn2cpp_type_is_public(const Dn2CppTypeInfo* ti);
 int32_t dn2cpp_type_is_not_public(const Dn2CppTypeInfo* ti);

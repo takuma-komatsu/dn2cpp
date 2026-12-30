@@ -21,6 +21,7 @@
 # A property reports its metadata attributes, and a parameter's custom modifiers are a Type[].
 # Invoke boxes a runtime-owned struct as the return type names it and checks one as an argument.
 # A framework struct that only reflection boxes keeps its overrides.
+# A type whose handle the runtime writes reports the attributes and base of its metadata.
 # Reflected interface calls and bound delegates run on the default equality comparer,
 # whose calls over objects use the IEquatable<T> of a struct.
 # TypeInfo.GetDeclaredMethods with a name known only at run time and a lookup with Type.DefaultBinder
@@ -2334,6 +2335,7 @@ gate_output byte-witness "$_CG_OUT/gate.native.stdout" --count 1 --policy crlf \
     'runtime System.Object GetFormat(System.Type): System.Int32/True' 'runtime System.Object Clone(): 5' \
     'runtime struct result: System.Runtime.CompilerServices.TaskAwaiter`1[System.SByte]/True/5' \
     "runtime struct argument: Object of type 'System.Int32' cannot be converted to type 'System.Runtime.CompilerServices.TaskAwaiter\`1[System.SByte]'." \
+    'runtime nested result: System.Runtime.CompilerServices.YieldAwaitable+YieldAwaiter/System.Runtime.CompilerServices.YieldAwaitable' \
     'culture slots read as objects end' \
     'selected Int32 Length: 3' \
     'selected T[] Empty[T](): System.Guid[]' \

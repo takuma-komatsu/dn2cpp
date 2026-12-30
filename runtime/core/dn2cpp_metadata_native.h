@@ -24,6 +24,10 @@ constexpr Dn2CppTypeReflection dn2cpp_native_type_reflection_with_attrs(
 inline constexpr uint32_t DN2CPP_TA_SEQUENTIAL_VALUETYPE = 0x00100109u;
 inline constexpr uint32_t DN2CPP_TA_SEQUENTIAL_SERIALIZABLE_VALUETYPE = 0x00102109u;
 inline constexpr uint32_t DN2CPP_TA_NESTED_PUBLIC_SEQUENTIAL_VALUETYPE = 0x0010010Au;
+inline constexpr uint32_t DN2CPP_TA_SERIALIZABLE = 0x00102001u;
+inline constexpr uint32_t DN2CPP_TA_SEALED_SERIALIZABLE = 0x00102101u;
+inline constexpr uint32_t DN2CPP_TA_INTERNAL_SEALED = 0x00100100u;
+inline constexpr uint32_t DN2CPP_TA_NESTED_PRIVATE_SEALED = 0x00100103u;
 
 // These runtime-owned types declare a public default constructor without a row.
 inline constexpr Dn2CppTypeReflection dn2cpp_default_ctor_reflection_rows[] = {
@@ -44,6 +48,10 @@ inline constexpr Dn2CppTypeReflection dn2cpp_nonpublic_default_ctor_with_cctor_r
         DN2CPP_TA_OMITTED_NONPUBLIC_DEFAULT_CTOR | DN2CPP_TA_DECLARED_NONPUBLIC_CCTOR) };
 inline constexpr Dn2CppMetadataHandle<Dn2CppTypeReflection> dn2cpp_nonpublic_default_ctor_with_cctor_reflection{
     dn2cpp_nonpublic_default_ctor_with_cctor_reflection_rows };
+inline constexpr Dn2CppTypeReflection dn2cpp_internal_sealed_reflection_rows[] = {
+    dn2cpp_native_type_identity(nullptr, 0, DN2CPP_TA_INTERNAL_SEALED) };
+inline constexpr Dn2CppMetadataHandle<Dn2CppTypeReflection> dn2cpp_internal_sealed_reflection{
+    dn2cpp_internal_sealed_reflection_rows };
 inline constexpr Dn2CppTypeReflection dn2cpp_sequential_valuetype_reflection_rows[] = {
     dn2cpp_native_type_identity(nullptr, 0, DN2CPP_TA_SEQUENTIAL_VALUETYPE) };
 inline constexpr Dn2CppMetadataHandle<Dn2CppTypeReflection> dn2cpp_sequential_valuetype_reflection{

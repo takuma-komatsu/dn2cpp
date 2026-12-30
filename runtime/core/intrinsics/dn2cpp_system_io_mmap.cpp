@@ -129,7 +129,7 @@ const Dn2CppType dn2cpp_unmanaged_memory_accessor_type_obj = {
     { &dn2cpp_type_type }, &dn2cpp_unmanaged_memory_accessor_type };
 Dn2CppTypeInfo dn2cpp_mappedview_type = [] {
     auto ti = dn2cpp_ti_with_typeobject(
-        { "System.IO.MemoryMappedFiles.MemoryMappedViewAccessor", &dn2cpp_unmanaged_memory_accessor_type, nullptr, nullptr, nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppMappedViewObject), 0, DN2CPP_TF_NO_SHALLOW_CLONE, 0, 0, 0, nullptr },
+        { "System.IO.MemoryMappedFiles.MemoryMappedViewAccessor", &dn2cpp_unmanaged_memory_accessor_type, nullptr, nullptr, nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppMappedViewObject), 0, DN2CPP_TF_SEALED | DN2CPP_TF_NO_SHALLOW_CLONE, 0, 0, 0, nullptr },
         &dn2cpp_mappedview_type_obj);
     ti.reflectionData = dn2cpp_mmap_reflection;
     ti.set_finalizer(&dn2cpp_mappedview_finalize);

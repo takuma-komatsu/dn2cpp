@@ -53,8 +53,8 @@ internal sealed partial class CppEmitter
                 {
                     string name = _c.GenericDefinitionKey(module, nestedHandle);
                     if (_c.TypeofOpenGenericDefs.ContainsKey(name) || _e._genericDefSyms.ContainsKey(name)
-                        || _e.TopoOrder().Any(c => c.Module == module && c.Handle == nestedHandle
-                            && !c.IsEnum && !_e.IsCanonicalWorld(c) && _e.GenericDefInfo(c) is not null))
+                        || _e.TopoOrder().Where(c => !c.IsEnum).Concat(_emittedEnums).Any(c => c.Module == module
+                            && c.Handle == nestedHandle && !_e.IsCanonicalWorld(c) && _e.GenericDefInfo(c) is not null))
                         entries.Add("&gendef_" + CppNaming.GenericDefinitionStem(name));
                 }
                 else if (module.ClassMap.TryGetValue(nestedHandle, out var nested)
@@ -81,8 +81,18 @@ internal sealed partial class CppEmitter
             bool available = owner is not null && !_e._strippedGenericMetadata.Contains(key);
             if (_c.OpenGenericDefHandleByName(key) is { } nestedOwner)
             {
-                (data.NestedTypes, data.NestedCount) = NestedTypeTable(nestedOwner.Module, nestedOwner.Handle,
-                    "gendef_" + CppNaming.GenericDefinitionStem(key));
+                string nestedStem = "gendef_" + CppNaming.GenericDefinitionStem(key);
+                (data.NestedTypes, data.NestedCount) = NestedTypeTable(nestedOwner.Module, nestedOwner.Handle, nestedStem);
+                if (Compilation.EnumStorage(nestedOwner.Module, nestedOwner.Handle) is { } storage)
+                {
+                    bool native = _e._metadataNativeRows;
+                    _e._metadataNativeRows = data.Native;
+                    (data.EnumUnderlying, data.EnumMembers, data.EnumMemberCount) =
+                        RenderEnumMembers(nestedOwner.Module, nestedOwner.Handle, storage, nestedStem);
+                    _e._metadataNativeRows = native;
+                    data.Flags = "(" + data.Flags + " | DN2CPP_TF_ENUM | DN2CPP_TF_VALUETYPE"
+                        + (EnumHasFlagsAttribute(nestedOwner.Module, nestedOwner.Handle) ? " | DN2CPP_TF_FLAGS)" : ")");
+                }
                 // The definition's flags survive even when only its identity is retained.
                 bool context = _c.IsNullableContextEnclosure(key);
                 var pseudo = Compilation.PseudoAttributesOf((System.Reflection.TypeAttributes)data.IlAttrs)
@@ -116,6 +126,7 @@ internal sealed partial class CppEmitter
             var methods = new List<MetadataRow>();
             var constructors = new List<MetadataRow>();
             var addresses = new Dictionary<MethodDefinitionHandle, string>();
+            bool identityOnly = IsIdentityOnlyDefinition("generic:" + key);
             var provider = new ConstraintProvider(_c);
             var lastBareCtor = RawConstructor.LastBareDefault(reader, owner.Handle).Handle;
             foreach (var handle in definition.GetMethods())
@@ -124,7 +135,9 @@ internal sealed partial class CppEmitter
                 var method = ctor.Method;
                 string name = reader.GetString(method.Name);
                 bool constructor = ctor.IsInstance || ctor.IsInitializer;
-                if (!available && !constructor)
+                if (identityOnly && constructor)
+                    data.Activation |= CtorRowsTrimmed;
+                if (!available && (identityOnly || !constructor))
                     continue;
                 var signature = method.DecodeSignature(provider, null);
                 int genericArity = method.GetGenericParameters().Count;

@@ -457,6 +457,7 @@ namespace ReflectInvoke
         RuntimeOwnedPropertiesSubset.RunNamedMembers();
         RuntimeOwnedPropertiesSubset.RunStructs();
         RuntimeOwnedPropertiesSubset.RunLibraryStruct();
+        RuntimeOwnedPropertiesSubset.RunTypeAttributes();
         RuntimeOwnedPropertiesSubset.RunSelectedMembers();
         RuntimeOwnedPropertiesSubset.RunUnknownReceivers();
         }

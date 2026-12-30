@@ -803,12 +803,10 @@ internal static partial class PatchConverter
         TypeKind.Primitive when compilation.StackPatchCode && NeedsRegCode(t.Primitive) => null,
         TypeKind.Primitive => ClassifyPrimitive(t.Primitive),
         TypeKind.External when t.IsString => ClassifyPrimitive(PrimitiveTypeCode.String),
-        TypeKind.External when !t.IsObject && compilation.RuntimeImports is { } imports && imports.IsValueType(t)
+        TypeKind.External or TypeKind.ExternalGeneric when !t.IsObject && compilation.RuntimeImports is { } imports && imports.IsValueType(t)
             => imports.EnumStorage(t) is { } code ? new(SlotReference.Import, ClassifyPrimitive(code)!.Value.Storage, t.ExternalName)
                 : StructSlot(compilation, imports, t),
         TypeKind.External when !t.IsObject => new(SlotReference.Import, ElemKind.Ref, t.ExternalName),
-        TypeKind.ExternalGeneric when compilation.RuntimeImports is { } imports && imports.IsValueType(t)
-            => StructSlot(compilation, imports, t),
         TypeKind.ExternalGeneric => new(SlotReference.Import, ElemKind.Ref, compilation.StackPatchCode ? null : t.ExternalName),
         TypeKind.Class when t.Class!.Module == compilation.AppModule && !t.Class.IsValueType
             => new(SlotReference.Patch, ElemKind.Ref, compilation.RuntimeImports?.Live is null

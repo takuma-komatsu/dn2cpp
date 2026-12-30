@@ -69,7 +69,13 @@ namespace ReflectionArrayFallbackSubset
             // must stay green beside the interface-typed path above.
             List<FieldInfo> fields = new List<FieldInfo>(typeof(Probe).GetFields());
             Console.WriteLine("refl-exact-n=" + fields.Count + " refl-exact-0=" + fields[0].Name);
+            Console.WriteLine("refl-enum-n=" + Literals(DayOfWeek.Friday).Length
+                + " refl-enum-member=" + Literal(DayOfWeek.Friday)[0].Name);
         }
+
+        // Trimming removes the table of System.Enum, which passes no field on to an enum.
+        static FieldInfo[] Literals(Enum value) => value.GetType().GetFields(BindingFlags.Public | BindingFlags.Static);
+        static MemberInfo[] Literal(Enum value) => value.GetType().GetMember(value.ToString());
 
         static object MakeGems()
         {

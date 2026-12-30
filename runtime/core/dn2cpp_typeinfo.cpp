@@ -62,6 +62,7 @@ static constexpr Dn2CppTypeReflection dn2cpp_object_reflection_rows[] = { [] {
     Dn2CppTypeReflection reflection{};
     reflection.ctors = Dn2CppMetadataTable<Dn2CppMethodInfo>(dn2cpp_object_ctor_rows);
     reflection.ctorCount = 1;
+    reflection.ilAttrs = DN2CPP_TA_SERIALIZABLE;
     return reflection;
 }() };
 const Dn2CppTypeInfo dn2cpp_object_type =
@@ -210,7 +211,7 @@ static constexpr Dn2CppMetadataTable<Dn2CppPropInfo> dn2cpp_ownprops_string{
 // (alone among the built-ins): its interface rows point at program-specific
 // transpiled CoreLib IL, so the generated init prologue wires them in at startup.
 extern const Dn2CppType dn2cpp_string_type_obj;
-DN2CPP_NATIVE_TYPE_REFLECTION(dn2cpp_string_type_reflection,
+DN2CPP_NATIVE_TYPE_REFLECTION_ATTRS(dn2cpp_string_type_reflection, DN2CPP_TA_SEALED_SERIALIZABLE,
     dn2cpp_ownflds_string, 1, dn2cpp_ownmethods_string, 2, 0, 0,
     dn2cpp_ownprops_string, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Chars", 0, 0, 0, 0);
 Dn2CppTypeInfo dn2cpp_string_type =
@@ -678,7 +679,7 @@ static_assert(dn2cpp_yield_awaiter_type_reflection_rows[0].ilAttrs == DN2CPP_TA_
     && dn2cpp_yield_awaiter_type_reflection_rows[0].eventCount == 0
     && dn2cpp_yield_awaiter_type_reflection_rows[0].activation == DN2CPP_TA_DECLARED_NONPUBLIC_CCTOR);
 const Dn2CppTypeInfo dn2cpp_yield_awaiter_type =
-    dn2cpp_ti_with_typeobject({ "System.Runtime.CompilerServices.YieldAwaitable+YieldAwaiter", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppYieldAwaiter), 0, (DN2CPP_TF_VALUETYPE | DN2CPP_TF_SEALED | DN2CPP_TF_NOT_MARSHALABLE), 0, 0, 0, dn2cpp_yield_awaiter_type_reflection }, &dn2cpp_yield_awaiter_type_obj);
+    dn2cpp_ti_with_typeobject({ "System.Runtime.CompilerServices.YieldAwaitable+YieldAwaiter", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppYieldAwaiter), 0, (DN2CPP_TF_VALUETYPE | DN2CPP_TF_SEALED | DN2CPP_TF_NESTED | DN2CPP_TF_NOT_MARSHALABLE), 0, 0, 0, dn2cpp_yield_awaiter_type_reflection }, &dn2cpp_yield_awaiter_type_obj);
 const Dn2CppType dn2cpp_yield_awaiter_type_obj = { { &dn2cpp_type_type }, &dn2cpp_yield_awaiter_type };
 extern const Dn2CppType dn2cpp_parallel_loop_result_type_obj;
 const Dn2CppTypeInfo dn2cpp_parallel_loop_result_type =
@@ -697,8 +698,13 @@ const Dn2CppType dn2cpp_parallel_loop_result_type_obj = { { &dn2cpp_type_type },
 // worse than none — it makes a missing row look like a field the CLR does not
 // declare.
 extern const Dn2CppType dn2cpp_type_type_obj;
+static constexpr Dn2CppTypeReflection dn2cpp_type_type_reflection_rows[] = {
+    dn2cpp_native_type_identity(nullptr,
+        DN2CPP_TA_OMITTED_NONPUBLIC_DEFAULT_CTOR | DN2CPP_TA_DECLARED_NONPUBLIC_CCTOR, DN2CPP_TA_INTERNAL_SEALED) };
+static constexpr Dn2CppMetadataHandle<Dn2CppTypeReflection> dn2cpp_type_type_reflection{
+    dn2cpp_type_type_reflection_rows };
 const Dn2CppTypeInfo dn2cpp_type_type =
-    dn2cpp_ti_with_typeobject({ "System.RuntimeType", &dn2cpp_typeinfo_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppType), 0, DN2CPP_TF_SEALED, 0, 0, 0, dn2cpp_nonpublic_default_ctor_with_cctor_reflection }, &dn2cpp_type_type_obj);
+    dn2cpp_ti_with_typeobject({ "System.RuntimeType", &dn2cpp_typeinfo_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppType), 0, DN2CPP_TF_SEALED, 0, 0, 0, dn2cpp_type_type_reflection }, &dn2cpp_type_type_obj);
 const Dn2CppType dn2cpp_type_type_obj = { { &dn2cpp_type_type }, &dn2cpp_type_type };
 extern const Dn2CppType dn2cpp_public_type_type_obj;
 const Dn2CppTypeInfo dn2cpp_public_type_type =
@@ -717,19 +723,19 @@ const Dn2CppType dn2cpp_typeinfo_type_obj = { { &dn2cpp_type_type }, &dn2cpp_typ
 // MethodBase are abstract — no instance ever carries them as its header.
 extern const Dn2CppType dn2cpp_memberinfo_type_obj;
 const Dn2CppTypeInfo dn2cpp_memberinfo_type =
-    dn2cpp_ti_with_typeobject({ "System.Reflection.MemberInfo", nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, nullptr }, &dn2cpp_memberinfo_type_obj);
+    dn2cpp_ti_with_typeobject({ "System.Reflection.MemberInfo", nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_ABSTRACT, 0, 0, 0, nullptr }, &dn2cpp_memberinfo_type_obj);
 const Dn2CppType dn2cpp_memberinfo_type_obj = { { &dn2cpp_type_type }, &dn2cpp_memberinfo_type };
 extern const Dn2CppType dn2cpp_methodbase_type_obj;
 const Dn2CppTypeInfo dn2cpp_methodbase_type =
-    dn2cpp_ti_with_typeobject({ "System.Reflection.MethodBase", &dn2cpp_memberinfo_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, nullptr }, &dn2cpp_methodbase_type_obj);
+    dn2cpp_ti_with_typeobject({ "System.Reflection.MethodBase", &dn2cpp_memberinfo_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_ABSTRACT, 0, 0, 0, nullptr }, &dn2cpp_methodbase_type_obj);
 const Dn2CppType dn2cpp_methodbase_type_obj = { { &dn2cpp_type_type }, &dn2cpp_methodbase_type };
 extern const Dn2CppType dn2cpp_fieldinfo_type_obj;
 const Dn2CppTypeInfo dn2cpp_fieldinfo_type =
-    dn2cpp_ti_with_typeobject({ "System.Reflection.FieldInfo", &dn2cpp_memberinfo_type, nullptr, nullptr, &dn2cpp_reflection_handle_tostring, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppFieldRef), 0, 0, 0, 0, 0, nullptr }, &dn2cpp_fieldinfo_type_obj);
+    dn2cpp_ti_with_typeobject({ "System.Reflection.FieldInfo", &dn2cpp_memberinfo_type, nullptr, nullptr, &dn2cpp_reflection_handle_tostring, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppFieldRef), 0, DN2CPP_TF_ABSTRACT, 0, 0, 0, nullptr }, &dn2cpp_fieldinfo_type_obj);
 const Dn2CppType dn2cpp_fieldinfo_type_obj = { { &dn2cpp_type_type }, &dn2cpp_fieldinfo_type };
 extern const Dn2CppType dn2cpp_methodinfo_type_obj;
 const Dn2CppTypeInfo dn2cpp_methodinfo_type =
-    dn2cpp_ti_with_typeobject({ "System.Reflection.MethodInfo", &dn2cpp_methodbase_type, nullptr, nullptr, &dn2cpp_reflection_handle_tostring, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppMethodRef), 0, 0, 0, 0, 0, nullptr }, &dn2cpp_methodinfo_type_obj);
+    dn2cpp_ti_with_typeobject({ "System.Reflection.MethodInfo", &dn2cpp_methodbase_type, nullptr, nullptr, &dn2cpp_reflection_handle_tostring, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppMethodRef), 0, DN2CPP_TF_ABSTRACT, 0, 0, 0, nullptr }, &dn2cpp_methodinfo_type_obj);
 const Dn2CppType dn2cpp_methodinfo_type_obj = { { &dn2cpp_type_type }, &dn2cpp_methodinfo_type };
 // Both constructor name fields are declared on the abstract base.
 static Dn2CppObject* dn2cpp_ownfld_ctorinfo_ConstructorName(Dn2CppObject*)
@@ -764,11 +770,11 @@ const Dn2CppTypeInfo dn2cpp_parameterinfo_type =
 const Dn2CppType dn2cpp_parameterinfo_type_obj = { { &dn2cpp_type_type }, &dn2cpp_parameterinfo_type };
 extern const Dn2CppType dn2cpp_propertyinfo_type_obj;
 const Dn2CppTypeInfo dn2cpp_propertyinfo_type =
-    dn2cpp_ti_with_typeobject({ "System.Reflection.PropertyInfo", &dn2cpp_memberinfo_type, nullptr, nullptr, &dn2cpp_reflection_handle_tostring, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppPropRef), 0, 0, 0, 0, 0, nullptr }, &dn2cpp_propertyinfo_type_obj);
+    dn2cpp_ti_with_typeobject({ "System.Reflection.PropertyInfo", &dn2cpp_memberinfo_type, nullptr, nullptr, &dn2cpp_reflection_handle_tostring, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppPropRef), 0, DN2CPP_TF_ABSTRACT, 0, 0, 0, nullptr }, &dn2cpp_propertyinfo_type_obj);
 const Dn2CppType dn2cpp_propertyinfo_type_obj = { { &dn2cpp_type_type }, &dn2cpp_propertyinfo_type };
 extern const Dn2CppType dn2cpp_eventinfo_type_obj;
 const Dn2CppTypeInfo dn2cpp_eventinfo_type =
-    dn2cpp_ti_with_typeobject({ "System.Reflection.EventInfo", &dn2cpp_memberinfo_type, nullptr, nullptr, &dn2cpp_reflection_handle_tostring, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppEventRef), 0, 0, 0, 0, 0, nullptr }, &dn2cpp_eventinfo_type_obj);
+    dn2cpp_ti_with_typeobject({ "System.Reflection.EventInfo", &dn2cpp_memberinfo_type, nullptr, nullptr, &dn2cpp_reflection_handle_tostring, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppEventRef), 0, DN2CPP_TF_ABSTRACT, 0, 0, 0, nullptr }, &dn2cpp_eventinfo_type_obj);
 const Dn2CppType dn2cpp_eventinfo_type_obj = { { &dn2cpp_type_type }, &dn2cpp_eventinfo_type };
 extern const Dn2CppType dn2cpp_customattributedata_type_obj;
 const Dn2CppTypeInfo dn2cpp_customattributedata_type =
@@ -806,11 +812,11 @@ const Dn2CppType dn2cpp_enum_type_obj = { { &dn2cpp_type_type }, &dn2cpp_enum_ty
 // dn2cpp_type_binds replace this stub with that complete emitted metadata at startup.
 extern const Dn2CppType dn2cpp_safehandle_type_obj;
 Dn2CppTypeInfo dn2cpp_safehandle_type =
-    dn2cpp_ti_with_typeobject({ "System.Runtime.InteropServices.SafeHandle", nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, nullptr }, &dn2cpp_safehandle_type_obj);
+    dn2cpp_ti_with_typeobject({ "System.Runtime.InteropServices.SafeHandle", nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_ABSTRACT, 0, 0, 0, nullptr }, &dn2cpp_safehandle_type_obj);
 const Dn2CppType dn2cpp_safehandle_type_obj = { { &dn2cpp_type_type }, &dn2cpp_safehandle_type };
 extern const Dn2CppType dn2cpp_safehandle_zero_or_minus_one_type_obj;
 Dn2CppTypeInfo dn2cpp_safehandle_zero_or_minus_one_type =
-    dn2cpp_ti_with_typeobject({ "Microsoft.Win32.SafeHandles.SafeHandleZeroOrMinusOneIsInvalid", &dn2cpp_safehandle_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, nullptr }, &dn2cpp_safehandle_zero_or_minus_one_type_obj);
+    dn2cpp_ti_with_typeobject({ "Microsoft.Win32.SafeHandles.SafeHandleZeroOrMinusOneIsInvalid", &dn2cpp_safehandle_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_ABSTRACT, 0, 0, 0, nullptr }, &dn2cpp_safehandle_zero_or_minus_one_type_obj);
 const Dn2CppType dn2cpp_safehandle_zero_or_minus_one_type_obj =
     { { &dn2cpp_type_type }, &dn2cpp_safehandle_zero_or_minus_one_type };
 
@@ -833,7 +839,7 @@ Dn2CppTypeInfo dn2cpp_overflow_exception_type =
 const Dn2CppType dn2cpp_overflow_exception_type_obj = { { &dn2cpp_type_type }, &dn2cpp_overflow_exception_type };
 extern const Dn2CppType dn2cpp_index_out_of_range_exception_type_obj;
 Dn2CppTypeInfo dn2cpp_index_out_of_range_exception_type =
-    dn2cpp_ti_with_typeobject({ "System.IndexOutOfRangeException", &dn2cpp_exception_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, dn2cpp_default_ctor_reflection }, &dn2cpp_index_out_of_range_exception_type_obj);
+    dn2cpp_ti_with_typeobject({ "System.IndexOutOfRangeException", &dn2cpp_exception_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_SEALED, 0, 0, 0, dn2cpp_default_ctor_reflection }, &dn2cpp_index_out_of_range_exception_type_obj);
 const Dn2CppType dn2cpp_index_out_of_range_exception_type_obj = { { &dn2cpp_type_type }, &dn2cpp_index_out_of_range_exception_type };
 extern const Dn2CppType dn2cpp_argument_exception_type_obj;
 Dn2CppTypeInfo dn2cpp_argument_exception_type =
@@ -972,18 +978,18 @@ const Dn2CppType dn2cpp_array_type_mismatch_exception_type_obj = { { &dn2cpp_typ
 // GetProperty), matching .NET's AmbiguousMatchException.
 extern const Dn2CppType dn2cpp_ambiguous_match_exception_type_obj;
 Dn2CppTypeInfo dn2cpp_ambiguous_match_exception_type =
-    dn2cpp_ti_with_typeobject({ "System.Reflection.AmbiguousMatchException", &dn2cpp_exception_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, dn2cpp_default_ctor_reflection }, &dn2cpp_ambiguous_match_exception_type_obj);
+    dn2cpp_ti_with_typeobject({ "System.Reflection.AmbiguousMatchException", &dn2cpp_exception_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_SEALED, 0, 0, 0, dn2cpp_default_ctor_reflection }, &dn2cpp_ambiguous_match_exception_type_obj);
 const Dn2CppType dn2cpp_ambiguous_match_exception_type_obj = { { &dn2cpp_type_type }, &dn2cpp_ambiguous_match_exception_type };
 // An invoked interface slot with no most specific implementation, matching
 // .NET's AmbiguousImplementationException, which derives from Exception.
 extern const Dn2CppType dn2cpp_ambiguous_implementation_exception_type_obj;
 Dn2CppTypeInfo dn2cpp_ambiguous_implementation_exception_type =
-    dn2cpp_ti_with_typeobject({ "System.Runtime.AmbiguousImplementationException", &dn2cpp_exception_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, dn2cpp_default_ctor_reflection }, &dn2cpp_ambiguous_implementation_exception_type_obj);
+    dn2cpp_ti_with_typeobject({ "System.Runtime.AmbiguousImplementationException", &dn2cpp_exception_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_SEALED, 0, 0, 0, dn2cpp_default_ctor_reflection }, &dn2cpp_ambiguous_implementation_exception_type_obj);
 const Dn2CppType dn2cpp_ambiguous_implementation_exception_type_obj = { { &dn2cpp_type_type }, &dn2cpp_ambiguous_implementation_exception_type };
 
 extern const Dn2CppType dn2cpp_type_initialization_exception_type_obj;
 Dn2CppTypeInfo dn2cpp_type_initialization_exception_type =
-    dn2cpp_ti_with_typeobject({ "System.TypeInitializationException", &dn2cpp_exception_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, nullptr }, &dn2cpp_type_initialization_exception_type_obj);
+    dn2cpp_ti_with_typeobject({ "System.TypeInitializationException", &dn2cpp_exception_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_SEALED, 0, 0, 0, nullptr }, &dn2cpp_type_initialization_exception_type_obj);
 const Dn2CppType dn2cpp_type_initialization_exception_type_obj = { { &dn2cpp_type_type }, &dn2cpp_type_initialization_exception_type };
 extern const Dn2CppType dn2cpp_target_invocation_exception_type_obj;
 extern const Dn2CppType dn2cpp_application_exception_type_obj;
@@ -991,7 +997,7 @@ Dn2CppTypeInfo dn2cpp_application_exception_type =
     dn2cpp_ti_with_typeobject({ "System.ApplicationException", &dn2cpp_exception_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, dn2cpp_default_ctor_reflection }, &dn2cpp_application_exception_type_obj);
 const Dn2CppType dn2cpp_application_exception_type_obj = { { &dn2cpp_type_type }, &dn2cpp_application_exception_type };
 Dn2CppTypeInfo dn2cpp_target_invocation_exception_type =
-    dn2cpp_ti_with_typeobject({ "System.Reflection.TargetInvocationException", &dn2cpp_application_exception_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, nullptr }, &dn2cpp_target_invocation_exception_type_obj);
+    dn2cpp_ti_with_typeobject({ "System.Reflection.TargetInvocationException", &dn2cpp_application_exception_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_SEALED, 0, 0, 0, nullptr }, &dn2cpp_target_invocation_exception_type_obj);
 const Dn2CppType dn2cpp_target_invocation_exception_type_obj = { { &dn2cpp_type_type }, &dn2cpp_target_invocation_exception_type };
 extern const Dn2CppType dn2cpp_target_exception_type_obj;
 Dn2CppTypeInfo dn2cpp_target_exception_type =
@@ -999,7 +1005,7 @@ Dn2CppTypeInfo dn2cpp_target_exception_type =
 const Dn2CppType dn2cpp_target_exception_type_obj = { { &dn2cpp_type_type }, &dn2cpp_target_exception_type };
 extern const Dn2CppType dn2cpp_target_parameter_count_exception_type_obj;
 Dn2CppTypeInfo dn2cpp_target_parameter_count_exception_type =
-    dn2cpp_ti_with_typeobject({ "System.Reflection.TargetParameterCountException", &dn2cpp_application_exception_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, dn2cpp_default_ctor_reflection }, &dn2cpp_target_parameter_count_exception_type_obj);
+    dn2cpp_ti_with_typeobject({ "System.Reflection.TargetParameterCountException", &dn2cpp_application_exception_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_SEALED, 0, 0, 0, dn2cpp_default_ctor_reflection }, &dn2cpp_target_parameter_count_exception_type_obj);
 const Dn2CppType dn2cpp_target_parameter_count_exception_type_obj = { { &dn2cpp_type_type }, &dn2cpp_target_parameter_count_exception_type };
 // Activator/ConstructorInfo constructor resolution with no matching ctor,
 // matching .NET's MissingMethodException.
@@ -1019,7 +1025,7 @@ const Dn2CppType dn2cpp_missing_field_exception_type_obj = { { &dn2cpp_type_type
 // FieldAccessException.
 extern const Dn2CppType dn2cpp_field_access_exception_type_obj;
 Dn2CppTypeInfo dn2cpp_field_access_exception_type =
-    dn2cpp_ti_with_typeobject({ "System.FieldAccessException", &dn2cpp_exception_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, dn2cpp_default_ctor_reflection }, &dn2cpp_field_access_exception_type_obj);
+    dn2cpp_ti_with_typeobject({ "System.FieldAccessException", &dn2cpp_member_access_exception_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, dn2cpp_default_ctor_reflection }, &dn2cpp_field_access_exception_type_obj);
 const Dn2CppType dn2cpp_field_access_exception_type_obj = { { &dn2cpp_type_type }, &dn2cpp_field_access_exception_type };
 // MethodBase.Invoke on a static abstract interface member, matching .NET's
 // BadImageFormatException.
@@ -1029,7 +1035,7 @@ Dn2CppTypeInfo dn2cpp_bad_image_format_exception_type =
 const Dn2CppType dn2cpp_bad_image_format_exception_type_obj = { { &dn2cpp_type_type }, &dn2cpp_bad_image_format_exception_type };
 extern const Dn2CppType dn2cpp_invalid_program_exception_type_obj;
 Dn2CppTypeInfo dn2cpp_invalid_program_exception_type =
-    dn2cpp_ti_with_typeobject({ "System.InvalidProgramException", &dn2cpp_exception_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, dn2cpp_default_ctor_reflection }, &dn2cpp_invalid_program_exception_type_obj);
+    dn2cpp_ti_with_typeobject({ "System.InvalidProgramException", &dn2cpp_exception_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_SEALED, 0, 0, 0, dn2cpp_default_ctor_reflection }, &dn2cpp_invalid_program_exception_type_obj);
 const Dn2CppType dn2cpp_invalid_program_exception_type_obj = { { &dn2cpp_type_type }, &dn2cpp_invalid_program_exception_type };
 extern const Dn2CppType dn2cpp_missing_manifest_resource_exception_type_obj;
 Dn2CppTypeInfo dn2cpp_missing_manifest_resource_exception_type =
@@ -1728,10 +1734,12 @@ int32_t dn2cpp_type_is_primitive(const Dn2CppTypeInfo* ti)
     return (ti->flags & DN2CPP_TF_PRIMITIVE) != 0 ? 1 : 0;
 }
 
-// Enums have an explicit System.Enum base; generic parameters use their constraints.
+// Enums have an explicit System.Enum base, which itself names none where the image does not
+// define it; generic parameters use their constraints.
 static bool dn2cpp_has_implicit_value_base(const Dn2CppTypeInfo* ti)
 {
-    return (ti->flags & (DN2CPP_TF_VALUETYPE | DN2CPP_TF_ENUM | DN2CPP_TF_GENERICPARAM)) == DN2CPP_TF_VALUETYPE;
+    return ti == &dn2cpp_enum_type
+        || (ti->flags & (DN2CPP_TF_VALUETYPE | DN2CPP_TF_ENUM | DN2CPP_TF_GENERICPARAM)) == DN2CPP_TF_VALUETYPE;
 }
 
 Dn2CppType* dn2cpp_type_base_type(Dn2CppType* a, const Dn2CppTypeInfo* arrayBase, const Dn2CppTypeInfo* valueBase)
@@ -1864,30 +1872,29 @@ int32_t dn2cpp_type_is_subclass_of(Dn2CppType* a, Dn2CppType* c, const Dn2CppTyp
     const Dn2CppTypeInfo* tc = dn2cpp_type_require(c);
     if (ta == tc)
         return 0;
-    if ((ta->flags & DN2CPP_TF_GENERICPARAM) != 0 && tc == &dn2cpp_object_type)
-        return dn2cpp_typeinfo_assignable(ta, tc);
+    // .NET says so of every other type, also of an interface and a pointer.
+    if (tc == &dn2cpp_object_type)
+        return 1;
     dn2cpp_type_ensure_metadata_relations(ta);
     if (dn2cpp_signature_kind(ta) != 0)
-        return tc == &dn2cpp_object_type ? 1 : 0;
-    if (dn2cpp_has_implicit_value_base(ta))
-        return tc == valueBase || tc == &dn2cpp_object_type;
-    // An array's real .NET base chain is System.Array -> System.Object, but array
-    // type-infos carry base=nullptr — mirror dn2cpp_isinst's special cases (the
-    // DN2CPP_TF_SYSTEM_ARRAY stamp / shared object handle). Strictness
-    // holds: an array type-info never carries DN2CPP_TF_SYSTEM_ARRAY and is never
-    // the object handle, so `ta` itself cannot be the target these arms accept.
+        return 0;
+    // An array's real .NET base is System.Array, but array type-infos carry
+    // base=nullptr — mirror dn2cpp_isinst's special case (the
+    // DN2CPP_TF_SYSTEM_ARRAY stamp). Strictness holds: an array type-info never
+    // carries DN2CPP_TF_SYSTEM_ARRAY, so `ta` itself cannot be the target.
     // No covariance here — string[].IsSubclassOf(object[]) is False in .NET too
     // (class inheritance only), and the chain walk below keeps that.
-    if ((ta->flags & DN2CPP_TF_ARRAY) != 0
-        && ((tc->flags & DN2CPP_TF_SYSTEM_ARRAY) != 0 || tc == &dn2cpp_object_type))
+    if ((ta->flags & DN2CPP_TF_ARRAY) != 0 && (tc->flags & DN2CPP_TF_SYSTEM_ARRAY) != 0)
         return 1;
-    for (const Dn2CppTypeInfo* t = dn2cpp_type_reflection_base(ta); t != nullptr; t = dn2cpp_type_reflection_base(t))
-        if (t == tc)
+    for (const Dn2CppTypeInfo* t = ta; t != nullptr; t = dn2cpp_type_reflection_base(t))
+    {
+        if (t != ta && t == tc)
             return 1;
+        if (dn2cpp_has_implicit_value_base(t))
+            return tc == valueBase;
+    }
     if ((ta->reflection().activation & DN2CPP_TA_UNRESOLVED_BASE) != 0)
     {
-        if (tc == &dn2cpp_object_type)
-            return 1;
         if ((tc->flags & (DN2CPP_TF_INTERFACE | DN2CPP_TF_VALUETYPE | DN2CPP_TF_SEALED)) == 0)
             dn2cpp_throw_platform_not_supported("Reflection: the declared base type is unavailable.");
     }

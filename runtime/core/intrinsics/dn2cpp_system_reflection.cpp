@@ -60,12 +60,9 @@ int32_t dn2cpp_type_is_type_definition(const Dn2CppTypeInfo* ti)
     // Shared layout prototypes do not represent generic declarations.
     if (ti == &dn2cpp_threadlocal_type || ti == &dn2cpp_blockingcollection_type)
         return 0;
-    // Enum rows omit generic-owner arguments, so an ordinary enum cannot be
-    // distinguished from a constructed nested enum. Synthetic comparers likewise
-    // do not model the CLR's concrete generic/non-generic implementation identity.
-    if ((ti->flags & DN2CPP_TF_DEFAULT_EQ_COMPARER) != 0
-        || ((ti->flags & DN2CPP_TF_ENUM) != 0
-            && (ti->flags & DN2CPP_TF_GENERICDEF) == 0 && ti->genericArgCount == 0))
+    // Synthetic comparers do not model the CLR's concrete generic/non-generic
+    // implementation identity.
+    if ((ti->flags & DN2CPP_TF_DEFAULT_EQ_COMPARER) != 0)
         dn2cpp_throw_platform_not_supported("Reflection: type definition identity is unavailable");
     return dn2cpp_signature_kind(ti) == 0
         && (ti->flags & (DN2CPP_TF_ARRAY | DN2CPP_TF_GENERICPARAM)) == 0
@@ -891,14 +888,19 @@ Dn2CppArrayRef* dn2cpp_runtime_type_get_interfaces(Dn2CppType* t,
     dn2cpp_throw(e);
 }
 
+static const Dn2CppTypeInfo* dn2cpp_member_type_info(Dn2CppObject* member);
+static const Dn2CppTypeInfo* dn2cpp_type_enclosing(const Dn2CppTypeInfo* ti);
+
 // A member lookup names its first match after that member's DeclaringType, both as
-// the reflection surface answers them (a Type's DeclaringType is null, so an
-// interface reads as "' Ns.IFoo'").
+// the reflection surface answers them (a top-level Type has none, so an interface
+// reads as "' Ns.IFoo'").
 [[noreturn]] static void dn2cpp_throw_ambiguous_member(Dn2CppObject* member)
 {
-    Dn2CppType* declaring = dn2cpp_memberinfo_declaring_type(member);
+    const auto* type = dn2cpp_member_type_info(member);
+    const auto* declaring = type != nullptr ? dn2cpp_type_enclosing(type)
+        : dn2cpp_memberinfo_declaring_type(member)->typeInfo;
     Dn2CppString* names[2] = {
-        declaring != nullptr ? dn2cpp_type_tostring(declaring->typeInfo) : nullptr,
+        declaring != nullptr ? dn2cpp_type_tostring(declaring) : nullptr,
         dn2cpp_object_tostring_virtual(member) };
     dn2cpp_throw_ambiguous_text(dn2cpp_sr_message(DN2CPP_SR_AMBIGUOUS_MATCH_MEMBER, names, 2));
 }
@@ -1137,6 +1139,9 @@ static void enum_underlying_shape(const Dn2CppTypeInfo* ti, int32_t* byteWidth, 
 
 static Dn2CppObject* dn2cpp_enum_box(const Dn2CppTypeInfo* ti, int64_t v)
 {
+    // The open definition of an enum nested in a generic type has names and values, but no value has it as its type.
+    if (dn2cpp_type_contains_generic_parameters(ti))
+        dn2cpp_throw_sr0(&dn2cpp_argument_exception_type, DN2CPP_SR_TYPE_NOT_SUPPORTED);
     if (dn2cpp_enum_is_wide(ti))
         return dn2cpp_box(ti, &v, sizeof(int64_t));
     int32_t n = static_cast<int32_t>(v);
@@ -1198,6 +1203,8 @@ Dn2CppArrayRef* dn2cpp_enum_get_names(Dn2CppType* t)
 Dn2CppArrayRef* dn2cpp_enum_get_values_boxed(Dn2CppType* t)
 {
     const Dn2CppTypeInfo* ti = dn2cpp_enum_type_require(t);
+    if (dn2cpp_type_contains_generic_parameters(ti))
+        dn2cpp_throw_not_supported_msg("Cannot create arrays of open type.");
     const auto reflection = ti->reflection();
     int32_t n = reflection.enumMemberCount;
     Dn2CppArrayRef* arr = dn2cpp_newarr_ref(n);
@@ -1658,7 +1665,7 @@ Dn2CppObject* dn2cpp_enum_to_object(Dn2CppType* t, int64_t value)
     bool isUnsigned;
     enum_underlying_shape(ti, &byteWidth, &isUnsigned);
     if (byteWidth == 8)
-        return dn2cpp_box(ti, &value, sizeof(int64_t));
+        return dn2cpp_enum_box(ti, value);
     uint64_t uv = static_cast<uint64_t>(value) & ((1ULL << (8 * byteWidth)) - 1);
     int32_t v;
     if (isUnsigned)
@@ -1669,7 +1676,7 @@ Dn2CppObject* dn2cpp_enum_to_object(Dn2CppType* t, int64_t value)
         int shift = 64 - 8 * byteWidth;
         v = static_cast<int32_t>(static_cast<int64_t>(uv << shift) >> shift);
     }
-    return dn2cpp_box(ti, &v, sizeof(int32_t));
+    return dn2cpp_enum_box(ti, v);
 }
 
 // The tables a reflection query can need; reflection trimming removes each under its own
@@ -2315,6 +2322,30 @@ static const Dn2CppTypeInfo* dn2cpp_member_base(const Dn2CppTypeInfo* ti)
     return array != nullptr && (array->flags & DN2CPP_TF_METADATA_STRIPPED) == 0 ? array : nullptr;
 }
 
+// The same for fields, properties and events. System.Enum and its bases pass none of them
+// on, so an enum answers without the table of System.Enum, which trimming removes.
+static const Dn2CppTypeInfo* dn2cpp_data_member_base(const Dn2CppTypeInfo* ti)
+{
+    const auto* base = dn2cpp_member_base(ti);
+    return base != &dn2cpp_enum_type ? base : nullptr;
+}
+
+// A method lookup by a name that no public method of System.Enum or System.ValueType has, such
+// as a literal's, needs no table of these types either.
+static void dn2cpp_require_method_rows(const Dn2CppTypeInfo* ti, Dn2CppString* name, int32_t flags, bool pattern)
+{
+    if (name != nullptr && (flags & (DN2CPP_BF_NONPUBLIC | DN2CPP_BF_FLATTEN)) == 0
+        && (ti == &dn2cpp_enum_type || ti->name != nullptr && std::strcmp(ti->name, "System.ValueType") == 0))
+    {
+        bool inherits = false;
+        for (const char* method : { "CompareTo", "Equals", "GetHashCode", "GetTypeCode", "HasFlag", "ToString" })
+            inherits |= dn2cpp_member_name_matches(method, name, flags, pattern);
+        if (!inherits)
+            return;
+    }
+    dn2cpp_require_metadata(ti);
+}
+
 static const Dn2CppUnlistedMember* g_unlisted_members;
 static int32_t g_unlisted_member_count;
 
@@ -2499,7 +2530,7 @@ static int32_t dn2cpp_collect_fields(const Dn2CppTypeInfo* type, int32_t flags, 
     Dn2CppString* name = nullptr)
 {
     int32_t n = 0;
-    for (const Dn2CppTypeInfo* ti = type; ti != nullptr; ti = dn2cpp_reflection_base(ti))
+    for (const Dn2CppTypeInfo* ti = type; ti != nullptr; ti = dn2cpp_data_member_base(ti))
     {
         dn2cpp_require_metadata(ti);
         const auto reflection = ti->reflection();
@@ -2540,7 +2571,7 @@ Dn2CppFieldRef* dn2cpp_type_get_field(Dn2CppType* t, Dn2CppString* name, int32_t
     dn2cpp_type_require(t);
     if (name == nullptr)
         return nullptr;
-    for (const Dn2CppTypeInfo* ti = t->typeInfo; ti != nullptr; ti = dn2cpp_reflection_base(ti))
+    for (const Dn2CppTypeInfo* ti = t->typeInfo; ti != nullptr; ti = dn2cpp_data_member_base(ti))
     {
         const auto reflection = ti->reflection();
         dn2cpp_require_named_field_rows(ti, reflection, name, bindingFlags);
@@ -2851,6 +2882,31 @@ static const Dn2CppTypeInfo* dn2cpp_member_type_info(Dn2CppObject* member)
     return dn2cpp_type_require(static_cast<Dn2CppType*>(member));
 }
 
+// Null for a type that is not nested, and for one whose enclosing type has no handle.
+static const Dn2CppTypeInfo* dn2cpp_type_enclosing(const Dn2CppTypeInfo* ti)
+{
+    if ((ti->flags & DN2CPP_TF_NESTED) == 0)
+        return nullptr;
+    if ((ti->flags & DN2CPP_TF_PATCH) != 0)
+        return dn2cpp_emitted_rows.load(std::memory_order_acquire)->declaringType(ti);
+    const auto* definition = ti->genericDef != nullptr ? ti->genericDef : ti;
+    for (int32_t i = 0, count = dn2cpp_type_registry_handle_count(); i < count; i++)
+    {
+        const auto* owner = dn2cpp_type_registry_handle(i);
+        const auto reflection = owner->reflection();
+        for (int32_t j = 0; j < reflection.nestedCount; j++)
+            if (reflection.nestedTypes[j] == definition)
+                return owner->genericDef != nullptr ? owner->genericDef : owner;
+    }
+    // Trimming can remove the owner's table, but the names still nest.
+    const char* nested = definition->name != nullptr ? std::strrchr(definition->name, '+') : nullptr;
+    if (nested == nullptr)
+        return nullptr;
+    const char* assembly = dn2cpp_ti_assembly_name(definition);
+    return dn2cpp_type_registry_find_nested(definition->name,
+        static_cast<size_t>(nested - definition->name), 0, assembly, assembly);
+}
+
 Dn2CppType* dn2cpp_memberinfo_declaring_type(Dn2CppObject* m)
 {
     dn2cpp_memberref_require(m);
@@ -2878,38 +2934,19 @@ Dn2CppType* dn2cpp_memberinfo_declaring_type(Dn2CppObject* m)
     {
         if ((ti->flags & DN2CPP_TF_GENERICPARAM) != 0)
             return dn2cpp_get_type_from_handle(dn2cpp_type_generic_parameter_declaring_type(ti));
-        if ((ti->flags & DN2CPP_TF_NESTED) != 0 && (ti->flags & DN2CPP_TF_PATCH) != 0)
-            return dn2cpp_get_type_from_handle(
-                dn2cpp_emitted_rows.load(std::memory_order_acquire)->declaringType(ti));
+        if (const auto* owner = dn2cpp_type_enclosing(ti))
+            return dn2cpp_get_type_from_handle(owner);
+        // Null would say that the type is not nested.
         if ((ti->flags & DN2CPP_TF_NESTED) != 0)
-        {
-            const auto* definition = ti->genericDef != nullptr ? ti->genericDef : ti;
-            for (int32_t i = 0, count = dn2cpp_type_registry_handle_count(); i < count; i++)
-            {
-                const auto* owner = dn2cpp_type_registry_handle(i);
-                const auto reflection = owner->reflection();
-                for (int32_t j = 0; j < reflection.nestedCount; j++)
-                    if (reflection.nestedTypes[j] == definition)
-                        return dn2cpp_get_type_from_handle(owner->genericDef != nullptr ? owner->genericDef : owner);
-            }
-            // Trimming can remove the owner's table, but the names still nest.
-            const char* nested = definition->name != nullptr ? std::strrchr(definition->name, '+') : nullptr;
-            if (nested != nullptr)
-            {
-                const char* assembly = dn2cpp_ti_assembly_name(definition);
-                if (const auto* owner = dn2cpp_type_registry_find_nested(definition->name,
-                        static_cast<size_t>(nested - definition->name), 0, assembly, assembly))
-                    return dn2cpp_get_type_from_handle(owner);
-            }
-        }
+            dn2cpp_throw_platform_not_supported(("Reflection: the image has no metadata for the type that declares '"
+                + dn2cpp_diagnostic_type_name(ti, "<unnamed type>") + "'").c_str());
     }
     return nullptr;
 }
 
 // MemberInfo.ReflectedType: the type-info stamped on the handle at mint time
 // (never null there — non-query mints normalize to the declaring type; see the
-// member-handle intern note). Formal parameters use their typical declaring type;
-// other Type receivers have no recorded reflected type.
+// member-handle intern note). A type answers with its declaring type, as .NET does.
 Dn2CppType* dn2cpp_memberinfo_reflected_type(Dn2CppObject* m)
 {
     dn2cpp_memberref_require(m);
@@ -2921,9 +2958,7 @@ Dn2CppType* dn2cpp_memberinfo_reflected_type(Dn2CppObject* m)
         return dn2cpp_get_type_from_handle(reinterpret_cast<Dn2CppPropRef*>(m)->reflectedType);
     if (m->type == &dn2cpp_eventinfo_type)
         return dn2cpp_get_type_from_handle(reinterpret_cast<Dn2CppEventRef*>(m)->reflectedType);
-    if (const auto* ti = dn2cpp_member_type_info(m); ti != nullptr && (ti->flags & DN2CPP_TF_GENERICPARAM) != 0)
-        return dn2cpp_get_type_from_handle(dn2cpp_type_generic_parameter_declaring_type(ti));
-    return nullptr;
+    return dn2cpp_memberinfo_declaring_type(m);
 }
 
 // Method/field/property equality includes the metadata row and normalized reflected type.
@@ -3261,7 +3296,7 @@ static DN2CPP_FORCE_INLINE int32_t dn2cpp_collect_method_rows(const Dn2CppTypeIn
     gvm.reflected = type;
     for (const Dn2CppTypeInfo* ti = type; ti != nullptr; ti = dn2cpp_member_base(ti))
     {
-        dn2cpp_require_metadata(ti);
+        dn2cpp_require_method_rows(ti, name, flags, pattern);
         const auto reflection = ti->reflection();
         bool inherited = (ti != type);
         std::vector<int32_t> definitions;
@@ -5349,7 +5384,7 @@ static int32_t dn2cpp_meta_collect_family(const Dn2CppTypeInfo* type, int32_t fl
     const Dn2CppTypeInfo* closed = nullptr;
     for (const Dn2CppTypeInfo* ti = type; ti != nullptr; ti = dn2cpp_meta_next_level(ti))
     {
-        dn2cpp_require_metadata(ti);
+        dn2cpp_require_method_rows(ti, name, flags, pattern);
         for (int32_t k = 0; k < g_meta_member_count; k++)
         {
             const Dn2CppMetaMember* d = &g_meta_members[k];
@@ -5694,6 +5729,7 @@ Dn2CppMethodRef* dn2cpp_type_get_method_full(Dn2CppType* t, Dn2CppString* name,
         gvm.reflected = t->typeInfo;
         for (const Dn2CppTypeInfo* ti = t->typeInfo; ti != nullptr; ti = dn2cpp_member_base(ti))
         {
+            dn2cpp_require_method_rows(ti, name, bindingFlags, false);
             const auto reflection = ti->reflection();
             bool inherited = (ti != t->typeInfo);
             for (auto rows = reflection.methods.scan(reflection.methodCount); rows; ++rows)
@@ -10646,7 +10682,7 @@ static int32_t dn2cpp_collect_props(const Dn2CppTypeInfo* type, int32_t flags, D
 {
     int32_t n = 0;
     Dn2CppWalkList<Dn2CppMetadataHandle<Dn2CppPropInfo>, 64> seen;
-    for (const Dn2CppTypeInfo* ti = type; ti != nullptr; ti = dn2cpp_reflection_base(ti))
+    for (const Dn2CppTypeInfo* ti = type; ti != nullptr; ti = dn2cpp_data_member_base(ti))
     {
         dn2cpp_require_metadata(ti);
         const auto tables = dn2cpp_property_tables(ti);
@@ -10785,7 +10821,7 @@ Dn2CppPropRef* dn2cpp_type_get_property_full(Dn2CppType* t, Dn2CppString* name, 
     // resolve to the most derived; anything else throws AmbiguousMatchException
     // (e.g. GetProperty("Item") over overloaded indexers), matching real .NET.
     Dn2CppWalkList<Dn2CppMetadataHandle<Dn2CppPropInfo>, 16> cands;
-    for (const Dn2CppTypeInfo* ti = t->typeInfo; ti != nullptr; ti = dn2cpp_reflection_base(ti))
+    for (const Dn2CppTypeInfo* ti = t->typeInfo; ti != nullptr; ti = dn2cpp_data_member_base(ti))
     {
         dn2cpp_require_metadata(ti);
         const auto tables = dn2cpp_property_tables(ti);
@@ -11063,7 +11099,7 @@ static int32_t dn2cpp_collect_events(const Dn2CppTypeInfo* type, Dn2CppString* n
 {
     Dn2CppWalkList<const char*, 64> seen;
     int32_t count = 0;
-    for (auto* ti = type; ti != nullptr; ti = dn2cpp_reflection_base(ti))
+    for (auto* ti = type; ti != nullptr; ti = dn2cpp_data_member_base(ti))
     {
         dn2cpp_require_metadata(ti);
         const auto reflection = ti->reflection();
@@ -12118,9 +12154,9 @@ Dn2CppTypeInfo dn2cpp_assembly_type =
 const Dn2CppTypeInfo dn2cpp_module_type =
     { "System.Reflection.Module", &dn2cpp_object_type, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_ABSTRACT, 0, 0, 0, dn2cpp_nonpublic_default_ctor_with_cctor_reflection };
 Dn2CppTypeInfo dn2cpp_runtime_assembly_type =
-    { "System.Reflection.RuntimeAssembly", &dn2cpp_assembly_type, nullptr, nullptr, dn2cpp_asm_box_tostring, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppAsmBox), 0, 0, 0, 0, 0, nullptr };
+    { "System.Reflection.RuntimeAssembly", &dn2cpp_assembly_type, nullptr, nullptr, dn2cpp_asm_box_tostring, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppAsmBox), 0, DN2CPP_TF_SEALED, 0, 0, 0, dn2cpp_internal_sealed_reflection };
 const Dn2CppTypeInfo dn2cpp_runtime_module_type =
-    { "System.Reflection.RuntimeModule", &dn2cpp_module_type, nullptr, nullptr, dn2cpp_mod_box_tostring, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppAsmBox), 0, 0, 0, 0, 0, nullptr };
+    { "System.Reflection.RuntimeModule", &dn2cpp_module_type, nullptr, nullptr, dn2cpp_mod_box_tostring, 0, 0, 0, 0, 0, 0, 0, 0, (int32_t)sizeof(Dn2CppAsmBox), 0, DN2CPP_TF_SEALED, 0, 0, 0, dn2cpp_internal_sealed_reflection };
 
 // Registry rows, metadata blobs and native fallbacks can have different addresses
 // for the same name. Keep one GC-rooted object per (simple name, runtime kind).
@@ -12776,26 +12812,25 @@ Dn2CppString* dn2cpp_reflection_handle_tostring(Dn2CppObject* member)
 #define DN2CPP_TA_INTERFACE 0x20
 #define DN2CPP_TA_ABSTRACT  0x80
 #define DN2CPP_TA_SEALED    0x100
+#define DN2CPP_TA_BEFOREFIELDINIT 0x100000
 
 int32_t dn2cpp_type_il_attrs(const Dn2CppTypeInfo* ti)
 {
     if ((ti->flags & DN2CPP_TF_ARRAY) != 0)
-    {
-        const Dn2CppTypeInfo* element = ti->elementType;
-        while (element != nullptr && (element->flags & DN2CPP_TF_ARRAY) != 0)
-            element = element->elementType;
-        if (dn2cpp_signature_kind(element) != 0)
-            return 0x2101; // CLR arrays: public, sealed, serializable.
-    }
+        return 0x2101; // CLR arrays: public, sealed, serializable.
     // Presence test: emitted types always stamp their (nonzero) metadata token,
     // so a genuine all-zero TypeAttributes word (an internal class with a static
     // ctor) is still served exactly rather than falling to the synthesis.
     if (ti->reflection().ilAttrs != 0 || ti->reflection().metadataToken != 0)
         return static_cast<int32_t>(ti->reflection().ilAttrs);
-    // Synthesized fallback for type-infos that predate the raw word (hand-written
-    // runtime handles, array/generic-def synthetics): all are public BCL surface,
-    // so fold the modeled flag bits into a best-effort word.
-    int32_t a = DN2CPP_TA_PUBLIC;
+    if ((ti->flags & DN2CPP_TF_GENERICPARAM) != 0 || dn2cpp_signature_kind(ti) != 0)
+        return DN2CPP_TA_PUBLIC;
+    // A handle the runtime owns states its word only where this one would be wrong:
+    // the others are public, have no precise static constructor, and are serializable
+    // only as exceptions.
+    int32_t a = DN2CPP_TA_PUBLIC | DN2CPP_TA_BEFOREFIELDINIT;
+    if (dn2cpp_type_is_exception(ti))
+        a |= 0x2000; // TypeAttributes.Serializable
     if ((ti->flags & DN2CPP_TF_SEALED) != 0)
         a |= DN2CPP_TA_SEALED;
     if ((ti->flags & DN2CPP_TF_INTERFACE) != 0)
@@ -12815,7 +12850,7 @@ int32_t dn2cpp_type_is_not_public(const Dn2CppTypeInfo* ti)
     return (dn2cpp_type_il_attrs(ti) & DN2CPP_TA_VISMASK) == 0 ? 1 : 0;
 }
 
-// Synthetic definitions stamp enclosing visibility at emission. Other handles
+// Generic definitions stamp enclosing visibility at emission. Other handles
 // answer from their own visibility only; generic arguments are not consulted.
 int32_t dn2cpp_type_is_visible(const Dn2CppTypeInfo* ti)
 {
@@ -12824,9 +12859,9 @@ int32_t dn2cpp_type_is_visible(const Dn2CppTypeInfo* ti)
         signature = signature->elementType;
     if (dn2cpp_signature_kind(signature) != 0)
         return dn2cpp_signature_is_visible(signature);
-    if ((ti->flags & DN2CPP_TF_HIDDEN_ENCLOSING) != 0)
+    if ((signature->flags & DN2CPP_TF_HIDDEN_ENCLOSING) != 0)
         return 0;
-    int32_t vis = dn2cpp_type_il_attrs(ti) & DN2CPP_TA_VISMASK;
+    int32_t vis = dn2cpp_type_il_attrs(signature) & DN2CPP_TA_VISMASK;
     return (vis == DN2CPP_TA_PUBLIC || vis == DN2CPP_TA_NESTEDPUB) ? 1 : 0;
 }
 
@@ -13832,11 +13867,8 @@ static int32_t enum_is_defined_boxed(Dn2CppType* t, Dn2CppObject* value)
         int32_t size = dn2cpp_string_to_utf8(text, nullptr, 0);
         std::string name(static_cast<size_t>(size), '\0');
         dn2cpp_string_to_utf8(text, name.data(), size);
-        // Literal field rows retain aliases, unlike the deduplicated value/name table.
-        for (int32_t n = 0; n < reflection.fieldCount; n++)
-        {
-            const auto field = reflection.fields[n].operator->();
-            if ((field->attrs & DN2CPP_FLDA_LITERAL) != 0 && name == field->name)
+        for (int32_t n = 0; n < reflection.enumMemberCount; n++)
+            if (name == reflection.enumMembers[n]->name)
                 return 1;
         return 0;
     }
@@ -13860,11 +13892,8 @@ static int32_t enum_is_defined_boxed(Dn2CppType* t, Dn2CppObject* value)
     int32_t width = dn2cpp_prim_storage_width(code);
     uint64_t mask = width == 8 ? UINT64_MAX : (uint64_t{1} << (width * 8)) - 1;
     uint64_t target = static_cast<uint64_t>(bits) & mask;
-    for (int32_t n = 0; n < reflection.fieldCount; n++)
-    {
-        const auto field = reflection.fields[n].operator->();
-        if ((field->attrs & DN2CPP_FLDA_LITERAL) != 0
-            && (static_cast<uint64_t>(field->literalValue) & mask) == target)
+    for (int32_t n = 0; n < reflection.enumMemberCount; n++)
+        if ((static_cast<uint64_t>(reflection.enumMembers[n]->value) & mask) == target)
             return 1;
     return 0;
 }
