@@ -176,6 +176,7 @@ namespace AsyncCombinators
             TaskOriginSubset.Program.RunSharedResults();
             RuntimeAsyncSubset.Program.RunRefArgument();
             TaskReceiverValidationSubset.Program.RunAwaitersWithoutTask();
+            ValueTaskSourceHandoffSubset.Program.RunSchedulingContext();
         }
     }
 }
