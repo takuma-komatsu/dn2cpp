@@ -105,9 +105,6 @@ class Program
     {
         Array arr = Enum.GetValuesAsUnderlyingType(t);
         Console.WriteLine("gvut-" + tag + "-type: " + arr.GetType().FullName + " len=" + arr.Length);
-        // Index with Array.GetValue rather than foreach: the element type is a runtime
-        // Type (the underlying primitive), so the runtime-typed array need not carry the
-        // SZArray-enumerator dispatch map a foreach would require.
         for (int i = 0; i < arr.Length; i++)
             Console.WriteLine("gvut-" + tag + "-val: " + arr.GetValue(i));
     }

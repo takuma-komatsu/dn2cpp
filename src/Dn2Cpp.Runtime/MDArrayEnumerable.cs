@@ -6,15 +6,15 @@ using System.Collections;
 
 namespace Dn2Cpp.Runtime
 {
-    // Wraps a non-SZ array as the six non-generic interfaces a
+    // Wraps an array without a dispatch map of its own as the six non-generic interfaces a
     // CLR MD array implements — IEnumerable/ICollection/IList/ICloneable/
     // IStructuralComparable/IStructuralEquatable — so an interface dispatch on an MD
     // array resolves through a real managed dispatch table. dn2cpp MD arrays carry a
     // runtime-interned type-info (dn2cpp_mdarr_ti) with no interface rows, so
     // dn2cpp_resolve_interface cannot answer on them; the generated init prologue
-    // installs ONE shared dispatch table for all non-SZ arrays
-    // (dn2cpp_array_set_md_fallback_interfaces) whose thunks wrap the receiver into
-    // this class. SZ arrays share the Clone and structural rows.
+    // installs ONE shared dispatch table (dn2cpp_array_set_md_fallback_interfaces) whose
+    // thunks wrap the receiver into this class. An SZ array whose type the image does not
+    // contain uses all of its rows, any other SZ array the Clone and structural ones.
     //
     // Non-generic over a System.Array receiver on purpose: every member an MD array
     // answers goes through the Array reflection surface, whose runtime helpers
@@ -161,7 +161,8 @@ namespace Dn2Cpp.Runtime
         }
 
         // Real .NET routes these through Array.IndexOf(Array, object), whose MD
-        // refusal is Rank-flavored — a different family from the indexer's.
+        // refusal is Rank-flavored — a different family from the indexer's. The conversion
+        // keeps the elements' Equals for that call (NoteNonGenericArraySearch).
         public bool Contains(object? value)
         {
             int lower = _array.GetLowerBound(0);
@@ -170,19 +171,7 @@ namespace Dn2Cpp.Runtime
 
         public int IndexOf(object? value)
         {
-            if (_array.Rank != 1)
-                throw new RankException("Only single dimension arrays are supported here.");
-            int lower = _array.GetLowerBound(0);
-            if (lower > unchecked((int)((long)lower + _total)))
-                throw new ArgumentOutOfRangeException("startIndex", "Index was out of range. Must be non-negative and less than or equal to the size of the collection.");
-            for (int i = 0; i < _total; i++)
-            {
-                object? element = _array.GetValue(lower + i);
-                // Array searches call virtual Equals even for null or identical values.
-                if (element is null ? value is null : element.Equals(value))
-                    return lower + i;
-            }
-            return unchecked((int)((long)lower - 1));
+            return Array.IndexOf(_array, value);
         }
 
         // Real .NET: IList.Clear on an MD array SUCCEEDS and zeroes every element

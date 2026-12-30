@@ -348,6 +348,8 @@ internal sealed partial class MethodCompiler
         {
             // A clone's argument can be a value type or a reference type; its
             // runtime type-info selects storage and GC scanning, not the placeholder.
+            _c.NoteMdArrayUse(); // the image may have no type-info for the array
+            _c.NoteArraySearchRuntimeFactory(null);
             string length = NewTemp("int32_t");
             Emit($"{length} = (int32_t)({lenExpr});");
             Emit($"if ({length} < 0) dn2cpp_overflow();");

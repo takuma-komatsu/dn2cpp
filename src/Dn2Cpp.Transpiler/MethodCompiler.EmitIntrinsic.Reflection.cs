@@ -2207,13 +2207,14 @@ internal sealed partial class MethodCompiler
             }
             case ("System.Type", "GetEnumValues") when sig.Header.IsInstance && sig.ParameterTypes.Length == 0:
             {
-                Comp.NoteEnumValuesArrays();
+                Comp.NoteMdArrayUse(); // the image may have no type-info for the array
                 var type = Pop();
                 Push(StackKind.Ref, "Dn2CppObject*", $"dn2cpp_type_get_enum_values({Cast(type, "Dn2CppType*")})");
                 return true;
             }
             case ("System.Type", "GetEnumValuesAsUnderlyingType") when sig.ParameterTypes.Length == 0:
             {
+                Comp.NoteMdArrayUse();
                 var a = Pop();
                 Push(StackKind.Ref, "Dn2CppObject*", $"dn2cpp_type_get_enum_values_as_underlying({Cast(a, "Dn2CppType*")})");
                 return true;

@@ -80,6 +80,7 @@ internal sealed partial class MethodCompiler
             // (InternalCall, switched over all eight storage widths) cascade.
             case ("System.Enum", "GetValuesAsUnderlyingType") when sig.ParameterTypes.Length == 1:
             {
+                Comp.NoteMdArrayUse(); // the image may have no type-info for the array
                 var t = Pop();
                 string rc = CppTypes.Of(sig.ReturnType); // System.Array
                 Push(StackKind.Ref, rc,
@@ -90,9 +91,8 @@ internal sealed partial class MethodCompiler
             // bare System.Array (e.g. the non-generic Enum.GetValues(Type) result above)
             // lowers to this. Dispatch the non-generic IEnumerable.GetEnumerator on the
             // array's own SZArray map (its GetEnumerator thunk wraps the array in a fresh
-            // SZArrayEnumerable<object>) — no compile-time wrap. Requires the array to carry
-            // a per-element ti_arr_<T> handle with the map (the Enum.GetValues result is
-            // retagged above); a bare runtime-internal array without one is out of scope.
+            // SZArrayEnumerable<object>) — no compile-time wrap. An array without a map of its
+            // own uses the shared rows its producer noted (NoteMdArrayUse).
             case ("System.Array", "GetEnumerator") when sig.ParameterTypes.Length == 0:
             {
                 var arr = Pop();

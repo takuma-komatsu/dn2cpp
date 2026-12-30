@@ -88,5 +88,19 @@ namespace ArrayRuntimeCollectionDispatchSubset
             Identity(new int[] { 1, 2, 3 });
             return 0;
         }
+
+        // Only the factory names an array of this type.
+        struct Made { public int Value; }
+
+        internal static void RunFactory()
+        {
+            Array made = Array.CreateInstance(typeof(Made), 2);
+            made.SetValue(new Made { Value = 7 }, 1);
+            string seen = "";
+            foreach (Made element in made)
+                seen += element.Value + "/";
+            IList list = made;
+            Console.WriteLine("factory list=" + seen + list.Count + "/" + ((Made)list[1]).Value + "/" + list.Contains(null));
+        }
     }
 }

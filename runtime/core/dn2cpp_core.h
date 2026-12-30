@@ -3557,14 +3557,13 @@ void dn2cpp_string_set_interfaces(const Dn2CppInterfaceEntry* entries, int32_t c
 // array reached through `object` dispatches instead of aborting. Sound because
 // reference elements share one C++ layout; VALUE-element arrays are never served here
 // (their layouts differ per element) and instead carry an eagerly-wired per-element
-// map, or keep the loud abort when they have no emitted ti_ to attach one to.
+// map, or use the element-agnostic rows below when they have no emitted ti_.
 // Called once from the generated init prologue before any managed code runs.
 void dn2cpp_array_set_ref_fallback_interfaces(const Dn2CppInterfaceEntry* entries, int32_t count);
-// Non-SZ arrays have no per-type dispatch rows. The shared MDArrayEnumerable
-// thunks access elements through System.Array, so the ICloneable and structural
-// prefix also serves ordinary SZ arrays without changing their collection maps.
-void dn2cpp_array_set_md_fallback_interfaces(const Dn2CppInterfaceEntry* entries, int32_t count,
-    int32_t szPrefixCount = 0, bool enumSzArrays = false);
+// Installs the rows that serve an array whose type-info has none for the interface: a
+// non-SZ array, or an SZ array whose type the image does not contain. The shared
+// MDArrayEnumerable thunks access elements through System.Array.
+void dn2cpp_array_set_md_fallback_interfaces(const Dn2CppInterfaceEntry* entries, int32_t count);
 // Installs the RELATION-only row set for the six non-generic interfaces every CLR
 // array implements — the same six the two tables above dispatch, but as rows with
 // NULL slot tables, and for ENUMERATION rather than dispatch.
