@@ -1630,4 +1630,7 @@ struct ValueType base=True subclass=True
 primitive ValueType base=True subclass=True
 closed struct ValueType base=True subclass=True
 struct argument ValueType base=True subclass=True
+enum type attributes=True/fog layers/2
+framework enum type attributes=True/False
+framework attribute by type argument=Deep/use Far
 runtime field handle=True/True

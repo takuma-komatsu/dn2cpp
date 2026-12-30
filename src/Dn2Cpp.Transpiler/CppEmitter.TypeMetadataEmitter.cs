@@ -780,9 +780,30 @@ internal sealed partial class CppEmitter
     /// class-major loop in <see cref="Emit"/>).</summary>
     private sealed partial class TypeMetadataEmitter
     {
-        private static string EnumStorageTypeInfo(ClassInfo type) =>
-            MethodCompiler.TypeInfoExprOf(TypeDesc.MakePrimitive(type.EnumUnderlying))
-                ?? throw new InvalidOperationException($"Enum {type.FullName} has no runtime identity for its underlying type.");
+        private static string EnumStorageTypeInfo(PrimitiveTypeCode underlying) =>
+            MethodCompiler.TypeInfoExprOf(TypeDesc.MakePrimitive(underlying))
+                ?? throw new InvalidOperationException($"Enum storage {underlying} has no runtime identity.");
+
+        // Enum runtime metadata: the underlying primitive's handle + the
+        // (name, value) member table pre-sorted by unsigned underlying magnitude
+        // (matching .NET's Enum.GetNames/GetValues order). Backs the non-generic
+        // Enum.GetNames/GetName/IsDefined/Parse(Type, …) + GetEnumUnderlyingType.
+        private (string Underlying, string Members, int Count) RenderEnumMembers(
+            Module module, TypeDefinitionHandle handle, PrimitiveTypeCode underlying, string stem)
+        {
+            var ordered = MethodCompiler.SortedEnumMembers(module, handle, underlying);
+            if (ordered.Count == 0)
+                return (EnumStorageTypeInfo(underlying), "nullptr", 0);
+            string tab = $"enummembers_{stem}";
+            // Member names are C# identifiers (ASCII letters/digits/underscore), so
+            // they inline safely as C string literals — no escaping/literal pool.
+            // Values render in hex, as the field-row site below does: a decimal
+            // long.MinValue has no C++ literal form (`-9223372036854775808LL` is a
+            // negation of an unsigned literal, which C++11-narrows and fails to compile).
+            var rows = ordered.Select(m => new MetadataRow(new[] { MetadataValue.Text(m.name), MetadataValue.Signed(m.value) })).ToList();
+            _e.EmitMetadataTable(_sb, "Dn2CppEnumMember", tab, rows);
+            return (EnumStorageTypeInfo(underlying), tab, ordered.Count);
+        }
 
         private readonly CppEmitter _e;
         private readonly Compilation _c;
@@ -1474,6 +1495,13 @@ internal sealed partial class CppEmitter
                 if (_e.GenericDefInfo(cls) is not null)
                     foreach (var a in cls.Context.TypeArgs)
                         NoteReflectedType(a);
+            // The enums' argument vectors, whose arguments can bring further enums.
+            var enums = new HashSet<ClassInfo>();
+            while (_c.ReferencedTypes.Where(c => c.IsEnum && c.Context.TypeArgs.Length != 0
+                       && !_e.IsCanonicalWorld(c) && enums.Add(c)).ToList() is { Count: not 0 } added)
+                foreach (var en in added)
+                    foreach (var a in en.Context.TypeArgs)
+                        NoteReflectedType(a);
         }
 
         /// <summary>Notes the generic arguments of the type-infos
@@ -1505,14 +1533,19 @@ internal sealed partial class CppEmitter
 
         private void CompleteSignatureTypeInfos()
         {
-            // Classify newly admitted handles by how they entered the emit set, not by
-            // the absence of helper rows. Existing handles can be bases of runtime-owned
-            // types that continue an ordinary GetFields/GetMethods walk through them.
-            var existing = _e._referencedIntrinsicTis.ToHashSet();
             var pending = _pendingClosedSignatureIdentities!;
             _pendingClosedSignatureIdentities = null;
             foreach (var signature in pending)
                 TryNoteSignatureIdentity(signature);
+            AdmitIdentityTypeInfos();
+        }
+
+        private void AdmitIdentityTypeInfos()
+        {
+            // Classify newly admitted handles by how they entered the emit set, not by
+            // the absence of helper rows. Existing handles can be bases of runtime-owned
+            // types that continue an ordinary GetFields/GetMethods walk through them.
+            var existing = _e._referencedIntrinsicTis.ToHashSet();
             _e._referencedIntrinsicTis = ReferencedIntrinsicTypeInfos(includeSignatureRelations: true);
             NoteReferencedIntrinsicArguments(includeSignatureRelations: true);
             if (_c.PlantUnmappedArrayGenericItfRows().Count > 0)
@@ -1520,6 +1553,37 @@ internal sealed partial class CppEmitter
             foreach (var type in _e._referencedIntrinsicTis)
                 if (!existing.Contains(type))
                     _signatureOnlyTypeInfos.Add(type);
+        }
+
+        /// <summary>Gives the type around each nested one a handle for <c>Type.DeclaringType</c>
+        /// to return. One that nothing else brought into the image joins with its identity,
+        /// formal parameters and ancestry, and refuses a query for its members.</summary>
+        private void CompleteEnclosingTypeInfos()
+        {
+            _memberDefinitions = _constraintDefinitions.Keys.ToHashSet(StringComparer.Ordinal);
+            var known = new HashSet<(Module, TypeDefinitionHandle)>();
+            bool added;
+            do
+            {
+                added = false;
+                foreach (var (module, handle) in _e.TopoOrder().Concat(_c.ReferencedTypes).Concat(_e._referencedIntrinsicTis)
+                    .Where(c => !c.Handle.IsNil && !_e.IsCanonicalWorld(c)).Select(c => (c.Module, c.Handle))
+                    .Concat(_c.TypeofOpenGenericDefs.Keys.Select(_c.OpenGenericDefHandleByName).OfType<(Module, TypeDefinitionHandle)>())
+                    .ToList())
+                {
+                    var reader = module.Reader;
+                    for (var owner = reader.GetTypeDefinition(handle).GetDeclaringType(); !owner.IsNil && known.Add((module, owner));
+                         owner = reader.GetTypeDefinition(owner).GetDeclaringType())
+                    {
+                        added = true;
+                        if (module.ClassMap.TryGetValue(owner, out var enclosing))
+                            _c.NoteTypeIdentityClosure(TypeDesc.MakeClass(enclosing), keepSeed: false);
+                        else
+                            NoteConstraintDefinition(_c.GenericDefinitionKey(module, owner));
+                    }
+                }
+                AdmitIdentityTypeInfos();
+            } while (added);
         }
 
         /// <summary>The pooled <c>genargpool_</c> symbol for <paramref name="cls"/>'s closed
@@ -1890,6 +1954,8 @@ internal sealed partial class CppEmitter
             if (_c.PlantUnmappedArrayGenericItfRows().Count > 0)
                 _e._referencedIntrinsicTis = ReferencedIntrinsicTypeInfos();
             CompleteSignatureTypeInfos();
+            if (_c.ReadsDeclaringType)
+                CompleteEnclosingTypeInfos();
 
             // A signature-only handle may be pointed to by other static handles (array
             // elements, generic arguments and base classes). When runtime synthesis already
@@ -1905,10 +1971,16 @@ internal sealed partial class CppEmitter
                                 break;
                             }
 
+            // The enums whose ti_ is emitted — a field of any other enum type must not name a
+            // dangling ti_. They carry no layout, so the emit set does not hold them all.
+            var enums = _c.ReferencedTypes.Where(c => c.IsEnum).OrderBy(c => c.CppName, System.StringComparer.Ordinal).ToList();
+            _emittedEnums = enums.ToHashSet();
+            // The closed types whose generic definitions get a handle here.
+            var instantiations = _e.TopoOrder().Where(c => !c.IsEnum).Concat(enums).Where(c => !_e.IsCanonicalWorld(c)).ToList();
+
             // Open definitions share one emitted handle per CLR name. Collect all
             // physical owners before selecting its format, including later chunks.
-            foreach (var cls in _e.TopoOrder().Where(c => !c.IsEnum && !_e.IsCanonicalWorld(c))
-                .Concat(_e._referencedIntrinsicTis))
+            foreach (var cls in instantiations.Concat(_e._referencedIntrinsicTis))
                 if (_e.GenericDefInfo(cls) is { } definition)
                     _c.NoteEmittedReflectionDefinition(definition.DefName, cls.Module);
             _c.PrepareReflectionDefinitionFormats();
@@ -1938,7 +2010,7 @@ internal sealed partial class CppEmitter
                 _o.Header.AppendLine($"extern const Dn2CppTypeInfo {cls.CppTypeInfoDefName};");
                 NoteDefinedTypeInfo(cls.CppTypeInfoDefName);
             }
-            foreach (var en in _c.ReferencedTypes.Where(c => c.IsEnum).OrderBy(c => c.CppName, System.StringComparer.Ordinal))
+            foreach (var en in enums)
             {
                 _o.Header.AppendLine($"extern const Dn2CppTypeInfo {en.CppTypeInfoName};");
                 NoteDefinedTypeInfo(en.CppTypeInfoName);
@@ -1982,12 +2054,11 @@ internal sealed partial class CppEmitter
             // gets a distinct identity so `o is SomeEnum` discriminates one enum from
             // another and from int. Modeled as int32 with the shared System.Enum base,
             // which the runtime keys on to format/hash the payload as its underlying value.
-            // Emitted from ReferencedTypes (enums carry no layout, so they are not in the
-            // emit/struct set), ordered for stable output. The `tostring` slot is wired to
+            // The `tostring` slot is wired to
             // a per-enum name-formatting function so a boxed enum's Object.ToString yields
             // the member name, not the number — its body references string literals and so
             // is emitted after the literal table; only the declaration goes here.
-            foreach (var en in _c.ReferencedTypes.Where(c => c.IsEnum).OrderBy(c => c.CppName, System.StringComparer.Ordinal))
+            foreach (var en in enums)
             {
                 string toStr = "nullptr";
                 _e._metadataNativeRows = _c.UsesNativeReflectionMetadata(en);
@@ -1997,31 +2068,14 @@ internal sealed partial class CppEmitter
                     _e._enumToStringFns.Append(body);
                     toStr = $"&enumtostr_{en.CppName}";
                 }
-                // Enum runtime metadata: the underlying primitive's handle + the
-                // (name, value) member table pre-sorted by unsigned underlying magnitude
-                // (matching .NET's Enum.GetNames/GetValues order). Backs the non-generic
-                // Enum.GetNames/GetName/IsDefined/Parse(Type, …) + GetEnumUnderlyingType.
-                string underlying = EnumStorageTypeInfo(en);
-                var ordered = MethodCompiler.SortedEnumMembers(en);
-                string membersExpr = "nullptr";
-                if (ordered.Count > 0)
-                {
-                    string tab = $"enummembers_{en.CppName}";
-                    // Member names are C# identifiers (ASCII letters/digits/underscore), so
-                    // they inline safely as C string literals — no escaping/literal pool.
-                    // Values render in hex, as the field-row site below does: a decimal
-                    // long.MinValue has no C++ literal form (`-9223372036854775808LL` is a
-                    // negation of an unsigned literal, which C++11-narrows and fails to compile).
-                    var rows = ordered.Select(m => new MetadataRow(new[] { MetadataValue.Text(m.name), MetadataValue.Signed(m.value) })).ToList();
-                    _e.EmitMetadataTable(_sb, "Dn2CppEnumMember", tab, rows);
-                    membersExpr = tab;
-                }
+                var members = RenderEnumMembers(en.Module, en.Handle, en.EnumUnderlying, en.CppName);
                 // The reflection field surface (value__ + one literal row per
                 // member), backing Type.GetField(s) like any class's fldtab_.
                 var (fldExpr, fldCount) = RenderEnumFieldTable(en);
+                string? definition = _e.IsCanonicalWorld(en) ? null : _e.GenericDefInfo(en)?.DefName;
                 string enFlags = "(DN2CPP_TF_ENUM | DN2CPP_TF_VALUETYPE | DN2CPP_TF_SEALED"
                     + (IsNestedType(en) ? " | DN2CPP_TF_NESTED" : "")
-                    + (EnumHasFlagsAttribute(en) ? " | DN2CPP_TF_FLAGS" : "")
+                    + (EnumHasFlagsAttribute(en.Module, en.Handle) ? " | DN2CPP_TF_FLAGS" : "")
                     + (CarriesObjectMemberRows(en) ? " | DN2CPP_TF_OBJECT_MEMBER_ROWS" : "") + ")";
                 var (enIlAttrs, enToken) = TypeIlMeta(en);
                 var typeAttrs = BuildTypeAttributeTable(en, enIlAttrs);
@@ -2033,10 +2087,12 @@ internal sealed partial class CppEmitter
                 string enSize = MethodCompiler.IsWideEnum(en) ? "(int32_t)sizeof(int64_t)" : "(int32_t)sizeof(int32_t)";
                 _e.EmitTypeInfo(_sb, en.CppTypeInfoName, new TypeMetadata {
                     Native = _e._metadataNativeRows,
-                    Name = Compilation.ReflectionTypeName(en), Base = "&dn2cpp_enum_type",
+                    Name = definition is not null && _e.UseStructuralTypeNames ? null : Compilation.ReflectionTypeName(en), Base = "&dn2cpp_enum_type",
+                    GenericDef = definition is null ? "nullptr" : "&gendef_" + CppNaming.GenericDefinitionStem(definition),
+                    GenericArgs = definition is null ? "nullptr" : GenericArgVector(en), GenericArgCount = definition is null ? 0 : en.Context.TypeArgs.Length,
                     InstanceSize = enSize, ToStringFn = toStr, Flags = enFlags, Fields = fldExpr, FieldCount = fldCount,
                     CustomAttrs = typeAttrs.Expr, CustomAttrCount = typeAttrs.Count,
-                    EnumUnderlying = underlying, EnumMembers = membersExpr, EnumMemberCount = ordered.Count,
+                    EnumUnderlying = members.Underlying, EnumMembers = members.Members, EnumMemberCount = members.Count,
                     AssemblyName = string.IsNullOrEmpty(en.Module.AssemblyName) ? null : en.Module.AssemblyName, TypeObjectOwner = _e.TypeInfoRef(en, "enum Type companion"), IlAttrs = unchecked((uint)enIlAttrs), MetadataToken = enToken,
                     Activation = (DeclaredCctorBits(en) & (DeclaredPublicCctor | DeclaredNonPublicCctor | InvalidCctor)) != 0
                         ? InvalidCctor : 0,
@@ -2052,7 +2108,7 @@ internal sealed partial class CppEmitter
             // MakeGenericType has something to key the closed instantiations on. Self-
             // referencing genericDef (a const's own address is known in its initializer);
             // carries DN2CPP_TF_GENERICDEF. Emitted before the closed type-infos that name it.
-            foreach (var cls in _e.TopoOrder().Where(c => !c.IsEnum && !_e.IsCanonicalWorld(c)))
+            foreach (var cls in instantiations)
             {
                 if (_e.GenericDefInfo(cls) is not { } gi || _e._genericDefSyms.ContainsKey(gi.DefName))
                     continue;
@@ -2076,6 +2132,8 @@ internal sealed partial class CppEmitter
                 AddGenericDefKindFlags(flagBits, cls.IsValueType, cls.IsInterface, cls.IsAbstract, cls.IsSealed, cls.IsDelegate);
                 if (IsNestedType(cls))
                     flagBits.Add("DN2CPP_TF_NESTED");
+                if ((Compilation.ResolveOpenGenericDefKind(cls.Module, cls.Handle) & GenericDefKind.HiddenEnclosing) != 0)
+                    flagBits.Add("DN2CPP_TF_HIDDEN_ENCLOSING");
                 if (cls.IsByRefLike)
                     flagBits.Add("DN2CPP_TF_BYREFLIKE");
                 if (varMask != 0)
@@ -2214,10 +2272,6 @@ internal sealed partial class CppEmitter
                 _o.BeginDataBlock().AppendLine($"const Dn2CppObject {comparer.CppDefaultComparerName} = {{ "
                     + _e.TypeInfoRef(comparer, "Comparer<T>.Default object") + " };");
             }
-
-            // The enums whose ti_ is actually emitted (from ReferencedTypes) — a field of
-            // any other (un-emitted, opaque) class/enum type must not name a dangling ti_.
-            _emittedEnums = _c.ReferencedTypes.Where(c => c.IsEnum).ToHashSet();
 
             EmitReferencedIntrinsicTypeInfos();
             FreezeClassVtableLayout();
@@ -4065,7 +4119,7 @@ internal sealed partial class CppEmitter
             {
                 var reader = en.Module.Reader;
                 var td = reader.GetTypeDefinition(en.Handle);
-                string underlyingTi = EnumStorageTypeInfo(en);
+                string underlyingTi = EnumStorageTypeInfo(en.EnumUnderlying);
                 bool userFldCls = _c.KeepsTypeAttributeMetadata(en);
                 foreach (var fdh in td.GetFields())
                 {
@@ -5316,15 +5370,17 @@ internal sealed partial class CppEmitter
 
         private (string Expr, int Count) BuildTypeAttributeTable(ClassInfo cls, int ilAttrs)
         {
-            if (!_c.KeepsTypeAttributeMetadata(cls))
+            // A framework enum keeps its rows too: a serializer asks any enum for [Flags].
+            bool readEnum = cls.IsEnum && _c.ReadsEnumAttributes;
+            if (!readEnum && !_c.KeepsTypeAttributeMetadata(cls))
                 return ("nullptr", 0);
             var pseudo = Compilation.PseudoAttributesOf((System.Reflection.TypeAttributes)ilAttrs)
                 & _c.DemandedPseudoAttributes;
-            bool opaque = _e.IsOpaque(cls);
+            bool opaque = !cls.IsEnum && _e.IsOpaque(cls);
             bool bound = opaque && _c.ReadsBoundAttributesOn(cls);
             // Flags belong to the type identity. Reading them needs neither a
             // layout nor admission of the type's ordinary attribute blobs.
-            if (cls.IsEnum || opaque && !_c.FieldNullabilityDataUsed && !bound)
+            if (cls.IsEnum ? !readEnum : opaque && !_c.FieldNullabilityDataUsed && !bound)
                 return pseudo == Compilation.PseudoAttributes.None ? ("nullptr", 0)
                     : _e.BuildAttrTable(_sb, cls.CppName, cls.Module, null, pseudo: pseudo);
             try

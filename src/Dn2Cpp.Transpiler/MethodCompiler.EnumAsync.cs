@@ -470,8 +470,8 @@ internal sealed partial class MethodCompiler
 
     /// <summary>GetValues and GetNames sort by unsigned underlying magnitude.
     /// A signed byte of -5 sorts as 251, a short of -5 as 65531.</summary>
-    private static Func<(long value, string name), ulong> EnumSortKey(ClassInfo enumClass) =>
-        enumClass.EnumUnderlying switch
+    private static Func<(long value, string name), ulong> EnumSortKey(PrimitiveTypeCode underlying) =>
+        underlying switch
         {
             PrimitiveTypeCode.Byte or PrimitiveTypeCode.SByte => m => (byte)m.value,
             PrimitiveTypeCode.Int16 or PrimitiveTypeCode.UInt16 => m => (ushort)m.value,
@@ -546,13 +546,14 @@ internal sealed partial class MethodCompiler
         _ => 0,
     };
 
-    private static List<(long value, string name)> ReadEnumMembers(ClassInfo enumClass, bool distinctValues)
+    private static List<(long value, string name)> ReadEnumMembers(Module module, TypeDefinitionHandle handle,
+        PrimitiveTypeCode underlying, bool distinctValues)
     {
         var result = new List<(long, string)>();
         var seen = distinctValues ? new HashSet<long>() : null;
-        bool wide = IsWideEnum(enumClass);
-        var reader = enumClass.Module.Reader;
-        var td = reader.GetTypeDefinition(enumClass.Handle);
+        bool wide = IsWideEnum(underlying);
+        var reader = module.Reader;
+        var td = reader.GetTypeDefinition(handle);
         foreach (var fdh in td.GetFields())
         {
             var fd = reader.GetFieldDefinition(fdh);
@@ -574,21 +575,27 @@ internal sealed partial class MethodCompiler
 
     /// <summary>True when an enum's values ride the 64-bit model slot — a long/ulong
     /// underlying (<see cref="CppTypes.Of"/>). Everything narrower rides int32.</summary>
-    internal static bool IsWideEnum(ClassInfo enumClass) =>
-        enumClass.EnumUnderlying is PrimitiveTypeCode.Int64 or PrimitiveTypeCode.UInt64;
+    internal static bool IsWideEnum(ClassInfo enumClass) => IsWideEnum(enumClass.EnumUnderlying);
+
+    private static bool IsWideEnum(PrimitiveTypeCode underlying) =>
+        underlying is PrimitiveTypeCode.Int64 or PrimitiveTypeCode.UInt64;
 
     /// <summary>Switches and generic parsing use the first declared name for each value.</summary>
     internal static List<(long value, string name)> EnumMembersModel(ClassInfo enumClass) =>
-        ReadEnumMembers(enumClass, distinctValues: true);
+        ReadEnumMembers(enumClass.Module, enumClass.Handle, enumClass.EnumUnderlying, distinctValues: true);
 
     /// <summary>All declared names at model width in FieldDef order, including aliases.</summary>
     internal static List<(long value, string name)> EnumMetadataMembersModel(ClassInfo enumClass) =>
-        ReadEnumMembers(enumClass, distinctValues: false);
+        ReadEnumMembers(enumClass.Module, enumClass.Handle, enumClass.EnumUnderlying, distinctValues: false);
 
     // Stable ordering keeps equal-valued aliases in declaration order in both
     // the inline arrays and the runtime metadata.
     internal static List<(long value, string name)> SortedEnumMembers(ClassInfo enumClass) =>
-        EnumMetadataMembersModel(enumClass).OrderBy(EnumSortKey(enumClass)).ToList();
+        SortedEnumMembers(enumClass.Module, enumClass.Handle, enumClass.EnumUnderlying);
+
+    internal static List<(long value, string name)> SortedEnumMembers(Module module, TypeDefinitionHandle handle,
+        PrimitiveTypeCode underlying) =>
+        ReadEnumMembers(module, handle, underlying, distinctValues: false).OrderBy(EnumSortKey(underlying)).ToList();
 
     /// <summary>A C++ literal for a model-width member constant. long.MinValue has no
     /// negative literal form in C++ (the token is an unsigned literal under a unary

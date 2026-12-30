@@ -11,6 +11,11 @@ namespace XGenericMethodLib
         public static int PairTag<T, U>(T a, U b) => 2;
     }
 
+    public class Feed<T>
+    {
+        public enum State { Idle, Active }
+    }
+
     public static class CollisionProbe
     {
         public static int Run() => 11;

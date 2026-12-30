@@ -35,6 +35,24 @@ namespace ReflectNestedSubset
         private class Hidden<U> { public static int Uncalled() => 93; }
     }
 
+    class ModeOwner<T>
+    {
+        public enum Mode { Off, On }
+        [Flags] public enum Rights { Read = 1, Write = 2 }
+        public Mode Current;
+    }
+
+    class Shelf<T>
+    {
+        public struct Slot { }
+        public T Take() => default;
+    }
+
+    class Cabinet
+    {
+        public class Drawer<T> { public enum Mark { Open } }
+    }
+
     class Program
     {
         internal static void RunMetadata()
@@ -68,6 +86,66 @@ namespace ReflectNestedSubset
             Console.WriteLine("nested nongeneric private=" + (typeof(Outer).GetNestedType("Secret", BindingFlags.NonPublic) != null));
             Console.WriteLine("nested members=" + owner.GetMember("Hidden*", MemberTypes.NestedType, both).Length);
             Console.WriteLine("nested metadata end");
+        }
+
+        // An enum nested in a generic type is generic over the type's parameters.
+        internal static void RunGenericEnum()
+        {
+            Console.WriteLine("== nested generic enum ==");
+            Type mode = typeof(ModeOwner<string>.Mode);
+            Type open = typeof(ModeOwner<>.Mode);
+            Console.WriteLine("enum names=" + mode.Name + ":" + mode + ":"
+                + mode.FullName.StartsWith("ReflectNestedSubset.ModeOwner`1+Mode[[System.String, ", StringComparison.Ordinal));
+            Console.WriteLine("enum generic=" + mode.IsGenericType + ":" + (mode.GetGenericTypeDefinition() == open)
+                + ":" + (mode.DeclaringType == typeof(ModeOwner<>)) + ":" + (typeof(ModeOwner<>).GetNestedType("Mode") == open));
+            Console.WriteLine("enum field arguments=" + string.Join<Type>(",", typeof(ModeOwner<string>).GetField("Current").FieldType.GetGenericArguments()));
+            Console.WriteLine("open enum visible=" + open.IsNestedPublic + ":" + open.IsVisible);
+            Console.WriteLine("enum type definitions=" + mode.IsTypeDefinition + ":" + open.IsTypeDefinition + ":" + typeof(Outer.Kind).IsTypeDefinition);
+            Console.WriteLine("open enum=" + open.IsEnum + ":" + open.IsValueType + ":" + open.GetEnumUnderlyingType()
+                + ":" + string.Join(",", open.GetEnumNames()) + ":" + Enum.IsDefined(open, 1) + ":" + Enum.IsDefined(open, 2));
+            Console.WriteLine("open flags enum=" + Enum.Format(typeof(ModeOwner<>.Rights), 3, "G"));
+            foreach (Func<object> box in new Func<object>[] { () => Enum.ToObject(open, 1), () => Enum.Parse(open, "On"), () => Enum.GetValues(open) })
+            {
+                try
+                {
+                    Console.WriteLine("open enum value=" + box());
+                }
+                catch (Exception e)
+                {
+                    Console.WriteLine("open enum value=" + e.GetType().Name + ": " + e.Message);
+                }
+            }
+            object on = ModeOwner<string>.Mode.On;
+            Console.WriteLine("enum values=" + on + ":" + Enum.GetName(mode, 0) + ":" + Enum.Parse(mode, "On").Equals(on)
+                + ":" + on.Equals(ModeOwner<int>.Mode.On) + ":" + (on.GetType() == mode));
+            Console.WriteLine("nested generic enum end");
+        }
+
+        internal static void RunEnclosingTypes()
+        {
+            Console.WriteLine("== enclosing types ==");
+            // Only DeclaringType leads to the types around these.
+            foreach (Type nested in new[] { typeof(Environment.SpecialFolder), typeof(Shelf<int>.Slot), typeof(Cabinet.Drawer<int>.Mark) })
+                for (Type type = nested; type != null; type = type.DeclaringType)
+                    Console.WriteLine("enclosing=" + type + ":" + type.Name + ":" + type.IsNested + ":" + type.IsGenericTypeDefinition
+                        + ":" + string.Join<Type>(",", type.GetGenericArguments()) + ":" + (type.ReflectedType == type.DeclaringType));
+            Type shelf = typeof(Shelf<int>.Slot).DeclaringType;
+            Console.WriteLine("enclosing members=" + IsNotEmpty(() => shelf.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+                + ":" + IsNotEmpty(() => shelf.GetConstructors()));
+            Console.WriteLine("enclosing types end");
+        }
+
+        // An image can refuse a query for members that it trimmed, never answer it with none.
+        private static bool IsNotEmpty(Func<Array> members)
+        {
+            try
+            {
+                return members().Length != 0;
+            }
+            catch (PlatformNotSupportedException)
+            {
+                return true;
+            }
         }
 
         internal static void Run()

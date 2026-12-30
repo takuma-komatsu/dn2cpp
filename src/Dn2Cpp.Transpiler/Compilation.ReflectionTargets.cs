@@ -2150,6 +2150,11 @@ internal sealed partial class Compilation
             : !site.TypeArgument.IsEmpty ? Resolve(app, site.TypeArgument) : null;
         bool open = true;
         var classes = filters is null ? new List<ClassInfo>() : AttributeFilterClasses(filters, out open);
+        // GetCustomAttribute<T>() names a framework attribute as typeof(T) does.
+        if (IsUserModule(app.Method.Module))
+            foreach (var filter in classes)
+                if (IsFrameworkAssemblyName(filter.Module.AssemblyName))
+                    NoteUserTypeofFrameworkType(filter.FullName);
         var known = open ? null : classes;
         bool inherit = api.Inherit >= 0 ? MayBeTrue(Operand(app, site, api.Inherit)) : api.DefaultInherit;
         // A clone's closed base is an owner for lookups only; the clone's rows are its

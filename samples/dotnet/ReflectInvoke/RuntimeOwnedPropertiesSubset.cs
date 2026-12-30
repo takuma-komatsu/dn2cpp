@@ -1,12 +1,18 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Reflection;
+using System.Resources;
+using System.Runtime;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Win32.SafeHandles;
 
 namespace ReflectInvoke;
 
@@ -128,6 +134,7 @@ internal static class RuntimeOwnedPropertiesSubset
 
     private static sbyte Take(TaskAwaiter<sbyte> awaiter) => awaiter.GetResult();
     private static CancellationTokenRegistration Same(CancellationTokenRegistration registration) => registration;
+    private static YieldAwaitable.YieldAwaiter Yielding() => Task.Yield().GetAwaiter();
 
     // Only the signatures below name these structs: a typeof or a cast would retain
     // the type-info by itself.
@@ -148,6 +155,8 @@ internal static class RuntimeOwnedPropertiesSubset
         object registration = register.Invoke(source.Token, new object[] { (Action)(static () => { }) })!;
         MethodInfo same = typeof(RuntimeOwnedPropertiesSubset).GetMethod(nameof(Same), BindingFlags.NonPublic | BindingFlags.Static)!;
         Console.WriteLine($"runtime handle result: {registration.GetType()}/{registration.GetType() == register.ReturnType}/{registration.Equals(same.Invoke(null, new[] { registration }))}");
+        MethodInfo yielding = typeof(RuntimeOwnedPropertiesSubset).GetMethod(nameof(Yielding), BindingFlags.NonPublic | BindingFlags.Static)!;
+        Console.WriteLine($"runtime nested result: {yielding.Invoke(null, null)!.GetType()}/{yielding.ReturnType.DeclaringType}");
     }
 
     public static KeyValuePair<short, byte> Pair => new(3, 4);
@@ -158,5 +167,44 @@ internal static class RuntimeOwnedPropertiesSubset
         PropertyInfo pair = typeof(RuntimeOwnedPropertiesSubset).GetProperty(nameof(Pair))!;
         object read = pair.GetValue(null)!;
         Console.WriteLine($"library struct result: {read}/{read.Equals(pair.GetValue(null))}/{read.GetHashCode() == pair.GetValue(null)!.GetHashCode()}");
+    }
+
+    private static Type Held(object value) => value.GetType();
+
+    // The runtime states what these types report by hand; CoreLib's metadata decides.
+    internal static void RunTypeAttributes()
+    {
+        foreach (Type type in new[]
+        {
+            typeof(object), typeof(string), typeof(void), typeof(bool), typeof(char), typeof(int), typeof(nint), typeof(double),
+            typeof(decimal), typeof(TimeSpan), typeof(DateTime), typeof(DateTimeOffset), typeof(DateOnly), typeof(TimeOnly),
+            typeof(Type), typeof(int).GetType(), typeof(TypeInfo), typeof(MemberInfo), typeof(MethodBase), typeof(MethodInfo),
+            typeof(ConstructorInfo), typeof(FieldInfo), typeof(PropertyInfo), typeof(EventInfo), typeof(ParameterInfo),
+            typeof(CustomAttributeData), typeof(Assembly), typeof(Module), Held(typeof(int).Assembly), Held(typeof(int).Module),
+            typeof(StackTrace), typeof(StackFrame), typeof(CultureInfo), typeof(NumberFormatInfo), typeof(TextInfo), typeof(ResourceManager),
+            typeof(UnmanagedMemoryAccessor), typeof(StringBuilder), typeof(SafeHandle), typeof(SafeHandleZeroOrMinusOneIsInvalid), typeof(Thread), typeof(CountdownEvent),
+            typeof(SemaphoreSlim), typeof(Lock), typeof(ReaderWriterLockSlim), typeof(CancellationTokenSource), typeof(Task),
+            typeof(TaskFactory), typeof(TaskScheduler), typeof(ParallelLoopState), typeof(ParallelOptions), typeof(ParallelLoopResult),
+            typeof(EventWaitHandle), typeof(ManualResetEvent), typeof(AutoResetEvent), typeof(ManualResetEventSlim),
+            typeof(Exception), typeof(ApplicationException), typeof(ArithmeticException), typeof(DivideByZeroException), typeof(OverflowException),
+            typeof(ArgumentException), typeof(ArgumentNullException), typeof(ArgumentOutOfRangeException), typeof(CultureNotFoundException),
+            typeof(DuplicateWaitObjectException), typeof(ArrayTypeMismatchException), typeof(BadImageFormatException), typeof(COMException),
+            typeof(FormatException), typeof(IndexOutOfRangeException), typeof(InvalidCastException), typeof(InvalidOperationException),
+            typeof(ObjectDisposedException), typeof(InvalidProgramException), typeof(IOException), typeof(DirectoryNotFoundException),
+            typeof(FileLoadException), typeof(FileNotFoundException), typeof(PathTooLongException), typeof(KeyNotFoundException),
+            typeof(LockRecursionException), typeof(MemberAccessException), typeof(FieldAccessException), typeof(MissingFieldException),
+            typeof(MissingMethodException), typeof(NotSupportedException), typeof(PlatformNotSupportedException), typeof(NullReferenceException),
+            typeof(OutOfMemoryException), typeof(RankException), typeof(AmbiguousMatchException), typeof(TargetException),
+            typeof(TargetInvocationException), typeof(TargetParameterCountException), typeof(ThreadStateException), typeof(TimeoutException),
+            typeof(TypeInitializationException), typeof(TypeLoadException), typeof(DllNotFoundException), typeof(EntryPointNotFoundException),
+            typeof(UnauthorizedAccessException), typeof(AggregateException), typeof(AmbiguousImplementationException),
+            typeof(MissingManifestResourceException), typeof(OperationCanceledException), typeof(SynchronizationLockException),
+            typeof(int[]), typeof(string[,]), typeof(Enum), typeof(DayOfWeek), typeof(IDisposable),
+        })
+            Console.WriteLine($"runtime type {type}: {(int)type.Attributes:x}/{type.IsSealed}/{type.IsAbstract}/{type.BaseType}"
+                + $"/{type.IsSubclassOf(typeof(object))}/{type.IsSubclassOf(typeof(ValueType))}");
+        // These two miss a base type only where the image does not define it.
+        foreach (Type type in new[] { typeof(Timer), typeof(WaitHandle) })
+            Console.WriteLine($"runtime type {type}: {(int)type.Attributes:x}/{type.IsSealed}/{type.IsAbstract}");
     }
 }

@@ -38,6 +38,7 @@ public sealed class Sheet
 
 public sealed class Crate<T>
 {
+    public enum Size { Small, Large }
     public static string Tag(object text) => typeof(T).Name + " " + text;
 }
 
@@ -635,6 +636,12 @@ public static class ReflectionEmitProbe
         {
             Console.WriteLine("empty " + error.GetType().Name);
         }
+
+        var larger = Dynamic("Larger", typeof(object), new[] { typeof(Crate<string>.Size) }, typeof(ReflectionEmitProbe),
+            OpCodes.Ldarg_0, OpCodes.Ldc_I4_1, OpCodes.Add, OpCodes.Box, typeof(Crate<string>.Size), OpCodes.Ret)
+            .CreateDelegate<Func<Crate<string>.Size, object>>();
+        object large = larger(Crate<string>.Size.Small);
+        Console.WriteLine("enum " + large + " " + large.GetType());
     }
 
     // The runtime makes these objects itself, so newobj must not hand their constructors one.

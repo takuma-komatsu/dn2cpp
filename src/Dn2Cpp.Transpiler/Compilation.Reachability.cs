@@ -5306,6 +5306,33 @@ internal sealed partial class Compilation
         _ => false,
     };
 
+    /// <summary>The underlying type of the enum declared at <paramref name="handle"/>, or null
+    /// for any other type. Its value__ field is a primitive whatever the type arguments, so an
+    /// open definition has one too.</summary>
+    internal static PrimitiveTypeCode? EnumStorage(Module module, TypeDefinitionHandle handle)
+    {
+        var reader = module.Reader;
+        var td = reader.GetTypeDefinition(handle);
+        string? parent = td.BaseType switch
+        {
+            { IsNil: false, Kind: HandleKind.TypeDefinition } b => TypeFullName(reader, (TypeDefinitionHandle)b),
+            { IsNil: false, Kind: HandleKind.TypeReference } b => TypeRefFullName(reader, (TypeReferenceHandle)b),
+            _ => null,
+        };
+        if (parent != "System.Enum")
+            return null;
+        foreach (var handleOfField in td.GetFields())
+        {
+            var field = reader.GetFieldDefinition(handleOfField);
+            if ((field.Attributes & FieldAttributes.Static) != 0)
+                continue;
+            var signature = reader.GetBlobReader(field.Signature);
+            signature.ReadSignatureHeader();
+            return (PrimitiveTypeCode)signature.ReadSignatureTypeCode();
+        }
+        return null;
+    }
+
     /// <summary>The kind bits of an open generic DEFINITION at <paramref name="handle"/> in
     /// <paramref name="m"/> — interface/abstract/sealed from its <see cref="TypeAttributes"/>,
     /// value-type from its base — for a SYNTHETIC <c>gendef_</c> handle to answer
@@ -5869,7 +5896,8 @@ internal sealed partial class Compilation
     /// is skipped either way, matching the IL2CPP-managed-stripping bound: only
     /// attributes built into the program are reflectable, with bounded metadata demands.
     /// A framework-declared attribute type that a reachable USER-module body names with
-    /// typeof (<see cref="IsUserTypeofNamedFrameworkType"/>) is kept too: the typeof is
+    /// typeof, or an attribute read there asks for by a type argument
+    /// (<see cref="IsUserTypeofNamedFrameworkType"/>), is kept too: the naming is
     /// the statically visible evidence that the program reflects over that BCL attribute
     /// (`GetCustomAttributes(typeof(DescriptionAttribute), false)` — Thrive's EnumHelper
     /// over [Description] enum fields), and the naming is what bounds the keep — an

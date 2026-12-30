@@ -252,8 +252,10 @@ internal sealed partial class MethodCompiler
                     _ => "dn2cpp_memberinfo_member_type",
                 };
                 // These handles can be returned even when no managed System.Type layout is emitted.
-                string result = name is "get_DeclaringType" or "get_ReflectedType"
-                    ? "Dn2CppType*" : CppTypes.Of(sig.ReturnType);
+                bool readsDeclaringType = name is "get_DeclaringType" or "get_ReflectedType";
+                if (readsDeclaringType)
+                    Comp.NoteDeclaringTypeRead();
+                string result = readsDeclaringType ? "Dn2CppType*" : CppTypes.Of(sig.ReturnType);
                 Push(CppTypes.KindOf(sig.ReturnType), result,
                     $"({receiver}->type->vtable == nullptr ? ({result}){native}({receiver}) : "
                     + $"(({result} (*)(Dn2CppObject*)){receiver}->type->vtable[{ClassSlotOperand(method)}])({receiver}))");
@@ -391,7 +393,7 @@ internal sealed partial class MethodCompiler
             // carries its primitive type in the same header. The header read faults on
             // a null receiver whether the call is virtual or not: `call` reaches here
             // with the box of an empty Nullable<T>.
-            case ("System.Object", "GetType") when sig.ParameterTypes.Length == 0:
+            case ("System.Object" or "System.Type", "GetType") when sig.ParameterTypes.Length == 0:
             {
                 var o = Pop();
                 // Through Cast, not a C cast: a headerless intrinsic receiver
@@ -987,6 +989,7 @@ internal sealed partial class MethodCompiler
             // MemberInfo.DeclaringType: the retained declaration owner.
             case ("System.Reflection.MemberInfo", "get_DeclaringType"):
             {
+                Comp.NoteDeclaringTypeRead();
                 var a = Pop();
                 Push(StackKind.Ref, "Dn2CppType*", $"dn2cpp_memberinfo_declaring_type({Cast(a, "Dn2CppObject*")})");
                 return true;
@@ -998,6 +1001,7 @@ internal sealed partial class MethodCompiler
             // so every call token names MemberInfo.
             case ("System.Reflection.MemberInfo", "get_ReflectedType"):
             {
+                Comp.NoteDeclaringTypeRead();
                 var a = Pop();
                 Push(StackKind.Ref, "Dn2CppType*", $"dn2cpp_memberinfo_reflected_type({Cast(a, "Dn2CppObject*")})");
                 return true;

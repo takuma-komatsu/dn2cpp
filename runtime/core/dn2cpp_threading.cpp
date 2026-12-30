@@ -953,11 +953,11 @@ const Dn2CppTypeInfo dn2cpp_event_type =
 const Dn2CppType dn2cpp_event_type_obj = { { &dn2cpp_type_type }, &dn2cpp_event_type };
 extern const Dn2CppType dn2cpp_manualresetevent_type_obj;
 const Dn2CppTypeInfo dn2cpp_manualresetevent_type =
-    dn2cpp_ti_with_typeobject({ "System.Threading.ManualResetEvent", &dn2cpp_event_type, nullptr, nullptr, nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_NO_SHALLOW_CLONE, 0, 0, 0, nullptr }, &dn2cpp_manualresetevent_type_obj);
+    dn2cpp_ti_with_typeobject({ "System.Threading.ManualResetEvent", &dn2cpp_event_type, nullptr, nullptr, nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_SEALED | DN2CPP_TF_NO_SHALLOW_CLONE, 0, 0, 0, nullptr }, &dn2cpp_manualresetevent_type_obj);
 const Dn2CppType dn2cpp_manualresetevent_type_obj = { { &dn2cpp_type_type }, &dn2cpp_manualresetevent_type };
 extern const Dn2CppType dn2cpp_autoresetevent_type_obj;
 const Dn2CppTypeInfo dn2cpp_autoresetevent_type =
-    dn2cpp_ti_with_typeobject({ "System.Threading.AutoResetEvent", &dn2cpp_event_type, nullptr, nullptr, nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_NO_SHALLOW_CLONE, 0, 0, 0, nullptr }, &dn2cpp_autoresetevent_type_obj);
+    dn2cpp_ti_with_typeobject({ "System.Threading.AutoResetEvent", &dn2cpp_event_type, nullptr, nullptr, nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_SEALED | DN2CPP_TF_NO_SHALLOW_CLONE, 0, 0, 0, nullptr }, &dn2cpp_autoresetevent_type_obj);
 const Dn2CppType dn2cpp_autoresetevent_type_obj = { { &dn2cpp_type_type }, &dn2cpp_autoresetevent_type };
 // Base nullptr — i.e. System.Object. ManualResetEventSlim is a lightweight
 // non-WaitHandle type in real .NET, and stamping it under the event chain is exactly the
@@ -968,7 +968,7 @@ Dn2CppTypeInfo dn2cpp_manualreseteventslim_type =
 const Dn2CppType dn2cpp_manualreseteventslim_type_obj = { { &dn2cpp_type_type }, &dn2cpp_manualreseteventslim_type };
 extern const Dn2CppType dn2cpp_safewaithandle_type_obj;
 Dn2CppTypeInfo dn2cpp_safewaithandle_type =
-    dn2cpp_ti_with_typeobject({ "Microsoft.Win32.SafeHandles.SafeWaitHandle", &dn2cpp_safehandle_zero_or_minus_one_type, nullptr, nullptr, nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_NO_SHALLOW_CLONE, 0, 0, 0, dn2cpp_default_ctor_reflection }, &dn2cpp_safewaithandle_type_obj);
+    dn2cpp_ti_with_typeobject({ "Microsoft.Win32.SafeHandles.SafeWaitHandle", &dn2cpp_safehandle_zero_or_minus_one_type, nullptr, nullptr, nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_SEALED | DN2CPP_TF_NO_SHALLOW_CLONE, 0, 0, 0, dn2cpp_default_ctor_reflection }, &dn2cpp_safewaithandle_type_obj);
 const Dn2CppType dn2cpp_safewaithandle_type_obj = { { &dn2cpp_type_type }, &dn2cpp_safewaithandle_type };
 
 struct Dn2CppSemaphore : Dn2CppObject
@@ -2752,10 +2752,14 @@ extern const Dn2CppType dn2cpp_timeprovider_timer_type_obj;
 // principal registry through `counted` — a bitwise copy would be a second owner of all
 // three. (The GC allocates it, but placement-new constructs it.)
 Dn2CppTypeInfo dn2cpp_timer_type =
-    dn2cpp_ti_with_typeobject({ "System.Threading.Timer", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_NO_SHALLOW_CLONE, 0, 0, 0, nullptr }, &dn2cpp_timer_type_obj);
+    dn2cpp_ti_with_typeobject({ "System.Threading.Timer", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_SEALED | DN2CPP_TF_NO_SHALLOW_CLONE, 0, 0, 0, nullptr }, &dn2cpp_timer_type_obj);
 const Dn2CppType dn2cpp_timer_type_obj = { { &dn2cpp_type_type }, &dn2cpp_timer_type };
+static constexpr Dn2CppTypeReflection dn2cpp_timeprovider_timer_reflection_rows[] = {
+    dn2cpp_native_type_identity(nullptr, 0, DN2CPP_TA_NESTED_PRIVATE_SEALED) };
+static constexpr Dn2CppMetadataHandle<Dn2CppTypeReflection> dn2cpp_timeprovider_timer_reflection{
+    dn2cpp_timeprovider_timer_reflection_rows };
 Dn2CppTypeInfo dn2cpp_timeprovider_timer_type =
-    dn2cpp_ti_with_typeobject({ "System.TimeProvider+SystemTimeProviderTimer", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_NO_SHALLOW_CLONE, 0, 0, 0, nullptr }, &dn2cpp_timeprovider_timer_type_obj);
+    dn2cpp_ti_with_typeobject({ "System.TimeProvider+SystemTimeProviderTimer", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, DN2CPP_TF_SEALED | DN2CPP_TF_NESTED | DN2CPP_TF_NO_SHALLOW_CLONE, 0, 0, 0, dn2cpp_timeprovider_timer_reflection }, &dn2cpp_timeprovider_timer_type_obj);
 const Dn2CppType dn2cpp_timeprovider_timer_type_obj = { { &dn2cpp_type_type }, &dn2cpp_timeprovider_timer_type };
 
 struct Dn2CppManagedTimer : Dn2CppObject

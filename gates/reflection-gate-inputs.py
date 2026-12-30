@@ -68,6 +68,8 @@ _attribute_display = {
     "AbsenceOnly.dll": re.compile(
         rb"^(data=\[ILDietAbsenceOnly\.(?:DefinedOnly|DataOnly)Attribute|"
         rb"framework-data=\[System\.Diagnostics\.DebuggerDisplayAttribute)\(.*\)\](?=\r?$)", re.M),
+    "DataOnlyAttributeRowsOnly.dll": re.compile(
+        rb"^(  MarkAttribute \[ReflectAttrDataOnly\.MarkAttribute)\(.*\)\](?=\r?$)", re.M),
     "OrdinaryReflectionTypeLeaves.dll": re.compile(
         rb"^((?:  data \[ReflectAttrBoxedSubset\.(?:Boxed|List|Params|Tones|Typed)Attribute|"
         rb"(?:scalar (?:high|low|nul)|boxed array|unicode|empty) display=\["

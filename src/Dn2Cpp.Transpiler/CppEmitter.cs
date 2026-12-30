@@ -824,7 +824,7 @@ internal sealed partial class CppEmitter
         PrepareActivationConstructorRows(activationRoots, type => AddType(type, signatureRoot: true));
         DrainLayouts();
         if (_c.RuntimeEmitUsed)
-            NoteEnclosingDefinitions(set.Where(c => !c.IsEnum && !IsCanonicalWorld(c)).ToList());
+            NoteEnclosingDefinitions(set.Concat(_c.ReferencedTypes.Where(c => c.IsEnum)).Where(c => !IsCanonicalWorld(c)).ToList());
         // The reflection binder can construct field-layout and referenced-only
         // delegates, even when no newobj or typeof names their concrete type.
         foreach (var receiver in set.Concat(_c.ReferencedTypes).ToList())
@@ -4854,12 +4854,12 @@ internal sealed partial class CppEmitter
     /// names, a plain enum reports a single member name / decimal). [Flags] is a
     /// custom attribute, invisible to the CLR TypeAttributes bits, so it must be read
     /// straight off the metadata blob and stamped onto the type-info here.</summary>
-    private static bool EnumHasFlagsAttribute(ClassInfo en)
+    private static bool EnumHasFlagsAttribute(Module module, TypeDefinitionHandle handle)
     {
-        if (en.Handle.IsNil)
+        if (handle.IsNil)
             return false;
-        var reader = en.Module.Reader;
-        foreach (var cah in reader.GetTypeDefinition(en.Handle).GetCustomAttributes())
+        var reader = module.Reader;
+        foreach (var cah in reader.GetTypeDefinition(handle).GetCustomAttributes())
             if (Compilation.AttributeTypeName(reader, reader.GetCustomAttribute(cah)) == "System.FlagsAttribute")
                 return true;
         return false;

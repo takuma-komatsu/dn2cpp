@@ -38,6 +38,8 @@ namespace ReflectTypes
             if (args.Length > 0 && args[0] == "nested-metadata")
             {
                 ReflectNestedSubset.Program.RunMetadata();
+                ReflectNestedSubset.Program.RunGenericEnum();
+                ReflectNestedSubset.Program.RunEnclosingTypes();
                 return;
             }
 
@@ -147,6 +149,7 @@ namespace ReflectTypes
             ReflectNullableSubset.Program.RunTypeQuery();
             BoundAttributeReadsSubset.Run();
             ReflectTypeSubset.Program.RunValueTypeBases();
+            ReflectFrameworkAttrSubset.Program.RunEnumTypes();
             MemberHandleSubset.Program.RunRuntimeField();
         }
     }
