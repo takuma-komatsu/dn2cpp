@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using TrimReflectLib;
 
@@ -10,6 +11,7 @@ internal static class Program
 {
     private static string feed = "Feeds", property = "Value", field = "Number", method = "Read", hidden = "Hidden";
     private static string comparison = "CompareTo", taskResult = "get_Result", trySetResult = "TrySetResult";
+    private static object day = DayOfWeek.Friday, guard = new ReaderWriterLockSlim();
 
     private static void Main(string[] args)
     {
@@ -75,7 +77,15 @@ internal static class Program
         var resultGetter = typeof(Task<int>).GetMethod(taskResult, shellFlags, new Type[0]);
         var resultSetter = typeof(TaskCompletionSource<int>).GetMethod(trySetResult, shellFlags, new[] { typeof(int) });
         Console.WriteLine("runtime shell methods=" + (resultGetter is not null) + "/" + (resultSetter is not null));
+        Console.WriteLine("enum receiver=" + EnumTypeCode());
+        Console.WriteLine("constructed receiver=" + (Construct(guard) is ReaderWriterLockSlim));
     }
+
+    // No other lookup selects a member of System.Enum.
+    private static object EnumTypeCode() => day.GetType().GetMethod("GetTypeCode")?.Invoke(day, null);
+
+    // No other lookup selects a constructor that the runtime implements.
+    private static object Construct(object like) => like.GetType().GetConstructor(Type.EmptyTypes)?.Invoke(null);
 
     private static void ProbeReflectionProfile(string name)
     {

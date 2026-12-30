@@ -19,6 +19,8 @@
 # Property accessor arrays retain visibility, order, reflected handle identity and boxed invocation.
 # Inherited private property accessors agree across capability, method and value queries.
 # A property reports its metadata attributes, and a parameter's custom modifiers are a Type[].
+# Invoke boxes a runtime-owned struct as the return type names it and checks one as an argument.
+# A framework struct that only reflection boxes keeps its overrides.
 # Reflected interface calls and bound delegates run on the default equality comparer,
 # whose calls over objects use the IEquatable<T> of a struct.
 # TypeInfo.GetDeclaredMethods with a name known only at run time and a lookup with Type.DefaultBinder
@@ -51,8 +53,15 @@
 # null-bound delegates, DynamicInvoke and catchable stripped-body refusals, which a
 # nested reflective call raises to the outer call as a fault of its target.
 # DefaultBinder primitive widening and specificity differ from Invoke's ushort-to-char policy.
+# A lookup by argument types that no parameter list names returns what DefaultBinder selects.
 # Parameterless Activator binding respects constructor visibility and declared type initializers.
 # A lookup by name selects invocable rows for intrinsic types' members, bound to their call lowering.
+# A lookup by name on a runtime-owned type finds a constructor, field, interface method or
+# exception property that the type's own tables lack, and the found member runs.
+# A lookup by name on an opaque, runtime-owned or closed intrinsic type finds its properties
+# and generic methods, and refuses a field that no row reads.
+# A constant name finds a member of such a type, or one it inherits, through a receiver only
+# object.GetType names. Null still answers for a name the type lacks.
 # Int32.GetTypeCode uses the same value directly and through a boxed reflection result.
 # typeof(T).IsValueType in a runtime-template body answers for each argument the body serves.
 # The metadata codec probe checks shared missing-body/invoker refusals through every entry,
@@ -2082,15 +2091,9 @@ gate_extra_asserts() {
                 "signature template dependent $query => null/null" \
                 "signature template matching $query => bound/bound"
         done
-        if [ "$axis" = dotnet ]; then
-            reflection_assert_lines "$boundary_file" any \
-                'signature opaque return invoke => returned' \
-                'signature opaque argument invoke => ArgumentException'
-        else
-            reflection_assert_lines "$boundary_file" any \
-                'signature opaque return invoke => NotSupportedException' \
-                'signature opaque argument invoke => NotSupportedException'
-        fi
+        reflection_assert_lines "$boundary_file" any \
+            'signature opaque return invoke => returned' \
+            'signature opaque argument invoke => ArgumentException'
         for query in 'ref' 'pointer' 'ref return' 'pointer return' 'class ref' 'class return'; do
             reflection_assert_lines "$boundary_file" any \
                 "signature ordinary $query matching => bound/bound" \
@@ -2324,7 +2327,26 @@ gate_output byte-witness "$_CG_OUT/gate.native.stdout" --count 1 --policy crlf \
     'new T() type=System.Object same=False' \
     'value-type predicate of a runtime argument: int=True string=False' \
     'parameter modifier arrays=0/0' 'property attributes: SpecialName/True' 'default comparer=True/False/5/True' \
-    'TypeInfo declared Int32 Twice(Int32) returns 42' 'default binder finds Int32 Thrice(Int32) returns 42'
+    'TypeInfo declared Int32 Twice(Int32) returns 42' 'default binder finds Int32 Thrice(Int32) returns 42' \
+    'runtime Exception.Message: set/reworded' 'runtime Void .ctor(System.String, System.Exception): outer/reworded' \
+    'runtime bound: True/Int32 CompareTo(System.Object)/Void Pick(System.Exception)/Void Pick(System.Exception)' 'members: 1/1/1/1' \
+    'runtime Void .ctor(): built' 'runtime Void .ctor(Char, Int32): xxx/True' 'runtime System.Type[] EmptyTypes: True' \
+    'runtime System.Object GetFormat(System.Type): System.Int32/True' 'runtime System.Object Clone(): 5' \
+    'runtime struct result: System.Runtime.CompilerServices.TaskAwaiter`1[System.SByte]/True/5' \
+    "runtime struct argument: Object of type 'System.Int32' cannot be converted to type 'System.Runtime.CompilerServices.TaskAwaiter\`1[System.SByte]'." \
+    'culture slots read as objects end' \
+    'selected Int32 Length: 3' \
+    'selected T[] Empty[T](): System.Guid[]' \
+    'selected System.Threading.Tasks.ValueTask`1[TResult] FromResult[TResult](TResult): 00000000-0000-0000-0000-000000000000' \
+    'selected Byte CreateSaturating[TOther](TOther): 255' \
+    'selected Type fields: ./True' \
+    'selected Exception._message denied: False' \
+    'unknown receiver System.Runtime.CompilerServices.TaskAwaiter`1[System.Int16]: 7/True///True' \
+    'unknown receiver System.Text.StringBuilder: //4//True' \
+    'unknown receiver System.Int32[]: //2//True' \
+    'unknown receiver System.TimeSpan: ///-00:00:03/True' \
+    'runtime closed: 0/0/False' \
+    'inherited Int32 GetHashCode(): System.Object/False/1/1'
 for axis in native dotnet; do
     if [ "$axis" = native ]; then
         gate_capture_ok "$_CG_OUT/private-accessors-before.$axis" run_bounded "$_CG_OUT/ReflectInvoke$EXE_EXT" before-inherited-private-accessors

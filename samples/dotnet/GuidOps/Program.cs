@@ -14,6 +14,7 @@ namespace GuidOps
             GuidFormatSubset.Program.__GateEntry();
             GuidBytesCtorSubset.Program.__GateEntry();
             GuidCompareSubset.Program.__GateEntry();
+            GuidFormatSubset.Program.BoxedEntry();
         }
     }
 }

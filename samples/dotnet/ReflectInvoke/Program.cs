@@ -454,6 +454,11 @@ namespace ReflectInvoke
         RuntimeOwnedPropertiesSubset.RunAttributes();
         ReflectDispatchSubset.Program.RunDefaultComparer();
         TypeInfoDispatchSubset.RunKeptBodies("Twice");
+        RuntimeOwnedPropertiesSubset.RunNamedMembers();
+        RuntimeOwnedPropertiesSubset.RunStructs();
+        RuntimeOwnedPropertiesSubset.RunLibraryStruct();
+        RuntimeOwnedPropertiesSubset.RunSelectedMembers();
+        RuntimeOwnedPropertiesSubset.RunUnknownReceivers();
         }
     }
 }

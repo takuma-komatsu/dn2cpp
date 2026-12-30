@@ -132,14 +132,11 @@ runtime_template_binding_diff_axes() {
                 local runtime
                 for runtime in clr native; do
                     gate_output omit-prefix "$out/$mode.$runtime.raw.stdout" "$out/$mode.$runtime.parity.stdout" \
-                        --prefix 'signature opaque return invoke =>' --prefix 'signature opaque argument invoke =>' \
                         --prefix 'signature ordinary ref invoke =>' --prefix 'signature ordinary pointer invoke =>' \
                         --count 1 --policy crlf
                 done
                 gate_output compare "$out/$mode.clr.parity.stdout" "$out/$mode.native.parity.stdout"
                 reflection_assert_lines "$out/$mode.native.raw.stdout" any \
-                    'signature opaque return invoke => NotSupportedException' \
-                    'signature opaque argument invoke => NotSupportedException' \
                     'signature ordinary ref invoke => NotSupportedException' \
                     'signature ordinary pointer invoke => NotSupportedException' \
                     'signature overload reordered base => bound'

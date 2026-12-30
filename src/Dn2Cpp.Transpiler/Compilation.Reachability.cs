@@ -3451,6 +3451,16 @@ internal sealed partial class Compilation
                 || IntrinsicOwnerKey(owner) is not null || RoutesVirtualCall(method));
     }
 
+    /// <summary>Whether the body of <paramref name="method"/> replays a callvirt of it, which
+    /// picks the receiver's implementation itself: only a listed row names the body, and the
+    /// owner's callvirt lowers inline. Such a body fills no slot, where a dispatching body
+    /// would call itself, and its row enters it whatever slot the receiver has. A member
+    /// that keeps its own IL replays nothing.</summary>
+    internal bool ReplaysCallvirt(MethodInfo method) =>
+        method.IsVirtual && _rowCallables.Contains(method) && !_addressedCallables.Contains(method)
+        && !CoreIntrinsics.HasCallableBody(method, CallableBody.RealBody)
+        && (method.DeclaringClass.IsInterface || !method.IsAbstract && !BindsOwnBody(method));
+
     /// <summary>Whether a row lowers every binding of virtual <paramref name="method"/>
     /// whatever the receiver (<see cref="CoreIntrinsics.TryFindCallableRow"/>): a call-token
     /// row lowers each callvirt, and a definition row's cut leaves the member's slots no
@@ -3505,6 +3515,9 @@ internal sealed partial class Compilation
                 ReachNonGenericArrayComparer();
             if (IsArraySearch(owner, name))
                 NoteNonGenericArraySearch(null, 0);
+            _arrayGetValueUsed |= owner == "System.Array" && name == "GetValue";
+            if (IsObjectFormatter(owner, name) && TakesObject(target.Signature.ParameterTypes))
+                NoteBoxedToStringDispatch();
             if (owner == "System.Array" && name == "Initialize")
                 _runtimeArrayInitialize = true;
             if (IsStringJoinCall(owner, name))
@@ -6857,9 +6870,6 @@ internal sealed partial class Compilation
         // The pending `constrained.` prefix type for the next callvirt.
         TypeDesc? constrained = null;
         EntityHandle constrainedHandle = default;
-        // The struct boxed by the immediately-preceding instruction whose ToString the
-        // box did not reach, pending a formatting call that would dispatch it.
-        ClassInfo? boxedForFormat = null;
         // The most recent `ldtoken <type>` operand, pending a
         // RuntimeHelpers.RunClassConstructor call (the typeof(T).TypeHandle chain
         // keeps the token live across the intermediate GetTypeFromHandle /
@@ -6902,10 +6912,6 @@ internal sealed partial class Compilation
                     foreach (var argument in reader.GetMethodSpecification((MethodSpecificationHandle)handle)
                         .DecodeSignature(SigProvider, m.Context))
                         NoteTypeLoad(m, argument);
-                // boxedForFormat is a single-instruction window: it survives only to
-                // the next entity-token instruction (the call that consumes the box).
-                var prevBoxed = boxedForFormat;
-                boxedForFormat = null;
 
                 switch (insn.OpCode)
                 {
@@ -6982,9 +6988,11 @@ internal sealed partial class Compilation
                     case ILOpCode.Ldvirtftn:
                     {
                         NoteObfuscationCall(module, handle, m.Context);
-                        if (!_boxedToStringUsed && insn.OpCode is ILOpCode.Callvirt or ILOpCode.Ldvirtftn
-                            && (constrained is null || CppTypes.KindOf(constrained) == StackKind.Ref)
-                            && IsObjectToStringTarget(module, handle))
+                        if (!_boxedToStringUsed
+                            && (insn.OpCode is ILOpCode.Callvirt or ILOpCode.Ldvirtftn
+                                    && (constrained is null || CppTypes.KindOf(constrained) == StackKind.Ref)
+                                    && IsObjectToStringTarget(module, handle)
+                                || FormatsObjectArgument(module, handle, m.Context)))
                             NoteBoxedToStringDispatch();
                         if (insn.OpCode is ILOpCode.Ldftn or ILOpCode.Ldvirtftn
                             && handle.Kind == HandleKind.MemberReference
@@ -7352,9 +7360,14 @@ internal sealed partial class Compilation
                             && (handle.Kind == HandleKind.MemberReference
                                 ? module.Reader.GetString(module.Reader.GetMemberReference((MemberReferenceHandle)handle).Name)
                                 : module.Reader.GetString(module.Reader.GetMethodDefinition((MethodDefinitionHandle)handle).Name))
-                                is "IndexOf" or "LastIndexOf"
+                                is ("IndexOf" or "LastIndexOf" or "GetValue") and var arrayMember
                             && CallTargetTypeName(module, handle) == "System.Array")
-                            NoteNonGenericArraySearch(m, insn.Offset);
+                        {
+                            if (arrayMember == "GetValue")
+                                _arrayGetValueUsed = true;
+                            else
+                                NoteNonGenericArraySearch(m, insn.Offset);
+                        }
                         // A custom (non-Task) awaiter that genuinely suspends —
                         // AwaitOnCompleted/AwaitUnsafeOnCompleted resolves only to
                         // MoveNext above; also reach the awaiter's OnCompleted and the
@@ -7388,18 +7401,6 @@ internal sealed partial class Compilation
                             if (cmpParent is { Kind: TypeKind.Class, Class: { } cmpCls })
                                 ReachComparerKeyEquality(cmpCls);
                         }
-                        // A framework struct boxed by the immediately-preceding
-                        // instruction and passed straight to a formatting call
-                        // (Console.Write/WriteLine, String.Concat/Format) is formatted via
-                        // Object.ToString — reach its override so dn2cpp_object_tostring's
-                        // tostring slot is wired. Gated on the formatting call (not the
-                        // box) so a framework struct boxed for other reasons doesn't drag
-                        // its ToString in; a non-framework struct's was reached at the box.
-                        if (prevBoxed is { } pb
-                            && insn.OpCode is ILOpCode.Call or ILOpCode.Callvirt
-                            && IsObjectFormattingCall(module, handle)
-                            && EffectiveToString(pb) is { } pbts)
-                            Reach(pbts);
                         if (handle.Kind == HandleKind.MethodSpecification)
                         {
                             var fms = module.Reader.GetMethodSpecification((MethodSpecificationHandle)handle);
@@ -7611,16 +7612,13 @@ internal sealed partial class Compilation
                             // type-info's tostring slot wherever the box is formatted: a
                             // callvirt, a method group, string.Join or a formatting call.
                             // A non-framework struct's override is reached at the box. A
-                            // framework struct's is reached by virtual object dispatch
-                            // or an adjacent formatting consumer. Framework structs are
-                            // boxed far more often than formatted. Primitives are
-                            // excluded — the runtime
+                            // framework struct's is reached once the program formats some
+                            // object: framework structs are boxed far more often than
+                            // formatted. Primitives are excluded — the runtime
                             // formats boxed primitives directly, and their real ToString
                             // pulls culture/Calli.
                             if (IsUserModule(held.Module) && EffectiveToString(held) is { } heldToString)
                                 Reach(heldToString);
-                            else if (!IsRuntimeFormattedPrimitive(held))
-                                boxedForFormat = held;
                         }
                         continue;
                     }

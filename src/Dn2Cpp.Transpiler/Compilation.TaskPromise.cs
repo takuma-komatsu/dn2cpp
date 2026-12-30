@@ -132,7 +132,7 @@ internal sealed partial class Compilation
     private static bool IsMethodShell(ClassInfo owner) =>
         owner.IntrinsicCppName is not null && owner.GenericArity > 0 && !owner.Handle.IsNil;
 
-    private bool MaterializeShellMethods(ClassInfo owner, string name)
+    private bool MaterializeShellMethods(ClassInfo owner, string name, bool ignoreCase = false)
     {
         if (!IsMethodShell(owner))
             return false;
@@ -141,10 +141,10 @@ internal sealed partial class Compilation
         foreach (var handle in reader.GetTypeDefinition(owner.Handle).GetMethods())
         {
             var definition = reader.GetMethodDefinition(handle);
-            if (!reader.StringComparer.Equals(definition.Name, name) || owner.MethodByTemplate.ContainsKey(handle)
+            if (!reader.StringComparer.Equals(definition.Name, name, ignoreCase) || owner.MethodByTemplate.ContainsKey(handle)
                 || definition.GetGenericParameters().Count != 0)
                 continue;
-            AddShellMethod(owner, handle, definition, name);
+            AddShellMethod(owner, handle, definition, ignoreCase ? reader.GetString(definition.Name) : name);
             added = true;
         }
         return added;

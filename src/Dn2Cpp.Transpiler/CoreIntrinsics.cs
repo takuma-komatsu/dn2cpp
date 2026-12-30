@@ -1253,6 +1253,13 @@ internal static partial class CoreIntrinsics
     public static bool RuntimeOwnsTypeInfo(ClassInfo cls) =>
         RuntimeOwnsTypeInfo(RuntimeTypeName(cls)) || RuntimeOwnedNestedHandle(cls) is not null;
 
+    /// <summary>Whether no emitted member table reaches the runtime's type-info of
+    /// <paramref name="cls"/>: the runtime owns it, or the type is an opaque exception, whose
+    /// handle the startup bind leaves alone. Only the runtime's named-lookup hook lists a
+    /// member there.</summary>
+    public static bool ListsMembersByName(ClassInfo cls) =>
+        RuntimeOwnsTypeInfo(cls) || IsIntrinsicType(cls.FullName) && RuntimeTypeInfoSymbol(cls) is not null;
+
     /// <summary>Whether an UNLOADED (External) type name is a BCL exception type —
     /// <c>System.Exception</c> itself or any <c>System.*</c> type whose name carries
     /// the mandatory <c>Exception</c> suffix (SystemException, ApplicationException,

@@ -72,7 +72,10 @@ calls have separate capabilities with explicit support boundaries.
   completed translation units and never retains the complete generated program.
 - Runtime-produced boxes are allocation facts even when no IL `box` names them.
   Their Object slots, interface maps and array type identities must be reached
-  through the same rules as ordinary boxes.
+  through the same rules as ordinary boxes. `Array.GetValue` is exempt for an
+  array whose `Array.CreateInstance` call does not state the element type with
+  `typeof` itself: keeping the overrides of every struct in the image would cost
+  far more than it answers.
 - Compiler and runtime schema changes land together. Preserve ordinary object
   headers, array graphs, typed interface owners, hot-update compatibility checks,
   deterministic pool indices and the supported self-host subset.

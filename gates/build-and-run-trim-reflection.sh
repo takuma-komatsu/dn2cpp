@@ -552,7 +552,8 @@ for mode in $lookup_modes; do
     DN2CPP_BEFORE_RUNTIME_LOOKUP_NAME=1 gate_capture_ok "$OUT/before-runtime-name" run_bounded "$OUT/RecognizedLookupOnly$EXE_EXT"
     gate_output prefix "$lookup_native" "$OUT/before-runtime-name.stdout" --before '== known owner with runtime member names ==' --policy crlf
     gate_output witness "$lookup_native" --count 1 --policy crlf 'runtime property found=True' \
-        'runtime reads=17/19/23' 'runtime primitive=True' 'runtime private excluded=True' 'runtime shell methods=True/True'
+        'runtime reads=17/19/23' 'runtime primitive=True' 'runtime private excluded=True' 'runtime shell methods=True/True' \
+        'enum receiver=Int32' 'constructed receiver=True'
     if grep -Eq '^// TrimReflectLib\.(LibRuntimeNameFeedHolder::(get|set)_Feeds|LibLookupOperations::Hidden)( |$)|^// System\.Threading\.Tasks\.(Task|TaskCompletionSource)[^:]*::(get_Result|TrySetResult)( |$)' \
             "$OUT"/generated*.cpp "$OUT"/generated.h; then
         echo "FAIL: lookup alone or excluded binding flags retained a body: $mode" >&2; exit 1

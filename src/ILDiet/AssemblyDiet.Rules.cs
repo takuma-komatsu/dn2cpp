@@ -1673,12 +1673,19 @@ internal sealed partial class AssemblyDiet
             var api = site.Api;
             if (!api.Recognized) { _summaryUnknown++; continue; }
             _reflectionRules++;
-            // Generated code calls what an IL-generating module looks up.
+            // Generated code calls what an IL-generating module looks up, and whoever reads
+            // an expression tree calls what a member handle names.
             if (!site.Result.IsEmpty)
             {
                 var callees = SummaryValueOf(caller, summary, site.Result);
                 foreach (var member in callees.Members)
+                {
                     ApplyReflectedMember(member, executes: true, api);
+                    // An expression tree looks for the property that owns the accessor it names.
+                    if (api.Op == ReflectionOp.MemberFromHandle && member is MethodDefinition { IsSpecialName: true } accessor)
+                        foreach (var property in accessor.DeclaringType.Properties)
+                            if (property.GetMethod == accessor || property.SetMethod == accessor) KeepPropertySignature(property);
+                }
                 if (ReflectionApis.TryGetMemberKind(api.Op, out var kind) || api.Op == ReflectionOp.GetDefaultMembers)
                     foreach (var owner in callees.Types)
                         if (IsSymbolic(owner)) QueueDemand(owner, CalleeDemand(kind));

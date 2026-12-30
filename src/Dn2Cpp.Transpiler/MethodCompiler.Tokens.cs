@@ -442,6 +442,7 @@ internal sealed partial class MethodCompiler
         {
             string elemTi = MdArrayElementTypeInfoExpr(element) ?? TypeInfoExpr(element)
                 ?? throw UnresolvedRuntimeType("new multidimensional array", element, token);
+            _c.NoteMdArrayElement(element);
             arrayTi = $"dn2cpp_mdarr_ti({elemTi}, {rank})";
         }
         // dn2cpp_i32s(...).v, not the C99 compound literal (const int32_t[]){...}:

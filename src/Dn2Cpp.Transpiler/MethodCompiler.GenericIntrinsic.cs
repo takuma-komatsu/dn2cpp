@@ -749,10 +749,11 @@ internal sealed partial class MethodCompiler
                             "dn2cpp_safewaithandle_new((intptr_t)0, 0)");
                         return;
                     }
+                    if (cls.GenericArity > 0 && TryConstructClosedIntrinsic(cls, ctor.Signature.ParameterTypes, _callSiteToken))
+                        return;
                     // No modeled parameterless construction for any other intrinsic
                     // reference type; throw at transpile rather than fall through and name
-                    // the cut ctor. StringBuilder is the only one the corpus reaches;
-                    // extend here if another appears.
+                    // the cut ctor. Extend here if another appears.
                     throw new NotSupportedException(
                         $"{Method.DeclaringClass.FullName}.{Method.Name}: "
                         + $"Activator.CreateInstance<{cls.FullName}> over an intrinsic-mapped "

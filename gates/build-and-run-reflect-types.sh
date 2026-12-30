@@ -76,7 +76,8 @@
 # transpiles, but Expression.Compile / Reflection.Emit construction throws a
 # catchable PlatformNotSupportedException (the NativeAOT posture).
 # MemberHandleSubset covers Roslyn's legal ldtoken method/field forms (definition,
-# specification and cross-module MemberReference) and their catchable raw-handle boundary.
+# specification and cross-module MemberReference): the member an expression tree names is
+# the one a lookup by name returns, in shared generic code too, and stays callable.
 #
 # And, right beside it, its OPPOSITE — the degraded stack-trace model
 # (StackTraceSubset). The two sections are the two halves of the rule in

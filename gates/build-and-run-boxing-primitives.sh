@@ -67,6 +67,8 @@
 #     String ToString call, so a null return cannot mask a missing receiver fault.
 #   * NullableBoxDispatchSubset calls ToString, Equals and GetHashCode on one
 #     closed Nullable<T> and formats another only through interpolation.
+#     back by unboxing, text, equality, hash, conversion, array element widening and an
+#     invocation of a method that an enum inherits.
 #
 # The culture pin is the driver's first two statements, NOT an InvariantGlobalization
 # property — that one pins only the oracle and drops ICU (stated at the
@@ -214,6 +216,7 @@ gate_extra_asserts() {
         run_bounded "./$out/BoxingPrimitives" nonescaping-box-allocations
     gate_output witness "$out/nonescaping-box-allocations.stdout" --policy crlf \
         'null-check bytes int: 0; outcome: 640' 'null-check bytes nullable: 0; outcome: 640' || exit 1
+        'marshalled 65531 -5' 'invoked True' 'stores through unbox pointers end' || exit 1
 }
 
 corelib_diff_gate BoxingPrimitives

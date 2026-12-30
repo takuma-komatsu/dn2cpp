@@ -24,6 +24,10 @@
     <type fullname="ReflectDelegateSubset.SignatureComposedOverload`2">
       <method name="Ref" />
     </type>
+    <!-- ReflectDelegateSubset: OpaqueInvokeOutcome receives the method it invokes. -->
+    <type fullname="ReflectDelegateSubset.SignatureOpaqueTarget">
+      <method name="TokenReturn" />
+    </type>
     <!-- RuntimeBaseProjectionSubset: the null-receiver bindings read each owner and
          method name from a tuple array element. -->
     <type fullname="ReflectDelegateSubset.ProjectionNullSwap`2">

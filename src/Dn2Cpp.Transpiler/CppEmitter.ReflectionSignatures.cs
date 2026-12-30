@@ -238,13 +238,6 @@ internal sealed partial class CppEmitter
             return EmitBindingSignature(sb, new BindingSignature(type: type), query: true);
         if (!HasReflectionSignatureShape(type))
         {
-            // A query-only intrinsic keeps its identity even though the ABI column
-            // deliberately carries Object and cannot provide binding evidence.
-            if (type.Class is { } intrinsic && IsQueryOnlyIntrinsic(intrinsic)
-                && CoreIntrinsics.RuntimeTypeInfoSymbol(intrinsic) is null
-                && TypeInfoSymbolDefined(intrinsic.CppTypeInfoName)
-                && !Compilation.ContainsGenericVar(type) && !Compilation.ContainsCanonPlaceholder(type))
-                return EmitBindingSignature(sb, new BindingSignature(type: type), query: true);
             if (!keepUnavailableName)
                 return "nullptr";
             if (type.Kind == TypeKind.External && _c.ResolveExternalClass(type) is { } loaded)
@@ -311,22 +304,12 @@ internal sealed partial class CppEmitter
         return new BindingSignature(type: type);
     }
 
-    private readonly HashSet<ClassInfo> _querySignatureIntrinsicTypes = new();
-
-    private bool IsQueryOnlyIntrinsic(ClassInfo cls) => _querySignatureIntrinsicTypes.Contains(cls)
-        && _c.IsIdentityOnlyReference(cls) && !_emit.Contains(cls);
-
     private void NoteQueryIdentity(TypeDesc type)
     {
         type = ReflectionIdentityType(type);
         if (type.Class is { } cls)
-        {
-            if (cls.IntrinsicCppName is not null && CoreIntrinsics.RuntimeTypeInfoSymbol(cls) is null
-                && !_c.ReferencedTypes.Contains(cls))
-                _querySignatureIntrinsicTypes.Add(cls);
             foreach (var argument in cls.Context.TypeArgs)
                 NoteQueryIdentity(argument);
-        }
         if (type.Element is { } element)
             NoteQueryIdentity(element);
         _c.NoteTypeIdentityClosure(type, keepSeed: false);

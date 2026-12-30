@@ -3517,6 +3517,12 @@ internal sealed partial class CppEmitter
         }
         if (_namedRuntimePropertyTables is { } properties)
             sb.AppendLine($"    dn2cpp_set_runtime_property_tables({properties.Sym}, {properties.Count});");
+        if (_c.NamedTypeFields.Count != 0)
+            sb.AppendLine($"    dn2cpp_set_named_type_fields(named_type_fields, {_c.NamedTypeFields.Count});");
+        if (_unlistedMembers is { } unlisted)
+            sb.AppendLine($"    dn2cpp_set_unlisted_members({unlisted.Sym}, {unlisted.Count});");
+        if (_inheritedObjectMembers is { } inherited)
+            sb.AppendLine($"    dn2cpp_set_inherited_object_members({inherited.Sym}, {inherited.Count});");
         if (_objectVirtualInheritance is { } objectVirtuals)
             sb.AppendLine($"    dn2cpp_set_object_virtual_inheritance({objectVirtuals.Sym}, {objectVirtuals.Count});");
         // The shared reference-element SZArray fallback table goes in before any managed
@@ -4355,6 +4361,8 @@ internal sealed partial class CppEmitter
     private (string Methods, string Props, int PropertyCount)? _schedulerIdentityMetadata;
     private readonly List<(string Assembly, string Getter, string Property)> _assemblyCollectibilityMetadata = new();
     private (string Sym, int Count)? _namedRuntimePropertyTables;
+    private (string Sym, int Count)? _unlistedMembers;
+    private (string Sym, int Count)? _inheritedObjectMembers;
     private string? _cultureNameValidatorRow;
     private string? _stringRawByteReferenceRow;
     private string? _stringNullTerminatedLengthRow;
@@ -5099,17 +5107,12 @@ internal sealed partial class CppEmitter
     private string MemberTypeInfoExpr(TypeDesc t, HashSet<ClassInfo> emittedEnums) =>
         t.IsVoid ? "&dn2cpp_void_type" : FieldTypeInfoExpr(t, emittedEnums);
 
-    // A query-only intrinsic handle supplies identity, not Invoke marshalling or
-    // delegate-binding evidence. Ordinary body/typeof references retain their ABI.
     private string ReflectionAbiTypeInfoExpr(TypeDesc t, HashSet<ClassInfo> emittedEnums)
     {
         t = ReflectionIdentityType(t);
         // The exact by-ref/pointer identity travels in a signature or pass descriptor,
         // not in the ordinary object ABI column.
-        if (t.Kind is TypeKind.ByRef or TypeKind.Pointer)
-            return "&dn2cpp_object_type";
-        return t is { Kind: TypeKind.Class, Class: { } cls } && IsQueryOnlyIntrinsic(cls)
-            && CoreIntrinsics.RuntimeTypeInfoSymbol(cls) is null
+        return t.Kind is TypeKind.ByRef or TypeKind.Pointer
             ? "&dn2cpp_object_type" : MemberTypeInfoExpr(t, emittedEnums);
     }
 
@@ -5939,10 +5942,10 @@ internal sealed partial class CppEmitter
             ? c : null;
 
     // This pointer spelling is a value payload, not a managed object reference.
-    private static bool IsRuntimeTypeHandleValue(TypeDesc type) =>
-        type is { Kind: TypeKind.Class, Class: { FullName: "System.RuntimeTypeHandle",
-            Module.AssemblyName: "System.Private.CoreLib" } }
-        or { Kind: TypeKind.External, ExternalName: "System.RuntimeTypeHandle" };
+    private static bool IsPointerSpelledValue(TypeDesc type) =>
+        type is { Kind: TypeKind.External, ExternalName: "System.RuntimeTypeHandle" }
+        || MethodCompiler.IntrinsicPointerValueType(type) is not null;
+
 
     /// <summary>Emits (once per distinct C++ ABI shape) the signature-deduplicated
     /// invoker thunk for a reachable method and returns its name. The thunk
@@ -5973,7 +5976,7 @@ internal sealed partial class CppEmitter
         static (bool Ptr, string Cpp) Classify(TypeDesc t)
         {
             string cpp = CppTypes.Of(t);
-            return (cpp.EndsWith("*") && !IsRuntimeTypeHandleValue(t), cpp);
+            return (cpp.EndsWith("*") && !IsPointerSpelledValue(t), cpp);
         }
 
         // Build the shape key + the C++ pieces.
@@ -6013,7 +6016,7 @@ internal sealed partial class CppEmitter
             {
                 key.Append('_').Append(CppNaming.Sanitize(cpp));
                 sigParams.Add(cpp);
-                string empty = IsRuntimeTypeHandleValue(ps[i]) ? "nullptr" : $"{cpp}{{}}";
+                string empty = IsPointerSpelledValue(ps[i]) ? "nullptr" : $"{cpp}{{}}";
                 callArgs.Add($"(args[{i}] == nullptr ? {empty} : *({cpp}*)((char*)args[{i}] + sizeof(Dn2CppObject)))");
             }
         }
@@ -6775,7 +6778,6 @@ internal sealed partial class CppEmitter
                 type = t.Kind == TypeKind.Primitive
                     ? t.IsVoid ? "&dn2cpp_void_type" : MethodCompiler.TypeInfoExprOf(t) ?? "nullptr"
                     : t is { Kind: TypeKind.Class, Class: { } literal } && TypeInfoSymbolDefined(literal.CppTypeInfoName)
-                        && (query || !IsQueryOnlyIntrinsic(literal))
                         ? TypeInfoRef(literal, "binding signature leaf") : "nullptr";
             if (kind == 0 && !Compilation.ContainsCanonPlaceholder(t) && !Compilation.ContainsGenericVar(t)
                 && t is { Kind: TypeKind.Class, Class: { GenericArity: 0 } named }
@@ -7532,7 +7534,7 @@ internal sealed partial class CppEmitter
         static (bool Ptr, string Cpp) Classify(TypeDesc t)
         {
             string cpp = MethodCompiler.NfiErasedAbi(CppTypes.Of(t));
-            return (cpp.EndsWith("*") && !IsRuntimeTypeHandleValue(t), cpp);
+            return (cpp.EndsWith("*") && !IsPointerSpelledValue(t), cpp);
         }
 
         var key = new StringBuilder();

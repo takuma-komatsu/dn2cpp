@@ -2158,7 +2158,9 @@ void bind_method_import(const Dn2CppInterpImage* img, Dn2CppBpiImport imp, Impor
             if (select(declTi->reflection().ctors, declTi->reflection().ctorCount, /*matchName*/ false,
                     /*wantStatic*/ false, &exFound) == kOverloadAmbiguous)
                 interp_fail("BPI bind: ambiguous constructor import (same-arity overloads share a sigShape)");
-            if (exFound != nullptr && exFound->fnPtr != nullptr && exFound->invoker != nullptr)
+            if (exFound != nullptr && (exFound->constructorBinding & DN2CPP_MTHB_OWN_OBJECT) != 0)
+                b.gvmDispatcher = exFound->fnPtr;
+            else if (exFound != nullptr && exFound->fnPtr != nullptr && exFound->invoker != nullptr)
             {
                 b.fnPtr = exFound->fnPtr;
                 b.invoker = exFound->invoker;
@@ -2308,6 +2310,14 @@ void bind_method_import(const Dn2CppInterpImage* img, Dn2CppBpiImport imp, Impor
     // vtable slot can never be used as a PatchMethodContext.
     b.vtableSlot = b.invoker == reinterpret_cast<void*>(&invoke_patch_method) ? -1 : found->vtableSlot;
     b.gvmDispatcher = gvm;
+    // A body that settles its own object serves a newobj or a callvirt, and no call of
+    // an object that exists.
+    if ((found->constructorBinding & DN2CPP_MTHB_OWN_OBJECT) != 0)
+    {
+        b.gvmDispatcher = b.fnPtr;
+        b.fnPtr = nullptr;
+        b.vtableSlot = -1;
+    }
 }
 
 // Field import: resolved to the declaring type's Dn2CppFieldInfo entry (base
@@ -3975,6 +3985,10 @@ static void exc_init_aggregate(const ImportBinding& b, Dn2CppObject* self,
 static void exc_seed_and_run_base_ctor(const ImportBinding& b, Dn2CppObject* self,
     Dn2CppObject** callArgs)
 {
+    // An emitted class over the runtime's own exception would lose its overrides: that type
+    // has no vtable for compiled code to dispatch through.
+    if (b.gvmDispatcher != nullptr)
+        throw_call_without_body(b);
     dn2cpp_run_initializer(b.initializer);
     if (b.aggregateCtor)
     {
@@ -6507,6 +6521,15 @@ ExecResult interp_run_reg(InterpFrame& f, uint32_t pc, bool filtering = false)
                         for (uint32_t j = 0; j < b.argCount; j++)
                             callArgs[j] = marshal_slot_to_object(b.arg(j), regs[r0 + j]);
                         dn2cpp_run_initializer(b.initializer);
+                        if (b.gvmDispatcher != nullptr)
+                        {
+                            // The body stores the object it makes through its receiver argument.
+                            Dn2CppObject* made = nullptr;
+                            reinterpret_cast<InvokerFn>(b.invoker)(
+                                b.gvmDispatcher, reinterpret_cast<Dn2CppObject*>(&made), callArgs, nullptr);
+                            regs[r0].ref = made;
+                            break;
+                        }
                         const Dn2CppTypeInfo* ti = b.type;
                         if (b.allocationUnsupported)
                             dn2cpp_throw_allocation_unsupported();

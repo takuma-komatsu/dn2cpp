@@ -1,8 +1,11 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace ReflectInvoke;
@@ -35,5 +38,125 @@ internal static class RuntimeOwnedPropertiesSubset
     {
         PropertyInfo marked = typeof(RuntimeOwnedPropertiesSubset).GetProperty(nameof(Marked))!;
         Console.WriteLine($"property attributes: {marked.Attributes}/{marked.IsSpecialName}");
+    }
+
+    private sealed class Reworded : Exception { public override string Message => "reworded"; }
+
+    private sealed class Echo : IFormatProvider { public object? GetFormat(Type? type) => type; }
+
+    public static void Pick(object value) { }
+    public static void Pick(Exception value) { }
+
+    private interface IPick<T> { void Pick(object value); void Pick(Exception value); }
+
+    // Each lookup names one member of a type whose type-info the runtime owns.
+    internal static void RunNamedMembers()
+    {
+        PropertyInfo message = typeof(Exception).GetProperty("Message")!;
+        Console.WriteLine($"runtime Exception.Message: {message.GetValue(new Exception("set"))}/{message.GetValue(new Reworded())}");
+        ConstructorInfo wrap = typeof(Exception).GetConstructor(new[] { typeof(string), typeof(Exception) })!;
+        var wrapped = (Exception)wrap.Invoke(new object[] { "outer", new Reworded() });
+        Console.WriteLine($"runtime {wrap}: {wrapped.Message}/{wrapped.InnerException!.Message}");
+        // No candidate names these argument types: the default binder picks the most specific one that admits them.
+        var bound = typeof(Exception).GetConstructor(new[] { typeof(string), typeof(Reworded) });
+        var compare = typeof(string).GetMethod("CompareTo", new[] { typeof(Reworded) });
+        Console.WriteLine($"runtime bound: {ReferenceEquals(bound, wrap)}/{compare}/{typeof(RuntimeOwnedPropertiesSubset).GetMethod(nameof(Pick), new[] { typeof(Reworded) })}"
+            + $"/{typeof(IPick<>).GetMethod("Pick", new[] { typeof(Reworded) })}");
+        ConstructorInfo empty = typeof(StringBuilder).GetConstructor(Type.EmptyTypes)!;
+        Console.WriteLine($"runtime {empty}: {((StringBuilder)empty.Invoke(null)).Append("built")}");
+        ConstructorInfo repeat = typeof(string).GetConstructor(new[] { typeof(char), typeof(int) })!;
+        Console.WriteLine($"runtime {repeat}: {repeat.Invoke(new object[] { 'x', 3 })}/{typeof(string).GetMethod(".ctor") is null}");
+        ConstructorInfo source = typeof(TaskCompletionSource<short>).GetConstructor(Type.EmptyTypes)!;
+        Console.WriteLine($"runtime source {source}: {source.Invoke(null).GetType()}/{Activator.CreateInstance(typeof(TaskCompletionSource<byte>))!.GetType()}");
+        Console.WriteLine($"runtime closed: {Made<ThreadLocal<byte>>().Value}/{((ThreadLocal<byte>)Activator.CreateInstance(typeof(ThreadLocal<byte>), true)!).Value}"
+            + $"/{Made<TaskCompletionSource<char>>().Task.IsCompleted}");
+        const BindingFlags folded = BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase;
+        Console.WriteLine($"runtime source members: {typeof(TaskCompletionSource<short>).GetMethod("ToString", Type.EmptyTypes)!.DeclaringType}"
+            + $"/{typeof(TaskCompletionSource<short>).GetMethod("trysetcanceled", folded, Type.EmptyTypes)}");
+        // The members that hide none of Object's have no rows here.
+        Console.WriteLine($"runtime inherited: {typeof(Tuple<short, int>).GetMethod("GetType")}");
+        FieldInfo none = typeof(Type).GetField("EmptyTypes")!;
+        Console.WriteLine($"runtime {none}: {ReferenceEquals(none.GetValue(null), Type.EmptyTypes)}");
+        MethodInfo format = typeof(IFormatProvider).GetMethod("GetFormat")!;
+        Console.WriteLine($"runtime {format}: {format.Invoke(new Echo(), new object[] { typeof(int) })}/"
+            + ReferenceEquals(format.Invoke(NumberFormatInfo.InvariantInfo, new object[] { typeof(NumberFormatInfo) }), NumberFormatInfo.InvariantInfo));
+        MethodInfo clone = typeof(Array).GetMethod("Clone")!;
+        Console.WriteLine($"runtime {clone}: {((int[])clone.Invoke(new[] { 4, 5 }, null)!)[1]}");
+    }
+
+    private static T Made<T>() where T : new() => new();
+
+    // An owner that lists only selected members lists them for each kind of type-info: an
+    // opaque class, a runtime-owned one and a closed intrinsic one.
+    internal static void RunSelectedMembers()
+    {
+        PropertyInfo length = typeof(Array).GetProperty("Length")!;
+        Console.WriteLine($"selected {length}: {length.GetValue(new long[3])}");
+        MethodInfo empty = typeof(Array).GetMethod("Empty")!;
+        Console.WriteLine($"selected {empty}: {empty.MakeGenericMethod(typeof(Guid)).Invoke(null, null)}");
+        MethodInfo fromResult = typeof(ValueTask).GetMethod("FromResult")!;
+        Console.WriteLine($"selected {fromResult}: {((ValueTask<Guid>)fromResult.MakeGenericMethod(typeof(Guid)).Invoke(null, new object[] { Guid.Empty })!).Result}");
+        MethodInfo saturate = typeof(byte).GetMethod("CreateSaturating")!;
+        Console.WriteLine($"selected {saturate}: {saturate.MakeGenericMethod(typeof(int)).Invoke(null, new object[] { 300 })}");
+        object? missing = typeof(Type).GetField("Missing")!.GetValue(null);
+        Console.WriteLine($"selected Type fields: {typeof(Type).GetField("Delimiter")!.GetValue(null)}/{ReferenceEquals(missing, Type.Missing)}");
+        // No row reads the runtime's own layout: the lookup refuses, where null would deny the field.
+        bool denied;
+        try { denied = typeof(Exception).GetField("_message", BindingFlags.Instance | BindingFlags.NonPublic) is null; }
+        catch (PlatformNotSupportedException) { denied = false; }
+        Console.WriteLine($"selected Exception._message denied: {denied}");
+    }
+
+    // Only object.GetType leads to these receivers: a constant name finds the member each of
+    // them has, and null still answers for a name it lacks.
+    internal static void RunUnknownReceivers()
+    {
+        foreach (object target in new List<object> { Task.FromResult((short)7).GetAwaiter(), new StringBuilder("text"), new[] { 1, 2 }, TimeSpan.FromSeconds(3) })
+        {
+            Type type = target.GetType();
+            Console.WriteLine($"unknown receiver {type}: {type.GetMethod("GetResult")?.Invoke(target, null)}/{type.GetProperty("IsCompleted")?.GetValue(target)}"
+                + $"/{type.GetProperty("Length")?.GetValue(target)}/{type.GetMethod("Negate")?.Invoke(target, null)}/{type.GetMethod("ShouldSerializeText") is null}");
+        }
+
+        // A name finds what a level below such a type inherits: from Object, from the base
+        // an intrinsic shape omits and from System.Array.
+        Console.WriteLine($"members: {typeof(Exception).GetMember("ToString").Length}/{typeof(Type).GetMember("Delimiter").Length}/{typeof(Echo).GetMember("GetHashCode").Length}/{typeof(Unsafe).GetMember("SizeOf").Length}");
+        MethodInfo hash = typeof(Task).GetMethod("GetHashCode")!;
+        Console.WriteLine($"inherited {hash}: {hash.DeclaringType}/{typeof(Task<short>).GetProperty("IsFaulted")!.GetValue(Task.FromResult((short)1))}"
+            + $"/{typeof(int[]).GetProperty("Rank")!.GetValue(new int[1])}/{typeof(StringBuilder).GetMember("Remove").Length}");
+    }
+
+    private static sbyte Take(TaskAwaiter<sbyte> awaiter) => awaiter.GetResult();
+    private static CancellationTokenRegistration Same(CancellationTokenRegistration registration) => registration;
+
+    // Only the signatures below name these structs: a typeof or a cast would retain
+    // the type-info by itself.
+    internal static void RunStructs()
+    {
+        var getAwaiter = typeof(Task<sbyte>).GetMethod("GetAwaiter")!;
+        object awaiter = getAwaiter.Invoke(Task.FromResult((sbyte)5), null)!;
+        var take = typeof(RuntimeOwnedPropertiesSubset).GetMethod(nameof(Take), BindingFlags.NonPublic | BindingFlags.Static)!;
+        Console.WriteLine($"runtime struct result: {awaiter.GetType()}/{awaiter.GetType() == getAwaiter.ReturnType}/{take.Invoke(null, new[] { awaiter })}");
+
+        string refusal = "accepted";
+        try { take.Invoke(null, new object[] { 5 }); }
+        catch (ArgumentException e) { refusal = e.Message; }
+        Console.WriteLine($"runtime struct argument: {refusal}");
+
+        using var source = new CancellationTokenSource();
+        var register = typeof(CancellationToken).GetMethod("Register", new[] { typeof(Action) })!;
+        object registration = register.Invoke(source.Token, new object[] { (Action)(static () => { }) })!;
+        MethodInfo same = typeof(RuntimeOwnedPropertiesSubset).GetMethod(nameof(Same), BindingFlags.NonPublic | BindingFlags.Static)!;
+        Console.WriteLine($"runtime handle result: {registration.GetType()}/{registration.GetType() == register.ReturnType}/{registration.Equals(same.Invoke(null, new[] { registration }))}");
+    }
+
+    public static KeyValuePair<short, byte> Pair => new(3, 4);
+
+    // Only these reads box this pair, so nothing else keeps its overrides.
+    internal static void RunLibraryStruct()
+    {
+        PropertyInfo pair = typeof(RuntimeOwnedPropertiesSubset).GetProperty(nameof(Pair))!;
+        object read = pair.GetValue(null)!;
+        Console.WriteLine($"library struct result: {read}/{read.Equals(pair.GetValue(null))}/{read.GetHashCode() == pair.GetValue(null)!.GetHashCode()}");
     }
 }

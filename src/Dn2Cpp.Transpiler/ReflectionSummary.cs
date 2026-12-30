@@ -191,7 +191,8 @@ internal readonly struct RSite
     public readonly RValue Receiver;
     public readonly RValue[] Operands;
     public readonly RValue TypeArgument;
-    /// <summary>What the call returns; empty unless the summarizer records results.</summary>
+    /// <summary>What the call returns; empty unless the summarizer records results or the call
+    /// reads a member handle.</summary>
     public readonly RValue Result;
 
     public RSite(int offset, int token, ReflectionApi api, RValue receiver, RValue[] operands, RValue typeArgument,
@@ -2675,8 +2676,10 @@ internal sealed class SummaryInterpreter
             return Unknown(UnknownReason.CallResult, insn.Token);
         }
         var result = Apply(api, call, insn.Token, insn.Offset, receiver, args);
+        // A member handle names its member whatever the caller does with it.
+        bool recordsResult = _s.RecordsResults || api.Op == ReflectionOp.MemberFromHandle;
         if (api.Kind != ReflectionOpKind.Transfer)
-            RecordSite(i, insn, call, api, receiver, args, _s.RecordsResults ? result : RValue.None);
+            RecordSite(i, insn, call, api, receiver, args, recordsResult ? result : RValue.None);
         // The body a site runs, or a delegate it binds runs later, receives its instance and
         // stored value, and writes by-ref and out results back into its argument array.
         if (api.Kind is ReflectionOpKind.Execute or ReflectionOpKind.Construct or ReflectionOpKind.Bind)

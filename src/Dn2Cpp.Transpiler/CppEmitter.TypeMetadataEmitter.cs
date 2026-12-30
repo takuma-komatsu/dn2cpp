@@ -681,7 +681,7 @@ internal sealed partial class CppEmitter
         !_c.SharedGenericsEnabled || !method.Context.MethodArgs.Any(Compilation.ContainsCanonPlaceholder);
 
     // Cache only raw definitions: planning may still add closed rows to cls.Methods.
-    private List<MethodInfo> ReflectionMethods(ClassInfo cls)
+    private List<MethodInfo> ReflectionDefinitions(ClassInfo cls)
     {
         if (!_reflectionDefinitions.TryGetValue(cls, out var definitions))
         {
@@ -707,6 +707,12 @@ internal sealed partial class CppEmitter
             }
             _reflectionDefinitions[cls] = definitions;
         }
+        return definitions;
+    }
+
+    private List<MethodInfo> ReflectionMethods(ClassInfo cls)
+    {
+        var definitions = ReflectionDefinitions(cls);
         var methods = cls.Methods.Where(HasReflectableMethodArguments).ToList();
         if (definitions.Count == 0)
             return methods;
@@ -831,9 +837,12 @@ internal sealed partial class CppEmitter
         // The methods under an Object member name that got a method row, per class, for
         // the class's DN2CPP_TF_OBJECT_MEMBER_ROWS decision (CarriesObjectMemberRows).
         private readonly Dictionary<ClassInfo, HashSet<MethodDefinitionHandle>> _objectMemberRows = new();
+        private readonly HashSet<ClassInfo> _objectMemberRowCarriers = new();
         // A method's address within its emitted table ("&methtab_X[k]"), so a property's
         // accessor can reference its method-table entry.
         private readonly Dictionary<MethodInfo, string> _memberAddr = new();
+
+        private readonly HashSet<(ClassInfo Owner, EntityHandle Property)> _propertyRows = new();
         // The CppNames of the delegate classes given a multicast invoker (dginvoke_*).
         // Membership only: a hash set's order must not reach the output.
         private HashSet<string>? _delegateInvokerNames;
@@ -1319,6 +1328,22 @@ internal sealed partial class CppEmitter
             NoteReflectedType(el, definitionSignature);
         }
 
+        // The row a lookup selects on an owner that lists no others names its whole signature,
+        // even where nothing else brings a type of it into the image.
+        private void NoteSelectedRow(MethodInfo method)
+        {
+            foreach (var type in method.Signature.ParameterTypes.Append(method.Signature.ReturnType).Concat(method.Context.MethodArgs))
+                if (!Compilation.ContainsGenericVar(type))
+                {
+                    NoteReflectedType(type);
+                    var identity = type.Kind is TypeKind.ByRef or TypeKind.Pointer && type.Element is { } element ? element : type;
+                    if (_pendingClosedSignatureIdentities is { } pending)
+                        pending.Add(identity);
+                    else
+                        TryNoteSignatureIdentity(identity);
+                }
+        }
+
         /// <summary>Pre-notes every type the reflection tables name by its type-info
         /// (<see cref="NoteReflectedType"/>) — field types (<see cref="RenderFieldTable"/>),
         /// method/ctor return, parameter and generic-argument types
@@ -1358,20 +1383,17 @@ internal sealed partial class CppEmitter
                     foreach (var a in cls.Context.TypeArgs)
                         NoteReflectedType(a);
                 // RenderMemberTables' guard + BuildMemberTable's row trim.
-                if (_e.IsCanonicalWorld(cls)
-                    || _e.IsOpaque(cls) && !_c.RuntimeInterfaceMetadata.Contains(cls)
-                        && !_e._constructorRowOwners.Contains(cls)
-                        && !cls.Methods.Any(IsRetainedOpaqueMemberRow))
+                if (_e.IsCanonicalWorld(cls))
+                    continue;
+                var opaqueRows = _e.IsOpaque(cls) && !_c.RuntimeInterfaceMetadata.Contains(cls) ? OpaqueMemberRows(cls) : null;
+                if (opaqueRows is { Count: 0 } && !_e._constructorRowOwners.Contains(cls))
                     continue;
                 bool keepRefl = _c.KeepsReflectionMetadata(cls);
                 var propertyAccessors = ReflectionAccessorHandles(cls);
                 var accessorRows = new HashSet<MethodDefinitionHandle>();
-                foreach (var m in _e.ReflectionMethods(cls))
+                foreach (var m in opaqueRows is null ? _e.ReflectionMethods(cls)
+                             : cls.Methods.Where(_e._activationConstructorRows.Contains).Union(opaqueRows))
                 {
-                    if (_e.IsOpaque(cls) && !_c.RuntimeInterfaceMetadata.Contains(cls)
-                        && !_e._activationConstructorRows.Contains(m)
-                        && !IsRetainedOpaqueMemberRow(m))
-                        continue;
                     bool methodRow = !IsRuntimeConstructor(m) && !IsRuntimeInitializer(m)
                         && !(_c.SharedGenericsEnabled
                             && m.Context.MethodArgs.Any(Compilation.ContainsCanonPlaceholder));
@@ -1396,6 +1418,8 @@ internal sealed partial class CppEmitter
                         NoteSignatureType(m.Signature.ParameterTypes[i], decodedSignature?.ParameterTypes[i].Binding);
                     foreach (var ga in m.Context.MethodArgs)
                         NoteReflectedType(ga);
+                    if (_c.ListsIntrinsicCallableRow(m) || definitionOnly && opaqueRows is not null)
+                        NoteSelectedRow(m);
                     if (CustomModifiers(m) is { } modifiers)
                     {
                         NoteModifierTypes(modifiers.ReturnType);
@@ -1426,33 +1450,14 @@ internal sealed partial class CppEmitter
                 catch (Exception e) when (!Compilation.IsMustEscape(e))
                 { /* no decodable property metadata — BuildPropTable yields no rows either */ }
             }
-            foreach (var cls in _e._referencedIntrinsicTis.ToList())
-            {
-                foreach (var method in ReferencedIntrinsicHelperRows(cls))
-                {
-                    NoteReflectedType(method.Signature.ReturnType);
-                    foreach (var parameter in method.Signature.ParameterTypes)
-                        NoteReflectedType(parameter);
-                }
-            }
-            foreach (var method in _c.RuntimeOwnedSelectedMethodRows().Concat(_c.NamedTaskFromResultClosures).ToList())
-            {
-                if (!IsRuntimeOwnedSelectedRow(method))
-                    continue;
-                NoteReflectedType(method.Signature.ReturnType);
-                foreach (var parameter in method.Signature.ParameterTypes)
-                    NoteReflectedType(parameter);
-                foreach (var argument in method.Context.MethodArgs)
-                    NoteReflectedType(argument);
-            }
+            foreach (var method in RuntimeOwnedRows())
+                NoteSelectedRow(method);
+            foreach (var field in _c.NamedTypeFields)
+                NoteReflectedType(field.Type);
             foreach (var (owner, properties) in _c.NamedIntrinsicProperties)
                 if (_c.KeepsReflectionMetadata(owner))
                     foreach (var method in properties.Values.SelectMany(methods => methods).Distinct())
-                    {
-                        NoteReflectedType(method.Signature.ReturnType);
-                        foreach (var parameter in method.Signature.ParameterTypes)
-                            NoteReflectedType(parameter);
-                    }
+                        NoteSelectedRow(method);
             // EmitDelegateMethodCatalog's rows of runtime-owned classes: a member that compiles
             // its own IL can be the only one to name an array type.
             if (_c.ReadsDelegateMethod)
@@ -1472,17 +1477,22 @@ internal sealed partial class CppEmitter
         }
 
         /// <summary>Notes the generic arguments of the type-infos
-        /// <see cref="EmitReferencedIntrinsicTypeInfos"/> defines until the set stops
-        /// growing: an interface that joins there late brings instantiations nothing else
-        /// names, so their argument vectors are the first to name those arguments.</summary>
+        /// <see cref="EmitReferencedIntrinsicTypeInfos"/> defines, and the types their selected
+        /// rows name, until the set stops growing: an interface that joins there late brings
+        /// instantiations nothing else names, so their argument vectors are the first to name
+        /// those arguments.</summary>
         private void NoteReferencedIntrinsicArguments(bool includeSignatureRelations = false)
         {
             while (true)
             {
                 foreach (var cls in _e._referencedIntrinsicTis)
+                {
                     if (_e.GenericDefInfo(cls) is not null)
                         foreach (var a in cls.Context.TypeArgs)
                             NoteReflectedType(a);
+                    foreach (var method in ReferencedIntrinsicHelperRows(cls))
+                        NoteSelectedRow(method);
+                }
                 var joined = ReferencedIntrinsicTypeInfos(includeSignatureRelations);
                 if (joined.SequenceEqual(_e._referencedIntrinsicTis))
                     return;
@@ -1626,10 +1636,8 @@ internal sealed partial class CppEmitter
             foreach (var c in _e._referencedIntrinsicTis)
             {
                 var properties = _c.NamedIntrinsicProperties.GetValueOrDefault(c);
-                var helperRows = ReferencedIntrinsicHelperRows(c);
-                if (properties is not null)
-                    helperRows = helperRows.Concat(SelectedPropertyAccessors(properties)).Distinct();
-                var rows = helperRows.Where(RendersSelectedRow).ToList();
+                var rows = ReferencedIntrinsicHelperRows(c).Union(SelectedPropertyAccessors(properties))
+                    .Where(RendersSelectedRow).ToList();
                 // Keep each closed owner's ordinary method and constructor extents in its own block.
                 if (rows.Count != 0)
                     _e.BeginMetadataBlock(_c.UsesNativeReflectionMetadata(c));
@@ -1780,6 +1788,8 @@ internal sealed partial class CppEmitter
                     _sb.AppendLine($"static int32_t {eqThunk}(Dn2CppObject* a, Dn2CppObject* b) {{ return (b && b->type == a->type && ((Dn2CppCancelToken*)(a + 1))->source == ((Dn2CppCancelToken*)(b + 1))->source) ? 1 : 0; }}");
                     equals = $"&{eqThunk}";
                 }
+                if (MethodCompiler.IntrinsicPointerValueType(TypeDesc.MakeClass(c)) is { } pointer)
+                    (getHash, equals) = PointerValueThunks(c, pointer);
                 if (_c.IsTypedGCHandle(c))
                 {
                     string ghThunk = $"ghthunk_{c.CppName}";
@@ -1837,6 +1847,15 @@ internal sealed partial class CppEmitter
                 }
                 _e.EmitTypeInfo(_sb, c.CppTypeInfoName, metadata, writable: _e._signatureTemplateTargets.Contains(c));
             }
+        }
+
+        // Two boxes of a struct modeled as a pointer are equal when the pointers are.
+        private (string Hash, string Equal) PointerValueThunks(ClassInfo cls, string pointer)
+        {
+            string hash = $"ghthunk_{cls.CppName}", equals = $"eqthunk_{cls.CppName}";
+            _sb.AppendLine($"static int32_t {hash}(Dn2CppObject* o) {{ {pointer} v = *({pointer}*)(o + 1); return (int32_t)((uint64_t)v ^ ((uint64_t)v >> 32)); }}");
+            _sb.AppendLine($"static int32_t {equals}(Dn2CppObject* a, Dn2CppObject* b) {{ return (b && b->type == a->type && *({pointer}*)(a + 1) == *({pointer}*)(b + 1)) ? 1 : 0; }}");
+            return ("&" + hash, "&" + equals);
         }
 
         internal void Emit()
@@ -2254,6 +2273,9 @@ internal sealed partial class CppEmitter
             EmitTaskSchedulerRows();
             EmitRuntimeObjectDefinitions();
             EmitNamedRuntimePropertyRows();
+            EmitNamedTypeFieldRows();
+            EmitUnlistedMembers();
+            EmitInheritedObjectMembers();
             _e.EmitArrayTypeInfos(_o, _emittedEnums);
             _e.EmitMdArrayItfMap(_sb);
             _e.EmitArrayNongenericItfRows(_sb);
@@ -2544,23 +2566,17 @@ internal sealed partial class CppEmitter
                         _e._namedRuntimeMethodRows.TryAdd(address, method);
                 }
             }
-            // A runtime-owned owner's type-info carries no emitted table, so a member a
-            // lookup selects is listed through the named-lookup hook.
-            foreach (var method in _c.RuntimeOwnedSelectedMethodRows().ToList())
+            // No emitted table reaches these owners' type-infos, so a member a lookup
+            // selects is listed through the named-lookup hook.
+            foreach (var method in RuntimeOwnedRows())
             {
-                var cls = method.DeclaringClass;
-                if (!IsRuntimeOwnedSelectedRow(method) || !RendersSelectedRow(method))
+                if (!RendersSelectedRow(method))
                     continue;
-                string address = RetainedRuntimeRow(cls, method, "namedruntimetab_", suffix: static (_, m) => m.CppName);
+                string address = RetainedRuntimeRow(method.DeclaringClass, method, "namedruntimetab_",
+                    suffix: static (_, m) => m.Context.MethodArgs.Length == 0 && m.Signature.GenericParameterCount != 0
+                        ? m.CppName + "_definition" : m.CppName);
                 _e._namedRuntimeMethodRows.TryAdd(address, method);
             }
-            // One view per definition, not one name entry per closed tuple. Both
-            // the view and MakeGenericMethod use the existing private method table.
-            foreach (var method in _c.NamedTaskFromResultClosures
-                         .OrderBy(m => m.CppName, StringComparer.Ordinal)
-                         .DistinctBy(m => (m.DeclaringClass, m.Handle)))
-                if (_memberAddr.TryGetValue(method, out var address))
-                    _e._namedRuntimeMethodRows.TryAdd(address, method);
         }
 
         private IEnumerable<MethodInfo> SelectedPropertyAccessors(
@@ -2574,7 +2590,7 @@ internal sealed partial class CppEmitter
             foreach (var (owner, properties) in _c.NamedIntrinsicProperties.OrderBy(p => p.Key.CppName, StringComparer.Ordinal))
             {
                 // A generated closed intrinsic handle already has its own tables.
-                if (!CoreIntrinsics.RuntimeOwnsTypeInfo(owner))
+                if (!CoreIntrinsics.ListsMembersByName(owner))
                     continue;
                 var accessors = SelectedPropertyAccessors(properties).Where(RendersSelectedRow).Distinct().ToList();
                 if (accessors.Count == 0)
@@ -2598,9 +2614,124 @@ internal sealed partial class CppEmitter
             _e._namedRuntimePropertyTables = (symbol, tables.Count);
         }
 
+        // The read is the value a direct ldsfld of the field lowers to.
+        private void EmitNamedTypeFieldRows()
+        {
+            if (_c.NamedTypeFields.Count == 0)
+                return;
+            var rows = new List<string>();
+            foreach (var field in _c.NamedTypeFields.OrderBy(f => f.Name, StringComparer.Ordinal))
+            {
+                string type = _e.FieldTypeInfoExpr(field.Type, _emittedEnums);
+                string value = field.Name switch
+                {
+                    "EmptyTypes" => $"(Dn2CppObject*)dn2cpp_array_empty_ref({type})",
+                    "Missing" => "dn2cpp_missing_value()",
+                    _ => $"dn2cpp_box_fixed<sizeof(int32_t)>({type}, int32_t{{{(int)Type.Delimiter}}})",
+                };
+                rows.Add($"{{ {CppStringLiteral(field.Name)}, {_e.TypeInfoRef(field.DeclaringClass, "field row's declaring type")}, {type}, "
+                    + $"{MetadataFieldAttrs((int)field.Attributes)}, [](Dn2CppObject*) -> Dn2CppObject* {{ return {value}; }}, "
+                    + $"nullptr, nullptr, 0, {(int)field.Attributes}, "
+                    + $"{System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(field.Handle)} }}");
+            }
+            _sb.AppendLine($"static const Dn2CppFieldInfo named_type_fields[] = {{ {string.Join(", ", rows)} }};");
+        }
+
+        // Asked once every row is rendered: the members a lookup by name selects on an owner
+        // that lists only selected rows, and that got none.
+        private void EmitUnlistedMembers()
+        {
+            if (_c.NamedIntrinsicMembers.Count == 0)
+                return;
+            var listed = new HashSet<(ClassInfo, EntityHandle)>(_propertyRows);
+            foreach (var method in _memberAddr.Keys)
+                listed.Add((method.DeclaringClass, method.Handle));
+            foreach (var field in _c.NamedTypeFields)
+                listed.Add((field.DeclaringClass, field.Handle));
+            var rows = new List<string>();
+            foreach (var (owner, member) in _c.NamedIntrinsicMembers
+                         .OrderBy(m => m.Owner.CppName, StringComparer.Ordinal)
+                         .ThenBy(m => System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(m.Member)))
+            {
+                if (listed.Contains((owner, member)) || !_e.TypeInfoSymbolDefined(owner.CppTypeInfoName))
+                    continue;
+                var reader = owner.Module.Reader;
+                StringHandle name;
+                int attrs;
+                System.Reflection.MemberTypes kind;
+                switch (member.Kind)
+                {
+                    case HandleKind.MethodDefinition:
+                        var method = reader.GetMethodDefinition((MethodDefinitionHandle)member);
+                        (name, attrs, kind) = (method.Name, MetadataMemberAttrs((int)method.Attributes), System.Reflection.MemberTypes.Method);
+                        break;
+                    case HandleKind.FieldDefinition:
+                        var field = reader.GetFieldDefinition((FieldDefinitionHandle)member);
+                        (name, attrs, kind) = (field.Name, MetadataFieldAttrs((int)field.Attributes), System.Reflection.MemberTypes.Field);
+                        break;
+                    case HandleKind.PropertyDefinition:
+                        var property = reader.GetPropertyDefinition((PropertyDefinitionHandle)member);
+                        var accessors = property.GetAccessors();
+                        (name, attrs, kind) = (property.Name, PropertyAccessorAttrs(reader, accessors.Getter, accessors.Setter),
+                            System.Reflection.MemberTypes.Property);
+                        break;
+                    default:
+                        var ev = reader.GetEventDefinition((EventDefinitionHandle)member);
+                        (name, attrs, kind) = (ev.Name, PropertyAccessorAttrs(reader, ev.GetAccessors().Adder, ev.GetAccessors().Remover),
+                            System.Reflection.MemberTypes.Event);
+                        break;
+                }
+                rows.Add($"{{ {_e.TypeInfoRef(owner, "unlisted member's declaring type")}, "
+                    + $"{CppStringLiteral(reader.GetString(name))}, {attrs}, {(int)kind} }}");
+            }
+            if (rows.Count == 0)
+                return;
+            const string symbol = "unlisted_members";
+            _sb.AppendLine($"static const Dn2CppUnlistedMember {symbol}[] = {{ {string.Join(", ", rows)} }};");
+            _e._unlistedMembers = (symbol, rows.Count);
+        }
+
+        private void EmitInheritedObjectMembers()
+        {
+            var rows = _c.InheritedObjectMembers
+                .Where(m => !_objectMemberRowCarriers.Contains(m.Heir) && _e.TypeInfoSymbolDefined(m.Heir.CppTypeInfoName))
+                .OrderBy(m => m.Heir.CppName, StringComparer.Ordinal).ThenBy(m => m.Name, StringComparer.Ordinal).ThenBy(m => m.Parameters)
+                .Select(m => $"{{ {_e.TypeInfoRef(m.Heir, "inherited member's heir")}, {CppStringLiteral(m.Name)}, {m.Parameters} }}").ToList();
+            if (rows.Count == 0)
+                return;
+            const string symbol = "inherited_object_members";
+            _sb.AppendLine($"static const Dn2CppInheritedObjectMember {symbol}[] = {{ {string.Join(", ", rows)} }};");
+            _e._inheritedObjectMembers = (symbol, rows.Count);
+        }
+
         private bool IsRuntimeOwnedSelectedRow(MethodInfo method) =>
-            CoreIntrinsics.RuntimeOwnsTypeInfo(method.DeclaringClass)
+            CoreIntrinsics.ListsMembersByName(method.DeclaringClass)
             && !_e._referencedIntrinsicTis.Contains(method.DeclaringClass) && IsRetainedMember(method);
+
+        // The rows the runtime's named-lookup hook lists, before RendersSelectedRow drops some.
+        private List<MethodInfo> RuntimeOwnedRows()
+        {
+            var rows = _c.RuntimeOwnedSelectedMethodRows().ToList();
+            foreach (var owner in _c.ListedDefinitionOwners.Where(CoreIntrinsics.ListsMembersByName)
+                         .OrderBy(c => c.CppName, StringComparer.Ordinal).ToList())
+                rows.AddRange(SelectedDefinitions(owner, rows));
+            return rows.Where(IsRuntimeOwnedSelectedRow).ToList();
+        }
+
+        // The rows an opaque owner's own tables list.
+        private List<MethodInfo> OpaqueMemberRows(ClassInfo cls)
+        {
+            var rows = cls.Methods.Where(IsRetainedOpaqueMemberRow).ToList();
+            rows.AddRange(SelectedDefinitions(cls, rows));
+            return rows;
+        }
+
+        // A listed closed row stands for its definition.
+        private List<MethodInfo> SelectedDefinitions(ClassInfo cls, List<MethodInfo> closed) =>
+            !_c.ListedDefinitionOwners.Contains(cls) ? new List<MethodInfo>()
+                : _e.ReflectionDefinitions(cls).Where(d => _c.IsReflectionListedRow(d) && IsRetainedMember(d)
+                    && !CoreIntrinsics.RuntimeCatalogAnswers(d) && _e.CanDescribeReflectionDefinition(d)
+                    && !closed.Any(m => m.DeclaringClass == cls && m.Handle == d.Handle)).ToList();
 
         // A row only a lookup's selection lists renders where each parameter names its own
         // type-info: one degraded to System.Object would answer an exact lookup for the
@@ -2612,7 +2743,7 @@ internal sealed partial class CppEmitter
                 return true;
             foreach (var p in method.Signature.ParameterTypes)
                 if (p.Kind is TypeKind.Class or TypeKind.External && !p.IsObject
-                    && p.Class?.FullName != "System.Object"
+                    && p.Class?.FullName != "System.Object" && !Compilation.ContainsGenericVar(p)
                     && IsErasedReflectionIdentity(_e.ReflectionAbiTypeInfoExpr(p, _emittedEnums)))
                     return false;
             return true;
@@ -2644,9 +2775,7 @@ internal sealed partial class CppEmitter
 
         private void EmitDelegateMethodCatalog()
         {
-            bool ordinaryCatalog = _c.ReadsDelegateMethod || _c.NeedsReflectionDelegateBind || _c.HotUpdateGetType is not null;
-            var knownTaskRows = _c.NamedTaskFromResultClosures.ToLookup(m => m.DeclaringClass);
-            if (!ordinaryCatalog && knownTaskRows.Count == 0)
+            if (!_c.ReadsDelegateMethod && !_c.NeedsReflectionDelegateBind && _c.HotUpdateGetType is null)
                 return;
             var entries = new List<string>();
             if (_c.ReadsDelegateMethod)
@@ -2656,22 +2785,19 @@ internal sealed partial class CppEmitter
             {
                 // Object descriptors need their declaration tokens for delegate
                 // equality even when the program never reads Delegate.Method.
-                bool includeOrdinaryRows = _c.ReadsDelegateMethod || ordinaryCatalog && cls.FullName == "System.Object";
-                if (!includeOrdinaryRows && !knownTaskRows.Contains(cls))
+                if (!_c.ReadsDelegateMethod && cls.FullName != "System.Object")
                     continue;
                 if (_e.SkipsCanonicalMetadata(cls) || !_c.KeepsReflectionMetadata(cls)
                     || !_e.TypeInfoSymbolDefined(cls.CppTypeInfoName)
                     || (CoreIntrinsics.RuntimeTypeInfoSymbol(cls) is null && !_e.IsOpaque(cls)))
                     continue;
                 cls.EnsureMembers();
-                var methods = includeOrdinaryRows
-                    ? cls.Methods.Where(IsDelegateCatalogRow).ToList()
-                    : new List<MethodInfo>();
-                if (includeOrdinaryRows && !_c.ReadsDelegateMethod)
+                var methods = cls.Methods.Where(IsDelegateCatalogRow).ToList();
+                if (!_c.ReadsDelegateMethod)
                     methods = _c.GetDelegateIdentityDeclarations().Where(m => m.DeclaringClass == cls
                         && !m.Handle.IsNil && !m.IsStatic
                         && (m == _c.HotUpdateGetType || m.IsVirtual && m.Name is "ToString" or "Equals" or "GetHashCode")).Distinct().ToList();
-                else if (_c.ReadsDelegateMethod)
+                else
                 {
                     foreach (string name in new[] { "ToString", "Equals", "GetHashCode" })
                         if (_c.ObjectVirtualMetadataTarget(cls, name) is { } target
@@ -2685,9 +2811,6 @@ internal sealed partial class CppEmitter
                     // A closed intrinsic handle's ordinary table already owns these
                     // accessors; Delegate.Method can read the same handles there.
                     methods.RemoveAll(m => _memberAddr.ContainsKey(m) && properties.Values.Any(p => p.Contains(m)));
-                foreach (var method in knownTaskRows[cls])
-                    if (!methods.Contains(method))
-                        methods.Add(method);
                 methods = methods.Where(_e.HasReflectableMethodArguments)
                     .OrderBy(m => m.CppName, System.StringComparer.Ordinal).ToList();
                 if (BuildMemberTable(cls, methods, MemberTable.Delegate) is { } table)
@@ -3559,7 +3682,7 @@ internal sealed partial class CppEmitter
                 if (physical < 0)
                     continue;
                 var m = vtable[i];
-                if (m is not null && _c.Reachable.Contains(m))
+                if (m is not null && _c.Reachable.Contains(m) && !_c.ReplaysCallvirt(m))
                 {
                     entries.Add($"(const void*)&{m.Emittable.CppName}");
                     continue;
@@ -4249,8 +4372,8 @@ internal sealed partial class CppEmitter
                     && cls.IntrinsicCppName is null && cls.InlineArrayLength <= 0)
                 {
                     string cppT = CppTypes.Of(f.Type);
-                    bool isTypeHandle = IsRuntimeTypeHandleValue(f.Type);
-                    bool isRef = cppT.EndsWith("*") && !isTypeHandle;
+                    bool isPointerValue = IsPointerSpelledValue(f.Type);
+                    bool isRef = cppT.EndsWith("*") && !isPointerValue;
                     // The spelling the member is actually declared with: a
                     // shared struct layout carries the canonical owner's erased
                     // field types, so both accessors use that storage spelling
@@ -4338,8 +4461,8 @@ internal sealed partial class CppEmitter
                         value = $"({memberT})val";
                     else
                     {
-                        string empty = isTypeHandle ? "nullptr" : $"{memberT}{{}}";
-                        string payload = directSlot is not null || isTypeHandle
+                        string empty = isPointerValue ? "nullptr" : $"{memberT}{{}}";
+                        string payload = directSlot is not null || isPointerValue
                             ? $"dn2cpp_field_load<{memberT}>(val + 1)"
                             : $"*({memberT}*)((char*)val + sizeof(Dn2CppObject))";
                         value = $"val == nullptr ? {empty} : {payload}";
@@ -4801,11 +4924,10 @@ internal sealed partial class CppEmitter
                     returnReflectionSignature: _e.EmitReflectionSignature(_sb, m, -1),
                     definitionSignature: RenderMethodDefinitionSignature(m),
                     initializer: initializer, returnCustomAttrs: rca,
-                    // Named lookup can reuse a delegate row. Put DN2CPP_MTHB_NAMED_TYPED_ONLY
-                    // on the member itself, in the existing binding word, regardless of its table.
-                    constructorBinding: _c.ListsNamedRuntimePrimitiveRow(m) ? 4 : ConstructorBindingFlags(m.Name, m.Signature.Header,
-                        ps.Length != 0 && ps[ps.Length - 1].Kind == TypeKind.SZArray,
-                        m.Module.Reader, paramHandles.GetValueOrDefault(ps.Length - 1))));
+                    constructorBinding: (_c.IsFactoryConstructor(m) || _c.ReplaysCallvirt(m) ? 8 : 0)
+                            | ConstructorBindingFlags(m.Name, m.Signature.Header,
+                                ps.Length != 0 && ps[ps.Length - 1].Kind == TypeKind.SZArray,
+                                m.Module.Reader, paramHandles.GetValueOrDefault(ps.Length - 1))));
             }
             // The trim can empty a table the member list did not. A zero-length array is
             // ill-formed, and no _memberAddr entry survives to point into it, so report
@@ -4910,6 +5032,7 @@ internal sealed partial class CppEmitter
                     if (_c.KeepsTypeAttributeMetadata(cls) && !_e.IsOpaque(cls))
                         pca = _e.BuildAttrTable(_sb, $"{cls.CppName}_prp{rows.Count}", cls.Module, pd.GetCustomAttributes());
                     int prpToken = System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(ph);
+                    _propertyRows.Add((cls, ph));
                     rows.Add(new MetadataRow(new[] {
                         MetadataValue.Text(name), MetadataValue.Ref(_e.TypeInfoRef(cls, "property row's declaring type")), MetadataValue.Ref(propType),
                         MetadataValue.Ref(getterExpr), MetadataValue.Ref(setterExpr), MetadataValue.ExplicitSigned(attrs),
@@ -4963,15 +5086,16 @@ internal sealed partial class CppEmitter
                 && reader.StringComparer.Equals(parent.Name, "ValueType");
         }
 
-        private IEnumerable<MethodInfo> ReferencedIntrinsicHelperRows(ClassInfo owner)
+        private List<MethodInfo> ReferencedIntrinsicHelperRows(ClassInfo owner)
         {
             // The loader finds the members an emitted type implements by their rows.
             if (_c.RuntimeEmitUsed && owner is { IsInterface: true, IntrinsicCppName: not null } && _c.KeepsReflectionMetadata(owner))
-                return owner.Methods;
+                return owner.Methods.ToList();
             // Methods can complete a cold specialization; exclude unrelated owners first.
-            if (!IsReferencedIntrinsicHelperOwner(owner))
-                return _c.IntrinsicCallableRows().Where(m => m.DeclaringClass == owner && IsRetainedMember(m));
-            return owner.Methods.Where(IsReferencedIntrinsicHelperRow);
+            var rows = (IsReferencedIntrinsicHelperOwner(owner) ? owner.Methods.Where(IsReferencedIntrinsicHelperRow)
+                : _c.IntrinsicCallableRows().Where(m => m.DeclaringClass == owner && IsRetainedMember(m))).ToList();
+            rows.AddRange(SelectedDefinitions(owner, rows));
+            return rows;
         }
 
         // Opaque owners and referenced intrinsic type-infos list only the retained members
@@ -5001,7 +5125,8 @@ internal sealed partial class CppEmitter
             || CoreIntrinsics.BrActivatorDefault.Matches(method);
 
         private bool IsRetainedMember(MethodInfo method) =>
-            _c.KeepsReflectionMetadata(method.DeclaringClass)
+            _c.NamedIntrinsicMembers.Contains((method.DeclaringClass, method.Handle))
+            || _c.KeepsReflectionMetadata(method.DeclaringClass)
             && (_c.Reachable.Contains(method) || _c.KeepsUnreachedRow(method));
 
         private void RenderMemberTables(ClassInfo cls)
@@ -5018,6 +5143,9 @@ internal sealed partial class CppEmitter
             bool keepCtors = _c.KeepsConstructorRows(cls);
             if (_e.IsOpaque(cls) && !_c.RuntimeInterfaceMetadata.Contains(cls))
             {
+                // Nothing copies these tables into the runtime's handle.
+                if (CoreIntrinsics.ListsMembersByName(cls))
+                    return;
                 var activationCtors = cls.Methods.Where(m => IsRuntimeInitializer(m)
                     || _e._activationConstructorRows.Contains(m)
                     || IsRuntimeConstructor(m) && IsRetainedOpaqueMemberRow(m) && RendersSelectedRow(m)).ToList();
@@ -5030,8 +5158,7 @@ internal sealed partial class CppEmitter
                     NoteListedCtors(cls, activationCtors);
                 }
                 var properties = _c.NamedIntrinsicProperties.GetValueOrDefault(cls);
-                var methodsWithRows = cls.Methods.Where(m => !IsRuntimeConstructor(m) && !IsRuntimeInitializer(m)
-                    && IsRetainedOpaqueMemberRow(m));
+                var methodsWithRows = OpaqueMemberRows(cls).Where(m => !IsRuntimeConstructor(m) && !IsRuntimeInitializer(m));
                 if (properties is not null)
                     methodsWithRows = methodsWithRows.Concat(SelectedPropertyAccessors(properties)).Distinct();
                 var valueMethods = methodsWithRows.Where(RendersSelectedRow).ToList();
@@ -5111,6 +5238,7 @@ internal sealed partial class CppEmitter
                         && rows?.Contains(handle) != true)
                         return false;
                 }
+                _objectMemberRowCarriers.Add(cls);
                 return true;
             }
             catch (Exception e) when (!Compilation.IsMustEscape(e))
@@ -5291,14 +5419,7 @@ internal sealed partial class CppEmitter
             string getHash = "nullptr";
             string equals = "nullptr";
             if (MethodCompiler.IntrinsicPointerValueType(TypeDesc.MakeClass(cls)) is { } ip)
-            {
-                string ghThunk = $"ghthunk_{cls.CppName}";
-                _sb.AppendLine($"static int32_t {ghThunk}(Dn2CppObject* o) {{ {ip} v = *({ip}*)(o + 1); return (int32_t)((uint64_t)v ^ ((uint64_t)v >> 32)); }}");
-                getHash = $"&{ghThunk}";
-                string eqThunk = $"eqthunk_{cls.CppName}";
-                _sb.AppendLine($"static int32_t {eqThunk}(Dn2CppObject* a, Dn2CppObject* b) {{ return (b && b->type == a->type && *({ip}*)(a + 1) == *({ip}*)(b + 1)) ? 1 : 0; }}");
-                equals = $"&{eqThunk}";
-            }
+                (getHash, equals) = PointerValueThunks(cls, ip);
             else if ((Compilation.EffectiveGetHashCode(cls) ?? _c.ReachedSynthesizedValueHash(cls)) is { } gh
                 && _c.Reachable.Contains(gh)
                 && !_e._backend.ShouldSkipMethodBody(gh.DeclaringClass, gh))
