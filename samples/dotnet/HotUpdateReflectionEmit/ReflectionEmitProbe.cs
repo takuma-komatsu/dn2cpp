@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.IO;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
@@ -210,6 +211,23 @@ public static class ReflectionEmitProbe
         Values();
         Console.WriteLine("reflection emit end");
         RuntimeOwned();
+        ConsoleWriter();
+    }
+
+    private static void ConsoleWriter()
+    {
+        Console.WriteLine("== console writer ==");
+        var write = Dynamic("Write", typeof(void), new[] { typeof(string) }, typeof(ReflectionEmitProbe),
+            OpCodes.Ldarg_0, OpCodes.Call, typeof(Console).GetMethod("WriteLine", new[] { typeof(string) })!, OpCodes.Ret)
+            .CreateDelegate<Action<string>>();
+        TextWriter original = Console.Out;
+        var text = new StringWriter { NewLine = "|" };
+        Console.SetOut(text);
+        write("generated");
+        Console.WriteLine("compiled");
+        Console.SetOut(original);
+        Console.WriteLine("captured " + text);
+        Console.WriteLine("console writer end");
     }
 
     // One element per opcode, followed by its operand where it has one.

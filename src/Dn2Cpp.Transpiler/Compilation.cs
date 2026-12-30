@@ -2786,6 +2786,8 @@ internal sealed partial class Compilation
         CompleteAndDiscover();
         _usesConsoleOutWriter |= IntrinsicFtnTargets.Any(m => m.DeclaringClass.FullName == "System.Console"
             && (m.Name is "get_Out" or "SetOut" || m.Name is "Write" or "WriteLine" && IsConsoleBufferWrite(m.Signature)));
+        foreach (var (_, parameters) in InterpretedConsoleRows)
+            InterpretedConsoleWrite(parameters);
         Timing.Mark("discover");
 
         // Canonical shared generics (opt-in): group layout-coinciding

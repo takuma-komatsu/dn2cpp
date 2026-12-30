@@ -13,6 +13,7 @@
     <Compile Include="../../../samples/dotnet/HotUpdatePatch/InterpretedFilterSubset.cs" Link="InterpretedFilterSubset.cs" />
     <Compile Include="../../../samples/dotnet/HotUpdatePatch/InterpretedInterfaceSubset.cs" Link="InterpretedInterfaceSubset.cs" />
     <Compile Include="../../../samples/dotnet/HotUpdateCoreLibPatch/InterpretedDelegateBindings.cs" Link="InterpretedDelegateBindings.cs" />
+    <Compile Include="../../../samples/dotnet/HotUpdateCoreLibPatch/InterpretedConsoleWrites.cs" Link="InterpretedConsoleWrites.cs" />
     <Compile Include="../../../samples/dotnet/HotUpdatePatch/InterpretedConcatSubset.cs" Link="InterpretedConcatSubset.cs" />
     <Compile Include="../../../samples/dotnet/HotUpdatePatch/InterpretedAggregateSubset.cs" Link="InterpretedAggregateSubset.cs" />
     <Compile Include="../../../samples/dotnet/HotUpdatePatch/InterpretedInitializerSubset.cs" Link="InterpretedInitializerSubset.cs" />

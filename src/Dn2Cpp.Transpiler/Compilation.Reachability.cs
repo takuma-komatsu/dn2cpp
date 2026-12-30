@@ -4213,6 +4213,25 @@ internal sealed partial class Compilation
         return (getter, method);
     }
 
+    /// <summary>The Console.WriteLine overloads the interpreter binds, with the suffix that
+    /// names the runtime functions of each.</summary>
+    internal static readonly (string Suffix, TypeDesc[] Parameters)[] InterpretedConsoleRows =
+    {
+        ("str", new[] { TypeDesc.MakePrimitive(PrimitiveTypeCode.String) }),
+        ("empty", Array.Empty<TypeDesc>()),
+        ("i4", new[] { TypeDesc.MakePrimitive(PrimitiveTypeCode.Int32) }),
+        ("i8", new[] { TypeDesc.MakePrimitive(PrimitiveTypeCode.Int64) }),
+        ("r8", new[] { TypeDesc.MakePrimitive(PrimitiveTypeCode.Double) }),
+        ("bool", new[] { TypeDesc.MakePrimitive(PrimitiveTypeCode.Boolean) }),
+    };
+
+    /// <summary>The body of such a row in a patchable image whose compiled calls go through
+    /// the current writer. Null in any other, whose rows write directly as its calls do.</summary>
+    internal MethodInfo? InterpretedConsoleWrite(TypeDesc[] parameters) => _hotUpdateBase && _usesConsoleOutWriter
+        ? ConsoleWriterMethod("InterpretedWriteLine", new MethodSignature<TypeDesc>(default,
+            TypeDesc.MakePrimitive(PrimitiveTypeCode.Void), parameters.Length, 0, parameters.ToImmutableArray()))
+        : null;
+
     internal MethodInfo StringBuilderFormatWithTempSpace(TypeDesc valueType)
     {
         var (module, handle) = RequireShimType("Dn2Cpp.Runtime", "StringBuilderFormat",

@@ -8,6 +8,7 @@
     <type fullname="HotUpdateCoreLibBase.CollectionAggregate" preserve="all" />
     <type fullname="HotUpdateCoreLibBase.OrdinaryExceptionProbe" preserve="methods" />
     <type fullname="HotUpdateCoreLibBase.AggregateCollectionProbe" preserve="all" />
+    <type fullname="HotUpdateCoreLibBase.ConsoleCaptureProbe" preserve="all" />
     <type fullname="HotUpdateCoreLibBase.RuntimeBase" preserve="methods" />
     <type fullname="HotUpdateCoreLibBase.IRuntimeValue" preserve="methods" />
     <type fullname="HotUpdateCoreLibBase.RuntimeILProbe" preserve="nothing">

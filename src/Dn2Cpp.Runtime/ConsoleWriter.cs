@@ -63,6 +63,15 @@ internal sealed class Dn2CppConsoleWriter : TextWriter
             Out.WriteLine(format, args);
     }
 
+    // The Console.WriteLine overloads the interpreter binds, for an image whose
+    // compiled calls go through the current writer.
+    internal static void InterpretedWriteLine(string? value) => Out.WriteLine(value);
+    internal static void InterpretedWriteLine() => Out.WriteLine();
+    internal static void InterpretedWriteLine(int value) => Out.WriteLine(value);
+    internal static void InterpretedWriteLine(long value) => Out.WriteLine(value);
+    internal static void InterpretedWriteLine(double value) => Out.WriteLine(value);
+    internal static void InterpretedWriteLine(bool value) => Out.WriteLine(value);
+
     public override Encoding Encoding => Encoding.UTF8;
     public override void Flush() => ConsoleRuntime.Flush();
     public override void Write(char value) => Write(value.ToString());

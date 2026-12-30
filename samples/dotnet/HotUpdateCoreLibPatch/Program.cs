@@ -49,6 +49,7 @@ internal static partial class Program
         AggregateCollectionProbe.PatchMessageRead = InterpretedAggregateCollectionSubset.RunMessageDispatch;
         AggregateCollectionProbe.PatchOrdinaryMessageRead = InterpretedAggregateCollectionSubset.RunOrdinaryMessageDispatch;
         CultureMenu.PatchBindingProbe = InterpretedDelegateBindings.Run;
+        ConsoleCaptureProbe.PatchWrites = InterpretedConsoleWrites.Run;
     }
 }
 
