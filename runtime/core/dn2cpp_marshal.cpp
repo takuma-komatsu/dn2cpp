@@ -143,7 +143,7 @@ static int32_t marshal_known_size(const char* name)
 // served from the marshalled-layout model, which knows the unmanaged extent of shapes
 // whose byte image dn2cpp cannot produce (a bool/char/string field, a [MarshalAs]
 // descriptor, a [StructLayout(Sequential)] class). A COPY may not: PtrToStructure and
-// StructureToPtr move instanceSize bytes, so "we know how big .NET makes it" is not
+// StructureToPtr move the representation, so "we know how big .NET makes it" is not
 // "we can write it" — they still require the two layouts to coincide.
 static int32_t marshal_require_size_impl(const Dn2CppTypeInfo* ti, bool allowModelled)
 {
@@ -164,7 +164,7 @@ static int32_t marshal_require_size_impl(const Dn2CppTypeInfo* ti, bool allowMod
         marshal_refuse(ti);
     // The marshalled-layout model's own answer, and the ONLY arm that may serve a
     // type whose representation is not its unmanaged form. `allowModelled` is what keeps
-    // PtrToStructure and StructureToPtr out of it: they copy instanceSize bytes, so a size
+    // PtrToStructure and StructureToPtr out of it: they copy the representation, so a size
     // that is right for Marshal.SizeOf and wrong for the byte image would turn a refusal
     // into a silent misread. A size query gets the number; a COPY still requires the two
     // layouts to coincide.
@@ -218,7 +218,7 @@ Dn2CppObject* dn2cpp_marshal_ptr_to_structure(const void* ptr, const Dn2CppType*
     // two layouts agree for every type that reaches here, and the box has to be the
     // representation because emitted code reads the boxed payload as one.
     const Dn2CppTypeInfo* ti = dn2cpp_type_require(t);
-    dn2cpp_marshal_require_copyable(ti);
+    const int32_t size = dn2cpp_marshal_require_copyable(ti);
     if ((ti->reflection().activation & DN2CPP_TA_UNALLOCATED) != 0)
     {
         const std::string message = std::string("Marshal.PtrToStructure(IntPtr, Type) boxes '")
@@ -227,6 +227,10 @@ Dn2CppObject* dn2cpp_marshal_ptr_to_structure(const void* ptr, const Dn2CppType*
               "site or preserve the whole struct type with [Preserve] or link.xml.";
         dn2cpp_throw_platform_not_supported(message.c_str());
     }
+    // The payload of a small integer's box is wider than the type.
+    int32_t small = 0;
+    if (size < ti->instanceSize)
+        ptr = std::memcpy(&small, ptr, static_cast<size_t>(size));
     return dn2cpp_box(ti, ptr, static_cast<size_t>(ti->instanceSize));
 }
 
@@ -236,8 +240,8 @@ void dn2cpp_marshal_structure_to_ptr(Dn2CppObject* structure, void* ptr)
         dn2cpp_throw_argument_null_param("ptr");
     if (structure == nullptr)
         dn2cpp_throw_argument_null_param("structure");
-    dn2cpp_marshal_require_copyable(structure->type); // as in dn2cpp_marshal_ptr_to_structure
-    std::memcpy(ptr, structure + 1, static_cast<size_t>(structure->type->instanceSize));
+    const int32_t size = dn2cpp_marshal_require_copyable(structure->type); // as in dn2cpp_marshal_ptr_to_structure
+    std::memcpy(ptr, structure + 1, static_cast<size_t>(size));
 }
 
 // Marshal.PtrToStringUni(IntPtr): decode a caller-owned NUL-terminated UTF-16

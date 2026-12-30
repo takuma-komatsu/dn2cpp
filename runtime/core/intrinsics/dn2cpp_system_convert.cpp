@@ -167,7 +167,7 @@ static int64_t dn2cpp_box_read_i64(Dn2CppObject* v)
         if (u == &dn2cpp_int64_type) return *static_cast<const int64_t*>(p);
         if (u == &dn2cpp_uint64_type) return static_cast<int64_t>(*static_cast<const uint64_t*>(p));
         if (u == &dn2cpp_uint32_type) return *static_cast<const uint32_t*>(p);
-        return *static_cast<const int32_t*>(p);
+        return dn2cpp_boxed_i4(v, u);
     }
     dn2cpp_throw_sr0(&dn2cpp_invalid_cast_exception_type, DN2CPP_SR_INVALID_CAST);
 }
@@ -197,7 +197,7 @@ static double dn2cpp_box_read_f64(Dn2CppObject* v)
         if (u == &dn2cpp_int64_type) return static_cast<double>(*static_cast<const int64_t*>(p));
         if (u == &dn2cpp_uint64_type) return static_cast<double>(*static_cast<const uint64_t*>(p));
         if (u == &dn2cpp_uint32_type) return static_cast<double>(*static_cast<const uint32_t*>(p));
-        return *static_cast<const int32_t*>(p);
+        return dn2cpp_boxed_i4(v, u);
     }
     dn2cpp_throw_sr0(&dn2cpp_invalid_cast_exception_type, DN2CPP_SR_INVALID_CAST);
 }
@@ -231,8 +231,7 @@ static Dn2CppString* dn2cpp_box_to_string(Dn2CppObject* v)
         // enum's box carries 8 bytes, and an int32 read names the truncated member.
         const auto* underlying = t->enum_underlying();
         bool wide = underlying == &dn2cpp_int64_type || underlying == &dn2cpp_uint64_type;
-        const void* p = dn2cpp_box_payload(v);
-        int64_t ev = wide ? *static_cast<const int64_t*>(p) : *static_cast<const int32_t*>(p);
+        int64_t ev = wide ? *static_cast<const int64_t*>(dn2cpp_box_payload(v)) : dn2cpp_boxed_i4(v, underlying);
         for (int32_t i = 0; i < t->reflection().enumMemberCount; i++)
         {
             int64_t mv = t->reflection().enumMembers[i]->value;

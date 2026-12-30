@@ -504,7 +504,7 @@ internal sealed partial class MethodCompiler
         };
         var sb = new StringBuilder();
         sb.AppendLine($"static Dn2CppString* {fnName}(Dn2CppObject* o) {{");
-        sb.AppendLine($"    {cty} v = *({cty}*)(o + 1);");
+        sb.AppendLine($"    {cty} v = ({cty})*({CppTypes.EnumStorage(enumClass.EnumUnderlying)}*)(o + 1);");
         if (IsFlagsEnum(enumClass))
         {
             // Sort by descending unsigned value for greedy flag matching (matches

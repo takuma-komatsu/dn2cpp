@@ -67,8 +67,11 @@
 #     String ToString call, so a null return cannot mask a missing receiver fault.
 #   * NullableBoxDispatchSubset calls ToString, Equals and GetHashCode on one
 #     closed Nullable<T> and formats another only through interpolation.
+#   * UnboxPointerStoreSubset writes Int16, SByte, UInt16, Char and enums over the signed
+#     two into their boxes through Unsafe.Unbox, across a change of sign, and reads each
 #     back by unboxing, text, equality, hash, conversion, array element widening and an
 #     invocation of a method that an enum inherits.
+#     Marshal.StructureToPtr writes only the bytes of such a value.
 #
 # The culture pin is the driver's first two statements, NOT an InvariantGlobalization
 # property — that one pins only the oracle and drops ICU (stated at the
@@ -216,6 +219,12 @@ gate_extra_asserts() {
         run_bounded "./$out/BoxingPrimitives" nonescaping-box-allocations
     gate_output witness "$out/nonescaping-box-allocations.stdout" --policy crlf \
         'null-check bytes int: 0; outcome: 640' 'null-check bytes nullable: 0; outcome: 640' || exit 1
+    gate_capture_ok "$out/assert-before-6" run_bounded dotnet "$_CG_APP" before-unbox-pointer-stores
+    gate_output select "$native" "$out/assert-prefix-10.stdout" --before '== stores through unbox pointers ==' \
+        --policy crlf --compare-exact "$out/assert-before-6.stdout"
+    gate_output witness "$native" --policy crlf \
+        'Int16 -5 -5 45/2 -5 -5 equals=True/True/True/True hash=True key=True' \
+        'Tilt Right Right 7 7 7 Right Right 7 equals=True hash=True flag=True' \
         'marshalled 65531 -5' 'invoked True' 'stores through unbox pointers end' || exit 1
 }
 

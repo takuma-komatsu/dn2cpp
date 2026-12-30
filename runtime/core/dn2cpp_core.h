@@ -5561,6 +5561,24 @@ DN2CPP_FORCE_INLINE Dn2CppObject* dn2cpp_box(const Dn2CppTypeInfo* ti, const T* 
 // i.e. a run-time value (RuntimeHelpers.Box). Takes the payload width off the handle.
 Dn2CppObject* dn2cpp_box_by_handle(const Dn2CppTypeInfo* ti, const void* value);
 void* dn2cpp_unbox(Dn2CppObject* obj, const Dn2CppTypeInfo* ti);
+// The value of a boxed bool, char or integer of at most 32 bits, as the evaluation stack
+// holds it. `t` is the type of the box, or the underlying type of a boxed enum. The
+// payload is 32 bits wide, but a store through a pointer into the box (unbox,
+// Unsafe.Unbox) writes only the bytes of the type, so no other byte is part of the value.
+DN2CPP_FORCE_INLINE int32_t dn2cpp_boxed_i4(const Dn2CppObject* o, const Dn2CppTypeInfo* t)
+{
+    if (t == &dn2cpp_int32_type)
+        return *dn2cpp_boxed<int32_t>(o);
+    if (t == &dn2cpp_sbyte_type)
+        return *dn2cpp_boxed<int8_t>(o);
+    if (t == &dn2cpp_int16_type)
+        return *dn2cpp_boxed<int16_t>(o);
+    if (t == &dn2cpp_byte_type || t == &dn2cpp_bool_type)
+        return *dn2cpp_boxed<uint8_t>(o);
+    if (t == &dn2cpp_uint16_type || t == &dn2cpp_char_type)
+        return *dn2cpp_boxed<uint16_t>(o);
+    return *dn2cpp_boxed<int32_t>(o);
+}
 // unbox.any Nullable<U> of a non-null box: its U payload, which the box must hold
 // exactly, else InvalidCastException naming Nullable<U>.
 void* dn2cpp_unbox_nullable(Dn2CppObject* obj, const Dn2CppTypeInfo* u);

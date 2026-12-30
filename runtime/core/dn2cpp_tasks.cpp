@@ -661,8 +661,7 @@ static Dn2CppString* dn2cpp_task_result_tostring(Dn2CppTask* task,
         || resultType == &dn2cpp_int32_type || resultType == &dn2cpp_uint32_type)
     {
         // The task slot carries every sub-word kind widened to I4, and normal
-        // boxing stores that full promoted payload. Preserve the sign extension:
-        // object_tostring intentionally reads all of these as int32_t.
+        // boxing stores that full promoted payload.
         int32_t value = static_cast<int32_t>(bits);
         return dn2cpp_object_tostring(dn2cpp_box(resultType, &value, sizeof(value)));
     }

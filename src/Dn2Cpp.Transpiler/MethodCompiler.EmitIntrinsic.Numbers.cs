@@ -16,17 +16,16 @@ internal sealed partial class MethodCompiler
             return false;
 
         string compareCt = PrimitiveCompareCt(prim);
-        string receiverCt = CppTypes.StorageOf(prim);
+        string storageCt = CppTypes.StorageOf(prim);
         string boxed = NewTemp("Dn2CppObject*");
         Emit($"{boxed} = {Cast(Pop(), "Dn2CppObject*")};");
         string selfObj = NewTemp(compareCt);
-        Emit($"{selfObj} = ({compareCt})({DerefReceiver(receiverCt)});");
+        Emit($"{selfObj} = ({compareCt})({DerefReceiver(storageCt)});");
         string result = NewTemp("int32_t");
         Emit($"{result} = 0;");
         string ti = TypeInfoExpr(prim)!;
-        string payloadCt = CppTypes.Of(prim);
         Emit($"if ({boxed} != nullptr && {boxed}->type == {ti}) {{");
-        Emit($"    {result} = (({compareCt})(*({payloadCt}*)({boxed} + 1)) == {selfObj}) ? 1 : 0;");
+        Emit($"    {result} = (({compareCt})(*({storageCt}*)({boxed} + 1)) == {selfObj}) ? 1 : 0;");
         Emit("}");
         Push(StackKind.I4, "int32_t", result);
         return true;

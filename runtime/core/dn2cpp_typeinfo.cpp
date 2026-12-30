@@ -564,7 +564,7 @@ const Dn2CppTypeInfo dn2cpp_bool_type =
 const Dn2CppType dn2cpp_bool_type_obj = { { &dn2cpp_type_type }, &dn2cpp_bool_type };
 // char + the small integer primitives. Their boxed payload is the int32/uint32
 // stack width (CppTypes.Of widens char/byte/short to int32_t), so dn2cpp_box
-// stores 4 bytes and ToString reads them back at that width.
+// stores 4 bytes; dn2cpp_boxed_i4 reads the value back.
 extern const Dn2CppType dn2cpp_char_type_obj;
 DN2CPP_NATIVE_TYPE_REFLECTION_ATTRS(dn2cpp_char_type_reflection, DN2CPP_TA_SEQUENTIAL_SERIALIZABLE_VALUETYPE, dn2cpp_primflds_char, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 const Dn2CppTypeInfo dn2cpp_char_type =
