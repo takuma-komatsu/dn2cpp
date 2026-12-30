@@ -21,6 +21,8 @@
 # AppDomain and the default AssemblyLoadContext enumerate distinct assemblies
 # for type discovery. Each AppDomain query returns a fresh typed snapshot.
 # GetReferencedAssemblies reports each manifest's own references in metadata order.
+# Flag-backed attributes survive open and closed lookups, opaque library types,
+# enum metadata and a library's field filter.
 source "$(dirname "$0")/_common.sh"
 case "${DN2CPP_MULTIASSEMBLY_FULL:-0}" in
     0|1) DN2CPP_MULTIASSEMBLY_FULL=${DN2CPP_MULTIASSEMBLY_FULL:-0} ;;
@@ -85,6 +87,11 @@ gate_output compare "$oracle_out/frozen-prefix.stdout" gates/expected/multiassem
 gate_output select "$oracle_out/full.stdout" "$oracle_out/metadata.stdout" --from 'metadata-assembly-begin' --through 'metadata-assembly-end' --policy crlf
 gate_output witness "$oracle_out/full.stdout" --count any --policy crlf 'qualified attribute assembly: True' \
     'qualified attribute argument: True' 'qualified attribute end' || exit 1
+gate_output witness "$oracle_out/full.stdout" --policy crlf 'serialize fields=False/True/False flags=True/False' \
+    'serializable=True/True/True/1' 'field attributes=cache/2/0' 'parameter flags=19 ordinary=0' \
+    'parameter attribute=InAttribute' 'parameter attribute=OutAttribute' 'parameter attribute=OptionalAttribute' \
+    'parameter data=InAttribute' 'parameter data=OutAttribute' 'parameter data=OptionalAttribute' \
+    'library serializable=True/True/1' 'enum serializable=True/1/1' 'library definition=True serialize payload=False'
 gate_output select "$oracle_out/full.stdout" "$oracle_out/policy.stdout" --from 'metadata-policy-assembly-begin' --through 'metadata-policy-assembly-end' --policy crlf
 metadata_section_parity() {
     local out="$1"

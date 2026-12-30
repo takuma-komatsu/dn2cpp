@@ -5354,11 +5354,14 @@ internal sealed partial class CppEmitter
     /// when that is what is missing, instead of answering a set without it
     /// (Compilation.ReachAttributesOf notes its type for the row). Other rows are dropped
     /// (the IL2CPP-stripping bound).</summary>
-    private (string Expr, int Count) BuildAttrTable(StringBuilder sb, string key, Module module, CustomAttributeHandleCollection handles,
-        Compilation.AttributeRows filter = Compilation.AttributeRows.All)
+    private (string Expr, int Count) BuildAttrTable(StringBuilder sb, string key, Module module, CustomAttributeHandleCollection? handles,
+        Compilation.AttributeRows filter = Compilation.AttributeRows.All, Compilation.PseudoAttributes pseudo = Compilation.PseudoAttributes.None)
     {
         var rows = new List<MetadataRow>();
-        foreach (var da in _c.DecodeCustomAttributes(module, handles, filter))
+        var attributes = handles is { } blobs ? _c.DecodeCustomAttributes(module, blobs, filter) : [];
+        if ((pseudo & _c.DemandedPseudoAttributes) != 0 && _c.IsUserModule(module))
+            _c.AppendPseudoAttributes(attributes, pseudo);
+        foreach (var da in attributes)
         {
             string? create = RenderAttrCreate(sb, da, out var setter) is { } createName ? "&" + createName
                 : (setter is not null ? TypeInfoSymbolDefined(setter.DeclaringClass.CppTypeInfoName)

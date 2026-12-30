@@ -9,6 +9,7 @@
 # SafeHandle method groups share runtime receiver routing, callable and selected-method identity.
 # Runtime-owned and intrinsic-base IDisposable slots preserve cleanup and user virtual overrides.
 # Runtime-held interface slots retain reflection, serialization, task lifetime and provider dispatch.
+# A parameter marker discovered through data supports instance reads through base filters.
 # Reflected DateTimeOffset serialization keeps its UTC payload and offset.
 # Handle-only DateTimeOffset boxes retain validation callbacks and serialization argument checks.
 # Pointer and function-pointer arrays share allocation/query identity and safe reflection validation.
@@ -3170,7 +3171,8 @@ gate_extra_asserts() {
             --compare-exact "$out/attribute-discovery-before.$axis.stdout"
         for line in 'reflection discovery baseline=23' '== reflection route final-pass attributes ==' \
             'discovery return rows=1' 'discovery return value=17' \
-            'reflection route final-pass attributes end'; do
+            'reflection route final-pass attributes end' 'parameter data=OutAttribute' \
+            'attribute filter=OutAttribute' 'object filter=OutAttribute'; do
             gate_output witness "$output_file" "$line" --count 1 --policy crlf \
                 || { echo "FAIL: attribute-discovery witness must run once ($axis): $line" >&2; return 1; }
         done

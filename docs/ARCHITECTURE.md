@@ -430,12 +430,22 @@ Unscoped lookup keeps the ordered caller/CoreLib fallback. An array type
 projects its element type's assembly. An assembly listing hands out each generic
 definition as `typeof(G<>)` does, and a runtime-instantiated type's
 generic arguments, definition, base type and assembly project from its template
-and argument tuple. An attribute instance read reaches constructors and named
-setters only for rows selected on known owners. An unknown owner with a known
-filter reports an unrecognized site and adds no executable targets. Metadata
-and identity retained through ordinary inventory, copied-IL closure or explicit
-preservation remain available. A data read reaches no constructor or setter,
-even when another route reached the attribute's constructor.
+and argument tuple. For ordinary attribute rows, an instance read reaches
+constructors and named setters only on known owners. An unknown owner reports
+an unrecognized site without selecting new providers. Metadata and identity
+retained through ordinary inventory, copied-IL closure or explicit preservation
+remain available. A data read reaches no constructor or setter.
+
+The Serializable, NonSerialized, In, Out and Optional flags supply argument-free
+attribute rows on retained user metadata. A type's Serializable marker needs
+only its identity, including for opaque library types and enums. A known
+provider selects its markers through the query's filter. On an unknown
+provider, an exact marker filter identifies the CoreLib marker directly.
+An unfiltered read, a forwarded filter or an Attribute or Object filter in
+user code can also select markers named by reachable user code. Such instance
+reads in any assembly require factories for all selected markers, including
+those first selected by data reads. No provider scan is needed.
+
 Named delegate binding and a method group's `Delegate.Method` share selection
 for known receivers, including objects and runtime templates. They search the
 full base chain at every visibility, bounded only by name, case and delegate

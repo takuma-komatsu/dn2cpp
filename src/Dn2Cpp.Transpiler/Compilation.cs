@@ -6363,6 +6363,8 @@ internal sealed partial class Compilation
                 progress = true;
             if (ReachPendingBackendDemands())
                 progress = true;
+            if (ReachForwardedPseudoAttributes())
+                progress = true;
             if (ApplyPendingMemberContracts())
                 progress = true;
             if (ActivateEmbeddedPreservationPolicies())

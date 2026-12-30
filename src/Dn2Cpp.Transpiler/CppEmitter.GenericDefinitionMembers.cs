@@ -78,21 +78,27 @@ internal sealed partial class CppEmitter
         {
             string key = data.DefinitionKey ?? data.Name!;
             var owner = _constraintDefinitions.GetValueOrDefault("generic:" + key);
+            bool available = owner is not null && !_e._strippedGenericMetadata.Contains(key);
             if (_c.OpenGenericDefHandleByName(key) is { } nestedOwner)
             {
                 (data.NestedTypes, data.NestedCount) = NestedTypeTable(nestedOwner.Module, nestedOwner.Handle,
                     "gendef_" + CppNaming.GenericDefinitionStem(key));
-                if (_c.IsNullableContextEnclosure(key) && (owner is null || _e._strippedGenericMetadata.Contains(key)))
+                // The definition's flags survive even when only its identity is retained.
+                bool context = _c.IsNullableContextEnclosure(key);
+                var pseudo = Compilation.PseudoAttributesOf((System.Reflection.TypeAttributes)data.IlAttrs)
+                    & _c.DemandedPseudoAttributes;
+                if (!available && (context || pseudo != Compilation.PseudoAttributes.None
+                    && _c.KeepsTypeAttributeMetadata(nestedOwner.Module, nestedOwner.Handle)))
                 {
                     var type = nestedOwner.Module.Reader.GetTypeDefinition(nestedOwner.Handle);
                     bool native = _e._metadataNativeRows;
                     _e._metadataNativeRows = data.Native;
                     (data.CustomAttrs, data.CustomAttrCount) = _e.BuildAttrTable(_sb, "context_" + CppNaming.GenericDefinitionStem(key),
-                        nestedOwner.Module, type.GetCustomAttributes(), Compilation.AttributeRows.NullableContext);
+                        nestedOwner.Module, context ? type.GetCustomAttributes() : null, Compilation.AttributeRows.NullableContext, pseudo);
                     _e._metadataNativeRows = native;
                     data.IlAttrs = (uint)type.Attributes;
                     data.MetadataToken = System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(nestedOwner.Handle);
-                    if (owner is null && _c.TrimsReflection)
+                    if (context && owner is null && _c.TrimsReflection)
                         _e._strippedGenericMetadata.Add(key);
                 }
             }
@@ -102,7 +108,6 @@ internal sealed partial class CppEmitter
             var definition = reader.GetTypeDefinition(owner.Handle);
             string stem = CppNaming.GenericDefinitionStem(key);
             string declaring = "&gendef_" + stem;
-            bool available = !_e._strippedGenericMetadata.Contains(key);
             if (available)
                 data.Flags = "(" + data.Flags + " | DN2CPP_TF_OBJECT_MEMBER_ROWS)";
             bool attributes = available && _c.KeepsTypeAttributeMetadata(owner.Module, owner.Handle);
@@ -131,7 +136,8 @@ internal sealed partial class CppEmitter
                     {
                         var parameter = reader.GetParameter(parameterHandle);
                         if (parameter.SequenceNumber == 0)
-                            returnAttributes = _e.BuildAttrTable(_sb, symbol + "_return", owner.Module, parameter.GetCustomAttributes());
+                            returnAttributes = _e.BuildAttrTable(_sb, symbol + "_return", owner.Module,
+                                parameter.GetCustomAttributes(), pseudo: Compilation.PseudoAttributesOf(parameter.Attributes));
                     }
                 var parameters = method.GetParameters().Where(p => reader.GetParameter(p).SequenceNumber > 0)
                     .ToDictionary(p => reader.GetParameter(p).SequenceNumber - 1);
@@ -142,7 +148,8 @@ internal sealed partial class CppEmitter
                     var parameter = hasParameter ? reader.GetParameter(parameterHandle) : default;
                     string? parameterName = !hasParameter || parameter.Name.IsNil ? null : reader.GetString(parameter.Name);
                     var parameterAttributes = attributes && hasParameter ? _e.BuildAttrTable(_sb, symbol + "_param_" + i,
-                        owner.Module, parameter.GetCustomAttributes()) : (Expr: "nullptr", Count: 0);
+                        owner.Module, parameter.GetCustomAttributes(), pseudo: Compilation.PseudoAttributesOf(parameter.Attributes))
+                        : (Expr: "nullptr", Count: 0);
                     string defaultValue = hasParameter ? RenderParameterDefault(owner.Module, parameterHandle,
                         signature.ParameterTypes[i].Primitive ?? TypeDesc.MakePrimitive(PrimitiveTypeCode.Object), symbol + "_default_" + i) : "nullptr";
                     parameterRows.Add(ParameterRow(
@@ -197,7 +204,8 @@ internal sealed partial class CppEmitter
                     var field = reader.GetFieldDefinition(handle);
                     string name = reader.GetString(field.Name);
                     var fieldAttributes = attributes ? _e.BuildAttrTable(_sb, "definition_" + stem + "_field_" + fields.Count,
-                        owner.Module, field.GetCustomAttributes()) : (Expr: "nullptr", Count: 0);
+                        owner.Module, field.GetCustomAttributes(), pseudo: Compilation.PseudoAttributesOf(field.Attributes))
+                        : (Expr: "nullptr", Count: 0);
                     var signature = field.DecodeSignature(provider, null);
                     string type = signature.Primitive is { } leaf ? _e.FieldTypeInfoExpr(leaf, _emittedEnums) : "&dn2cpp_object_type";
                     var literal = (field.Attributes & System.Reflection.FieldAttributes.Literal) != 0
@@ -243,7 +251,8 @@ internal sealed partial class CppEmitter
             data.AssemblyName = owner.Module.AssemblyName;
             data.DefaultMemberName = DefaultMemberName(owner.Module, owner.Handle);
             if (attributes)
-                (data.CustomAttrs, data.CustomAttrCount) = _e.BuildAttrTable(_sb, "definition_" + stem + "_type", owner.Module, definition.GetCustomAttributes());
+                (data.CustomAttrs, data.CustomAttrCount) = _e.BuildAttrTable(_sb, "definition_" + stem + "_type",
+                    owner.Module, definition.GetCustomAttributes(), pseudo: Compilation.PseudoAttributesOf(definition.Attributes));
             _e._metadataNativeRows = previousNative;
             return data;
         }
