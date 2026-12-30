@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Reflection.Metadata;
 
 namespace Dn2Cpp;
@@ -10,6 +11,121 @@ internal sealed partial class Compilation
 
     internal enum AttributeRows { All, ReachedConstructors, FieldNullability, NullableContext, Bound, FieldNullabilityOrBound }
     private const string NullableContextAttributeName = "System.Runtime.CompilerServices.NullableContextAttribute";
+
+    // The marker bits are disjoint across these three ECMA flag words. Mask
+    // each word before combining them: unrelated flags reuse the same bits.
+#pragma warning disable SYSLIB0050
+    [Flags]
+    internal enum PseudoAttributes
+    {
+        None = 0,
+        In = ParameterAttributes.In,
+        Out = ParameterAttributes.Out,
+        Optional = ParameterAttributes.Optional,
+        NonSerialized = FieldAttributes.NotSerialized,
+        Serializable = TypeAttributes.Serializable,
+    }
+
+    internal static PseudoAttributes PseudoAttributesOf(TypeAttributes flags) =>
+        (PseudoAttributes)(flags & TypeAttributes.Serializable);
+
+    internal static PseudoAttributes PseudoAttributesOf(FieldAttributes flags) =>
+        (PseudoAttributes)(flags & FieldAttributes.NotSerialized);
+#pragma warning restore SYSLIB0050
+
+    internal static PseudoAttributes PseudoAttributesOf(ParameterAttributes flags) =>
+        (PseudoAttributes)(flags & (ParameterAttributes.In | ParameterAttributes.Out | ParameterAttributes.Optional));
+
+    private static readonly (PseudoAttributes Flag, string Name)[] PseudoAttributeTypes =
+    {
+        (PseudoAttributes.Serializable, "System.SerializableAttribute"),
+        (PseudoAttributes.NonSerialized, "System.NonSerializedAttribute"),
+        (PseudoAttributes.In, "System.Runtime.InteropServices.InAttribute"),
+        (PseudoAttributes.Out, "System.Runtime.InteropServices.OutAttribute"),
+        (PseudoAttributes.Optional, "System.Runtime.InteropServices.OptionalAttribute"),
+    };
+
+    private Dictionary<PseudoAttributes, DecodedAttribute>? _pseudoAttributeRows;
+    internal PseudoAttributes DemandedPseudoAttributes { get; private set; }
+    private PseudoAttributes _constructedPseudoAttributes;
+    private bool _userOpenAttributeRead;
+    private bool _openAttributeInstances;
+
+    // A library can receive the provider as a parameter. An exact CoreLib marker
+    // filter identifies its sole factory without searching or rooting any providers.
+    private void ReachPseudoAttributeFilter(ClassInfo filter, bool construct)
+    {
+        if (filter.Module.AssemblyName != "System.Private.CoreLib")
+            return;
+        foreach (var (flag, name) in PseudoAttributeTypes)
+            if (filter.FullName == name)
+                ReachPseudoAttributes(flag, null, construct);
+    }
+
+    // A user helper can forward a named marker. An instance reader in any
+    // assembly can also see rows already selected by a data read. Either
+    // demand may arrive first, and a data-only reader needs no factory.
+    private bool ReachForwardedPseudoAttributes()
+    {
+        var flags = _openAttributeInstances ? DemandedPseudoAttributes : PseudoAttributes.None;
+        if (_userOpenAttributeRead)
+            foreach (var (flag, name) in PseudoAttributeTypes)
+                if (IsUserTypeofNamedFrameworkType(name))
+                    flags |= flag;
+        flags &= ~(_openAttributeInstances ? _constructedPseudoAttributes : DemandedPseudoAttributes);
+        return flags != PseudoAttributes.None && ReachPseudoAttributes(flags, null, _openAttributeInstances);
+    }
+
+    // Markers have no CustomAttribute blob. A single description per demanded
+    // marker suffices for both open and closed owners, even across assemblies.
+    private bool ReachPseudoAttributes(PseudoAttributes flags, List<ClassInfo>? admitted, bool construct)
+    {
+        bool changed = false;
+        foreach (var (flag, name) in PseudoAttributeTypes)
+        {
+            if ((flags & flag) == 0 || (_constructedPseudoAttributes & flag) != 0)
+                continue;
+            var row = _pseudoAttributeRows?.GetValueOrDefault(flag);
+            if (row is null)
+            {
+                var core = Modules.FirstOrDefault(m => m.AssemblyName == "System.Private.CoreLib");
+                if (core is null || RawMetadataDefinition(core, name) is not { } handle
+                    || !core.ClassMap.TryGetValue(handle, out var type))
+                    throw new InvalidOperationException($"Missing CoreLib pseudo-custom attribute {name}");
+                if (!Admits(admitted, EnsureShape(type)))
+                    continue;
+                EnsureCompleted(type);
+                row = new DecodedAttribute
+                {
+                    AttrClass = type,
+                    Ctor = PublicParameterlessCtor(type) ?? throw new InvalidOperationException(
+                        $"Missing public parameterless constructor for {name}"),
+                    Fixed = [],
+                    Named = [],
+                };
+                (_pseudoAttributeRows ??= new()).Add(flag, row);
+                DemandedPseudoAttributes |= flag;
+                NoteTypeIdentityClosure(TypeDesc.MakeClass(type), keepSeed: false);
+                changed = true;
+            }
+            if (construct && Admits(admitted, row.AttrClass))
+            {
+                _constructedPseudoAttributes |= flag;
+                ConstructAttributeRow(row);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    internal void AppendPseudoAttributes(List<DecodedAttribute> rows, PseudoAttributes flags)
+    {
+        if (_pseudoAttributeRows is null || flags == PseudoAttributes.None)
+            return;
+        foreach (var (flag, _) in PseudoAttributeTypes)
+            if ((flags & flag) != 0 && _pseudoAttributeRows.TryGetValue(flag, out var row))
+                rows.Add(row);
+    }
 
     private static bool ReadsFieldNullability(MethodInfo method) =>
         method.Name == "Create" && method.DeclaringClass.FullName == "System.Reflection.NullabilityInfoContext"
@@ -113,6 +229,7 @@ internal sealed partial class Compilation
             || _boundAttributeFilters.Contains(filter))
             return;
         _boundAttributeFilters.Add(filter);
+        ReachPseudoAttributeFilter(filter, construct: true);
     }
 
     private bool ReachBoundAttributeRows()

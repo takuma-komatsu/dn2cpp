@@ -1,10 +1,11 @@
 using System;
 using System.Globalization;
+using System.Reflection;
 
 // SUBJECT: a reflected abstract slot can first name a closed generic class after
 // the attribute walk, without reaching another body or allocating another owner.
-// Its attributes still need their constructors. This driver constructs nothing
-// through reflection, which would admit those constructors independently.
+// Its attributes still need their constructors. No reflected activation
+// independently admits the constructors of application types here.
 namespace ReflectAttributeDiscoveryOnly;
 
 [AttributeUsage(AttributeTargets.Class)]
@@ -23,10 +24,20 @@ sealed class ReturnRow<T>
 abstract class AbstractRows
 {
     public abstract ReturnRow<int> IntReturn();
+    public abstract void Read(out int value);
 }
 
 static class Program
 {
+    // Only the data read knows the owner. No reader names the marker type.
+    private static void ReadInstances(ParameterInfo parameter)
+    {
+        foreach (var row in parameter.GetCustomAttributes(typeof(Attribute), false))
+            Console.WriteLine("attribute filter=" + row.GetType().Name);
+        foreach (var row in parameter.GetCustomAttributes(typeof(object), false))
+            Console.WriteLine("object filter=" + row.GetType().Name);
+    }
+
     private static void Main(string[] args)
     {
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
@@ -46,5 +57,10 @@ static class Program
         if (rows.Length != 0)
             Console.WriteLine("discovery return value=" + ((StampAttribute)rows[0]).Value);
         Console.WriteLine("reflection route final-pass attributes end");
+
+        var parameter = typeof(AbstractRows).GetMethod(nameof(AbstractRows.Read))!.GetParameters()[0];
+        foreach (var row in parameter.GetCustomAttributesData())
+            Console.WriteLine("parameter data=" + row.AttributeType.Name);
+        ReadInstances(parameter);
     }
 }

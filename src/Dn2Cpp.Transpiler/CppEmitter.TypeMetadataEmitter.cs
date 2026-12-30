@@ -1990,13 +1990,12 @@ internal sealed partial class CppEmitter
                 // The reflection field surface (value__ + one literal row per
                 // member), backing Type.GetField(s) like any class's fldtab_.
                 var (fldExpr, fldCount) = RenderEnumFieldTable(en);
-                // Trailing 0-fills for methods/ctors/props/customAttrs/generic, then
-                // the enum metadata (enumUnderlying, enumMembers, enumMemberCount).
                 string enFlags = "(DN2CPP_TF_ENUM | DN2CPP_TF_VALUETYPE | DN2CPP_TF_SEALED"
                     + (IsNestedType(en) ? " | DN2CPP_TF_NESTED" : "")
                     + (EnumHasFlagsAttribute(en) ? " | DN2CPP_TF_FLAGS" : "")
                     + (CarriesObjectMemberRows(en) ? " | DN2CPP_TF_OBJECT_MEMBER_ROWS" : "") + ")";
                 var (enIlAttrs, enToken) = TypeIlMeta(en);
+                var typeAttrs = BuildTypeAttributeTable(en, enIlAttrs);
                 // instanceSize is the enum's MODEL width — int32, or int64 for a long/ulong
                 // underlying — not its CLR underlying width: every reader of this field
                 // sizes a BOX from it, and a box carries the model payload. The underlying
@@ -2007,6 +2006,7 @@ internal sealed partial class CppEmitter
                     Native = _e._metadataNativeRows,
                     Name = Compilation.ReflectionTypeName(en), Base = "&dn2cpp_enum_type",
                     InstanceSize = enSize, ToStringFn = toStr, Flags = enFlags, Fields = fldExpr, FieldCount = fldCount,
+                    CustomAttrs = typeAttrs.Expr, CustomAttrCount = typeAttrs.Count,
                     EnumUnderlying = underlying, EnumMembers = membersExpr, EnumMemberCount = ordered.Count,
                     AssemblyName = string.IsNullOrEmpty(en.Module.AssemblyName) ? null : en.Module.AssemblyName, TypeObjectOwner = _e.TypeInfoRef(en, "enum Type companion"), IlAttrs = unchecked((uint)enIlAttrs), MetadataToken = enToken,
                     Activation = (DeclaredCctorBits(en) & (DeclaredPublicCctor | DeclaredNonPublicCctor | InvalidCctor)) != 0
@@ -3946,7 +3946,7 @@ internal sealed partial class CppEmitter
                     (string Expr, int Count) ca = ("nullptr", 0);
                     if (userFldCls)
                         ca = _e.BuildAttrTable(_sb, $"{en.CppName}_fld{rows.Count}", en.Module,
-                            fd.GetCustomAttributes());
+                            fd.GetCustomAttributes(), pseudo: Compilation.PseudoAttributesOf(fd.Attributes));
                     int fldToken = System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(fdh);
                     rows.Add(new MetadataRow(new[] {
                         MetadataValue.Text(fname), MetadataValue.Ref(_e.TypeInfoRef(en, "enum field row's declaring type")), MetadataValue.Ref(ftInfo),
@@ -4149,7 +4149,8 @@ internal sealed partial class CppEmitter
             // Tokens cover every module; attribute factories also cover framework
             // types whose complete surface Low retains.
             bool opaque = _e.IsOpaque(cls);
-            bool fieldAttributes = _c.KeepsTypeAttributeMetadata(cls) && (!opaque || _c.FieldNullabilityDataUsed);
+            bool fieldAttributes = _c.KeepsTypeAttributeMetadata(cls);
+            bool decodeAttributes = !opaque || _c.FieldNullabilityDataUsed;
             var fieldHandles = new Dictionary<string, FieldDefinitionHandle>();
             try
             {
@@ -4340,10 +4341,11 @@ internal sealed partial class CppEmitter
                 int fldToken = 0;
                 if (fieldHandles.TryGetValue(f.Name, out var fdh))
                 {
-                    if (fieldAttributes)
+                    var pseudo = Compilation.PseudoAttributesOf(f.Attributes) & _c.DemandedPseudoAttributes;
+                    if (fieldAttributes && (decodeAttributes || pseudo != Compilation.PseudoAttributes.None))
                         ca = _e.BuildAttrTable(_sb, $"{cls.CppName}_fld{rows.Count}", cls.Module,
-                            cls.Module.Reader.GetFieldDefinition(fdh).GetCustomAttributes(),
-                            opaque ? Compilation.AttributeRows.FieldNullability : Compilation.AttributeRows.All);
+                            decodeAttributes ? cls.Module.Reader.GetFieldDefinition(fdh).GetCustomAttributes() : null,
+                            opaque ? Compilation.AttributeRows.FieldNullability : Compilation.AttributeRows.All, pseudo);
                     fldToken = System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(fdh);
                 }
                 rows.Add(new MetadataRow(new[] {
@@ -4432,7 +4434,7 @@ internal sealed partial class CppEmitter
                             paramHandles[par.SequenceNumber - 1] = pph;
                         else if (attrCls)
                             rca = _e.BuildAttrTable(_sb, $"{tab}_{rows.Count}_return", m.Module,
-                                par.GetCustomAttributes());
+                                par.GetCustomAttributes(), pseudo: Compilation.PseudoAttributesOf(par.Attributes));
                     }
                 }
                 catch (Exception e) when (!Compilation.IsMustEscape(e))
@@ -4461,10 +4463,11 @@ internal sealed partial class CppEmitter
                         string defaultValue = "nullptr";
                         if (paramHandles.TryGetValue(i, out var pph))
                         {
+                            var parameter = m.Module.Reader.GetParameter(pph);
                             if (attrCls)
                                 pca = _e.BuildAttrTable(_sb, $"{tab}_{rows.Count}_p{i}", m.Module,
-                                    m.Module.Reader.GetParameter(pph).GetCustomAttributes());
-                            pAttrs = (int)m.Module.Reader.GetParameter(pph).Attributes;
+                                    parameter.GetCustomAttributes(), pseudo: Compilation.PseudoAttributesOf(parameter.Attributes));
+                            pAttrs = (int)parameter.Attributes;
                             defaultValue = RenderParameterDefault(m, pph, ps[i],
                                 $"{tab}_{rows.Count}_p{i}_default");
                         }
@@ -5109,6 +5112,33 @@ internal sealed partial class CppEmitter
                     _e._renamedSlotRows.Add((cls, null, i, filler));
         }
 
+        private (string Expr, int Count) BuildTypeAttributeTable(ClassInfo cls, int ilAttrs)
+        {
+            if (!_c.KeepsTypeAttributeMetadata(cls))
+                return ("nullptr", 0);
+            var pseudo = Compilation.PseudoAttributesOf((System.Reflection.TypeAttributes)ilAttrs)
+                & _c.DemandedPseudoAttributes;
+            bool opaque = _e.IsOpaque(cls);
+            bool bound = opaque && _c.ReadsBoundAttributesOn(cls);
+            // Flags belong to the type identity. Reading them needs neither a
+            // layout nor admission of the type's ordinary attribute blobs.
+            if (cls.IsEnum || opaque && !_c.FieldNullabilityDataUsed && !bound)
+                return pseudo == Compilation.PseudoAttributes.None ? ("nullptr", 0)
+                    : _e.BuildAttrTable(_sb, cls.CppName, cls.Module, null, pseudo: pseudo);
+            try
+            {
+                var td = cls.Module.Reader.GetTypeDefinition(cls.Handle);
+                return _e.BuildAttrTable(_sb, cls.CppName, cls.Module, td.GetCustomAttributes(),
+                    !opaque ? Compilation.AttributeRows.All : bound
+                        ? Compilation.AttributeRows.FieldNullabilityOrBound : Compilation.AttributeRows.FieldNullability,
+                    pseudo);
+            }
+            catch (Exception e) when (!Compilation.IsMustEscape(e))
+            {
+                return ("nullptr", 0);
+            }
+        }
+
         private void RenderTypeInfo(ClassInfo cls, string vt)
         {
             if (cls.IsEnum || _e.SkipsCanonicalMetadata(cls) || _e.SkipsCanonicalInterfaceTypeInfo(cls))
@@ -5370,19 +5400,8 @@ internal sealed partial class CppEmitter
             var (ctorsExpr, ctorCount) = _ctorTabs.TryGetValue(cls, out var ctv) ? (ctv.Expr, ctv.Count) : ("nullptr", 0);
             var (propsExpr, propCount) = _propTabs.TryGetValue(cls, out var ptv) ? (ptv.Expr, ptv.Count) : ("nullptr", 0);
             var (eventsExpr, eventCount) = _eventTabs.TryGetValue(cls, out var etv) ? (etv.Expr, etv.Count) : ("nullptr", 0);
-            (string Expr, int Count) typeAttrs = ("nullptr", 0);
-            bool opaque = _e.IsOpaque(cls);
-            bool boundAttrs = opaque && _c.ReadsBoundAttributesOn(cls);
-            if (_c.KeepsTypeAttributeMetadata(cls) && (!opaque || _c.FieldNullabilityDataUsed || boundAttrs))
-                try
-                {
-                    var td = cls.Module.Reader.GetTypeDefinition(cls.Handle);
-                    typeAttrs = _e.BuildAttrTable(_sb, cls.CppName, cls.Module, td.GetCustomAttributes(),
-                        !opaque ? Compilation.AttributeRows.All : boundAttrs
-                            ? Compilation.AttributeRows.FieldNullabilityOrBound : Compilation.AttributeRows.FieldNullability);
-                }
-                catch (Exception e) when (!Compilation.IsMustEscape(e))
-                { /* no decodable type metadata -> no attributes */ }
+            var (tIlAttrs, tToken) = TypeIlMeta(cls);
+            var typeAttrs = BuildTypeAttributeTable(cls, tIlAttrs);
             // Generic reflection: a closed instantiation points at its shared
             // open-definition handle and lists its closed type arguments. Non-generic
             // types leave these 0 (trailing-member convention). (Gate mirrored by
@@ -5411,7 +5430,6 @@ internal sealed partial class CppEmitter
             // Trailing rgctx member: the grouped instantiation's slot table
             // (see the rgctx tables above); every other type leaves it null.
             string rgctxExpr = _rgctxTableSyms.Contains(cls) ? $"rgctx_{cls.CppName}" : "nullptr";
-            var (tIlAttrs, tToken) = TypeIlMeta(cls);
             int activation = ActivationBits(cls);
             string? ensure = !cls.IsBeforeFieldInit || _c.ReflectionInvokeUsed || _c.NeedsRuntimeClassConstructor
                     || (cls.MembersReady && cls.InvalidStaticCctor is not null)

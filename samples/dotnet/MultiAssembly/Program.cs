@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 
 namespace MultiAssembly
@@ -285,7 +286,60 @@ namespace MultiAssembly
                 foreach (AssemblyName reference in references)
                     Console.WriteLine("  " + reference.FullName);
             }
+            PseudoAttributes();
             return 0;
+        }
+
+        [Serializable]
+        private sealed class Record<T>
+        {
+            [NonSerialized, MiniBcl.Tag("cache")] public int Cached = 1;
+            public int Saved = 2;
+
+            public void Update(int ordinary, [In, Out, Optional] ref int value) => value += ordinary;
+        }
+
+        private static void PseudoAttributes()
+        {
+            var type = typeof(Record<int>);
+            var cached = type.GetField("Cached");
+            var saved = type.GetField("Saved");
+            var definition = typeof(Record<>);
+#pragma warning disable SYSLIB0050
+            Console.WriteLine("serialize fields=" + MiniBcl.FieldContract.ShouldSerialize(cached)
+                + "/" + MiniBcl.FieldContract.ShouldSerialize(saved)
+                + "/" + MiniBcl.FieldContract.ShouldSerialize(definition.GetField("Cached"))
+                + " flags=" + cached.IsNotSerialized + "/" + saved.IsNotSerialized);
+            Console.WriteLine("serializable=" + ((type.Attributes & TypeAttributes.Serializable) != 0)
+                + "/" + type.IsDefined(typeof(SerializableAttribute), false)
+                + "/" + (definition.GetCustomAttribute<SerializableAttribute>() is not null)
+                + "/" + type.GetCustomAttributesData().Count);
+#pragma warning restore SYSLIB0050
+            Console.WriteLine("field attributes=" + cached.GetCustomAttribute<MiniBcl.TagAttribute>().Name
+                + "/" + cached.GetCustomAttributesData().Count + "/" + saved.GetCustomAttributesData().Count);
+            var parameters = definition.GetMethod("Update").GetParameters();
+            var p = parameters[1];
+            Console.WriteLine("parameter flags=" + (int)p.Attributes
+                + " ordinary=" + parameters[0].GetCustomAttributes(false).Length);
+            foreach (object attribute in p.GetCustomAttributes(false))
+                Console.WriteLine("parameter attribute=" + attribute.GetType().Name);
+            foreach (var row in type.GetMethod("Update").GetParameters()[1].GetCustomAttributesData())
+                Console.WriteLine("parameter data=" + row.AttributeType.Name);
+
+            var stored = typeof(MiniBcl.Stored);
+            var closed = typeof(MiniBcl.Stored<int>);
+            Console.WriteLine("library serializable=" + stored.IsDefined(typeof(SerializableAttribute), false)
+                + "/" + (closed.GetCustomAttribute<SerializableAttribute>() is not null)
+                + "/" + closed.GetCustomAttributesData().Count);
+            var kind = typeof(MiniBcl.StoreKind);
+#pragma warning disable SYSLIB0050
+            Console.WriteLine("enum serializable=" + ((kind.Attributes & TypeAttributes.Serializable) != 0)
+                + "/" + kind.GetCustomAttributes(typeof(SerializableAttribute), false).Length
+                + "/" + kind.GetCustomAttributesData().Count);
+#pragma warning restore SYSLIB0050
+            var libraryDefinition = closed.GetGenericTypeDefinition();
+            Console.WriteLine("library definition=" + (libraryDefinition.GetCustomAttribute<SerializableAttribute>() is not null)
+                + " serialize payload=" + MiniBcl.FieldContract.ShouldSerializePayload(stored));
         }
 
         private static bool Discover(IEnumerable<Assembly> assemblies)

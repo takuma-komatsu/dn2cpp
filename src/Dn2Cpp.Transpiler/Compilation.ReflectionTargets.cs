@@ -2014,8 +2014,8 @@ internal sealed partial class Compilation
     /// <summary>An attribute read on its owners' rows. Every row the read can see is
     /// listed; an instance read also constructs the rows its attribute-type filter
     /// admits, a data read (IsDefined, CustomAttributeData) none: a user attribute's row
-    /// renders without its factory. An unknown owner reports without selecting
-    /// additional providers or executable attribute bodies.</summary>
+    /// renders without its factory. An unknown owner selects no providers.
+    /// A CoreLib flag marker can be resolved from its filter alone.</summary>
     private void ApplyAttributeRead(ReflectionApplication app, RSite site, RResolved owners, bool construct)
     {
         var api = site.Api;
@@ -2033,6 +2033,17 @@ internal sealed partial class Compilation
         string? ownerUnknown = OwnerUnknown(owners);
         if (ownerUnknown is null)
             return;
+        foreach (var filter in classes)
+            if (filter.Module.AssemblyName == "System.Private.CoreLib"
+                && filter.FullName is "System.Attribute" or "System.Object")
+                open = true;
+            else
+                ReachPseudoAttributeFilter(filter, construct);
+        if (open)
+        {
+            _userOpenAttributeRead |= IsUserModule(app.Method.Module);
+            _openAttributeInstances |= construct;
+        }
         RecordReflectionDiagnostic(app, site, ReflectionDiagnosticKind.AttributeInstances,
             "attribute owner comes from " + ownerUnknown,
             null, null, null);
@@ -2077,8 +2088,9 @@ internal sealed partial class Compilation
                 {
                     if (c.Handle.IsNil)
                         break;
-                    ReachAttributeRows(c.Module, c.Module.Reader.GetTypeDefinition(c.Handle).GetCustomAttributes(),
-                        admitted, construct, c == cls, seen);
+                    var td = c.Module.Reader.GetTypeDefinition(c.Handle);
+                    ReachAttributeRows(c.Module, td.GetCustomAttributes(), admitted, construct, c == cls, seen,
+                        PseudoAttributesOf(td.Attributes));
                 }
                 break;
             }
@@ -2090,7 +2102,8 @@ internal sealed partial class Compilation
                 for ((Module, TypeDefinitionHandle)? level = (module, e.Definition); level is ({ } m, var h);)
                 {
                     var td = m.Reader.GetTypeDefinition(h);
-                    ReachAttributeRows(m, td.GetCustomAttributes(), admitted, construct, declared, seen);
+                    ReachAttributeRows(m, td.GetCustomAttributes(), admitted, construct, declared, seen,
+                        PseudoAttributesOf(td.Attributes));
                     declared = false;
                     level = inherit && !td.BaseType.IsNil ? TypeDefinitionOf(m, td.BaseType) : null;
                 }
@@ -2115,13 +2128,15 @@ internal sealed partial class Compilation
                 {
                     var parameter = reader.GetParameter(ph);
                     if (parameter.SequenceNumber == e.Number + 1)
-                        ReachAttributeRows(method.Module, parameter.GetCustomAttributes(), admitted, construct);
+                        ReachAttributeRows(method.Module, parameter.GetCustomAttributes(), admitted, construct,
+                            pseudo: PseudoAttributesOf(parameter.Attributes));
                 }
                 break;
             }
             case REntityKind.Field when e.Field is { Handle.IsNil: false } field:
                 ReachAttributeRows(field.DeclaringClass.Module,
-                    field.DeclaringClass.Module.Reader.GetFieldDefinition(field.Handle).GetCustomAttributes(), admitted, construct);
+                    field.DeclaringClass.Module.Reader.GetFieldDefinition(field.Handle).GetCustomAttributes(), admitted, construct,
+                    pseudo: PseudoAttributesOf(field.Attributes));
                 break;
             case REntityKind.Property when e.Owner is { } owner:
                 ReachAttributeRows(owner.Module,
@@ -2148,8 +2163,11 @@ internal sealed partial class Compilation
     /// an instance read runs named-argument setters: a row whose constructor another route
     /// reached keeps a factory-less row for a data read, which answers from metadata.</summary>
     private void ReachAttributeRows(Module module, CustomAttributeHandleCollection handles, List<ClassInfo>? admitted,
-        bool construct, bool declared = true, HashSet<ClassInfo>? seen = null)
+        bool construct, bool declared = true, HashSet<ClassInfo>? seen = null, PseudoAttributes pseudo = PseudoAttributes.None)
     {
+        // The flag-backed attributes are never inherited.
+        if (declared && pseudo != PseudoAttributes.None && IsUserModule(module))
+            ReachPseudoAttributes(pseudo, admitted, construct);
         if (handles.Count == 0)
             return;
         _reflectionSelectionCount++;

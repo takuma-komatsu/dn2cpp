@@ -31,4 +31,28 @@ namespace MiniBcl
     // declares or spells it, so it stays outside the emit set, and only the argument
     // emits its type-info.
     public enum TagShade : byte { Pale = 1, Deep = 9 }
+
+    // The application names these types only through typeof. The serializer
+    // sees the field through a Type parameter, without selecting its layout.
+    [Serializable]
+    public sealed class Stored { [NonSerialized] public int Payload; }
+
+    [Serializable]
+    public sealed class Stored<T> { public T Payload; }
+
+    [Serializable]
+    public enum StoreKind { Local, Remote }
+
+    public static class FieldContract
+    {
+        public static bool ShouldSerializePayload(Type type) =>
+            ShouldSerialize(type.GetField(nameof(Stored.Payload)));
+
+        // Only the serializer names the filter, and its reader receives both operands.
+        public static bool ShouldSerialize(System.Reflection.FieldInfo field) =>
+            !HasAttribute(field, typeof(NonSerializedAttribute));
+
+        private static bool HasAttribute(System.Reflection.MemberInfo member, Type filter) =>
+            member.GetCustomAttributes(filter, false).Length != 0;
+    }
 }
