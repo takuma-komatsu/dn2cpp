@@ -163,9 +163,96 @@ namespace DefaultInterfaceMethodSubset
         public uint? Maybe<T>(T seed) => 9u;
     }
 
+    // A class that does not list the interface implements a default member only below an
+    // abstract base that has no class method for it; below any other base the map is settled.
+    internal interface IHello
+    {
+        string Hello() => "default";
+        string Kind<T>() => "default " + typeof(T).Name;
+    }
+
+    internal abstract class Quiet : IHello
+    {
+    }
+
+    internal abstract class Quieter : Quiet
+    {
+    }
+
+    internal class Loud : Quieter
+    {
+        public virtual string Hello() => "loud";
+        public virtual string Kind<T>() => "loud " + typeof(T).Name;
+    }
+
+    internal sealed class Louder : Loud
+    {
+        public override string Hello() => "louder";
+        public override string Kind<T>() => "louder " + typeof(T).Name;
+    }
+
+    internal class Hidden : Loud
+    {
+        public new virtual string Hello() => "hidden";
+        public new virtual string Kind<T>() => "hidden " + typeof(T).Name;
+    }
+
+    // Hello<int>() closes to the member's signature with an arity the member does not have.
+    internal class GenericHello : Quiet
+    {
+        public virtual string Hello<T>() => "generic " + typeof(T).Name;
+    }
+
+    internal class Settled : IHello
+    {
+    }
+
+    internal class BelowSettled : Settled
+    {
+        public virtual string Hello() => "below";
+        public virtual string Kind<T>() => "below " + typeof(T).Name;
+    }
+
+    internal interface IShow<T>
+    {
+        string Show(T value) => "default " + value;
+        int Width<U>() => -1;
+    }
+
+    internal abstract class QuietShow<T> : IShow<T>
+    {
+    }
+
+    // At T = object both methods close to the member's signature, and only Show(T) defines it.
+    // Width has another return type than the member.
+    internal class LoudShow<T> : QuietShow<T>
+    {
+        public virtual string Show(object value) => "object " + value;
+        public virtual string Show(T value) => "T " + value;
+        public virtual long Width<U>() => 1;
+    }
+
+    internal class ObjectShow<T> : QuietShow<T>
+    {
+        public virtual string Show(object value) => "object " + value;
+    }
+
     internal static class Program
     {
         private static Func<int, int> BindGeneric<T>(T c) where T : ICounter => c.Add;
+
+        internal static void RunBelowAbstractBase()
+        {
+            Console.WriteLine("== default members below an abstract base ==");
+            var generic = new GenericHello();
+            Console.WriteLine(generic.Hello<int>());
+            IHello[] all = { new Loud(), new Louder(), new Hidden(), new BelowSettled(), generic };
+            foreach (IHello h in all)
+                Console.WriteLine(h.GetType().Name + ": " + h.Hello() + ", " + h.Kind<int>());
+            IShow<object>[] shows = { new LoudShow<object>(), new ObjectShow<object>() };
+            foreach (IShow<object> s in shows)
+                Console.WriteLine(s.Show("value") + " " + s.Width<int>());
+        }
 
         internal static void Run()
         {

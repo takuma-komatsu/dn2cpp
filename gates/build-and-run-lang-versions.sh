@@ -21,7 +21,9 @@
 # sealed interface section (DN2CPP_BEFORE_ORDINARY_SEALED_INTERFACE=1) or before
 # Cs15 (DN2CPP_BEFORE_CS15=1) must print exactly the full run's output ahead of
 # that section's header, which must occur once, and each of Cs15's feature
-# groups must print its last line.
+# groups must print its last line. The last section is C# 8 again: which method a
+# class below an abstract base gives a default interface member, with the same
+# prefix check (DN2CPP_BEFORE_ABSTRACT_BASE_DEFAULTS=1).
 #
 # A project has ONE LangVersion, so every section is compiled by the newest
 # compiler. What this asserts is that the FEATURE's IL shape transpiles — not that
@@ -43,7 +45,7 @@
 # *building*, which does transpile; Cs04 covers the rest of C# 4.
 source "$(dirname "$0")/_common.sh"
 
-DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|ordinary-sealed-prefix:${DN2CPP_BEFORE_ORDINARY_SEALED_INTERFACE:-}|cs15-prefix:${DN2CPP_BEFORE_CS15:-}"
+DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|ordinary-sealed-prefix:${DN2CPP_BEFORE_ORDINARY_SEALED_INTERFACE:-}|cs15-prefix:${DN2CPP_BEFORE_CS15:-}|abstract-base-prefix:${DN2CPP_BEFORE_ABSTRACT_BASE_DEFAULTS:-}"
 
 gate_extra_asserts() {
     local out="$1" output before prefix label
@@ -68,6 +70,15 @@ gate_extra_asserts() {
         'labeled break out of switch in loop: steps=3' 'static interface field: 100'; do
         grep -Fq "$label" "$output" \
             || { echo "FAIL: C# 15 feature witness missing: $label" >&2; exit 1; }
+    done
+    DN2CPP_BEFORE_ABSTRACT_BASE_DEFAULTS=1 gate_capture_ok "$out/before-abstract-base" run_bounded dotnet "$_CG_APP"
+    gate_output select "$out/native.stdout" "$out/prefix-abstract-base.stdout" \
+        --before '== default members below an abstract base ==' --policy crlf \
+        --compare-exact "$out/before-abstract-base.stdout"
+    for label in 'Loud: loud, loud Int32' 'Louder: louder, louder Int32' 'Hidden: loud, loud Int32' \
+        'BelowSettled: default, default Int32' 'GenericHello: default, default Int32' 'T value -1' 'default value -1'; do
+        grep -Fxq "$label" "$output" \
+            || { echo "FAIL: abstract base default member witness missing: $label" >&2; exit 1; }
     done
 }
 

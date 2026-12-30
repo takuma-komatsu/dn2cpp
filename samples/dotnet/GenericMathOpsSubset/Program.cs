@@ -195,6 +195,7 @@ internal static class Program
                     BFloat16 saturating = BFloat16.CreateSaturating(7);
                     BFloat16 truncating = BFloat16.CreateTruncating(7);
                     Console.WriteLine($"bfloat16 int saturating={BitConverter.BFloat16ToUInt16Bits(saturating):X4} truncating={BitConverter.BFloat16ToUInt16Bits(truncating):X4}");
+                    GenericMathStaticAbstractGvm.StaticAbstractGenericMethod.__GateListingLevelEntry();
                 }
             }
         }

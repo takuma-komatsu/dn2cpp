@@ -49,3 +49,8 @@ InterfaceSealedMemberSubset.Program.__GateEntry();
 if (System.Environment.GetEnvironmentVariable("DN2CPP_BEFORE_CS15") == "1")
     return;
 Cs15.Program.__GateEntry();
+
+// C# 8 again, appended behind the newest version so that its output stays a prefix.
+if (System.Environment.GetEnvironmentVariable("DN2CPP_BEFORE_ABSTRACT_BASE_DEFAULTS") == "1")
+    return;
+DefaultInterfaceMethodSubset.Program.RunBelowAbstractBase();

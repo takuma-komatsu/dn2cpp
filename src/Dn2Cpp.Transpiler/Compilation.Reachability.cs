@@ -2814,9 +2814,10 @@ internal sealed partial class Compilation
 
     /// <summary>The class body interface GVM <paramref name="disp"/> binds for
     /// <paramref name="c"/>, by the rule <see cref="ResolveItfImplOrNull"/>
-    /// follows: a MethodImpl at any level, then a listing level's own virtual,
-    /// then a listing level's inherited public virtual; an override below the
-    /// selected level takes its class slot.</summary>
+    /// follows: a MethodImpl at any level, then the own virtual of a level that lists
+    /// the interface or whose abstract base left the member open, then a listing level's
+    /// inherited public virtual; an override below the selected level takes its class
+    /// slot.</summary>
     private MethodInfo? InterfaceGvmClassImplOrNull(GvmDispatch disp, ClassInfo c)
     {
         ClassInfo? level = null;
@@ -2830,6 +2831,10 @@ internal sealed partial class Compilation
                 (listing ??= new List<ClassInfo>()).Add(b);
                 tmpl = VirtualGvmTemplateOrNull(disp, b, b, disp.Decl);
             }
+            else if (tmpl is null && AbstractBaseImplementing(b, disp.Decl) is { } open
+                && VirtualGvmTemplateOrNull(disp, b, b, null) is { } own
+                && InterfaceGvmClassImplOrNull(disp, open) is null)
+                tmpl = own;
             level = b;
         }
         if (tmpl is null && listing is not null)
@@ -2879,11 +2884,14 @@ internal sealed partial class Compilation
         bool Implements(MethodDefinitionHandle mh, bool plain)
         {
             var md = reader.GetMethodDefinition(mh);
-            return (md.Attributes & MethodAttributes.Virtual) != 0
-                && (md.Attributes & MethodAttributes.Static) == 0
-                && (!plain || (md.Attributes & MethodAttributes.MemberAccessMask) == MethodAttributes.Public)
-                && md.GetGenericParameters().Count == disp.MethodArgs.Length
-                && SameParameterTypes(GvmDefinitionSignature(owner, mh), GvmDefinitionSignature(disp));
+            if ((md.Attributes & MethodAttributes.Virtual) == 0
+                || (md.Attributes & MethodAttributes.Static) != 0
+                || plain && (md.Attributes & MethodAttributes.MemberAccessMask) != MethodAttributes.Public
+                || md.GetGenericParameters().Count != disp.MethodArgs.Length)
+                return false;
+            var own = GvmDefinitionSignature(owner, mh);
+            var member = GvmDefinitionSignature(disp);
+            return SameParameterTypes(own, member) && SameTypeArg(own.ReturnType, member.ReturnType);
         }
         if (explicitItf is not null)
         {
@@ -4773,11 +4781,13 @@ internal sealed partial class Compilation
     internal static bool SameTypeArg(TypeDesc a, TypeDesc b) =>
         TypeArgsComparer.ElementEquals(a, b);
 
-    /// <summary>Whether two methods have one <see cref="MethodInfo.SigKey"/> and the same
-    /// classes in it: the key spells a nested type without the type around it.</summary>
+    /// <summary>Whether two methods have one <see cref="MethodInfo.SigKey"/>, one generic arity
+    /// and the same classes in the key: it spells F&lt;int&gt;(int) like F(int), and a nested type
+    /// without the type around it.</summary>
     private static bool SameSignature(MethodInfo a, MethodInfo b)
     {
-        if (a.SigKey != b.SigKey || !SameClass(a.Signature.ReturnType, b.Signature.ReturnType))
+        if (a.SigKey != b.SigKey || a.Context.MethodArgs.Length != b.Context.MethodArgs.Length
+            || !SameClass(a.Signature.ReturnType, b.Signature.ReturnType))
             return false;
         for (int i = 0; i < a.Signature.ParameterTypes.Length; i++)
             if (!SameClass(a.Signature.ParameterTypes[i], b.Signature.ParameterTypes[i]))
@@ -4957,8 +4967,9 @@ internal sealed partial class Compilation
     /// <summary>Resolves <paramref name="c"/>'s body for an interface method as
     /// ECMA-335 II.12.2 builds an interface map. Walking from <paramref name="c"/>,
     /// a level's MethodImpl wins, then a public virtual name-and-signature match
-    /// on a level that lists the interface; a level that does not list it
-    /// contributes only by overriding the class slot the selected body occupies.
+    /// on a level that lists the interface. A level that does not list it matches by
+    /// name only the members its abstract base has no class method for, and otherwise
+    /// contributes by overriding the class slot the selected body occupies.
     /// With no class body, the most specific interface override applies. A
     /// non-virtual member is never overridden: its slot holds its own body.</summary>
     internal MethodInfo? ResolveItfImplOrNull(ClassInfo c, MethodInfo itfMethod) =>
@@ -4980,6 +4991,10 @@ internal sealed partial class Compilation
                 (listing ??= new List<ClassInfo>()).Add(b);
                 hit = PublicVirtualImplOrNull(b, b, itfMethod);
             }
+            else if (hit is null && AbstractBaseImplementing(b, declaring) is { } open
+                && PublicVirtualImplOrNull(b, b, itfMethod) is { } own
+                && ItfClassMethodOrNull(open, itfMethod) is null)
+                hit = own;
         }
         // A listing level with an empty inherited slot fills it from the
         // public virtuals it inherits, base-most listing level first.
@@ -5116,6 +5131,12 @@ internal sealed partial class Compilation
                 return true;
         return false;
     }
+
+    /// <summary>The base of <paramref name="level"/> when it is abstract and implements
+    /// <paramref name="itf"/>. Only such a base leaves members open to the methods of
+    /// <paramref name="level"/>; below any other the interface map is settled.</summary>
+    private ClassInfo? AbstractBaseImplementing(ClassInfo level, ClassInfo itf) =>
+        level.BaseClass is { IsAbstract: true } open && ImplementsInterface(open, itf) ? open : null;
 
     // Only a public virtual can implement an interface method by name. An
     // abstract one still names the class slot a subclass fills. Substitution can
@@ -6624,14 +6645,23 @@ internal sealed partial class Compilation
     /// <summary>The parameter and return types of interface method
     /// <paramref name="itfMethod"/> in the spelling <see cref="DefinitionShape(ClassInfo, MethodInfo)"/>
     /// gives the members of <paramref name="level"/>: the interface's type parameters
-    /// spell the arguments the InterfaceImpl rows of <paramref name="level"/> pass them,
-    /// directly or through an interface inheriting the declaring one. Null when no row
-    /// leads there.</summary>
-    private string? InterfaceMethodShape(ClassInfo level, MethodInfo itfMethod) =>
-        itfMethod.Handle.IsNil || ListedInterfaceArguments(level, [], itfMethod.DeclaringClass) is not { } args
-            ? null
-            : ShapeOf(itfMethod.Module.Reader.GetMethodDefinition(itfMethod.Handle)
-                .DecodeSignature(DefinitionShapeProvider.Instance, args));
+    /// spell the arguments the InterfaceImpl rows of <paramref name="level"/>, or of its
+    /// nearest base that lists the interface, pass them, directly or through an interface
+    /// inheriting the declaring one. Null when no row leads there.</summary>
+    private string? InterfaceMethodShape(ClassInfo level, MethodInfo itfMethod)
+    {
+        if (itfMethod.Handle.IsNil)
+            return null;
+        string[]? args = [];
+        for (ClassInfo? c = level; c is { Handle.IsNil: false } && args is not null; c = c.BaseClass)
+        {
+            if (ListedInterfaceArguments(c, args, itfMethod.DeclaringClass) is { } listed)
+                return ShapeOf(itfMethod.Module.Reader.GetMethodDefinition(itfMethod.Handle)
+                    .DecodeSignature(DefinitionShapeProvider.Instance, listed));
+            args = BaseTypeArguments(c, args);
+        }
+        return null;
+    }
 
     /// <summary>The type arguments the InterfaceImpl rows of <paramref name="type"/> pass
     /// <paramref name="itf"/>, directly or through an interface inheriting it, spelled with
