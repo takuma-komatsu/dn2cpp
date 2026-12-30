@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 // ThreadLocal<T>: per-instance, per-thread storage with an optional lazy valueFactory.
@@ -13,6 +14,11 @@ static class Program
     {
         public int V;
         public Box(int v) { V = v; }
+    }
+
+    class Cultures
+    {
+        public virtual CultureInfo Invariant() => CultureInfo.InvariantCulture;
     }
 
     // Shared by every worker: each thread must see only its own value.
@@ -126,5 +132,30 @@ static class Program
 
         // A valueFactory returning a VALUE type — struct, IntPtr, narrow enum.
         ThreadLocalStructFactory.Program.__GateEntry();
+
+        // A culture has no object header; a factory returns it, a callback receives it and a
+        // handle holds it boxed.
+        CultureInfo invariant = CultureInfo.InvariantCulture;
+        var tlVirtual = new ThreadLocal<CultureInfo>(new Cultures().Invariant);
+        var tlLambda = new ThreadLocal<CultureInfo>(() => CultureInfo.InvariantCulture);
+        var tlSet = new ThreadLocal<CultureInfo> { Value = invariant };
+        var handle = GCHandle.Alloc(invariant);
+        bool allocated = ReferenceEquals(handle.Target, invariant);
+        handle.Target = invariant;
+        Console.WriteLine($"culture value {tlVirtual.Value == invariant}/{tlLambda.Value == invariant}/{tlSet.Value == invariant}/{allocated}/{ReferenceEquals(handle.Target, invariant)}");
+        handle.Free();
+        object? started = null, timed = null, canceled = null;
+        var thread = new Thread(state => started = state);
+        thread.Start(invariant);
+        thread.Join();
+        using (var fired = new ManualResetEventSlim())
+        using (new Timer(state => { timed = state; fired.Set(); }, invariant, 0, Timeout.Infinite))
+            fired.Wait();
+        using (var source = new CancellationTokenSource())
+        {
+            source.Token.Register(state => canceled = state, invariant);
+            source.Cancel();
+        }
+        Console.WriteLine($"culture state {ReferenceEquals(started, invariant)}/{ReferenceEquals(timed, invariant)}/{ReferenceEquals(canceled, invariant)}");
     }
 }

@@ -9413,6 +9413,9 @@ inline Dn2CppISB dn2cpp_isb_new(int32_t literalLength, int32_t formattedCount)
 }
 Dn2CppISB dn2cpp_isb_new(int32_t literalLength, int32_t formattedCount, Dn2CppObject* provider);
 void dn2cpp_set_custom_formatter_dispatch(const Dn2CppTypeInfo* interfaceType, int32_t slot);
+// The ICustomFormatter that `provider` answers, or null, and a call of its Format.
+Dn2CppObject* dn2cpp_custom_formatter(Dn2CppObject* provider);
+Dn2CppString* dn2cpp_custom_format(Dn2CppObject* formatter, Dn2CppString* spec, Dn2CppObject* obj, Dn2CppObject* provider);
 Dn2CppString* dn2cpp_isb_format_hole(const Dn2CppISB* h, Dn2CppObject* obj, Dn2CppString* spec);
 // Append a string as-is, whether it is a literal or an unaligned hole.
 void dn2cpp_isb_append_literal(Dn2CppISB* h, Dn2CppString* s);

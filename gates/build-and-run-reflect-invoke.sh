@@ -250,7 +250,10 @@
 # Invoke (a delegate-type conversion, an Invoke method group, or an ldvirtftn of
 # Invoke) runs the source's invocation list: generic, multicast, by-ref,
 # struct-returning, variant and headerless signatures, with .NET's Target, Method,
-# DynamicInvoke and null-source answers.
+# DynamicInvoke and null-source answers. Its culture slots section binds class and
+# interface slots, which take a literal headerless position raw. The section behind it
+# calls slots whose declaration and body spell a culture differently: directly, through
+# a delegate, reflection, an iterator, a comparer and a task's result.
 # Null-bound delegates over a long chain or a dense cycle of receiver-forwarding
 # non-virtual calls run every body .NET's do and fault where .NET's do.
 # ReflectDelegateIdentitySubset's settled Object virtual section binds ToString,
@@ -2335,7 +2338,10 @@ gate_output byte-witness "$_CG_OUT/gate.native.stdout" --count 1 --policy crlf \
     'runtime System.Object GetFormat(System.Type): System.Int32/True' 'runtime System.Object Clone(): 5' \
     'runtime struct result: System.Runtime.CompilerServices.TaskAwaiter`1[System.SByte]/True/5' \
     "runtime struct argument: Object of type 'System.Int32' cannot be converted to type 'System.Runtime.CompilerServices.TaskAwaiter\`1[System.SByte]'." \
+    'runtime handle result: System.Threading.CancellationTokenRegistration/True/True' \
     'runtime nested result: System.Runtime.CompilerServices.YieldAwaitable+YieldAwaiter/System.Runtime.CompilerServices.YieldAwaitable' \
+    'delegates over culture slots end' \
+    'runtime type System.Threading.WaitHandle: 100081/False/True' \
     'culture slots read as objects end' \
     'selected Int32 Length: 3' \
     'selected T[] Empty[T](): System.Guid[]' \

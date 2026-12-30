@@ -16,6 +16,32 @@ internal static class Program
         }
     }
 
+    private struct DigitProvider : IFormatProvider
+    {
+        public object GetFormat(Type type) =>
+            type == typeof(NumberFormatInfo) ? new NumberFormatInfo { NumberDecimalSeparator = "~" } : null;
+    }
+
+    private struct HoleProvider : IFormatProvider, ICustomFormatter
+    {
+        public object GetFormat(Type type) => type == typeof(ICustomFormatter) ? this : null;
+
+        // Null leaves the hole to its value.
+        public string Format(string format, object arg, IFormatProvider provider) =>
+            arg is char ? null : "<" + format + ":" + (arg ?? "null") + ">";
+    }
+
+    private static bool Answers<T>(T provider) where T : IFormatProvider =>
+        provider.GetFormat(typeof(NumberFormatInfo)) is not null;
+
+    internal static void RunStructProvider()
+    {
+        Console.WriteLine("struct provider=" + string.Format(new DigitProvider(), "{0:F1}", 1.5)
+            + "/" + 2.5.ToString("F1", new DigitProvider()) + "/" + Answers(new DigitProvider()));
+        Console.WriteLine("custom format=" + string.Format(new HoleProvider(), "{0:x4},{1,10},{2,2}", 5, null, 'c')
+            + "/" + new StringBuilder().AppendFormat(new HoleProvider(), "{0}{1}{2}{3}", 1, 2, 'd', "e"));
+    }
+
     internal static void Run()
     {
         Console.WriteLine("== managed format provider consumption ==");

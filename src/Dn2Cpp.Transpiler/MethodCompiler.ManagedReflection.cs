@@ -203,8 +203,8 @@ internal sealed partial class MethodCompiler
     {
         string obj = NewTemp("Dn2CppObject*");
         Emit($"{obj} = dn2cpp_null_check<Dn2CppObject>({Cast(receiver, "Dn2CppObject*")});");
-        return $"({obj}->type->vtable == nullptr ? (void*)&{nativeAddress}"
-            + $" : (void*){obj}->type->vtable[{ClassSlotOperand(method)}])";
+        string slot = SlotAdapterAddress(method) ?? $"(void*){obj}->type->vtable[{ClassSlotOperand(method)}]";
+        return $"({obj}->type->vtable == nullptr ? (void*)&{nativeAddress} : {slot})";
     }
 
     /// <summary>The members whose Type argument RuntimeType and RuntimeMethodInfo answer for a

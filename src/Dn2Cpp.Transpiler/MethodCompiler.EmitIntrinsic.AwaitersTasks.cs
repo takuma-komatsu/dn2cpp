@@ -700,7 +700,7 @@ internal sealed partial class MethodCompiler
                 var t = Pop();     // ref this (CancellationToken value struct)
                 Push(StackKind.Ref, "Dn2CppCancelReg*",
                     $"dn2cpp_cts_register_state(((Dn2CppCancelToken*)({t.Expr}))->source, " +
-                    $"(Dn2CppObject*)({cb.Expr}), (Dn2CppObject*)({state.Expr}))");
+                    $"(Dn2CppObject*)({cb.Expr}), {Cast(state, "Dn2CppObject*")})");
                 return true;
             }
             // Register / UnsafeRegister(Action<object, CancellationToken> callback, object
@@ -716,7 +716,7 @@ internal sealed partial class MethodCompiler
                 var tkTok = Pop();   // ref this (CancellationToken value struct)
                 Push(StackKind.Ref, "Dn2CppCancelReg*",
                     $"dn2cpp_cts_register_state_token(((Dn2CppCancelToken*)({tkTok.Expr}))->source, " +
-                    $"(Dn2CppObject*)({tkCb.Expr}), (Dn2CppObject*)({tkState.Expr}))");
+                    $"(Dn2CppObject*)({tkCb.Expr}), {Cast(tkState, "Dn2CppObject*")})");
                 return true;
             }
             // CancellationTokenRegistration.Dispose: detach the callback if it has not

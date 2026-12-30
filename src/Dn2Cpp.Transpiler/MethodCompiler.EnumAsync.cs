@@ -881,9 +881,11 @@ internal sealed partial class MethodCompiler
         _ => throw new NotSupportedException($"async Task<T> result of kind {kind} is not supported yet"),
     };
 
+    // A task holds a CultureInfo or NumberFormatInfo wrapped, as delegates return it and
+    // shared bodies read it.
     private string EmitTaskResultStore(StackEntry v)
     {
-        string value = v.Expr;
+        string value = IsNfiCppType(v.CppType) ? NfiWrapExpr(v) : v.Expr;
         if (v.Kind == StackKind.Struct)
         {
             value = NewTemp(v.CppType);
@@ -952,6 +954,7 @@ internal sealed partial class MethodCompiler
         var k = CppTypes.KindOf(t);
         string expr = k switch
         {
+            StackKind.Ref when IsNfiCppType(CppTypes.Of(t)) => NfiUnwrapExpr($"(uintptr_t)({taskExpr}->result)", CppTypes.Of(t)),
             StackKind.I4 => $"(int32_t)({taskExpr}->result)",
             StackKind.I8 => $"(int64_t)({taskExpr}->result)",
             StackKind.R8 => $"dn2cpp_bits_r8({taskExpr}->result)", // narrows to float for Task<float>

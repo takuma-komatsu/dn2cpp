@@ -224,7 +224,7 @@ internal sealed partial class MethodCompiler
                 {
                     var arg = Pop();  // object parameter (ParameterizedThreadStart)
                     var th = Pop();   // this
-                    Emit($"dn2cpp_thread_start_param({Cast(th, "Dn2CppThread*")}, (Dn2CppObject*)({arg.Expr}));");
+                    Emit($"dn2cpp_thread_start_param({Cast(th, "Dn2CppThread*")}, {Cast(arg, "Dn2CppObject*")});");
                 }
                 else
                 {
@@ -938,7 +938,8 @@ internal sealed partial class MethodCompiler
             // ---- System.Threading.ThreadLocal<T> (per-instance, per-thread storage) ----
             // The value is stored boxed in a uniform slot; the get unboxes (value-type T)
             // or casts (reference T) to the element representation, the set boxes (value-
-            // type T) or passes the reference directly. T is recovered from the property
+            // type T) or passes the reference. A culture is stored in the wrapper that its
+            // factory, a delegate, returns. T is recovered from the property
             // signature (get returns T, set takes T) — the receiver's generic context
             // closed it when this intrinsic call was bound.
             case ("System.Threading.ThreadLocal", "get_Value"):
@@ -949,7 +950,7 @@ internal sealed partial class MethodCompiler
                 if (CppTypes.KindOf(elemT) == StackKind.Ref)
                 {
                     string ct = CppTypes.Of(elemT);
-                    Push(StackKind.Ref, ct, $"({ct})({got})");
+                    Push(StackKind.Ref, ct, Cast(new StackEntry(got, StackKind.Ref, "Dn2CppObject*"), ct));
                 }
                 else
                 {
@@ -969,7 +970,7 @@ internal sealed partial class MethodCompiler
                 string stored;
                 if (CppTypes.KindOf(elemT) == StackKind.Ref)
                 {
-                    stored = $"(Dn2CppObject*)({val.Expr})";
+                    stored = Cast(val, "Dn2CppObject*");
                 }
                 else
                 {

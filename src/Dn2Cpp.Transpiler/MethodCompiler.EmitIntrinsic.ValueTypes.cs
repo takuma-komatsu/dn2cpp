@@ -2253,7 +2253,7 @@ internal sealed partial class MethodCompiler
         "Dn2CppArrayRef*" => $"(void*)(&((Dn2CppArrayRef*)({value.Expr}))->data[0])",
         "Dn2CppArrayN*" => $"(void*)(&((Dn2CppArrayN*)({value.Expr}))->data[0])",
         "Dn2CppString*" => $"(void*)(((Dn2CppString*)({value.Expr}))->chars)",
-        _ => $"dn2cpp_pinned_data_addr((Dn2CppObject*)({value.Expr}))",
+        _ => $"dn2cpp_pinned_data_addr({Cast(value, "Dn2CppObject*")})",
     };
 
     /// <summary>The Dn2CppGCHandle a GCHandle.Alloc / new GCHandle(...) lowers to. Shared
@@ -2263,7 +2263,7 @@ internal sealed partial class MethodCompiler
     /// expression (Normal = "2" for the type-less overload); the runtime uses it to pick
     /// strong vs weak-table storage.</summary>
     internal static string EmitGCHandleAlloc(StackEntry value, string handleTypeExpr) =>
-        $"dn2cpp_gchandle_alloc((Dn2CppObject*)({value.Expr}), {GCHandleDataAddr(value)}, {handleTypeExpr})";
+        $"dn2cpp_gchandle_alloc({Cast(value, "Dn2CppObject*")}, {GCHandleDataAddr(value)}, {handleTypeExpr})";
 
     /// <summary>The runtime trap call a <c>System.ThrowHelper.Throw*</c> closure lowers to.
     /// The name selects the matching catchable managed exception so a typed <c>catch</c>
@@ -2476,7 +2476,7 @@ internal sealed partial class MethodCompiler
                 // address is rediscovered from the new referent's runtime type).
                 var value = Pop();
                 var r = Pop();
-                Emit($"dn2cpp_gchandle_set_target({GCHVal(r)}, (Dn2CppObject*)({value.Expr}));");
+                Emit($"dn2cpp_gchandle_set_target({GCHVal(r)}, {Cast(value, "Dn2CppObject*")});");
                 return true;
             }
             case "AddrOfPinnedObject":
@@ -2660,7 +2660,7 @@ internal sealed partial class MethodCompiler
             {
                 var value = Pop();
                 var r = Pop();
-                Emit($"dn2cpp_dependenthandle_set_dependent({DHVal(r)}, (Dn2CppObject*)({value.Expr}));");
+                Emit($"dn2cpp_dependenthandle_set_dependent({DHVal(r)}, {Cast(value, "Dn2CppObject*")});");
                 return true;
             }
             case "Dispose" when ps.Length == 0:

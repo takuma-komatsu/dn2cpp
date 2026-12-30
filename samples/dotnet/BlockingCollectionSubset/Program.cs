@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 
 // BlockingCollection<T> — a producer/consumer blocking queue on real threads. Every
@@ -286,6 +287,12 @@ static class Program
         {
             Console.WriteLine("consuming cancel=" + error.GetType().Name + " token=" + (error.CancellationToken == source.Token));
         }
+
+        // A culture has no object header, so the queue holds it boxed.
+        CultureInfo invariant = CultureInfo.InvariantCulture;
+        using var objects = new BlockingCollection<object> { invariant };
+        using var cultures = new BlockingCollection<CultureInfo> { invariant };
+        Console.WriteLine("culture element=" + ReferenceEquals(objects.Take(), invariant) + "/" + ReferenceEquals(cultures.Take(), invariant));
     }
 
     static void Main(string[] args)

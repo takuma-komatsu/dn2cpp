@@ -853,9 +853,22 @@ internal sealed partial class MethodCompiler
             ?? throw new NotSupportedException(
                 $"{_method.DeclaringClass.FullName}.{_method.Name}: {itf.FullName} has no Compare method");
         NoteCanonicalItfDispatch(itf);
+        var args = CompareArgs(compare, $"({itf.CppStructName}*)_o", elem, "_a", "_b");
         return $"[](void* _ctx, {p} _x, {p} _y) -> int32_t {{ {load} Dn2CppObject* _o = (Dn2CppObject*)_ctx; "
              + $"return (({FnPtrType(compare)})dn2cpp_resolve_interface(_o->type, &{ItfDispatchTi(itf).CppTypeInfoName})"
-             + $"[{compare.VtableSlot}])(({itf.CppStructName}*)_o, _a, _b); }}";
+             + $"[{compare.VtableSlot}])({string.Join(", ", args)}); }}";
+    }
+
+    /// <summary>The arguments of <paramref name="compare"/> over two elements. A contravariant
+    /// comparer declares a base of the element type.</summary>
+    private static List<string> CompareArgs(MethodInfo compare, string comparer, TypeDesc elem, string a, string b)
+    {
+        var ps = compare.Signature.ParameterTypes;
+        string ct = CppTypes.Of(elem);
+        var args = new List<string> { comparer, ErasedBoundaryCast(a, ct, elem, CppTypes.Of(ps[0])),
+            ErasedBoundaryCast(b, ct, elem, CppTypes.Of(ps[1])) };
+        NfiWrapSlotArgs(compare, args);
+        return args;
     }
 
     /// <summary>The context and callback arguments of a sort ordered by the
@@ -1367,8 +1380,9 @@ internal sealed partial class MethodCompiler
                 $"{_method.DeclaringClass.FullName}.{_method.Name}: {itf.FullName} has no Compare method");
         string ct = CppTypes.Of(elem);
         NoteCanonicalItfDispatch(itf);
+        var args = CompareArgs(compare, $"({itf.CppStructName}*){cmpT}", elem, Cast(a, ct), Cast(b, ct));
         return $"(({FnPtrType(compare)})dn2cpp_resolve_interface({cmpT}->type, &{ItfDispatchTi(itf).CppTypeInfoName})"
-             + $"[{compare.VtableSlot}])(({itf.CppStructName}*){cmpT}, {Cast(a, ct)}, {Cast(b, ct)})";
+             + $"[{compare.VtableSlot}])({string.Join(", ", args)})";
     }
 
     /// <summary>The DEFAULT (<c>Comparer&lt;T&gt;.Default</c>) three-way compare over two

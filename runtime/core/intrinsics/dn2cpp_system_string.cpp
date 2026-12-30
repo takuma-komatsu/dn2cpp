@@ -1769,6 +1769,7 @@ static Dn2CppString* dn2cpp_string_format_impl(Dn2CppString* fmt, Dn2CppObject**
 {
     if (fmt == nullptr)
         dn2cpp_throw_argument_null_param("format");
+    Dn2CppObject* const formatter = dn2cpp_custom_formatter(provider);
     char16_t few[256];
     Dn2CppISB h{ few, 0, static_cast<int32_t>(std::size(few)) };
     const char16_t* p = fmt->chars;
@@ -1861,7 +1862,9 @@ static Dn2CppString* dn2cpp_string_format_impl(Dn2CppString* fmt, Dn2CppObject**
             runStart = i;
             if (index >= argc)
                 dn2cpp_throw_sr0(&dn2cpp_format_exception_type, DN2CPP_SR_FORMAT_INDEX_OUT_OF_RANGE);
-            dn2cpp_isb_append_aligned(&h, dn2cpp_format_hole_value(args[index], spec, provider), alignment);
+            // A custom formatter that answers null leaves the hole to its value.
+            Dn2CppString* text = formatter == nullptr ? nullptr : dn2cpp_custom_format(formatter, spec, args[index], provider);
+            dn2cpp_isb_append_aligned(&h, text != nullptr ? text : dn2cpp_format_hole_value(args[index], spec, provider), alignment);
         }
         else
         {

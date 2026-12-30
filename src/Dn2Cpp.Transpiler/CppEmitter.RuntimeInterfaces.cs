@@ -98,7 +98,7 @@ internal sealed partial class CppEmitter
                     for (int i = 0; i < declaration.Signature.ParameterTypes.Length; i++)
                     {
                         parameters.Add($"{CppTypes.Of(declaration.Signature.ParameterTypes[i])} a{i}");
-                        args.Add(NfiSlotArg(target.Signature.ParameterTypes[i], $"a{i}"));
+                        args.Add(SlotArg(declaration.Signature.ParameterTypes[i], target.Signature.ParameterTypes[i], $"a{i}"));
                     }
                     string call = $"{target.CppName}({string.Join(", ", args)})";
                     string body = declaration.Signature.ReturnType.IsVoid ? call + ";" : "return " + call + ";";

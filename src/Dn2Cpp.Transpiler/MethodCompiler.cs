@@ -4407,11 +4407,13 @@ internal sealed partial class MethodCompiler : IEvalStack
                 // dispatcher is the right target.
                 string expr;
                 bool delegateAddressReady = true;
+                bool substituted = false;
                 var binding = CoreIntrinsics.CallableBindingOf(m);
                 if (SubstituteFtnAddress(m, insn.Offset, receiverSlot: true, delayedDelegate: null,
                         out bool bindsLowering) is { } substitute)
                 {
                     expr = substitute;
+                    substituted = true;
                 }
                 else if (m.IsVirtual && CoreIntrinsics.BrDelegateCallable.Matches(m))
                 {
@@ -4604,8 +4606,8 @@ internal sealed partial class MethodCompiler : IEvalStack
                     Emit($"{receiver} = (Dn2CppObject*)dn2cpp_null_check({obj.Expr});");
                     Emit($"{slots} = dn2cpp_try_resolve_interface({receiver}->type, "
                         + $"&{ItfDispatchTi(m.DeclaringClass).CppTypeInfoName});");
-                    expr = $"({slots} != nullptr ? dn2cpp_bind_interface_slot({slots}[{m.VtableSlot}], {receiver})"
-                        + $" : (void*)&{comparerMember.Emittable.CppName})";
+                    string slot = SlotAdapterAddress(m) ?? $"dn2cpp_bind_interface_slot({slots}[{m.VtableSlot}], {receiver})";
+                    expr = $"({slots} != nullptr ? {slot} : (void*)&{comparerMember.Emittable.CppName})";
                 }
                 else if (m.DeclaringClass.IsInterface && m.IsVirtual)
                 {
@@ -4635,6 +4637,12 @@ internal sealed partial class MethodCompiler : IEvalStack
                     expr = m.IsVirtual
                         ? $"(void*)(((Dn2CppObject*)dn2cpp_null_check({obj.Expr}))->type->vtable[{ClassSlotOperand(m)}])"
                         : $"(void*)&{m.Emittable.CppName}";
+                }
+                if (!substituted && LoadedSlotAdapterAddress(m) is not null)
+                {
+                    // A calli enters the slot itself; a delegate's constructor binds the adapter.
+                    _ftnOrigins[insn.Offset + 1] = (m, true, true);
+                    delegateAddressReady = false;
                 }
                 Push(StackKind.Ptr, "void*", expr);
                 _stack[^1] = _stack[^1] with { DelegateMethod = m, DelegateVirtual = m.IsVirtual && !bindsLowering,
@@ -4750,9 +4758,10 @@ internal sealed partial class MethodCompiler : IEvalStack
             return substitute;
 
         // Keep the address selected on the original receiver. A sealed identity
-        // getter loaded its raw ABI and still needs erasure at delegate binding.
+        // getter loaded its raw ABI and still needs erasure at delegate binding,
+        // as a slot with a raw headerless position does.
         if (fromVirtFtn && CoreIntrinsics.CallableBindingOf(method) != CallableBinding.SealedRuntimeTypeIdentity)
-            return null;
+            return LoadedSlotAdapterAddress(method);
         if (DelegateAdapterName(method, delegateClass) is not { } adapter)
             return null;
         NoteNamedFtnTarget(method.Emittable);
@@ -4769,9 +4778,36 @@ internal sealed partial class MethodCompiler : IEvalStack
         return null;
     }
 
-    private string RegisterDelegateAdapter(MethodInfo impl, bool closed, bool nfiErased, MethodInfo? entered = null)
+    /// <summary>The address a delegate binds in place of the slot <c>ldvirtftn</c> loads for
+    /// <paramref name="m"/>, or null where that load binds a body, a slot with a delegate's
+    /// ABI, or the choice between a default comparer's member and an implementer's slot.</summary>
+    private string? LoadedSlotAdapterAddress(MethodInfo m) =>
+        m.IsVirtual && !_c.BindsOwnBody(m)
+        && CoreIntrinsics.CallableBindingOf(m) != CallableBinding.DefaultEqualityComparer
+            ? SlotAdapterAddress(m) : null;
+
+    /// <summary>The adapter (<see cref="DelegateAdapter.Dispatches"/>) a delegate over the slot
+    /// of virtual <paramref name="m"/> needs, or null where the slot carries every headerless
+    /// position in the wrapper a delegate passes. A generic virtual's dispatcher converts for
+    /// the body it selects and takes that wrapper too.</summary>
+    private string? SlotAdapterAddress(MethodInfo m)
     {
-        var adapter = new DelegateAdapter(impl, closed, nfiErased, entered);
+        bool Raw(TypeDesc type, int position) => !type.IsVoid && IsNfiCppType(CppTypes.Of(type))
+            && Compilation.SlotIsRaw(m, position);
+        if (!Raw(m.Signature.ReturnType, -1) && !m.Signature.ParameterTypes.Where(Raw).Any())
+            return null;
+        NoteDispatchSignatureTypes(m);
+        if (m.DeclaringClass.IsInterface)
+            ItfDispatchTi(m.DeclaringClass);
+        else if (!Compilation.IsGvmCall(m))
+            ClassSlotOperand(m);
+        return $"(void*)&{RegisterDelegateAdapter(m, closed: false, nfiErased: true, dispatches: true)}";
+    }
+
+    private string RegisterDelegateAdapter(MethodInfo impl, bool closed, bool nfiErased, MethodInfo? entered = null,
+        bool dispatches = false)
+    {
+        var adapter = new DelegateAdapter(impl, closed, nfiErased, entered, dispatches);
         if (!_c.DelegateAdapters.Contains(adapter))
             _c.DelegateAdapters.Add(adapter);
         return adapter.CppName;

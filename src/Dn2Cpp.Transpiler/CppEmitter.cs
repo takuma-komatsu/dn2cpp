@@ -4683,30 +4683,19 @@ internal sealed partial class CppEmitter
                     // The thunk parameter is typed at the concrete interface element while
                     // the canonical impl body's is `Dn2CppObject*`, so the forward casts
                     // (dropping const, widening the reference); a matching type casts to
-                    // itself. A headerless element (the NFI types) must be
-                    // WRAPPED rather than punned: the ref-array SLOTS hold the interned
-                    // wrapper, and IndexOf/Contains inside the canonical body compare the
-                    // argument against those slots.
-                    string implCpp = p < implPs.Length ? CppTypes.Of(implPs[p]) : pCpp;
-                    fargs.Add(pCpp == implCpp ? $"p{p}"
-                        : MethodCompiler.IsNfiCppType(pCpp) && implCpp == "Dn2CppObject*"
-                            ? MethodCompiler.NfiWrapExpr($"p{p}", ps[p])
-                            : $"({implCpp})p{p}");
+                    // itself. A headerless element (the NFI types) arrives as the wrapper
+                    // the slot carries, which a body spelling the element unwraps.
+                    fargs.Add(p >= implPs.Length || pCpp == CppTypes.Of(implPs[p]) && !MethodCompiler.IsNfiCppType(pCpp)
+                        ? $"p{p}" : SlotArg(ps[p], implPs[p], $"p{p}"));
                 }
                 string thunk = $"arrthunk_{key}_{i}_{decl.VtableSlot}";
                 sb.AppendLine($"static {retCpp} {thunk}({string.Join(", ", pdecls)}) {{");
                 sb.AppendLine($"    {aei.Szae.CppStructName}* w = ({aei.Szae.CppStructName}*)dn2cpp_alloc(sizeof({aei.Szae.CppStructName}));");
                 sb.AppendLine($"    ((Dn2CppObject*)w)->type = {TypeInfoRef(aei.Szae, "SZArray-enumerable wrapper allocation")};");
                 sb.AppendLine($"    {aei.Ctor.Emittable.CppName}(w, ({arrCpp})self);");
-                string call = $"{impl.Emittable.CppName}({string.Join(", ", fargs)})";
-                // The symmetric return conversion: get_Item/Current on a
-                // headerless-element array come back as the wrapped slot
-                // (Dn2CppObject*) from the canonical body — unwrap to the declared
-                // element type.
-                sb.AppendLine(retCpp == "void" ? $"    {call};"
-                    : MethodCompiler.IsNfiCppType(retCpp)
-                        ? $"    return {MethodCompiler.NfiUnwrapExpr(call, retCpp)};"
-                        : $"    return ({retCpp}){call};");
+                string call = SlotResult(impl.Emittable.Signature.ReturnType,
+                    $"{impl.Emittable.CppName}({string.Join(", ", fargs)})");
+                sb.AppendLine(retCpp == "void" ? $"    {call};" : $"    return ({retCpp}){call};");
                 sb.AppendLine("}");
                 slots[decl.VtableSlot] = $"(const void*)&{thunk}";
             }
@@ -5946,6 +5935,12 @@ internal sealed partial class CppEmitter
         type is { Kind: TypeKind.External, ExternalName: "System.RuntimeTypeHandle" }
         || MethodCompiler.IntrinsicPointerValueType(type) is not null;
 
+    /// <summary>Whether what a call through the row of <paramref name="m"/> enters takes headerless
+    /// parameter <paramref name="i"/> as its wrapper: the receiver's slot for a virtual row, else
+    /// the emitted body.</summary>
+    private static bool RowTakesWrapper(MethodInfo m, int i) =>
+        m.IsVirtual && !m.IsStatic && m.VtableSlot >= 0 && !m.DeclaringClass.IsValueType ? !Compilation.SlotIsRaw(m, i)
+            : !MethodCompiler.IsNfiCppType(CppTypes.Of(m.Emittable.Signature.ParameterTypes[i]));
 
     /// <summary>Emits (once per distinct C++ ABI shape) the signature-deduplicated
     /// invoker thunk for a reachable method and returns its name. The thunk
@@ -5991,7 +5986,7 @@ internal sealed partial class CppEmitter
         for (int i = 0; i < ps.Length; i++)
         {
             var (ptr, cpp) = Classify(ps[i]);
-            if (MethodCompiler.IsNfiCppType(cpp))
+            if (MethodCompiler.IsNfiCppType(cpp) && !RowTakesWrapper(m, i))
             {
                 // A headerless CultureInfo or NumberFormatInfo parameter. The boxed
                 // argument array holds the MANAGED form: an `object[]` element got
@@ -7294,7 +7289,10 @@ internal sealed partial class CppEmitter
     /// types — the variance case, which emits no IL to hook — reads the same bytes
     /// either way. Unlike the open/closed pair this shape also serves an INSTANCE
     /// target, whose receiver comes out of the same target slot, and runs the initializer
-    /// a value type's method triggers (<see cref="DelegateAdapter.Entered"/>).</summary>
+    /// a value type's method triggers (<see cref="DelegateAdapter.Entered"/>). It enters a
+    /// virtual target through the receiver's slot (<see cref="DelegateAdapter.Dispatches"/>),
+    /// which takes the wrapper itself wherever it is not raw
+    /// (<see cref="Compilation.SlotIsRaw"/>).</summary>
     private void EmitNfiErasedDelegateAdapter(CppOutput o, DelegateAdapter adapter)
     {
         var m = adapter.Method;
@@ -7324,15 +7322,16 @@ internal sealed partial class CppEmitter
         {
             string real = CppTypes.Of(ps[i]);
             sigParams.Add($"{MethodCompiler.NfiErasedAbi(real)} a{i}");
-            callArgs.Add(MethodCompiler.IsNfiCppType(real)
-                ? MethodCompiler.NfiUnwrapExpr($"a{i}", real)
-                : $"a{i}");
+            callArgs.Add(!MethodCompiler.IsNfiCppType(real) ? $"a{i}"
+                : adapter.Dispatches && !Compilation.SlotIsRaw(m, i) ? $"(({real})(void*)a{i})"
+                : MethodCompiler.NfiUnwrapExpr($"a{i}", real));
         }
         var rt = m.Signature.ReturnType;
         string realRet = rt.IsVoid ? "void" : CppTypes.Of(rt);
         string ret = rt.IsVoid ? "void" : MethodCompiler.NfiErasedAbi(realRet);
         // A delegate's Invoke has no body of its own; its calls lower to the invoker.
-        string callee = MethodCompiler.IsDelegateInvoke(m) ? $"dginvoke_{m.DeclaringClass.CppName}" : m.CppName;
+        string callee = adapter.Dispatches ? TargetSlot(m)
+            : MethodCompiler.IsDelegateInvoke(m) ? $"dginvoke_{m.DeclaringClass.CppName}" : m.CppName;
         string call = $"{callee}({string.Join(", ", callArgs)})";
         if (!rt.IsVoid && MethodCompiler.IsNfiCppType(realRet))
             call = MethodCompiler.NfiWrapExpr(call, rt);
@@ -7344,6 +7343,18 @@ internal sealed partial class CppEmitter
             o.Data.AppendLine($"    {ensure}();");
         o.Data.AppendLine(rt.IsVoid ? $"    {call};" : $"    return {call};");
         o.Data.AppendLine("}");
+    }
+
+    /// <summary>What a callvirt of <paramref name="m"/> on an adapter's <c>__target</c> enters.
+    /// The body that binds the adapter notes the slot.</summary>
+    private string TargetSlot(MethodInfo m)
+    {
+        if (Compilation.IsGvmCall(m))
+            return Compilation.GvmDispatchName(m);
+        string slot = m.DeclaringClass.IsInterface
+            ? $"dn2cpp_resolve_interface(__target->type, {TypeInfoRef(m.DeclaringClass, "delegate adapter over an interface slot")})[{m.VtableSlot}]"
+            : $"__target->type->vtable[{_c.EmittedClassVtableLayout?.BodyOperand(m) ?? m.VtableSlot.ToString()}]";
+        return $"(({MethodCompiler.FnPtrType(m, MethodCompiler.ReceiverCppType(m.DeclaringClass))}){slot})";
     }
 
     /// <summary>Per-delegate-type invoker: inline for a delegate with one entry, with the
@@ -7897,9 +7908,9 @@ internal sealed partial class CppEmitter
                     else if (!targetByRef && slotByRef)
                         ca.Add($"({tc})*a{k + 1}");
                     else
-                        ca.Add($"({tc})a{k + 1}");
+                        ca.Add(SlotArg(sp, tp, $"a{k + 1}"));
                 }
-                return $"{target.Emittable.CppName}({string.Join(", ", ca)})";
+                return SlotResult(target.Signature.ReturnType, $"{target.Emittable.CppName}({string.Join(", ", ca)})");
             }
             // A boxed value type's body is entered here, where no compiled call site runs
             // the initializer its instance method triggers.
@@ -8351,7 +8362,7 @@ internal sealed partial class CppEmitter
     {
         string ret = im.Signature.ReturnType.IsVoid ? "void" : CppTypes.Of(im.Signature.ReturnType);
         var ps = im.Signature.ParameterTypes;
-        var decl = new List<string> { $"{im.DeclaringClass.CppStructName}* o" };
+        var decl = new List<string> { MethodCompiler.ReceiverCppType(im.DeclaringClass) + " o" };
         for (int k = 0; k < ps.Length; k++)
             decl.Add($"{CppTypes.Of(ps[k])} a{k}");
         var implPs = impl.Emittable.Signature.ParameterTypes;
@@ -8369,81 +8380,28 @@ internal sealed partial class CppEmitter
                 ? $"({impl.DeclaringClass.CppStructName}*)o"
                 : $"({cls.CppStructName}*)((Dn2CppObject*)o + 1)");
         for (int k = 0; k < ps.Length; k++)
-            callArgs.Add(NfiSlotArg(implPs[k], $"a{k}"));
-        string body = $"{impl.Emittable.CppName}({string.Join(", ", callArgs)})";
+            callArgs.Add(SlotArg(ps[k], implPs[k], $"a{k}"));
+        string body = SlotResult(impl.Emittable.Signature.ReturnType, $"{impl.Emittable.CppName}({string.Join(", ", callArgs)})");
         string call = im.Signature.ReturnType.IsVoid ? $"{body};" : $"return ({ret}){body};";
         sb.AppendLine($"static {ret} {thunk}({string.Join(", ", decl)}) {{ {guard}{call} }}");
     }
 
-    /// <summary>One forwarded argument of an interface-slot thunk, cast to the
-    /// implementation's spelling. A headerless intrinsic parameter
-    /// (CultureInfo/NumberFormatInfo — the <c>const Dn2CppNumberFormatInfo*</c>
-    /// lowering) is UNWRAPPED rather than cast: the caller of a slot whose canonical
-    /// interface erases the position hands over the interned wrapper
-    /// (<see cref="MethodCompiler.NfiWrapErasedCallArgs"/>), and a concrete
-    /// implementation body means the raw struct pointer. The unwrap is tolerant, so a
-    /// caller that passed the raw pointer is unaffected — which is what makes it safe on
-    /// a slot table shared between the closed interface row and its canonical alias
-    /// row.</summary>
-    private static string NfiSlotArg(TypeDesc implParam, string arg)
+    /// <summary>One argument forwarded from a slot to the body that fills it. The body decides
+    /// the form of a CultureInfo or NumberFormatInfo: each conversion passes through a value
+    /// that already has it, so the slot's own form (<see cref="Compilation.SlotIsRaw"/>) does
+    /// not matter here.</summary>
+    private static string SlotArg(TypeDesc slot, TypeDesc body, string arg)
     {
-        string cpp = CppTypes.Of(implParam);
-        return MethodCompiler.IsNfiCppType(cpp)
-            ? MethodCompiler.NfiUnwrapExpr(arg, cpp)
+        string cpp = CppTypes.Of(body);
+        return MethodCompiler.IsNfiCppType(cpp) ? MethodCompiler.NfiUnwrapExpr(arg, cpp)
+            : MethodCompiler.IsNfiCppType(CppTypes.Of(slot)) ? $"({cpp}){MethodCompiler.NfiWrapExpr(arg, slot)}"
             : $"({cpp}){arg}";
     }
 
-    /// <summary>The interface-slot thunk a REFERENCE-typed class needs when its
-    /// concrete implementation spells a headerless intrinsic parameter that the
-    /// interface's CANONICAL form erases — or null when the slot can hold the
-    /// implementation symbol directly (the overwhelmingly common case, and the
-    /// case whose emitted bytes must not move).
-    /// <para>The asymmetry this closes: a call through
-    /// <c>IHolder&lt;CultureInfo&gt;</c> wraps its NFI arguments because the canonical
-    /// <c>IHolder&lt;__Canon&gt;</c> reads the position as a managed object — right for
-    /// a grouped generic implementer, whose bound body IS the shared canonical one, and
-    /// wrong for a NON-generic implementer, whose body takes the raw
-    /// <c>const Dn2CppNumberFormatInfo*</c> and reads the wrapper's header as culture
-    /// fields. That failure is silent: no crash, just an empty
-    /// <c>CultureInfo.Name</c>. The test is on the ABI actually in the slot
-    /// (<c>impl.Emittable</c>), not on the interface signature, so an implementer bound
-    /// to a shared donor — which already expects the wrapper — keeps its bare
-    /// symbol.</para></summary>
-    private string? NfiErasedSlotThunk(StringBuilder sb, ClassInfo cls, ClassInfo itf,
-                                       MethodInfo im, MethodInfo impl, int slotIndex)
-    {
-        var citf = _c.CanonicalInterfaceOf(itf);
-        if (citf is null)
-            return null;
-        var cim = citf.Methods.FirstOrDefault(m => m.Name == im.Name && m.VtableSlot == im.VtableSlot);
-        if (cim is null)
-            return null;
-        var ps = im.Signature.ParameterTypes;
-        var cps = cim.Signature.ParameterTypes;
-        var implPs = impl.Emittable.Signature.ParameterTypes;
-        if (ps.Length != cps.Length || ps.Length != implPs.Length)
-            return null;
-        bool any = false;
-        for (int k = 0; k < ps.Length && !any; k++)
-            any = MethodCompiler.IsNfiCppType(CppTypes.Of(implPs[k]))
-                  && CppTypes.Of(cps[k]) == "Dn2CppObject*";
-        if (!any)
-            return null;
-        string thunk = $"nfithunk_{cls.CppName}_{itf.CppName}_{slotIndex}";
-        string ret = im.Signature.ReturnType.IsVoid ? "void" : CppTypes.Of(im.Signature.ReturnType);
-        var decl = new List<string> { $"{im.DeclaringClass.CppStructName}* o" };
-        for (int k = 0; k < ps.Length; k++)
-            decl.Add($"{CppTypes.Of(ps[k])} a{k}");
-        var callArgs = new List<string>();
-        if (!impl.Emittable.IsStatic)
-            callArgs.Add($"({cls.CppStructName}*)o");
-        for (int k = 0; k < ps.Length; k++)
-            callArgs.Add(NfiSlotArg(implPs[k], $"a{k}"));
-        string body = $"{impl.Emittable.CppName}({string.Join(", ", callArgs)})";
-        string call = im.Signature.ReturnType.IsVoid ? $"{body};" : $"return ({ret}){body};";
-        sb.AppendLine($"static {ret} {thunk}({string.Join(", ", decl)}) {{ {call} }}");
-        return thunk;
-    }
+    /// <summary>The result of a body entered through a slot. A raw culture or number format
+    /// leaves in its wrapper, which every caller of a slot accepts.</summary>
+    private static string SlotResult(TypeDesc body, string call) =>
+        !body.IsVoid && MethodCompiler.IsNfiCppType(CppTypes.Of(body)) ? MethodCompiler.NfiWrapExpr(call, body) : call;
 
     /// <summary>Emit the native-layout marshalling struct (<c>tn_&lt;Name&gt;</c>) and the
     /// field-by-field marshal-in / marshal-out helpers for every non-blittable but

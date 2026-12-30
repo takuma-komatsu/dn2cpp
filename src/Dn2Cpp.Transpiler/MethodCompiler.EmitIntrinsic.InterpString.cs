@@ -59,12 +59,16 @@ internal sealed partial class MethodCompiler
             return $"dn2cpp_isb_new({args})";
         }
         plain = false;
-        if (!IsNfiCppType(provider.CppType) && provider.StaticType is not
-            { Kind: TypeKind.Class, Class.FullName: "System.Globalization.CultureInfo"
-                or "System.Globalization.NumberFormatInfo" or "System.Globalization.DateTimeFormatInfo" })
+        if (MayFormatCustom(provider))
             Comp.ReachCustomFormatterDispatch();
         return $"dn2cpp_isb_new({args}, {Cast(provider, "Dn2CppObject*")})";
     }
+
+    // The providers of the framework answer no ICustomFormatter.
+    private static bool MayFormatCustom(StackEntry provider) =>
+        !provider.KnownNull && !IsNfiCppType(provider.CppType) && provider.StaticType is not
+            { Kind: TypeKind.Class, Class.FullName: "System.Globalization.CultureInfo"
+                or "System.Globalization.NumberFormatInfo" or "System.Globalization.DateTimeFormatInfo" };
 
     private void EmitFormattedInterpolationHole(StackEntry self, TypeDesc type, StackEntry value,
         string format, string? alignment)
