@@ -16,6 +16,8 @@ internal static class Program
         Type owner = typeof(SignatureOwner);
         Invoke("parameter", owner.GetMethod("ParameterOnly")!.GetParameters()[0].ParameterType);
         Invoke("return", owner.GetMethod("ReturnOnly")!.ReturnType);
+        Console.WriteLine("volatile element=" + owner.GetField("Elements")!.FieldType.GetElementType()!
+            .GetMethod("Read")!.Invoke(null, null) + "/" + ReadElement<SignatureOwner>());
         Console.WriteLine("signature invocation end");
         if (Environment.GetEnvironmentVariable("DN2CPP_BEFORE_CTOR_SIGNATURE_INVOCATION") == "1")
             return;
@@ -31,13 +33,25 @@ internal static class Program
     {
         Console.WriteLine(label + "=" + selected.GetMethod("Value")!.Invoke(null, null));
     }
+
+    private static object? ReadElement<T>() => typeof(T).GetField("Elements")!.FieldType.GetElementType()!
+        .GetMethod("ReadGeneric")!.Invoke(null, null);
 }
 
 internal sealed class SignatureOwner
 {
+    // Metadata records volatile in the type of the field, which reflection does not show.
+    public static volatile ElementTarget[]? Elements;
+
     public static void ParameterOnly(SignatureTarget<int> value) { }
 
     public static SignatureTarget<string>? ReturnOnly() => null;
+}
+
+internal sealed class ElementTarget
+{
+    public static string Read() => "read";
+    public static string ReadGeneric() => "generic";
 }
 
 internal sealed class SignatureTarget<T>

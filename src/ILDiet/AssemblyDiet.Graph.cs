@@ -646,6 +646,8 @@ internal sealed partial class AssemblyDiet
                 case TypeReference type:
                     NoteMediumType(type);
                     if (dep.Op == Code.Box) QueueDemand(type, Demand.Boxed);
+                    if (dep.Op == Code.Newarr && type is GenericParameter { Type: GenericParameterType.Type })
+                        NoteGenericLevels(method.DeclaringType, _genericArrayOwners, _reflectedGenerics);
                     // A named ref struct token exposes metadata, not an instance's
                     // virtual bodies. Direct and constrained operands remain executable.
                     if (dep.Op == Code.Ldtoken && IsNamedByRefLikeToken(type)) NotePreservedReference(type);

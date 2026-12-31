@@ -425,6 +425,10 @@ internal sealed partial class AssemblyDiet
         if (reference is TypeSpecification specification && reference is not GenericInstanceType)
         {
             QueueDemand(specification.ElementType, demands);
+            // The methods of an array type are those of System.Array.
+            if (reference is ArrayType && (demands & Demand.MethodBodies) != 0
+                && _resolver.FindDefinition("System.Array") is { } array)
+                QueueDemand(array, Demand.MethodBodies);
             MarkSignatureType(reference);
             return;
         }
@@ -1761,8 +1765,21 @@ internal sealed partial class AssemblyDiet
                 }
                 var types = SummaryValueOf(caller, summary, SiteOperand(site, api.Types));
                 var arity = SummaryValueOf(caller, summary, SiteOperand(site, api.Arity));
-                SelectMembers(selected, target, names, api.Op, flags, types, arity,
-                    api.Kind != ReflectionOpKind.Construct && api.Name != ReflectionApi.Absent);
+                bool hasName = api.Kind != ReflectionOpKind.Construct && api.Name != ReflectionApi.Absent;
+                SelectMembers(selected, target, names, api.Op, flags, types, arity, hasName);
+                // The compiler also runs this lookup on System.Array: for an array type, and by a known name in
+                // each instantiation whose receiver it does not know. A typeof without type arguments is known.
+                if ((names.Strings.Count != 0 && !IsPlainTypeof(summary, SiteOperand(site, api.Target), target)
+                        || target.Types.Exists(type => type is ArrayType))
+                    && _resolver.FindDefinition("System.Array") is { } array)
+                {
+                    var arrayOwner = new SummaryValue();
+                    arrayOwner.Types.Add(array);
+                    var implied = new SummaryValue();
+                    SelectMembers(implied, arrayOwner, names, api.Op, flags, types, arity, hasName);
+                    foreach (var member in implied.Members)
+                        if (member is MethodDefinition method) NoteImplicitDispatchOperation(method);
+                }
                 foreach (var reference in target.Types)
                 {
                     if (IsSymbolic(reference) || api.Op == ReflectionOp.RuntimeTypeDefaultStructCtor)
@@ -1824,6 +1841,10 @@ internal sealed partial class AssemblyDiet
             }
         }
     }
+
+    private bool IsPlainTypeof(ReflectionSummary summary, RValue value, SummaryValue types) => value.IsKnown
+        && Array.TrueForAll(value.Alternatives!, id => summary.Terms[id] is { Kind: TermKind.TypeToken, Number: 0 })
+        && types.Types.TrueForAll(type => type is not TypeSpecification && Resolve(type) is { HasGenericParameters: false });
 
     private static bool IsActivationOperation(ReflectionOp op) => op is ReflectionOp.ActivatorCreate
         or ReflectionOp.ActivatorCreateGeneric or ReflectionOp.ActivatorCreateNamed or ReflectionOp.AssemblyCreateInstance
@@ -2134,6 +2155,9 @@ internal sealed partial class AssemblyDiet
 
     private void NoteReflectionInvokeBoxes(MethodDefinition method)
     {
+        if (!method.IsConstructor) NoteGenericLevels(method.DeclaringType, _reflectedGenerics, _genericArrayOwners);
+        // A call that reflection makes boxes the same values as a call in IL.
+        NoteImplicitDispatchOperation(method);
         QueueDemand(method.ReturnType, Demand.Boxed);
         foreach (var parameter in method.Parameters)
             if (parameter.ParameterType is ByReferenceType) QueueDemand(parameter.ParameterType, Demand.Boxed);
@@ -2170,9 +2194,29 @@ internal sealed partial class AssemblyDiet
 
     private readonly List<TypeReference> _arrayElements = new();
     private readonly HashSet<string> _arrayElementKeys = new(StringComparer.Ordinal);
-    private bool _boxesArrayElements, _arrayFactoryUsed, _runtimeHandleBoxUsed;
+    private bool _boxesArrayElements, _boxesMetadataValues;
+    private readonly HashSet<TypeDefinition> _reflectedGenerics = new(), _genericArrayOwners = new();
 
-    private bool NeedsMetadataValueDispatch => _runtimeHandleBoxUsed || _boxesArrayElements && _arrayFactoryUsed;
+    // Reflection can run a method of a generic type for an argument known only at run time.
+    // Then new T[n] in that type, a base or an override is a runtime array factory.
+    private void NoteGenericLevels(TypeDefinition type, HashSet<TypeDefinition> levels, HashSet<TypeDefinition> others)
+    {
+        foreach (var level in Ancestors(type))
+            if (level.HasGenericParameters && levels.Add(level) && others.Contains(level)) NoteMetadataValueBoxes();
+    }
+
+    private void NoteMetadataValueBoxes()
+    {
+        if (_boxesMetadataValues) return;
+        _boxesMetadataValues = true;
+        foreach (var type in _observedCopiedLayouts) ApplyConservativeValueDispatch(type);
+        foreach (var assembly in _assemblies)
+            foreach (var type in AllTypes(assembly.Assembly.MainModule.Types))
+            {
+                Spend();
+                if (Node(type) is { State: not TypeState.None }) ApplyConservativeValueDispatch(type);
+            }
+    }
 
     private void NoteArrayElement(TypeReference element)
     {
@@ -2186,37 +2230,27 @@ internal sealed partial class AssemblyDiet
         if (UsesReachedCopyTraversal(type) && CopiedRuntimeOwnedType(type)) return;
         // Runtime array factories and handle boxes can select emitted layouts that
         // have no executable type token. Only boxable value payloads participate.
-        if (NeedsMetadataValueDispatch && type.IsValueType
+        if (_boxesMetadataValues && type.IsValueType
             && !HasAttribute(type, "System.Runtime.CompilerServices.IsByRefLikeAttribute"))
             QueueDemand(type, Demand.Boxed);
     }
 
     private void NoteImplicitDispatchOperation(MethodReference target)
     {
-        bool before = NeedsMetadataValueDispatch;
         bool boxedBefore = _boxesArrayElements;
         if (target.DeclaringType.FullName == "System.Array")
         {
             if (target is not GenericInstanceMethod && target.Name is "IndexOf" or "LastIndexOf")
                 _boxesArrayElements = true;
-            if (target.Name is "CreateInstance" or "CreateInstanceFromArrayType") _arrayFactoryUsed = true;
+            // The runtime's shared collection wrapper boxes the elements of a factory's array.
+            if (target.Name is "CreateInstance" or "CreateInstanceFromArrayType") NoteMetadataValueBoxes();
         }
         else if (target.DeclaringType.FullName is "System.Collections.IStructuralComparable"
             or "System.Collections.IStructuralEquatable")
             _boxesArrayElements = true;
         if (target.DeclaringType.FullName == "System.Runtime.CompilerServices.RuntimeHelpers"
-            && target.Name == "Box" && target.Parameters.Count == 2) _runtimeHandleBoxUsed = true;
+            && target.Name == "Box" && target.Parameters.Count == 2) NoteMetadataValueBoxes();
         if (!boxedBefore && _boxesArrayElements)
             foreach (var element in _arrayElements) QueueDemand(element, Demand.Boxed);
-        if (!before && NeedsMetadataValueDispatch)
-        {
-            foreach (var type in _observedCopiedLayouts) ApplyConservativeValueDispatch(type);
-            foreach (var assembly in _assemblies)
-                foreach (var type in AllTypes(assembly.Assembly.MainModule.Types))
-                {
-                    Spend();
-                    if (Node(type) is { State: not TypeState.None }) ApplyConservativeValueDispatch(type);
-                }
-        }
     }
 }

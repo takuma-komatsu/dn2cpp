@@ -116,6 +116,52 @@ static partial class GraphArrayValidation
                         capability.Body.Instructions.Add(Instruction.Create(OpCodes.Ldc_I4_1));
                         capability.Body.Instructions.Add(Instruction.Create(OpCodes.Newarr, Core(app.MainModule, "Int32")));
                     }
+                    else if (mode.EndsWith("-template", StringComparison.Ordinal) || mode.EndsWith("-reflected", StringComparison.Ordinal))
+                    {
+                        // Reflection runs the factory: new T[1] in a generic type that no code instantiates,
+                        // or a method of System.Array that a lookup names on an unknown type.
+                        Instruction[] receiver;
+                        string factoryName = "CreateInstance";
+                        if (mode.EndsWith("-template", StringComparison.Ordinal))
+                        {
+                            factoryName = "Make";
+                            var factory = Type(app.MainModule, "SelectedFactory`1");
+                            factory.GenericParameters.Add(new GenericParameter("T", factory));
+                            var make = Method(factory, factoryName, result: "Object");
+                            make.Body.Instructions.Add(Instruction.Create(OpCodes.Ldc_I4_1));
+                            make.Body.Instructions.Add(Instruction.Create(OpCodes.Newarr, factory.GenericParameters[0]));
+                            make.Body.Instructions.Add(Instruction.Create(OpCodes.Ret));
+                            receiver = new[]
+                            {
+                                Instruction.Create(OpCodes.Ldtoken, factory),
+                                Instruction.Create(OpCodes.Call, Api(app.MainModule, "Type", "GetTypeFromHandle", "System.RuntimeTypeHandle")),
+                                Instruction.Create(OpCodes.Ldc_I4_1),
+                                Instruction.Create(OpCodes.Newarr, Core(app.MainModule, "Type")),
+                                Instruction.Create(OpCodes.Dup),
+                                Instruction.Create(OpCodes.Ldc_I4_0),
+                                Instruction.Create(OpCodes.Ldtoken, Core(app.MainModule, "Int32")),
+                                Instruction.Create(OpCodes.Call, Api(app.MainModule, "Type", "GetTypeFromHandle", "System.RuntimeTypeHandle")),
+                                Instruction.Create(OpCodes.Stelem_Ref),
+                                Instruction.Create(OpCodes.Callvirt, Api(app.MainModule, "Type", "MakeGenericType", "System.Type[]")),
+                            };
+                        }
+                        else
+                        {
+                            var unknown = new FieldDefinition("Unknown", FieldAttributes.Public | FieldAttributes.Static, Core(app.MainModule, "Type"));
+                            entry.Fields.Add(unknown);
+                            receiver = new[] { Instruction.Create(OpCodes.Ldsfld, unknown) };
+                        }
+                        foreach (var instruction in receiver.Concat(new[]
+                        {
+                            Instruction.Create(OpCodes.Ldstr, factoryName),
+                            Instruction.Create(OpCodes.Callvirt, Api(app.MainModule, "Type", "GetMethod", "System.String")),
+                            Instruction.Create(OpCodes.Ldnull),
+                            Instruction.Create(OpCodes.Ldnull),
+                            Instruction.Create(OpCodes.Callvirt, Api(app.MainModule, "Reflection.MethodBase", "Invoke", "System.Object", "System.Object[]")),
+                            Instruction.Create(OpCodes.Castclass, Core(app.MainModule, "Array")),
+                        }))
+                            capability.Body.Instructions.Add(instruction);
+                    }
                     else
                     {
                         capability.Body.Instructions.Add(Instruction.Create(OpCodes.Ldtoken, Core(app.MainModule, "Int32")));
@@ -419,7 +465,8 @@ static partial class GraphArrayValidation
     private static void CheckSelectedLayoutInput(AssemblyDefinition app, AssemblyDefinition shim, string mode)
     {
         CheckSelectedCommonInput(app, mode);
-        bool box = mode.Contains("-box-", StringComparison.Ordinal), noCapability = mode.EndsWith("-nocap", StringComparison.Ordinal), noFactory = mode.EndsWith("-nofactory", StringComparison.Ordinal);
+        bool box = mode.Contains("-box-", StringComparison.Ordinal), noCapability = mode.EndsWith("-nocap", StringComparison.Ordinal), noFactory = mode.EndsWith("-nofactory", StringComparison.Ordinal),
+            template = mode.EndsWith("-template", StringComparison.Ordinal), reflected = mode.EndsWith("-reflected", StringComparison.Ordinal);
         var entry = app.MainModule.GetType("Graph.SelectedEntry");
         var holder = app.MainModule.GetType("Graph.SelectedHolder");
         Require(holder.Fields.Count == (mode.EndsWith("-nolayout", StringComparison.Ordinal) ? 0 : 1), "selected field-only layout control changed");
@@ -442,12 +489,16 @@ static partial class GraphArrayValidation
         var capability = entry.Methods.Single(m => m.Name == "Capability").Body.Instructions.ToArray();
         Code[] expected = noCapability ? new[] { Code.Ret } : box ? new[] { Code.Ldloca, Code.Ldtoken, Code.Call, Code.Pop, Code.Ret }
             : noFactory ? new[] { Code.Ldc_I4_1, Code.Newarr, Code.Ldnull, Code.Call, Code.Pop, Code.Ret }
+            : template ? new[] { Code.Ldtoken, Code.Call, Code.Ldc_I4_1, Code.Newarr, Code.Dup, Code.Ldc_I4_0, Code.Ldtoken, Code.Call, Code.Stelem_Ref, Code.Callvirt,
+                Code.Ldstr, Code.Callvirt, Code.Ldnull, Code.Ldnull, Code.Callvirt, Code.Castclass, Code.Ldnull, Code.Call, Code.Pop, Code.Ret }
+            : reflected ? new[] { Code.Ldsfld, Code.Ldstr, Code.Callvirt, Code.Ldnull, Code.Ldnull, Code.Callvirt, Code.Castclass, Code.Ldnull, Code.Call, Code.Pop, Code.Ret }
             : new[] { Code.Ldtoken, Code.Call, Code.Ldc_I4_1, Code.Call, Code.Ldnull, Code.Call, Code.Pop, Code.Ret };
         Require(capability.Select(i => i.OpCode.Code).SequenceEqual(expected), "selected layout capability instruction shape changed");
         if (!noCapability)
         {
             var calls = capability.Where(i => i.OpCode == OpCodes.Call).Select(i => (MethodReference)i.Operand).ToArray();
-            Require(calls.Select(m => m.Name).SequenceEqual(box ? new[] { "Box" } : noFactory ? new[] { "IndexOf" } : new[] { "GetTypeFromHandle", "CreateInstance", "IndexOf" }), "selected layout capability API changed");
+            Require(calls.Select(m => m.Name).SequenceEqual(box ? new[] { "Box" } : noFactory || reflected ? new[] { "IndexOf" }
+                : template ? new[] { "GetTypeFromHandle", "GetTypeFromHandle", "IndexOf" } : new[] { "GetTypeFromHandle", "CreateInstance", "IndexOf" }), "selected layout capability API changed");
             if (box) Require(calls[0].DeclaringType.FullName == "System.Runtime.CompilerServices.RuntimeHelpers"
                 && calls[0].Parameters.Select(p => p.ParameterType.FullName).SequenceEqual(new[] { "System.Byte&", "System.RuntimeTypeHandle" })
                 && capability[1].Operand is TypeReference byteType && byteType.FullName == "System.Byte", "selected handle box changed its unrelated payload");
