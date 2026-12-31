@@ -518,8 +518,8 @@ internal sealed partial class AssemblyDiet
             }
     }
 
+    // Array.Initialize runs the constructor of an element type whatever its assembly is named.
     private bool ArrayInitializerEligible(TypeDefinition type) => type.IsValueType && !type.IsEnum
-        && !PreservationReader.IsFrameworkAssemblyName(type.Module.Assembly.Name.Name)
         && !CopiedIntrinsicType(type);
 
     private void KeepArrayInitializer(TypeDefinition type)
