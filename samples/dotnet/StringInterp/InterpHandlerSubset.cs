@@ -91,6 +91,15 @@ class Program
             provider is null ? "fmt(" + (format ?? "null") + ")" : "unexpected provider";
     }
 
+    // Not an IFormattable, so a hole never calls the overload that takes a format.
+    private readonly struct Sku(int id)
+    {
+        public override string ToString() => "sku" + id;
+        public string ToString(string format) => id.ToString(format);
+    }
+
+    private struct Unnamed;
+
     internal static void __BoxedFormatGate()
     {
         object i = 255, d = 1.5, date = new DateTime(2026, 12, 26);
@@ -110,6 +119,8 @@ class Program
         IFormattable formattable = money;
         Console.WriteLine($"money holes={money}|{money:abc}|{formattable:iface}|{Try(() => money)}");
         Console.WriteLine("money format=" + string.Format("{0}|{0:abc}", money));
+        var sku = new Sku(7);
+        Console.WriteLine($"overload holes=[{sku,5}]|{sku:D3}|{new Unnamed()}");
     }
 
     private sealed class HoleFormatter : IFormatProvider, ICustomFormatter

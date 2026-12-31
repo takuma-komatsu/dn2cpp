@@ -1114,17 +1114,6 @@ internal sealed partial class Compilation
         ObjectVirtualOverride(c, "Finalize",
             static m => m.Signature.ParameterTypes.Length == 0 && m.Signature.ReturnType.IsVoid);
 
-    /// <summary>The <c>ToString(string format)</c> overload of a value type (a
-    /// 1-arg instance method taking string, returning string, with a body). The
-    /// interpolated-string hole emit uses it to honor <c>$"{struct:fmt}"</c> the
-    /// way the real DefaultInterpolatedStringHandler does for an IFormattable
-    /// value (Guid, for one). Null when the struct has no such overload — then
-    /// the specifier is ignored and <see cref="EffectiveToString"/> applies.</summary>
-    internal static MethodInfo? EffectiveToStringFormat(ClassInfo c) =>
-        c.EnsureMembers().Methods.FirstOrDefault(m => !m.IsStatic && m.Name == "ToString" && m.Rva != 0
-            && m.Signature.ReturnType.IsString
-            && m.Signature.ParameterTypes is [{ IsString: true }]);
-
     /// <summary><c>System.IO.Stream</c>'s abstract <c>Read(byte[], int, int)</c> /
     /// <c>Write(byte[], int, int)</c> — the SYNCHRONOUS slot, the one member every concrete
     /// Stream must override because it is abstract, and the one the base async funnels are
@@ -7541,15 +7530,8 @@ internal sealed partial class Compilation
                             {
                                 // AppendFormatted<T> invokes a struct's IFormattable
                                 // implementation directly even without a format string.
-                                if (InterpolationFormatter(fc) is { } formatter)
+                                if ((InterpolationFormatter(fc) ?? EffectiveToString(fc)) is { } formatter)
                                     ReachEntered(formatter);
-                                else
-                                {
-                                    if (EffectiveToString(fc) is { } fts)
-                                        ReachEntered(fts);
-                                    if (EffectiveToStringFormat(fc) is { } ftsf)
-                                        ReachEntered(ftsf);
-                                }
                             }
                             // string.Join<T>(sep, IEnumerable<T>) / Concat<T>(IEnumerable<T>)
                             // and StringBuilder.AppendJoin<T> over an operand not statically
