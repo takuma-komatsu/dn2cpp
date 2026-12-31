@@ -829,12 +829,8 @@ void dn2cpp_task_throw_if_faulted_slow(Dn2CppTask* t)
     }
 }
 
-// Per-thread cooperative run queue and timers (the "scheduler"). Each thread
-// owns one (thread_local). Resumptions posted here run when the thread blocks on a
-// task (Task.Wait/.Result drains until it completes). Async on the main thread alone
-// behaves exactly as the old single-threaded model: every continuation's owner is
-// the main scheduler, every completion happens on main, the run-queue mutex is
-// uncontended, and no cross-thread wakeup ever fires.
+// Task.Wait/.Result drain the thread's cooperative queue. An ordinary thread
+// blocking elsewhere temporarily offers unbound work to the pool instead.
 //   - the frame clock advances only on the owner. Timer list changes use `mtx` so
 //     another thread completing a timed wait can remove its losing timer.
 //   - the run queue may receive cross-thread pushes (a worker completing a Task the
@@ -872,6 +868,7 @@ struct Dn2CppScheduler
     // pool queue. The flag is also the scheduler's single settler principal:
     // an arbitrary number of queued resumptions/timers costs one count.
     bool pool_worker = false;                 // fixed before the worker runs managed code
+    bool external_wait = false;               // guarded by mtx
     bool pool_offer = false;                  // guarded by mtx: one outstanding request for a peer
     bool pool_stopped = false;                // guarded by mtx: no posts after queue teardown
 #if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
@@ -1473,7 +1470,7 @@ static void dn2cpp_sched_enqueue(Dn2CppScheduler* s, Dn2CppCont* c)
             return;
         }
         wakePool = s->pool_worker;
-        offer = wakePool && !s->pool_offer && dn2cpp_sched_unbound(c);
+        offer = (wakePool || s->external_wait) && !s->pool_offer && dn2cpp_sched_unbound(c);
         if (offer)
             s->pool_offer = true;
         if (wakePool && !s->pool_local_principal.load(std::memory_order_relaxed))
@@ -2198,6 +2195,8 @@ void dn2cpp_sched_post_action(Dn2CppObject* action)
     dn2cpp_async_yield_on_completed(&dn2cpp_action_continuation, action, false);
 }
 
+struct Dn2CppWallDeadline;
+
 // The immutable wall deadline counts time spent running other work before
 // a drain starts. Frame pumps and threadless Web also track logical time.
 struct Dn2CppTimer
@@ -2215,6 +2214,9 @@ struct Dn2CppTimer
     // through scanned memory until it fires.
     Dn2CppTimer* gcprev;
     Dn2CppTimer* gcnext;
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
+    Dn2CppWallDeadline* externalDeadline; // guarded by owner->mtx until claimed
+#endif
 
     bool precedes(const Dn2CppTimer* other) const
     {
@@ -2272,16 +2274,28 @@ static void dn2cpp_sched_claim_timers_locked(Dn2CppScheduler* s, Predicate due, 
     s->timers_tail = previous;
 }
 
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
+static void dn2cpp_cancel_wall_deadline(void* p);
+#endif
+
+// Once claimed or canceled, a timer no longer participates in its owner's
+// wait cleanup. Release its remaining clock registration and roots here.
+static void dn2cpp_sched_release_timer(Dn2CppTimer* timer)
+{
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
+    if (timer->externalDeadline != nullptr)
+        dn2cpp_cancel_wall_deadline(timer->externalDeadline);
+#endif
+    dn2cpp_gc_store_ref(&timer->task->delayTimer, static_cast<Dn2CppTimer*>(nullptr));
+    dn2cpp_pending_unlink<g_pending_timers>(timer);
+}
+
 static void dn2cpp_sched_fire_timer(Dn2CppTimer* timer)
 {
     struct ReleaseTimer
     {
         Dn2CppTimer* timer;
-        ~ReleaseTimer()
-        {
-            dn2cpp_gc_store_ref(&timer->task->delayTimer, static_cast<Dn2CppTimer*>(nullptr));
-            dn2cpp_pending_unlink<g_pending_timers>(timer);
-        }
+        ~ReleaseTimer() { dn2cpp_sched_release_timer(timer); }
     } release{timer};
     dn2cpp_task_try_set_result(timer->task, 0);
 }
@@ -2360,6 +2374,8 @@ struct Dn2CppTimerQueues
             auto* s = owners[i];
             if (s->pool_worker)
                 publishingPool = s;
+            else if (s->external_wait && t_sched_ptr != nullptr && t_sched_ptr->pool_worker)
+                publishingPool = t_sched_ptr;
             claimed[i] = s->timer_publisher == std::thread::id{};
             s->timer_publisher = std::this_thread::get_id();
             if (claimed[i] && s != t_sched_ptr)
@@ -2607,8 +2623,7 @@ static void dn2cpp_task_timer_cancel(Dn2CppTimer* timer)
     {
         // Never nest the scheduler and global-root locks. A timer already
         // detached for firing is unrooted by its owner instead.
-        dn2cpp_pending_unlink<g_pending_timers>(timer);
-        dn2cpp_gc_store_ref(&timer->task->delayTimer, static_cast<Dn2CppTimer*>(nullptr));
+        dn2cpp_sched_release_timer(timer);
         if (!dn2cpp_is_deadline_callback_owner(s))
             dn2cpp_pool_wake_for_scheduler(s);
     }
@@ -2795,18 +2810,50 @@ static void dn2cpp_deadline_worker_run()
     g_deadline_idle_cv.notify_all();
 }
 
+static bool dn2cpp_cancel_deadline_locked(Dn2CppWallDeadline* node)
+{
+    if (!node->linked) return false;
+    bool first = node == g_deadline_head;
+    dn2cpp_deadline_unlink_locked(node);
+    node->state = nullptr;
+    if (first) g_deadline_cv.notify_one();
+    return true;
+}
+
 static void dn2cpp_cancel_wall_deadline(void* p)
 {
     auto* node = static_cast<Dn2CppWallDeadline*>(p);
     {
         std::lock_guard<std::mutex> lock(g_deadline_mtx);
-        if (!node->linked) return;
-        bool first = node == g_deadline_head;
-        dn2cpp_deadline_unlink_locked(node);
-        node->state = nullptr;
-        if (first) g_deadline_cv.notify_one();
+        if (!dn2cpp_cancel_deadline_locked(node)) return;
     }
     dn2cpp_timer_principal_leave();
+}
+
+static void dn2cpp_deadline_link_locked(Dn2CppWallDeadline* node)
+{
+    auto due = node->due;
+    if (!g_deadline_worker.joinable())
+        g_deadline_worker = std::thread(dn2cpp_deadline_worker_run);
+    Dn2CppWallDeadline* prev = nullptr;
+    auto* next = g_deadline_head;
+    // Repeated equal-duration waits append in O(1); arbitrary durations stay ordered.
+    if (g_deadline_tail != nullptr && g_deadline_tail->due <= due)
+    {
+        prev = g_deadline_tail;
+        next = nullptr;
+    }
+    else
+        while (next != nullptr && next->due < due) { prev = next; next = next->next; }
+    dn2cpp_gc_store_ref(&node->prev, prev);
+    dn2cpp_gc_store_ref(&node->next, next);
+    if (next != nullptr) dn2cpp_gc_store_ref(&next->prev, node);
+    else g_deadline_tail = node;
+    if (prev != nullptr) dn2cpp_gc_store_ref(&prev->next, node);
+    else g_deadline_head = node;
+    node->linked = true;
+    dn2cpp_timer_principal_join();
+    if (prev == nullptr) g_deadline_cv.notify_one();
 }
 
 void dn2cpp_task_arm_wall_deadline(Dn2CppTask* target, Dn2CppTaskClock::time_point due,
@@ -2829,27 +2876,80 @@ void dn2cpp_task_arm_wall_deadline(Dn2CppTask* target, Dn2CppTaskClock::time_poi
         discard(state);
         return;
     }
-    if (!g_deadline_worker.joinable())
-        g_deadline_worker = std::thread(dn2cpp_deadline_worker_run);
-    Dn2CppWallDeadline* prev = nullptr;
-    auto* next = g_deadline_head;
-    // Repeated equal-duration waits append in O(1); arbitrary durations stay ordered.
-    if (g_deadline_tail != nullptr && g_deadline_tail->due <= due)
+    dn2cpp_deadline_link_locked(node);
+}
+
+Dn2CppExternalWait::Dn2CppExternalWait(int64_t timeoutMs)
+{
+    auto* s = t_sched_ptr;
+    if (s == nullptr || timeoutMs == 0 || (t_entry == nullptr && !t_on_user_thread)
+        || !dn2cpp_sched_can_dispatch_pool())
+        return;
+    bool offer = false;
     {
-        prev = g_deadline_tail;
-        next = nullptr;
+        std::lock_guard<std::mutex> lock(s->mtx);
+        if (s->external_wait)
+            return;
+        active = s->external_wait = true;
+        // Only the owner adds timers. Foreign completions can still enqueue
+        // resumptions and must see the handoff under the same queue lock.
+        if (!s->pool_offer)
+        {
+            for (auto* c = s->head; c != nullptr; c = c->next)
+                if (dn2cpp_sched_unbound(c))
+                {
+                    offer = s->pool_offer = true;
+                    break;
+                }
+        }
+        if (s->timers != nullptr)
+        {
+            // A short sleep in SpinUntil need not arm distant timers.
+            auto until = timeoutMs < 0 ? Dn2CppTaskClock::time_point::max()
+                : Dn2CppTaskClock::now() + std::chrono::milliseconds(timeoutMs);
+            std::lock_guard<std::mutex> clock(g_deadline_mtx);
+            for (auto* e = s->timers; e != nullptr && !g_deadline_stop; e = e->next)
+            {
+                if (e->wall_due > until || e->mode == Dn2CppResumeMode::Deadline)
+                    continue;
+                auto* node = e->externalDeadline;
+                if (node == nullptr)
+                {
+                    node = new (dn2cpp_alloc(sizeof(Dn2CppWallDeadline))) Dn2CppWallDeadline{};
+                    node->due = e->wall_due;
+                    node->expire = dn2cpp_queue_pool_timer;
+                    node->discard = dn2cpp_cancel_task_deadline;
+                    dn2cpp_gc_store_ref(&e->externalDeadline, node);
+                }
+                dn2cpp_gc_store_ref(&node->state, static_cast<void*>(e));
+                dn2cpp_deadline_link_locked(node);
+            }
+        }
     }
-    else
-        while (next != nullptr && next->due < due) { prev = next; next = next->next; }
-    dn2cpp_gc_store_ref(&node->prev, prev);
-    dn2cpp_gc_store_ref(&node->next, next);
-    if (next != nullptr) dn2cpp_gc_store_ref(&next->prev, node);
-    else g_deadline_tail = node;
-    if (prev != nullptr) dn2cpp_gc_store_ref(&prev->next, node);
-    else g_deadline_head = node;
-    node->linked = true;
-    dn2cpp_timer_principal_join();
-    if (prev == nullptr) g_deadline_cv.notify_one();
+    if (offer)
+        dn2cpp_pool_offer_cont(s);
+}
+
+Dn2CppExternalWait::~Dn2CppExternalWait()
+{
+    if (!active) return;
+    auto* s = t_sched_ptr;
+    int removed = 0;
+    {
+        std::lock_guard<std::mutex> lock(s->mtx);
+        s->external_wait = false;
+        // A claimed timer leaves the list with its clock registration.
+        // Withdraw the rest before the owner resumes cooperative scheduling.
+        if (s->timers != nullptr)
+        {
+            std::lock_guard<std::mutex> clock(g_deadline_mtx);
+            for (auto* e = s->timers; e != nullptr; e = e->next)
+                if (e->externalDeadline != nullptr && dn2cpp_cancel_deadline_locked(e->externalDeadline))
+                    ++removed;
+        }
+    }
+    if (removed != 0)
+        dn2cpp_timer_principal_leave(removed);
 }
 
 int32_t dn2cpp_deadlines_quiesce(Dn2CppTaskClock::time_point deadline, bool infinite)
@@ -3789,7 +3889,7 @@ static int32_t dn2cpp_task_await_winner(Dn2CppTask* t, int32_t won)
     // A competing finish can reserve the task while capturing managed exceptions.
     std::unique_lock<std::mutex> lock(g_task_mtx);
     ++g_task_completion_waiters;
-    g_task_completed.wait(lock, [t] { return t->status != DN2CPP_TASK_PENDING; });
+    g_task_completed.wait_task(lock, [t] { return t->status != DN2CPP_TASK_PENDING; });
     --g_task_completion_waiters;
     return 0;
 }
@@ -4697,7 +4797,7 @@ static bool dn2cpp_task_drain_settle(Dn2CppTask* t)
         // that is exactly detectable, and behaviour outside the defeated case must stay
         // bit-for-bit what it was before the principal set gained its second member.
         if (s->head == nullptr && t->status == DN2CPP_TASK_PENDING)
-            s->cv.wait(lk, [&] {
+            s->cv.wait_task(lk, [&] {
                 return s->head != nullptr || t->status != DN2CPP_TASK_PENDING
                     || !dn2cpp_task_settler_exists();
             });
@@ -4824,7 +4924,7 @@ static void dn2cpp_pool_take_cont(Dn2CppObject*, Dn2CppObject* state)
     bool more;
     {
         std::lock_guard<std::mutex> lock(s->mtx);
-        c = dn2cpp_sched_take_unbound_locked(s);
+        c = s->pool_worker || s->external_wait ? dn2cpp_sched_take_unbound_locked(s) : nullptr;
         more = c != nullptr && s->head != nullptr;
         s->pool_offer = more;
     }
@@ -4877,6 +4977,8 @@ static void dn2cpp_expire_pool_timer(Dn2CppObject*, Dn2CppObject* state)
     // Workers can pick up deadlines out of order. Claim earlier timers too,
     // appending behind any batch the owner or a finite waiter is publishing.
     Dn2CppTimerQueues queues(timer->owner);
+    if (!timer->owner->pool_worker && !timer->owner->external_wait)
+        return;
     dn2cpp_publish_elapsed_timers(queues, timer->wall_due, nullptr);
 }
 #endif
@@ -5394,6 +5496,7 @@ void dn2cpp_thread_sleep(int32_t ms)
         never.wait(lock, [] { return false; });
         return;
     }
+    Dn2CppExternalWait blocked(ms);
     if (ms > 0)
         std::this_thread::sleep_for(std::chrono::milliseconds(ms));
     else
