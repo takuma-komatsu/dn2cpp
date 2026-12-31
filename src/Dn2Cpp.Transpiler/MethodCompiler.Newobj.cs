@@ -2301,6 +2301,11 @@ internal sealed partial class MethodCompiler
             // placeholder-bearing satellite struct ctor is a plain direct-call
             // edge — shareable when the ctor body itself is.
             string val = NewTemp(cls.CppStructName);
+            // An inlined constructor may collect while the struct is in an i64.
+            // A span constructor never allocates after storing its reference.
+            if (_c.GenericDefFullName(cls) is not ("System.Span" or "System.ReadOnlySpan")
+                && MayHoldReferences(TypeDesc.MakeClass(cls)))
+                _pendingStructs.Add(val);
             Emit($"{val} = {cls.CppStructName}{{}};");
             var vargs = new List<string> { $"&{val}" };
             vargs.AddRange(ctorArgs);

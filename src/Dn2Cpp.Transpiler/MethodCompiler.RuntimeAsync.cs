@@ -287,7 +287,11 @@ internal sealed partial class MethodCompiler
         AppendRgctxAnchor(sb, rgctxAnchor);
         AppendLocalDeclarations(sb);
         foreach (var (type, name) in body.Slots)
+        {
             sb.AppendLine($"    {type} {name} = {CppTypes.ZeroInit(type)};");
+            if (_pendingStructs.Contains(name))
+                sb.AppendLine($"    DN2CPP_WEB_GC_VALUE({name});");
+        }
         sb.AppendLine("    Dn2CppAsyncBuilder __ab{};");
         if (resumable)
         {
@@ -598,6 +602,8 @@ internal sealed partial class MethodCompiler
             string name = $"__as{i}_{CppNaming.Sanitize(e.CppType)}";
             if (body.SlotNames.Add(name))
                 body.Slots.Add((e.CppType, name));
+            if (e.Kind == StackKind.Struct && MayHoldReferences(e.StaticType))
+                _pendingStructs.Add(name);
             Emit($"{name} = {Cast(e, e.CppType)};");
             _stack[i] = new StackEntry(name, e.Kind, e.CppType, e.TypeToken, e.StaticType, NonNull: e.NonNull,
                 SpilledSingle: e.SpilledSingle);
