@@ -33,7 +33,7 @@ DEMAND_NEGATIVES = tuple(mode for mode in DEMAND_MODES if mode.endswith("-lookup
 LATE_MODES = ("copied-late-layout", "copied-early-layout", "copied-layout-unarmed", "copied-layout-unmodeled", "copied-layout-framework",
               "copied-filter-instance", "copied-filter-setter", "copied-filter-unmatched", "copied-filter-noquery", "copied-filter-framework",
               "copied-filter-data", "copied-filter-data-noquery", "copied-filter-data-unmatched", "copied-filter-data-inactive", "copied-filter-data-upgrade")
-LATE_POSITIVES = ("copied-late-layout", "copied-early-layout")
+LATE_POSITIVES = ("copied-late-layout", "copied-early-layout", "copied-layout-framework")
 from selected_layout_admission import SELECTED_MODES
 
 MODES = ORIGINAL_MODES + ROOT_MODES + DEMAND_MODES + LATE_MODES + SELECTED_MODES
@@ -312,7 +312,7 @@ def validate_copied_array(companion, probe, cli, corelib, directory):
     for mode in select_cases("copied-array", MODES, (
             "direct", "unarmed", "copied-demand-method", "copied-demand-method-lookup",
             "copied-preserve-conditional", "copied-preserve-inactive",
-            "copied-late-layout", "copied-layout-unarmed",
+            "copied-layout-framework", "copied-layout-unarmed",
             "copied-type-attribute", "copied-type-attribute-data",
             "selected-ss-data", "selected-named-direct-nested")):
         original = directory / (mode + "-input")
@@ -400,8 +400,7 @@ def check_copied_late_admission(cli, original, corelib, output, mode, arms, refe
             count = len(definitions(target + "__ctor"))
             assert count <= 1, (mode, label, "opened target overload")
             armed = count == 1
-            if not shared or mode not in LATE_POSITIVES:
-                assert armed == (mode in LATE_POSITIVES), (mode, label, "wrong concrete late capability admission")
+            assert armed == (mode in LATE_POSITIVES), (mode, label, "wrong concrete late capability admission")
             assert bool(definitions("LateDependency_Touch")) == armed, (mode, label, "unique dependency does not match target admission")
             for symbol in (target + "_Ordinary", "LateOverloadDependency_Touch", "LateOrdinaryDependency_Touch", "LateReference__ctor", "LateReferenceDependency_Touch"):
                 assert not definitions(symbol), (mode, label, "unrelated body admitted", symbol)

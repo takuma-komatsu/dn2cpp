@@ -13,7 +13,7 @@ static partial class GraphArrayValidation
 
     private static bool CopiedLateLayout(string mode) => mode.Contains("layout", StringComparison.Ordinal);
     private static bool CopiedLateData(string mode) => mode.StartsWith("copied-filter-data", StringComparison.Ordinal);
-    private static bool CopiedLatePositive(string mode) => mode is "copied-late-layout" or "copied-early-layout";
+    private static bool CopiedLatePositive(string mode) => mode is "copied-late-layout" or "copied-early-layout" or "copied-layout-framework";
 
     private static void CreateCopiedLate(string directory, string corelib, string mode)
     {
