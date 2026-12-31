@@ -96,5 +96,6 @@ static class Program
         ThreadPoolValidationSubset.__GateEntry();
         UserThreadTask.Program.WaitForEntryThread();
         RunWorkerPriority();
+        UserThreadDelay.Program.WaitOutsideTask();
     }
 }

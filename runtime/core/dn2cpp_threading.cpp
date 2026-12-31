@@ -8,6 +8,7 @@
 #include "dn2cpp_wait_condition.h"
 #include <algorithm>
 #include <functional> // std::less orders unrelated event pointers
+#include <optional>
 #include <system_error> // a refused std::thread
 #include <chrono>  // DateTime.Now/UtcNow wall clock
 #include <ctime>   // localtime_r for DateTime.Now local components
@@ -1577,6 +1578,7 @@ static Dn2CppEvent* dn2cpp_event_from_operand(Dn2CppObject* o,
 static int32_t dn2cpp_external_wait(Dn2CppSafeWaitHandle* safe, int32_t ms)
 {
 #ifdef _WIN32
+    Dn2CppExternalWait blocked(ms);
     dn2cpp_safewaithandle_addref(safe);
     intptr_t raw = dn2cpp_safewaithandle_get(safe);
     DWORD timeout = ms < 0 ? INFINITE : static_cast<DWORD>(ms);
@@ -1921,6 +1923,7 @@ static int32_t dn2cpp_event_wait_multiple(Dn2CppArrayRef* handles, int32_t ms, b
 
     MultiWait wait;
     wait.prepare(handles, all);
+    std::optional<Dn2CppExternalWait> blocked;
     Dn2CppEntryPollingWait entry(ms < 0);
     using Clock = std::chrono::steady_clock;
     auto deadline = Clock::now() + std::chrono::milliseconds(ms);
@@ -1936,6 +1939,8 @@ static int32_t dn2cpp_event_wait_multiple(Dn2CppArrayRef* handles, int32_t ms, b
                 entry.resume();
             dn2cpp_sched_pump();
         }
+        else if (!blocked)
+            blocked.emplace(ms);
         if (wait.externalCount != 0 || (wait.pumps && entry.observing && dn2cpp_scheduler_has_work()))
             entry.resume();
         else

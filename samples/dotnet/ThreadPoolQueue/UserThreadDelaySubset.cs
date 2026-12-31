@@ -90,6 +90,63 @@ static class Program
         return v + 1;
     }
 
+    sealed class PostingContext : SynchronizationContext
+    {
+        public bool Posted;
+
+        public override void Post(SendOrPostCallback callback, object? state)
+        {
+            Posted = true;
+            base.Post(callback, state);
+        }
+    }
+
+    static async Task CheckLock(object gate, ManualResetEventSlim done)
+    {
+        await Task.Yield();
+        // Running on the waiting thread would let the continuation reenter.
+        if (Monitor.TryEnter(gate))
+            Monitor.Exit(gate);
+        else
+            done.Set();
+    }
+
+    static async Task SignalLater(ManualResetEventSlim done)
+    {
+        await Task.Delay(30);
+        done.Set();
+    }
+
+    internal static void WaitOutsideTask()
+    {
+        using var yielded = new ManualResetEventSlim();
+        object gate = new object();
+        lock (gate)
+        {
+            _ = CheckLock(gate, yielded);
+            Console.WriteLine("yield outside lock=" + yielded.Wait(5000));
+        }
+
+        using var delayed = new ManualResetEventSlim();
+        Task work = SignalLater(delayed);
+        bool completed = false;
+        var waiter = new Thread(() => completed = work.Wait(TimeSpan.FromSeconds(5)));
+        waiter.Start();
+        Console.WriteLine("delay during join=" + (waiter.Join(6000) && completed && delayed.IsSet));
+
+        bool posted = false;
+        var owner = new Thread(() =>
+        {
+            using var done = new ManualResetEventSlim();
+            var context = new PostingContext();
+            SynchronizationContext.SetSynchronizationContext(context);
+            _ = SignalLater(done);
+            posted = done.Wait(5000) && context.Posted;
+        });
+        owner.Start();
+        Console.WriteLine("delay posted during event wait=" + (owner.Join(6000) && posted));
+    }
+
     public static void __GateEntry()
     {
         var ex = new Executor(2);

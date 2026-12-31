@@ -2357,6 +2357,13 @@ captured targets after native joins finish. This includes local timers in
 a mixed batch and nested publications. Host-only batches retain inline
 submission. Host frame queues and blocking wait wake-ups keep their affinity.
 
+While a console entry or a user thread blocks outside the task pump, the pool
+can claim its ready and newly posted unbound continuations. The shared clock
+offers timers due during the wait to the pool. The waiting thread never runs
+those callbacks, so it cannot reenter an application lock it holds. Returning
+from the wait withdraws unclaimed work from the pool. Task waits alone keep
+their cooperative execution order.
+
 A blocking task wait counts another thread executing a console entry, a native
 callback or an engine callback as a possible settler. Nested callbacks share
 the thread's existing participation. A timed `Thread.Join` can return control

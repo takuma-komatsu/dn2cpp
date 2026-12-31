@@ -69,6 +69,7 @@
 # Keep the final run under a short watchdog so that starvation is a named gate failure.
 # Named argument faults, boxed bounds, validation order and GC-retained fields.
 # A reused worker starts its next callback with ThreadPriority.Normal.
+# Event waits and Join let ready and delayed awaits run without lock reentry.
 source "$(dirname "$0")/_common.sh"
 export DN2CPP_RUN_WATCHDOG_SECS=60
 gate_extra_asserts() {
@@ -88,6 +89,8 @@ gate_extra_asserts() {
         'pool item param=callBack' 'pool fields GC type=ArgumentNullException' \
         'ThreadPool callback fields end' || exit 1
     gate_output witness "$native" 'task result from entry thread: 7' 'pool reused priority=Normal' --policy crlf
+    gate_output witness "$native" 'yield outside lock=True' 'delay during join=True' \
+        'delay posted during event wait=True' --policy crlf
 }
 
 corelib_diff_gate ThreadPoolQueue System.Threading
