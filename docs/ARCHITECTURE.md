@@ -254,9 +254,13 @@ arguments normalize nullable and by-reference payloads before requesting runtime
 dispatch. Summary object types also unwrap nullable boxes before member lookup,
 including generic payloads forwarded through symbolic bindings. Non-generic
 array searches request dispatch for recorded element types.
-Runtime array factories combined with those searches, or runtime-handle boxing,
-also cover metadata-retained value layouts. The conservative closure promotes
-value types without widening reference-script registration.
+Runtime array factories, whose arrays the shared collection wrapper reads as boxes,
+and runtime-handle boxing also cover metadata-retained value layouts. `new T[n]` in
+a generic type whose methods reflection runs is such a factory, and so is an
+`Array.CreateInstance` that a lookup can select. `Compilation.ImpliedReceivers`
+decides that per instantiation, so ILDiet applies a constant name to System.Array
+for every receiver but a `typeof` without type arguments. The conservative closure
+promotes value types without widening reference-script registration.
 
 Analysis is monotone and never mutates Cecil IL. After closure, a frozen plan
 validates retention and registry decisions before applying changes. Writes go to
@@ -706,14 +710,17 @@ Core invariants:
 - **Generation is deterministic**: same input, same output. Nothing in the
   environment may change the C++ a successful transpile emits — the self-host
   fixpoint depends on it.
-- **Non-generic array equality and runtime-handle boxing retain conservative
-  type sets**, without following call contexts or aliases. Array elements,
+- **Non-generic array equality, reads of an array whose element type only the
+  run time knows, and runtime-handle boxing retain conservative type sets**,
+  without following call contexts or aliases. Array elements,
   boxed allocations and type tokens contribute candidates; runtime type factories
   also include closed value types discovered by emitted layout and metadata
   closure, while unemitted definitions remain deferred.
   This can retain bodies for types a search never selects. An unsupported value
   equality keeps its slot empty, and the runtime array-search guard reports
-  `NotSupportedException` if that equality is actually needed.
+  `NotSupportedException` if that equality is actually needed. A read alone leaves
+  out a struct with a field that has no comparison, such as a `ValueTask`, because
+  the `Equals` that C# generates for a record struct does not convert over it.
 - **Default value equality walks the declared instance fields** without
   retaining reflection metadata. It checks boxed type identity before unboxing,
   then checks the fields in order. A field's Object equality is used, not its

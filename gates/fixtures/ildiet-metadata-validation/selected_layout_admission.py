@@ -16,6 +16,7 @@ SELECTED_MODES = (
     "selected-named-field", "selected-named-direct-upgrade", "selected-named-inherited-upgrade",
     "selected-named-direct-unmatched", "selected-named-direct-nested", "selected-named-inherited-nested",
     "selected-layout-search-nocap", "selected-layout-search-nolayout", "selected-layout-search-nofactory",
+    "selected-layout-search-template", "selected-layout-search-reflected",
     "selected-layout-box-nocap", "selected-layout-box-nolayout",
     "selected-named-identity-carried", "selected-named-identity-passive",
     "selected-ss-known-instance", "selected-named-inherited-known-upgrade", "selected-ss-preserved-instance",
@@ -23,18 +24,19 @@ SELECTED_MODES = (
 EFFECTS = ("Dispatch", "Ctor", "Setter", "SecondSetter", "Getter", "Sibling", "Ordinary", "Conditional")
 
 
-def traits(mode):
+def traits(mode, shared=True):
     assert mode in SELECTED_MODES
     layout = mode.startswith("selected-layout-")
     named = mode.startswith("selected-named-")
     match = not mode.endswith(("-noquery", "-unmatched"))
     construct = "-preserved-" in mode or "-known-" in mode and mode.endswith(("-instance", "-upgrade")) and match
-    dispatch = layout and not mode.endswith(("-nocap", "-nolayout", "-nofactory"))
+    # Without shared bodies the converter instantiates the generic type, and the element is known.
+    dispatch = layout and not mode.endswith(("-nocap", "-nolayout", "-nofactory")) and (shared or not mode.endswith("-template"))
     return layout, named, match, construct, dispatch
 
 
-def expected_effects(mode):
-    layout, named, match, construct, dispatch = traits(mode)
+def expected_effects(mode, shared=True):
+    layout, named, match, construct, dispatch = traits(mode, shared)
     return {name: value for name, value in zip(EFFECTS, (
         dispatch, not layout and (named and not mode.endswith("-identity-passive") or construct), not layout and construct and "-field" not in mode,
         named and construct, False, False, False, mode.endswith("-identity-carried") or not layout and not named and ("-known-" in mode or "-preserved-" in mode) and match and not mode.endswith("-inactive")))}
@@ -118,8 +120,8 @@ def selected_admission(cli, original, corelib, output, mode, arms, references, e
                 body = bool(constructors)
                 assert bool(definitions("Selected" + name + "Dependency_Touch")) == body, (mode, label, "dependency", name)
                 effects[name] = body
-            assert effects == expected_effects(mode), (mode, label, "actual primary effect admission", effects)
-            layout, named, match, construct, dispatch = traits(mode)
+            assert effects == expected_effects(mode, shared), (mode, label, "actual primary effect admission", effects)
+            layout, named, match, construct, dispatch = traits(mode, shared)
             assert bool(definitions("SelectedPayload_Equals")) == (dispatch and "-search-" in mode), (mode, label, "Equals admission")
             assert bool(definitions("SelectedPayload_ToString")) == (dispatch and "-box-" in mode), (mode, label, "ToString admission")
             assert not definitions("SelectedPayload_Ordinary")

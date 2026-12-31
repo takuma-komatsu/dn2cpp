@@ -830,7 +830,7 @@ internal sealed partial class CppEmitter
         foreach (var receiver in set.Concat(_c.ReferencedTypes).ToList())
             if (IsReflectionDelegateBindCandidate(receiver))
                 _c.NoteReflectionDelegateCloneReceiver(receiver);
-        _c.AddConservativeArraySearchLayouts(set);
+        _c.AddConservativeArraySearchLayouts(set.Concat(_c.ReferencedTypes).Concat(deferredInstantiations));
         if (final)
         {
             _pendingInterfaces = pending is { Count: > 0 } ? pending : null;
@@ -2772,6 +2772,10 @@ internal sealed partial class CppEmitter
                     dispatchGrew |= _c.ReachRuntimeArrayInitializeCtors();
                     dispatchGrew |= _c.ReachImplicitRuntimeBoxes();
                     dispatchGrew |= _c.ReachNonGenericArrayElementEquality();
+                    // The layouts name arrays too. Wired first by the emission pass, their
+                    // maps would reach bodies that planning did not lower.
+                    if (planning)
+                        dispatchGrew |= _c.ExpandArrayEnumerableMaps();
                     if (dispatchGrew)
                     {
                         _c.DrainReachability();

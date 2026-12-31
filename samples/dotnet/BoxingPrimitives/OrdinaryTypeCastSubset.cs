@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 
 namespace OrdinaryTypeCastSubset;
 
@@ -7,8 +8,13 @@ internal interface ITypeOwner
     Type GetType();
 }
 
+// Its generated Equals does not convert. An array of a type that only the run time knows
+// could hold one, but nothing makes such a box.
+internal readonly record struct Pending(ValueTask Completion);
+
 internal struct TypeOwner : ITypeOwner
 {
+    public Pending Held;
     public new Type GetType() => typeof(string);
 }
 

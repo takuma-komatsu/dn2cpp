@@ -7,10 +7,18 @@ internal sealed partial class AssemblyDiet
     private readonly Dictionary<TypeReference, bool> _symbolicSummaryTypes = new();
     private readonly Dictionary<TypeReference, bool> _exactSummaryRuntimeTypes = new();
 
+    // A runtime type has no custom modifiers, such as the one of a volatile field.
+    private static TypeReference WithoutModifiers(TypeReference reference)
+    {
+        while (reference is IModifierType modifier) reference = modifier.ElementType;
+        return reference;
+    }
+
     private void AddSummaryType(SummaryValue result, TypeReference reference, SummaryValue origins)
     {
         CheckMutable();
         Spend();
+        reference = WithoutModifiers(reference);
         result.Types.Add(reference);
         if (origins.HasOpenTypeSignatures || origins.HasOpenMethodSignatures)
             result.Unknown |= HasSymbolicSummaryType(reference);

@@ -619,7 +619,9 @@ internal sealed partial class MethodCompiler : IEvalStack
     /// byte-identically.</summary>
     private void NoteBuiltStructLayout(TypeDesc t)
     {
-        if (t is { Kind: TypeKind.Class, Class: { IsValueType: true, IsEnum: false } cls })
+        // Planning can be the first to name the type, before anything decoded its shape.
+        if (t is { Kind: TypeKind.Class, Class: { } cls }
+            && _c.EnsureShape(cls) is { IsValueType: true, IsEnum: false })
             _c.NoteForceEmit(cls);
     }
 

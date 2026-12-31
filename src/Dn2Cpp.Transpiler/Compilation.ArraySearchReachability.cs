@@ -13,6 +13,8 @@ internal sealed partial class Compilation
     private int _arraySearchArrayTypesScanned;
     private int _arraySearchMdTypesScanned;
     private int _arraySearchAllocatedTypesScanned;
+    private readonly HashSet<ClassInfo> _arraySearchWalkedClasses = new();
+    private readonly Dictionary<ClassInfo, int> _arraySearchSignatureClasses = new();
     private bool _arraySearchRuntimeFactoryUsed;
     private bool _unknownArrayFactoryElement;
     private readonly HashSet<ClassInfo> _arrayFactoryElements = new();
@@ -22,8 +24,11 @@ internal sealed partial class Compilation
     private bool _unknownArraySearchReceiver;
     private bool _sharedArraySearchUsed;
     private readonly HashSet<TypeDesc> _finiteArraySearchElements = new();
-    private bool BoxesRuntimeLayouts =>
-        _runtimeHandleBoxUsed || _structuralArrayDispatchUsed && _arraySearchRuntimeFactoryUsed;
+    // GetValue on an array of an element type unknown here can box any emitted layout.
+    private bool BoxesUnknownElements =>
+        (_arrayGetValueUsed || _structuralArrayDispatchUsed) && _unknownArrayFactoryElement;
+    private bool BoxesRuntimeLayouts => _runtimeHandleBoxUsed || BoxesUnknownElements
+        || _structuralArrayDispatchUsed && _arraySearchRuntimeFactoryUsed;
     private bool SearchesUnknownElements =>
         _unknownArraySearchReceiver || _sharedArraySearchUsed && _unknownArrayFactoryElement;
     internal bool NeedsRuntimeArrayLayoutClosure =>
@@ -102,7 +107,9 @@ internal sealed partial class Compilation
             return;
         if (type.Kind == TypeKind.Class && type.Class is { } cls)
         {
-            if (cls.Context.TypeArgs.Length != cls.GenericArity)
+            // A program cannot name the types of the compiler's static data.
+            if (cls.Context.TypeArgs.Length != cls.GenericArity
+                || cls.Name.StartsWith("__StaticArrayInitTypeSize=", StringComparison.Ordinal))
                 return;
             if (_arraySearchCandidateClasses.Add(cls))
                 _arraySearchCandidateVersion++;
@@ -113,16 +120,38 @@ internal sealed partial class Compilation
             AddConservativeArraySearchType(element);
     }
 
-    internal void AddConservativeArraySearchLayouts(IEnumerable<ClassInfo> layouts)
+    internal void AddConservativeArraySearchLayouts(IEnumerable<ClassInfo> emitted)
     {
         if (!NeedsRuntimeArrayLayoutClosure
             || (!_arraySearchRuntimeFactoryUsed && !_runtimeHandleBoxUsed))
             return;
-        // Runtime factories can select emitted metadata, not every held definition.
-        // Layout closure includes types first named by reflected signatures and fields.
-        foreach (var cls in layouts)
-            if (!_arraySearchCandidateClasses.Contains(cls))
-                AddConservativeArraySearchType(TypeDesc.MakeClass(cls));
+        // Runtime factories can select emitted metadata, not every held definition. The
+        // emitter also emits the types that a base, a type argument or the signature of a
+        // delegate names.
+        var walk = new Queue<TypeDesc>(emitted.Select(TypeDesc.MakeClass));
+        while (walk.TryDequeue(out var type))
+        {
+            while (type.Element is { } element)
+                type = element;
+            if (type is not { Kind: TypeKind.Class, Class: { } cls } || !_arraySearchWalkedClasses.Add(cls))
+                continue;
+            AddConservativeArraySearchType(type);
+            foreach (var argument in cls.Context.TypeArgs)
+                walk.Enqueue(argument);
+            if (EnsureShape(cls).BaseClass is { } ancestor)
+                walk.Enqueue(TypeDesc.MakeClass(ancestor));
+            // Each signature of a delegate that nests itself names a new one, without end.
+            // Stop after two in a row, as many as the emitter follows from a type.
+            int signatures = _arraySearchSignatureClasses.GetValueOrDefault(cls);
+            if (!cls.IsDelegate || signatures == 2)
+                continue;
+            int known = Classes.Count;
+            if (cls.EnsureMembers().Methods.FirstOrDefault(m => m.Name == "Invoke") is { } invoke)
+                foreach (var named in invoke.Signature.ParameterTypes.Append(invoke.Signature.ReturnType))
+                    walk.Enqueue(named);
+            for (; known < Classes.Count; known++)
+                _arraySearchSignatureClasses[Classes[known]] = signatures + 1;
+        }
     }
 
     private void CollectConservativeArraySearchTypes()

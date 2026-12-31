@@ -2,6 +2,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 
 namespace ListEnumSubset
 {
@@ -51,9 +52,23 @@ namespace ListEnumSubset
         }
 
         private enum Level : ushort { Low = 3, High = 9 }
-        private struct Unboxed { public int Value; }
+        private struct Unboxed
+        {
+            public int Value;
+            public override string ToString() => "value " + Value;
+        }
+        private struct Stored
+        {
+            public int Value;
+            public override bool Equals(object? other) => other is Stored stored && stored.Value == Value;
+            public override int GetHashCode() => Value;
+        }
+        private sealed class ElementAttribute(Type type) : Attribute { public readonly Type Type = type; }
+        [Element(typeof(Range))]
+        private sealed class Row { public Stored Cell; public KeyValuePair<int, GCHandle> Pair; }
 
-        // Nothing in this program names an array of the enum's underlying type or of the struct.
+        // Nothing in this program names an array of the enum's underlying type or of the structs.
+        // Only fields have the types of Row, and only an attribute names Range.
         internal static void RunRuntimeArrays()
         {
             string seen = "";
@@ -62,12 +77,23 @@ namespace ListEnumSubset
             IList values = typeof(Level).GetEnumValuesAsUnderlyingType();
             Console.WriteLine("underlying values=" + seen + values.Count + "/" + values[1] + "/" + values.GetType().Name);
             Console.WriteLine("factory search=" + SearchNew(typeof(Unboxed)));
+            var fields = new Row().GetType().GetFields();
+            Console.WriteLine("factory elements=" + ReadNew(typeof(Unboxed))
+                + " " + ReadNew(fields[0].FieldType) + " " + ReadNew(fields[1].FieldType)
+                + " " + ReadNew(((ElementAttribute)Attribute.GetCustomAttribute(typeof(Row), typeof(ElementAttribute))!).Type));
         }
 
         private static int SearchNew(Type element)
         {
             IList made = Array.CreateInstance(element, 1);
             return made.IndexOf(made[0]);
+        }
+
+        private static string ReadNew(Type element)
+        {
+            Array made = Array.CreateInstance(element, 2);
+            object first = ((IList)made)[0]!, second = made.GetValue(1)!;
+            return first + "/" + first.Equals(second) + "/" + (first.GetHashCode() == second.GetHashCode());
         }
     }
 }

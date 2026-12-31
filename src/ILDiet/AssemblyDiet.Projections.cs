@@ -279,6 +279,7 @@ internal sealed partial class AssemblyDiet
 
     private void ProjectionTarget(ProjectionNode node, TypeReference target)
     {
+        target = WithoutModifiers(target);
         if (!node.TargetSet.Add(target)) return;
         Spend();
         node.Targets.Add(target);

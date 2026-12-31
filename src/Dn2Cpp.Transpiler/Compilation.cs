@@ -5987,9 +5987,10 @@ internal sealed partial class Compilation
         }
         foreach (var type in SelectedRuntimeLayoutBoxes().ToList())
         {
-            bool structural = _structuralArrayDispatchUsed
-                && (_unknownArrayFactoryElement || _arrayFactoryElements.Contains(type.Class!));
-            if (!structural && !_runtimeHandleBoxUsed)
+            bool element = _structuralArrayDispatchUsed
+                    && (_unknownArrayFactoryElement || _arrayFactoryElements.Contains(type.Class!))
+                || BoxesUnknownElements && !HoldsUncomparableField(type.Class!);
+            if (!element && !_runtimeHandleBoxUsed)
                 continue;
             // RuntimeTypeHandle has a native pointer payload and a supported
             // serialization rejection body, without an IL box allocation edge.
@@ -5997,7 +5998,7 @@ internal sealed partial class Compilation
                 ReachAllocatedType(handle);
             // A comparer can call Object.ToString on a GetValue box. Register
             // the selected factory payloads for the same dispatch as static arrays.
-            else if (structural && (NullableUnderlying(type) ?? type) is { Kind: TypeKind.Class, Class: { } c }
+            else if (element && (NullableUnderlying(type) ?? type) is { Kind: TypeKind.Class, Class: { } c }
                 && !IsUserModule(c.Module) && KeepsManagedBox(c))
                 ReachValueBox(c);
             else
@@ -6059,10 +6060,27 @@ internal sealed partial class Compilation
             ReachValueBox(c);
     }
 
+    // Interface calls on a box reach the struct's own Equals, which does not convert over
+    // a type argument that has no comparison, such as ValueTask.
     private bool KeepsManagedBox(ClassInfo c) =>
         !CoreIntrinsics.IsIntrinsicType(c.FullName) && c.IntrinsicCppName is null
         && !CoreIntrinsics.RuntimeOwnsTypeInfo(c) && !CoreIntrinsics.IsDelegateStorage(c)
-        && !HoldsUncomparableIntrinsic(c);
+        && !HoldsUncomparableIntrinsic(c, defaultWalk: EffectiveEquals(c) is null);
+
+    // The Equals that C# generates for a record struct does not convert over a field that
+    // has no comparison, such as a ValueTask. A program that only reads arrays may never
+    // put such a struct in one.
+    private bool HoldsUncomparableField(ClassInfo c)
+    {
+        foreach (var field in StructuralFields(c.EnsureMembers()))
+            if (field.Type is { Kind: TypeKind.Class, Class: { } type }
+                && EnsureShape(type) is { IsValueType: true, IsEnum: false }
+                && !UsesStructuralValueIntrinsic(field.Type)
+                && (CoreIntrinsics.IsIntrinsicType(type.FullName) || type.IntrinsicCppName is not null
+                    || HoldsUncomparableField(type)))
+                return true;
+        return false;
+    }
 
     /// <summary>Whether an assembly simple name identifies a .NET framework/BCL
     /// assembly (used to bound the [UnmanagedCallersOnly] rooting to user/library
