@@ -132,8 +132,12 @@
 // scan registers and stacks directly, so the marker compiles away there.
 #if defined(__EMSCRIPTEN__) && defined(DN2CPP_USE_BOEHM_GC)
 #define DN2CPP_WEB_GC_LIVENESS(obj) dn2cpp_keep_alive((const void*)(obj))
+// LLVM may carry a small struct in an i64, which SpillPointers does not spill.
+// Escaping its address keeps it in GC-scanned linear memory across later calls.
+#define DN2CPP_WEB_GC_VALUE(value) __asm__ __volatile__("" : : "r"(&(value)) : "memory")
 #else
 #define DN2CPP_WEB_GC_LIVENESS(obj) ((void)0)
+#define DN2CPP_WEB_GC_VALUE(value) ((void)0)
 #endif
 
 // ---- MSVC-compat overflow-checked arithmetic ----

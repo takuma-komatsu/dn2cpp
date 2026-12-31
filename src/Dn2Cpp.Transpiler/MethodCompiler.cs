@@ -89,6 +89,7 @@ internal sealed partial class MethodCompiler : IEvalStack
     private readonly IEmitBackend? _backend;
 
     private readonly StringBuilder _body = new();
+    private readonly HashSet<string> _pendingStructs = new(); // struct temps and arguments to keep in linear memory on Web
     private readonly List<(string Type, string Name)> _decls = new();
     private readonly HashSet<string> _declared = new();
     private readonly Dictionary<int, List<StackEntry>> _entryStacks = new();
@@ -1327,14 +1328,28 @@ internal sealed partial class MethodCompiler : IEvalStack
 
     private void AppendLocalDeclarations(StringBuilder sb)
     {
+        foreach (var a in _args)
+            if (_pendingStructs.Contains(a.Name))
+                sb.AppendLine($"    DN2CPP_WEB_GC_VALUE({a.Name});");
         foreach (var l in _locals)
+        {
             sb.AppendLine($"    {l.CppType} {l.Name} = {CppTypes.ZeroInit(l.CppType)};");
+            if (l.Kind == StackKind.Struct && MayHoldReferences(l.Type))
+                sb.AppendLine($"    DN2CPP_WEB_GC_VALUE({l.Name});");
+        }
         for (int li = 0; li < _locals.Count; li++)
             if (HasDelegateTagLocal(li))
                 sb.AppendLine($"    int32_t {_locals[li].Name}_delegate_tag = 0;");
         foreach (var d in _decls)
+        {
             sb.AppendLine($"    [[maybe_unused]] {d.Type} {d.Name};");
+            if (_pendingStructs.Contains(d.Name))
+                sb.AppendLine($"    DN2CPP_WEB_GC_VALUE({d.Name});");
+        }
     }
+
+    private static bool MayHoldReferences(TypeDesc? type) =>
+        type is null || type.ContainsGcReferences() || Compilation.ContainsCanonAny(type);
 
     /// <summary>The frame name the shadow-stack prologue bakes into this body's
     /// guard: the full rendered frame line minus its "   at " prefix,
@@ -3137,6 +3152,8 @@ internal sealed partial class MethodCompiler : IEvalStack
                 var dst = _args[index];
                 var value = Pop();
                 Emit($"{dst.Name} = {CoerceToSlot(value, dst.Type, dst.CppType)};");
+                if (dst.Kind == StackKind.Struct && MayHoldReferences(dst.Type))
+                    _pendingStructs.Add(dst.Name);
                 break;
             }
             case ILOpCode.Ldloc_0: case ILOpCode.Ldloc_1: case ILOpCode.Ldloc_2: case ILOpCode.Ldloc_3:
@@ -3164,6 +3181,8 @@ internal sealed partial class MethodCompiler : IEvalStack
             case ILOpCode.Ldarga_s: case ILOpCode.Ldarga:
             {
                 var v = _args[(int)insn.Operand];
+                if (v.Kind == StackKind.Struct && MayHoldReferences(v.Type))
+                    _pendingStructs.Add(v.Name);
                 Push(StackKind.Ptr, v.CppType + "*", $"&{v.Name}");
                 // ArgSlot as well as SlotAddr: which parameter this is the
                 // address OF cannot be read back off the temp Push materialized,
@@ -4855,9 +4874,21 @@ internal sealed partial class MethodCompiler : IEvalStack
     /// <para>Object identity is load-bearing. A reference recorded before the
     /// instruction receives a barrier only when that exact stack entry remains
     /// afterwards. Arguments consumed by this instruction are gone, while a newly
-    /// pushed return value is a different entry, so neither is extended.</para></summary>
+    /// pushed return value is a different entry, so neither is extended.</para>
+    ///
+    /// <para>A struct is instead kept in linear memory from its declaration: the pointer
+    /// spiller ignores the i64 in which LLVM may carry one. That includes a consumed
+    /// operand, because an allocation or a static constructor can precede its use.</para></summary>
     private void TranslateWithPendingReferenceBarriers(Instruction insn)
     {
+        if (insn.OpCode is ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Calli
+            or ILOpCode.Newobj or ILOpCode.Newarr or ILOpCode.Box or ILOpCode.Ldstr
+            or ILOpCode.Ldind_ref or ILOpCode.Ldobj
+            or ILOpCode.Ldsfld or ILOpCode.Ldsflda or ILOpCode.Stsfld)
+            foreach (var entry in _stack)
+                if (entry.Kind == StackKind.Struct && MayHoldReferences(entry.StaticType))
+                    _pendingStructs.Add(entry.Expr);
+
         if (_stack.Count == 0
             || insn.OpCode is not (ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Calli
                 or ILOpCode.Newobj or ILOpCode.Newarr or ILOpCode.Box or ILOpCode.Ldstr

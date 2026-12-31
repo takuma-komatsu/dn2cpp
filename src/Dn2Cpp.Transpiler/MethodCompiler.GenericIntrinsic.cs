@@ -801,6 +801,8 @@ internal sealed partial class MethodCompiler
                         return;
                     }
                     string val = NewTemp(ct);
+                    if (MayHoldReferences(t))
+                        _pendingStructs.Add(val);
                     Emit($"{val} = {zero};");
                     EmitActivatorCtorCall($"{DirectCallSym(vctor)}({ArgsWithRgctx($"&{val}", vctor)});", vctor);
                     Push(StackKind.Struct, ct, val);
