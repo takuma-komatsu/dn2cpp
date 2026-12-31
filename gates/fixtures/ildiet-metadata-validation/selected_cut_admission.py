@@ -94,7 +94,7 @@ def capture(cli, original, refs, mode, shared, cuts, area):
     root = ET.parse(path).getroot()
     expected_refs = [*refs, cli.parent / 'Dn2Cpp.Runtime.dll']
     assert root.tag == 'ildiet' and root.attrib == {'version': '2', 'input': str(original / INPUTS[0]),
-           'output': str(area / 'cpp/ildiet'), 'copyAll': 'false'}
+           'output': str(area / 'cpp/ildiet')}
     descriptor = selected_descriptor(original, mode)
     assert [n.tag for n in root] == ['reference'] * len(expected_refs) + ([] if descriptor is None else ['linkXml']) + ['cut'] * len(cuts)
     assert [n.attrib for n in root.findall('reference')] == [{'path': str(p)} for p in expected_refs]

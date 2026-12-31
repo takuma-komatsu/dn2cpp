@@ -118,7 +118,11 @@ def check_primary_admission(cli, inputs, corelib, output, mode):
                 (("UncertaintyMarkerAttribute_get_Label",) if mode in OWNER_MODES else ()) + \
                 (("KnownPropertyOwner_get_Value",) if mode.startswith("accessor-") else ()):
             assert not definition(symbol), "unknown attribute owner admitted an unrelated body: " + mode + ":" + arm + ":" + symbol
-        for symbol in ("UncertaintyHost_Annotated", "UncertaintyAnnotatedDependency_Touch") + (("KnownOwner_Available",) if mode in ALL_LOADSET_MODES or mode.startswith("object-") else ()):
+        # The annotated parameter of TypeDelegator's constructor asks for all members of KnownOwner.
+        annotated = mode == "object-unknown"
+        assert not annotated or definition("KnownOwner_Available"), "annotated Type argument lost its method body: " + mode + ":" + arm
+        for symbol in ("UncertaintyHost_Annotated", "UncertaintyAnnotatedDependency_Touch") + \
+                (("KnownOwner_Available",) if mode in ALL_LOADSET_MODES or mode.startswith("object-") and not annotated else ()):
             assert not definition(symbol), "canonical attribute selection executed its provider body: " + mode + ":" + arm
         label = "graph-loadset-admission=" if mode in ALL_LOADSET_MODES else "graph-definition-admission=" if mode in DEFINITION_MODES else "graph-origin-admission=" if mode in ORIGIN_MODES else "graph-bound-admission=" if mode in BOUND_MODES else "graph-metadata-admission=" if mode in VIEW_MODES else "graph-canonical-admission="
         print(label + mode + ":" + arm + ":actual-entry-read-body,no-attribute-dependencies,provider-nonexecution", flush=True)
