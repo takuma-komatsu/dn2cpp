@@ -776,7 +776,9 @@ static class GraphUncertaintyValidation
             Require(Find("UncertaintyHost", "Annotated")?.CustomAttributes.Any(a => a.AttributeType.FullName == "Graph.UncertaintyMarkerAttribute") == true,
                 "independently reached host lost its original attribute identity row");
         Unexecuted("UncertaintyHost", "Annotated"); Require(module.GetType("Graph.UncertaintyAnnotatedDependency") is null, "attribute instance selection executed its provider body");
-        Require(family == "interface" || available is null || available.HasBody && Stub(available), "attribute lookup executed its known candidate method");
+        // The annotated parameter of TypeDelegator's constructor asks for all members of KnownOwner.
+        if (unknown && family == "object") Require(available is { HasBody: true } && !Stub(available), "annotated Type argument lost its method body");
+        else Require(family == "interface" || available is null || available.HasBody && Stub(available), "attribute lookup executed its known candidate method");
         Console.WriteLine("graph-uncertainty=published:" + mode + (memberMetadataClosure ? ":metadata-member-closure" : unknown ? ":unknown-no-body" : ":metadata-only"));
     }
 

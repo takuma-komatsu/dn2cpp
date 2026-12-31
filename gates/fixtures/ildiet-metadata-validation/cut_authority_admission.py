@@ -146,7 +146,7 @@ def capture(cli, env, original, descriptor, cut, area, options, shared):
     path = area / 'capture/request.xml'
     root = ET.parse(path).getroot()
     assert root.tag == 'ildiet' and root.attrib == {'version': '2', 'input': str(original / INPUT_NAMES[0]),
-           'output': str(area / 'cpp/ildiet'), 'copyAll': 'false'}
+           'output': str(area / 'cpp/ildiet')}
     assert [n.tag for n in root] == ['reference'] * 7 + ['linkXml', 'cut']
     assert [n.attrib for n in root.findall('reference')] == [{'path': str(original / name)} for name in INPUT_NAMES[1:]]
     assert [n.attrib for n in root.findall('linkXml')] == [{'path': str(descriptor)}]
