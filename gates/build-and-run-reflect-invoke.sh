@@ -4436,7 +4436,7 @@ gate_extra_asserts() {
         echo 'FAIL: reached library result body missing' >&2
         return 1
     fi
-    if grep -hEq '(DeadResult|UnusedResult)_Label_m[0-9]+\(' "$out"/generated*.cpp "$out/generated.h"; then
+    if grep -hEq 'DeadResult_Label_m[0-9]+\(' "$out"/generated*.cpp "$out/generated.h"; then
         echo 'FAIL: unrelated library result body was reached' >&2
         return 1
     fi

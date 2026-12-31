@@ -152,6 +152,10 @@ internal static class Subject
 
 internal static class Program
 {
+    // A lookup on the type a looked-up method returns needs the layout of every candidate's
+    // return type. Read back from a field, the type names no candidate.
+    private static Type s_result = typeof(object);
+
     private static void Main(string[] args)
     {
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
@@ -209,16 +213,17 @@ internal static class Program
                 Console.WriteLine(name + " definition=" + method.IsGenericMethodDefinition
                     + " formal=" + method.GetGenericArguments()[0].Name);
             Type result = method.ReturnType;
+            s_result = result;
             Type parameter = method.GetParameters()[0].ParameterType;
             Type returnParameter = method.ReturnParameter.ParameterType;
             Console.WriteLine(name + " types=" + result.Name + "/" + parameter.Name + "/" + returnParameter.Name);
             Console.WriteLine(name + " identity=" + ReferenceEquals(result, parameter)
                 + "/" + ReferenceEquals(result, returnParameter));
             if (name == "GenericOwner")
-                Console.WriteLine("GenericOwner member found=" + (result.GetMethod("NeedsExt") is not null));
+                Console.WriteLine("GenericOwner member found=" + (s_result.GetMethod("NeedsExt") is not null));
             if (name == "OverrideFinite")
             {
-                MethodInfo getter = result.GetMethod("Get")!;
+                MethodInfo getter = s_result.GetMethod("Get")!;
                 Console.WriteLine("OverrideFinite getter=" + getter.ReturnType.Name
                     + " identity=" + ReferenceEquals(getter.ReturnType, getter.ReturnParameter.ParameterType)
                     + " parameters=" + getter.GetParameters().Length);
