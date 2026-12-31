@@ -658,35 +658,58 @@ internal sealed partial class Compilation
                     foreach (int flags in flagSet)
                         foreach (string? name in (IEnumerable<string?>?)names ?? new string?[] { null })
                             SelectNestedTypes(module, e.Definition, name, flags, false, true);
-        bool namedProperty = api.Op is ReflectionOp.GetProperty or ReflectionOp.GetMember;
-        var lookupTypes = (api.Op == ReflectionOp.GetProperty || runtimeName && api.Op == ReflectionOp.GetMethod) && api.Types >= 0
-            ? Operand(app, site, api.Types) : null;
+        var types = api.Types >= 0 ? Operand(app, site, api.Types) : null;
         var returns = api.Op == ReflectionOp.GetProperty && api.ReturnType >= 0 ? Operand(app, site, api.ReturnType) : null;
         int arity = runtimeName && api.Arity >= 0 && SingleInt(Operand(app, site, api.Arity)) is long count ? (int)count : -1;
-        var memberKinds = LookupKinds(kind, memberTypes);
-        var implied = api.Name >= 0 || api.Op == ReflectionOp.GetConstructor
-            ? ImpliedReceivers(app, owners, names, kind, api.Types >= 0 ? Operand(app, site, api.Types) : null)
+        var lookup = new TemplateLookup(kind, null, 0, types, arity, api.Op == ReflectionOp.GetMember, returns,
+            RuntimeName: runtimeName);
+        NoteReceiverRows(app, owners, api.Op, names, flagSet, LookupKinds(kind, memberTypes), lookup,
+            named: api.Name >= 0, result: null);
+    }
+
+    // Metadata lists known owners first. Resolution handles them separately, after implied receivers.
+    private void NoteReceiverRows(ReflectionApplication app, RResolved owners, ReflectionOp op, List<string>? names,
+        List<int> flagSet, List<LookupMemberKind?> memberKinds, TemplateLookup lookup, bool named, RResolved? result)
+    {
+        bool metadataOnly = result is null;
+        var implied = !metadataOnly || named || op == ReflectionOp.GetConstructor
+            ? ImpliedReceivers(app, owners, names, lookup.Kind, lookup.Types)
             : new List<ClassInfo>();
-        foreach (var cls in ClassesOf(owners).Concat(implied))
+        if (memberKinds.Count == 0 || names is { Count: 0 })
+            return;
+        var alternatives = (IEnumerable<string?>?)names ?? new string?[] { null };
+        bool namedProperty = op == ReflectionOp.GetProperty || metadataOnly && op == ReflectionOp.GetMember;
+        // A known method name lists every matching overload even when the result binds just one.
+        var listedTypes = op == ReflectionOp.GetProperty || lookup.RuntimeName && op == ReflectionOp.GetMethod
+            ? lookup.Types : null;
+        // A known alternative can also be implied. Filter both visits.
+        if (metadataOnly)
+            foreach (var cls in ClassesOf(owners))
+                NoteRows(cls, implied.Contains(cls));
+        foreach (var cls in implied)
+            NoteRows(cls, isImplied: true);
+
+        void NoteRows(ClassInfo cls, bool isImplied)
         {
-            RResolved? types = lookupTypes;
             // The parameter types name the constructor a lookup selects.
-            bool namesConstructor = api.Op == ReflectionOp.GetConstructor && MakesOwnObjects(cls);
-            if (namesConstructor && api.Types >= 0)
-                types = Operand(app, site, api.Types);
+            bool namesConstructor = metadataOnly && op == ReflectionOp.GetConstructor && MakesOwnObjects(cls);
+            var types = namesConstructor ? lookup.Types : listedTypes;
             foreach (int flags in flagSet)
-                foreach (string? name in (IEnumerable<string?>?)names ?? new string?[] { null })
+                foreach (string? name in alternatives)
                     foreach (var memberKind in memberKinds)
                     {
-                        var members = SelectMembers(cls, memberKind, name, flags, types, arity,
-                            api.Op == ReflectionOp.GetMember, returns, runtimeName: runtimeName || namesConstructor);
-                        bool unnamed = implied.Contains(cls);
-                        if (unnamed)
+                        var members = metadataOnly
+                            ? SelectMembers(cls, memberKind, name, flags, types, lookup.Arity,
+                                lookup.AllowPrefix, lookup.Returns, runtimeName: lookup.RuntimeName || namesConstructor)
+                            : SelectLookupMembers(cls, lookup with { Kind = memberKind, Name = name, Flags = flags });
+                        if (isImplied)
                             members.RemoveAll(ListsOwnMembers);
                         NoteListedRows(members, namedProperty);
-                        if (api.Name >= 0 || namesConstructor)
+                        if (result is not null)
+                            result.AddRange(members);
+                        else if (named || namesConstructor)
                             foreach (var member in members)
-                                NoteNamedMember(cls, member, unnamed);
+                                NoteNamedMember(cls, member, isImplied);
                     }
         }
     }
@@ -5722,19 +5745,12 @@ internal sealed partial class Compilation
         var memberKinds = ReflectionApis.TryGetMemberKind(op, out var kind)
             ? LookupKinds(kind, memberTypes) : new List<LookupMemberKind?>();
         var alternatives = (IEnumerable<string?>?)names ?? new string?[] { null };
+        var selection = new TemplateLookup(kind, null, 0, types, arity, op == ReflectionOp.GetMember, returns,
+            names is not null && op is (ReflectionOp.GetMethod or ReflectionOp.GetField), RuntimeName: runtimeName);
         TemplateLookup MemberLookup(LookupMemberKind? memberKind, string? name, int flags) =>
-            new(memberKind, name, flags, types, arity, op == ReflectionOp.GetMember, returns,
-                name is not null && op is (ReflectionOp.GetMethod or ReflectionOp.GetField), RuntimeName: runtimeName);
+            selection with { Kind = memberKind, Name = name, Flags = flags };
         string? nameRuleUnknown = null;
-        foreach (var cls in ImpliedReceivers(app, owners, names, kind, types))
-            foreach (int flags in flagSet)
-                foreach (string? name in alternatives)
-                    foreach (var memberKind in memberKinds)
-                    {
-                        var members = SelectLookupMembers(cls, MemberLookup(memberKind, name, flags));
-                        members.RemoveAll(ListsOwnMembers);
-                        result.AddRange(NoteListedRows(members, op == ReflectionOp.GetProperty));
-                    }
+        NoteReceiverRows(app, owners, op, names, flagSet, memberKinds, selection, nameValue is not null, result);
         foreach (var e in owners.Items)
             foreach (int flags in flagSet)
             {
