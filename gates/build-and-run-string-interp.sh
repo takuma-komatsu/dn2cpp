@@ -151,7 +151,7 @@ gate_extra_asserts() {
         'generic span=True True True' 'generic conditional ref=True True' --count 1 --policy crlf
     gate_output byte-witness "$out/native.stdout" 'boxed holes=00FF|1.50|2026|5' \
         'invalid enum hole=FormatException' 'money holes=fmt(null)|fmt(abc)|fmt(iface)|fmt(null)' \
-        'money format=fmt(null)|fmt(abc)' --count 1 --policy crlf
+        'money format=fmt(null)|fmt(abc)' 'overload holes=[ sku7]|sku7|InterpHandlerSubset.Program+Unnamed' --count 1 --policy crlf
     gate_output byte-witness "$out/native.stdout" 'create invariant=1234.5' 'create null=1234,5' \
         'create buffer=~7|[  1:50]' 'create custom=D4:42' 'create currency=$1,234.50' --count 1 --policy crlf
     local invalid='FormatException: Format specifier was invalid.'

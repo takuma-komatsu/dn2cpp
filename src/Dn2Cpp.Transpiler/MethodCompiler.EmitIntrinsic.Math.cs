@@ -1019,18 +1019,15 @@ internal sealed partial class MethodCompiler
                 string args = ArgsWithRgctx($"&{tmp}, {formatExpr}, {provider}", formatter);
                 return GuardEnteredCall(formatter, $"{DirectCallSym(formatter)}({args})");
             }
-            if (formatExpr != "nullptr" && Compilation.EffectiveToStringFormat(vh) is { } vhTsF)
-            {
-                string tmpF = NewTemp(ct);
-                Emit($"{tmpF} = {Cast(val, ct)};");
-                return GuardEnteredCall(vhTsF, $"{DirectCallSym(vhTsF)}({ArgsWithRgctx($"&{tmpF}, {formatExpr}", vhTsF)})");
-            }
             if (Compilation.EffectiveToString(vh) is { } vhTs)
             {
                 string tmp = NewTemp(ct);
                 Emit($"{tmp} = {Cast(val, ct)};");
                 return GuardEnteredCall(vhTs, $"{DirectCallSym(vhTs)}({ArgsWithRgctx($"&{tmp}", vhTs)})");
             }
+            // ValueType.ToString names the type.
+            if (vh.IntrinsicCppName is null && !CoreIntrinsics.IsIntrinsicType(vh.FullName) && TypeInfoExpr(t) is { } name)
+                return $"((void)({val.Expr}), dn2cpp_type_tostring({name}))";
         }
         throw new NotSupportedException(
             $"{Method.DeclaringClass.FullName}.{Method.Name}: interpolated string " +
