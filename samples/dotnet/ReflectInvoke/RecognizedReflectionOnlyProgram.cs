@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 using ReflectReturnLib;
 
 [assembly: RecognizedReflection.AssemblyNote("assembly note")]
@@ -63,6 +64,11 @@ using ReflectReturnLib;
 // preserves the operand on its normal continuation. Writes into reflection-produced
 // and copied arrays preserve surviving elements beside overwritten slots across direct,
 // chained, and symbolic generic arrays.
+// Variables of async methods, iterators and async lambdas keep their value across await
+// and yield, also in a generic method and when a lambda's variable and one it captures
+// take each other's values. A value that tells less of its type than its variable does
+// has the variable's sealed type. A write to an array counts where a value of another kind
+// might have taken its place.
 // Each case prints what .NET prints, so a target the summary failed to admit shows
 // as a refusal line. Lookups.Echo(Int32), Lookups(Int32), Built(Int32, Int32),
 // Mixer.Mix(String, Int32), Joins.Unpicked, Defaulted.Other, Prefixed.Other, the String
@@ -863,6 +869,46 @@ static class WrittenLoopTarget
     public static string Run() => "original";
 }
 
+sealed class AwaitedOptions
+{
+    public string Describe() => "awaited";
+}
+
+static class YieldedTarget
+{
+    public static string Describe() => "yielded";
+}
+
+sealed class AwaitedObject
+{
+    public string Describe() => "object";
+}
+
+static class AwaitedInLambda
+{
+    public static string Describe() => "lambda";
+}
+
+sealed class CapturedArgument
+{
+    public static string Describe() => "argument";
+}
+
+static class ExchangedFirst
+{
+    public static string Describe() => "first";
+}
+
+static class ExchangedSecond
+{
+    public static string Describe() => "second";
+}
+
+static class WrittenOption
+{
+    public static string Describe() => "written";
+}
+
 public sealed class NamedDefaultOnly { public NamedDefaultOnly() {} }
 public sealed class NamedArgumentOnly { public NamedArgumentOnly(int value) { if (value != 19) throw new Exception(); } }
 
@@ -885,8 +931,10 @@ static class Program
         bool beforeIsinstNull = args.Length > 0 && args[0] == "before-isinst-null";
         bool beforeWrittenReflectedArrays = args.Length > 0 && args[0] == "before-written-reflected-arrays";
         bool beforeRepeatedArrayCopies = args.Length > 0 && args[0] == "before-repeated-array-copies";
+        bool beforeSuspendedVariables = args.Length > 0 && args[0] == "before-suspended-variables";
         if (beforeNestedNames || beforeDelegateAttributes || beforeSequenceDefaults || beforeIsinstNull
-            || beforeWrittenReflectedArrays || beforeRepeatedArrayCopies || beforeArrayShapes || beforeNamedActivation)
+            || beforeWrittenReflectedArrays || beforeRepeatedArrayCopies || beforeArrayShapes || beforeNamedActivation
+            || beforeSuspendedVariables)
             args = Array.Empty<string>();
 
         Console.WriteLine("== recognized reflection table ==");
@@ -1063,6 +1111,74 @@ static class Program
         Show("named assembly miss", NamedAssemblyMiss);
         Show("named library caller", () => ReflectReturnLib.LibraryFactory.CreateNamed().GetType().Assembly.GetName().Name!);
         Console.WriteLine("named activation end");
+        if (beforeSuspendedVariables)
+            return;
+        Console.WriteLine("== suspended variables ==");
+        Show("async variable", () => AsyncVariable().GetAwaiter().GetResult());
+        Show("iterator variable", () => string.Concat(IteratorVariable()));
+        Show("async lambda variable", () => AsyncLambdaVariable<CapturedArgument>()().GetAwaiter().GetResult());
+        Show("exchanged variables", ExchangedVariables);
+        Show("captured array", CapturedArray);
+        Show("narrowed variable", () => NarrowedVariable<object>(new AwaitedObject()).GetAwaiter().GetResult());
+        Console.WriteLine("suspended variables end");
+    }
+
+    private static async Task<string> AsyncVariable()
+    {
+        Type type = typeof(AwaitedOptions);
+        await Task.Yield();
+        object made = Activator.CreateInstance(type)!;
+        return (string)type.GetMethod("Describe")!.Invoke(made, null)!;
+    }
+
+    private static async Task<string> NarrowedVariable<T>(T value)
+    {
+        var held = value as AwaitedObject;
+        await Task.Yield();
+        return (string)held!.GetType().GetMethod("Describe")!.Invoke(held, null)!;
+    }
+
+    private static IEnumerable<string> IteratorVariable()
+    {
+        foreach (MethodInfo method in typeof(YieldedTarget).GetMember("Describe"))
+        {
+            yield return "then ";
+            yield return (string)method.Invoke(null, null)!;
+        }
+    }
+
+    private static Func<Task<string>> AsyncLambdaVariable<T>() => async () =>
+    {
+        Type type = typeof(AwaitedInLambda), argument = typeof(T);
+        Func<object?> describeArgument = () => argument.GetMethod("Describe")!.Invoke(null, null);
+        await Task.Yield();
+        return (string)type.GetMethod("Describe")!.Invoke(null, null)! + ":" + describeArgument();
+    };
+
+    private static string ExchangedVariables()
+    {
+        Type captured = typeof(ExchangedFirst);
+        Func<Task<string>> exchange = async () =>
+        {
+            Type own = captured;
+            await Task.Yield();
+            captured = typeof(ExchangedSecond);
+            return (string)own.GetMethod("Describe")!.Invoke(null, null)!;
+        };
+        return exchange().GetAwaiter().GetResult() + "/" + (string)captured.GetMethod("Describe")!.Invoke(null, null)!;
+    }
+
+    private static string CapturedArray()
+    {
+        Type[] captured = { typeof(ExchangedFirst) };
+        Func<int, Task> write = async index =>
+        {
+            object?[] options = { null, "text", typeof(ExchangedSecond) };
+            await Task.Yield();
+            (options[index] as Type[] ?? captured)[0] = typeof(WrittenOption);
+        };
+        write(0).GetAwaiter().GetResult();
+        return (string)captured[0].GetMethod("Describe")!.Invoke(null, null)!;
     }
 
     private static string NamedTypeMiss()

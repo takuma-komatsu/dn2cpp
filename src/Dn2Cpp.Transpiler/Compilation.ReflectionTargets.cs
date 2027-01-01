@@ -4441,9 +4441,12 @@ internal sealed partial class Compilation
     }
 
     // The shapes of an intrinsic-mapped type and of an enum omit their base.
-    private ClassInfo? OmittedBase(ClassInfo cls)
+    private ClassInfo? OmittedBase(ClassInfo cls) =>
+        cls.IntrinsicCppName is null && !cls.IsEnum ? null : DeclaredBase(cls);
+
+    private ClassInfo? DeclaredBase(ClassInfo cls)
     {
-        if (cls.IntrinsicCppName is null && !cls.IsEnum || cls.Handle.IsNil)
+        if (cls.Handle.IsNil)
             return null;
         var handle = cls.Module.Reader.GetTypeDefinition(cls.Handle).BaseType;
         var type = handle.IsNil ? null : ResolveTypeTokenForScan(cls.Module, handle, cls.Context);
@@ -4889,10 +4892,16 @@ internal sealed partial class Compilation
                 foreach (var e in of.Items)
                     if (e.Inherited)
                         continue;
+                    else if (e.Kind == REntityKind.Type && e.Type is { Kind: TypeKind.SZArray or TypeKind.MDArray })
+                    {
+                        if (CoreLibSystemType("Array") is { } array)
+                            result.Add(TypeEntity(TypeDesc.MakeClass(array)));
+                    }
                     else if (e.Kind == REntityKind.Type && e.Type is { Kind: TypeKind.Class, Class: { } cls })
                     {
-                        // A specialization learns its base only with its shape.
-                        if (EnsureShape(cls).BaseClass is { } b)
+                        // A specialization learns its base only with its shape, which omits the
+                        // base of an enum, a struct and an intrinsic-mapped type.
+                        if ((EnsureShape(cls).BaseClass ?? DeclaredBase(cls)) is { } b)
                             result.Add(TypeEntity(TypeDesc.MakeClass(b)));
                     }
                     else if (e.Kind == REntityKind.Template && e.Assembly is { } definitionModule)
@@ -6400,8 +6409,9 @@ internal sealed partial class Compilation
     {
         if (value.Unknown is not null)
             return true;
+        // A boxed Boolean supplies its type but no known value.
         foreach (var e in value.Items)
-            if (e.Kind == REntityKind.Int && e.Number != 0)
+            if (e is not { Kind: REntityKind.Int, Number: 0 })
                 return true;
         return false;
     }

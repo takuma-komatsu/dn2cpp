@@ -296,7 +296,8 @@
 # unrecognized-site row names it, an application overload or name no site selects
 # keeps its metadata row but compiles no body, and neither the library overload a
 # typed lookup's default binder passes over nor the static a name-only lookup's
-# nearer one hides compiles a body.
+# nearer one hides compiles a body. A type or member held across await or yield keeps
+# its targets.
 # ReflectFrameworkBind's last section passes Pointer boxes between methods of the
 # application and ReflectReturnLib whose function pointer types name each one's
 # same-named types: a box over one assembly's type is refused for a parameter over
@@ -3741,6 +3742,16 @@ recognized_table_asserts() {
     gate_output view "$native_file" "$native_file.records" --policy crlf
     native="$native_file.records"
 
+    reflection_assert_lines "$native_file" 1 \
+        '== suspended variables ==' 'async variable: awaited' 'iterator variable: then yielded' \
+        'async lambda variable: lambda:argument' 'exchanged variables: first/second' \
+        'captured array: written' 'narrowed variable: object' 'suspended variables end' || return 1
+    gate_capture_ok "$out/suspended-before.native" run_bounded "$out/RecognizedReflectionOnly$EXE_EXT" before-suspended-variables || return 1
+    gate_capture_ok "$out/suspended-before.dotnet" reflection_oracle "$_CG_APP" before-suspended-variables || return 1
+    for axis in native dotnet; do
+        gate_output select "$out/gate.$axis.stdout" "$out/suspended-prefix.$axis.stdout" --before '== suspended variables ==' --policy crlf || return 1
+        gate_output compare "$out/suspended-prefix.$axis.stdout" "$out/suspended-before.$axis.stdout" || return 1
+    done
     reflection_assert_lines "$native_file" 1 \
         '== named activation ==' 'named caller default: NamedDefaultOnly' \
         'named caller attributes: NamedDefaultOnly' 'named caller arguments: NamedArgumentOnly' \
