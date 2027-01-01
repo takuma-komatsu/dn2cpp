@@ -238,7 +238,10 @@ rows and bodies. Unknown type selection keeps all stripped types' metadata and
 member rows. Unknown member selection keeps rows on all metadata-reached owners,
 including owners discovered later through signatures. Neither scope adds bodies
 or runtime state. ILDiet's retained bodies must contain every body `Compilation`
-admits. A metadata-only method becomes a marked throwing stub; admitting it is
+admits. In a body that instantiations share, `Compilation` knows nothing that comes
+out of a type parameter, so ILDiet narrows an attribute filter, or overloads by their
+number of parameters, only by types that tokens name without one. A metadata-only
+method becomes a marked throwing stub; admitting it is
 an `InvalidOperationException` naming the method. Property rows retain their
 independent accessor selection, including an intentionally accessorless row;
 replayed preservation cannot invent an executable accessor. On ordinary,
@@ -582,11 +585,14 @@ emission classify the same overloads. A `box` whose token may name a reference
 type passes the object through, so its `GetType` is the token's type only when
 no type derives from it, and a box of `Nullable<T>` holds a `T`. An `isinst`
 retains its operand alternatives, including unknown remainders, alongside a
-possible null; `castclass` preserves its operand on normal continuation. An
-invocation, construction or delegate binding lets its instance escape and may
-write any element of its argument array back. `Object.GetType` on a new SZ array
-keeps the allocation's element type independently of stores and escapes.
-`AsEnumerable` and `Cast` return their source; `Delegate.Method` over an
+possible null; `castclass` preserves its operand on normal continuation. A
+`GetType` receiver whose value leaves its type open has its static type when that
+is sealed. An invocation, construction or delegate binding lets its instance
+escape and may write any element of its argument array back. `Object.GetType` on a
+new SZ array keeps the allocation's element type independently of stores and
+escapes.
+`AsEnumerable` and `Cast` return their source; `Where` and `OfType` may also return
+a list of any length with its elements at any position; `Delegate.Method` over an
 `ldvirtftn` target a derived type may override is unknown; and folding `int32`
 operands to a result outside the `int32` range is unknown. A summary renders
 each shared term once, so its canonical text grows with its distinct terms.
@@ -594,6 +600,13 @@ Implicit `FirstOrDefault`, `LastOrDefault`, `SingleOrDefault` and
 `ElementAtOrDefault` retain the generic element type's default alongside possible
 elements. Raw signatures prove modeled CLI zero or null defaults; other defaults
 remain unknown. Explicit defaults retain their supplied operand.
+A variable that a lambda captures, or that lives across `await` or `yield`, is a
+field of a compiler-generated type and holds the union of every store to it.
+A union that passes a limit, or that mixes kinds such as a type and a string in an
+`object` variable, is unknown, so a value that the body names itself is lost with it.
+Where that happens with variables across `await` or `yield`, and wherever a list is
+filtered, the sites of a second interpretation, which leaves those variables unknown
+and the list whole, therefore select as well.
 Captured fields retain their raw signature's modeled zero or null alongside
 finite writes, including null array references. A later store does not prove
 the field was initialized before an earlier read; unmodeled defaults remain

@@ -82,6 +82,7 @@ internal static class Program
         ReportRepeated("acyclic-initialized", AcyclicInitializedFlags);
         Console.WriteLine("repeated array allocations end");
         ConstructWithBoxedFlags();
+        ConstructFiltered();
     }
 
     private static void ConstructWithBoxedFlags()
@@ -91,6 +92,16 @@ internal static class Program
             new object[] { "boxed flags constructor" }, null);
         object nonPublic = true;
         Activator.CreateInstance(typeof(BoxedNonPublicTarget), (bool)nonPublic);
+    }
+
+    private static void ConstructFiltered()
+    {
+        // What a filter leaves of a list selects a constructor of any length.
+        Type[] parameters = new[] { typeof(int), typeof(string) }.Where(type => type.IsValueType).ToArray();
+        typeof(FilteredParametersTarget).GetConstructor(parameters)!.Invoke(new object[] { 83 });
+        // Elements of unlike kinds form no union and keep their positions.
+        object[] entries = { typeof(FilteredTypeTarget), "dropped" };
+        Activator.CreateInstance(entries.OfType<Type>().ToArray()[0]);
     }
 
     private static void ReportRepeated(string label, Func<string> run)
@@ -444,6 +455,17 @@ internal sealed class BoxedFlagsTarget
 internal sealed class BoxedNonPublicTarget
 {
     private BoxedNonPublicTarget() => Console.WriteLine("boxed nonPublic constructor");
+}
+
+internal sealed class FilteredParametersTarget
+{
+    public FilteredParametersTarget(int value) => Console.WriteLine("filtered parameters constructor");
+    public FilteredParametersTarget(int value, string text) => Console.WriteLine(text);
+}
+
+internal sealed class FilteredTypeTarget
+{
+    public FilteredTypeTarget() => Console.WriteLine("filtered type constructor");
 }
 
 internal sealed class ExternalLocalTarget

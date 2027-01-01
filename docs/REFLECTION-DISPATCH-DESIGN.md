@@ -51,8 +51,9 @@ calls have separate capabilities with explicit support boundaries.
   its type or through explicit preservation. An entry or a preserved member uses
   its own type as a call to it would.
 - Recognition is method-local and finite: constants, `typeof`, locals, closure
-  captures, arrays the method fills, flags arithmetic, the results of earlier
-  lookups and enumerations, and known generic definitions over known arguments.
+  captures, variables of async methods and iterators, arrays the method fills,
+  flags arithmetic, the results of earlier lookups and enumerations, and known
+  generic definitions over known arguments.
   A lookup or enumeration selects metadata only. An operand selects per known
   alternative, and an unknown binding-flags alternative as every flag
   combination would; an unknown alternative yields a deterministic diagnostic

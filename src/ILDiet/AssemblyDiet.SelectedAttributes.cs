@@ -16,18 +16,18 @@ internal sealed partial class AssemblyDiet
     }
 
     private readonly List<SelectedAttributeSite> _selectedAttributeSites = new();
-    private readonly HashSet<(MethodDefinition Caller, int Offset)> _selectedAttributeSiteKeys = new();
+    private readonly HashSet<(MethodDefinition Caller, int Site)> _selectedAttributeSiteKeys = new();
     private readonly Dictionary<CustomAttribute, SelectedAttributeRow> _selectedAttributeRows = new();
     private readonly List<SelectedAttributeRow> _selectedAttributeRowsInOrder = new();
     private bool _selectedAttributeSitesDirty, _selectingAttributeOwners;
 
-    private void RegisterSelectedAttributeSite(MethodDefinition caller, ReflectionSummary summary, RSite site)
+    private void RegisterSelectedAttributeSite(MethodDefinition caller, ReflectionSummary summary, int site)
     {
         CheckMutable();
         NoteAttributeRead();
-        if (!_selectedAttributeSiteKeys.Add((caller, site.Offset))) return;
+        if (!_selectedAttributeSiteKeys.Add((caller, site))) return;
         Spend();
-        _selectedAttributeSites.Add(new SelectedAttributeSite(caller, summary, site));
+        _selectedAttributeSites.Add(new SelectedAttributeSite(caller, summary, summary.Sites[site]));
         _selectedAttributeSitesDirty = true;
     }
 
@@ -116,19 +116,15 @@ internal sealed partial class AssemblyDiet
                                     SelectTypeConverterAttribute(owner);
                     continue;
                 }
-                var filters = SummaryValueOf(read.Caller, read.Summary, SiteOperand(read.Site, api.AttributeType));
+                var filters = TokenTypes(read.Caller, read.Summary, SiteOperand(read.Site, api.AttributeType));
                 var classes = new HashSet<TypeDefinition>();
-                bool open = api.AttributeType == ReflectionApi.Absent || filters.HasUnknownOwner;
-                foreach (var reference in filters.AttributeTypes)
-                    foreach (var source in SelectedAttributeSources(reference))
-                    {
-                        if (source is TypeSpecification && source is not GenericInstanceType
-                            || Resolve(source) is not { IsInterface: false } filter) open = true;
-                        else classes.Add(filter);
-                    }
-                var inheritValue = SummaryValueOf(read.Caller, read.Summary, SiteOperand(read.Site, api.Inherit));
+                bool open = api.AttributeType == ReflectionApi.Absent || filters is null;
+                foreach (var reference in filters ?? new List<TypeReference>())
+                    if (IsClosedClass(reference) && Resolve(reference) is { IsInterface: false } filter) classes.Add(filter);
+                    else open = true;
                 bool inherit = api.Inherit >= 0
-                    ? inheritValue.Unknown || inheritValue.Integers.Any(value => value != 0) : api.DefaultInherit;
+                    ? MayHaveBooleanValue(SummaryValueOf(read.Caller, read.Summary, SiteOperand(read.Site, api.Inherit)), expected: true)
+                    : api.DefaultInherit;
                 if (metadataOnly)
                 {
                     foreach (var parameter in owners.AttributeParameters)
@@ -150,8 +146,16 @@ internal sealed partial class AssemblyDiet
                         }
                     }
                 foreach (var member in owners.Members)
+                {
                     if (member is ICustomAttributeProvider provider)
                         SelectAttributeProvider(provider, classes, open, construct);
+                    // An override inherits the attributes of the methods it overrides.
+                    if (inherit && member is MethodDefinition { IsVirtual: true, IsNewSlot: false } method)
+                        foreach (var level in Ancestors(method.DeclaringType))
+                            foreach (var declaration in level.Methods)
+                                if (declaration.IsVirtual && SlotKey(declaration) == SlotKey(method))
+                                    SelectAttributeProvider(declaration, classes, open, construct);
+                }
                 foreach (var parameter in owners.AttributeParameters)
                     SelectAttributeProvider(parameter, classes, open, construct);
                 foreach (var parameter in owners.AttributeReturns)

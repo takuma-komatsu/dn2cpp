@@ -252,17 +252,18 @@ internal sealed class ReflectionSummary
     /// variant type parameters.</summary>
     internal const long InexactBox = 1;
     /// <summary>The <see cref="RTerm.Number"/> of the <see cref="TermKind.TypeToken"/> GetType
-    /// makes from the static type of a receiver whose value is unknown: a value whose static
-    /// type is sealed is null or exactly that type, unless a variant type parameter lets it
-    /// hold another instantiation. A consumer reads the type only where the token resolves to
+    /// makes from the static type of a receiver whose value leaves its type open: a value whose
+    /// static type is sealed is null or exactly that type, unless a variant type parameter lets
+    /// it hold another instantiation. A consumer reads the type only where the token resolves to
     /// a value type or a sealed type without variant type parameters, and otherwise child 0,
-    /// the receiver's unknown.</summary>
+    /// what the value tells of its type.</summary>
     internal const long StaticReceiver = 2;
     /// <summary>The <see cref="RTerm.Number"/> of an <c>ldvirtftn</c> <see cref="TermKind.MemberToken"/>.</summary>
     internal const long VirtualTarget = 1;
 
     public RTerm[] Terms = Array.Empty<RTerm>();
-    /// <summary>In ascending IL offset.</summary>
+    /// <summary>In ascending IL offset, once per interpretation of the body, so that only
+    /// its index identifies a site.</summary>
     public RSite[] Sites = Array.Empty<RSite>();
     /// <summary>Runtime array types at non-generic searches, in ascending IL offset.</summary>
     public (int Offset, RValue Types)[] ArraySearchSites = Array.Empty<(int, RValue)>();
@@ -294,6 +295,43 @@ internal sealed class ReflectionSummary
         if (t.Kind == TermKind.Set)
             return new RValue(t.Children, (int)t.Number);
         return new RValue(new[] { term }, -1);
+    }
+
+    /// <summary>This summary with the sites of another interpretation of the body, which
+    /// follows more values. An array search has one answer, the wider one here.</summary>
+    public ReflectionSummary With(ReflectionSummary other)
+    {
+        int terms = Terms.Length, unknowns = Unknowns.Length;
+        int[] Ids(int[] ids) => Array.ConvertAll(ids, id => id < 0 ? id : id + terms);
+        RValue Value(RValue value) => new(value.Alternatives is null ? null : Ids(value.Alternatives),
+            value.Unknown < 0 ? -1 : value.Unknown + unknowns);
+        var allTerms = new List<RTerm>(Terms);
+        foreach (var t in other.Terms)
+            allTerms.Add(new RTerm
+            {
+                Kind = t.Kind, Token = t.Token, Text = t.Text, Children = Ids(t.Children),
+                Number = t.Kind == TermKind.Set && t.Number >= 0 ? t.Number + unknowns : t.Number,
+            });
+        var allUnknowns = new List<RUnknown>(Unknowns);
+        allUnknowns.AddRange(other.Unknowns);
+        var sites = new List<RSite>(Sites);
+        foreach (var s in other.Sites)
+            sites.Add(new RSite(s.Offset, s.Token, s.Api, Value(s.Receiver), Array.ConvertAll(s.Operands, Value),
+                Value(s.TypeArgument), Value(s.Result)));
+        var typeArgumentSites = new List<RTypeArgumentSite>(TypeArgumentSites);
+        foreach (var s in other.TypeArgumentSites)
+            typeArgumentSites.Add(s with { Argument = Value(s.Argument) });
+        var typeWrites = new List<RTypeWriteSite>(TypeWrites);
+        foreach (var s in other.TypeWrites)
+            typeWrites.Add(s with { Value = Value(s.Value) });
+        return new ReflectionSummary
+        {
+            Terms = allTerms.ToArray(), Sites = sites.ToArray(), ArraySearchSites = ArraySearchSites,
+            TypeArgumentSites = typeArgumentSites.ToArray(), TypeWrites = typeWrites.ToArray(),
+            Unknowns = allUnknowns.ToArray(), Interpreted = true, OverBudget = OverBudget,
+            StackShapeMismatch = StackShapeMismatch, BlockVisits = BlockVisits + other.BlockVisits,
+            Reruns = Reruns + other.Reruns,
+        };
     }
 
     internal static string FormatWrittenArraySlots(List<(long Index, bool Definite)> slots)
@@ -770,6 +808,10 @@ internal sealed class ReflectionSummarizer
     internal bool RecordsResults;
     private readonly PEReader _pe;
     private readonly ReflectionCoreContracts? _contracts;
+    // Whether the variables of iterators and async methods, and what a filter leaves of a
+    // sequence, are followed.
+    internal bool FollowsMore = true;
+    private ReflectionSummarizer? _plain;
     private readonly Dictionary<int, CallInfo?> _calls = new();
     private readonly Dictionary<int, byte> _compilerClasses = new();
     private readonly Dictionary<int, FieldShape> _shapes = new();
@@ -909,7 +951,13 @@ internal sealed class ReflectionSummarizer
         }
         if (sites is null)
             return ReflectionSummary.Empty;
-        return new SummaryInterpreter(this, method, body, code, sites, null, annotatedReturn).Run();
+        var interpreter = new SummaryInterpreter(this, method, body, code, sites, null, annotatedReturn);
+        var summary = interpreter.Run();
+        if (!interpreter.Incomplete)
+            return summary;
+        _plain ??= new ReflectionSummarizer(Reader, _pe, _contracts) { RecordsResults = RecordsResults, FollowsMore = false };
+        var plain = _plain.Summarize(method, body, code);
+        return summary.OverBudget ? plain : plain.With(summary);
     }
 
     internal sealed class CallInfo
@@ -1229,11 +1277,13 @@ internal sealed class ReflectionSummarizer
         new System.Reflection.Metadata.Ecma335.SignatureDecoder<string, object?>(RawSignatureProvider.Instance, Reader, null)
             .DecodeType(ref blob);
 
-    private const byte DisplayClassKind = 1, DelegateCacheKind = 2;
+    private const byte DisplayClassKind = 1, DelegateCacheKind = 2, StateMachineKind = 3;
 
     // A nested [CompilerGenerated] type whose fields only the compiler writes, and only from
-    // the methods of its declaring type and of that type's nested types: a display class, or
-    // the <>c / <>O class that caches lambda and method-group delegates.
+    // the methods of the source type around it and of the compiler's types nested there: a
+    // display class, the <>c / <>O class that caches lambda and method-group delegates, or the
+    // type that holds the variables of an iterator or async method. The attribute is on the
+    // outermost of the compiler's types only.
     private byte CompilerClass(int typeDef)
     {
         if (typeDef == 0 || (uint)typeDef >> 24 != 0x02)
@@ -1243,15 +1293,35 @@ internal sealed class ReflectionSummarizer
         var type = Reader.GetTypeDefinition((TypeDefinitionHandle)SRME.EntityHandle(typeDef));
         string name = Reader.GetString(type.Name);
         byte result = 0;
-        if (!type.GetDeclaringType().IsNil && IsCompilerGenerated(type))
-        {
-            if (name.StartsWith("<>c__DisplayClass", StringComparison.Ordinal))
-                result = DisplayClassKind;
-            else if (name is "<>c" or "<>O")
-                result = DelegateCacheKind;
-        }
+        if (name.StartsWith("<>c__DisplayClass", StringComparison.Ordinal))
+            result = DisplayClassKind;
+        else if (name is "<>c" or "<>O")
+            result = DelegateCacheKind;
+        else if (FollowsMore && IsStateMachineName(name))
+            result = StateMachineKind;
+        if (result != 0 && (type.GetDeclaringType().IsNil
+                || !IsCompilerGenerated(type) && !HasCompilerName(type.GetDeclaringType())))
+            result = 0;
         _compilerClasses.Add(typeDef, result);
         return result;
+    }
+
+    // <Method>d__N, or <Lambda>d and <LocalFunction>d without a number; a generic one adds its arity.
+    private static bool IsStateMachineName(string name)
+    {
+        int kind = name.LastIndexOf('>') + 1;
+        return kind > 0 && name[0] == '<' && kind < name.Length && name[kind] == 'd'
+            && (kind + 1 == name.Length || name[kind + 1] is '_' or '`');
+    }
+
+    // No nested type of C# source has a name that starts with '<'.
+    private bool HasCompilerName(TypeDefinitionHandle type) =>
+        Reader.StringComparer.StartsWith(Reader.GetTypeDefinition(type).Name, "<");
+
+    private TypeDefinitionHandle SourceType(TypeDefinitionHandle type)
+    {
+        var outer = Reader.GetTypeDefinition(type).GetDeclaringType();
+        return outer.IsNil || !HasCompilerName(type) ? type : SourceType(outer);
     }
 
     private bool IsCompilerGenerated(TypeDefinition type) => IsCompilerGenerated(type.GetCustomAttributes());
@@ -1281,7 +1351,7 @@ internal sealed class ReflectionSummarizer
     {
         None,
         /// <summary>A field of a compiler class: every store anywhere in the nest of the
-        /// class's declaring type contributes.</summary>
+        /// source type around it contributes.</summary>
         Compiler,
     }
 
@@ -1291,6 +1361,8 @@ internal sealed class ReflectionSummarizer
         public FieldModel Model;
         /// <summary>The TypeDef whose nest table holds the field.</summary>
         public int Root;
+        /// <summary>The field is a variable of an iterator or async method.</summary>
+        public bool Variable;
         public string Key = "";
         public bool Static;
         public string Type = "";
@@ -1335,8 +1407,10 @@ internal sealed class ReflectionSummarizer
         var field = Reader.GetFieldDefinition(handle);
         return new FieldShape
         {
-            Model = FieldModel.Compiler, Root = SRME.GetToken(ownerType.GetDeclaringType()),
-            Key = ClosureKey(owner, name),
+            // An async lambda's variables and those it captures can take each other's values,
+            // so the compiler's types around it share one table.
+            Model = FieldModel.Compiler, Root = SRME.GetToken(SourceType(field.GetDeclaringType())),
+            Variable = CompilerClass(owner) == StateMachineKind, Key = ClosureKey(owner, name),
             Static = (field.Attributes & System.Reflection.FieldAttributes.Static) != 0,
             Array = IsSZArray(field),
             Type = field.DecodeSignature(RawSignatureProvider.Instance, null),
@@ -1380,6 +1454,9 @@ internal sealed class ReflectionSummarizer
         public bool Opaque;
         /// <summary>An array the field holds reaches code that may write it.</summary>
         public bool ArrayEscaped;
+        /// <summary>A body that stores into the field, or that may write its array, gave up a value
+        /// (SummaryInterpreter.Incomplete).</summary>
+        public bool GaveUp;
         public bool HoldsArray;
         /// <summary>A body stores an element through the field, into whichever array it
         /// holds then.</summary>
@@ -1389,7 +1466,7 @@ internal sealed class ReflectionSummarizer
         public long Length = -2;
     }
 
-    /// <summary>The modeled fields of one root type's nest: the root and its nested types.
+    /// <summary>The modeled fields of one source type's nest: the type and the compiler's types in it.
     /// A table is built in rounds; a body interpreted while its own table is built reads the
     /// previous complete round, or unknown before the first, so every round over-approximates
     /// the values the next one computes and any round is a sound answer.</summary>
@@ -1404,6 +1481,8 @@ internal sealed class ReflectionSummarizer
         public bool Complete;
         public bool ReadWhileBuilding;
         public bool AllOpaque;
+        /// <summary>A value of the table comes from what only FollowsMore follows.</summary>
+        public bool FollowsMore;
 
         public int IndexOf(string key)
         {
@@ -1446,25 +1525,12 @@ internal sealed class ReflectionSummarizer
 
     private void BuildTable(FieldTable table)
     {
-        var rootHandle = (TypeDefinitionHandle)SRME.EntityHandle(table.Root);
-        var types = new List<TypeDefinitionHandle> { rootHandle };
-        var depths = new List<int> { 0 };
+        // A nested type of the source has compiler classes of its own and cannot name these.
+        var types = new List<TypeDefinitionHandle> { (TypeDefinitionHandle)SRME.EntityHandle(table.Root) };
         for (int i = 0; i < types.Count; i++)
-        {
-            var nestedTypes = Reader.GetTypeDefinition(types[i]).GetNestedTypes();
-            if (depths[i] >= MaxNestDepth)
-            {
-                // A store in a type past the limit would go unseen.
-                if (nestedTypes.Length > 0)
-                    table.AllOpaque = true;
-                continue;
-            }
-            foreach (var nested in nestedTypes)
-            {
-                types.Add(nested);
-                depths.Add(depths[i] + 1);
-            }
-        }
+            foreach (var nested in Reader.GetTypeDefinition(types[i]).GetNestedTypes())
+                if (HasCompilerName(nested))
+                    types.Add(nested);
         var bodies = new List<TableBody>();
         foreach (var type in types)
         {
@@ -1491,6 +1557,7 @@ internal sealed class ReflectionSummarizer
                     if (shape.Model == FieldModel.None || shape.Root != table.Root)
                         continue;
                     table.IndexOf(shape.Key);
+                    table.FollowsMore |= shape.Variable;
                     bool interpret;
                     if (insn.OpCode is ILOpCode.Ldflda or ILOpCode.Ldsflda)
                     {
@@ -1531,7 +1598,10 @@ internal sealed class ReflectionSummarizer
                 if (summary.OverBudget || summary.StackShapeMismatch || body.Generic)
                 {
                     foreach (string key in body.Touched)
+                    {
                         states[key].Opaque = true;
+                        states[key].GaveUp |= summary.OverBudget;
+                    }
                     continue;
                 }
                 interpreter.CommitSink(states);
@@ -1554,6 +1624,7 @@ internal sealed class ReflectionSummarizer
         {
             var state = states[key];
             text.Append(key).Append(state.Opaque ? " o" : "").Append(state.ArrayEscaped ? " e" : "")
+                .Append(state.GaveUp ? " g" : "")
                 .Append(state.HoldsArray ? " a" : "").Append(state.ElementWritten ? " w" : "")
                 .Append(' ').Append(state.Length).Append(':');
             foreach (var c in state.Values)
@@ -1665,8 +1736,10 @@ internal sealed class SummaryInterpreter
 {
     // Values of different categories never meet in a well-typed local or stack slot; a
     // join that mixes them marks a slot the summary cannot follow. Type, member, parameter
-    // and assembly share one category because each is a custom-attribute provider.
-    private enum Category : byte { None, Member, String, Int, Sequence, Delegate, Object, Closure }
+    // and assembly share one category because each is a custom-attribute provider. An array of
+    // members passes for one of them and, since a field may hold it beside other arrays, for a
+    // sequence.
+    private enum Category : byte { None, Member, MemberArray, String, Int, Sequence, Delegate, Object, Closure }
 
     internal enum CliDefault : byte { Unknown, Zero, Null }
 
@@ -1813,7 +1886,7 @@ internal sealed class SummaryInterpreter
     private Dictionary<int, RValue>? _typeWrites;
     private readonly bool _annotatedReturn;
     private Dictionary<string, RValue> _fieldReads = new();
-    private bool _budget, _stackShape, _newEscape, _heapChanged;
+    private bool _budget, _stackShape, _newEscape, _heapChanged, _followedMore, _gaveUp;
     private int _visits, _reruns, _null = -1;
 
     private List<RValue> _stack = new();
@@ -1954,6 +2027,10 @@ internal sealed class SummaryInterpreter
         }
         _malformed = malformed;
     }
+
+    /// <summary>Whether what only FollowsMore follows may have cost a value that the body has
+    /// without it: one pushed out at a limit, or the length or a position of a filtered list.</summary>
+    internal bool Incomplete => _followedMore && (_gaveUp || _budget);
 
     internal ReflectionSummary Run()
     {
@@ -2774,7 +2851,7 @@ internal sealed class SummaryInterpreter
                 return named;
             }
             case ReflectionOp.ObjectGetType:
-                return TypeOfObject(target, token, target.Unknown >= 0 ? ReceiverTypeToken(IndexOf(offset)) : 0);
+                return TypeOfObject(target, token, IndexOf(offset));
             case ReflectionOp.GetTypeFromHandle or ReflectionOp.MemberFromHandle or ReflectionOp.TypeInfoView
                 or ReflectionOp.TypeHandle:
                 return target;
@@ -2786,8 +2863,10 @@ internal sealed class SummaryInterpreter
                     return FreshArray(offset, SequenceOf(Snapshot(target), token));
                 if (call.Name is "AsEnumerable" or "Cast")
                     return target;
-                if (call.Name is "GetEnumerator" or "Where" or "OfType")
+                if (call.Name == "GetEnumerator")
                     return Snapshot(target);
+                if (call.Name is "Where" or "OfType")
+                    return Filtered(Snapshot(target), token);
                 var element = Element(target, token);
                 if (api.Value >= 0)
                     return Join(element, Op(api.Value));
@@ -2892,16 +2971,17 @@ internal sealed class SummaryInterpreter
         return flags;
     }
 
-    // The runtime type of an object. A receiver the summary does not know contributes the
-    // static type it was read with, when ReceiverTypeToken finds one.
-    private RValue TypeOfObject(RValue value, int token, int staticType = 0)
+    // The runtime type of an object. A value that leaves its type open contributes the static
+    // type the call at the given index read it with, when ReceiverTypeToken finds one.
+    private RValue TypeOfObject(RValue value, int token, int call = -1)
     {
         var result = RValue.None;
+        var open = new RValue(null, value.Unknown);
         for (int k = 0; k < value.Count; k++)
         {
             int id = value.Alternatives![k];
             var t = Terms[id];
-            result = Join(result, t.Kind switch
+            var type = t.Kind switch
             {
                 TermKind.ExactObject or TermKind.Closure => Known(Term(TermKind.TypeToken, t.Token, null, t.Number)),
                 TermKind.ObjectOfType => ValueOf(t.Children[0]),
@@ -2912,12 +2992,18 @@ internal sealed class SummaryInterpreter
                 TermKind.Allocation => ArrayObjectType((int)t.Number, token),
                 TermKind.Null => RValue.None,
                 _ => Unknown(UnknownReason.CallResult, token),
-            });
+            };
+            if (type.IsKnown && t is not { Kind: TermKind.ExactObject, Number: ReflectionSummary.InexactBox })
+                result = Join(result, type);
+            else
+                open = Join(open, type);
         }
-        if (value.Unknown >= 0)
-            result = Join(result, staticType == 0 ? new RValue(null, value.Unknown)
-                : Known(Term(TermKind.TypeToken, staticType, null, ReflectionSummary.StaticReceiver,
-                    new[] { Child(new RValue(null, value.Unknown)) })));
+        if (!open.IsEmpty)
+        {
+            int staticType = call < 0 ? 0 : ReceiverTypeToken(call);
+            result = Join(result, staticType == 0 ? open
+                : Known(Term(TermKind.TypeToken, staticType, null, ReflectionSummary.StaticReceiver, new[] { Child(open) })));
+        }
         return result.IsEmpty ? Unknown(UnknownReason.CallResult, token) : result;
     }
 
@@ -3060,6 +3146,29 @@ internal sealed class SummaryInterpreter
         return Unknown(UnknownReason.CallResult, token);
     }
 
+    // A filter drops and moves elements, so beside a sequence whose positions are known the
+    // result may be one of any length that holds any of them anywhere. Elements that form no
+    // union leave only the sequence. A later use may need the one length or position that this
+    // gives up.
+    private RValue Filtered(RValue sequence, int token)
+    {
+        if (!_s.FollowsMore || !HasPositions(sequence))
+            return sequence;
+        _followedMore = _gaveUp = true;
+        var element = Element(sequence, token);
+        return IsBudget(element) ? sequence
+            : Join(sequence, Known(Term(TermKind.TypeArray, 0, null, -1, new[] { Child(element) })));
+    }
+
+    private bool HasPositions(RValue sequence)
+    {
+        for (int k = 0; k < sequence.Count; k++)
+            if (Terms[sequence.Alternatives![k]] is { Kind: TermKind.TypeArray, Number: > 0 } or { Kind: TermKind.WrittenArray }
+                or { Kind: TermKind.Enumeration, Number: (long)ReflectionOp.GetGenericArguments or (long)ReflectionOp.GetParameters })
+                return true;
+        return false;
+    }
+
     // The sequences a copy can hold: a value that is no modeled sequence copies unknown
     // elements.
     private RValue SequenceOf(RValue value, int token)
@@ -3100,8 +3209,32 @@ internal sealed class SummaryInterpreter
         var operands = new RValue[args.Length];
         for (int k = 0; k < args.Length; k++)
             operands[k] = Snapshot(args[k]);
+        // An array type is retained only for the ranks that are known.
+        _gaveUp |= api.Kind == ReflectionOpKind.Instantiate && HasManyTuples(operands[api.Types])
+            || api.Op == ReflectionOp.MakeArrayType && api.Arity >= 0 && IsBudget(operands[api.Arity]);
         _recorded[i] = new RSite(insn.Offset, insn.Token, api, call.HasThis ? Snapshot(receiver) : RValue.None,
             operands, TypeArgument(insn.Token), Returned(result));
+    }
+
+    // Whether the type arguments may be more tuples than a consumer forms. A term with children
+    // can stand for several types.
+    private bool HasManyTuples(RValue arguments)
+    {
+        for (int k = 0; k < arguments.Count; k++)
+        {
+            int tuples = 1;
+            foreach (int child in Terms[arguments.Alternatives![k]].Children)
+            {
+                int types = 0;
+                foreach (int id in ValueOf(child).Alternatives ?? Array.Empty<int>())
+                    if (Terms[id].Kind != TermKind.Null)
+                        types += Terms[id].Children.Length == 0 ? 1 : ReflectionSummarizer.MaxAlternatives + 1;
+                tuples *= Math.Max(types, 1);
+                if (tuples > ReflectionSummarizer.MaxAlternatives)
+                    return true;
+            }
+        }
+        return false;
     }
 
     // What a call returns: a fresh array holds its source, whatever happens to it later.
@@ -3218,6 +3351,8 @@ internal sealed class SummaryInterpreter
         // whatever the receiver.
         var value = RValue.None;
         var table = _s.TableOf(shape.Root);
+        _followedMore |= table is { FollowsMore: true };
+        _gaveUp |= table?.Done is { } done && done.TryGetValue(shape.Key, out var held) && held.GaveUp;
         if (table is not null && !table.AllOpaque)
         {
             if (!table.Complete)
@@ -3385,6 +3520,7 @@ internal sealed class SummaryInterpreter
     internal void CommitSink(Dictionary<string, ReflectionSummarizer.FieldState> states)
     {
         var sink = _sink!;
+        sink.Table.FollowsMore |= _followedMore;
         // An allocation stored into two fields is written through either.
         var owners = new Dictionary<int, int>();
         foreach (string key in sink.Keys)
@@ -3394,6 +3530,7 @@ internal sealed class SummaryInterpreter
         foreach (string key in sink.Keys)
         {
             var state = states[key];
+            state.GaveUp |= _gaveUp;
             if (sink.Values.TryGetValue(key, out var value))
                 state.Values.Add(new ReflectionSummarizer.FieldContribution { Source = this, Value = value });
             if (sink.Sites.TryGetValue(key, out var sites))
@@ -3805,7 +3942,7 @@ internal sealed class SummaryInterpreter
                     break;
                 default:
                     // An array-returning lookup such as GetMember: some element of it.
-                    result = Join(result, _categories[id] == Category.Member
+                    result = Join(result, _categories[id] is Category.Member or Category.MemberArray
                         ? Known(Term(TermKind.Element, 0, null, -1, new[] { id }))
                         : Opcode(ILOpCode.Ldelem_ref));
                     break;
@@ -4304,6 +4441,9 @@ internal sealed class SummaryInterpreter
                 return Category.Int;
             case TermKind.Null or TermKind.Set:
                 return Category.None;
+            case TermKind.Lookup when number == (long)ReflectionOp.GetMember:
+            case TermKind.Accessor when number == (long)ReflectionAccessor.All:
+                return Category.MemberArray;
             case TermKind.TypeArray or TermKind.Allocation or TermKind.FieldArray or TermKind.Enumeration
                 or TermKind.WrittenArray:
                 return Category.Sequence;
@@ -4357,14 +4497,13 @@ internal sealed class SummaryInterpreter
             return b;
         if (b.IsEmpty || Same(a, b))
             return a;
-        if (IsBudget(a))
-            return a;
-        if (IsBudget(b))
-            return b;
         var alternatives = MergeSorted(a.Alternatives, b.Alternatives);
         int unknown = a.Unknown >= 0 ? a.Unknown : b.Unknown;
-        if (alternatives.Length > ReflectionSummarizer.MaxAlternatives || Mixes(alternatives))
+        if (IsBudget(a) || IsBudget(b) || alternatives.Length > ReflectionSummarizer.MaxAlternatives || Mixes(alternatives))
+        {
+            GiveUp(alternatives);
             return Unknown(UnknownReason.Budget);
+        }
         if (a.Unknown >= 0 && b.Unknown >= 0 && a.Unknown != b.Unknown)
         {
             var representative = _unknowns[unknown];
@@ -4376,20 +4515,36 @@ internal sealed class SummaryInterpreter
     private bool IsBudget(RValue value) =>
         value.Count == 0 && value.Unknown >= 0 && _unknowns[value.Unknown].Reason == UnknownReason.Budget;
 
+    // An unknown number serves a use as any number does, except as an array's rank (RecordSite).
+    // Any other value is lost, and a store through a lost array goes unseen.
+    private void GiveUp(int[] alternatives)
+    {
+        foreach (int id in alternatives)
+        {
+            var t = Terms[id];
+            _gaveUp |= t.Kind is not (TermKind.Null or TermKind.Int);
+            if (t.Kind == TermKind.FieldArray)
+                _sink!.Touch(_sink.Table.Keys[(int)t.Number]);
+        }
+    }
+
     private bool Mixes(int[] alternatives)
     {
         var seen = Category.None;
+        bool memberArray = false;
         foreach (int id in alternatives)
         {
             var category = _categories[id];
             if (category == Category.None)
                 continue;
-            if (seen == Category.None)
+            if (category == Category.MemberArray)
+                memberArray = true;
+            else if (seen == Category.None)
                 seen = category;
             else if (seen != category)
                 return true;
         }
-        return false;
+        return memberArray && seen is not (Category.None or Category.Member or Category.Sequence);
     }
 
     private static bool Same(RValue a, RValue b)

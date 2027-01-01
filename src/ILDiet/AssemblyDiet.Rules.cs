@@ -639,7 +639,7 @@ internal sealed partial class AssemblyDiet
             if (other.ConstructedOwners is { } owners) (ConstructedOwners ??= new()).UnionWith(owners);
         }
         internal bool Unknown, HasObjectOwners, HasOpenTypeSignatures, HasOpenMethodSignatures;
-        internal bool HasNullValues, HasNonArrayArgumentValues;
+        internal bool HasNullValues;
         internal bool HasUnknownOwner => Unknown || HasObjectOwners;
         internal void Add(SummaryValue other)
         {
@@ -659,11 +659,10 @@ internal sealed partial class AssemblyDiet
             HasOpenTypeSignatures |= other.HasOpenTypeSignatures;
             HasOpenMethodSignatures |= other.HasOpenMethodSignatures;
             HasNullValues |= other.HasNullValues;
-            HasNonArrayArgumentValues |= other.HasNonArrayArgumentValues;
         }
     }
 
-    private static void CopyWrittenNonTypeState(SummaryValue target, SummaryValue source, bool includeNonArrayFlag)
+    private static void CopyWrittenNonTypeState(SummaryValue target, SummaryValue source)
     {
         target.Members.AddRange(source.Members);
         target.AddConstructedOwners(source);
@@ -677,8 +676,6 @@ internal sealed partial class AssemblyDiet
         target.HasObjectOwners |= source.HasObjectOwners;
         target.HasOpenTypeSignatures |= source.HasOpenTypeSignatures;
         target.HasOpenMethodSignatures |= source.HasOpenMethodSignatures;
-        if (includeNonArrayFlag)
-            target.HasNonArrayArgumentValues |= source.HasNonArrayArgumentValues;
     }
 
     private static RValue SiteOperand(RSite site, sbyte slot) => slot switch
@@ -694,7 +691,25 @@ internal sealed partial class AssemblyDiet
         // TypeSpec tokens containing !n/!!n need the body's declaring context.
         // Cecil's module-level lookup has no owner for those parameter symbols.
         if (Node(caller)?.Body is { } body && body.Tokens.TryGetValue(token, out var contextual)) return contextual;
-        return caller.Module.LookupToken(token);
+        switch (caller.Module.LookupToken(token))
+        {
+            case TypeReference type: return InClassContext(type, caller.DeclaringType);
+            case GenericInstanceMethod method:
+                for (int i = 0; i < method.GenericArguments.Count; i++)
+                    method.GenericArguments[i] = InClassContext(method.GenericArguments[i], caller.DeclaringType);
+                return method;
+            case var other: return other;
+        }
+    }
+
+    // A value read from a compiler class's field keeps the tokens of the body that stored it.
+    // Their !n is the type parameter at the same position of the reader's class.
+    private TypeReference InClassContext(TypeReference reference, TypeDefinition type)
+    {
+        if (!type.HasGenericParameters || reference is not (TypeSpecification or GenericParameter)) return reference;
+        var context = new GenericInstanceType(type);
+        foreach (var parameter in type.GenericParameters) context.GenericArguments.Add(parameter);
+        return CloseAttributeArgument(reference, context) ?? reference;
     }
 
     private SummaryValue SummaryValueOf(MethodDefinition caller, ReflectionSummary summary, RValue value)
@@ -811,7 +826,8 @@ internal sealed partial class AssemblyDiet
                 var owners = Child(ReflectionSummary.LookupOwner);
                 var names = Child(ReflectionSummary.LookupName);
                 var flags = Child(ReflectionSummary.LookupFlags);
-                var types = Child(ReflectionSummary.LookupTypes);
+                var types = ParameterTypesOf(caller, summary, term.Children.Length > ReflectionSummary.LookupTypes
+                    ? summary.ValueOf(term.Children[ReflectionSummary.LookupTypes]) : RValue.None);
                 var arity = Child(ReflectionSummary.LookupArity);
                 SelectMembers(result, owners, names, (ReflectionOp)term.Number, flags, types, arity,
                     term.Children.Length > ReflectionSummary.LookupName && term.Children[ReflectionSummary.LookupName] >= 0);
@@ -1185,10 +1201,10 @@ internal sealed partial class AssemblyDiet
                     if (slots[i].Definite && slots[i].Index > maxDefiniteIndex)
                         maxDefiniteIndex = slots[i].Index;
                 }
-                CopyWrittenNonTypeState(result, baseValue, includeNonArrayFlag: true);
-                CopyWrittenNonTypeState(result, anyValue, includeNonArrayFlag: false);
+                CopyWrittenNonTypeState(result, baseValue);
+                CopyWrittenNonTypeState(result, anyValue);
                 foreach (var slotValue in slotValues)
-                    CopyWrittenNonTypeState(result, slotValue, includeNonArrayFlag: false);
+                    CopyWrittenNonTypeState(result, slotValue);
                 result.Unknown |= baseValue.Unknown || anyValue.Unknown;
 
                 foreach (var vector in baseValue.TypeArrays)
@@ -1276,11 +1292,6 @@ internal sealed partial class AssemblyDiet
             && result.Types.Count != 0)
             result.UnstructuredTypes.AddRange(result.Types);
         CarrySelectedAttributeTypeOwners(term, result);
-        result.HasNonArrayArgumentValues |= result.HasObjectOwners || result.Members.Count != 0
-            || result.Assemblies.Count != 0 || result.Strings.Count != 0 || result.Integers.Count != 0
-            || result.SymbolicAssemblyOwners.Count != 0
-            || result.Types.Count != 0 && result.TypeArrays.Count == 0 && result.SymbolicGenericArrays.Count == 0
-                && result.WrittenSymbolicGenericArrays.Count == 0;
         _summaryValues[id] = result;
         return result;
     }
@@ -1504,11 +1515,8 @@ internal sealed partial class AssemblyDiet
                     if (op == ReflectionOp.ActivatorCreateGeneric && (!method.IsPublic || method.Parameters.Count != 0)) continue;
                     if (op is ReflectionOp.RuntimeTypeDefaultStructCtor or ReflectionOp.RuntimeTypeDefaultCtor or ReflectionOp.RuntimeTypeCreateInstanceOfT
                         && method.Parameters.Count != 0) continue;
-                    if (!arity.Unknown && arity.Integers.Count == 1 && method.GenericParameters.Count != arity.Integers[0]) continue;
+                    if (OnlyIntegerValues(arity) && arity.Integers.Count == 1 && method.GenericParameters.Count != arity.Integers[0]) continue;
                     if (parameterTypes.TypeArrays.Count > 0 && !parameterTypes.Unknown
-                        && parameterTypes.SymbolicGenericArrays.Count == 0
-                        && parameterTypes.WrittenSymbolicGenericArrays.Count == 0
-                        && !parameterTypes.HasObjectOwners && !parameterTypes.HasNonArrayArgumentValues
                         && !(parameterTypes.HasNullValues && method.Parameters.Count == 0)
                         && !parameterTypes.TypeArrays.Any(a => a.Length == method.Parameters.Count)) continue;
                     if (!MatchesFlags(method.IsPublic, method.IsStatic, flags)) continue;
@@ -1622,7 +1630,7 @@ internal sealed partial class AssemblyDiet
         return vector;
     }
 
-    private void ApplyInstantiation(MethodDefinition caller, RSite site, SummaryValue target, SummaryValue arguments)
+    private void ApplyInstantiation(MethodDefinition caller, RSite site, int index, SummaryValue target, SummaryValue arguments)
     {
         // Site identities are negative; summary term identities are nonnegative.
         bool isMethod = site.Api.Op == ReflectionOp.MakeGenericMethod;
@@ -1630,7 +1638,7 @@ internal sealed partial class AssemblyDiet
             if (IsSymbolic(reference))
             {
                 if (HasSummaryArguments(arguments))
-                    QueueDemand(CloseProjectedGeneric(reference, arguments, caller, ~site.Offset, isMethod),
+                    QueueDemand(CloseProjectedGeneric(reference, arguments, caller, ~index, isMethod),
                         isMethod ? Demand.Metadata : Demand.Metadata | Demand.ArrayLayout | Demand.PreservedUse);
             }
             else if (!isMethod && Resolve(reference) is { } definition)
@@ -1648,9 +1656,9 @@ internal sealed partial class AssemblyDiet
     {
         // Register provider metadata before lookup work can visit its attributes.
         // Instance factories still wait for the settled binding pass in Drain.
-        foreach (var site in summary.Sites)
-            if (site.Api.Recognized && ReflectionRoutes.ReadsReflectedAttributes(site.Api.Kind))
-                RegisterSelectedAttributeSite(caller, summary, site);
+        for (int i = 0; i < summary.Sites.Length; i++)
+            if (summary.Sites[i].Api is { Recognized: true } read && ReflectionRoutes.ReadsReflectedAttributes(read.Kind))
+                RegisterSelectedAttributeSite(caller, summary, i);
         ApplySelectedAttributeSites(metadataOnly: true);
         _summaryValues.Clear();
         foreach (var site in summary.TypeWrites)
@@ -1671,9 +1679,10 @@ internal sealed partial class AssemblyDiet
             foreach (var type in SummaryValueOf(caller, summary, site.Argument).Types)
                 QueueDemand(type, demand);
         }
-        foreach (var site in summary.Sites)
+        for (int i = 0; i < summary.Sites.Length; i++)
         {
             Spend();
+            var site = summary.Sites[i];
             var api = site.Api;
             if (!api.Recognized) { _summaryUnknown++; continue; }
             _reflectionRules++;
@@ -1697,7 +1706,7 @@ internal sealed partial class AssemblyDiet
             var target = SummaryValueOf(caller, summary, SiteOperand(site, api.Target));
             // Formation contributes bindings even when its metadata result is discarded.
             if (api.Kind == ReflectionOpKind.Instantiate)
-                ApplyInstantiation(caller, site, target, SummaryValueOf(caller, summary, SiteOperand(site, api.Types)));
+                ApplyInstantiation(caller, site, i, target, SummaryValueOf(caller, summary, SiteOperand(site, api.Types)));
             bool executes = api.Kind is ReflectionOpKind.Execute or ReflectionOpKind.Bind or ReflectionOpKind.Construct;
             if (executes && api.Op == ReflectionOp.GetUninitializedObject)
                 foreach (var allocated in target.Types) NoteAttributeAllocation(allocated);
@@ -1763,7 +1772,7 @@ internal sealed partial class AssemblyDiet
                     if (ApplyActivationSite(api.Op, target, flags, arguments, directDefault, out var remainingFlags)) continue;
                     flags = remainingFlags;
                 }
-                var types = SummaryValueOf(caller, summary, SiteOperand(site, api.Types));
+                var types = ParameterTypesOf(caller, summary, SiteOperand(site, api.Types));
                 var arity = SummaryValueOf(caller, summary, SiteOperand(site, api.Arity));
                 bool hasName = api.Kind != ReflectionOpKind.Construct && api.Name != ReflectionApi.Absent;
                 SelectMembers(selected, target, names, api.Op, flags, types, arity, hasName);
@@ -1845,6 +1854,49 @@ internal sealed partial class AssemblyDiet
     private bool IsPlainTypeof(ReflectionSummary summary, RValue value, SummaryValue types) => value.IsKnown
         && Array.TrueForAll(value.Alternatives!, id => summary.Terms[id] is { Kind: TermKind.TypeToken, Number: 0 })
         && types.Types.TrueForAll(type => type is not TypeSpecification && Resolve(type) is { HasGenericParameters: false });
+
+    // The types that a typeof or a type argument names, or null when the value may be anything else or mentions a
+    // type parameter. Only these may narrow a selection. The converter can know less of any other value: the
+    // body that instantiations share knows nothing that comes out of a type with a type parameter.
+    private List<TypeReference>? TokenTypes(MethodDefinition caller, ReflectionSummary summary, RValue value)
+    {
+        if (!value.IsKnown) return null;
+        var types = new List<TypeReference>();
+        foreach (int id in value.Alternatives!)
+        {
+            if (summary.Terms[id].Kind == TermKind.Null) continue;
+            if (summary.Terms[id] is not ({ Kind: TermKind.TypeToken, Number: 0 } or { Kind: TermKind.MethodSpecArg }))
+                return null;
+            var named = SummaryTerm(caller, summary, id, new HashSet<int>());
+            if (named.Unknown || named.Types.Exists(HasSymbolicSummaryType)) return null;
+            types.AddRange(named.Types);
+        }
+        return types;
+    }
+
+    private bool IsClosedClass(TypeReference reference) => reference is GenericInstanceType
+        || reference is not TypeSpecification && Resolve(reference) is { HasGenericParameters: false };
+
+    // The parameter types of a lookup, unknown unless the converter knows the length of each list as well.
+    private SummaryValue ParameterTypesOf(MethodDefinition caller, ReflectionSummary summary, RValue value)
+    {
+        var types = SummaryValueOf(caller, summary, value);
+        types.Unknown |= !HasKnownLength(caller, summary, value);
+        return types;
+    }
+
+    private bool HasKnownLength(MethodDefinition caller, ReflectionSummary summary, RValue value) => value.IsKnown
+        && Array.TrueForAll(value.Alternatives!, id => summary.Terms[id] switch
+        {
+            { Kind: TermKind.Null } => true,
+            { Kind: TermKind.TypeArray } list => list.Number == list.Children.Length,
+            // A store at an unknown index of a value that the converter does not know hides the length too.
+            { Kind: TermKind.WrittenArray } list => list.Children[1] < 0
+                && HasKnownLength(caller, summary, summary.ValueOf(list.Children[0])),
+            { Kind: TermKind.Enumeration, Number: (long)ReflectionOp.GetGenericArguments } list =>
+                TokenTypes(caller, summary, summary.ValueOf(list.Children[0]))?.TrueForAll(IsClosedClass) == true,
+            _ => false,
+        });
 
     private static bool IsActivationOperation(ReflectionOp op) => op is ReflectionOp.ActivatorCreate
         or ReflectionOp.ActivatorCreateGeneric or ReflectionOp.ActivatorCreateNamed or ReflectionOp.AssemblyCreateInstance
