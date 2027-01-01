@@ -33,6 +33,15 @@
 # Constant-name InvokeMember keeps the bodies of the method, accessor and default
 # member it selects while unselected siblings stay signature-only stubs.
 # Annotated Type arguments retain callable library members through inherited and nested scopes.
+# Annotated TypeInfo slots retain members as Type slots do. An iterator's variables keep the
+# members of a type, of an array's types and of the base types that the runtime gives an array
+# and an enum across yield. In an async method, more types than a union follows hide neither
+# one that the method names nor what another variable holds: an override, whose inherited
+# attribute is read with an unboxed inherit flag. More numbers than a union follows hide no
+# array rank that the method names. Where instantiations share a method, the closed base of a
+# type with a type parameter selects every attribute of a parameter and every overload. What a
+# filter leaves of a list of parameter types selects a constructor of any length, and what it
+# leaves of a list of unlike kinds keeps its first type.
 # Generic parameter annotations preserve the requested members of each concrete argument.
 # Type annotations keep reflected members on derived classes and interface implementations.
 # Reachable DynamicDependency attributes retain selected bodies and their trimmed metadata.
@@ -78,6 +87,7 @@ DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|invoke-member-prefix:${DN2
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|annotated-type-prefix:${DN2CPP_BEFORE_ANNOTATED_TYPE_PARAMETERS:-}"
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|generic-parameter-prefix:${DN2CPP_BEFORE_GENERIC_PARAMETER_CONTRACTS:-}"
 DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|type-contract-prefix:${DN2CPP_BEFORE_TYPE_CONTRACTS:-}"
+DN2CPP_GATE_EXTRA_CONTEXT="$DN2CPP_GATE_EXTRA_CONTEXT|type-storage-prefix:${DN2CPP_BEFORE_TYPE_STORAGE_CONTRACTS:-}|typeinfo-prefix:${DN2CPP_BEFORE_TYPEINFO_CONTRACTS:-}"
 DN2CPP_GATE_EXTRA_INPUTS="$DN2CPP_GATE_EXTRA_INPUTS samples/dotnet/ReflectInvoke/ReturnParameterAttributesSubset.cs gates/reflection-gate-inputs.py"
 DN2CPP_GATE_EXTRA_INPUTS="$DN2CPP_GATE_EXTRA_INPUTS gates/fixtures/ildiet-metadata-validation/StrippingLevelValidation.Intercepts.cs gates/fixtures/ildiet-metadata-validation/intercept_retention.py"
 gate_python -c 'pass' >/dev/null || gate_skip "no working Python 3 interpreter for ILDiet validation"
@@ -584,6 +594,16 @@ gate_extra_asserts() {
         gate_output compare "$out/type-storage-prefix.$axis.stdout" "$before.stdout" || return $?
         gate_output byte-witness "$capture" --count 1 --policy crlf 'type storage contracts=11/13/17/19/23/29/31/37/41' \
             'preserved generic dispatch=original/draft/draft' || return $?
+        before="$out/typeinfo-before.$axis"
+        if [ "$axis" = native ]; then
+            DN2CPP_BEFORE_TYPEINFO_CONTRACTS=1 gate_capture_ok "$before" run_bounded "$out/ILDietControl$EXE_EXT" || return $?
+        else
+            DN2CPP_BEFORE_TYPEINFO_CONTRACTS=1 gate_capture_ok "$before" gate_run_oracle "$_CG_APP" || return $?
+        fi
+        gate_output select "$capture" "$out/typeinfo-prefix.$axis.stdout" \
+            --before 'TypeInfo contracts and yield=43/47/53/59/61/67/71/73/1/79/2/83/True' --policy crlf || return $?
+        gate_output compare "$out/typeinfo-prefix.$axis.stdout" "$before.stdout" || return $?
+        gate_output byte-witness "$capture" --count 1 --policy crlf 'TypeInfo contracts and yield=43/47/53/59/61/67/71/73/1/79/2/83/True' || return $?
     done
     if grep -Eq '^// .*Explicit(Getter|Setter|Field)Target::\.ctor( |$)' "$out"/generated*.cpp "$out"/generated.h; then
         echo 'FAIL: a property annotation overrode the explicit accessor or backing-field mask' >&2
@@ -1174,7 +1194,8 @@ echo "== Constructor-only reflection constructs signature-selected types and kee
         gate_output witness "$native" --count any --policy crlf repeated-local=default \
             repeated-published=default repeated-copy=default repeated-type=identity acyclic-initialized=exact \
             'repeated array allocations end' || return 1
-        gate_output witness "$native" 'boxed flags constructor' 'boxed nonPublic constructor' --policy crlf || return $?
+        gate_output witness "$native" 'boxed flags constructor' 'boxed nonPublic constructor' \
+            'filtered parameters constructor' 'filtered type constructor' --policy crlf || return $?
         for type in RepeatedLocalTarget RepeatedPublishedTarget RepeatedCopiedTarget RepeatedIdentityTarget; do
             grep -Eqw "${type}_SelectedDefault_m[0-9]+" "$out"/generated*.cpp "$out"/generated.h \
                 || { echo "FAIL: repeated allocation lost $type's selected constructor body" >&2; return 1; }

@@ -167,6 +167,9 @@ internal static class Program
         Document<string> draft = original.Edit();
         Console.WriteLine("preserved generic dispatch=" + original.Label() + "/" + draft.Label()
             + "/" + ((IEditable<string>)draft).Label());
+        if (Environment.GetEnvironmentVariable("DN2CPP_BEFORE_TYPEINFO_CONTRACTS") == "1")
+            return;
+        Report("TypeInfo contracts and yield", () => string.Join("/", TypeStorageContracts.RunInfo()));
     }
 
     private static object? ReadSize(ITypeContract target) =>

@@ -260,3 +260,16 @@ public static class TypeContractStorage
     [System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicMethods)]
     public static System.Type Static = null!;
 }
+
+public sealed class WantedNoteAttribute : System.Attribute { }
+
+public sealed class OtherNoteAttribute(string text) : System.Attribute
+{
+    public string Text { get; } = text;
+}
+
+// The program's Assembly.GetTypes keeps the attribute constructors of its own types only.
+public static class NotedParameter
+{
+    public static void Read([WantedNote, OtherNote("other")] int value) { }
+}

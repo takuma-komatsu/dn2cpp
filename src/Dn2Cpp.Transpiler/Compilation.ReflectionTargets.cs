@@ -6509,7 +6509,7 @@ internal sealed partial class Compilation
 
         static bool HasAnnotation(FieldDefinition field, MetadataReader reader) =>
             ReflectionCoreContracts.ReadAccessedMembers(reader, field.GetCustomAttributes()) != AccessedMembers.None
-            && field.DecodeSignature(RawSignatureProvider.Instance, null) == "System.Type";
+            && ReflectionCoreContracts.CarriesAccessedMembers(field.DecodeSignature(RawSignatureProvider.Instance, null));
     }
 
     private static bool IsAnnotatedOwner(RResolved owners) =>

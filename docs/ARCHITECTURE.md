@@ -483,9 +483,9 @@ trailing parameter array accepts a compatible array by identity or packs the
 remaining arguments into an array of its declared element type. Passing
 arguments to a selected vararg constructor with no fixed parameters throws
 `NotSupportedException`.
-A `DynamicallyAccessedMembers` annotation on a `System.Type` parameter
-applies its member mask to each statically known closed type passed at a
-reachable call. For recognized CoreLib `Activator.CreateInstance(Type, ...)`
+A `DynamicallyAccessedMembers` annotation on a `System.Type` or `TypeInfo`
+parameter applies its member mask to each statically known closed type passed
+at a reachable call. For recognized CoreLib `Activator.CreateInstance(Type, ...)`
 overloads, the construction site supplies the constructor demand using the
 binding flags and argument count. ILDiet retains the definitions and bodies
 needed by the transpiler. Both match the attribute by namespace and name, including
