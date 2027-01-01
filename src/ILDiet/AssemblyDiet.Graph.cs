@@ -564,7 +564,7 @@ internal sealed partial class AssemblyDiet
             }
             if (operand.Op is not (Code.Call or Code.Callvirt or Code.Newobj)) continue;
             for (int parameter = 0; parameter < target.Parameters.Count; parameter++)
-                if (target.Parameters[parameter].ParameterType.FullName == "System.Type"
+                if (CarriesAccessedMembers(target.Parameters[parameter].ParameterType)
                     && AccessedMemberDemand(target, parameter) != Demand.None)
                 {
                     reflection = true;

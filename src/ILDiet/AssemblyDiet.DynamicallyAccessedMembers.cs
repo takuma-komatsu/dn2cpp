@@ -81,9 +81,12 @@ internal sealed partial class AssemblyDiet
         return (Demand)((ulong)(uint)members << AccessedMembersShift);
     }
 
+    private static bool CarriesAccessedMembers(TypeReference type) =>
+        ReflectionCoreContracts.CarriesAccessedMembers(WithoutModifiers(type).FullName);
+
     private Demand ReturnMemberDemand(MethodDefinition method)
     {
-        if (method.ReturnType.FullName != "System.Type")
+        if (!CarriesAccessedMembers(method.ReturnType))
             return Demand.None;
         var members = GetReflectionSummarizer(method.Module).ReturnMembers(
             MetadataTokens.MethodDefinitionHandle((int)method.MetadataToken.RID));
@@ -92,7 +95,7 @@ internal sealed partial class AssemblyDiet
 
     private Demand FieldMemberDemand(FieldReference reference)
     {
-        if (reference.FieldType.FullName != "System.Type"
+        if (!CarriesAccessedMembers(reference.FieldType)
             || ResolveMember(reference) is not FieldDefinition field || !_byModule.ContainsKey(field.Module))
             return Demand.None;
         var members = GetReflectionSummarizer(field.Module).FieldMembers(

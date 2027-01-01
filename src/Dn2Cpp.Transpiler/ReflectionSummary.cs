@@ -860,7 +860,7 @@ internal sealed class ReflectionSummarizer
         if (members == DynamicallyAccessedMemberTypes.None)
             members = Properties(row.GetDeclaringType()).Getters.GetValueOrDefault(method);
         return members != DynamicallyAccessedMemberTypes.None
-            && row.DecodeSignature(RawSignatureProvider.Instance, null).ReturnType == "System.Type"
+            && ReflectionCoreContracts.CarriesAccessedMembers(row.DecodeSignature(RawSignatureProvider.Instance, null).ReturnType)
             ? members : DynamicallyAccessedMemberTypes.None;
     }
 
@@ -871,7 +871,7 @@ internal sealed class ReflectionSummarizer
         if (members == DynamicallyAccessedMemberTypes.None)
             members = Properties(field.GetDeclaringType()).Fields.GetValueOrDefault(handle);
         return members != DynamicallyAccessedMemberTypes.None
-            && field.DecodeSignature(RawSignatureProvider.Instance, null) == "System.Type"
+            && ReflectionCoreContracts.CarriesAccessedMembers(field.DecodeSignature(RawSignatureProvider.Instance, null))
             ? members : DynamicallyAccessedMemberTypes.None;
     }
 
@@ -887,7 +887,7 @@ internal sealed class ReflectionSummarizer
             var members = ReflectionCoreContracts.ReadAccessedMembers(Reader, property.GetCustomAttributes());
             if (members == DynamicallyAccessedMemberTypes.None) continue;
             var signature = property.DecodeSignature(RawSignatureProvider.Instance, null);
-            if (signature.ReturnType != "System.Type") continue;
+            if (!ReflectionCoreContracts.CarriesAccessedMembers(signature.ReturnType)) continue;
             var accessors = property.GetAccessors();
             found ??= new PropertyContracts();
             if (!accessors.Getter.IsNil)
@@ -920,8 +920,8 @@ internal sealed class ReflectionSummarizer
         if (handle.Kind == HandleKind.FieldDefinition)
             tracks = FieldMembers((FieldDefinitionHandle)handle) != DynamicallyAccessedMemberTypes.None;
         else if (handle.Kind == HandleKind.MemberReference)
-            tracks = Reader.GetMemberReference((MemberReferenceHandle)handle)
-                .DecodeFieldSignature(RawSignatureProvider.Instance, null) == "System.Type";
+            tracks = ReflectionCoreContracts.CarriesAccessedMembers(Reader.GetMemberReference((MemberReferenceHandle)handle)
+                .DecodeFieldSignature(RawSignatureProvider.Instance, null));
         _typeStores.Add(token, tracks);
         return tracks;
     }
@@ -1071,7 +1071,7 @@ internal sealed class ReflectionSummarizer
             && _contracts?.IsCoreType(Reader, SRME.EntityHandle(info.DeclaringType), "Type") == true;
         // A modeled CoreLib Activator call selects constructors by visibility and arity.
         // Applying its parameter annotation as well would root the excluded overloads.
-        info.TracksTypeArguments = Array.IndexOf(info.Parameters, "System.Type") >= 0
+        info.TracksTypeArguments = Array.Exists(info.Parameters, ReflectionCoreContracts.CarriesAccessedMembers)
             && !(info.Api is { Recognized: true, Op: ReflectionOp.ActivatorCreate }
                 && _contracts?.IsCoreType(Reader, SRME.EntityHandle(info.DeclaringType), "Activator") == true);
         return info;
@@ -3256,7 +3256,7 @@ internal sealed class SummaryInterpreter
             return;
         RValue[]? types = null;
         for (int k = 0; k < args.Length; k++)
-            if (call.Parameters[k] == "System.Type" && args[k].Count > 0)
+            if (ReflectionCoreContracts.CarriesAccessedMembers(call.Parameters[k]) && args[k].Count > 0)
                 (types ??= new RValue[args.Length])[k] = Snapshot(args[k]);
         if (types is not null)
             (_typeArguments ??= new Dictionary<int, RValue[]>())[i] = types;
@@ -4805,6 +4805,9 @@ internal sealed class ReflectionCoreContracts
             return DynamicallyAccessedMemberTypes.None;
         return ReadAccessedMembers(reader, type.GetCustomAttributes());
     }
+
+    /// <summary>Whether an annotated parameter, return value, field or property of this type applies its member mask.</summary>
+    internal static bool CarriesAccessedMembers(string type) => type is "System.Type" or "System.Reflection.TypeInfo";
 
     internal static DynamicallyAccessedMemberTypes ReadAccessedMembers(MetadataReader reader, CustomAttributeHandleCollection attributes)
     {
