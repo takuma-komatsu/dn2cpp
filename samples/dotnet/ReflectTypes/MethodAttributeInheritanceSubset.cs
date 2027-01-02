@@ -31,7 +31,23 @@ static class Program
         Console.WriteLine("type-inherited=" + typeof(SelectedChild).GetCustomAttributes(typeof(SelectedAttribute), true).Length);
         Console.WriteLine("type-declared=" + typeof(SelectedChild).GetCustomAttributes(typeof(SelectedAttribute), false).Length);
         Console.WriteLine("type-non-inherited=" + typeof(SelectedChild).GetCustomAttributes(typeof(NonInheritedAttribute), true).Length);
+        var move = typeof(Hud).GetMethod(nameof(Hud.Move))!;
+        Console.WriteLine("property=" + typeof(Hud).GetProperty(nameof(Hud.Size))!.GetCustomAttribute<MemberAttribute>()?.Name);
+        Console.WriteLine("event=" + typeof(Hud).GetEvent(nameof(Hud.Changed))!.GetCustomAttribute<MemberAttribute>()?.Name);
+        Console.WriteLine("parameter=" + move.GetParameters()[0].GetCustomAttribute<MemberAttribute>()?.Name);
+        Console.WriteLine("return=" + move.ReturnParameter.GetCustomAttribute<MemberAttribute>()?.Name);
+        Console.WriteLine("instance-reader=" + typeof(Hud).GetProperty(nameof(Hud.Size))!.IsDefined(typeof(MemberAttribute), true));
+        Console.WriteLine("unnamed-type=" + HasMember(typeof(Hud).GetProperty(nameof(Hud.Width))!));
         Console.WriteLine("inherited method attributes end");
+    }
+
+    // The analysis does not see which property this reads, so no attribute keeps its constructor.
+    private static bool HasMember(PropertyInfo property)
+    {
+        foreach (var attribute in Attribute.GetCustomAttributes(property))
+            if (attribute is MemberAttribute)
+                return true;
+        return false;
     }
 
     private static void Read(MethodInfo method, string name)
@@ -81,12 +97,29 @@ static class Program
         public SingleAttribute(string name) : base(name) { }
     }
 
+    sealed class UnreadAttribute : Attribute { }
+
+    // Only the inheriting reads reach this constructor.
+    sealed class MemberAttribute : Attribute
+    {
+        public readonly string Name;
+        public MemberAttribute(string name) => Name = name;
+    }
+
     class Base<T>
     {
         [KeyDown("base-key"), Key("base-multi"), Single("base-single"), Local("base-local")]
         public virtual void Press() { }
         [KeyDown("base-generic")]
         public virtual void Generic<U>(U value) { }
+        [Member("base-property")]
+        public virtual int Size => 0;
+        [Unread]
+        public virtual int Width => 0;
+        [Member("base-event")]
+        public virtual event Action Changed { add { } remove { } }
+        [return: Member("base-return")]
+        public virtual int Move([Member("base-parameter")] int step) => step;
     }
 
     class Middle<T> : Base<T>
@@ -100,6 +133,10 @@ static class Program
         [KeyDown("hud-key"), Key("hud-multi")]
         public override void Press() { }
         public override void Generic<U>(U value) { }
+        public override int Size => 1;
+        public override int Width => 1;
+        public override event Action Changed { add { } remove { } }
+        public override int Move(int step) => step;
     }
 
     sealed class OtherHud : Base<int>

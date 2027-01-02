@@ -290,6 +290,11 @@ public class NamedOnlyBase { }
 
 public sealed class NamedOnlyDerived : NamedOnlyBase { }
 
+public class NotedWidget
+{
+    public virtual void Resize([NamedOnlyNote("overridden")] int size) { }
+}
+
 [Dn2Cpp.Scripting.Preserve]
 public sealed class NamedOnlyCodecAttribute<T> : Attribute { }
 

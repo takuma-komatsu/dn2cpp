@@ -112,12 +112,20 @@ constructors or named setters from otherwise unrelated providers. Ordinary
 static reachability and explicit preservation retain their existing authority.
 
 Attribute instance queries with `inherit=true` walk type bases and virtual method
-override chains, stopping at a new slot. Rows carry the concrete attribute type's
-declared `AttributeUsage`, or the CLR defaults when absent. Derived rows suppress
-base rows of the same attribute type unless multiple instances are allowed;
-non-inherited rows remain visible only on their declaring element. Selection
-retains constructors and named setters only for admitted rows. `IsDefined` never
-constructs an attribute, and `CustomAttributeData` reads only declared rows.
+override chains, stopping at a new slot. The static readers of `Attribute` and
+`CustomAttributeExtensions` also walk from a property or event through the method
+its getter (else setter) or add method overrides, and from a parameter to the same
+position of the overridden method. The instance readers of those three kinds stop
+at their own rows, as in .NET. As in NativeAOT, a walk inherits nothing from a
+member whose row the image does not retain. Where the constructor of an inherited
+attribute is not retained, a static read of those three kinds that names no
+attribute type passes the attribute; any other read is refused. Rows carry the
+concrete attribute type's declared `AttributeUsage`, or the CLR defaults when
+absent. Derived rows suppress base rows of the same attribute type unless multiple
+instances are allowed; non-inherited rows remain visible only on their declaring
+element. Selection retains constructors and named setters only for admitted rows,
+and the rows of the methods a walk passes. `IsDefined` never constructs an
+attribute, and `CustomAttributeData` reads only declared rows.
 
 A recognized `MakeGenericType` over a known closed argument tuple uses an existing
 AOT instantiation, then the runtime template when a clone can run every member

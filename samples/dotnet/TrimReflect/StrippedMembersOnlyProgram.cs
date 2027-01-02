@@ -94,6 +94,13 @@ Read("reflected closed class", () =>
     catch (PlatformNotSupportedException) { refused = true; }
     return type.Name + "/" + (refused != RuntimeFeature.IsDynamicCodeCompiled);
 });
+// The members of the base class are trimmed, which ends the walk for inherited attributes.
+Read("trimmed attribute base", () =>
+{
+    var method = ((Type)Hide(typeof(ShapeOf<>))).GetMethod((string)Hide("Kind"),
+        BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
+    return Attribute.IsDefined(method.ReturnParameter, typeof(ObsoleteAttribute)).ToString();
+});
 Console.WriteLine("starred receiver=" + HasParser(typeof(bool)));
 
 // Keep "*" apart from the named lookups whose runtime-owned rows it would also select.
@@ -168,4 +175,9 @@ static string ProducersName() => "Producers";
 sealed class RootedKind : ILibKind
 {
     public string Kind() => "rooted";
+}
+
+sealed class ShapeOf<T> : LibShape
+{
+    public override string Kind() => typeof(T).Name;
 }

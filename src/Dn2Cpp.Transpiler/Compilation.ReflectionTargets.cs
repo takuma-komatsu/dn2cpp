@@ -2180,11 +2180,13 @@ internal sealed partial class Compilation
                     NoteUserTypeofFrameworkType(filter.FullName);
         var known = open ? null : classes;
         bool inherit = api.Inherit >= 0 ? MayBeTrue(Operand(app, site, api.Inherit)) : api.DefaultInherit;
+        // The static readers also inherit through properties, events and parameters.
+        bool members = inherit && api.Target != ReflectionApi.Receiver;
         // A clone's closed base is an owner for lookups only; the clone's rows are its
         // template's.
         foreach (var e in owners.Items)
             if (!e.Inherited)
-                ReachOwnerAttributes(e, inherit, known, construct);
+                ReachOwnerAttributes(e, inherit, members, known, construct);
         string? ownerUnknown = OwnerUnknown(owners);
         if (ownerUnknown is null)
             return;
@@ -2223,14 +2225,15 @@ internal sealed partial class Compilation
         return classes;
     }
 
-    /// <summary>The rows of one owner: a type's or a generic definition's own and, with
-    /// <paramref name="inherit"/>, its bases'; a virtual method's override chain;
-    /// other members, parameters and assemblies serve only their declared rows.</summary>
-    private void ReachOwnerAttributes(REntity e, bool inherit, List<ClassInfo>? admitted, bool construct)
+    /// <summary>The rows of one owner: its own and, with <paramref name="inherit"/>, a type's
+    /// or a generic definition's bases' and a virtual method's overridden ones; with
+    /// <paramref name="members"/> also those a property, event or parameter inherits through
+    /// an override. Fields and assemblies serve only their declared rows.</summary>
+    private void ReachOwnerAttributes(REntity e, bool inherit, bool members, List<ClassInfo>? admitted, bool construct)
     {
         if (e.Kind == REntityKind.DefinitionMember && e.Metadata is { } metadata)
         {
-            ReachOwnerAttributes(metadata, inherit, admitted, construct);
+            ReachOwnerAttributes(metadata, inherit, members, admitted, construct);
             return;
         }
         switch (e.Kind)
@@ -2268,7 +2271,8 @@ internal sealed partial class Compilation
             {
                 var seen = new HashSet<ClassInfo>();
                 bool declared = true;
-                for (MethodInfo? level = method; level is not null; level = inherit ? AttributeBaseMethod(level) : null)
+                for (MethodInfo? level = method; level is not null;
+                    level = inherit ? ListAttributeBaseMethod(level) : null)
                 {
                     ReachAttributeRows(level.Module, level.Module.Reader.GetMethodDefinition(level.Handle).GetCustomAttributes(),
                         admitted, construct, declared, seen);
@@ -2278,13 +2282,20 @@ internal sealed partial class Compilation
             }
             case REntityKind.Parameter when e.Method is { Handle.IsNil: false } method:
             {
-                var reader = method.Module.Reader;
-                foreach (var ph in reader.GetMethodDefinition(method.Handle).GetParameters())
+                var seen = new HashSet<ClassInfo>();
+                bool declared = true;
+                for (MethodInfo? level = method; level is not null;
+                    level = members ? ListAttributeBaseMethod(level) : null)
                 {
-                    var parameter = reader.GetParameter(ph);
-                    if (parameter.SequenceNumber == e.Number + 1)
-                        ReachAttributeRows(method.Module, parameter.GetCustomAttributes(), admitted, construct,
-                            pseudo: PseudoAttributesOf(parameter.Attributes));
+                    var reader = level.Module.Reader;
+                    foreach (var ph in reader.GetMethodDefinition(level.Handle).GetParameters())
+                    {
+                        var parameter = reader.GetParameter(ph);
+                        if (parameter.SequenceNumber == e.Number + 1)
+                            ReachAttributeRows(level.Module, parameter.GetCustomAttributes(), admitted, construct,
+                                declared, seen, PseudoAttributesOf(parameter.Attributes));
+                    }
+                    declared = false;
                 }
                 break;
             }
@@ -2293,22 +2304,30 @@ internal sealed partial class Compilation
                     field.DeclaringClass.Module.Reader.GetFieldDefinition(field.Handle).GetCustomAttributes(), admitted, construct,
                     pseudo: PseudoAttributesOf(field.Attributes));
                 break;
-            case REntityKind.Property when e.Owner is { } owner:
-                ReachAttributeRows(owner.Module,
-                    owner.Module.Reader.GetPropertyDefinition((PropertyDefinitionHandle)e.Member).GetCustomAttributes(),
-                    admitted, construct);
+            case REntityKind.Property or REntityKind.Event when e.Owner is { } owner:
+            {
+                var seen = new HashSet<ClassInfo>();
+                bool declared = true;
+                for ((ClassInfo, EntityHandle)? level = (owner, e.Member); level is ({ } c, var member);
+                    level = members ? AttributeBaseMember(c, member) : null)
+                {
+                    if (!declared)
+                        ListAttributeBaseRow(new REntity { Kind = e.Kind, Owner = c, Member = member });
+                    var reader = c.Module.Reader;
+                    ReachAttributeRows(c.Module, member.Kind == HandleKind.PropertyDefinition
+                            ? reader.GetPropertyDefinition((PropertyDefinitionHandle)member).GetCustomAttributes()
+                            : reader.GetEventDefinition((EventDefinitionHandle)member).GetCustomAttributes(),
+                        admitted, construct, declared, seen);
+                    declared = false;
+                }
                 break;
-            case REntityKind.Event when e.Owner is { } owner:
-                ReachAttributeRows(owner.Module,
-                    owner.Module.Reader.GetEventDefinition((EventDefinitionHandle)e.Member).GetCustomAttributes(),
-                    admitted, construct);
-                break;
+            }
             case REntityKind.Assembly when e.Assembly is { } module:
                 ReachAttributeRows(module, module.Reader.GetAssemblyDefinition().GetCustomAttributes(), admitted, construct);
                 break;
             case REntityKind.TemplateMember when e is { Assembly: { } module, Lookup: { } lookup }:
                 foreach (var member in TemplateMetadataMembers(e))
-                    ReachOwnerAttributes(member, inherit, admitted, construct);
+                    ReachOwnerAttributes(member, inherit, members, admitted, construct);
                 break;
         }
     }

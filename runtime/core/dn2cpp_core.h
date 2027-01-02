@@ -3236,8 +3236,11 @@ struct Dn2CppAttrInfo
 // IsDefined(attrType, inherit). `member` is the reflected handle (a Dn2CppType,
 // Dn2CppFieldRef, Dn2CppMethodRef, Dn2CppPropRef or Dn2CppParamRef — dispatched on its
 // object header). A null attrType returns all attributes; otherwise the result is
-// filtered to attributes assignable to attrType (its instance is-a attrType). The
-// `inherit` flag walks type bases and virtual method overrides, respecting AttributeUsage.
+// filtered to attributes assignable to attrType (its instance is-a attrType). A nonzero
+// `inherit` walks type bases and virtual method overrides, respecting AttributeUsage;
+// DN2CPP_INHERIT_MEMBERS, which the static readers pass, also walks properties, events
+// and parameters through the overridden accessor or method.
+#define DN2CPP_INHERIT_MEMBERS 2
 Dn2CppArrayRef* dn2cpp_get_custom_attributes(Dn2CppObject* member, Dn2CppType* attrType, int32_t inherit = 0);
 // Typed-filter array form (GetCustomAttributes(Type) / GetCustomAttributes<T>()): a null
 // attrType means the named type isn't in the reachable set, so it matches nothing and the

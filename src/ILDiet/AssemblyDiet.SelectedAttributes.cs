@@ -125,12 +125,11 @@ internal sealed partial class AssemblyDiet
                 bool inherit = api.Inherit >= 0
                     ? MayHaveBooleanValue(SummaryValueOf(read.Caller, read.Summary, SiteOperand(read.Site, api.Inherit)), expected: true)
                     : api.DefaultInherit;
+                // The static readers also inherit through properties, events and parameters.
+                bool members = inherit && api.Target != ReflectionApi.Receiver;
                 if (metadataOnly)
                 {
-                    foreach (var parameter in owners.AttributeParameters)
-                        SelectAttributeProvider(parameter, classes, open, construct: false);
-                    foreach (var parameter in owners.AttributeReturns)
-                        SelectAttributeProvider(parameter, classes, open, construct: false);
+                    SelectAttributeParameters(owners, members, classes, open, construct: false);
                     continue;
                 }
                 bool construct = api.Kind == ReflectionOpKind.AttributeInstances;
@@ -149,17 +148,14 @@ internal sealed partial class AssemblyDiet
                 {
                     if (member is ICustomAttributeProvider provider)
                         SelectAttributeProvider(provider, classes, open, construct);
-                    // An override inherits the attributes of the methods it overrides.
-                    if (inherit && member is MethodDefinition { IsVirtual: true, IsNewSlot: false } method)
-                        foreach (var level in Ancestors(method.DeclaringType))
-                            foreach (var declaration in level.Methods)
-                                if (declaration.IsVirtual && SlotKey(declaration) == SlotKey(method))
-                                    SelectAttributeProvider(declaration, classes, open, construct);
+                    if (inherit && member is MethodDefinition method)
+                        foreach (var declaration in OverriddenDeclarations(method))
+                            SelectAttributeProvider(declaration, classes, open, construct);
+                    if (members)
+                        foreach (var inherited in InheritedProviders(member))
+                            SelectAttributeProvider(inherited, classes, open, construct);
                 }
-                foreach (var parameter in owners.AttributeParameters)
-                    SelectAttributeProvider(parameter, classes, open, construct);
-                foreach (var parameter in owners.AttributeReturns)
-                    SelectAttributeProvider(parameter, classes, open, construct);
+                SelectAttributeParameters(owners, members, classes, open, construct);
                 foreach (var module in owners.Assemblies)
                     SelectAttributeProvider(module.Assembly, classes, open, construct);
                 foreach (var reference in owners.SymbolicAssemblyOwners)
@@ -174,6 +170,59 @@ internal sealed partial class AssemblyDiet
             _summaryValues.Clear();
         }
         return _work.Count != 0 || _selectedAttributeSitesDirty;
+    }
+
+    // An override inherits the attributes of the methods it overrides.
+    private IEnumerable<MethodDefinition> OverriddenDeclarations(MethodDefinition method)
+    {
+        if (method is not { IsVirtual: true, IsNewSlot: false }) yield break;
+        foreach (var level in Ancestors(method.DeclaringType))
+            foreach (var declaration in level.Methods)
+                if (declaration.IsVirtual && SlotKey(declaration) == SlotKey(method))
+                    yield return declaration;
+    }
+
+    // A property or event inherits from those declaring the methods its accessor overrides.
+    private IEnumerable<ICustomAttributeProvider> InheritedProviders(IMemberDefinition member)
+    {
+        var accessor = member switch
+        {
+            PropertyDefinition property => property.GetMethod ?? property.SetMethod,
+            EventDefinition item => item.AddMethod,
+            _ => null,
+        };
+        if (accessor is null) yield break;
+        foreach (var declaration in OverriddenDeclarations(accessor))
+            if (member is PropertyDefinition)
+            {
+                foreach (var property in declaration.DeclaringType.Properties)
+                    if (property.GetMethod == declaration || property.SetMethod == declaration)
+                        yield return property;
+            }
+            else
+                foreach (var item in declaration.DeclaringType.Events)
+                    if (item.AddMethod == declaration)
+                        yield return item;
+    }
+
+    private void SelectAttributeParameters(SummaryValue owners, bool inherit, HashSet<TypeDefinition> filters,
+        bool open, bool construct)
+    {
+        foreach (var parameter in owners.AttributeParameters)
+        {
+            SelectAttributeProvider(parameter, filters, open, construct);
+            if (inherit && parameter.Method is MethodDefinition method)
+                foreach (var declaration in OverriddenDeclarations(method))
+                    if (parameter.Index < declaration.Parameters.Count)
+                        SelectAttributeProvider(declaration.Parameters[parameter.Index], filters, open, construct);
+        }
+        foreach (var result in owners.AttributeReturns)
+        {
+            SelectAttributeProvider(result, filters, open, construct);
+            if (inherit && result.Method is MethodDefinition method)
+                foreach (var declaration in OverriddenDeclarations(method))
+                    SelectAttributeProvider(declaration.MethodReturnType, filters, open, construct);
+        }
     }
 
     private void SelectAttributeProvider(ICustomAttributeProvider provider, HashSet<TypeDefinition> filters,

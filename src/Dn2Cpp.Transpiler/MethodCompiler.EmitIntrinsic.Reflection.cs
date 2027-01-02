@@ -3032,6 +3032,11 @@ internal sealed partial class MethodCompiler
         return false;
     }
 
+    /// <summary>The inherit value of a static reader, which also inherits through properties,
+    /// events and parameters; an omitted flag is true.</summary>
+    private string PopStaticAttributeInherit(bool hasFlag) =>
+        hasFlag ? $"(({Pop().Expr}) != 0 ? DN2CPP_INHERIT_MEMBERS : 0)" : "DN2CPP_INHERIT_MEMBERS";
+
     /// <summary>Emits the <c>static</c> attribute getters where the reflected element is an
     /// explicit first parameter rather than the receiver: <c>System.Attribute</c>'s and
     /// <c>CustomAttributeExtensions</c>' <c>GetCustomAttribute</c>/<c>GetCustomAttributes</c>/
@@ -3042,9 +3047,8 @@ internal sealed partial class MethodCompiler
     {
         TaintPlaceholderAttrFilter(declType, name, sig);
         var ps = sig.ParameterTypes;
-        string inherit = "1";
-        if (ps.Length > 0 && ps[^1] is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean })
-            inherit = Pop().Expr;
+        string inherit = PopStaticAttributeInherit(
+            ps.Length > 0 && ps[^1] is { Kind: TypeKind.Primitive, Primitive: PrimitiveTypeCode.Boolean });
         bool hasType = false;
         foreach (var p in ps)
             if (p.ToString() == "System.Type") { hasType = true; break; }

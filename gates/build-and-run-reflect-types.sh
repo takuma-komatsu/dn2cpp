@@ -1004,6 +1004,8 @@ gate_extra_asserts() {
         'other-override:inherited=base-key,base-multi,base-single' 'new-slot:inherited=' \
         'generic-method:inherited=base-generic' 'declared-data=KeyDownAttribute,KeyAttribute' 'fresh=True' \
         'selected-base=1' 'non-inherited=0' 'type-inherited=1' 'type-declared=0' 'type-non-inherited=0' \
+        'property=base-property' 'event=base-event' 'parameter=base-parameter' 'return=base-return' \
+        'instance-reader=False' 'unnamed-type=False' \
         'inherited method attributes end' || return 1
     grep -Fwxq -- '// SelectedAttribute::.ctor' "$out"/generated*.cpp \
         || { echo 'FAIL: inherited attribute constructor absent' >&2; return 1; }
