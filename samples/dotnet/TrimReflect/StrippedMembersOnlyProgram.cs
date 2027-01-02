@@ -85,6 +85,19 @@ Read("field and runtime template", () =>
     Type runtime = typeof(LibSignaturePayload<>).MakeGenericType(Type.GetType((string)Hide("System.String"), true));
     return made.Describe() + "/" + (field == made.GetType()) + "/" + (field == runtime) + "/" + (element == runtime);
 });
+// A class only a signature names still declares its constructor, without a body to run.
+Read("reflected closed class", () =>
+{
+    var type = (Type)Hide(typeof(LibPartSource).GetMethod("Part").ReturnType);
+    bool refused = false;
+    try { Activator.CreateInstance(type); }
+    catch (PlatformNotSupportedException) { refused = true; }
+    return type.Name + "/" + (refused != RuntimeFeature.IsDynamicCodeCompiled);
+});
+Console.WriteLine("starred receiver=" + HasParser(typeof(bool)));
+
+// Keep "*" apart from the named lookups whose runtime-owned rows it would also select.
+static bool HasParser(Type type) => Array.Exists(type.GetMember("*"), member => member.Name == "TryParse");
 
 [MethodImpl(MethodImplOptions.NoInlining)]
 static object Hide(object value) => value;

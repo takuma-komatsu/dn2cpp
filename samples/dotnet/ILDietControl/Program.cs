@@ -170,7 +170,16 @@ internal static class Program
         if (Environment.GetEnvironmentVariable("DN2CPP_BEFORE_TYPEINFO_CONTRACTS") == "1")
             return;
         Report("TypeInfo contracts and yield", () => string.Join("/", TypeStorageContracts.RunInfo()));
+        if (Environment.GetEnvironmentVariable("DN2CPP_BEFORE_NAMED_ONLY_ATTRIBUTES") == "1")
+            return;
+        Report("named-only type attributes", () =>
+            typeof(NamedOnlyDerived).GetCustomAttribute<NamedOnlyNoteAttribute>()?.Text + "/"
+            + typeof(NamedOnlyView<>).Name + "/"
+            + MarkedArgument(typeof(NamedOnlyData)));
     }
+
+    // The analysis does not see which type this reads, so nothing else brings the row's types.
+    private static object? MarkedArgument(Type type) => type.GetCustomAttributesData()[0].ConstructorArguments[0].Value;
 
     private static object? ReadSize(ITypeContract target) =>
         target.GetType().InvokeMember("Size", BindingFlags.Instance | BindingFlags.Public | BindingFlags.GetProperty,
@@ -498,3 +507,10 @@ internal sealed class RuntimeNamed : Shape
 
     public static string Value() => "runtime-value";
 }
+
+internal sealed class UseAttribute<T> : Attribute { }
+
+// These rows need the identities of the codecs, not their preserved constructors.
+[Select(typeof(NamedOnlyCodecAttribute<short>), Field = typeof(System.Collections.Generic.List<NamedOnlyCodecAttribute<int>>))]
+[Use<NamedOnlyCodecAttribute<long>>]
+internal sealed class NamedOnlyView<T> { }

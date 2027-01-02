@@ -2531,8 +2531,12 @@ internal sealed partial class MethodCompiler
             {
                 Pop();
                 Emit("dn2cpp_throw_platform_not_supported(\"MethodBase.MethodHandle is not available in AOT-compiled code\");");
+                // Unreachable; stack typing only — the value-struct dummy names the
+                // RuntimeMethodHandle layout, so force its (fieldful) emission.
+                if (sig.ReturnType is { Kind: TypeKind.Class, Class: { } handleCls })
+                    Comp.NoteForceEmit(handleCls);
                 string ct = CppTypes.Of(sig.ReturnType);
-                Push(CppTypes.KindOf(sig.ReturnType), ct, $"{ct}{{}}"); // unreachable; stack typing only
+                Push(CppTypes.KindOf(sig.ReturnType), ct, $"{ct}{{}}");
                 return true;
             }
             // FieldInfo raw-word long-tail.

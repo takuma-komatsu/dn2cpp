@@ -47,6 +47,8 @@
 # BFloat16 rounds the destination conversion; a failed source conversion clears its
 # out value and throws NullReferenceException for a null one.
 # Decimal casts round directly to Half and BFloat16, including Half underflow and overflow.
+# The integer types' own Log10 accepts zero and refuses a negative value. Generic code reads
+# a nuint operand of Log10 as unsigned.
 source "$(dirname "$0")/_common.sh"
 DN2CPP_GATE_EXTRA_CONTEXT="${DN2CPP_GATE_EXTRA_CONTEXT:-}|static-impl-selection-prefix:${DN2CPP_BEFORE_STATIC_IMPL_SELECTION:-}|scalar-leaf-prefix:${DN2CPP_BEFORE_SCALAR_NUMERIC_LEAVES:-}|numeric-corelib-prefix:${DN2CPP_BEFORE_NUMERIC_CORELIB:-}"
 
@@ -91,6 +93,7 @@ gate_extra_asserts() {
         'decimal half subnormal=0000/0001 overflow=7BFF/7C00 negative-zero=8000' \
         'decimal bfloat16 above-midpoint=3F81' 'bfloat16 int saturating=40E0 truncating=40E0' \
         'static below a listing class default/default' 'static inherited by a listing class hides/hides' \
+        'integer log10=9/0/1/19 negative=value generic=19' \
         'leaf-write:f32-7F800001:2:4=True:4:A500800001A5' \
         'leaf-write:f32-FF812345:2:4=True:4:A500812345A5' \
         'leaf-sign:-2147483648=-1:-1:2'

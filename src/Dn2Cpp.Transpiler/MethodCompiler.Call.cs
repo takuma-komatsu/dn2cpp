@@ -3399,14 +3399,14 @@ internal sealed partial class MethodCompiler
                 // at TSelf's REAL storage width (a sub-word value is narrowed out of
                 // its int32-promoted slot first, so sbyte -1 popcounts 8 bits, and
                 // the ZeroCounts answer the storage width for 0). A signed TSelf's
-                // Log2 raises the ArgumentOutOfRangeException .NET pins for a
-                // negative input (zero stays the no-throw 0). Float Log2 resolves
-                // to std::log2.
-                case "Log2" or "PopCount" or "LeadingZeroCount" or "TrailingZeroCount" when !isFloat:
+                // Log2 and Log10 raise the ArgumentOutOfRangeException .NET pins for
+                // a negative input (zero stays the no-throw 0). The float forms
+                // resolve to std::log2 and std::log10.
+                case "Log2" or "Log10" or "PopCount" or "LeadingZeroCount" or "TrailingZeroCount" when !isFloat:
                 {
                     EmitBitCountOp(callee.Name, Pop(), StorageBitWidth(p0.Primitive),
                         ct, CppTypes.KindOf(p0),
-                        signedLog2Throws: p0.Primitive is PrimitiveTypeCode.SByte
+                        signedLogThrows: p0.Primitive is PrimitiveTypeCode.SByte
                             or PrimitiveTypeCode.Int16 or PrimitiveTypeCode.Int32
                             or PrimitiveTypeCode.Int64 or PrimitiveTypeCode.IntPtr);
                     return true;

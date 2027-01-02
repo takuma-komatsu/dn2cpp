@@ -38,14 +38,14 @@ internal sealed partial class MethodCompiler
 
         // Single-operand counts: delegate to the shared builtin emitter. The result
         // type follows the signature (TSelf, e.g. uint for uint.PopCount). The
-        // signed types' Log2 raises ArgumentOutOfRangeException on a negative
+        // signed types' logarithms raise ArgumentOutOfRangeException on a negative
         // input, matching int.Log2/long.Log2 (BitOperations.Log2 never routes
         // here — its declaring type doesn't match above).
-        if (name is "TrailingZeroCount" or "LeadingZeroCount" or "Log2" or "PopCount"
+        if (name is "TrailingZeroCount" or "LeadingZeroCount" or "Log2" or "Log10" or "PopCount"
                 && sig.ParameterTypes.Length == 1)
         {
             EmitBitCountOp(name, Pop(), width, retCt, retKind,
-                signedLog2Throws: declType is "System.Int32" or "System.Int64");
+                signedLogThrows: declType is "System.Int32" or "System.Int64");
             return true;
         }
 
@@ -71,30 +71,32 @@ internal sealed partial class MethodCompiler
         return false;
     }
 
-    // Emits a single-operand bit-count op (TrailingZeroCount, LeadingZeroCount,
-    // Log2, PopCount) as the matching clang builtin over an already-popped operand
-    // of the given bit width, pushing the count as retCt/retKind. .NET defines the
-    // zero input — *ZeroCount return the bit width and Log2 returns 0 — whereas
-    // __builtin_ctz/clz(0) are UB, so the zero case is an explicit guard; the
-    // operand is spilled because it appears several times in it. A sub-word width
-    // (8/16 — the generic-math TSelf forms) narrows the operand out of its
-    // int32-promoted slot before the 32-bit builtins run (a sign-extended sbyte must
-    // count 8 stored bits, not 32) and rebases LeadingZeroCount from the builtin's
-    // 32-bit position. signedLog2Throws is the SIGNED types' Log2 contract: a
-    // negative input raises ArgumentOutOfRangeException, checked at the operand's
-    // real storage width. BitOperations.Log2 (no throw — zero and the sign bit are
-    // plain data) and the unsigned types pass false.
+    // Emits a single-operand bit-count op (TrailingZeroCount, LeadingZeroCount, Log2,
+    // PopCount) as the matching clang builtin, and Log10 as its runtime helper, over
+    // an already-popped operand of the given bit width, pushing the count as
+    // retCt/retKind. .NET defines the zero input — *ZeroCount return the bit width
+    // and Log2 returns 0 — whereas __builtin_ctz/clz(0) are UB, so the zero case is
+    // an explicit guard; the operand is spilled because it appears several times in
+    // it. A sub-word width (8/16 — the generic-math TSelf forms) narrows the operand
+    // out of its int32-promoted slot before the 32-bit builtins run (a sign-extended
+    // sbyte must count 8 stored bits, not 32) and rebases LeadingZeroCount from the
+    // builtin's 32-bit position. signedLogThrows is the SIGNED types' Log2/Log10
+    // contract: a negative input raises ArgumentOutOfRangeException, checked at the
+    // operand's real storage width. BitOperations.Log2 (no throw — zero and the sign
+    // bit are plain data) and the unsigned types pass false.
     private void EmitBitCountOp(string name, StackEntry v, int width, string retCt, StackKind retKind,
-        bool signedLog2Throws = false)
+        bool signedLogThrows = false)
     {
-        string uct = width == 64 ? "uint64_t" : "uint32_t";
+        // A nuint occupies a signed intptr_t slot. Recover its unsigned bits before widening.
+        string uct = name == "Log10" && retCt == "intptr_t" && !signedLogThrows
+            ? "uintptr_t" : width == 64 ? "uint64_t" : "uint32_t";
         string ll = width == 64 ? "ll" : "";
         int builtinWidth = width == 64 ? 64 : 32;
         string narrowed = width switch { 8 => "(uint8_t)", 16 => "(uint16_t)", _ => "" };
         string lzAdjust = builtinWidth == width ? "" : $" - {builtinWidth - width}";
         string t = NewTemp(uct);
         Emit($"{t} = ({uct}){narrowed}({v.Expr});");
-        if (name == "Log2" && signedLog2Throws)
+        if (name is "Log2" or "Log10" && signedLogThrows)
         {
             string sct = width switch { 8 => "int8_t", 16 => "int16_t", 64 => "int64_t", _ => "int32_t" };
             string snarrow = width switch { 8 => "(uint8_t)", 16 => "(uint16_t)", _ => "" };
@@ -105,6 +107,7 @@ internal sealed partial class MethodCompiler
             "TrailingZeroCount" => $"({t} == 0 ? {width} : __builtin_ctz{ll}({t}))",
             "LeadingZeroCount" => $"({t} == 0 ? {width} : __builtin_clz{ll}({t}){lzAdjust})",
             "Log2" => $"({t} == 0 ? 0 : ({builtinWidth - 1} - __builtin_clz{ll}({t})))",
+            "Log10" => $"dn2cpp_integer_log10({t})",
             "PopCount" => $"__builtin_popcount{ll}({t})",
             _ => throw new InvalidOperationException(),
         };

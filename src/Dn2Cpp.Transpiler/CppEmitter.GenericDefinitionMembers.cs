@@ -6,18 +6,19 @@ internal sealed partial class CppEmitter
 {
     private sealed partial class TypeMetadataEmitter
     {
+        private readonly HashSet<string> _notedDefinitionMembers = new(StringComparer.Ordinal);
+
         private void NoteGenericDefinitionMemberTypes()
         {
-            var seen = new HashSet<string>(StringComparer.Ordinal);
             while (true)
             {
                 var pending = _constraintDefinitions.Where(p => p.Key.StartsWith("generic:", StringComparison.Ordinal)
-                    && !seen.Contains(p.Key)).ToList();
+                    && !_notedDefinitionMembers.Contains(p.Key)).ToList();
                 if (pending.Count == 0)
                     break;
                 foreach (var pair in pending)
                 {
-                    seen.Add(pair.Key);
+                    _notedDefinitionMembers.Add(pair.Key);
                     var owner = pair.Value;
                     var reader = owner.Module.Reader;
                     var definition = reader.GetTypeDefinition(owner.Handle);
@@ -93,18 +94,21 @@ internal sealed partial class CppEmitter
                     data.Flags = "(" + data.Flags + " | DN2CPP_TF_ENUM | DN2CPP_TF_VALUETYPE"
                         + (EnumHasFlagsAttribute(nestedOwner.Module, nestedOwner.Handle) ? " | DN2CPP_TF_FLAGS)" : ")");
                 }
-                // The definition's flags survive even when only its identity is retained.
+                // The definition's flags and attributes survive even when only its identity
+                // is retained.
                 bool context = _c.IsNullableContextEnclosure(key);
+                bool read = _c.ReadsAttributes && _c.IsUserModule(nestedOwner.Module);
                 var pseudo = Compilation.PseudoAttributesOf((System.Reflection.TypeAttributes)data.IlAttrs)
                     & _c.DemandedPseudoAttributes;
-                if (!available && (context || pseudo != Compilation.PseudoAttributes.None
+                if (!available && (read || context || pseudo != Compilation.PseudoAttributes.None
                     && _c.KeepsTypeAttributeMetadata(nestedOwner.Module, nestedOwner.Handle)))
                 {
                     var type = nestedOwner.Module.Reader.GetTypeDefinition(nestedOwner.Handle);
                     bool native = _e._metadataNativeRows;
                     _e._metadataNativeRows = data.Native;
                     (data.CustomAttrs, data.CustomAttrCount) = _e.BuildAttrTable(_sb, "context_" + CppNaming.GenericDefinitionStem(key),
-                        nestedOwner.Module, context ? type.GetCustomAttributes() : null, Compilation.AttributeRows.NullableContext, pseudo);
+                        nestedOwner.Module, read || context ? type.GetCustomAttributes() : null,
+                        read ? Compilation.AttributeRows.All : Compilation.AttributeRows.NullableContext, pseudo);
                     _e._metadataNativeRows = native;
                     data.IlAttrs = (uint)type.Attributes;
                     data.MetadataToken = System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(nestedOwner.Handle);

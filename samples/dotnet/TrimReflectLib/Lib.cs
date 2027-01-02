@@ -251,6 +251,9 @@ namespace TrimReflectLib
         public LibSignaturePayload<string>[] Payloads;
     }
 
+    public sealed class LibPartSource { public LibPart<int> Part() => null; }
+    public sealed class LibPart<T> { }
+
     public class LibSignatureBase { public virtual string Describe() => "base"; }
     public sealed class LibSignaturePayload<T> : LibSignatureBase
     {
