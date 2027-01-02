@@ -52,6 +52,7 @@ internal static class Program
 
     static T Diff<T>(T a, T b) where T : INumberBase<T> => a - b;       // op_Subtraction
     static T Negate<T>(T a) where T : INumberBase<T> => -a;            // op_UnaryNegation
+    static T Log10<T>(T a) where T : IBinaryInteger<T> => T.Log10(a);
 
     // op_LessThan / op_GreaterThan — the Enumerable.Min / Max shape.
     static T Min<T>(T[] xs) where T : INumber<T>
@@ -196,6 +197,16 @@ internal static class Program
                     BFloat16 truncating = BFloat16.CreateTruncating(7);
                     Console.WriteLine($"bfloat16 int saturating={BitConverter.BFloat16ToUInt16Bits(saturating):X4} truncating={BitConverter.BFloat16ToUInt16Bits(truncating):X4}");
                     GenericMathStaticAbstractGvm.StaticAbstractGenericMethod.__GateListingLevelEntry();
+                    string negativeLog = "none";
+                    try
+                    {
+                        negativeLog = int.Log10(int.Parse("-1")).ToString();
+                    }
+                    catch (ArgumentOutOfRangeException e)
+                    {
+                        negativeLog = e.ParamName;
+                    }
+                    Console.WriteLine($"integer log10={int.Log10(int.MaxValue)}/{uint.Log10(0u)}/{long.Log10(10L)}/{ulong.Log10(ulong.MaxValue)} negative={negativeLog} generic={Log10(nuint.MaxValue)}");
                 }
             }
         }

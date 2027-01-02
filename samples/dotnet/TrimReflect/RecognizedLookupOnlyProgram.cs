@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using TrimReflectLib;
@@ -79,6 +81,9 @@ internal static class Program
         Console.WriteLine("runtime shell methods=" + (resultGetter is not null) + "/" + (resultSetter is not null));
         Console.WriteLine("enum receiver=" + EnumTypeCode());
         Console.WriteLine("constructed receiver=" + (Construct(guard) is ReaderWriterLockSlim));
+        // Only this field names the instantiation, whose Create<TKey> names further generic definitions.
+        Console.WriteLine("signature receiver=" + typeof(GadgetHolder).GetField("Comparer")!.FieldType.GetMember("Create").Length);
+        Console.WriteLine("method handle=" + HasHandle(half));
     }
 
     // No other lookup selects a member of System.Enum.
@@ -86,6 +91,20 @@ internal static class Program
 
     // No other lookup selects a constructor that the runtime implements.
     private static object Construct(object like) => like.GetType().GetConstructor(Type.EmptyTypes)?.Invoke(null);
+
+    // No other code names RuntimeMethodHandle, whose values need a JIT.
+    private static bool HasHandle(MethodBase method)
+    {
+        try
+        {
+            _ = method.MethodHandle;
+            return RuntimeFeature.IsDynamicCodeCompiled;
+        }
+        catch (PlatformNotSupportedException)
+        {
+            return !RuntimeFeature.IsDynamicCodeCompiled;
+        }
+    }
 
     private static void ProbeReflectionProfile(string name)
     {
@@ -143,4 +162,5 @@ internal sealed class IdentityOnly
 internal sealed class GadgetHolder
 {
     public LibGadget Gadget;
+    public EqualityComparer<byte> Comparer;
 }

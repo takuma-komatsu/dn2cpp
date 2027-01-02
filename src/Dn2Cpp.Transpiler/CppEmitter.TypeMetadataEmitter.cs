@@ -1505,10 +1505,10 @@ internal sealed partial class CppEmitter
         }
 
         /// <summary>Notes the generic arguments of the type-infos
-        /// <see cref="EmitReferencedIntrinsicTypeInfos"/> defines, and the types their selected
-        /// rows name, until the set stops growing: an interface that joins there late brings
-        /// instantiations nothing else names, so their argument vectors are the first to name
-        /// those arguments.</summary>
+        /// <see cref="EmitReferencedIntrinsicTypeInfos"/> defines, and the types and generic
+        /// definitions their selected rows name, until the set stops growing: an interface
+        /// that joins there late brings instantiations nothing else names, so their argument
+        /// vectors are the first to name those arguments.</summary>
         private void NoteReferencedIntrinsicArguments(bool includeSignatureRelations = false)
         {
             while (true)
@@ -1519,8 +1519,13 @@ internal sealed partial class CppEmitter
                         foreach (var a in cls.Context.TypeArgs)
                             NoteReflectedType(a);
                     foreach (var method in ReferencedIntrinsicHelperRows(cls))
+                    {
                         NoteSelectedRow(method);
+                        NoteMemberMethodConstraints(method);
+                    }
                 }
+                if (_memberDefinitions is null)
+                    NoteGenericDefinitionMemberTypes();
                 var joined = ReferencedIntrinsicTypeInfos(includeSignatureRelations);
                 if (joined.SequenceEqual(_e._referencedIntrinsicTis))
                     return;

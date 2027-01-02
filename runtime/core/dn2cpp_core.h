@@ -4787,6 +4787,16 @@ inline T dn2cpp_math_abs_int(T v)
     return v < (T)0 ? (T)-v : v;
 }
 
+// The integer types' Log10: the exponent of the largest power of ten that is not
+// above the value, and 0 for 0.
+inline int32_t dn2cpp_integer_log10(uint64_t v)
+{
+    int32_t exponent = 0;
+    for (; v >= 10; v /= 10)
+        exponent++;
+    return exponent;
+}
+
 // Math.Clamp (integer and floating overloads): min > max raises
 // ArgumentException like .NET; otherwise the BCL's comparison chain, which
 // passes a NaN value through unchanged (both comparisons are false).

@@ -6,18 +6,19 @@ internal sealed partial class CppEmitter
 {
     private sealed partial class TypeMetadataEmitter
     {
+        private readonly HashSet<string> _notedDefinitionMembers = new(StringComparer.Ordinal);
+
         private void NoteGenericDefinitionMemberTypes()
         {
-            var seen = new HashSet<string>(StringComparer.Ordinal);
             while (true)
             {
                 var pending = _constraintDefinitions.Where(p => p.Key.StartsWith("generic:", StringComparison.Ordinal)
-                    && !seen.Contains(p.Key)).ToList();
+                    && !_notedDefinitionMembers.Contains(p.Key)).ToList();
                 if (pending.Count == 0)
                     break;
                 foreach (var pair in pending)
                 {
-                    seen.Add(pair.Key);
+                    _notedDefinitionMembers.Add(pair.Key);
                     var owner = pair.Value;
                     var reader = owner.Module.Reader;
                     var definition = reader.GetTypeDefinition(owner.Handle);

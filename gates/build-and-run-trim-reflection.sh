@@ -17,6 +17,8 @@
 # a class argument's base chain included, even when code uses another instantiation.
 # A closed generic only a rooted field names has its exact type and arguments.
 # A constant Type.GetType or Assembly.GetType name emits its type without bodies.
+# GetMember("*") on an unknown type finds the members of a type the runtime owns. The rows
+# of a runtime type that only a field names declare the generic definitions they name.
 source "$(dirname "$0")/_common.sh"
 source "$(dirname "$0")/_ildiet.sh"
 # Delegate name lookup refuses stripped receiver metadata even for a soft bind failure.
@@ -433,7 +435,7 @@ for mode in $strip_modes; do
     done
     gate_output witness "$strip_native" --count 1 --policy crlf \
         'used interface array -> 1/True/True/True' 'reflected closed field -> ILibFeed`1/Delegate/True' \
-        'field and runtime template -> String/True/True/True'
+        'field and runtime template -> String/True/True/True' 'starred receiver=True'
     [ "$mode" != conservative ] || continue
     if [ "$mode" = plain ]; then
         gate_output compare "$strip_native" "$strip_clr"
@@ -553,7 +555,7 @@ for mode in $lookup_modes; do
     gate_output prefix "$lookup_native" "$OUT/before-runtime-name.stdout" --before '== known owner with runtime member names ==' --policy crlf
     gate_output witness "$lookup_native" --count 1 --policy crlf 'runtime property found=True' \
         'runtime reads=17/19/23' 'runtime primitive=True' 'runtime private excluded=True' 'runtime shell methods=True/True' \
-        'enum receiver=Int32' 'constructed receiver=True'
+        'enum receiver=Int32' 'constructed receiver=True' 'signature receiver=2' 'method handle=True'
     if grep -Eq '^// TrimReflectLib\.(LibRuntimeNameFeedHolder::(get|set)_Feeds|LibLookupOperations::Hidden)( |$)|^// System\.Threading\.Tasks\.(Task|TaskCompletionSource)[^:]*::(get_Result|TrySetResult)( |$)' \
             "$OUT"/generated*.cpp "$OUT"/generated.h; then
         echo "FAIL: lookup alone or excluded binding flags retained a body: $mode" >&2; exit 1
