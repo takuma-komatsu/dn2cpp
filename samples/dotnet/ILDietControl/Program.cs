@@ -176,6 +176,10 @@ internal static class Program
             typeof(NamedOnlyDerived).GetCustomAttribute<NamedOnlyNoteAttribute>()?.Text + "/"
             + typeof(NamedOnlyView<>).Name + "/"
             + MarkedArgument(typeof(NamedOnlyData)));
+        // The lookup does not select the library method whose parameter has the attribute.
+        Report("library base attribute", () => typeof(NotedPanel).GetMethod(nameof(NotedPanel.Resize),
+            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)!
+            .GetParameters()[0].GetCustomAttribute<NamedOnlyNoteAttribute>()?.Text);
     }
 
     // The analysis does not see which type this reads, so nothing else brings the row's types.
@@ -514,3 +518,8 @@ internal sealed class UseAttribute<T> : Attribute { }
 [Select(typeof(NamedOnlyCodecAttribute<short>), Field = typeof(System.Collections.Generic.List<NamedOnlyCodecAttribute<int>>))]
 [Use<NamedOnlyCodecAttribute<long>>]
 internal sealed class NamedOnlyView<T> { }
+
+internal sealed class NotedPanel : NotedWidget
+{
+    public override void Resize(int size) { }
+}

@@ -629,7 +629,7 @@ internal sealed partial class MethodCompiler
         {
             var msig = MethodSpecSig(msh, methodArgs);
             var retType = msig.ReturnType; // IEnumerable<T>
-            string inherit = msig.ParameterTypes.Length == 2 ? Pop().Expr : "1";
+            string inherit = PopStaticAttributeInherit(msig.ParameterTypes.Length == 2);
             string element = Cast(Pop(), "Dn2CppObject*");
             var t = methodArgs[0];
             // A shared placeholder cannot stand in for the attribute filter's identity.

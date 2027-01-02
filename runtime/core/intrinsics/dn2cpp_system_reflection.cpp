@@ -11906,7 +11906,9 @@ static Dn2CppMethodRef* dn2cpp_attribute_base_method(Dn2CppMethodRef* method)
     for (const auto* type = dn2cpp_reflection_base(declaring); type != nullptr;
          type = dn2cpp_reflection_base(type))
     {
-        dn2cpp_require_metadata(type);
+        // Like NativeAOT, inherit nothing from a member that the image does not retain.
+        if ((type->flags & DN2CPP_TF_METADATA_STRIPPED) != 0)
+            continue;
         const auto reflection = type->reflection();
         for (int32_t i = 0; i < reflection.methodCount; i++)
         {
@@ -11922,6 +11924,13 @@ static Dn2CppMethodRef* dn2cpp_attribute_base_method(Dn2CppMethodRef* method)
             }
             auto* view = base.genericParamCount > 0
                 ? dn2cpp_make_methodref_defview(candidate, type) : dn2cpp_make_methodref(candidate, type);
+            // A definition's rows have no slot to compare.
+            if (dn2cpp_symbolic_method(row))
+            {
+                if (dn2cpp_symbolic_parameters_equal(method->method, candidate, method->reflectedType, true))
+                    return view;
+                continue;
+            }
             if (root == nullptr)
                 root = dn2cpp_methodref_get_base_definition(method);
             auto* candidateRoot = dn2cpp_methodref_get_base_definition(view);
@@ -11932,14 +11941,106 @@ static Dn2CppMethodRef* dn2cpp_attribute_base_method(Dn2CppMethodRef* method)
     return nullptr;
 }
 
+// The property `property` inherits from: the nearest one with a method that its getter, else
+// its setter, overrides.
+static Dn2CppObject* dn2cpp_attribute_base_property(Dn2CppPropRef* property)
+{
+    const auto accessor = property->getter != nullptr ? property->getter : property->setter;
+    if (accessor == nullptr)
+        return nullptr;
+    for (auto* method = dn2cpp_make_methodref(accessor, property->reflectedType);
+         (method = dn2cpp_attribute_base_method(method)) != nullptr;)
+    {
+        const auto* type = method->reflectedType;
+        const char* assembly = dn2cpp_ti_assembly_name(type);
+        const int32_t token = method->method->metadataToken;
+        auto is = [&](Dn2CppMetadataHandle<Dn2CppMethodInfo> row) {
+            return row != nullptr && (row == method->method
+                || dn2cpp_same_metadata_def(row->metadataToken, assembly, token, assembly));
+        };
+        const auto base = dn2cpp_property_tables(type).find_if([&](Dn2CppMetadataHandle<Dn2CppPropInfo> candidate) {
+            return is(candidate->getter) || is(candidate->setter);
+        });
+        if (base)
+            return reinterpret_cast<Dn2CppObject*>(dn2cpp_make_propref(base, type));
+    }
+    return nullptr;
+}
+
+// The same for an event and its add method.
+static Dn2CppObject* dn2cpp_attribute_base_event(Dn2CppEventRef* event)
+{
+    const auto adder = event->event->adder;
+    if (adder == nullptr)
+        return nullptr;
+    for (auto* method = dn2cpp_make_methodref(adder, event->reflectedType);
+         (method = dn2cpp_attribute_base_method(method)) != nullptr;)
+    {
+        const auto* type = method->reflectedType;
+        const auto reflection = type->reflection();
+        const int32_t token = method->method->metadataToken;
+        for (auto rows = reflection.events.scan(reflection.eventCount); rows; ++rows)
+        {
+            const auto base = *rows;
+            if (base->adder != nullptr && (base->adder == method->method || dn2cpp_same_metadata_def(
+                    base->adder->metadataToken, reflection.assemblyName, token, reflection.assemblyName)))
+                return reinterpret_cast<Dn2CppObject*>(dn2cpp_make_eventref(base, type));
+        }
+    }
+    return nullptr;
+}
+
+// A parameter, and the return parameter, take the one at the same position of the overridden
+// method.
+static Dn2CppObject* dn2cpp_attribute_base_parameter(Dn2CppParamRef* parameter)
+{
+    if (parameter->owner == nullptr)
+        return nullptr;
+    auto* method = dn2cpp_attribute_base_method(
+        reinterpret_cast<Dn2CppMethodRef*>(dn2cpp_paramref_member(parameter)));
+    if (method == nullptr)
+        return nullptr;
+    if (parameter->position < 0)
+        return dn2cpp_methodref_return_parameter(method);
+    const auto owner = Dn2CppParameterOwner::from_method(method);
+    return owner.wrap(owner.method->parameters[parameter->position], parameter->position);
+}
+
+// The element whose attributes `member` inherits next. The instance readers walk types and
+// methods; the static ones (`members`) also properties, events and parameters.
+static Dn2CppObject* dn2cpp_attribute_base(Dn2CppObject* member, bool members)
+{
+    if (member->type == &dn2cpp_type_type)
+    {
+        const auto* base = dn2cpp_reflection_base(reinterpret_cast<Dn2CppType*>(member)->typeInfo);
+        return base == nullptr ? nullptr : reinterpret_cast<Dn2CppObject*>(dn2cpp_get_type_from_handle(base));
+    }
+    if (member->type == &dn2cpp_methodinfo_type)
+        return reinterpret_cast<Dn2CppObject*>(
+            dn2cpp_attribute_base_method(reinterpret_cast<Dn2CppMethodRef*>(member)));
+    if (!members)
+        return nullptr;
+    if (member->type == &dn2cpp_propertyinfo_type)
+        return dn2cpp_attribute_base_property(reinterpret_cast<Dn2CppPropRef*>(member));
+    if (member->type == &dn2cpp_eventinfo_type)
+        return dn2cpp_attribute_base_event(reinterpret_cast<Dn2CppEventRef*>(member));
+    if (member->type == &dn2cpp_parameterinfo_type)
+        return dn2cpp_attribute_base_parameter(reinterpret_cast<Dn2CppParamRef*>(member));
+    return nullptr;
+}
+
 static std::vector<Dn2CppAttrInfo> dn2cpp_inherited_attributes(Dn2CppObject* member,
                                                             const Dn2CppTypeInfo* filter,
-                                                            bool firstOnly = false)
+                                                            bool members, bool firstOnly = false)
 {
     std::vector<Dn2CppAttrInfo> selected;
     std::vector<const Dn2CppTypeInfo*> seen;
+    // A read that names no type does not ask for an attribute that only an overridden property,
+    // event or parameter has. The walk passes one whose constructor the image does not retain.
+    const bool passesUnretained = filter == nullptr
+        && member->type != &dn2cpp_type_type && member->type != &dn2cpp_methodinfo_type;
     bool declared = true;
-    for (auto* level = member; level != nullptr;)
+    for (auto* level = member; level != nullptr; level = dn2cpp_attribute_base(level, members))
     {
         int32_t count;
         const auto table = dn2cpp_member_custom_attrs(level, &count);
@@ -11958,22 +12059,16 @@ static std::vector<Dn2CppAttrInfo> dn2cpp_inherited_attributes(Dn2CppObject* mem
                         duplicate = true;
             if (!duplicate)
             {
+                // An attribute that the walk passes still hides the ones further up.
+                seen.push_back(row.attrType);
+                if (!declared && passesUnretained && row.create == nullptr)
+                    continue;
                 selected.push_back(row);
                 if (firstOnly)
                     return selected;
-                seen.push_back(row.attrType);
             }
         }
         declared = false;
-        if (level->type == &dn2cpp_type_type)
-        {
-            const auto* base = dn2cpp_reflection_base(reinterpret_cast<Dn2CppType*>(level)->typeInfo);
-            level = base == nullptr ? nullptr : reinterpret_cast<Dn2CppObject*>(dn2cpp_get_type_from_handle(base));
-        }
-        else if (level->type == &dn2cpp_methodinfo_type)
-            level = reinterpret_cast<Dn2CppObject*>(dn2cpp_attribute_base_method(reinterpret_cast<Dn2CppMethodRef*>(level)));
-        else
-            break;
     }
     return selected;
 }
@@ -11985,7 +12080,7 @@ Dn2CppArrayRef* dn2cpp_get_custom_attributes(Dn2CppObject* member, Dn2CppType* a
     const Dn2CppTypeInfo* filter = dn2cpp_type_info_or_null(attrType);
     if (inherit != 0)
     {
-        const auto rows = dn2cpp_inherited_attributes(member, filter);
+        const auto rows = dn2cpp_inherited_attributes(member, filter, inherit == DN2CPP_INHERIT_MEMBERS);
         return dn2cpp_attr_table_to_array(rows.data(), static_cast<int32_t>(rows.size()), filter, member, nullptr);
     }
     return dn2cpp_attr_table_to_array(tab, count, filter, member, nullptr);
@@ -12014,7 +12109,7 @@ Dn2CppObject* dn2cpp_get_custom_attribute(Dn2CppObject* member, Dn2CppType* attr
     Dn2CppMetadataTable<Dn2CppAttrInfo> tab = dn2cpp_member_custom_attrs(member, &count);
     if (inherit != 0)
     {
-        const auto rows = dn2cpp_inherited_attributes(member, filter);
+        const auto rows = dn2cpp_inherited_attributes(member, filter, inherit == DN2CPP_INHERIT_MEMBERS);
         return dn2cpp_attr_table_to_single(rows.data(), static_cast<int32_t>(rows.size()), filter, member, nullptr);
     }
     return dn2cpp_attr_table_to_single(tab, count, filter, member, nullptr);
@@ -12026,7 +12121,7 @@ int32_t dn2cpp_is_defined(Dn2CppObject* member, Dn2CppType* attrType, int32_t in
         return 0; // named type absent from the reachable set -> not defined
     const Dn2CppTypeInfo* filter = dn2cpp_type_require(attrType);
     if (inherit != 0)
-        return dn2cpp_inherited_attributes(member, filter, true).empty() ? 0 : 1;
+        return dn2cpp_inherited_attributes(member, filter, inherit == DN2CPP_INHERIT_MEMBERS, true).empty() ? 0 : 1;
     int32_t count;
     Dn2CppMetadataTable<Dn2CppAttrInfo> tab = dn2cpp_member_custom_attrs(member, &count);
     for (int32_t i = 0; i < count; i++)

@@ -43,6 +43,7 @@
 # filter leaves of a list of parameter types selects a constructor of any length, and what it
 # leaves of a list of unlike kinds keeps its first type.
 # A library type the program only names by typeof answers attribute reads, inherited ones too.
+# An overriding method's parameter inherits the attribute of a trimmed library method's.
 # A type only an attribute on a generic definition names keeps no preserved constructor.
 # Generic parameter annotations preserve the requested members of each concrete argument.
 # Type annotations keep reflected members on derived classes and interface implementations.
@@ -616,7 +617,8 @@ gate_extra_asserts() {
             --before 'named-only type attributes=inherited/NamedOnlyView`1/ILDietControlLib.NamedOnlyArgument`1[System.Int32]' --policy crlf || return $?
         gate_output compare "$out/named-only-prefix.$axis.stdout" "$before.stdout" || return $?
         gate_output byte-witness "$capture" --count 1 --policy crlf \
-            'named-only type attributes=inherited/NamedOnlyView`1/ILDietControlLib.NamedOnlyArgument`1[System.Int32]' || return $?
+            'named-only type attributes=inherited/NamedOnlyView`1/ILDietControlLib.NamedOnlyArgument`1[System.Int32]' \
+            'library base attribute=overridden' || return $?
     done
     if grep -Eq '^// ILDietControlLib\.NamedOnlyCodecAttribute_(\$Cn)?Int(16|32|64)::\.ctor( |$)' "$out"/generated*.cpp "$out"/generated.h; then
         echo 'FAIL: an attribute on a generic definition kept the constructor of a type it names' >&2
