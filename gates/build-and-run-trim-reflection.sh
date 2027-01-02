@@ -15,7 +15,8 @@
 # A rooted interface that only a runtime name reaches keeps its implementers' rows.
 # An array of an interface only a reflected property type names keeps its relations,
 # a class argument's base chain included, even when code uses another instantiation.
-# A closed generic only a rooted field names has its exact type and arguments.
+# A closed generic only a rooted field names has its exact type and arguments. Creating a
+# class only a signature names refuses, and does not report that it has no constructor.
 # A constant Type.GetType or Assembly.GetType name emits its type without bodies.
 # GetMember("*") on an unknown type finds the members of a type the runtime owns. The rows
 # of a runtime type that only a field names declare the generic definitions they name.
@@ -435,7 +436,8 @@ for mode in $strip_modes; do
     done
     gate_output witness "$strip_native" --count 1 --policy crlf \
         'used interface array -> 1/True/True/True' 'reflected closed field -> ILibFeed`1/Delegate/True' \
-        'field and runtime template -> String/True/True/True' 'starred receiver=True'
+        'field and runtime template -> String/True/True/True' \
+        'reflected closed class -> LibPart`1/True' 'starred receiver=True'
     [ "$mode" != conservative ] || continue
     if [ "$mode" = plain ]; then
         gate_output compare "$strip_native" "$strip_clr"

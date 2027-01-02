@@ -273,3 +273,27 @@ public static class NotedParameter
 {
     public static void Read([WantedNote, OtherNote("other")] int value) { }
 }
+
+// The program names these types by typeof or through an attribute alone.
+public sealed class NamedOnlyNoteAttribute(string text) : System.Attribute
+{
+    public string Text { get; } = text;
+}
+
+public sealed class NamedOnlyMarkAttribute(System.Type target) : System.Attribute
+{
+    public System.Type Target { get; } = target;
+}
+
+[NamedOnlyNote("inherited")]
+public class NamedOnlyBase { }
+
+public sealed class NamedOnlyDerived : NamedOnlyBase { }
+
+[Dn2Cpp.Scripting.Preserve]
+public sealed class NamedOnlyCodecAttribute<T> : Attribute { }
+
+public sealed class NamedOnlyArgument<T> { }
+
+[NamedOnlyMark(typeof(NamedOnlyArgument<int>)), NamedOnlyCodec<byte>]
+public sealed class NamedOnlyData { }

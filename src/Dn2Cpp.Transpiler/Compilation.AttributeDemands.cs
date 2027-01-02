@@ -257,7 +257,7 @@ internal sealed partial class Compilation
             {
                 if (!_boundAttributeProviders.Add((provider.Module.Index, provider.Handle)))
                     break;
-                ReachClassAttributes(provider, reach: false, bound: true);
+                ReachClassAttributes(provider, bound: true);
                 changed = true;
             }
         }

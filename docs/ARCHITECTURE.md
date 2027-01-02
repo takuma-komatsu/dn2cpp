@@ -441,7 +441,10 @@ and argument tuple. For ordinary attribute rows, an instance read reaches
 constructors and named setters only on known owners. An unknown owner reports
 an unrecognized site without selecting new providers. Metadata and identity
 retained through ordinary inventory, copied-IL closure or explicit preservation
-remain available. A data read reaches no constructor or setter.
+remain available. In a program that reads attributes, a user type that the image
+only names keeps its rows too: a data read answers from them, and an instance
+read refuses one whose constructor is not retained. A data read reaches no
+constructor or setter.
 
 The Serializable, NonSerialized, In, Out and Optional flags supply argument-free
 attribute rows on retained user metadata. A type's Serializable marker needs

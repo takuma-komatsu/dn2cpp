@@ -2056,8 +2056,8 @@ internal sealed partial class Compilation
     /// <c>, Assembly, Version=…</c>. A CoreLib primitive, at any depth, is the primitive a
     /// signature decodes, so a closed generic keys the same instantiation a body names.
     /// An open generic definition retains its template owner; an unresolved type answers
-    /// the External type-name prefix. Only Discovery mints a closed
-    /// generic; a later decode finds the instantiations that exist.</summary>
+    /// the External type-name prefix. Only Discovery and <see cref="NoteIdentityAttributeRows"/>
+    /// mint a closed generic; a later decode finds the instantiations that exist.</summary>
     internal TypeDesc ResolveSerializedTypeName(string name)
     {
         try
@@ -2226,9 +2226,15 @@ internal sealed partial class Compilation
         || assembly.Equals("System.Runtime", StringComparison.OrdinalIgnoreCase)
         || assembly.Equals("netstandard", StringComparison.OrdinalIgnoreCase);
 
+    // Set while the rows of types that may have no more than an identity are noted.
+    private bool _notingIdentityRows;
+
+    private bool MintsSerializedTypes => Phase == EmitPhase.Discovery || _notingIdentityRows;
+
     /// <summary>The TypeDesc of a resolved serialized TypeDef: the class itself, or its
-    /// instantiation over <paramref name="args"/>. Only Discovery instantiates, since the
-    /// emit set closes after it; a later phase answers only an instantiation that
+    /// instantiation over <paramref name="args"/>. The emit set closes after Discovery, so
+    /// past it only <see cref="NoteIdentityAttributeRows"/> instantiates, whose types need
+    /// no more than an identity; any other decode answers only an instantiation that
     /// exists.</summary>
     private TypeDesc? SerializedTypeDesc(Module module, TypeDefinitionHandle handle, TypeDesc[]? args)
     {
@@ -2240,7 +2246,7 @@ internal sealed partial class Compilation
             return TypeDesc.MakeTemplate(module, handle);
         if (module.Reader.GetTypeDefinition(handle).GetGenericParameters().Count != args.Length)
             return null;
-        if (Phase == EmitPhase.Discovery)
+        if (MintsSerializedTypes)
             return TypeDesc.MakeClass(Instantiate(module, handle, args));
         return _instances.TryGetValue((module.Index, SRME.GetToken(handle)), out var byArgs)
             && byArgs.TryGetValue(args, out var existing)
@@ -2250,14 +2256,14 @@ internal sealed partial class Compilation
 
     /// <summary>The width a custom-attribute blob encodes a value of enum type
     /// <paramref name="type"/> at; Int32 for a type that is not a resolved enum. A closed
-    /// generic learns it is an enum with its shape, which Discovery completes here so the
-    /// reach-time decode reads the width the emit-time decode reads.</summary>
+    /// generic learns it is an enum with its shape, which the decode that mints it completes
+    /// here so that it reads the width the emit-time decode reads.</summary>
     internal PrimitiveTypeCode SerializedEnumUnderlying(TypeDesc type)
     {
         if (type.Kind != TypeKind.Class)
             return PrimitiveTypeCode.Int32;
         var cls = type.Class!;
-        if (cls.GenericArity > 0 && Phase == EmitPhase.Discovery)
+        if (cls.GenericArity > 0 && MintsSerializedTypes)
             CompleteShape(cls);
         return cls.IsEnum ? cls.EnumUnderlying : PrimitiveTypeCode.Int32;
     }
@@ -5610,9 +5616,10 @@ internal sealed partial class Compilation
     // attribute table, and System.Attribute gets the array handle a filter names.
     private bool _reflectionAttrUsed;
 
-    /// <summary>Whether an emitted enum carries its attribute rows. Interpreted code can read
-    /// them in an image whose own program does not.</summary>
-    internal bool ReadsEnumAttributes => _reflectionAttrUsed || _hotUpdateBase || RuntimeIL;
+    /// <summary>Whether an enum, and every user type the image gives an identity, carries its
+    /// attribute rows. Interpreted code can read them in an image whose own program does
+    /// not.</summary>
+    internal bool ReadsAttributes => _reflectionAttrUsed || _hotUpdateBase || RuntimeIL;
 
     // The full names of FRAMEWORK-module classes a reachable USER-module body names
     // with a type token (`ldtoken <type>` — typeof), or as the filter of an attribute
@@ -6139,17 +6146,19 @@ internal sealed partial class Compilation
             {
                 var cls = Classes[_unwalkedAttributeCursor];
                 if (IsUserModule(cls.Module))
-                    ReachClassAttributes(cls, reach: false, CarriesUnretainedRows(cls));
+                    ReachClassAttributes(cls, CarriesUnretainedRows(cls));
             }
             DrainReachability();
         }
         while (_unwalkedAttributeCursor != Classes.Count);
     }
 
-    /// <summary>Whether the image carries <paramref name="cls"/>'s unretained attribute rows:
+    /// <summary>Whether discovery notes <paramref name="cls"/>'s unretained attribute rows:
     /// every application class is emitted, a library class only once the program reaches a
     /// member of it or allocates it. A library loaded but unused therefore adds no
-    /// attribute type-info, and a hot-update base's contract does not move with it.</summary>
+    /// attribute type-info, and a hot-update base's contract does not move with it. A type
+    /// the program only names gets its rows once the identities are known
+    /// (<see cref="NoteIdentityAttributeRows"/>).</summary>
     private bool CarriesUnretainedRows(ClassInfo cls)
     {
         if (cls.Module == AppModule || _allocatedRefTypes.Contains(cls))
@@ -6162,38 +6171,61 @@ internal sealed partial class Compilation
         return false;
     }
 
-    /// <summary><see cref="ReachAttributesOf"/> over a class's own attributes and those of
-    /// its fields, methods, parameters and properties.</summary>
-    private void ReachClassAttributes(ClassInfo cls, bool reach, bool unretained = true, bool bound = false)
+    /// <summary><see cref="ReachDefinitionAttributes"/> over a class's definition, with the
+    /// rows the class carries.</summary>
+    private void ReachClassAttributes(ClassInfo cls, bool unretained = true, bool bound = false)
+    {
+        if (cls.Handle.IsNil)
+            return;
+        // A library type used only through reflection can expose fields without a reachable method.
+        if (!bound && FieldNullabilityDataUsed && (unretained || ReferencedTypes.Contains(cls) || _reflectionMetadataOwnersSeen.Contains(cls)))
+            NoteFieldNullabilityDefinition(cls.Module, cls.Handle);
+        ReachDefinitionAttributes(cls.Module, cls.Handle,
+            bound ? AttributeRows.Bound : unretained ? AttributeRows.All : AttributeRows.ReachedConstructors);
+    }
+
+    /// <summary>Notes what the attribute rows of a definition the image gives an identity
+    /// name: its type-info renders them however the program named the type.</summary>
+    internal void NoteIdentityAttributeRows(Module module, TypeDefinitionHandle handle)
+    {
+        // Bodies are closed. Specializations completed here or by later metadata
+        // walks can supply identities only, even on a preserved definition.
+        _preservationSeedingActive = false;
+        _notingIdentityRows = true;
+        ReachDefinitionAttributes(module, handle, AttributeRows.All);
+        _notingIdentityRows = false;
+        // A closed generic that only an argument names is a shell so far, which answers
+        // neither its base nor whether it is a value type.
+        CompletePendingSpecializations();
+    }
+
+    /// <summary><see cref="ReachAttributesOf"/> over a definition's own attributes and those
+    /// of its fields, methods, parameters, properties and events.</summary>
+    private void ReachDefinitionAttributes(Module module, TypeDefinitionHandle handle, AttributeRows rows)
     {
         try
         {
-            var reader = cls.Module.Reader;
-            var td = reader.GetTypeDefinition(cls.Handle);
-            // A library type used only through reflection can expose fields without a reachable method.
-            if (!bound && FieldNullabilityDataUsed && (unretained || ReferencedTypes.Contains(cls) || _reflectionMetadataOwnersSeen.Contains(cls)))
-                NoteFieldNullabilityDefinition(cls.Module, cls.Handle);
-            var rows = bound ? AttributeRows.Bound : unretained ? AttributeRows.All : AttributeRows.ReachedConstructors;
-            ReachAttributesOf(cls.Module, td.GetCustomAttributes(), reach, rows);
+            var reader = module.Reader;
+            var td = reader.GetTypeDefinition(handle);
+            ReachAttributesOf(module, td.GetCustomAttributes(), reach: false, rows);
             foreach (var fh in td.GetFields())
-                ReachAttributesOf(cls.Module, reader.GetFieldDefinition(fh).GetCustomAttributes(), reach, rows);
+                ReachAttributesOf(module, reader.GetFieldDefinition(fh).GetCustomAttributes(), reach: false, rows);
             foreach (var mh in td.GetMethods())
             {
                 var md = reader.GetMethodDefinition(mh);
-                ReachAttributesOf(cls.Module, md.GetCustomAttributes(), reach, rows);
+                ReachAttributesOf(module, md.GetCustomAttributes(), reach: false, rows);
                 foreach (var pph in md.GetParameters())
-                    ReachAttributesOf(cls.Module, reader.GetParameter(pph).GetCustomAttributes(), reach, rows);
+                    ReachAttributesOf(module, reader.GetParameter(pph).GetCustomAttributes(), reach: false, rows);
             }
             foreach (var ph in td.GetProperties())
-                ReachAttributesOf(cls.Module, reader.GetPropertyDefinition(ph).GetCustomAttributes(), reach, rows);
-            if (bound)
+                ReachAttributesOf(module, reader.GetPropertyDefinition(ph).GetCustomAttributes(), reach: false, rows);
+            if (_notingIdentityRows || rows == AttributeRows.Bound)
                 foreach (var eh in td.GetEvents())
-                    ReachAttributesOf(cls.Module, reader.GetEventDefinition(eh).GetCustomAttributes(), reach, rows);
+                    ReachAttributesOf(module, reader.GetEventDefinition(eh).GetCustomAttributes(), reach: false, rows);
         }
         catch (Exception e) when (!IsMustEscape(e))
         {
-            // A class without decodable metadata (e.g. a generic instance) just
-            // contributes no reflected attributes.
+            // Undecodable metadata contributes no reflected attributes.
         }
     }
 
@@ -6245,7 +6277,7 @@ internal sealed partial class Compilation
         AttributeRows rows = AttributeRows.All, bool identityOnlyStateMachines = false)
     {
         // A row only another route rendered is read by nothing unless attributes are read.
-        bool keep = reach || _reflectionAttrUsed;
+        bool keep = reach || _reflectionAttrUsed && !_notingIdentityRows;
         foreach (var da in DecodeCustomAttributes(module, handles, rows))
         {
             if (rows == AttributeRows.Bound)
@@ -6257,6 +6289,9 @@ internal sealed partial class Compilation
             {
                 EnsureCompleted(da.AttrClass);
                 NoteTypeIdentityClosure(TypeDesc.MakeClass(da.AttrClass), keepSeed: false);
+                // Nothing is reached anymore, so this row gets no factory to name its arguments.
+                if (_notingIdentityRows && AttributeArgumentMethods is null)
+                    continue;
             }
             if (reach)
             {

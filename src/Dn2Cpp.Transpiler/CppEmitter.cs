@@ -5695,9 +5695,10 @@ internal sealed partial class CppEmitter
                 // An emitted type: its own reflectable ti_ handle. A closed generic's is
                 // defined only where its instantiation's type-info is emitted. An enum's
                 // comes from the referenced types alone, whether or not the enum is in the
-                // emit set, so only the symbol answers for it.
+                // emit set, so only the symbol answers for it, as it does in a program that
+                // reads attributes, where a type may carry an identity alone.
                 var cls = td.Class!;
-                bool handled = cls.IsEnum
+                bool handled = cls.IsEnum || _c.ReadsAttributes
                     ? TypeInfoSymbolDefined(cls.CppTypeInfoName)
                     : _emit.Contains(cls)
                         && (cls.Context.TypeArgs.Length == 0 || TypeInfoSymbolDefined(cls.CppTypeInfoName));

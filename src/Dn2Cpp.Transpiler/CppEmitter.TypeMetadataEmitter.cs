@@ -1571,10 +1571,7 @@ internal sealed partial class CppEmitter
             do
             {
                 added = false;
-                foreach (var (module, handle) in _e.TopoOrder().Concat(_c.ReferencedTypes).Concat(_e._referencedIntrinsicTis)
-                    .Where(c => !c.Handle.IsNil && !_e.IsCanonicalWorld(c)).Select(c => (c.Module, c.Handle))
-                    .Concat(_c.TypeofOpenGenericDefs.Keys.Select(_c.OpenGenericDefHandleByName).OfType<(Module, TypeDefinitionHandle)>())
-                    .ToList())
+                foreach (var (module, handle) in IdentityDefinitions())
                 {
                     var reader = module.Reader;
                     for (var owner = reader.GetTypeDefinition(handle).GetDeclaringType(); !owner.IsNil && known.Add((module, owner));
@@ -1587,6 +1584,37 @@ internal sealed partial class CppEmitter
                             NoteConstraintDefinition(_c.GenericDefinitionKey(module, owner));
                     }
                 }
+                AdmitIdentityTypeInfos();
+                // Their attribute rows can name further nested types.
+                if (added && _c.ReadsAttributes)
+                    NoteIdentityAttributeRows();
+            } while (added);
+        }
+
+        // The definitions of the types that have an identity so far.
+        private List<(Module, TypeDefinitionHandle)> IdentityDefinitions()
+            => _e.TopoOrder().Concat(_c.ReferencedTypes).Concat(_e._referencedIntrinsicTis)
+                .Where(c => !c.Handle.IsNil && !_e.IsCanonicalWorld(c)).Select(c => (c.Module, c.Handle))
+                .Concat(_c.TypeofOpenGenericDefs.Keys.Select(_c.OpenGenericDefHandleByName).OfType<(Module, TypeDefinitionHandle)>())
+                .ToList();
+
+        private readonly HashSet<(Module, TypeDefinitionHandle)> _notedAttributeRows = new();
+
+        /// <summary>Declares what the attribute rows of every user type with an identity name.
+        /// Discovery noted only the classes it had seen, and bodies and the passes above name
+        /// more types; an attribute type named here brings rows of its own.</summary>
+        private void NoteIdentityAttributeRows()
+        {
+            bool added;
+            do
+            {
+                added = false;
+                foreach (var (module, handle) in IdentityDefinitions())
+                    if (_c.IsUserModule(module) && _notedAttributeRows.Add((module, handle)))
+                    {
+                        _c.NoteIdentityAttributeRows(module, handle);
+                        added = true;
+                    }
                 AdmitIdentityTypeInfos();
             } while (added);
         }
@@ -1882,10 +1910,17 @@ internal sealed partial class CppEmitter
                         ? _e.ClosedNestedTypeDisplay(c)
                         : Compilation.ReflectionTypeName(c);
                 var (attrs, token) = TypeIlMeta(c);
+                var typeAttrs = (Expr: "nullptr", Count: 0);
+                if (_c.ReadsAttributes && _c.IsUserModule(c.Module))
+                {
+                    _e._metadataNativeRows = _c.UsesNativeReflectionMetadata(c);
+                    typeAttrs = BuildTypeAttributeTable(c, attrs);
+                    _e._metadataNativeRows = false;
+                }
                 int activation = DeclaredCctorBits(c);
                 if (identityOnly)
                 {
-                    activation |= Unallocated | DefinitionUnretainedCctor(c.Module, c.Handle);
+                    activation |= Unallocated | OmittedCtorBits(c) | DefinitionUnretainedCctor(c.Module, c.Handle);
                     if (DeclaresConstructor(c, DeclarationBits(c.Module, c.Handle)))
                         activation |= CtorRowsTrimmed;
                     if (HasUnresolvedBaseOnChain(c))
@@ -1901,6 +1936,7 @@ internal sealed partial class CppEmitter
                     Methods = helperTable?.Expr ?? "nullptr", MethodCount = helperTable?.Count ?? 0,
                     Ctors = helperConstructors?.Expr ?? "nullptr", CtorCount = helperConstructors?.Count ?? 0,
                     Props = helperProperties?.Expr ?? "nullptr", PropCount = helperProperties?.Count ?? 0,
+                    CustomAttrs = typeAttrs.Expr, CustomAttrCount = typeAttrs.Count,
                     IlAttrs = unchecked((uint)attrs), MetadataToken = token,
                     AssemblyName = string.IsNullOrEmpty(c.Module.AssemblyName) ? null : c.Module.AssemblyName,
                     Activation = activation | (permanentAllocationRefusal ? AllocationUnsupported
@@ -1959,6 +1995,8 @@ internal sealed partial class CppEmitter
             if (_c.PlantUnmappedArrayGenericItfRows().Count > 0)
                 _e._referencedIntrinsicTis = ReferencedIntrinsicTypeInfos();
             CompleteSignatureTypeInfos();
+            if (_c.ReadsAttributes)
+                NoteIdentityAttributeRows();
             if (_c.ReadsDeclaringType)
                 CompleteEnclosingTypeInfos();
 
@@ -4437,7 +4475,7 @@ internal sealed partial class CppEmitter
             bool namedOnly = !_c.KeepsReflectionMetadata(cls);
             // Tokens cover every module; attribute factories also cover framework
             // types whose complete surface Low retains.
-            bool opaque = _e.IsOpaque(cls);
+            bool opaque = !CarriesOrdinaryAttributes(cls);
             bool fieldAttributes = _c.KeepsTypeAttributeMetadata(cls);
             bool decodeAttributes = !opaque || _c.FieldNullabilityDataUsed;
             var fieldHandles = new Dictionary<string, FieldDefinitionHandle>();
@@ -4692,7 +4730,7 @@ internal sealed partial class CppEmitter
             var rows = new List<MetadataRow>();
             bool appCls = cls.Module == _c.AppModule && !_e.IsOpaque(cls);
             // Attribute retention is independent of whether a member has an invoker.
-            bool attrCls = _c.KeepsTypeAttributeMetadata(cls) && !_e.IsOpaque(cls);
+            bool attrCls = _c.KeepsTypeAttributeMetadata(cls) && CarriesOrdinaryAttributes(cls);
             // Delegate identities survive ordinary row trimming.
             bool trim = !nativeImplementation && table.Role != MemberTableRole.Delegate && !appCls;
             List<(int Index, string Entry)>? adapters = null;
@@ -5138,7 +5176,7 @@ internal sealed partial class CppEmitter
                         continue;
                     int attrs = PropertyAccessorAttrs(reader, acc.Getter, acc.Setter) | (int)pd.Attributes << 16;
                     (string Expr, int Count) pca = ("nullptr", 0);
-                    if (_c.KeepsTypeAttributeMetadata(cls) && !_e.IsOpaque(cls))
+                    if (_c.KeepsTypeAttributeMetadata(cls) && CarriesOrdinaryAttributes(cls))
                         pca = _e.BuildAttrTable(_sb, $"{cls.CppName}_prp{rows.Count}", cls.Module, pd.GetCustomAttributes());
                     int prpToken = System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(ph);
                     _propertyRows.Add((cls, ph));
@@ -5423,15 +5461,21 @@ internal sealed partial class CppEmitter
                     _e._renamedSlotRows.Add((cls, null, i, filler));
         }
 
+        // Whether a type's rows carry its ordinary attributes. A full class's always do. An
+        // identity-only shell's must too when the program reads attributes: the program can
+        // name a user type without using anything else of it.
+        private bool CarriesOrdinaryAttributes(ClassInfo cls)
+            => !_e.IsOpaque(cls) || _c.ReadsAttributes && _c.IsUserModule(cls.Module);
+
         private (string Expr, int Count) BuildTypeAttributeTable(ClassInfo cls, int ilAttrs)
         {
             // A framework enum keeps its rows too: a serializer asks any enum for [Flags].
-            bool readEnum = cls.IsEnum && _c.ReadsEnumAttributes;
+            bool readEnum = cls.IsEnum && _c.ReadsAttributes;
             if (!readEnum && !_c.KeepsTypeAttributeMetadata(cls))
                 return ("nullptr", 0);
             var pseudo = Compilation.PseudoAttributesOf((System.Reflection.TypeAttributes)ilAttrs)
                 & _c.DemandedPseudoAttributes;
-            bool opaque = !cls.IsEnum && _e.IsOpaque(cls);
+            bool opaque = !cls.IsEnum && !CarriesOrdinaryAttributes(cls);
             bool bound = opaque && _c.ReadsBoundAttributesOn(cls);
             // Flags belong to the type identity. Reading them needs neither a
             // layout nor admission of the type's ordinary attribute blobs.
